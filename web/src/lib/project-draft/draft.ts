@@ -209,8 +209,11 @@ export function suggestionLabel(s: DraftSuggestion, today?: string): string {
 		case 'later_delivery':
 		case 'working_delivery':
 			return s.date ? `Deliver on ${rowDay(s.date, today)}` : 'Choose another day';
-		case 'use_company':
-			return `Use ${s.name ?? 'that company'}`;
+		case 'use_company': {
+			// Same-named prospects are told apart by where they are, or their website.
+			const where = s.location || s.website;
+			return `Use ${s.name ?? 'that company'}${where ? ` (${where})` : ''}`;
+		}
 		default:
 			return 'Use this';
 	}
@@ -239,6 +242,14 @@ export function issueText(i: DraftIssue, today?: string): string {
 			return 'That company is not in your list any more. Pick it again or type a new name.';
 		case 'company_needed':
 			return 'Pick a company from the list, or type a new name.';
+		case 'company_ambiguous':
+			return `${plural(i.days ?? 2, 'company', 'companies')} in sales are called ${i.name ?? 'that'}: pick the one this is for.`;
+		case 'unknown_helper_draft':
+			return 'The helper’s draft this came from is not yours to use. Create it as your own instead.';
+		case 'draft_used':
+			return 'The helper’s draft this came from has already made a project. Create this as a new one of your own, or open that project.';
+		case 'draft_expired':
+			return 'The helper’s draft this came from has expired. Create it as your own instead.';
 		case 'invalid_name':
 			return 'Keep the name under 120 characters, on one line.';
 		case 'invalid_code':

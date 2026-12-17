@@ -241,3 +241,13 @@ describe('issues in place', () => {
 		expect(about(list, 'milestones').map((x) => x.field)).toEqual(['milestones[1]', 'milestones[1].people', 'milestones[10].end', 'milestones']);
 	});
 });
+
+describe('the helper’s and the company’s words', () => {
+	it('tell same-named prospects apart and say why a helper draft cannot make this project', () => {
+		expect(suggestionLabel({ code: 'use_company', field: 'company', company_id: 'c1', name: 'Acme', location: 'Pune' })).toBe('Use Acme (Pune)');
+		expect(suggestionLabel({ code: 'use_company', field: 'company', company_id: 'c2', name: 'Acme' })).toBe('Use Acme');
+		expect(issueText({ code: 'company_ambiguous', field: 'company', blocking: true, name: 'Acme', days: 2 })).toBe('2 companies in sales are called Acme: pick the one this is for.');
+		expect(issueText({ code: 'draft_used', field: 'helper_draft_id', blocking: true })).toMatch(/already made a project/);
+		expect(issueText({ code: 'draft_expired', field: 'helper_draft_id', blocking: true })).toMatch(/has expired/);
+	});
+});

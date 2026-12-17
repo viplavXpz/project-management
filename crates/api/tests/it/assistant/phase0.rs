@@ -1126,3 +1126,35 @@ async fn a_repair_turn_over_the_reading_cap_still_returns_the_prepared_card(pool
     assert_eq!(body["card"]["lines"][1]["prepared"], false, "{body}");
     assert_eq!(w.h.gemini.requests().len(), 1, "no second turn was asked");
 }
+
+/// Phase 3 review: an email or number the person never typed is refused on a card, as on a draft.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_card_refuses_a_contact_the_person_never_typed(pool: PgPool) {
+    let w = world(pool).await;
+    let invite = (
+        "invite_client",
+        json!({ "project_id": w.p1, "display_name": "Riya Rao", "email": "riya.rao@kestrel.com" }),
+    );
+    w.h.gemini.push(turn(vec![invite.clone()]));
+    w.h.gemini.push(turn(vec![invite]));
+    let (status, body) = chat(
+        &w.h,
+        &w.lead,
+        ask("Invite Riya Rao to Alpha, her email is riya@kestrel.com"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = lines(&body["card"]);
+    assert_eq!(shown.len(), 1, "{body}");
+    assert_eq!(
+        shown[0].2.as_deref(),
+        Some(
+            format!(
+                "{NOT_PREPARED}: that email address or phone number isn't one the person typed: \
+                 use only what they wrote, or ask them for it"
+            )
+            .as_str()
+        ),
+        "{body}"
+    );
+}

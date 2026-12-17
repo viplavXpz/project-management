@@ -136,6 +136,8 @@
 	const templateIssues = $derived(shown(editor.issuesAt('template_id')));
 	const planIssues = $derived(shown(editor.issues.filter((x) => x.field === 'milestones' || x.field.startsWith('assignments'))));
 	const otherIssues = $derived(shown(editor.issues.filter((x) => x.field === 'brief_note' || x.field === 'code' || x.field === 'client_people')).filter((x) => x.blocking));
+	// The helper's draft cannot make this project (used, expired, not theirs): it can still be created as their own.
+	const helperIssues = $derived(shown(editor.issuesAt('helper_draft_id')).filter((x) => x.blocking));
 
 	// ---- the template
 	// Nothing is shown chosen before the server has said which plan this is.
@@ -143,7 +145,8 @@
 	/** Another template: the plan starts again from it, so dates set and people chosen here go. */
 	async function pickTemplate(id: string | null, name: string) {
 		if (id === chosenTemplate) return;
-		const made = (editor.draft.milestones?.some((m) => m.start || m.end) ?? false) || (editor.draft.assignments ?? []).length > 0;
+		const made =
+			(editor.draft.milestones?.some((m) => m.start || m.end || (m.people?.length ?? 0) > 0) ?? false) || (editor.draft.assignments ?? []).length > 0;
 		if (
 			made &&
 			!(await confirmAction({
@@ -344,6 +347,20 @@
 
 	{#each otherIssues as x (`${x.code}-${x.field}`)}
 		<p class="bad">{issueText(x, today)}</p>
+	{/each}
+	{#each helperIssues as x (x.code)}
+		<p class="bad" data-testid="helper-draft-issue">
+			{issueText(x, today)}
+			<button
+				type="button"
+				class="btn quiet small"
+				onclick={() => {
+					const own = { ...editor.draft };
+					delete own.helper_draft_id;
+					editor.change(own);
+				}}>Make it my own</button
+			>
+		</p>
 	{/each}
 	{#if editor.stale}<p class="quiet" role="status">The plan could not be updated just now. Check your connection.</p>{/if}
 	<FormMessage {message} />

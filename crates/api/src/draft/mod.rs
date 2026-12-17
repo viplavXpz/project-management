@@ -189,7 +189,8 @@ pub struct DraftIssue {
     /// `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
     /// (`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects
     /// have that name and none is a client: one `use_company` suggestion each),
-    /// `unknown_helper_draft`. Not blocking: `company_exists`,
+    /// `unknown_helper_draft`, `draft_used` (the helper's draft already made a project),
+    /// `draft_expired`. Not blocking: `company_exists`,
     /// `company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,
     /// `delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,
     /// `nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`.
@@ -756,10 +757,18 @@ pub(crate) async fn evaluate(
         block(&mut issues, "invalid_date", "delivery_date");
     }
 
-    if let Some(id) = draft.helper_draft_id
-        && db::assistant::draft(c, id).await?.is_none()
-    {
-        block(&mut issues, "unknown_helper_draft", "helper_draft_id");
+    // A helper's draft makes one project, while it lasts, and only for its maker.
+    if let Some(id) = draft.helper_draft_id {
+        match db::assistant::draft(c, id).await? {
+            None => block(&mut issues, "unknown_helper_draft", "helper_draft_id"),
+            Some(d) if d.project_id.is_some() => {
+                block(&mut issues, "draft_used", "helper_draft_id");
+            }
+            Some(d) if d.expires_at <= now => {
+                block(&mut issues, "draft_expired", "helper_draft_id");
+            }
+            Some(_) => {}
+        }
     }
 
     // The company.

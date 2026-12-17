@@ -58,9 +58,8 @@
 			{@const nameErr = show ? problems(i, 'name')[0] : ''}
 			{@const contactErr = show ? problems(i, 'contact')[0] : ''}
 			<li data-testid="client-person">
-				<HelperMark {editor} field="client_people[{i}]" />
 				<div class="fld">
-					<label for="cp-name-{i}">Name</label>
+					<label for="cp-name-{i}">Name<HelperMark {editor} field="client_people[{i}]" /></label>
 					<input
 						id="cp-name-{i}"
 						aria-label="Person {i + 1} name"

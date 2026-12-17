@@ -57,8 +57,8 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 	await page.getByLabel('Project name').fill('Spring film');
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	const person = page.getByTestId('client-person').first();
-	await person.getByLabel('Name', { exact: true }).fill('Maya Shah');
-	await person.getByLabel('Email or WhatsApp number').fill('maya@kestrel.com');
+	await person.getByLabel('Person 1 name', { exact: true }).fill('Maya Shah');
+	await person.getByLabel('Person 1 email or WhatsApp number').fill('maya@kestrel.com');
 	// Everything else is the studio's usual, shown and marked; the code is made by itself and never
 	// asked for. UX 2.1: "Plan template" and "Review rounds" on the studio side.
 	await expect(page.getByRole('group', { name: 'Plan template' }).getByRole('button', { name: '3D product video', pressed: true })).toBeVisible();

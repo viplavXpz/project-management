@@ -26,12 +26,16 @@
 		(body) => postJson(fetch, '/api/assistant/chat', body),
 		(d) => goto(d.href, { replace: true, reset: false })
 	);
-	// Another address of this page (`?name=`, or `?draft=<id>` from the helper): start from its draft.
-	let shown = untrack(() => data.draft);
+	// Another address of this page (`?name=`, or `?draft=<id>` from the helper): start from its
+	// draft. Only another address: the page's data reads again for other reasons too (a live
+	// update, a save elsewhere), and what the person typed must never go then.
+	const addressOf = (u: { searchParams: { get(k: string): string | null } }) => `${u.searchParams.get('draft') ?? ''}|${u.searchParams.get('name') ?? ''}`;
+	let shown = untrack(() => addressOf(page.url));
 	$effect(() => {
 		const next = data;
-		if (next.draft === shown) return;
-		shown = next.draft;
+		const address = addressOf(page.url);
+		if (address === shown) return;
+		shown = address;
 		untrack(() => editor.load(next.draft, next.preview, next.helper));
 	});
 	onDestroy(() => editor.destroy());

@@ -15,6 +15,8 @@
 <style>
 	.mark {
 		display: inline-block;
+		justify-self: start;
+		align-self: start;
 		margin-inline-start: var(--space-2);
 		padding: 0 var(--space-2);
 		border: 1px solid var(--control-line);

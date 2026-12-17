@@ -437,6 +437,24 @@ async fn a_draft_is_its_makers_alone_and_lasts_a_day(pool: PgPool) {
     let (status, gone) = get(&w, &w.lena, &uri).await;
     assert_eq!(status, StatusCode::GONE);
     assert_eq!(gone["error"], "draft_expired");
+    // Nor does it make a project "via the helper" once expired.
+    let res =
+        w.h.call(
+            Method::POST,
+            DRAFTS,
+            Some(&w.lena),
+            Some(json!({ "helper_draft_id": body["draft"]["id"] })),
+        )
+        .await;
+    let late = body_json(res).await;
+    assert!(
+        late["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "draft_expired"),
+        "{late}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -496,6 +514,25 @@ async fn creating_from_a_helper_draft_is_marked_via_the_helper(pool: PgPool) {
     assert!(marks.iter().all(|(_, via)| *via), "{marks:?}");
     let (_, again) = get(&w, &w.lena, &format!("{DRAFTS}/{id}")).await;
     assert_eq!(again["project_id"], made["id"]);
+    // One draft makes one project: the same draft again is refused, and says why.
+    let res =
+        w.h.call(
+            Method::POST,
+            DRAFTS,
+            Some(&w.lena),
+            Some(opened["draft"].clone()),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let twice = body_json(res).await;
+    assert!(
+        twice["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "draft_used" && i["field"] == "helper_draft_id"),
+        "{twice}"
+    );
 
     // A draft typed on the screen, not the helper's, is not marked.
     let since: i64 = sqlx::query_scalar("select max(id) from app.audit_events")

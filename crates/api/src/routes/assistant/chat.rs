@@ -862,7 +862,7 @@ async fn chat(
                 read_results.push(Some(result));
             }
             let dropped = changes.len().saturating_sub(cards::MAX_LINES);
-            let lines = cards::prepare(&state, &p, &offered, changes).await?;
+            let lines = cards::prepare(&state, &p, &offered, &said, changes).await?;
             let left = deadline.saturating_duration_since(Instant::now());
             let repair = lines.iter().any(|l| !l.prepared)
                 && !repaired

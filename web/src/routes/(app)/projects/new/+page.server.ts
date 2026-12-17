@@ -1,3 +1,4 @@
+import { redirect } from '@sveltejs/kit';
 import { adminGet } from '$lib/admin/load';
 import { api } from '$lib/api/client';
 import { listCompanies } from '$lib/companies/list';
@@ -14,7 +15,7 @@ type Template = components['schemas']['TemplateView'];
  * The screen is one draft. It starts from the link: the helper's Edit link brings `?name=`, and
  * `?draft=<id>` opens a draft the helper filled in, kept on the server for this person
  * (`GET /api/projects/draft/{id}`; only the id is in the address). One that has expired, or is
- * not theirs, says so and the screen starts empty.
+ * not theirs, says so and the screen starts empty; one that already made a project goes to it.
  */
 export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const cookie = request.headers.get('cookie');
@@ -29,6 +30,8 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 		const res = await api(fetch, `/api/projects/draft/${encodeURIComponent(id)}`, { cookie }).catch(() => null);
 		if (res?.ok) {
 			const stored = (await res.json()) as HelperDraft;
+			// A draft makes one project: once made, its link goes to that project.
+			if (stored.project_id) redirect(303, `/projects/${stored.project_id}`);
 			draft = structuredClone(stored.draft);
 			helper = fillOf(stored);
 			helperPreview = stored.preview;

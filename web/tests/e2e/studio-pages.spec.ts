@@ -165,8 +165,8 @@ test('new_project_to_plan_sent_takes_four_presses', async ({ page }) => {
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	const datePresses = (await clicks()) - beforeDate;
 	const person = page.getByTestId('client-person').first();
-	await person.getByLabel('Name', { exact: true }).fill('Maya Shah');
-	await person.getByLabel('Email or WhatsApp number').fill('maya@acme.example');
+	await person.getByLabel('Person 1 name', { exact: true }).fill('Maya Shah');
+	await person.getByLabel('Person 1 email or WhatsApp number').fill('maya@acme.example');
 	await page.getByRole('button', { name: 'Create project' }).click();
 	await page.getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();

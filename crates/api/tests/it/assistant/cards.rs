@@ -121,9 +121,11 @@ fn line(n: u64, text: &str, warning: Option<&str>) -> (u64, String, Option<Strin
 pub(super) async fn card_of(w: &World, session: &str, calls: Vec<(&str, Value)>) -> Value {
     // A line that can't be prepared is shown back to the model once: it sends the same list
     // again (an unused second answer is dropped).
+    // What the person typed holds every value of the calls (a contact must be in their words).
+    let typed = format!("Please do it: {}", json!(calls));
     w.h.gemini.push(turn(calls.clone()));
     w.h.gemini.push(turn(calls));
-    let (status, body) = chat(&w.h, session, ask("Please do it.")).await;
+    let (status, body) = chat(&w.h, session, ask(&typed)).await;
     w.h.gemini.clear();
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["reply"], PREPARED, "{body}");

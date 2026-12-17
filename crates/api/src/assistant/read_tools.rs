@@ -162,7 +162,14 @@ async fn list_projects(state: &AppState, p: &Principal) -> Result<Value, ApiErro
     let q = routes::projects::ListQuery {
         include_archived: None,
     };
-    let rows = json_of(routes::projects::list(State(state.clone()), me(p), Query(q)).await).await?;
+    let mut rows =
+        json_of(routes::projects::list(State(state.clone()), me(p), Query(q)).await).await?;
+    // The brief's words stay in the studio: they are not sent to the model.
+    for row in rows.as_array_mut().into_iter().flatten() {
+        if let Some(o) = row.as_object_mut() {
+            o.remove("brief_note");
+        }
+    }
     Ok(json!({ "projects": first(rows, MAX_ROWS) }))
 }
 

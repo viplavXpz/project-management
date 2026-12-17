@@ -82,6 +82,9 @@ pub const TOO_MANY_LINES: &str = "I could fit only the first 25 changes on this 
 pub const MAX_LINES: usize = 25;
 /// How long a card can be confirmed.
 pub const LIFETIME_MINUTES: i64 = 30;
+/// A contact that is not in the person's own words.
+const NOT_TYPED: &str = "that email address or phone number isn't one the person typed: use only \
+                         what they wrote, or ask them for it";
 /// A line whose value the route would not read, with no plainer reason.
 const UNREADABLE: &str = "one of its values isn't one the page would send (dates are YYYY-MM-DD, \
                           ids come from what the helper read)";
@@ -526,6 +529,8 @@ const UNACCEPTED: &str = "select count(*) from app.invitations i \
 
 struct Builder<'a> {
     p: &'a Principal,
+    /// The person's own words in the conversation: a contact not in them was made up.
+    said: &'a str,
     today: NaiveDate,
     track: Track,
     /// Why the line being prepared can't be, when there are plain words for it.
@@ -1139,6 +1144,9 @@ impl Builder<'_> {
                         "an invitation needs the email address or the phone number the person gave, one of them",
                     );
                 };
+                if !crate::draft::resolve::typed(&contact, self.said) {
+                    return self.refuse(NOT_TYPED);
+                }
                 let name = match name_arg(
                     &body.display_name,
                     "the person's name",
@@ -1510,6 +1518,9 @@ impl Builder<'_> {
             if domain::text::has_hidden_or_control(&contact) {
                 return self.refuse("the client person's contact has hidden characters");
             }
+            if !crate::draft::resolve::typed(&contact, self.said) {
+                return self.refuse(NOT_TYPED);
+            }
             args["client_person"]["name"] = json!(who);
             args["client_person"]["contact"] = json!(contact);
             text.push_str(&format!(
@@ -1867,11 +1878,13 @@ pub fn expires_at(now: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// The lines of one turn's change `calls` (in call order) for `p`, prepared but not stored.
-/// `offered` is the person's catalogue. At most [`MAX_LINES`].
+/// `offered` is the person's catalogue; `said` their own words in the conversation (an email or
+/// number not in them is refused). At most [`MAX_LINES`].
 pub async fn prepare(
     state: &AppState,
     p: &Principal,
     offered: &[ToolSpec],
+    said: &str,
     calls: Vec<(String, Value)>,
 ) -> Result<Vec<CardLine>, ApiError> {
     let now = state.clock.now();
@@ -1879,6 +1892,7 @@ pub async fn prepare(
     with_user_read_only(&state.db, p.user_id, async |c| {
         let mut b = Builder {
             p,
+            said,
             today,
             track: Track::default(),
             reason: None,
@@ -1977,9 +1991,10 @@ pub async fn make(
     state: &AppState,
     p: &Principal,
     offered: &[ToolSpec],
+    said: &str,
     calls: Vec<(String, Value)>,
 ) -> Result<db::assistant::Card, ApiError> {
-    let lines = prepare(state, p, offered, calls).await?;
+    let lines = prepare(state, p, offered, said, calls).await?;
     store(state, p, &lines).await
 }
 
