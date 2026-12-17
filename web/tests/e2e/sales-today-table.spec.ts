@@ -104,23 +104,14 @@ test('a filter keeps the sections, and says Save and next still follows the whol
 
 test('a cell edited here stays in place, marked "updated"', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
+	// Opening a short Today asks for fresh leads; the top-up runs in the background and its live hint
+	// redraws the list with them ("+6 new leads added") at a moment the test does not choose, often
+	// after the list below is taken. Only the edit is measured here: Today's own tests cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	// A short Today asks for fresh leads once and redraws when they land ("+6 new leads added"):
-	// take the list once it has settled, so only the edit is measured.
-	let before = await rowNames(page);
-	await expect
-		.poll(
-			async () => {
-				const now = await rowNames(page);
-				const same = JSON.stringify(now) === JSON.stringify(before);
-				before = now;
-				return same;
-			},
-			{ intervals: [2_000], timeout: 30_000 }
-		)
-		.toBe(true);
+	const before = await rowNames(page);
 	// Job title is not in Today's default columns (Name, Company, Why now, Last note, Call): show it first.
 	await page.getByTestId('columns-button').click();
 	await page.getByRole('checkbox', { name: 'Job title' }).check();

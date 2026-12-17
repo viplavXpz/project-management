@@ -6,6 +6,7 @@
 	have, sharing would discard that, so it asks (RACE-3).
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
 	import { clientNotified, loadReach, loadSending, type Reach } from '$lib/notify/sending';
@@ -109,8 +110,11 @@
 		);
 		check = c;
 	}
+	// Only opening reads again. `load` reads the props, and a prop such as `projectId={data.id}` reads
+	// the page's whole `data`: tracked, every reload of the page's data (a live hint, say a colleague
+	// sharing meanwhile) would read again and wipe the typed reason and the refusal under it.
 	$effect(() => {
-		if (open) void load();
+		if (open) untrack(() => void load());
 	});
 
 	const list = $derived<Candidate[]>(check ? [...check.done_comments, ...check.open_comments].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : []);

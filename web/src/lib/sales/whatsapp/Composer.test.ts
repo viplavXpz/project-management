@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockText, canSubmit, composerMode, keyAction, refusalText } from './composer';
+import { blockText, canSubmit, composerMode, keyAction, refusalText, sendQueue, templateButton } from './composer';
 import { minutesText, newestSeen, oldestFirst, ticks, windowLine } from './window';
 
 describe('the message box', () => {
@@ -66,5 +66,45 @@ describe('the window line and the ticks', () => {
 		expect(oldestFirst(newestFirst).map((m) => m.at)).toEqual(['2026-12-01T09:00:00Z', '2026-12-01T09:30:00Z', '2026-12-01T10:00:00Z']);
 		expect(newestSeen(newestFirst)).toBe('2026-12-01T09:30:00Z');
 		expect(newestSeen([])).toBeNull();
+	});
+});
+
+describe('the template list (owner, 17 Dec)', () => {
+	it('says Sending only on the template being sent, and keeps the others pressable', () => {
+		expect(templateButton('intro', ['intro'])).toEqual({ label: 'Sending…', disabled: true });
+		expect(templateButton('cgi_call_followup', ['intro'])).toEqual({ label: 'Send', disabled: false });
+		expect(templateButton('intro', [])).toEqual({ label: 'Send', disabled: false });
+	});
+});
+
+describe('sends go one after another', () => {
+	it('a send asked for while another is going waits for it, and none is dropped', async () => {
+		const queue = sendQueue();
+		const log: string[] = [];
+		let release!: () => void;
+		const first = queue(async () => {
+			log.push('a start');
+			await new Promise<void>((r) => (release = r));
+			log.push('a end');
+			return 'a';
+		});
+		const second = queue(async () => {
+			log.push('b start');
+			return 'b';
+		});
+		await Promise.resolve();
+		expect(log).toEqual(['a start']);
+		release();
+		expect(await Promise.all([first, second])).toEqual(['a', 'b']);
+		expect(log).toEqual(['a start', 'a end', 'b start']);
+	});
+
+	it('a failed send does not stop the next', async () => {
+		const queue = sendQueue();
+		const bad = queue(async () => {
+			throw new Error('down');
+		});
+		await expect(bad).rejects.toThrow('down');
+		expect(await queue(async () => 'next')).toBe('next');
 	});
 });

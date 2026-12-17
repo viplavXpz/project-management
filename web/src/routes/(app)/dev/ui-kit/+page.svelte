@@ -226,9 +226,12 @@
 		</List>
 	</section>
 </div>
-<DataTableSample />
 <div class="redesign"><Redesign /></div>
 <Shell />
+<!-- Last on the page: on a phone its rows are the page's own and load 100 at a time as they near the
+     view, so anything below it moves down by thousands of pixels while a spec works there (a menu
+     open on the kit's top bar went with its button out of the window). -->
+<DataTableSample />
 
 <style>
 	.kit {

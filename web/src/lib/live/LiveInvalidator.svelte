@@ -8,6 +8,7 @@
 	import { goto, invalidate, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { dispatchChanges, dispatchReset, startLive, type LiveChange } from './connection.svelte';
+	import { trackReload } from './reloads';
 	import { keysFor, pathsFor, underPath } from './topics';
 
 	const DEBOUNCE_MS = 250;
@@ -24,7 +25,8 @@
 			keys.clear();
 			paths.clear();
 			if (k.length === 0 && p.length === 0) return;
-			void invalidate((url) => k.includes(url.href) || p.some((prefix) => underPath(url.pathname, prefix)));
+			// Tracked, so a save whose own reload this one overtakes waits for it (./reloads.ts).
+			void trackReload(invalidate((url) => k.includes(url.href) || p.some((prefix) => underPath(url.pathname, prefix))));
 		};
 
 		const live = startLive({
@@ -39,10 +41,10 @@
 			},
 			onReset() {
 				dispatchReset();
-				void invalidateAll();
+				void trackReload(invalidateAll());
 			},
 			onAccess() {
-				void invalidateAll();
+				void trackReload(invalidateAll());
 			},
 			onSignedOut() {
 				const back = page.url.pathname + page.url.search;

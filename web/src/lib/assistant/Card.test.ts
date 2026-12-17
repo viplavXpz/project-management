@@ -161,6 +161,36 @@ describe('the card', () => {
 		expect(new CardRun(card({ state: 'expired' }), vi.fn()).stateLine).toMatch(/xpired/);
 	});
 
+	it('a_cancelled_or_expired_card_that_applied_lines_says_which_were_done', () => {
+		const one = [{ n: 1, outcome: 'applied' }, { n: 2, outcome: 'asked', question: 'Which?', choices: [] }, { n: 3, outcome: 'not_applied', reason: 'x' }] as any;
+		const two = [{ n: 1, outcome: 'applied' }, { n: 2, outcome: 'applied' }, { n: 3, outcome: 'not_applied', reason: 'x' }] as any;
+		for (const state of ['cancelled', 'expired'] as const) {
+			const part = new CardRun(card({ state, outcomes: one }), vi.fn()).stateLine;
+			expect(part).not.toMatch(NOTHING_CHANGED);
+			expect(part).toMatch(/line 1 was done/i);
+			const more = new CardRun(card({ state, outcomes: two }), vi.fn()).stateLine;
+			expect(more).not.toMatch(NOTHING_CHANGED);
+			expect(more).toMatch(/lines 1 and 2 were done/i);
+		}
+		expect(new CardRun(card({ state: 'cancelled', outcomes: one }), vi.fn()).stateLine).toBe(
+			'Cancelled. Line 1 was done. The other lines were not applied.'
+		);
+		expect(new CardRun(card({ state: 'expired', outcomes: one }), vi.fn()).stateLine).toBe(
+			'Expired after 30 minutes. Line 1 was done. The other lines were not applied.'
+		);
+		// A card that applied nothing still says so.
+		const none = [{ n: 1, outcome: 'not_applied', reason: 'x' }] as any;
+		expect(new CardRun(card({ state: 'cancelled', outcomes: none }), vi.fn()).stateLine).toBe('Cancelled. Nothing was changed.');
+	});
+
+	it('cancelling_an_asked_card_that_applied_a_line_says_so', async () => {
+		const asked = [{ n: 1, outcome: 'applied' }, { n: 2, outcome: 'asked', question: 'Which?', choices: [] }] as any;
+		const { run } = setup([new Response(null, { status: 204 })], card({ state: 'asked', outcomes: asked }));
+		await run.cancel();
+		expect(run.state).toBe('cancelled');
+		expect(run.stateLine).toBe('Cancelled. Line 1 was done. The other lines were not applied.');
+	});
+
 	it('a_503_on_confirm_reads_the_card_back_and_shows_its_outcomes', async () => {
 		const outcomes = [
 			{ n: 1, outcome: 'applied' },

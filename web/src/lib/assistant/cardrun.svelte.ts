@@ -114,12 +114,22 @@ export class CardRun {
 		for (const o of this.outcomes) if (o.outcome === 'asked') return o;
 		return null;
 	}
-	/** One plain line for a card that is over without having run. */
+	/**
+	 * One plain line for a card that is over without having finished. A card cancelled or expired
+	 * after some lines ran says which were done; "Nothing was changed" only when none were.
+	 */
 	get stateLine(): string {
 		if (this.replaced) return 'Replaced by a newer change list. Nothing was changed.';
-		if (this.state === 'cancelled') return 'Cancelled. Nothing was changed.';
-		if (this.state === 'expired') return 'Expired after 30 minutes. Nothing was changed.';
-		return '';
+		const head =
+			this.state === 'cancelled' ? 'Cancelled.' : this.state === 'expired' ? 'Expired after 30 minutes.' : '';
+		if (!head) return '';
+		const done = this.outcomes.filter((o) => o.outcome === 'applied').map((o) => o.n);
+		if (done.length === 0) return `${head} Nothing was changed.`;
+		const which =
+			done.length === 1
+				? `Line ${done[0]} was done.`
+				: `Lines ${done.slice(0, -1).join(', ')} and ${done[done.length - 1]} were done.`;
+		return `${head} ${which} The other lines were not applied.`;
 	}
 
 	isTicked(n: number): boolean {

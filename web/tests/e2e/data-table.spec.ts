@@ -22,6 +22,22 @@ async function open(page: Page, request: import('@playwright/test').APIRequestCo
 
 const cell = (sample: Locator, r: number, col: string) => sample.locator(`[role="gridcell"][data-r="${r}"][data-col="${col}"]`);
 const names = (sample: Locator) => sample.locator('[data-col="name"][role="gridcell"] a').allTextContents();
+/** Where `el` is inside the sample table (its box less the table's top left corner). */
+async function boxInTable(sample: Locator, el: Locator) {
+	const [t, b] = [(await sample.boundingBox())!, (await el.boundingBox())!];
+	return { x: b.x - t.x, y: b.y - t.y, width: b.width, height: b.height };
+}
+/**
+ * Picks a Name cell as a person does to work in it: a click beside the name. The name itself is the
+ * row's link (it opens the lead), and a plain click lands on the cell's middle, which a long name
+ * ("Chetan Das 1") reaches: then the link has the focus and Enter follows it instead of editing.
+ */
+async function pickName(sample: Locator, r: number) {
+	const c = cell(sample, r, 'name');
+	const box = (await c.boundingBox())!;
+	await c.click({ position: { x: box.width - 12, y: box.height / 2 } });
+	await expect(c).toBeFocused();
+}
 
 test.describe('desktop', () => {
 	test.use({ viewport: { width: 1280, height: 900 } });
@@ -53,7 +69,7 @@ test.describe('desktop', () => {
 
 	test('arrows_move_enter_edits_enter_saves_and_moves_down_escape_cancels', async ({ page, request }) => {
 		const sample = await open(page, request);
-		await cell(sample, 0, 'name').click();
+		await pickName(sample, 0);
 		await page.keyboard.press('ArrowRight');
 		await expect(cell(sample, 0, 'company')).toBeFocused();
 		await page.keyboard.press('ArrowDown');
@@ -90,7 +106,7 @@ test.describe('desktop', () => {
 
 	test('a_refused_save_is_put_back_with_the_servers_sentence', async ({ page, request }) => {
 		const sample = await open(page, request);
-		await cell(sample, 0, 'name').click();
+		await pickName(sample, 0);
 		const before = (await cell(sample, 0, 'name').innerText()).trim();
 		await page.keyboard.press('Enter');
 		await page.keyboard.press('Control+A');
@@ -160,14 +176,16 @@ test.describe('desktop', () => {
 		await sample.getByTestId('pick-row').nth(0).check();
 		const bar = sample.getByTestId('bulk-bar');
 		await expect(bar).toContainText('1 selected');
-		const one = await bar.boundingBox();
-		const edit = await sample.getByTestId('bulk-status').boundingBox();
+		// Measured against the table, not the window: the bar floats over the grid's foot, so the next
+		// rows' boxes are under it, and ticking one makes the browser scroll the page to reach it.
+		const one = await boxInTable(sample, bar);
+		const edit = await boxInTable(sample, sample.getByTestId('bulk-status'));
 		await sample.getByTestId('pick-row').nth(1).check();
 		await expect(bar).toContainText('2 selected');
 		await sample.getByTestId('pick-row').nth(2).check();
 		await expect(bar).toContainText('3 selected');
-		expect(await bar.boundingBox()).toEqual(one);
-		expect(await sample.getByTestId('bulk-status').boundingBox()).toEqual(edit);
+		expect(await boxInTable(sample, bar)).toEqual(one);
+		expect(await boxInTable(sample, sample.getByTestId('bulk-status'))).toEqual(edit);
 		await expect(sample.getByTestId('bulk-all')).toContainText('Select all 400 matching');
 		await sample.getByTestId('bulk-clear').click();
 		await expect(bar).toHaveCount(0);
@@ -236,7 +254,7 @@ test.describe('desktop', () => {
 
 	test('the_selected_cell_keeps_focus_when_it_is_scrolled_far_away_and_back', async ({ page, request }) => {
 		const sample = await open(page, request);
-		await cell(sample, 0, 'name').click();
+		await pickName(sample, 0);
 		for (let i = 0; i < 8; i++) await page.keyboard.press('PageDown');
 		await expect(cell(sample, 80, 'name')).toBeFocused();
 		await sample.getByRole('grid').evaluate((el) => (el.scrollTop = 0));
@@ -254,7 +272,7 @@ test.describe('desktop', () => {
 
 	test('a_refresh_while_editing_keeps_the_edit_on_the_same_lead', async ({ page, request }) => {
 		const sample = await open(page, request);
-		await cell(sample, 3, 'name').click();
+		await pickName(sample, 3);
 		const original = (await cell(sample, 3, 'name').innerText()).trim();
 		await page.keyboard.press('Enter');
 		await page.keyboard.press('Control+A');

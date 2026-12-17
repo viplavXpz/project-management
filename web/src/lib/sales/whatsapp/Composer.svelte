@@ -14,12 +14,15 @@
 	let {
 		thread,
 		sending = false,
+		sendingTemplate = null,
 		autofocus = false,
 		onsend,
 		ontemplate
 	}: {
 		thread: WaThread;
 		sending?: boolean;
+		/** The template on its way now (its name), if one is: only its Send says "Sending…". */
+		sendingTemplate?: string | null;
 		/** Open with the box ready (or the template list, outside the window). */
 		autofocus?: boolean;
 		onsend: (text: string) => Promise<boolean> | boolean;
@@ -37,8 +40,11 @@
 	const HOLD_MS = 5000;
 	let held = $state<{ name: string; label: string } | null>(null);
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	// A second template picked while one is held: the held one goes now (it was asked for) and the
+	// new one waits its 5 seconds, with its own Undo. Sends go one after the other (the page queues them).
 	function pickTemplate(name: string) {
-		if (held) return;
+		if (held?.name === name) return;
+		if (held) sendHeld();
 		const t = thread.templates.find((x) => x.name === name);
 		held = { name, label: t?.label ?? 'template' };
 		holdTimer = setTimeout(sendHeld, HOLD_MS);
@@ -105,7 +111,7 @@
 					<button type="button" class="btn text small" onclick={sendHeld}>Send now</button>
 				</p>
 			{/if}
-			<TemplatePicker templates={thread.templates} sending={sending || held !== null} onpick={pickTemplate} />
+			<TemplatePicker templates={thread.templates} sending={[held?.name, sendingTemplate].filter((n): n is string => !!n)} onpick={pickTemplate} />
 		{/if}
 	{/if}
 </div>

@@ -312,25 +312,6 @@ pub async fn populate_all(
     }
     let l = list(conn, studio, "Populate list", 1).await?;
     let co = company(conn, studio, Some(user), "Populate Co").await?;
-    // The old sales companies table, kept unread for one release (0097), refuses writes: the
-    // owner puts one row in past its trigger so the zero-rows checks mean something.
-    if sqlx::query_scalar::<_, bool>("select to_regclass('app.sales_companies') is not null")
-        .fetch_one(&mut *conn)
-        .await?
-    {
-        sqlx::query("alter table app.sales_companies disable trigger sales_companies_moved")
-            .execute(&mut *conn)
-            .await?;
-        sqlx::query(
-            "insert into app.sales_companies (studio_id, name) values ($1, 'Populate old')",
-        )
-        .bind(studio.as_uuid())
-        .execute(&mut *conn)
-        .await?;
-        sqlx::query("alter table app.sales_companies enable trigger sales_companies_moved")
-            .execute(&mut *conn)
-            .await?;
-    }
     let p = person(
         conn,
         co,

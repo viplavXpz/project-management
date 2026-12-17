@@ -20,6 +20,30 @@
 	link of a comment), `milestoneName` (words), `label` (default "Upload"), `main` (the orange
 	button; only one per view), `replace`, `fixes` (`FixOption[]`), `disabled`, `onadded`.
 -->
+<script lang="ts" module>
+	import type { Uploader as HeldUploader } from './client.svelte';
+	import { createHandoff } from './handoff';
+	import { uploadActivity as activity } from './activity.svelte';
+
+	/** One draft's files on their way, with their uploader. */
+	interface Batch {
+		uploader: HeldUploader;
+		versionId: string;
+		draft: string;
+		files: number;
+		arrived: number;
+		told: boolean;
+	}
+
+	/** Every AddFiles' uploads, by milestone: what no AddFiles takes is ended and forgotten. */
+	const uploadSeats = createHandoff<Batch>((left) => {
+		for (const b of left) {
+			b.uploader.destroy();
+			activity.clear(b.versionId);
+		}
+	});
+</script>
+
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
@@ -120,15 +144,13 @@
 	let waiting = $state('');
 	let dragging = $state(false);
 
-	interface Batch {
-		uploader: Uploader;
-		versionId: string;
-		draft: string;
-		files: number;
-		arrived: number;
-		told: boolean;
-	}
 	let batches = $state<Batch[]>([]);
+	// The milestone's uploads stay with whichever AddFiles of it is on the page: the versions page
+	// draws a milestone's button elsewhere once its first draft exists, and that must not end the
+	// files still on their way (./handoff.ts).
+	const seat = uploadSeats.join(untrack(() => `${project}|${milestoneId ?? ''}|${fromVersionId ?? ''}|${replace?.id ?? ''}`), (taken) => {
+		batches.push(...taken);
+	});
 
 	const title = $derived(draft ? draftName(draft.number) : draftName(nextNumber));
 	const total = $derived(fixes.length);
@@ -136,12 +158,8 @@
 	const heldNames = $derived(slots.map((s) => s.name));
 	const anyBusy = $derived(batches.some((b) => b.uploader.busy));
 
-	onDestroy(() => {
-		for (const b of batches) {
-			b.uploader.destroy();
-			uploadActivity.clear(b.versionId);
-		}
-	});
+	// Handed on, not ended: the uploads end only when no AddFiles of the milestone takes them.
+	onDestroy(() => seat.leave(batches));
 	beforeNavigate((nav) => guardNavigation(nav, anyBusy));
 	$effect(() => {
 		if (!anyBusy) return;

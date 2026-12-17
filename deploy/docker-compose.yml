@@ -155,6 +155,10 @@ x-api-env: &api-env
   EXOTEL_VOIP_SIP_KEY: ${EXOTEL_VOIP_SIP_KEY:-}
   SALES_WHATSAPP_PHONE_NUMBER_ID: ${SALES_WHATSAPP_PHONE_NUMBER_ID:-}
   APOLLO_API_KEY: ${APOLLO_API_KEY:-}
+  # The AI helper (Admin > Health switches it on): without the key every chat says it is off.
+  # A blank GEMINI_MODEL means the default model.
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-}
   # The API refuses EMAIL_PROVIDER=capture / WHATSAPP_PROVIDER=fake on this public origin
   # (they answer "sent" and deliver nothing) unless this is 1.
   ALLOW_FAKE_PROVIDERS: ${ALLOW_FAKE_PROVIDERS:-0}

@@ -20,7 +20,6 @@ const ALL_TABLES: &[&str] = &[
     "approval_requests",
     "approvals",
     "audit_events",
-    "client_companies",
     "client_delay_flags",
     "client_users",
     "comment_addresses",
@@ -407,19 +406,11 @@ async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
 }
 
 async fn populate_everything(w: &World) {
-    // One company record (0097): a sales part, and a row in the old client table kept for one
-    // release (it mirrors into app.companies).
+    // One company record (0097): a sales part.
     sqlx::query(
         "insert into app.company_sales (company_id, studio_id, notes) values ($1, $2, 'n')",
     )
     .bind(w.company.as_uuid())
-    .bind(w.s.id.as_uuid())
-    .execute(&w.db.admin)
-    .await
-    .unwrap();
-    sqlx::query(
-        "insert into app.client_companies (studio_id, name) values ($1, 'Old release client')",
-    )
     .bind(w.s.id.as_uuid())
     .execute(&w.db.admin)
     .await
@@ -1131,8 +1122,6 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "clear_comment_done",
         // Final review S1 (0047): how active client people are told, for studio users.
         "client_channels",
-        // One company record (0097): the previous release's New project mirrored for a release.
-        "client_companies_mirror",
         "client_draft_marks",
         "client_has_drafts",
         "client_leads",
@@ -1435,11 +1424,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "sales_numbers_reasons_core",
             // Review fix C1 (0065): read inside app.sales_extra_person_ids only.
             "sales_cover_held",
-            // One company record (0097): triggers, and the rule inside the write functions.
-            "client_companies_mirror",
+            // One company record (0097): a trigger, and the rule inside the write functions.
             "company_require",
             "company_rows_write",
-            "sales_companies_moved",
             // UX 11.1 (0101): asked by the contact functions only.
             "contact_person_raw",
             // UX D4 (0100): a trigger.
