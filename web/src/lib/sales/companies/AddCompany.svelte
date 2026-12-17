@@ -6,8 +6,13 @@
 	 * "already with the sales team" sentence. A near name ("Nord Home Pvt Ltd" beside "Nord Home")
 	 * is asked about under the name, with a quiet "Use Nord Home": the dialog keeps one filled
 	 * button. Opens the new company's page on success.
+	 *
+	 * `client`: the same dialog for Settings › Client companies (one company record, one Add
+	 * company): it makes a client through `POST /api/companies`, which has no near-name check and
+	 * no sales part (no industry), and keeps company names to 120 characters.
 	 */
 	import { sendJson } from '$lib/api/client';
+	import { COMPANY_MESSAGES } from '$lib/admin/errors';
 	import { PEOPLE_MESSAGES } from '$lib/sales/people/messages';
 	import { countryOptions } from '$lib/sales/people/local-time';
 	import Dialog from '$lib/ui/Dialog.svelte';
@@ -16,9 +21,12 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { askToClose } from '$lib/ui/unsaved.svelte';
 
-	let { open = $bindable(false), onsaved }: {
+	let { open = $bindable(false), client = false, onsaved }: {
 		open?: boolean;
-		onsaved: (id: string) => void;
+		/** Make a client (Settings › Client companies) instead of a sales prospect. */
+		client?: boolean;
+		/** The new company's id and name. */
+		onsaved: (id: string, name: string) => void;
 	} = $props();
 
 	type FieldKey = 'name' | 'website' | 'location' | 'country' | 'segment';
@@ -49,16 +57,17 @@
 		}
 	});
 
-	const MESSAGES: Record<string, string> = {
+	const MESSAGES: Record<string, string> = $derived({
 		...PEOPLE_MESSAGES,
+		...(client ? { ...COMPANY_MESSAGES, invalid_country: PEOPLE_MESSAGES.invalid_country } : {}),
 		duplicate: 'You already have a company with this name.',
 		invalid_website: 'That website does not look right. Check it, or leave it empty.',
 		invalid_location: 'That place is too long. Shorten it, or leave it empty.',
 		invalid_segment: 'That industry is too long. Shorten it, or leave it empty.'
-	};
+	});
 
 	function fieldOf(code: string): FieldKey | null {
-		if (code === 'invalid_name' || code === 'duplicate' || code === 'with_sales_team') return 'name';
+		if (code === 'invalid_name' || code === 'duplicate' || code === 'with_sales_team' || code === 'name_taken') return 'name';
 		if (code === 'invalid_website') return 'website';
 		if (code === 'invalid_location') return 'location';
 		if (code === 'invalid_country') return 'country';
@@ -72,9 +81,9 @@
 
 	function useSimilar() {
 		if (!similar) return;
-		const id = similar.id;
+		const { id, name: chosen } = similar;
 		open = false;
-		onsaved(id);
+		onsaved(id, chosen);
 	}
 
 	async function save(e: SubmitEvent | null, addAnyway = false) {
@@ -96,12 +105,16 @@
 			if (website.trim()) body.website = website.trim();
 			if (location.trim()) body.location = location.trim();
 			if (country) body.country = country;
-			if (segment.trim()) body.segment = segment.trim();
-			const res = await sendJson(fetch, 'POST', '/api/sales/companies', body);
+			if (!client && segment.trim()) body.segment = segment.trim();
+			if (client) {
+				delete body.add_anyway;
+				body.as_client = true;
+			}
+			const res = await sendJson(fetch, 'POST', client ? '/api/companies' : '/api/sales/companies', body);
 			const data = (await res.json().catch(() => ({}))) as { id?: string; name?: string; code?: string; error?: string };
 			if (res.ok && data.id) {
 				open = false;
-				onsaved(data.id);
+				onsaved(data.id, name.trim());
 				return;
 			}
 			const code = data.code ?? data.error ?? '';
@@ -127,7 +140,7 @@
 	<form class="ui-form" onsubmit={save} aria-busy={busy} novalidate>
 		<div class="name">
 			<Field label="Company name" width="full" error={errors.name}>
-				{#snippet children(a)}<input class="input" bind:value={name} maxlength="200" autocomplete="off" {...a.input} data-testid="new-company-name" />{/snippet}
+				{#snippet children(a)}<input class="input" bind:value={name} maxlength={client ? 120 : 200} autocomplete="off" {...a.input} data-testid="new-company-name" />{/snippet}
 			</Field>
 			{#if existing}<a class="open" href="/companies/{existing}" data-testid="open-existing-company">Open this company</a>{/if}
 			{#if similar}
@@ -152,9 +165,11 @@
 				<Field label="Country" optional error={errors.country}>
 					{#snippet children(a)}<Select bind:value={country} options={countries} placeholder="Not known" testid="new-company-country" {...a.kit} />{/snippet}
 				</Field>
-				<Field label="Industry (segment)" width="full" optional error={errors.segment}>
-					{#snippet children(a)}<input class="input" bind:value={segment} autocomplete="off" placeholder="Home appliances" {...a.input} data-testid="new-company-segment" />{/snippet}
-				</Field>
+				{#if !client}
+					<Field label="Industry (segment)" width="full" optional error={errors.segment}>
+						{#snippet children(a)}<input class="input" bind:value={segment} autocomplete="off" placeholder="Home appliances" {...a.input} data-testid="new-company-segment" />{/snippet}
+					</Field>
+				{/if}
 			</div>
 		</details>
 		<FormMessage message={error} />

@@ -1,41 +1,19 @@
 <script lang="ts">
-	import { postJson } from '$lib/api/client';
-	import { COMPANY_MESSAGES } from '$lib/admin/errors';
-	import Dialog from '$lib/ui/Dialog.svelte';
+	import { invalidateAll } from '$app/navigation';
+	import AddCompany from '$lib/sales/companies/AddCompany.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
-	import Field from '$lib/ui/Field.svelte';
-	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
-	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 
 	let { data } = $props();
 
-	// ---- add a company ----
+	// ---- add a company: the one Add company dialog (17 Dec), making a client here ----
 	let adding = $state(false);
-	let name = $state('');
-	let message = $state('');
-	const mutator = createMutator();
-
-	async function add(event: SubmitEvent) {
-		event.preventDefault();
-		message = '';
-		const added = name.trim();
-		// One submit rule for every form dialog (review 4.6): always pressable, checked on press.
-		if (!added) {
-			message = 'Write the company name.';
-			return;
-		}
-		const result = await mutator.run(() => postJson(fetch, '/api/companies', { name: added }), {
-			messages: COMPANY_MESSAGES,
-			done: `${added} added`,
-			onOk: () => {
-				name = '';
-				adding = false;
-			}
-		});
-		message = messageOf(result);
+	function added(_id: string, name: string) {
+		toast(`${name} added`);
+		void invalidateAll();
 	}
 
 	/** From 10 clients a search box finds one by name. */
@@ -74,26 +52,11 @@
 	{/each}
 </List>
 
-<Dialog bind:open={adding} title="Add a company" dirty={name.trim() !== ''}>
-	<form onsubmit={add} novalidate>
-		<Field label="Company name">
-			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={name} autocomplete="off" {...a.input} />{/snippet}
-		</Field>
-		<FormMessage {message} />
-		<div class="ui-dialog__actions">
-			<button type="button" class="btn quiet" onclick={() => (adding = false)}>Cancel</button>
-			<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Add company</button>
-		</div>
-	</form>
-</Dialog>
+<AddCompany bind:open={adding} client onsaved={added} />
 
 <style>
 	.search {
 		max-width: 24rem;
 		margin: 0 0 var(--space-4);
-	}
-	form {
-		display: grid;
-		gap: var(--space-4);
 	}
 </style>
