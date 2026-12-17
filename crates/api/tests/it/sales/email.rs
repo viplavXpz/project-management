@@ -938,19 +938,24 @@ async fn a_reply_from_beyond_the_2000_most_recent_people_is_kept(pool: PgPool) {
     assert!(g.needs_email(oldest).await);
 }
 
+/// Review of 17 Dec: "Email the brochure" sends nothing without the PDF, so the lead page names
+/// the Brochure template only once it has a file, and the one with the PDF when two match.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_lead_page_names_the_brochure_template_while_it_is_offered(pool: PgPool) {
+async fn the_lead_page_names_the_brochure_template_only_with_its_pdf(pool: PgPool) {
     let g = g_harness(pool).await;
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
     let s = g.h.session_for(g.w.rep_a).await;
     let uri = format!("/api/sales/people/{anita}");
-    let res = g.req(Method::GET, &uri, &s, None, None).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    let id = template_id(&g, "Brochure").await;
-    let detail = body_json(res).await;
-    assert_eq!(detail["brochure_template_id"], id.as_str());
+    let detail_of = async || {
+        let res = g.req(Method::GET, &uri, &s, None, None).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        body_json(res).await
+    };
+    // Every studio has "Brochure", but with no PDF there is nothing to send.
+    let detail = detail_of().await;
+    assert!(detail["brochure_template_id"].is_null(), "{detail}");
     assert!(detail.get("brochure_ready").is_none());
-    // Switched off: no "Email the brochure".
+    // Another switched-on template matching the name, with the PDF: that one, whatever the ids.
     let lead = g.h.session_for(g.w.lead).await;
     let res = g
         .req(
@@ -959,13 +964,185 @@ async fn the_lead_page_names_the_brochure_template_while_it_is_offered(pool: PgP
             &lead,
             None,
             Some(json!({ "templates": [
-            { "id": id, "name": "Brochure", "subject": "S", "body": "B", "active": false }
+            { "name": "brochure ", "subject": "S", "body": "B", "active": true }
         ] })),
         )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
-    let res = g.req(Method::GET, &uri, &s, None, None).await;
-    assert!(body_json(res).await["brochure_template_id"].is_null());
+    let other = template_id(&g, "brochure").await;
+    let (status, _) = add_file(&g, &lead, &other, "Reel.pdf", b"%PDF-1.4 reel".to_vec()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail_of().await["brochure_template_id"], other.as_str());
+    // The PDF on "Brochure" too: still one answer, the same on every read.
+    let (id, _) = brochure_with_pdf(&g).await;
+    let first = detail_of().await["brochure_template_id"].clone();
+    assert!(first == json!(id) || first == json!(other), "{first}");
+    assert_eq!(detail_of().await["brochure_template_id"], first);
+    // Switched off: no "Email the brochure" from that one.
+    for t in [&id, &other] {
+        let name = if *t == id { "Brochure" } else { "brochure" };
+        let res = g
+            .req(
+                Method::PUT,
+                "/api/sales/email/templates",
+                &lead,
+                None,
+                Some(json!({ "templates": [
+                { "id": t, "name": name, "subject": "S", "body": "B", "active": false }
+            ] })),
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+    assert!(detail_of().await["brochure_template_id"].is_null());
+}
+
+/// Review of 17 Dec (1): a large send can outlast the request time limit. The email must not be
+/// lost or sent twice: the answer says it is still going (202), it is recorded once Gmail
+/// answers, and another Send meanwhile is refused.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_send_past_the_time_limit_is_kept_and_not_sent_twice(pool: PgPool) {
+    let g = super::google_connect::g_harness_with(pool, |c| c.request_timeout_secs = 4).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.mail.delay_sends(Some(std::time::Duration::from_secs(6)));
+    let (status, body) = g.send(&s, anita, hello(), Some("k-slow")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "sending");
+    // A second Send (a new key) while it goes: refused, nothing more sent.
+    g.mail.delay_sends(None);
+    let (status, body) = g.send(&s, anita, hello(), Some("k-again")).await;
+    assert_eq!(
+        (status, body["code"].clone()),
+        (StatusCode::CONFLICT, json!("request_in_progress"))
+    );
+    // Gmail answers: the email is on the timeline, once.
+    let mut lines = Vec::new();
+    for _ in 0..60 {
+        lines = g.timeline(anita).await;
+        if !lines.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(lines, vec!["Email sent: Films for Brightleaf"]);
+    assert_eq!(g.mail.sent().len(), 1);
+    // The same key again: the first answer, not a second email.
+    let (status, body) = g.send(&s, anita, hello(), Some("k-slow")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(g.mail.sent().len(), 1);
+}
+
+/// Review of 17 Dec (1): the person, the connection and a replay are checked before a byte of
+/// the template's files is read.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_files_are_read_only_after_the_checks(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (id, _) = brochure_with_pdf(&g).await;
+    let body = json!({ "subject": "Brochure", "body": "Here it is.", "template_id": id });
+    let (status, first) = g.send(&s, anita, body.clone(), Some("k-1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    // The file's bytes go missing from the store.
+    let key: String = sqlx::query_scalar(
+        "select a.object_key from app.sales_attachments a \
+         join app.sales_email_template_files f on f.attachment_id = a.id",
+    )
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    g.h.state.storage.delete(&key).await.unwrap();
+    // A replay answers the first answer without reading them.
+    let (status, again) = g.send(&s, anita, body.clone(), Some("k-1")).await;
+    assert_eq!((status, &again), (StatusCode::CREATED, &first));
+    // A person who cannot be emailed is refused for that, not for the missing bytes.
+    sqlx::query("update app.sales_people set email_opt_out = true where id = $1")
+        .bind(anita.as_uuid())
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let (status, b) = g.send(&s, anita, body, Some("k-2")).await;
+    assert_eq!(
+        (status, b["code"].clone()),
+        (StatusCode::CONFLICT, json!("opted_out"))
+    );
+    assert_eq!(g.mail.sent().len(), 1);
+}
+
+/// Review of 17 Dec (6): Gmail refusing an email as too large is the files' size, said as such
+/// (422 `files_too_large`), not "Google did not answer"; the key is free for a smaller try.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gmail_refusing_a_large_email_is_files_too_large(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.mail.refuse_large(true);
+    let (status, b) = g.send(&s, anita, hello(), Some("k-big")).await;
+    assert_eq!(
+        (status, b["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("files_too_large")),
+        "{b}"
+    );
+    g.mail.refuse_large(false);
+    let (status, _) = g.send(&s, anita, hello(), Some("k-big")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(g.mail.sent().len(), 1);
+}
+
+/// Review of 17 Dec (7): an email with files says so in the brief's "Sent" line.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_email_with_files_names_them_in_the_brief(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (id, _) = brochure_with_pdf(&g).await;
+    let body = json!({ "subject": "Our brochure", "body": "Here it is.", "template_id": id });
+    assert_eq!(g.send(&s, anita, body, None).await.0, StatusCode::CREATED);
+    let res = g
+        .req(
+            Method::GET,
+            &format!("/api/sales/people/{anita}"),
+            &s,
+            None,
+            None,
+        )
+        .await;
+    let detail = body_json(res).await;
+    assert_eq!(
+        detail["sent"][0]["what"], "Email · Xperienz brochure.pdf",
+        "{detail}"
+    );
+    assert_eq!(detail["sent"][0]["files"], json!(["Xperienz brochure.pdf"]));
+}
+
+/// Review of 17 Dec (8): two uploads at once cannot pass a template's limit together.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_uploads_at_once_cannot_pass_the_limit_together(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let id = template_id(&g, "Brochure").await;
+    let mut nine = b"%PDF-1.4".to_vec();
+    // 9.5 MiB each: either fits alone, the two together do not.
+    nine.resize(9 * 1024 * 1024 + 512 * 1024, b'x');
+    let (a, b) = tokio::join!(
+        add_file(&g, &lead, &id, "one.pdf", nine.clone()),
+        add_file(&g, &lead, &id, "two.pdf", nine)
+    );
+    let mut codes = [a.0, b.0];
+    codes.sort();
+    assert_eq!(
+        codes,
+        [StatusCode::OK, StatusCode::PAYLOAD_TOO_LARGE],
+        "{} / {}",
+        a.1,
+        b.1
+    );
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_template_files")
+            .await,
+        1
+    );
 }
 
 // ---- CRM feedback, 14 Dec: the follow-up template and a due Email next action ----

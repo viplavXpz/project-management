@@ -1,14 +1,17 @@
 //! The files an email template can carry (17 Dec 2026): a PDF such as the brochure, office
 //! documents and pictures. Sent from the rep's own Gmail, so Gmail's limit decides the sizes.
 //!
-//! Gmail takes 25 MB of attachments in one email, and a file grows by a third on the way (MIME
-//! base64). A template's files together stay under [`TEMPLATE_MAX_BYTES`] (18 MB, about 24 MB
-//! once encoded), one file under [`FILE_MAX_BYTES`].
+//! Gmail takes 25 MB in one email, and a file grows by a third on the way (MIME base64 with
+//! line breaks). A template's files together stay under [`TEMPLATE_MAX_BYTES`] (17 MiB, about
+//! 24.4 MB once encoded), one file under [`FILE_MAX_BYTES`]; a whole message is checked against
+//! [`MESSAGE_MAX_BYTES`] before it goes.
 
 /// One file (the brochure's old limit).
 pub const FILE_MAX_BYTES: usize = 15 * 1024 * 1024;
-/// All of one template's files together.
-pub const TEMPLATE_MAX_BYTES: i64 = 18 * 1024 * 1024;
+/// All of one template's files together (review of 17 Dec: 18 MiB was about 25.8 MB encoded).
+pub const TEMPLATE_MAX_BYTES: i64 = 17 * 1024 * 1024;
+/// The largest whole message sent (headers, text and the encoded files): Gmail's 25 MB.
+pub const MESSAGE_MAX_BYTES: usize = 25_000_000;
 /// Files on one template.
 pub const TEMPLATE_MAX_FILES: usize = 10;
 

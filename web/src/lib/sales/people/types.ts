@@ -91,8 +91,11 @@ export interface LastCall {
 export interface SentItem {
 	at: string;
 	channel: 'email' | 'whatsapp' | string;
+	/** "Email · Brochure.pdf" for an email with files (review, 17 Dec). */
 	what: string;
 	brochure: boolean;
+	/** The template's files an email carried. */
+	files?: string[];
 }
 
 /** One of the studio's projects for the company, as sales sees it. */

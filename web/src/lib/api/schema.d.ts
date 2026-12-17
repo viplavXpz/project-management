@@ -3585,7 +3585,7 @@ export interface paths {
          *     file. Added to the template's files; answers the template. A PDF, an office document (Word,
          *     Excel, PowerPoint) or a picture, known by its name and its first bytes (`422
          *     unsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and
-         *     18 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.
+         *     17 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.
          */
         post: operations["upload_file"];
         delete?: never;
@@ -3649,10 +3649,12 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the
-         *     files of the template it started from (all, or the `attachment_ids` kept).
+         *     files of the template it started from (all, or the `attachment_ids` kept). `202 {state:
+         *     "sending"}` when Gmail is still taking it as the request's time runs out (it is recorded
+         *     once Gmail has it).
          *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
-         *     `bounced`, `request_in_progress`. `422`: `invalid_subject`, `invalid_body`,
-         *     `unknown_attachment`, `files_too_large`.
+         *     `bounced`, `request_in_progress` (this key, or another send to the person, still going).
+         *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.
          */
         post: operations["send_email"];
         delete?: never;
@@ -4052,8 +4054,8 @@ export interface paths {
          * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
          *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
          *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
-         *     text to copy. `409 {code}` as for email (nothing changes),
-         *     and `no_email` when the person has no address (book with `invite_person: false` instead).
+         *     text to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep
+         *     already has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).
          */
         post: operations["book_meeting"];
         delete?: never;
@@ -7608,6 +7610,18 @@ export interface components {
              * @description A thread of the caller's own (reply in it).
              */
             thread_id?: string | null;
+        };
+        /**
+         * @description The answer while Gmail is still taking a large email: `202 {state: "sending", to}`. The send
+         *     goes on and is recorded (on the timeline, in its thread) once Gmail has it; a failure is
+         *     written on the timeline too. Another Send to the person meanwhile is `409
+         *     request_in_progress`.
+         */
+        EmailSending: {
+            /** @description `sending`. */
+            state: string;
+            /** @description The address it goes to. */
+            to: string;
         };
         EmailState: {
             address?: string | null;
@@ -11834,7 +11848,12 @@ export interface components {
             brochure: boolean;
             /** @description `email` or `whatsapp`. */
             channel: string;
-            /** @description "Brochure (Studio reel)", a template's name, "“Subject”", "Message". */
+            /** @description The template's files an email carried (since 17 Dec). */
+            files: string[];
+            /**
+             * @description "Brochure (Studio reel)", "Email · Brochure.pdf", a template's name, "“Subject”",
+             *     "Message".
+             */
             what: string;
         };
         SetCallingUser: {
@@ -23030,6 +23049,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SentEmail"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailSending"];
                 };
             };
             404: {

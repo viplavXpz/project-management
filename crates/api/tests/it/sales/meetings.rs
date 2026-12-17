@@ -182,6 +182,33 @@ async fn booking_a_lead_in_a_meeting_status_keeps_it_and_moves_its_time(pool: Pg
     );
 }
 
+/// Review of 17 Dec (2): a second meeting for a person who already has one coming up with the
+/// same rep is refused (409 `already_booked`): no second Google event. Moving it is the way.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_second_upcoming_meeting_is_refused(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, _) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let later = at() + chrono::Duration::days(1);
+    let (status, b) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": later, "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(
+        (status, b["code"].clone()),
+        (StatusCode::CONFLICT, json!("already_booked")),
+        "{b}"
+    );
+    assert_eq!(g.cal.events().len(), 1);
+    assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(at())));
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_person_in_another_zone_sees_both_times(pool: PgPool) {
     let g = g_harness(pool).await;

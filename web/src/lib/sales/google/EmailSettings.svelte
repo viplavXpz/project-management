@@ -313,7 +313,7 @@
 					Add files
 					<input class="visually-hidden" type="file" multiple accept={ACCEPT} onchange={(e) => upload(e.currentTarget)} data-testid="template-file-input" />
 				</label>
-				<p class="muted">Up to 15 MB a file and 18 MB together: Gmail's limit for one email.</p>
+				<p class="muted">Up to 15 MB a file and 17 MB together: Gmail's limit for one email.</p>
 			{/if}
 		</div>
 		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.active} data-testid="email-active" /> The team can send it</label>

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { errorText } from '$lib/admin/errors';
-import { GOOGLE_REFUSALS, defaultStart, givenStart, inputsFor, instantOf, onceOnly, resultOf, whenText } from './book-meeting';
+import { GOOGLE_REFUSALS, canBook, defaultStart, givenStart, inputsFor, instantOf, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
 
 describe('book a meeting', () => {
 	it('the_default_time_is_the_next_half_hour', () => {
@@ -82,5 +82,25 @@ describe('the meeting date is asked once (17 Dec)', () => {
 	it('says the chosen day and time in one line', () => {
 		expect(whenText('2026-12-18', '15:00')).toBe('Fri 18 Dec at 15:00');
 		expect(whenText('bad', '15:00')).toBe('15:00');
+	});
+});
+
+describe('no second meeting from the lead page (review, 17 Dec)', () => {
+	const at = '2026-12-18T09:30:00Z';
+
+	it('starts from the meeting a status set, never from a meeting already booked', () => {
+		expect(meetingPreset({ lane: 'meeting', meeting_at: at, meeting_id: null }, 'Asia/Kolkata')).toEqual({ day: '2026-12-18', time: '15:00' });
+		expect(meetingPreset({ lane: 'meeting', meeting_at: at, meeting_id: 'm1' }, 'Asia/Kolkata')).toEqual({ day: '', time: '' });
+		expect(meetingPreset({ lane: 'working', meeting_at: at, meeting_id: null }, 'Asia/Kolkata')).toEqual({ day: '', time: '' });
+	});
+
+	it('offers Book meeting only while nothing is booked', () => {
+		expect(canBook({ meeting_id: null })).toBe(true);
+		expect(canBook({})).toBe(true);
+		expect(canBook({ meeting_id: 'm1' })).toBe(false);
+	});
+
+	it('says why a second booking was refused', () => {
+		expect(GOOGLE_REFUSALS.already_booked).toMatch(/already has a meeting booked/);
 	});
 });

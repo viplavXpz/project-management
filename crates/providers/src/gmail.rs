@@ -115,6 +115,9 @@ pub enum MailError {
     Unavailable(String),
     #[error("gmail rejected the request: {0}")]
     Rejected(String),
+    /// The message is larger than Gmail takes (`413`).
+    #[error("gmail refused the message as too large")]
+    TooLarge,
 }
 
 #[async_trait]
@@ -433,6 +436,7 @@ impl HttpGmail {
             200..=299 => Err(MailError::Rejected("answer too large".into())),
             401 => Err(MailError::Unauthorized),
             404 => Err(MailError::NotFound),
+            413 => Err(MailError::TooLarge),
             429 | 500.. => Err(MailError::Unavailable(format!("status {status}"))),
             _ => Err(MailError::Rejected(format!("status {status}"))),
         }
@@ -614,6 +618,10 @@ struct FakeMailState {
     sent: Vec<(String, OutMail)>,
     searches: Vec<String>,
     fail_sends: bool,
+    /// Every send takes this long first (a large upload).
+    send_delay: Option<Duration>,
+    /// Gmail refuses every send as too large (`413`).
+    refuse_large: bool,
 }
 
 /// In-memory mailboxes keyed by address. The token names its mailbox
@@ -701,6 +709,16 @@ impl FakeMailbox {
         self.state.lock().unwrap().fail_sends = on;
     }
 
+    /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
+    pub fn delay_sends(&self, d: Option<Duration>) {
+        self.state.lock().unwrap().send_delay = d;
+    }
+
+    /// Gmail refuses every send as too large, as its upload endpoint does past 35 MB.
+    pub fn refuse_large(&self, on: bool) {
+        self.state.lock().unwrap().refuse_large = on;
+    }
+
     /// Empty every mailbox (a browser test's fresh world). The history and id counters keep
     /// counting, so nothing from before is ever named again.
     pub fn forget_all(&self) {
@@ -718,11 +736,18 @@ impl FakeMailbox {
 impl Mailbox for FakeMailbox {
     async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError> {
         let email = Self::mailbox_of(token)?;
+        let delay = self.state.lock().unwrap().send_delay;
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         {
             let mut s = self.state.lock().unwrap();
             Self::open(&mut s, token)?;
             if s.fail_sends {
                 return Err(MailError::Unavailable("fake outage".into()));
+            }
+            if s.refuse_large {
+                return Err(MailError::TooLarge);
             }
             s.sent.push((email.clone(), mail.clone()));
         }
@@ -854,6 +879,23 @@ mod tests {
         assert!(raw.contains("filename=\"brochure.pdf\""));
         assert!(raw.contains(&STANDARD.encode(b"%PDF-1.4")));
         assert!(raw.trim_end().ends_with(&format!("--{BOUNDARY}--")));
+    }
+
+    #[test]
+    fn a_template_at_its_limit_fits_in_one_gmail_message() {
+        // Review of 17 Dec (6): 18 MiB of files was about 25.8 MB once encoded; at 17 MiB the
+        // whole message stays under Gmail's 25 MB.
+        let mut m = mail();
+        m.attachments = vec![OutAttachment {
+            file_name: "brochure.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: vec![b'x'; domain::sales::google::files::TEMPLATE_MAX_BYTES as usize],
+        }];
+        let size = build_rfc822(&m).len();
+        assert!(
+            size <= domain::sales::google::files::MESSAGE_MAX_BYTES,
+            "{size}"
+        );
     }
 
     #[test]

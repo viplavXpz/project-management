@@ -424,9 +424,12 @@ pub struct SentView {
     pub at: DateTime<Utc>,
     /// `email` or `whatsapp`.
     pub channel: String,
-    /// "Brochure (Studio reel)", a template's name, "“Subject”", "Message".
+    /// "Brochure (Studio reel)", "Email · Brochure.pdf", a template's name, "“Subject”",
+    /// "Message".
     pub what: String,
     pub brochure: bool,
+    /// The template's files an email carried (since 17 Dec).
+    pub files: Vec<String>,
 }
 
 /// One of the studio's projects for the company, as sales sees it (name, stage, delivery).
@@ -623,9 +626,10 @@ async fn person_detail(
         .into_iter()
         .map(|x| SentView {
             at: x.at,
-            what: domain::sales::crm::brief::sent_what(&x.kind, &x.summary, x.brochure),
+            what: domain::sales::crm::brief::sent_what(&x.kind, &x.summary, x.brochure, &x.files),
             channel: x.kind,
             brochure: x.brochure,
+            files: x.files,
         })
         .collect();
     if let Some(co) = row.company_id {

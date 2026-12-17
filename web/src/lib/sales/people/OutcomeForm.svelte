@@ -21,6 +21,7 @@
 	 *   typed stays (review focus 2).
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { sendJson } from '$lib/api/client';
@@ -35,6 +36,7 @@
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import { whenText } from '../google/book-meeting';
+	import { emailBrochure } from '../google/brochure';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
@@ -53,7 +55,9 @@
 		saveWhy,
 		savePlan,
 		statusKeys,
-		statusNote
+		statusNote,
+		bookedPick,
+		extrasBook
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
@@ -109,6 +113,7 @@
 	} = $props();
 
 	const mutator = useMutator();
+	const brochure = $derived(emailBrochure(person, (page.data.me?.sales_caps ?? []).includes('sales.settings')));
 	const kind = $derived(editing ? (editing.kind === 'call' ? 'either' : 'connected') : formFor(pending?.connected));
 	/** "Call from my phone" on a laptop (review 8.1): nothing is picked until the rep says how the
 	 *  call went, so Ctrl+Enter can never log a no-answer before the phone has rung. A phone's
@@ -277,6 +282,13 @@
 	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
 
 	function pick(def: StatusDef) {
+		// Booked from this form: only a meeting status keeps the lead and the calendar in step
+		// (the keys 1 to 6 come here too).
+		const refused = bookedPick(bookedAt, def);
+		if (refused) {
+			error = refused;
+			return;
+		}
 		const choice = statusChoice(def.code, person.company_id);
 		if (choice !== 'status') {
 			chosen = null;
@@ -652,7 +664,7 @@
 								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
 								<!-- Mounted while the meeting status is chosen, so its "Meeting booked" window stays
 								     open after booking; its button goes once booked. -->
-								<BookMeeting personId={person.id} button={!bookedAt} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} onbooked={booked} />
+								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} onbooked={booked} />
 							</div>
 						</div>
 					{/if}
@@ -667,12 +679,24 @@
 			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
 				<span class="label">Also</span>
-				{#if onemailbrochure && person.brochure_template_id}
-					<button type="button" class="btn quiet" onclick={onemailbrochure} data-testid="email-brochure">Email the brochure</button>
+				{#if onemailbrochure}
+					<!-- Greyed with the reason until the Brochure template has its PDF (review, 17 Dec). -->
+					<button
+						type="button"
+						class="btn quiet"
+						aria-disabled={brochure.ready ? undefined : 'true'}
+						aria-describedby={brochure.ready ? undefined : `brochure-why-${person.id}`}
+						onclick={() => brochure.ready && onemailbrochure?.()}
+						data-testid="email-brochure">Email the brochure</button
+					>
+					{#if brochure.why}
+						{#if brochure.href}<a class="why" id="brochure-why-{person.id}" href={brochure.href} data-testid="brochure-why">{brochure.why}</a
+							>{:else}<span class="why" id="brochure-why-{person.id}" data-testid="brochure-why">{brochure.why}</span>{/if}
+					{/if}
 				{/if}
 				<!-- Always mounted (its window outlives the switch to the meeting status a booking makes);
 				     its button steps aside while a meeting status waits for its own Book meeting. -->
-				<BookMeeting personId={person.id} button={chosen?.lane !== 'meeting' || bookedAt !== null} onbooked={booked} />
+				<BookMeeting personId={person.id} button={extrasBook(chosen, bookedAt, person.meeting_id)} onbooked={booked} />
 			</div>
 		{/if}
 		{#if error}<FormMessage message={error} />{/if}
@@ -897,6 +921,11 @@
 	}
 	.time {
 		min-width: 9rem;
+	}
+	.why {
+		align-self: center;
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.booked {
 		align-self: center;

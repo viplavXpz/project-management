@@ -69,3 +69,11 @@ export function sendBlock(
 	if (draft.body.trim() === '') return 'Write a message.';
 	return null;
 }
+
+/** A template would replace words the rep typed (anything but what the last template put there,
+ *  untouched): ask first (review, 17 Dec). */
+export function overwritesDraft(current: { subject: string; body: string }, applied: { subject: string; body: string } | null): boolean {
+	if (current.subject.trim() === '' && current.body.trim() === '') return false;
+	if (!applied) return true;
+	return current.subject !== applied.subject || current.body !== applied.body;
+}

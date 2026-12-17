@@ -111,6 +111,23 @@ export function whenText(day: string, time: string): string {
 	return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} at ${time}`;
 }
 
+/** Book meeting from the lead page starts from the meeting a status set (asked once, 17 Dec),
+ *  never from one already booked: that one is moved from the meeting line (review, 17 Dec). */
+export function meetingPreset(
+	p: { lane: string; meeting_at?: string | null; meeting_id?: string | null },
+	zone: string
+): { day: string; time: string } {
+	if (p.lane !== 'meeting' || !p.meeting_at || p.meeting_id) return { day: '', time: '' };
+	const { date, time } = inputsFor(new Date(p.meeting_at), zone);
+	return { day: date, time };
+}
+
+/** Book meeting is offered while the lead has no booked meeting coming (the server refuses a
+ *  second one: `409 already_booked`). */
+export function canBook(p: { meeting_id?: string | null }): boolean {
+	return !p.meeting_id;
+}
+
 /** "15:30" in `zone` (the app's one 24-hour clock, review 2.2). */
 export function clockIn(at: Date, zone?: string | null): string {
 	return clockAt(at, zoneOrLocal(zone));
@@ -163,5 +180,6 @@ export function shownMeetings(
  *  an outage says the meeting was not booked. */
 export const GOOGLE_REFUSALS: Record<string, string> = {
 	calendar_refused: 'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.',
-	google_unavailable: 'Google Calendar did not answer. The meeting was not booked. Try again in a moment.'
+	google_unavailable: 'Google Calendar did not answer. The meeting was not booked. Try again in a moment.',
+	already_booked: 'This lead already has a meeting booked. Move it from the meeting line instead.'
 };

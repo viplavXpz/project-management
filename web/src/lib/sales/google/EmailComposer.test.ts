@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTemplate, sendBlock, sendRequest, unknownWarning, type TemplateChoice } from './composer';
+import { applyTemplate, overwritesDraft, sendBlock, sendRequest, unknownWarning, type TemplateChoice } from './composer';
 import { fileProblem, sizeText } from './files';
 
 const intro: TemplateChoice = {
@@ -75,9 +75,20 @@ describe('a template’s files (17 Dec: the brochure is the "Brochure" template)
 	it('a_file_is_refused_before_upload_with_the_reason', () => {
 		expect(fileProblem({ name: 'setup.exe', size: 10 }, [])).toMatch(/cannot be sent/);
 		expect(fileProblem({ name: 'big.pdf', size: 16 * 1024 * 1024 }, [])).toBe('big.pdf is larger than 15 MB.');
-		expect(fileProblem({ name: 'more.pdf', size: 9 * 1024 * 1024 }, [{ ...pdf, bytes: 10 * 1024 * 1024 }])).toMatch(/Gmail sends 18 MB/);
+		expect(fileProblem({ name: 'more.pdf', size: 9 * 1024 * 1024 }, [{ ...pdf, bytes: 10 * 1024 * 1024 }])).toMatch(/Gmail sends 17 MB/);
 		expect(fileProblem({ name: 'Deck.PPTX', size: 1024 }, [pdf])).toBeNull();
 		expect(sizeText(40 * 1024)).toBe('40 KB');
 		expect(sizeText(2 * 1024 * 1024)).toBe('2.0 MB');
+	});
+});
+
+describe('the draft the rep typed (review, 17 Dec)', () => {
+	it('asks before a template replaces words the rep wrote', () => {
+		expect(overwritesDraft({ subject: '', body: '' }, null)).toBe(false);
+		expect(overwritesDraft({ subject: 'Hi', body: '' }, null)).toBe(true);
+		expect(overwritesDraft({ subject: '', body: 'Some words' }, null)).toBe(true);
+		// What a template put there, untouched, can go without asking.
+		expect(overwritesDraft({ subject: 'Films', body: 'Hi Anita' }, { subject: 'Films', body: 'Hi Anita' })).toBe(false);
+		expect(overwritesDraft({ subject: 'Films', body: 'Hi Anita, see you' }, { subject: 'Films', body: 'Hi Anita' })).toBe(true);
 	});
 });
