@@ -3193,6 +3193,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/apollo/rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether Apollo is set up and what a credit buys, for a lead not yet added. `sales.import`
+         *     only (anyone else `404`); never calls Apollo.
+         */
+        get: operations["rates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/assign": {
         parameters: {
             query?: never;
@@ -5050,6 +5070,18 @@ export interface components {
         ApolloPreviewBody: {
             apollo_list_id: string;
         };
+        /**
+         * @description What one lead would cost before it exists (Add lead's "Find their number and email with
+         *     Apollo", 17 Dec): nothing is spent and Apollo is not called.
+         */
+        ApolloRates: {
+            /** @description As [`FetchPreview::phones_reachable`]: false finds the email only. */
+            phones_reachable: boolean;
+            /** @description Credits per email and per phone number. */
+            rates: components["schemas"]["ApolloCredits"];
+            /** @description `APOLLO_API_KEY` is set: false hides the tick. */
+            set_up: boolean;
+        };
         ApplyBody: {
             /**
              * Format: date
@@ -6721,11 +6753,18 @@ export interface components {
         };
         CreatePerson: {
             /**
+             * @description Refuse a new company whose name is near one the caller sees (`409 similar` with its
+             *     `id` and `name`, as Add company): Add lead asks "Looks like Nord Home. Use that?", then
+             *     sends again without this to keep the new name.
+             */
+            check_company?: boolean;
+            /**
              * @description Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
              *     keeping it as typed: Add person asks first, then "Add anyway" sends it without this
              *     (review 9.4).
              */
             check_phones?: boolean;
+            company?: null | components["schemas"]["NewLeadCompany"];
             /**
              * Format: uuid
              * @description An existing company of the caller's.
@@ -6733,12 +6772,32 @@ export interface components {
             company_id?: string | null;
             /** @description Or a company by name: the caller's own of that name, else a new one. */
             company_name?: string | null;
+            /**
+             * @description Where the lead came from ("Referral"), at most 500 characters; left out or empty:
+             *     "Added by hand".
+             */
+            data_source?: string | null;
             email?: string | null;
             job_title?: string | null;
             linkedin_url?: string | null;
+            /**
+             * Format: uuid
+             * @description A list for the lead (the pool's top-up reads lists in order): only with `sales.assign`
+             *     (anyone else `404`); a list that does not exist `404`.
+             */
+            list_id?: string | null;
             location?: string | null;
             name: string;
             next_action?: null | components["schemas"]["NextActionBody"];
+            /** @description The lead's first note (Activity, and the brief's "Last note"), at most 4,000 characters. */
+            note?: string | null;
+            /**
+             * Format: uuid
+             * @description The rep who gets the lead (Add lead, 17 Dec): only with `sales.assign` (the sales lead,
+             *     Admins; anyone else `404`), and only a sales rep (`422 not_a_rep`). Left out or `null`:
+             *     the creator's own lead, or for the sales lead and Admins the unassigned pool, as before.
+             */
+            owner_id?: string | null;
             phones?: components["schemas"]["PhoneBody"][];
         };
         CreateProject: {
@@ -7393,7 +7452,7 @@ export interface components {
              * Format: int64
              * @description Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can
              *     match them by surely (imported before Apollo's person id was kept, with no LinkedIn
-             *     address: import their list again).
+             *     address: import their list again; added by hand with no LinkedIn address).
              */
             skipped: number;
             /**
@@ -8895,6 +8954,13 @@ export interface components {
             /** Format: date */
             suggested_date: string;
         };
+        /** @description A new company's facts, given with its first lead. */
+        NewLeadCompany: {
+            /** @description A two-letter country code ("IN"); left out, the location's country when it names one. */
+            country?: string | null;
+            location?: string | null;
+            website?: string | null;
+        };
         NewLoggedBody: {
             anchor: components["schemas"]["AnchorBody"];
             body: string;
@@ -9363,8 +9429,8 @@ export interface components {
         PatchPerson: {
             /**
              * Format: uuid
-             * @description An existing company of the caller's (a rep: one they own); `null` removes the company.
-             *     The sales lead may choose any: the person then goes to that company's owner.
+             * @description An existing company the caller sees; `null` removes the company. A company has no owner
+             *     (15 Dec): the lead's rep stays the same.
              */
             company_id?: string | null;
             /**
@@ -21414,6 +21480,32 @@ export interface operations {
             };
         };
     };
+    rates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApolloRates"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     assign: {
         parameters: {
             query?: never;
@@ -23627,19 +23719,21 @@ export interface operations {
                     "application/json": components["schemas"]["IdResponse"];
                 };
             };
+            /** @description the company or list is gone, or owner_id / list_id without sales.assign */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description duplicate (names the person) or with_sales_team */
+            /** @description duplicate (names the person), with_sales_team, or similar (with check_company: names the near company) */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
