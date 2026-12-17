@@ -286,7 +286,8 @@ async fn preview_counts_new_repeats_and_no_number(pool: PgPool) {
     // have no number; one has a number that is no number.
     assert_eq!(
         p["counts"],
-        json!({ "new": 26, "repeats": 1, "no_number": 2, "review": 1, "empty": 0 })
+        json!({ "new": 26, "repeats": 1, "no_number": 2, "review": 1, "empty": 0,
+                "in_file": 1, "nothing_new": 0, "remembered": 0 })
     );
     // Someone already here by email turns a new row into a repeat.
     let mut c = l.h.db.admin.acquire().await.unwrap();

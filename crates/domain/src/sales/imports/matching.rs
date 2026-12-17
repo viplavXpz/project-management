@@ -914,6 +914,7 @@ mod tests {
         );
         // A number that is not a number waits, never dropped by the merge.
         let mut bad = bare.clone();
+        bad.corporate_phone = None;
         bad.raw_phone = Some("98765 0042".into());
         assert_eq!(decide(&bad, &i), Match::Review(ReviewReason::BadNumber));
         // Another company is another person.
