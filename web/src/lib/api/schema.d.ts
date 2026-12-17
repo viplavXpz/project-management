@@ -7351,7 +7351,8 @@ export interface components {
              *     `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
              *     (`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects
              *     have that name and none is a client: one `use_company` suggestion each),
-             *     `unknown_helper_draft`. Not blocking: `company_exists`,
+             *     `unknown_helper_draft`, `draft_used` (the helper's draft already made a project),
+             *     `draft_expired`. Not blocking: `company_exists`,
              *     `company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,
              *     `delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,
              *     `nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`.
