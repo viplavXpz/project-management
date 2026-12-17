@@ -43,6 +43,8 @@
 	const base = $derived(`/api/projects/${encodeURIComponent(id)}`);
 	let message = $state('');
 	let about = $state('');
+	/** The studio-late dialog: the day it now comes, and (agreed dates) why and whether agreed. */
+	let dating = $state<Suggestion | null>(null);
 
 	/** Studio late: the day picked, and the moves worked out to it. */
 	let expected = $state<Record<string, string>>({});
@@ -176,7 +178,7 @@
 			<p class="quiet">No reminders go to {client}, and nothing counts as late while it is on hold.</p>
 		</div>
 		{#if delays.can_pause && delays.resume && !readOnly}
-			<button type="button" class="btn" onclick={() => ((resuming = true), (resumeMessage = ''))}>Resume…</button>
+			<button type="button" class="btn quiet" onclick={() => ((resuming = true), (resumeMessage = ''))}>Resume…</button>
 		{/if}
 	</section>
 {/if}
@@ -186,26 +188,6 @@
 	<section class="banner" class:studio={s.cause === 'studio_late'} data-testid="delay-suggestion" data-cause={s.cause} aria-label={suggestionTitle(s, client)}>
 		<h2>{suggestionTitle(s, client)}</h2>
 		<p class="quiet">{suggestionLine(s, today)}</p>
-		{#if s.cause === 'studio_late' && !readOnly}
-			<div class="fields">
-				<Field label="We now expect it" width="date">
-					{#snippet children(a)}<DatePicker value={expected[s.subject] ?? s.expected_on ?? ''} min={today} label="We now expect it" onValueChange={(v) => pickDay(s0, v ?? '')} {...a.kit} />{/snippet}
-				</Field>
-				{#if s.asks_client}
-					<Field label="Why, for {client}" optional width="full">
-						{#snippet children(a)}<input class="input" type="text" maxlength="500" placeholder="We need a little more time on {s.milestone_name} to get it right." bind:value={reason[s.subject]} {...a.input} />{/snippet}
-					</Field>
-					<Field label="Did {client} agree already?" width="full">
-						{#snippet children(a)}<Select value={agreedVia[s.subject] ?? ''} options={VIAS} onValueChange={(v) => (agreedVia[s.subject] = v)} {...a.kit} />{/snippet}
-					</Field>
-					{#if agreedVia[s.subject]}
-						<Field label="What was agreed" width="full">
-							{#snippet children(a)}<input class="input" type="text" maxlength="300" bind:value={agreedNote[s.subject]} {...a.input} />{/snippet}
-						</Field>
-					{/if}
-				{/if}
-			</div>
-		{/if}
 		<div class="table-wrap">
 		<table class="moves" data-testid="delay-moves">
 			<thead><tr><th scope="col">Step</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
@@ -221,14 +203,14 @@
 			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
 		{:else if !readOnly && delays?.can_move}
 			<div class="actions">
-				{#if s.asks_client}
-					<button type="button" class="btn primary" aria-disabled={m.busy} onclick={() => act(s0, 'ask')}>
-						{agreedVia[s.subject] ? 'Record the new dates' : `Ask ${client} to approve`}
+				{#if s.cause === 'studio_late'}
+					<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => ((dating = s0), (message = ''))}>
+						{s.asks_client ? `Ask ${client} to approve…` : 'Move dates…'}
 					</button>
 				{:else}
-					<button type="button" class="btn primary" aria-disabled={m.busy} onclick={() => act(s0, 'move')}>Move dates</button>
+					<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => act(s0, 'move')}>Move dates</button>
 					{#if s.cause === 'client_late'}
-						<button type="button" class="btn" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
+						<button type="button" class="btn quiet" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
 					{/if}
 				{/if}
 				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
@@ -245,6 +227,53 @@
 		{#if about === s.subject}<FormMessage {message} />{/if}
 	</section>
 {/each}
+
+{#if dating}
+	{@const s0 = dating}
+	{@const s = shownSuggestion(s0)}
+	<Dialog open={true} onOpenChange={(o) => { if (!o) dating = null; }} title="New date for {s.milestone_name}">
+		<div class="fields">
+			<Field label="We now expect it" width="date">
+				{#snippet children(a)}<DatePicker value={expected[s.subject] ?? s.expected_on ?? ''} min={today} label="We now expect it" onValueChange={(v) => pickDay(s0, v ?? '')} {...a.kit} />{/snippet}
+			</Field>
+			{#if s.asks_client}
+				<Field label="Why, for {client}" optional width="full">
+					{#snippet children(a)}<input class="input" type="text" maxlength="500" placeholder="We need a little more time on {s.milestone_name} to get it right." bind:value={reason[s.subject]} {...a.input} />{/snippet}
+				</Field>
+				<Field label="Did {client} agree already?" width="full">
+					{#snippet children(a)}<Select value={agreedVia[s.subject] ?? ''} options={VIAS} onValueChange={(v) => (agreedVia[s.subject] = v)} {...a.kit} />{/snippet}
+				</Field>
+				{#if agreedVia[s.subject]}
+					<Field label="What was agreed" width="full">
+						{#snippet children(a)}<input class="input" type="text" maxlength="300" bind:value={agreedNote[s.subject]} {...a.input} />{/snippet}
+					</Field>
+				{/if}
+			{/if}
+		</div>
+		<div class="table-wrap">
+			<table class="moves">
+				<thead><tr><th scope="col">Step</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
+				<tbody>
+					{#each moveRows(s.moves, today) as r (r.id)}
+						<tr><td>{r.name}{#if r.agreed}<span class="quiet"> · agreed</span>{/if}</td><td>{r.from}</td><td class="new">{r.to}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		<p class="quiet">
+			{s.asks_client
+				? `${client} agreed these dates, so they move once ${client} approves. That is one press for them.`
+				: `${client} gets an email with the new dates.`}
+		</p>
+		<FormMessage {message} />
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (dating = null)}>Cancel</button>
+			<button type="button" class="btn" aria-disabled={m.busy ? 'true' : undefined} onclick={async () => { await act(s0, s.asks_client ? 'ask' : 'move'); if (!message) dating = null; }}>
+				{s.asks_client ? (agreedVia[s.subject] ? 'Record the new dates' : `Ask ${client} to approve`) : 'Move dates'}
+			</button>
+		</div>
+	</Dialog>
+{/if}
 
 <Dialog bind:open={pausing} title="Put the project on hold?" dirty={!!pauseReason.trim()}>
 	<p>Reminders to {client} stop and nothing counts as late. Work and reviews can go on as normal. When you resume, the open dates can move by the time it was on hold.</p>
@@ -277,9 +306,9 @@
 		<FormMessage message={resumeMessage} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (resuming = false)}>Cancel</button>
-			<button type="button" class="btn" aria-disabled={m.busy ? 'true' : undefined} onclick={() => resumeNow(false)}>Resume, keep dates</button>
+			<button type="button" class="btn" class:quiet={delays.resume.moves.length > 0 && !delays.resume.blocked} aria-disabled={m.busy ? 'true' : undefined} onclick={() => resumeNow(false)}>Resume, keep dates</button>
 			{#if delays.resume.moves.length > 0 && !delays.resume.blocked}
-				<button type="button" class="btn primary" aria-disabled={m.busy ? 'true' : undefined} onclick={() => resumeNow(true)}>Resume and move dates</button>
+				<button type="button" class="btn" aria-disabled={m.busy ? 'true' : undefined} onclick={() => resumeNow(true)}>Resume and move dates</button>
 			{/if}
 		</div>
 	</Dialog>
@@ -338,7 +367,9 @@
 		max-width: 100%;
 		box-sizing: border-box;
 		overflow-wrap: anywhere;
-		/* Nothing inside pushes the page sideways (the padding leaves the focus rings room). */
+		/* Nothing inside pushes the page sideways (the padding leaves the focus rings room); the
+		   banner holds its controls' positioned parts too. */
+		position: relative;
 		overflow-x: clip;
 	}
 	.fields :global(input),
