@@ -11,8 +11,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use api::assistant::cards::DRAFT_ONLY;
-
 use super::kit::*;
 use crate::common::*;
 
@@ -526,7 +524,7 @@ async fn a_line_says_if_it_was_prepared_and_where_to_edit_it(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_scripted_create_project_is_not_prepared_and_says_draft_only(pool: PgPool) {
+async fn a_scripted_create_project_is_no_line_and_makes_nothing(pool: PgPool) {
     let w = world(pool).await;
     let count = async |sql: &str| -> i64 {
         sqlx::query_scalar(sql)
@@ -562,19 +560,17 @@ async fn a_scripted_create_project_is_not_prepared_and_says_draft_only(pool: PgP
         ],
     )
     .await;
-    let refused = format!("{NOT_PREPARED}: {DRAFT_ONLY}");
+    // A create_project call is no line of a card (it is not offered: the model is told to
+    // draft instead, `phase0::a_card_never_creates_a_project`).
     assert_eq!(
         lines(&card),
-        vec![
-            line(1, "Create a project", Some(&refused)),
-            line(2, "Create a project", Some(&refused)),
-            line(3, "Give 1 client comment on Alpha to Ari Artist", None),
-        ]
+        vec![line(
+            1,
+            "Give 1 client comment on Alpha to Ari Artist",
+            None
+        )]
     );
-    let shown = card["lines"].as_array().unwrap();
-    assert_eq!(shown[0]["prepared"], false, "{card}");
-    assert_eq!(shown[1]["prepared"], false, "{card}");
-    assert_eq!(shown[2]["prepared"], true, "{card}");
+    assert_eq!(card["lines"][0]["prepared"], true, "{card}");
     // Nothing is made: no project, no company (a card does not even prepare one).
     assert_eq!(count("select count(*) from app.projects").await, projects);
     assert_eq!(count("select count(*) from app.companies").await, companies);

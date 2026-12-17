@@ -64,6 +64,15 @@ pub async fn run(
     args: &Value,
 ) -> Outcome {
     if !offered.iter().any(|t| t.name == name) {
+        // Draft only (the owner, 17 Dec 2026): a new project is never made on a card. The model
+        // is told so, and what to call instead; nothing runs.
+        if name == domain::assistant::tools::CREATE_PROJECT {
+            return data(json!({
+                "error": "not_offered",
+                "why": crate::assistant::cards::DRAFT_ONLY,
+                "next": "Call draft_project with what the person said.",
+            }));
+        }
         return data(error("unknown_tool"));
     }
     if name == PICK_GUIDE {

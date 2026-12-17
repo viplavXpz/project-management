@@ -620,15 +620,11 @@ async fn every_refusal_says_why(pool: PgPool) {
                 json!({ "project_id": w.p1, "name": "Second delivery", "kind": "delivery",
                         "planned_start": "2026-12-24", "planned_end": "2026-12-24" }),
             ),
-            (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31" }),
-            ),
         ],
     )
     .await;
     let shown = lines(&card);
-    assert_eq!(shown.len(), 11, "{shown:?}");
+    assert_eq!(shown.len(), 10, "{shown:?}");
     let expected = [
         (
             1,
@@ -658,7 +654,6 @@ async fn every_refusal_says_why(pool: PgPool) {
         ),
         (8, "Send the plan", "step 6 gives no project_id"),
         (10, "Add a milestone", "Alpha already has a final delivery"),
-        (11, "Create a project", DRAFT_ONLY),
     ];
     for (n, label, why) in expected {
         assert_eq!(shown[n as usize - 1], refused(n, label, why), "{shown:?}");
@@ -691,22 +686,22 @@ async fn a_card_never_creates_a_project(pool: PgPool) {
     assert!(offered.contains(&"draft_project"), "{offered:?}");
     assert!(!offered.contains(&"create_project"), "{offered:?}");
 
+    // A model that calls it anyway is told to draft instead; nothing runs, no card is made.
     let before = project_count(&w).await;
-    let card = card_of(
-        &w,
-        &w.lead,
-        vec![(
-            "create_project",
-            json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31" }),
-        )],
-    )
-    .await;
-    assert_eq!(
-        lines(&card),
-        vec![refused(1, "Create a project", DRAFT_ONLY)]
-    );
-    assert!(card["lines"][0]["prepared"] == false, "{card}");
-    // Nothing of it can be confirmed into a project.
+    let n = w.h.gemini.requests().len();
+    w.h.gemini.push(calls(
+        "create_project",
+        json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31" }),
+    ));
+    w.h.gemini.push(say(
+        "A new project is drafted: tell me the delivery date and I'll fill it in.",
+    ));
+    let (status, body) = chat(&w.h, &w.lead, ask("Make a project Gamma for Kestrel")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("card").is_none(), "{body}");
+    let told = results(&w.h.gemini.requests()[n + 1], "create_project");
+    assert_eq!(told[0]["error"], "not_offered", "{told:?}");
+    assert_eq!(told[0]["why"], DRAFT_ONLY);
     assert_eq!(project_count(&w).await, before);
 }
 
