@@ -77,6 +77,25 @@ describe('one Activity list (owner, 16 Dec)', () => {
 		]);
 	});
 
+	it('names the files an email carried (review, 17 Dec)', () => {
+		const mail: EmailThread = {
+			id: 't2',
+			subject: 'Xperienz brochure for Brightleaf',
+			last_at: '2026-12-17T11:01:00Z',
+			mine: true,
+			messages: [{ id: 'm2', direction: 'out', from: 'Ravi Rep', to: ['a@b.example'], at: '2026-12-17T11:01:00Z', snippet: 'Hi', body_text: 'Hi Priya', has_attachments: true }]
+		};
+		const items = mergeActivity({
+			entries: [
+				entry({ id: 't-f', kind: 'email', summary: 'Email sent: Xperienz brochure for Brightleaf', data: { direction: 'out', files: ['Brochure.pdf', 'Rates.xlsx'] }, ref_id: 'm2', at: '2026-12-17T11:01:00Z' })
+			],
+			whatsapp: [],
+			threads: [mail],
+			name: 'Priya Nair'
+		});
+		expect(items.map((i) => [i.title, i.detail])).toEqual([['Email sent', 'Brochure.pdf, Rates.xlsx · Xperienz brochure for Brightleaf']]);
+	});
+
 	it('keeps STOP and a bounce, which no message carries', () => {
 		const items = mergeActivity({
 			entries: [

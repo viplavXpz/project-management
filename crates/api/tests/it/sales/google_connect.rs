@@ -35,7 +35,23 @@ pub(super) async fn g_harness(pool: PgPool) -> G {
 }
 
 pub(super) async fn g_harness_with_key(pool: PgPool, key: Option<[u8; 32]>) -> G {
-    let mut h = harness(pool).await;
+    g_harness_full(pool, key, |_| {}).await
+}
+
+/// [`g_harness`] with the API's configuration changed (a short request time limit, say).
+pub(super) async fn g_harness_with(
+    pool: PgPool,
+    tweak: impl FnOnce(&mut api::config::Config),
+) -> G {
+    g_harness_full(pool, Some(FAKE_KEY), tweak).await
+}
+
+async fn g_harness_full(
+    pool: PgPool,
+    key: Option<[u8; 32]>,
+    tweak: impl FnOnce(&mut api::config::Config),
+) -> G {
+    let mut h = harness_with(pool, tweak).await;
     let mut c = h.db.admin.acquire().await.unwrap();
     let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
     drop(c);

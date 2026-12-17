@@ -614,6 +614,10 @@ struct FakeMailState {
     sent: Vec<(String, OutMail)>,
     searches: Vec<String>,
     fail_sends: bool,
+    /// Every send takes this long first (a large upload).
+    send_delay: Option<Duration>,
+    /// Gmail refuses every send as too large (`413`).
+    refuse_large: bool,
 }
 
 /// In-memory mailboxes keyed by address. The token names its mailbox
@@ -701,6 +705,16 @@ impl FakeMailbox {
         self.state.lock().unwrap().fail_sends = on;
     }
 
+    /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
+    pub fn delay_sends(&self, d: Option<Duration>) {
+        self.state.lock().unwrap().send_delay = d;
+    }
+
+    /// Gmail refuses every send as too large, as its upload endpoint does past 35 MB.
+    pub fn refuse_large(&self, on: bool) {
+        self.state.lock().unwrap().refuse_large = on;
+    }
+
     /// Empty every mailbox (a browser test's fresh world). The history and id counters keep
     /// counting, so nothing from before is ever named again.
     pub fn forget_all(&self) {
@@ -718,11 +732,18 @@ impl FakeMailbox {
 impl Mailbox for FakeMailbox {
     async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError> {
         let email = Self::mailbox_of(token)?;
+        let delay = self.state.lock().unwrap().send_delay;
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         {
             let mut s = self.state.lock().unwrap();
             Self::open(&mut s, token)?;
             if s.fail_sends {
                 return Err(MailError::Unavailable("fake outage".into()));
+            }
+            if s.refuse_large {
+                return Err(MailError::Rejected("status 413".into()));
             }
             s.sent.push((email.clone(), mail.clone()));
         }

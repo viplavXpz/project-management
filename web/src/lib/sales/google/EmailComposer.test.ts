@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTemplate, sendBlock, sendRequest, unknownWarning, type TemplateChoice } from './composer';
+import { applyTemplate, emailBoxOpen, overwritesDraft, sendBlock, sendRequest, unknownWarning, type TemplateChoice } from './composer';
 import { fileProblem, sizeText } from './files';
 
 const intro: TemplateChoice = {
@@ -79,5 +79,25 @@ describe('a template’s files (17 Dec: the brochure is the "Brochure" template)
 		expect(fileProblem({ name: 'Deck.PPTX', size: 1024 }, [pdf])).toBeNull();
 		expect(sizeText(40 * 1024)).toBe('40 KB');
 		expect(sizeText(2 * 1024 * 1024)).toBe('2.0 MB');
+	});
+});
+
+describe('the draft the rep typed (review, 17 Dec)', () => {
+	it('asks before a template replaces words the rep wrote', () => {
+		expect(overwritesDraft({ subject: '', body: '' }, null)).toBe(false);
+		expect(overwritesDraft({ subject: 'Hi', body: '' }, null)).toBe(true);
+		expect(overwritesDraft({ subject: '', body: 'Some words' }, null)).toBe(true);
+		// What a template put there, untouched, can go without asking.
+		expect(overwritesDraft({ subject: 'Films', body: 'Hi Anita' }, { subject: 'Films', body: 'Hi Anita' })).toBe(false);
+		expect(overwritesDraft({ subject: 'Films', body: 'Hi Anita, see you' }, { subject: 'Films', body: 'Hi Anita' })).toBe(true);
+	});
+
+	it('knows when the Email box cannot open, so a template asked for is dropped', () => {
+		const view = { can_send: true, why_not: null, google: { state: 'connected' } };
+		expect(emailBoxOpen(view, '')).toBe(true);
+		expect(emailBoxOpen(null, '')).toBe(false);
+		expect(emailBoxOpen(view, 'no email address')).toBe(false);
+		expect(emailBoxOpen({ ...view, google: { state: 'not_connected' } }, '')).toBe(false);
+		expect(emailBoxOpen({ ...view, can_send: false, why_not: 'opted_out' }, '')).toBe(false);
 	});
 });
