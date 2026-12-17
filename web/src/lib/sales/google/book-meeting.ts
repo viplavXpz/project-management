@@ -91,6 +91,26 @@ export function defaultStart(now: Date, personZone: string | null | undefined, m
 	return new Date(now.getTime() + 30 * 60000);
 }
 
+/** The day and time already chosen for the meeting (the outcome form's, or the lead's Meeting
+ *  scheduled), when both are given, valid and still ahead of `now` in `zone`; else null (the
+ *  window then asks, starting from the default time). */
+export function givenStart(day: string, time: string, zone: string | null | undefined, now: Date): { date: string; time: string } | null {
+	const at = instantOf(day, time, zone);
+	if (!at || at.getTime() <= now.getTime()) return null;
+	return { date: day, time };
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Thu 18 Dec at 15:00": a chosen day and time as one line. */
+export function whenText(day: string, time: string): string {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+	if (!m) return time;
+	const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+	return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} at ${time}`;
+}
+
 /** "15:30" in `zone` (the app's one 24-hour clock, review 2.2). */
 export function clockIn(at: Date, zone?: string | null): string {
 	return clockAt(at, zoneOrLocal(zone));

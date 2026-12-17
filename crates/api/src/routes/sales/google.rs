@@ -1557,8 +1557,9 @@ fn event_for(
 }
 
 /// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
-/// invitations to the person and the chosen colleagues, status MS with the meeting time, a
-/// timeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),
+/// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
+/// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
+/// text to copy. `409 {code}` as for email (nothing changes),
 /// and `no_email` when the person has no address (book with `invite_person: false` instead).
 #[utoipa::path(
     post, path = "/api/sales/meetings", tag = "sales",
@@ -1665,6 +1666,20 @@ async fn book_meeting(
         Pre::Refuse(code) => return Ok(refused(code)),
         Pre::Go(x) => *x,
     };
+    // A lead already in a meeting status keeps it (and its remarks, when none are given): the
+    // booking only sets the meeting's time, so the status and the calendar never disagree.
+    // Anyone else becomes MS (17 Dec).
+    let in_meeting = person.lane == "meeting";
+    let code = if in_meeting {
+        person.status.clone()
+    } else {
+        "MS".to_string()
+    };
+    let remarks = if in_meeting {
+        remarks.or_else(|| person.meeting_remarks.clone())
+    } else {
+        remarks
+    };
     let token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
@@ -1719,7 +1734,7 @@ async fn book_meeting(
             me,
             person_id,
             &SetStatus {
-                code: "MS".into(),
+                code: code.clone(),
                 follow_up_on: None,
                 follow_up_time: None,
                 meeting_at: Some(body.at),
