@@ -15,14 +15,22 @@
 //!   (`DraftRefused`), naming the field. Nothing reaches the client: invitations go with the plan
 //!   when it is sent. `429 rate_limited` past the invitation limit.
 //!
+//! - `GET /api/projects/draft/{id}` (`project.create`): `200` [`HelperDraft`], a draft the AI
+//!   helper filled in from what the person described (`draft::helper`), theirs alone (`404` for
+//!   anyone else's or none), with which parts the helper filled in and a fresh preview. `410
+//!   draft_expired` past its day. Its `draft.helper_draft_id` is its own id: a Create with it
+//!   marks every audit entry "via the helper" and remembers the project on the stored draft
+//!   (an id that is not one of the person's own drafts is the blocking `unknown_helper_draft`).
+//!
 //! `POST /api/projects` keeps its short body exactly as it was (`routes::projects`).
 
 use axum::{
     Json, Router,
+    extract::Path,
     extract::{State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
@@ -53,6 +61,70 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/draft/preview", post(preview))
         .route("/api/projects/draft", post(create))
+        .route("/api/projects/draft/{id}", get(helper_draft))
+}
+
+/// A draft the helper filled in, as the Create screen opens it.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct HelperDraft {
+    pub id: Uuid,
+    /// The draft, ready to edit and send to preview and Create (`helper_draft_id` is this id).
+    pub draft: ProjectDraft,
+    /// The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,
+    /// `delivery_date`, `template_id`, `milestones`, `milestones[2].people`,
+    /// `client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the
+    /// studio's usual instead.
+    pub helper_fields: Vec<String>,
+    /// What the helper was given that it could not use, and why.
+    pub notes: Vec<crate::draft::resolve::ResolveNote>,
+    /// The draft as Create would make it now, judged with the person's rights.
+    pub preview: DraftPreview,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// The project the person already created from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Uuid>,
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/draft/{id}", tag = "projects", operation_id = "project_draft_helper",
+    security(("session" = [])),
+    params(("id" = Uuid, Path, description = "The stored draft's id")),
+    responses((status = 200, body = HelperDraft), (status = 404), (status = 410, description = "draft_expired"))
+)]
+async fn helper_draft(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Json<HelperDraft>, ApiError> {
+    studio_side(&p)?;
+    require(&p, Cap::ProjectCreate)?;
+    let id: Uuid = raw.parse().map_err(|_| ApiError::NotFound)?;
+    let now = state.clock.now();
+    let domain = state.config.google_workspace_domain.clone();
+    with_user_read_only(&state.db, p.user_id, async |c| {
+        let row = db::assistant::draft(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if row.expires_at <= now {
+            return Err(ApiError::Gone("draft_expired"));
+        }
+        let mut draft: ProjectDraft =
+            serde_json::from_value(row.draft).map_err(|_| ApiError::Internal("stored draft"))?;
+        draft.helper_draft_id = Some(row.id);
+        let preview = evaluate(c, &p, &domain, &draft, now).await?.preview;
+        Ok(Json(HelperDraft {
+            id: row.id,
+            draft,
+            helper_fields: serde_json::from_value(row.helper_fields).unwrap_or_default(),
+            notes: serde_json::from_value(row.notes).unwrap_or_default(),
+            preview,
+            created_at: row.created_at,
+            expires_at: row.expires_at,
+            project_id: row.project_id,
+        }))
+    })
+    .await
 }
 
 /// `422`: the draft cannot be created; nothing was written.
@@ -147,8 +219,10 @@ async fn create(
             return Err(ApiError::RateLimited);
         }
     }
-    // The same evaluation again, in the transaction that writes.
-    let made = with_user(&state.db, p.user_id, async |c| {
+    // The same evaluation again, in the transaction that writes. A draft the helper filled in
+    // marks every audit entry of it "via the helper" (`app.via_assistant`, as a card's lines do).
+    let from_helper = draft.helper_draft_id;
+    let writing = with_user(&state.db, p.user_id, async |c| {
         let evaluated = evaluate(c, &p, &domain, &draft, now).await?;
         let (warnings, blocking): (Vec<DraftIssue>, Vec<DraftIssue>) = evaluated
             .preview
@@ -158,9 +232,17 @@ async fn create(
         let Some(ready) = evaluated.ready else {
             return Err(ApiError::Draft(blocking));
         };
-        write(c, &p, ready, warnings, today_ist(now), now).await
-    })
-    .await?;
+        let made = write(c, &p, ready, warnings, today_ist(now), now).await?;
+        if let Some(helper) = from_helper {
+            db::assistant::set_draft_project(c, helper, made.id).await?;
+        }
+        Ok(made)
+    });
+    let made = if from_helper.is_some() {
+        db::tx::run_via_assistant(writing).await?
+    } else {
+        writing.await?
+    };
     Ok((StatusCode::CREATED, Json(made)).into_response())
 }
 
@@ -438,9 +520,11 @@ async fn write(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(preview, create),
+    paths(preview, create, helper_draft),
     components(schemas(
         ProjectDraft,
+        HelperDraft,
+        crate::draft::resolve::ResolveNote,
         crate::draft::DraftCompany,
         crate::draft::DraftMilestone,
         crate::draft::DraftAssignment,

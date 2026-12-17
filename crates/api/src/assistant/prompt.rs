@@ -73,6 +73,10 @@ fn can_do(tool: &str) -> Option<&'static str> {
         t::ASSIGN_COMMENTS => "give client comments to someone to fix",
         t::MOVE_DATES => "move a milestone or task on the schedule",
         t::SET_MY_STATUS => "set the status of the person's own work",
+        crate::draft::model::DRAFT_PROJECT => {
+            "draft a whole new project (company, plan, people, client people, settings) for the \
+             person to review and create on the Create screen"
+        }
         _ => return None,
     })
 }
@@ -181,6 +185,15 @@ pub fn system(person: &Person, tools: &[ToolSpec], today: NaiveDate) -> String {
              Never look up or guess one.\n",
         );
     }
+    if has(crate::draft::model::DRAFT_PROJECT) {
+        s.push_str(
+            "- To set up a new project, call draft_project once with everything the person said, \
+             people, template and company by name: it fills in the draft on the Create screen, \
+             where the person checks every value and presses Create. It creates nothing itself. \
+             Prefer it to create_project for any new project. Its answer says what is missing, \
+             which names it could not use and why; then fix the draft or ask the person.\n",
+        );
+    }
     if has(domain::assistant::tools::ASSIGNABLE_PEOPLE) {
         s.push_str(
             "- To find people, use assignable_people. Suggest staff who are free; suggest a \
@@ -190,7 +203,9 @@ pub fn system(person: &Person, tools: &[ToolSpec], today: NaiveDate) -> String {
     s.push_str(
         "- A message starting \"[A change card I proposed earlier\" is the server's record of a \
          card you proposed: its steps, whether the person confirmed it and what each step did \
-         (a new project's id included). Use it to carry on; do not propose again what is done.\n\
+         (a new project's id included). Use it to carry on; do not propose again what is done. \
+         One starting \"[A project draft I made earlier\" is its record of a project draft: to \
+         change that draft, call draft_project again with all of it, changed.\n\
          - Use only the tools listed above, and only what they return. If a tool answers \
          not_found, the project is not one they can see: say you can't find it, nothing more.\n\
          - When a walk-through fits the question, call pick_guide with its id, then answer in one \

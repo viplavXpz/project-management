@@ -92,10 +92,13 @@ pub struct NamedClientPerson {
 }
 
 /// Something of the named draft that was not used, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ResolveNote {
     /// `unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,
-    /// `unknown_milestone`, `invalid_date`, `contact_missing`, `unknown_role`, `unknown_field`.
+    /// `unknown_milestone`, `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
+    /// number the person never wrote: refused, the client person left out), `unknown_role`,
+    /// `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
+    /// the rest left out).
     pub code: String,
     /// Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ...
     pub field: String,
@@ -123,7 +126,7 @@ fn note(code: &str, field: impl Into<String>, given: &str, candidates: Vec<Strin
 }
 
 /// Lower case words.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split(|c: char| c.is_whitespace() || c == '.' || c == ',')
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
@@ -184,11 +187,53 @@ fn day(raw: Option<&str>, field: String, notes: &mut Vec<ResolveNote>) -> Option
     }
 }
 
-/// Turn `named` into a draft with ids, as the person on `today` sees the studio.
+/// Whether `contact` (an email address or a phone number) is in the person's own words `said`:
+/// an email as written (any letter case); a number by its digits, as one number the person
+/// wrote, with a country code in front allowed (`98765 43210` is `+91 98765 43210`).
+pub fn typed(contact: &str, said: &str) -> bool {
+    let contact = contact.trim();
+    if contact.is_empty() {
+        return false;
+    }
+    if contact.contains('@') {
+        return said.to_lowercase().contains(&contact.to_lowercase());
+    }
+    let digits: String = contact.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() < 6 {
+        return said.to_lowercase().contains(&contact.to_lowercase());
+    }
+    // Each number the person wrote: digits with the usual separators between them.
+    let mut numbers: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for ch in said.chars() {
+        if ch.is_ascii_digit() {
+            current.push(ch);
+        } else if matches!(ch, ' ' | '-' | '.' | '(' | ')' | '+' | '/') {
+            continue;
+        } else if !current.is_empty() {
+            numbers.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        numbers.push(current);
+    }
+    numbers.iter().any(|n| {
+        let national = n.trim_start_matches('0');
+        n.contains(&digits)
+            || (national.len() >= 8
+                && digits.ends_with(national)
+                && digits.len() - national.len() <= 3)
+    })
+}
+
+/// Turn `named` into a draft with ids, as the person on `today` sees the studio. `said` is the
+/// person's own words in the conversation: a client person's contact that is not in them was
+/// made up, and is refused.
 pub async fn resolve(
     c: &mut PgConnection,
     named: &NamedDraft,
     today: NaiveDate,
+    said: &str,
 ) -> Result<Resolved, sqlx::Error> {
     let mut notes = Vec::new();
     for key in named.other.keys() {
@@ -266,9 +311,54 @@ pub async fn resolve(
         }
     };
 
+    // Bounded before anything is looked up: the rest is left out, and said.
+    let max_people = crate::routes::milestones::MAX_ASSIGNEES;
+    let too_many = |len: usize, max: usize, field: &str, notes: &mut Vec<ResolveNote>| {
+        if len > max {
+            notes.push(note("too_many", field, &len.to_string(), vec![]));
+        }
+    };
+    if let Some(ms) = &named.milestones {
+        too_many(ms.len(), super::MAX_MILESTONES, "milestones", &mut notes);
+        for (i, m) in ms.iter().take(super::MAX_MILESTONES).enumerate() {
+            too_many(
+                m.people.len(),
+                max_people,
+                &format!("milestones[{i}].people"),
+                &mut notes,
+            );
+        }
+    }
+    too_many(
+        named.assignments.len(),
+        super::MAX_MILESTONES,
+        "assignments",
+        &mut notes,
+    );
+    for (a, x) in named
+        .assignments
+        .iter()
+        .take(super::MAX_MILESTONES)
+        .enumerate()
+    {
+        too_many(
+            x.people.len(),
+            max_people,
+            &format!("assignments[{a}].people"),
+            &mut notes,
+        );
+    }
+    too_many(
+        named.client_people.len(),
+        super::MAX_CLIENT_PEOPLE,
+        "client_people",
+        &mut notes,
+    );
+
     // The person's own milestones, when they listed them.
     let mut milestones: Option<Vec<DraftMilestone>> = named.milestones.as_ref().map(|ms| {
         ms.iter()
+            .take(super::MAX_MILESTONES)
             .enumerate()
             .map(|(i, m)| DraftMilestone {
                 name: m.name.trim().to_string(),
@@ -283,6 +373,7 @@ pub async fn resolve(
                 people: m
                     .people
                     .iter()
+                    .take(max_people)
                     .enumerate()
                     .filter_map(|(j, p)| {
                         find(p, format!("milestones[{i}].people[{j}]"), &mut notes)
@@ -293,21 +384,38 @@ pub async fn resolve(
     });
     // People named for milestones: on the person's own rows, else on the template's rows by their
     // place (the template stays the template, and stays "assumed" when it was not named).
-    let rows: Vec<String> = match (&milestones, &template_items, template_id) {
-        (Some(ms), _, _) => ms.iter().map(|m| m.name.clone()).collect(),
-        (None, Some(items), _) => items.iter().map(|i| i.name.clone()).collect(),
-        (None, None, Some(_)) => Vec::new(),
-        // The usual template, as the evaluation chooses it.
-        (None, None, None) => templates
-            .iter()
-            .filter(|t| t.last_used_at.is_some())
-            .max_by_key(|t| t.last_used_at)
-            .or(templates.first())
-            .map(|t| t.items.iter().map(|i| i.name.clone()).collect())
-            .unwrap_or_default(),
+    let delivery_date = day(
+        named.delivery_date.as_deref(),
+        "delivery_date".into(),
+        &mut notes,
+    );
+    let template_rows: Vec<(String, MilestoneKind)> =
+        match (&milestones, &template_items, template_id) {
+            (Some(ms), _, _) => ms.iter().map(|m| (m.name.clone(), m.kind)).collect(),
+            (None, Some(items), _) => items.iter().map(|i| (i.name.clone(), i.kind)).collect(),
+            (None, None, Some(_)) => Vec::new(),
+            // The usual template, as the evaluation chooses it.
+            (None, None, None) => super::usual_of(&templates)
+                .map(|t| t.items.iter().map(|i| (i.name.clone(), i.kind)).collect())
+                .unwrap_or_default(),
+        };
+    // The plan's rows as the evaluation makes them (a Final delivery added when none is there),
+    // so a person can be put on any of them by name.
+    let rows: Vec<String> = if milestones.is_some() {
+        template_rows.into_iter().map(|(n, _)| n).collect()
+    } else {
+        super::plan_of(template_rows, delivery_date)
+            .into_iter()
+            .map(|(n, _, _)| n)
+            .collect()
     };
     let mut assignments: Vec<DraftAssignment> = Vec::new();
-    for (a, assignment) in named.assignments.iter().enumerate() {
+    for (a, assignment) in named
+        .assignments
+        .iter()
+        .take(super::MAX_MILESTONES)
+        .enumerate()
+    {
         let want = assignment.milestone.trim().to_lowercase();
         let exact = rows.iter().position(|m| m.to_lowercase() == want);
         let target = exact.or_else(|| {
@@ -334,6 +442,7 @@ pub async fn resolve(
         let ids: Vec<Uuid> = assignment
             .people
             .iter()
+            .take(max_people)
             .enumerate()
             .filter_map(|(j, p)| find(p, format!("assignments[{a}].people[{j}]"), &mut notes))
             .collect();
@@ -367,7 +476,12 @@ pub async fn resolve(
             .fetch_all(&mut *c)
             .await?;
     let mut client_people = Vec::new();
-    for (i, cp) in named.client_people.iter().enumerate() {
+    for (i, cp) in named
+        .client_people
+        .iter()
+        .take(super::MAX_CLIENT_PEOPLE)
+        .enumerate()
+    {
         let Some(contact) = cp
             .contact
             .as_deref()
@@ -382,6 +496,15 @@ pub async fn resolve(
             ));
             continue;
         };
+        if !typed(contact, said) {
+            notes.push(note(
+                "contact_not_typed",
+                format!("client_people[{i}].contact"),
+                &cp.name,
+                vec![],
+            ));
+            continue;
+        }
         let role_id = match cp.role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
             None => None,
             Some(r) => {
@@ -404,11 +527,6 @@ pub async fn resolve(
         });
     }
 
-    let delivery_date = day(
-        named.delivery_date.as_deref(),
-        "delivery_date".into(),
-        &mut notes,
-    );
     let draft = ProjectDraft {
         company: named
             .company
@@ -432,6 +550,7 @@ pub async fn resolve(
         share_by: named.share_by.clone(),
         qc_required: named.qc_required,
         brief_note: named.brief_note.clone(),
+        helper_draft_id: None,
     };
     Ok(Resolved { draft, notes })
 }
@@ -464,6 +583,21 @@ mod tests {
             vec!["Neha Kapoor".to_string(), "Neha Singh".to_string()]
         );
         assert!(person(&people, "Riya").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_contact_counts_only_as_the_person_typed_it() {
+        let said = "Riya Shah is the lead, Riya@Kestrel.example, or call 98765 43210.";
+        assert!(typed("riya@kestrel.example", said));
+        assert!(!typed("riya.shah@kestrel.example", said));
+        assert!(typed("+91 98765 43210", said));
+        assert!(typed("9876543210", said));
+        assert!(!typed("+91 98765 43211", said));
+        assert!(!typed("98765", said));
+        assert!(!typed("", said));
+        assert!(typed("+91 (98765) 43210", "her number is 098765-43210"));
+        // Two numbers are two numbers.
+        assert!(!typed("+91 12345 67890", "call 98765 43210, or 12345 678"));
     }
 
     #[test]

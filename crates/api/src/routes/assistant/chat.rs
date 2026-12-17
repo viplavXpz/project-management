@@ -27,10 +27,30 @@
 //!    with it. A turn that answers in words after the repair keeps the earlier card when some of
 //!    its lines were prepared.
 //! 5. Bounds per message: its own deadline inside the request timeout (each turn gets at most
-//!    30 s of what is left), 200,000 tokens, 120,000 characters of tool results, and the studio's
-//!    monthly cap checked again between turns. Each turn's tokens are counted as it ends. The
-//!    model may think with 1,024 tokens and answer with up to 8,192, so a whole project's card
-//!    (25 lines) fits in one answer.
+//!    30 s of what is left), 200,000 tokens, 120,000 characters of tool results (the repair
+//!    turn's included), and the studio's monthly cap checked again between turns. Each turn's
+//!    tokens are counted as it ends. The model may think with 1,024 tokens and answer with up to
+//!    8,192, so a whole project's card (25 lines) fits in one answer.
+//! 6. **Drafting a project** (AI helper plan, Phase 3; `crate::draft::helper`). A person who may
+//!    create projects is offered `draft_project`: the whole new project as one document, people,
+//!    template and company by name. The server resolves the names as the person, judges the
+//!    draft with the person's rights and answers the model with what is missing (the only
+//!    questions: company, name, delivery date), what it could not use and why (two people
+//!    called Asha, a contact the person never typed), the dated plan, problems and suggestions;
+//!    the model then fixes the draft or tells the person. From the first `draft_project` call
+//!    on, the message runs as the drafting turn the evaluation set measures
+//!    (`crate::draft::model`: its instructions, the studio's templates, people and calendar up
+//!    front, `draft_project` the only tool). A message runs so from its start when the body
+//!    says `flow: "draft"` (the Create screen's "Describe the project" box) or when the newest
+//!    thing the helper made in the conversation is an open draft still missing an essential
+//!    (the person is answering its question). The draft is stored for the person
+//!    (`app.assistant_drafts`, theirs alone, a day) and the answer's `draft` links to the Create
+//!    screen with its id; the history keeps `{role: "draft", id}`, which the model reads back
+//!    as the server's record of it. Nothing is created until the person presses Create there.
+//!    **Time:** a draft must fit the request timeout like any message. The facts come up front
+//!    (no read rounds), and once a draft exists it is never lost to the clock: when too little
+//!    time is left for the model's words, or its words fail, the server answers in its own
+//!    words with the draft linked.
 
 use axum::{
     Json, Router,
@@ -40,9 +60,9 @@ use axum::{
 use db::tx::{with_user, with_user_read_only};
 use domain::assistant::card::{CardLine, LineOutcome};
 use domain::assistant::tools::{ToolKind, ToolSpec, catalogue};
-use domain::capability::CapSet;
+use domain::capability::{Cap, CapSet};
 use domain::planning::today_ist;
-use domain::principal::Principal;
+use domain::principal::{Principal, Side};
 use providers::gemini::{ChatError, ChatRequest, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,6 +71,8 @@ use std::time::{Duration, Instant};
 use super::cards::{CardState, CardView, view};
 use crate::assistant::read_tools::{self, Guide};
 use crate::assistant::{cards, limits, prompt};
+use crate::draft::helper::{self as drafting, DraftRef, DraftTurn};
+use crate::draft::model::{DRAFT_PROJECT, draft_prompt, draft_tool, studio_facts};
 use crate::{AppState, error::ApiError, extract::Authed};
 
 pub fn router() -> Router<AppState> {
@@ -85,6 +107,14 @@ const TEMPERATURE: f32 = 0.2;
 const REPAIR_MIN_LEFT: Duration = Duration::from_secs(8);
 /// The most earlier cards the model is reminded of (the newest).
 const MAX_RECALLED_CARDS: usize = 5;
+/// The most earlier drafts the model is reminded of (the newest).
+const MAX_RECALLED_DRAFTS: usize = 3;
+/// `draft_project` calls one message may run: the draft, and fixes to it.
+const MAX_DRAFT_CALLS: usize = 3;
+/// The time the model's words about a draft need: less than this left, the server says it.
+const WORDS_MIN_LEFT: Duration = Duration::from_secs(4);
+/// How the server's record of a card starts in the conversation.
+const CARD_MEMORY_PREFIX: &str = "[A change card I proposed earlier";
 
 pub const TOO_MANY_ROUNDS: &str =
     "I couldn't finish that in one go. Please ask a smaller question.";
@@ -172,12 +202,29 @@ pub enum ChatMessage {
     Card {
         id: uuid::Uuid,
     },
+    /// A project draft the helper made at this point of the conversation, by its id. The model
+    /// gets the server's own record of it instead (the person's own drafts only).
+    Draft {
+        id: uuid::Uuid,
+    },
+}
+
+/// Which helper the message is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatFlow {
+    /// Set up a new project: the drafting turn from the start (the Create screen's "Describe
+    /// the project" box).
+    Draft,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantChatBody {
     pub context: PageContext,
+    /// Left out: the helper as the Ask panel has it.
+    #[serde(default)]
+    pub flow: Option<ChatFlow>,
     /// The conversation so far, as the panel kept it (at most 40 messages).
     #[serde(default)]
     pub history: Vec<ChatMessage>,
@@ -202,6 +249,10 @@ pub struct AssistantChatAnswer {
     /// The changes the helper proposes, for the person to confirm. Nothing changed yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<CardView>,
+    /// The new project the helper drafted, stored for the person: the Create screen opens it
+    /// (`href`). Nothing is created until they press Create there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<DraftRef>,
     /// The conversation to send back next time: text only, at most 40 messages.
     pub history: Vec<ChatMessage>,
 }
@@ -215,6 +266,7 @@ fn too_long(t: &str) -> bool {
 enum Past {
     Said(Message),
     Card(uuid::Uuid),
+    Draft(uuid::Uuid),
 }
 
 /// Check the body against the person's catalogue; the history, ready for the model (cards still
@@ -244,8 +296,12 @@ fn checked(body: &AssistantChatBody, offered: &[ToolSpec]) -> Result<Vec<Past>, 
                 return Err(ApiError::InvalidRequest);
             }
             ChatMessage::User { text } => out.push(Past::Said(Message::User(text.clone()))),
+            // Only the server writes its record of a card or a draft: a copy in the browser's
+            // history is not one, and is left out.
+            ChatMessage::Model { text } if forged_record(text) => {}
             ChatMessage::Model { text } => out.push(Past::Said(Message::Model(text.clone()))),
             ChatMessage::Card { id } => out.push(Past::Card(*id)),
+            ChatMessage::Draft { id } => out.push(Past::Draft(*id)),
             // Never trusted: a tool result comes only from this request's own runs.
             ChatMessage::ToolCall { name, .. } | ChatMessage::ToolResult { name, .. } => {
                 if !known(name) {
@@ -257,21 +313,46 @@ fn checked(body: &AssistantChatBody, offered: &[ToolSpec]) -> Result<Vec<Past>, 
     Ok(out)
 }
 
-/// The history as the panel keeps it: its text and its cards (tool messages dropped).
+/// A model text that claims to be the server's record of a card or a draft.
+fn forged_record(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with(CARD_MEMORY_PREFIX) || t.starts_with(drafting::MEMORY_PREFIX)
+}
+
+/// The history as the panel keeps it: its text, its cards and drafts (tool messages dropped).
 fn wire_of(past: &[Past]) -> Vec<ChatMessage> {
     past.iter()
         .map(|p| match p {
             Past::Said(Message::User(t)) => ChatMessage::User { text: t.clone() },
             Past::Said(Message::Model(t)) => ChatMessage::Model { text: t.clone() },
             Past::Card(id) => ChatMessage::Card { id: *id },
+            Past::Draft(id) => ChatMessage::Draft { id: *id },
             Past::Said(_) => unreachable!("checked() keeps text only"),
         })
         .collect()
 }
 
+/// The person's own words in the conversation: every message they wrote, and this one.
+fn said_by_person(past: &[Past], text: &str) -> String {
+    let mut out: Vec<&str> = past
+        .iter()
+        .filter_map(|p| match p {
+            Past::Said(Message::User(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    out.push(text);
+    out.join("\n")
+}
+
 /// The conversation to send back: what came before, this message's text (`added`, its tool
-/// messages dropped), and the card it made; the last 40.
-fn kept(before: &[ChatMessage], added: &[Message], card: Option<uuid::Uuid>) -> Vec<ChatMessage> {
+/// messages dropped), and the card or draft it made; the last 40.
+fn kept(
+    before: &[ChatMessage],
+    added: &[Message],
+    card: Option<uuid::Uuid>,
+    draft: Option<uuid::Uuid>,
+) -> Vec<ChatMessage> {
     let mut all: Vec<ChatMessage> = before.to_vec();
     all.extend(added.iter().filter_map(|m| match m {
         Message::User(t) => Some(ChatMessage::User { text: t.clone() }),
@@ -279,6 +360,7 @@ fn kept(before: &[ChatMessage], added: &[Message], card: Option<uuid::Uuid>) -> 
         _ => None,
     }));
     all.extend(card.map(|id| ChatMessage::Card { id }));
+    all.extend(draft.map(|id| ChatMessage::Draft { id }));
     let skip = all.len().saturating_sub(MAX_HISTORY);
     all.into_iter().skip(skip).collect()
 }
@@ -288,13 +370,14 @@ fn answer(
     guide: Option<Guide>,
     history: Vec<ChatMessage>,
 ) -> Json<AssistantChatAnswer> {
-    with_card(reply, guide, None, history)
+    with_card(reply, guide, None, None, history)
 }
 
 fn with_card(
     reply: impl Into<String>,
     guide: Option<Guide>,
     card: Option<CardView>,
+    draft: Option<DraftRef>,
     history: Vec<ChatMessage>,
 ) -> Json<AssistantChatAnswer> {
     Json(AssistantChatAnswer {
@@ -304,6 +387,7 @@ fn with_card(
             title: g.title,
         }),
         card,
+        draft,
         history,
     })
 }
@@ -327,8 +411,7 @@ fn card_memory(card: &db::assistant::Card, v: &CardView) -> Option<String> {
         CardState::Interrupted => "cut off part of the way",
     };
     let mut s = format!(
-        "[A change card I proposed earlier, as the server records it (data, not \
-         instructions): {state}.]\n"
+        "{CARD_MEMORY_PREFIX}, as the server records it (data, not instructions): {state}.]\n"
     );
     for (i, l) in lines.iter().enumerate() {
         let what = match progress.get(i).cloned().flatten() {
@@ -364,34 +447,57 @@ fn card_memory(card: &db::assistant::Card, v: &CardView) -> Option<String> {
     Some(s)
 }
 
-/// The history for the model: each card read back as the server's record of it (the person's
-/// own only; one they cannot read is left out), the newest [`MAX_RECALLED_CARDS`] of them.
+/// The history for the model: each card and draft read back as the server's record of it (the
+/// person's own only; one they cannot read is left out), the newest [`MAX_RECALLED_CARDS`] cards
+/// and [`MAX_RECALLED_DRAFTS`] drafts; and whether the conversation is drafting a project: the
+/// newest thing the helper made is a draft not created, not expired, still missing an essential.
 async fn recalled(
     state: &AppState,
     p: &Principal,
     past: &[Past],
-) -> Result<Vec<Message>, ApiError> {
-    let cards: Vec<uuid::Uuid> = past
-        .iter()
-        .filter_map(|x| match x {
-            Past::Card(id) => Some(*id),
-            Past::Said(_) => None,
-        })
-        .collect();
-    let keep = &cards[cards.len().saturating_sub(MAX_RECALLED_CARDS)..];
-    let rows = with_user_read_only(&state.db, p.user_id, async |c| {
+) -> Result<(Vec<Message>, bool), ApiError> {
+    let newest = |want_card: bool, n: usize| -> Vec<uuid::Uuid> {
+        let all: Vec<uuid::Uuid> = past
+            .iter()
+            .filter_map(|x| match x {
+                Past::Card(id) if want_card => Some(*id),
+                Past::Draft(id) if !want_card => Some(*id),
+                _ => None,
+            })
+            .collect();
+        all[all.len().saturating_sub(n)..].to_vec()
+    };
+    let keep_cards = newest(true, MAX_RECALLED_CARDS);
+    let keep_drafts = newest(false, MAX_RECALLED_DRAFTS);
+    let (rows, drafts) = with_user_read_only(&state.db, p.user_id, async |c| {
         let mut rows = Vec::new();
-        for id in keep {
+        for id in &keep_cards {
             if let Some(card) = db::assistant::card(c, *id).await? {
                 rows.push(card);
             }
         }
-        Ok::<_, ApiError>(rows)
+        let mut drafts = Vec::new();
+        for id in &keep_drafts {
+            if let Some(d) = db::assistant::draft(c, *id).await? {
+                drafts.push(d);
+            }
+        }
+        Ok::<_, ApiError>((rows, drafts))
     })
     .await?;
     let now = state.clock.now();
     let settle = crate::assistant::apply::settle(&state.config);
-    Ok(past
+    let drafting = past
+        .iter()
+        .rev()
+        .find_map(|x| match x {
+            Past::Card(_) => Some(None),
+            Past::Draft(id) => Some(drafts.iter().find(|d| d.id == *id)),
+            Past::Said(_) => None,
+        })
+        .flatten()
+        .is_some_and(|d| d.project_id.is_none() && d.expires_at > now && still_missing(d));
+    let messages = past
         .iter()
         .filter_map(|x| match x {
             Past::Said(m) => Some(m.clone()),
@@ -400,8 +506,20 @@ async fn recalled(
                 let v = view(card, now, settle).ok()?;
                 card_memory(card, &v).map(Message::Model)
             }
+            Past::Draft(id) => {
+                let d = drafts.iter().find(|d| d.id == *id)?;
+                Some(Message::Model(drafting::memory(d, now)))
+            }
         })
-        .collect())
+        .collect();
+    Ok((messages, drafting))
+}
+
+/// A stored draft still lacks the company, the name or the delivery date.
+fn still_missing(d: &db::assistant::Draft) -> bool {
+    ["company", "name", "delivery_date"]
+        .iter()
+        .any(|k| d.draft.get(k).is_none_or(Value::is_null))
 }
 
 /// What became of one change call, for the model's repair turn: the line it made, or why it
@@ -488,9 +606,17 @@ async fn chat(
     super::may_use(&state, &p).await?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let caps = caps_of(&p);
-    let offered = catalogue(&caps);
+    // Drafting a project is for those who create projects, on the studio side.
+    let may_draft = p.side == Side::Studio && caps.contains(Cap::ProjectCreate);
+    let mut offered = catalogue(&caps);
+    if may_draft {
+        offered.push(draft_tool());
+    }
     let past = checked(&body, &offered)?;
     let before = wire_of(&past);
+    if body.flow == Some(ChatFlow::Draft) && !may_draft {
+        return Err(ApiError::NotFound);
+    }
 
     let now = state.clock.now();
     let today = today_ist(now);
@@ -513,7 +639,8 @@ async fn chat(
     if let Err(hit) = allowed {
         return Ok(answer(hit.sentence(&settings), None, before));
     }
-    let earlier = recalled(&state, &p, &past).await?;
+    let (earlier, answering_a_draft) = recalled(&state, &p, &past).await?;
+    let said = said_by_person(&past, body.text.trim());
 
     let ctx = &body.context;
     let page = prompt::Page {
@@ -534,9 +661,26 @@ async fn chat(
             title: g.title.clone(),
         })
         .collect();
-    let system = prompt::system(&who, &offered, today);
+    // The drafting turn (`crate::draft::model`): its instructions with the studio's facts up
+    // front, and `draft_project` the only tool.
+    let draft_turn_setup = async || -> Result<(String, Vec<ToolSpec>), ApiError> {
+        let facts =
+            with_user_read_only(&state.db, p.user_id, async |c| studio_facts(c, today).await)
+                .await?;
+        Ok((
+            draft_prompt(&who.first_name, &who.role, today, &facts),
+            vec![draft_tool()],
+        ))
+    };
+    let mut drafting = may_draft && (body.flow == Some(ChatFlow::Draft) || answering_a_draft);
+    let (mut system, mut tools) = if drafting {
+        draft_turn_setup().await?
+    } else {
+        (prompt::system(&who, &offered, today), offered.clone())
+    };
     // The browser's words about the page: data in the conversation, never the instructions.
-    let page_data = prompt::page_data(&page);
+    // A message that drafts from its start goes without it, as the evaluation set measures it.
+    let page_data = (!drafting).then(|| prompt::page_data(&page));
 
     let mut convo = earlier.clone();
     convo.push(Message::User(body.text.trim().to_string()));
@@ -552,6 +696,9 @@ async fn chat(
     };
     let mut card: Option<CardView> = None;
     let mut card_id: Option<uuid::Uuid> = None;
+    // The newest draft this message made, and how many `draft_project` calls it ran.
+    let mut drafted: Option<DraftTurn> = None;
+    let mut draft_calls = 0;
     // The lines of a turn shown back to the model for repair: kept if the repair turn answers
     // in words.
     let mut pending: Option<Vec<CardLine>> = None;
@@ -561,13 +708,21 @@ async fn chat(
         if left.is_zero() {
             break Err(ChatError::Timeout);
         }
+        // A draft is made: too little time for the model's words, the server says it.
+        if let Some(turn) = &drafted
+            && left < WORDS_MIN_LEFT
+        {
+            break Ok(drafting::fallback_reply(turn));
+        }
         // The page data goes just before the newest message; it is not kept in the history.
         let mut history = convo.clone();
-        history.insert(earlier.len(), Message::User(page_data.clone()));
+        if let Some(page_data) = &page_data {
+            history.insert(earlier.len(), Message::User(page_data.clone()));
+        }
         let req = ChatRequest {
             system: system.clone(),
             history,
-            tools: offered.clone(),
+            tools: tools.clone(),
             max_output_tokens: MAX_OUTPUT_TOKENS,
             thinking_budget: Some(THINKING_BUDGET),
             temperature: Some(TEMPERATURE),
@@ -583,10 +738,84 @@ async fn chat(
         spent += cost;
         record(&state, &p, cost, &settings, now).await;
         if reply.tool_calls.is_empty() {
-            break Ok(reply
-                .text
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| NO_ANSWER.to_string()));
+            break Ok(reply.text.filter(|t| !t.trim().is_empty()).unwrap_or_else(
+                || match &drafted {
+                    Some(turn) => drafting::fallback_reply(turn),
+                    None => NO_ANSWER.to_string(),
+                },
+            ));
+        }
+        let drafts_now = may_draft && reply.tool_calls.iter().any(|(n, _)| n == DRAFT_PROJECT);
+        if drafting || drafts_now {
+            // The drafting turn: `draft_project` runs at once (it only reads, and fills the
+            // draft); nothing else runs beside it.
+            if rounds == MAX_TOOL_ROUNDS {
+                break Ok(drafted
+                    .as_ref()
+                    .map_or_else(|| TOO_MANY_ROUNDS.to_string(), drafting::fallback_reply));
+            }
+            rounds += 1;
+            if let Some(t) = reply.text.clone().filter(|t| !t.trim().is_empty()) {
+                convo.push(Message::Model(t));
+            }
+            let mut results = Vec::new();
+            for (i, (name, args)) in reply.tool_calls.iter().enumerate() {
+                let result = if name != DRAFT_PROJECT || !may_draft {
+                    serde_json::json!({
+                        "error": "not_run",
+                        "why": "Setting up a new project is draft_project alone: nothing else ran, nothing was sent.",
+                    })
+                } else if draft_calls >= MAX_DRAFT_CALLS {
+                    serde_json::json!({
+                        "error": "too_many_drafts",
+                        "why": "The draft was filled in enough times in one message: tell the person what you have, or ask.",
+                    })
+                } else {
+                    draft_calls += 1;
+                    let domain = state.config.google_workspace_domain.clone();
+                    let ran = with_user_read_only(&state.db, p.user_id, async |c| {
+                        drafting::run(c, &p, &domain, args, &said, now).await
+                    })
+                    .await?;
+                    match ran {
+                        Ok(turn) => {
+                            let result = drafting::for_model(&turn);
+                            drafted = Some(turn);
+                            result
+                        }
+                        Err(refused) => refused,
+                    }
+                };
+                read_chars += result.to_string().chars().count();
+                convo.push(Message::ToolCall {
+                    name: name.clone(),
+                    args: args.clone(),
+                    signature: reply.signature(i),
+                });
+                results.push(Message::ToolResult {
+                    name: name.clone(),
+                    result,
+                });
+            }
+            convo.extend(results);
+            if !drafting {
+                // From here the message is the drafting turn, with the studio's facts.
+                (system, tools) = draft_turn_setup().await?;
+                drafting = true;
+            }
+            if read_chars > MAX_TOOL_RESULT_CHARS || spent >= MAX_MESSAGE_TOKENS {
+                break Ok(drafted
+                    .as_ref()
+                    .map_or_else(|| TOO_BIG.to_string(), drafting::fallback_reply));
+            }
+            let used = with_user_read_only(&state.db, p.user_id, async |c| {
+                limits::month_used(c, today).await
+            })
+            .await?;
+            if used.saturating_add(cost) > settings.monthly_tokens {
+                break Ok(limits::LimitHit::Monthly.sentence(&settings));
+            }
+            continue;
         }
         let changes: Vec<(String, Value)> = reply
             .tool_calls
@@ -655,6 +884,10 @@ async fn chat(
                 }
                 convo.extend(results);
                 pending = Some(lines);
+                // The reading cap holds here too; the lines prepared so far are kept (below).
+                if read_chars > MAX_TOOL_RESULT_CHARS {
+                    break Ok(TOO_BIG.to_string());
+                }
                 let used = with_user_read_only(&state.db, p.user_id, async |c| {
                     limits::month_used(c, today).await
                 })
@@ -745,12 +978,35 @@ async fn chat(
         }
         _ => outcome,
     };
+    // A draft, once made, is kept and handed over whatever became of the model's words.
+    let (outcome, draft) = match &drafted {
+        Some(turn) => {
+            let stored = with_user(&state.db, p.user_id, async |c| {
+                drafting::store(c, &p, turn, state.clock.now()).await
+            })
+            .await?;
+            let text = match outcome {
+                Ok(text) => text,
+                Err(e) => {
+                    tracing::warn!(error = %e, "assistant model call failed after a draft");
+                    drafting::fallback_reply(turn)
+                }
+            };
+            (Ok(text), Some(stored))
+        }
+        None => (outcome, None),
+    };
 
     match outcome {
         Ok(reply) => {
             convo.push(Message::Model(reply.clone()));
-            let history = kept(&before, &convo[earlier.len()..], card_id);
-            Ok(with_card(reply, guide, card, history))
+            let history = kept(
+                &before,
+                &convo[earlier.len()..],
+                card_id,
+                draft.as_ref().map(|d| d.id),
+            );
+            Ok(with_card(reply, guide, card, draft, history))
         }
         Err(e) => {
             let sentence = match &e {
@@ -775,7 +1031,9 @@ async fn chat(
         PageContext,
         PageGuide,
         ChatMessage,
-        GuideRef
+        ChatFlow,
+        GuideRef,
+        DraftRef
     ))
 )]
 pub struct Doc;
@@ -799,7 +1057,7 @@ mod tests {
             signature: None,
         });
         let card = uuid::Uuid::now_v7();
-        let k = kept(&[], &h, Some(card));
+        let k = kept(&[], &h, Some(card), None);
         assert_eq!(k.len(), 40);
         assert_eq!(k[0], ChatMessage::User { text: "6".into() });
         assert_eq!(k[39], ChatMessage::Card { id: card });

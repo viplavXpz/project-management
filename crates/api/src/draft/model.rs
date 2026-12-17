@@ -154,12 +154,7 @@ pub async fn studio_facts(c: &mut PgConnection, today: NaiveDate) -> Result<Stri
     if templates.is_empty() {
         out.push_str("- (none)\n");
     }
-    let last = templates
-        .iter()
-        .filter(|t| t.last_used_at.is_some())
-        .max_by_key(|t| t.last_used_at)
-        .or(templates.first())
-        .map(|t| t.id);
+    let last = super::usual_of(&templates).map(|t| t.id);
     for t in &templates {
         let items: Vec<String> = t
             .items
@@ -213,7 +208,12 @@ pub async fn studio_facts(c: &mut PgConnection, today: NaiveDate) -> Result<Stri
             ahead.join("; ")
         }
     ));
-    let (rounds, mode, share, qc) = super::usual_settings(c).await?;
+    let super::Usual {
+        round_limit: rounds,
+        feedback_send_mode: mode,
+        share_by: share,
+        qc_required: qc,
+    } = super::USUAL;
     out.push_str(&format!(
         "Usual settings: {rounds} review rounds, feedback from {}, {} share review versions, {}.\n",
         if mode == "client_lead_only" {

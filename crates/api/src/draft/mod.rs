@@ -20,6 +20,7 @@
 //!
 //! The evaluation set that measures the helper's drafts is in `crates/api/tests/evals/`.
 
+pub mod helper;
 pub mod model;
 pub mod plan;
 pub mod resolve;
@@ -107,6 +108,11 @@ pub struct ProjectDraft {
     /// to the project after it is created (`purpose: brief` uploads).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_note: Option<String>,
+    /// The helper's stored draft this one started from (`GET /api/projects/draft/{id}` fills
+    /// it in): one of the person's own. Create then marks its audit entries "via the helper" and
+    /// remembers the project on that draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_draft_id: Option<Uuid>,
 }
 
 /// The client company: `id` for one that exists (a client, or a prospect that becomes one), or
@@ -181,7 +187,9 @@ pub struct DraftIssue {
     /// `not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,
     /// `unknown_role`, `role_side_mismatch`, `duplicate_client_person`,
     /// `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
-    /// (`is_staff`, `belongs_to_other_company`, ...). Not blocking: `company_exists`,
+    /// (`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects
+    /// have that name and none is a client: one `use_company` suggestion each),
+    /// `unknown_helper_draft`. Not blocking: `company_exists`,
     /// `company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,
     /// `delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,
     /// `nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`.
@@ -214,7 +222,9 @@ pub struct DraftSuggestion {
     /// `use_template` (`template_id`, `name`), `assign` (`user_id`, `name`, `days`: booked
     /// working days inside the milestone; free staff first, freelancers only when the draft names
     /// them), `later_delivery` (`date`: the first that fits the plan), `working_delivery`
-    /// (`date`: the nearest working day), `use_company` (`company_id`, `name`).
+    /// (`date`: the nearest working day), `use_company` (`company_id`, `name`, and `location`
+    /// and `website` when the company has them: a look-alike, or one of several prospects of
+    /// the same name).
     pub code: String,
     pub field: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +239,11 @@ pub struct DraftSuggestion {
     pub date: Option<NaiveDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<u32>,
+    /// What tells same-named companies apart (`use_company`): where it is, its website.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
 }
 
 /// The company as the draft resolves it.
@@ -238,7 +253,8 @@ pub struct DraftCompanyView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Uuid>,
     pub name: String,
-    /// `client`, `prospect` (it becomes a client on Create) or `new`.
+    /// `client`, `prospect` (it becomes a client on Create), `new`, or `ambiguous` (several
+    /// prospects have the name: see the `company_ambiguous` issue).
     pub status: String,
 }
 
@@ -363,6 +379,8 @@ impl DraftSuggestion {
             name: None,
             date: None,
             days: None,
+            location: None,
+            website: None,
         }
     }
 }
@@ -457,32 +475,77 @@ pub(crate) async fn staff(
         .collect())
 }
 
-/// The studio's usual settings: those of the newest project the caller sees, or the defaults.
-async fn usual_settings(c: &mut PgConnection) -> Result<(i32, String, String, bool), sqlx::Error> {
-    let row: Option<(i32, String, String, bool)> = sqlx::query_as(
-        "select round_limit, feedback_send_mode, share_by, qc_required from app.projects \
-         where archived_at is null order by created_at desc, id desc limit 1",
-    )
-    .fetch_optional(c)
-    .await?;
-    Ok(row.unwrap_or((3, "any_member".into(), "artist".into(), false)))
+/// What a new project gets when nobody says otherwise. One set, used by the helper's card, the
+/// draft and the studio facts the helper reads, so the owner's choice between these fixed values
+/// and "copy the latest project" is one change here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usual {
+    pub round_limit: i32,
+    pub feedback_send_mode: &'static str,
+    pub share_by: &'static str,
+    pub qc_required: bool,
 }
 
+/// The studio's usual settings for now: 3 review rounds, anyone at the client sends feedback,
+/// artists share, no QC step.
+pub const USUAL: Usual = Usual {
+    round_limit: 3,
+    feedback_send_mode: "any_member",
+    share_by: "artist",
+    qc_required: false,
+};
+
 /// The usual template: the one used last, else the first by name (the Create form's rule).
+pub fn usual_of(all: &[db::templates::Template]) -> Option<&db::templates::Template> {
+    all.iter()
+        .filter(|t| t.last_used_at.is_some())
+        .max_by_key(|t| t.last_used_at)
+        .or_else(|| all.first())
+}
+
+/// The usual template, read.
 async fn usual_template(
     c: &mut PgConnection,
 ) -> Result<Option<db::templates::Template>, sqlx::Error> {
-    let mut all = db::templates::list(c).await?;
-    let last = all
-        .iter()
-        .enumerate()
-        .filter_map(|(i, t)| t.last_used_at.map(|at| (at, i)))
-        .max()
-        .map(|(_, i)| i);
-    Ok(match last {
-        Some(i) => Some(all.swap_remove(i)),
-        None if !all.is_empty() => Some(all.swap_remove(0)),
-        None => None,
+    let all = db::templates::list(c).await?;
+    Ok(usual_of(&all).cloned())
+}
+
+/// A new project's plan from its template (or the person's own milestones): those rows, and a
+/// Final delivery when none of them is the delivery and there is a delivery date. The helper's
+/// card and the draft both build it here.
+pub fn plan_of(
+    rows: impl IntoIterator<Item = (String, MilestoneKind)>,
+    delivery: Option<NaiveDate>,
+) -> Vec<(String, MilestoneKind, bool)> {
+    let mut out: Vec<(String, MilestoneKind, bool)> =
+        rows.into_iter().map(|(n, k)| (n, k, false)).collect();
+    if delivery.is_some() && !out.iter().any(|(_, k, _)| *k == MilestoneKind::Delivery) {
+        out.push((FINAL_DELIVERY.to_string(), MilestoneKind::Delivery, true));
+    }
+    out
+}
+
+/// The name of the delivery milestone a plan without one gets.
+pub const FINAL_DELIVERY: &str = "Final delivery";
+
+/// What `name` finds among the companies the person sees.
+pub(crate) enum Named {
+    None,
+    /// The client of that name, or the one prospect.
+    One(db::companies::Company),
+    /// Several prospects of that name and no client: which is meant is a question.
+    Several(Vec<db::companies::Company>),
+}
+
+/// The company `name` names, as the person sees them: a client of that name (client names are
+/// unique), else the one prospect; several prospects and no client are never picked silently.
+pub(crate) async fn company_named(c: &mut PgConnection, name: &str) -> Result<Named, sqlx::Error> {
+    let mut all = db::companies::named(c, name).await?;
+    Ok(match all.first() {
+        None => Named::None,
+        Some(first) if first.is_client() || all.len() == 1 => Named::One(all.swap_remove(0)),
+        Some(_) => Named::Several(all),
     })
 }
 
@@ -649,6 +712,12 @@ pub(crate) async fn evaluate(
         block(&mut issues, "invalid_date", "delivery_date");
     }
 
+    if let Some(id) = draft.helper_draft_id
+        && db::assistant::draft(c, id).await?.is_none()
+    {
+        block(&mut issues, "unknown_helper_draft", "helper_draft_id");
+    }
+
     // The company.
     let (company_view, company_pick) = company(
         c,
@@ -660,11 +729,10 @@ pub(crate) async fn evaluate(
     .await?;
 
     // Settings: the person's, else the studio's usual.
-    let (usual_rounds, usual_mode, usual_share, usual_qc) = usual_settings(c).await?;
     let rounds = match draft.round_limit {
         None => {
             assumed.push("round_limit".into());
-            usual_rounds
+            USUAL.round_limit
         }
         Some(n) => round_limit(n).unwrap_or_else(|_| {
             block(&mut issues, "invalid_round_limit", "round_limit");
@@ -674,7 +742,7 @@ pub(crate) async fn evaluate(
     let mode = match draft.feedback_send_mode.as_deref() {
         None => {
             assumed.push("feedback_send_mode".into());
-            usual_mode
+            USUAL.feedback_send_mode.to_string()
         }
         Some(m) => match send_mode(m) {
             Ok(m) => m.to_string(),
@@ -687,7 +755,7 @@ pub(crate) async fn evaluate(
     let mut share_by = match draft.share_by.as_deref() {
         None => {
             assumed.push("share_by".into());
-            usual_share
+            USUAL.share_by.to_string()
         }
         Some(s) if s == "artist" || s == "lead" => s.to_string(),
         Some(s) => {
@@ -698,7 +766,7 @@ pub(crate) async fn evaluate(
     let mut qc_required = match draft.qc_required {
         None => {
             assumed.push("qc_required".into());
-            usual_qc
+            USUAL.qc_required
         }
         Some(q) => q,
     };
@@ -736,8 +804,11 @@ pub(crate) async fn evaluate(
     };
 
     // The template and the plan's rows.
+    // The person's own milestones are the plan: a template given beside them is not used (not
+    // shown, not marked used, not in the audit entry).
     let explicit_rows = draft.milestones.is_some();
     let template = match draft.template_id {
+        _ if explicit_rows => None,
         Some(Some(id)) => {
             let t = db::templates::get(c, domain::ids::TemplateId(id)).await?;
             if t.is_none() {
@@ -746,7 +817,6 @@ pub(crate) async fn evaluate(
             t
         }
         Some(None) => None,
-        None if explicit_rows => None,
         None => {
             let t = usual_template(c).await?;
             if t.is_some() {
@@ -812,10 +882,13 @@ pub(crate) async fn evaluate(
         block(&mut issues, "too_many_milestones", "milestones");
         rows.truncate(MAX_MILESTONES);
     }
-    if !rows.iter().any(|r| r.kind == MilestoneKind::Delivery) && delivery.is_some() {
+    if plan_of(rows.iter().map(|r| (r.name.clone(), r.kind)), delivery)
+        .last()
+        .is_some_and(|(_, _, added)| *added)
+    {
         assumed.push("final_delivery".into());
         rows.push(Row {
-            name: "Final delivery".into(),
+            name: FINAL_DELIVERY.into(),
             kind: MilestoneKind::Delivery,
             dates: RowDates {
                 kind: MilestoneKind::Delivery,
@@ -827,12 +900,36 @@ pub(crate) async fn evaluate(
             added: true,
         });
     }
+    // At most a milestone's worth of people on each row, and as many assignments as rows, before
+    // anything is looked up.
+    let max = crate::routes::milestones::MAX_ASSIGNEES;
+    for (i, r) in rows.iter_mut().enumerate() {
+        if r.people.len() > max {
+            block(
+                &mut issues,
+                "too_many_assignees",
+                &format!("milestones[{i}].people"),
+            );
+            r.people.truncate(max);
+        }
+    }
+    if draft.assignments.len() > MAX_MILESTONES {
+        block(&mut issues, "too_many_assignees", "assignments");
+    }
     // People put on rows by their place (the template's rows, as the helper names them).
-    for (a, assignment) in draft.assignments.iter().enumerate() {
+    for (a, assignment) in draft.assignments.iter().take(MAX_MILESTONES).enumerate() {
+        if assignment.people.len() > max {
+            block(
+                &mut issues,
+                "too_many_assignees",
+                &format!("assignments[{a}].people"),
+            );
+        }
         match rows.get_mut(assignment.row) {
             Some(r) => {
-                for id in &assignment.people {
-                    if !r.people.contains(id) {
+                let mut there: HashSet<Uuid> = r.people.iter().copied().collect();
+                for id in assignment.people.iter().take(max) {
+                    if there.insert(*id) {
                         r.people.push(*id);
                     }
                 }
@@ -1303,22 +1400,46 @@ async fn company(
             return Ok((None, None));
         }
     };
-    if let Some(company) = db::companies::named(c, &name).await?.into_iter().next() {
-        known(&company, issues, "company_exists");
-        if !company.is_client() {
-            known(&company, issues, "company_prospect");
-        }
-        let view = DraftCompanyView {
-            id: Some(company.id),
-            name: company.name.clone(),
-            status: if company.is_client() {
-                "client"
-            } else {
-                "prospect"
+    match company_named(c, &name).await? {
+        Named::One(company) => {
+            known(&company, issues, "company_exists");
+            if !company.is_client() {
+                known(&company, issues, "company_prospect");
             }
-            .into(),
-        };
-        return Ok((Some(view), Some(CompanyPick::Existing(company))));
+            let view = DraftCompanyView {
+                id: Some(company.id),
+                name: company.name.clone(),
+                status: if company.is_client() {
+                    "client"
+                } else {
+                    "prospect"
+                }
+                .into(),
+            };
+            return Ok((Some(view), Some(CompanyPick::Existing(company))));
+        }
+        Named::Several(all) => {
+            // Making a prospect a client cannot be undone: the person picks which.
+            let mut issue = DraftIssue::new("company_ambiguous", "company", true);
+            issue.name = Some(name.clone());
+            issue.days = u32::try_from(all.len()).ok();
+            issues.push(issue);
+            for company in all {
+                let mut s = DraftSuggestion::new("use_company", "company");
+                s.company_id = Some(company.id);
+                s.name = Some(company.name);
+                s.location = company.location;
+                s.website = company.website;
+                suggestions.push(s);
+            }
+            let view = DraftCompanyView {
+                id: None,
+                name,
+                status: "ambiguous".into(),
+            };
+            return Ok((Some(view), None));
+        }
+        Named::None => {}
     }
     for (id, other, _client) in similar_companies(c, &name).await? {
         let mut issue = DraftIssue::new("company_similar", "company.name", false);

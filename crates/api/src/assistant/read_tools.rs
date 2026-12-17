@@ -174,8 +174,12 @@ async fn project_overview(
     let id = text_arg(args, "project_id")?.to_string();
     let path = || Path(id.clone());
     // The project itself decides: one the person cannot see is not found, whatever else.
-    let project =
+    let mut project =
         json_of(routes::projects::detail(State(state.clone()), me(p), path()).await).await?;
+    // The brief's words stay in the studio: they are not sent to the model.
+    if let Some(o) = project.as_object_mut() {
+        o.remove("brief_note");
+    }
     let milestones =
         json_of(routes::milestones::list(State(state.clone()), me(p), path()).await).await;
     let people = json_of(
@@ -378,6 +382,17 @@ async fn find_company(state: &AppState, p: &Principal, args: &Value) -> Result<V
 /// The most people one answer lists.
 const MAX_PEOPLE: usize = 50;
 
+/// Whether `wanted` names the person called `name`: every word of it (two letters or more) is a
+/// whole word of the name, any letter case. A name with no such word names nobody.
+pub(crate) fn names_person(name: &str, wanted: &str) -> bool {
+    let want: Vec<String> = crate::draft::resolve::words(wanted)
+        .into_iter()
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    let have = crate::draft::resolve::words(name);
+    !want.is_empty() && want.iter().all(|w| have.contains(w))
+}
+
 /// Who work can be given to, with their role and how busy they are: the project's own people
 /// picker (`GET /api/projects/{id}/assignable-people`) for a project that exists; for one this
 /// card creates, the same rows and busy days, read as the person. Staff only unless `name` is
@@ -422,9 +437,8 @@ async fn assignable_people(
             let id: uuid::Uuid = r["user_id"].as_str()?.parse().ok()?;
             let freelancer = freelancers.contains(&id);
             let name = r["name"].as_str().unwrap_or_default();
-            let named = wanted
-                .as_deref()
-                .is_some_and(|w| name.to_lowercase().contains(w));
+            // Whole words of two letters or more, as the draft finds people: "a" names nobody.
+            let named = wanted.as_deref().is_some_and(|w| names_person(name, w));
             if wanted.is_some() && !named {
                 return None;
             }

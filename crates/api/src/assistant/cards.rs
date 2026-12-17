@@ -405,7 +405,7 @@ const CODE_MAX: usize = 40;
 const JOB_TYPE_MAX: usize = 60;
 const ROUND_LIMIT_MAX: i32 = 20;
 /// The feedback rounds a project gets when none are given.
-const USUAL_ROUNDS: i32 = 3;
+const USUAL_ROUNDS: i32 = crate::draft::USUAL.round_limit;
 
 /// "1 feedback round (usual 3)".
 fn rounds_text(n: i32) -> String {
@@ -562,15 +562,6 @@ fn body_of<T: DeserializeOwned>(args: &Value, path_ids: &[&str]) -> Option<T> {
         body.remove(*key);
     }
     serde_json::from_value(Value::Object(body)).ok()
-}
-
-/// The usual template: the last used, else the first by name (the New project form's pick).
-fn usual(templates: &[db::templates::Template]) -> Option<&db::templates::Template> {
-    templates
-        .iter()
-        .filter(|t| t.last_used_at.is_some())
-        .max_by_key(|t| t.last_used_at)
-        .or_else(|| templates.first())
 }
 
 impl Builder<'_> {
@@ -732,11 +723,20 @@ impl Builder<'_> {
             return self.refuse("say which milestone: its id or its name");
         };
         let wanted = tidy(&raw);
-        let planned = self.track.projects[key]
+        let same: Vec<String> = self.track.projects[key]
             .planned
             .iter()
-            .find(|(n, _)| same_name(n, &wanted))
-            .map(|(n, _)| n.clone());
+            .filter(|(n, _)| same_name(n, &wanted))
+            .map(|(n, _)| n.clone())
+            .collect();
+        if same.len() > 1 {
+            // Two of the plan's milestones share the name: which one is meant is a question.
+            return self.refuse(format!(
+                "{project} will have {} milestones called {wanted}: say which, or ask the person",
+                same.len()
+            ));
+        }
+        let planned = same.into_iter().next();
         if self.track.projects[key].new {
             return match planned {
                 Some(name) => {
@@ -1352,9 +1352,17 @@ impl Builder<'_> {
                 };
                 // One company record: a client or a prospect the person sees by that name is
                 // that company, sent by its id.
-                match db::companies::named(c, &wanted).await?.into_iter().next() {
-                    Some(known) => known,
-                    None => {
+                match crate::draft::company_named(c, &wanted).await? {
+                    crate::draft::Named::One(known) => known,
+                    crate::draft::Named::Several(all) => {
+                        // Making a prospect a client cannot be undone: never a guess.
+                        return self.refuse(format!(
+                            "{} companies are called {wanted}: find them with find_company and \
+                             give the one meant by its id, or ask the person which",
+                            all.len()
+                        ));
+                    }
+                    crate::draft::Named::None => {
                         args["company_name"] = json!(wanted);
                         return self
                             .create_rest(c, n, args, &body, name, None, empty_plan)
@@ -1450,7 +1458,7 @@ impl Builder<'_> {
             }
             (None, false) => {
                 let all = db::templates::list(c).await?;
-                match usual(&all) {
+                match crate::draft::usual_of(&all) {
                     Some(t) => {
                         let why = if t.last_used_at.is_some() {
                             "the last one used"
@@ -1532,11 +1540,20 @@ impl Builder<'_> {
         if !assumed.is_empty() {
             text.push_str(&format!(". Assumed: {}", names_text(&assumed)));
         }
-        let planned: Vec<(String, MilestoneKind)> = match (&template, body.delivery_date) {
-            (Some(t), _) => t.items.iter().map(|i| (i.name.clone(), i.kind)).collect(),
-            (None, Some(_)) => vec![("Final delivery".to_string(), MilestoneKind::Delivery)],
-            (None, None) => Vec::new(),
-        };
+        // The plan as the draft builds it (`draft::plan_of`): the template's rows, and a Final
+        // delivery when none of them is the delivery. Without a template the route makes that
+        // Final delivery itself; a template's plan gets it from a line the server adds at the
+        // end of the card (`prepare`), so until then it is not one the lines can name.
+        let planned: Vec<(String, MilestoneKind)> = crate::draft::plan_of(
+            template
+                .iter()
+                .flat_map(|t| t.items.iter().map(|i| (i.name.clone(), i.kind))),
+            body.delivery_date,
+        )
+        .into_iter()
+        .filter(|(_, _, added)| template.is_none() || !added)
+        .map(|(n, k, _)| (n, k))
+        .collect();
         self.track.projects.insert(
             format!("${n}"),
             ProjectState {
@@ -1870,6 +1887,35 @@ pub async fn prepare(
         for (i, (tool, args)) in calls.into_iter().take(MAX_LINES).enumerate() {
             let n = u16::try_from(i + 1).unwrap_or(u16::MAX);
             lines.push(b.line(c, offered, n, tool, args).await?);
+        }
+        // A new project's plan always ends in its delivery, as a draft's does: a template with
+        // no delivery milestone gets a Final delivery on the delivery date, by a line the server
+        // adds at the end of the card (after the model's own, so their step numbers stay).
+        let may_add = offered
+            .iter()
+            .any(|t| t.name == ADD_MILESTONE && t.kind == ToolKind::Change);
+        let creates: Vec<(u16, Value)> = lines
+            .iter()
+            .filter(|l| l.prepared && l.tool == CREATE_PROJECT)
+            .filter(|l| l.args.get("template_id").is_some_and(Value::is_string))
+            .filter_map(|l| Some((l.n, l.args.get("delivery_date")?.clone())))
+            .collect();
+        for (n, day) in creates {
+            if !may_add || lines.len() >= MAX_LINES || b.has_delivery(c, &format!("${n}")).await? {
+                continue;
+            }
+            let next = u16::try_from(lines.len() + 1).unwrap_or(u16::MAX);
+            let args = json!({
+                "project_id": format!("${n}.project_id"),
+                "name": crate::draft::FINAL_DELIVERY,
+                "kind": "delivery",
+                "planned_start": day,
+                "planned_end": day,
+            });
+            lines.push(
+                b.line(c, offered, next, ADD_MILESTONE.to_string(), args)
+                    .await?,
+            );
         }
         Ok::<_, ApiError>(lines)
     })
