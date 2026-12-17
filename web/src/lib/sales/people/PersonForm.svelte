@@ -265,9 +265,11 @@
 			const res = await postJson(fetch, '/api/sales/people', body);
 			const data = (await res.json().catch(() => ({}))) as { id?: string; code?: string; error?: string; name?: string };
 			if (res.ok && data.id) {
-				const apolloWhy = apolloShown && findWithApollo ? await findAfter(data.id) : '';
+				// Apollo finds a lead added by hand by its LinkedIn address alone.
+				const find = apolloShown && findWithApollo && linkedin.trim() !== '';
+				const apolloWhy = find ? await findAfter(data.id) : '';
 				if (apolloWhy) toast(`${asked} added. Apollo was not asked: ${apolloWhy}`, 'warning', 8000);
-				else if (apolloShown && findWithApollo) toast(wants.phone ? 'Finding their number and email with Apollo.' : 'Finding their email with Apollo.');
+				else if (find) toast(wants.email && wants.phone ? 'Finding their number and email with Apollo.' : wants.phone ? 'Finding their number with Apollo.' : 'Finding their email with Apollo.');
 				open = false;
 				onsaved(data.id, asked);
 				return;
