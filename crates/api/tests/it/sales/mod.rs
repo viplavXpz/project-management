@@ -6,6 +6,7 @@ mod access;
 mod jobs;
 mod shell;
 // Lane A
+mod add_lead;
 mod companies;
 mod people;
 mod wrap_up;

@@ -7,6 +7,7 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/imports/preview", &["post"]),
     ("/api/sales/imports/apollo/lists", &["get"]),
     ("/api/sales/imports/{id}/apollo", &["get"]),
+    ("/api/sales/apollo/rates", &["get"]),
     ("/api/sales/apollo/fetch/preview", &["post"]),
     ("/api/sales/apollo/fetch", &["post"]),
     ("/api/sales/apollo/fetches/{id}", &["get"]),

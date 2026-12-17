@@ -903,3 +903,76 @@ async fn junk_tokens_never_crowd_out_apollos_callback(pool: PgPool) {
         vec![("+919876220000".into(), true, true)]
     );
 }
+
+/// Add lead (17 Dec): a lead added by hand has no Apollo id, so Apollo is told its LinkedIn
+/// address alone (never its name and company); one with no LinkedIn is left out. The cost of
+/// one lead is known before it is added (`/api/sales/apollo/rates`), for the sales lead only.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_added_by_hand_is_found_by_its_linkedin(pool: PgPool) {
+    let f = FakeApollo::new();
+    let mut l = setup(pool).await;
+    let mut config = (*l.h.state.config).clone();
+    config.app_origin = "https://portal.example.com".into();
+    l.h.state.config = Arc::new(config);
+    let mut l = l.with_apollo(ApolloDeps::with_client(Arc::new(f.clone())));
+    l.h.state.sales = Arc::new(SalesDeps {
+        apollo: ApolloDeps::with_client(Arc::new(f.clone())),
+        ..SalesDeps::fake()
+    });
+
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let (st, _) = l
+        .call(Method::GET, "/api/sales/apollo/rates", &rep, None)
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "a rep spends no credits");
+    let (st, r) = l
+        .call(Method::GET, "/api/sales/apollo/rates", &l.lead, None)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        r,
+        json!({ "set_up": true, "rates": { "email": 1, "phone": 8 }, "phones_reachable": true })
+    );
+
+    let add = |body: Value| {
+        let l = &l;
+        async move {
+            let (st, b) = l
+                .call(Method::POST, "/api/sales/people", &l.lead, Some(body))
+                .await;
+            assert_eq!(st, StatusCode::CREATED, "{b}");
+            Uuid::parse_str(b["id"].as_str().unwrap()).unwrap()
+        }
+    };
+    let with = add(
+        json!({ "name": "Priya Shah", "company_name": "Nordwind Studio",
+        "linkedin_url": "https://www.linkedin.com/in/priya-shah-nordwind" }),
+    )
+    .await;
+    let without = add(json!({ "name": "Kavya Rao", "company_name": "Nordwind Studio" })).await;
+
+    let (st, p) = preview(&l, json!({ "person_ids": [with, without] })).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(
+        (
+            p["skipped"].as_i64(),
+            p["taken"].as_i64(),
+            p["need_email"].as_i64(),
+            p["need_phone"].as_i64()
+        ),
+        (Some(1), Some(1), Some(1), Some(1)),
+        "{p}"
+    );
+    let (st, v) = press(&l, json!({ "person_ids": [with, without], "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    l.run_jobs().await;
+    let details: Vec<MatchDetail> = f.match_details().into_iter().flat_map(|(_, d)| d).collect();
+    assert_eq!(
+        details,
+        vec![MatchDetail {
+            linkedin_url: Some("https://www.linkedin.com/in/priya-shah-nordwind".into()),
+            ..MatchDetail::default()
+        }],
+        "only the LinkedIn address, and only the lead that has one"
+    );
+}
