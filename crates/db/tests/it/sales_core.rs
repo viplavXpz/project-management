@@ -755,7 +755,12 @@ async fn every_sales_user_reads_template_files_and_only_the_lead_changes_them(po
     let w = fx::world(&db).await.unwrap();
     let now = t(9);
     let (template, file) = with_user(&db.app, w.lead, async |c| {
-        let template = templates::brochure_template_id(c).await?.expect("Brochure");
+        // The studio's "Brochure" (named on the lead page only once it has a file).
+        let template = sqlx::query_scalar::<_, uuid::Uuid>(
+            "select id from app.sales_email_templates where name = 'Brochure'",
+        )
+        .fetch_one(&mut *c)
+        .await?;
         let row = attachments::create(
             c,
             &NewAttachment {
@@ -775,6 +780,13 @@ async fn every_sales_user_reads_template_files_and_only_the_lead_changes_them(po
     })
     .await
     .unwrap();
+    // With its file, a rep's lead page names it.
+    let named = with_user(&db.app, w.rep_a, async |c| {
+        templates::brochure_template_id(c).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(named, Some(template));
     let seen = with_user(&db.app, w.rep_a, async |c| {
         templates::files_of(c, &[template]).await
     })
