@@ -92,6 +92,7 @@ pub(super) fn turn(calls: Vec<(&str, Value)>) -> ChatReply {
     ChatReply {
         text: Some("Sure, doing that now.".into()),
         tool_calls: calls.into_iter().map(|(n, a)| (n.to_string(), a)).collect(),
+        signatures: vec![],
         tokens_in: 10,
         tokens_out: 5,
     }
@@ -118,8 +119,12 @@ fn line(n: u64, text: &str, warning: Option<&str>) -> (u64, String, Option<Strin
 }
 
 pub(super) async fn card_of(w: &World, session: &str, calls: Vec<(&str, Value)>) -> Value {
+    // A line that can't be prepared is shown back to the model once: it sends the same list
+    // again (an unused second answer is dropped).
+    w.h.gemini.push(turn(calls.clone()));
     w.h.gemini.push(turn(calls));
     let (status, body) = chat(&w.h, session, ask("Please do it.")).await;
+    w.h.gemini.clear();
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["reply"], PREPARED, "{body}");
     body["card"].clone()
@@ -145,7 +150,7 @@ async fn change_calls_become_one_card_and_nothing_changes(pool: PgPool) {
     let set_people = json!({
         "project_id": w.p1, "milestone_id": w.modelling, "user_ids": [w.artist_id]
     });
-    w.h.gemini.push(turn(vec![
+    let calls = vec![
         // A read in the same turn still runs; it is not a line.
         ("project_overview", json!({ "project_id": w.p1 })),
         ("assign_people", set_people.clone()),
@@ -155,7 +160,10 @@ async fn change_calls_become_one_card_and_nothing_changes(pool: PgPool) {
             "set_milestone_dates",
             json!({ "project_id": w.p1, "milestone_id": w.review, "planned_start": "soon" }),
         ),
-    ]));
+    ];
+    // The model is shown why line 3 couldn't be prepared, and sends the same list again.
+    w.h.gemini.push(turn(calls.clone()));
+    w.h.gemini.push(turn(calls));
     let (status, body) = chat(&w.h, &w.lead, ask("Put Ari on modelling and send the plan")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["reply"], PREPARED);
@@ -169,22 +177,43 @@ async fn change_calls_become_one_card_and_nothing_changes(pool: PgPool) {
                 "Send Alpha's plan to the client",
                 Some("The client is notified")
             ),
-            line(3, "Set a milestone's dates", Some(NOT_PREPARED)),
+            line(
+                3,
+                "Set a milestone's dates",
+                Some(&format!(
+                    "{NOT_PREPARED}: the first day isn't a day (YYYY-MM-DD)"
+                ))
+            ),
         ]
     );
     assert_eq!(card["expires_at"], "2026-12-01T09:30:00.000Z");
     assert_eq!(card["state"], "open");
-    // The model is not asked again: the card ends the message.
+    // Asked once more, with what became of each call; then the card ends the message.
     let reqs = w.h.gemini.requests();
-    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs.len(), 2);
     for t in ["create_project", "assign_people", "send_plan", "move_dates"] {
         assert!(tool_names(&reqs[0]).contains(&t), "{t} not offered");
     }
     assert_eq!(
+        results(&reqs[1], "set_milestone_dates"),
+        vec![json!({
+            "step": 3,
+            "prepared": false,
+            "why": "the first day isn't a day (YYYY-MM-DD)",
+            "next": "Fix this step and send the whole list again, or ask the person.",
+        })]
+    );
+    assert_eq!(
+        results(&reqs[1], "send_plan"),
+        vec![json!({ "step": 2, "prepared": true, "line": "Send Alpha's plan to the client" })]
+    );
+    assert!(results(&reqs[1], "project_overview")[0]["project"].is_object());
+    assert_eq!(
         body["history"],
         json!([
             { "role": "user", "text": "Put Ari on modelling and send the plan" },
-            { "role": "model", "text": PREPARED }
+            { "role": "model", "text": PREPARED },
+            { "role": "card", "id": card["id"] }
         ])
     );
 
@@ -200,7 +229,10 @@ async fn change_calls_become_one_card_and_nothing_changes(pool: PgPool) {
     assert_eq!(stored[0]["tool"], "assign_people");
     assert_eq!(stored[0]["args"], set_people);
     assert_eq!(stored[1]["tool"], "send_plan");
-    assert_eq!(stored[2]["warning"], NOT_PREPARED);
+    assert_eq!(
+        stored[2]["warning"],
+        format!("{NOT_PREPARED}: the first day isn't a day (YYYY-MM-DD)")
+    );
 
     // Nothing changed.
     let (plan, assignees): (String, i64) = sqlx::query_as(
@@ -250,7 +282,13 @@ async fn an_artist_is_offered_only_their_own_changes(pool: PgPool) {
         lines(&card),
         vec![
             line(1, "Mark Modelling (Alpha) as in progress", None),
-            line(2, "Set the status of my work", Some(NOT_PREPARED)),
+            line(
+                2,
+                "Set the status of my work",
+                Some(&format!(
+                    "{NOT_PREPARED}: that isn't one of your tasks or milestones"
+                ))
+            ),
         ]
     );
     let offered = tool_names(&w.h.gemini.requests()[0]);
@@ -327,13 +365,13 @@ async fn warnings_follow_the_real_effect(pool: PgPool) {
             line(
                 2,
                 "Create the project Gamma for Kestrel, delivering Tue 15 Dec, with Dev Das \
-                 (dev@kestrel.com) as the first client person",
+                 (dev@kestrel.com) as the first client person. Assumed: 3 feedback rounds",
                 None
             ),
             line(
                 3,
                 "Create the project Gamma for Kestrel, delivering Tue 15 Dec, with Dev Das \
-                 (dev@kestrel.com) as the first client person",
+                 (dev@kestrel.com) as the first client person. Assumed: 3 feedback rounds",
                 Some("Emails Dev Das")
             ),
             line(
@@ -564,9 +602,13 @@ async fn create_project_card_shows_every_term(pool: PgPool) {
                 2,
                 "Create the project Delta for a new client company: Nimbus, no feedback rounds \
                  (usual 3)",
-                None
+                Some("No delivery date yet: its milestones get dates to set later")
             ),
-            line(3, "Create the project Epsilon for Kestrel", None),
+            line(
+                3,
+                "Create the project Epsilon for Kestrel",
+                Some("No delivery date yet: its milestones get dates to set later")
+            ),
             line(
                 4,
                 "Give 2 client comments on Alpha to Ari Artist, including ones the client team \
@@ -584,7 +626,18 @@ async fn create_project_card_shows_every_term(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(stored[0]["args"]["name"], "Gamma launch film");
-    assert_eq!(stored[0]["args"]["company_name"], "kestrel");
+    // The studio's own Kestrel, by its id: never a second company of that name.
+    assert!(
+        stored[0]["args"].get("company_name").is_none(),
+        "{}",
+        stored[0]
+    );
+    let kestrel: Uuid = sqlx::query_scalar("select id from app.companies where name = 'Kestrel'")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(stored[0]["args"]["company_id"], json!(kestrel));
+    assert_eq!(stored[1]["args"]["company_name"], "Nimbus");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

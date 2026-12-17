@@ -1,0 +1,879 @@
+//! The helper made honest (AI helper audit, Phase 0): it can read the studio's templates,
+//! companies (clients and prospects), the people work can go to and the client roles; it can add,
+//! rename and remove milestones, start a plan from a template, set sharing and project details;
+//! a card can create a project and set it up in the same go; every refusal says why; the model
+//! sees what became of its calls once, to put them right; and it remembers its cards.
+
+use axum::http::{Method, StatusCode};
+use chrono::NaiveDate;
+use providers::gemini::Message;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::cards::{CARDS, NOT_PREPARED, PREPARED, World, card_of, d, turn, world};
+use super::kit::*;
+use crate::common::*;
+
+/// `(n, text, warning)` of each line.
+fn lines(card: &Value) -> Vec<(u64, String, Option<String>)> {
+    card["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no lines: {card}"))
+        .iter()
+        .map(|l| {
+            (
+                l["n"].as_u64().unwrap(),
+                l["text"].as_str().unwrap().to_string(),
+                l.get("warning").and_then(Value::as_str).map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+fn line(n: u64, text: &str, warning: Option<&str>) -> (u64, String, Option<String>) {
+    (n, text.to_string(), warning.map(str::to_string))
+}
+
+fn refused(n: u64, label: &str, why: &str) -> (u64, String, Option<String>) {
+    (n, label.to_string(), Some(format!("{NOT_PREPARED}: {why}")))
+}
+
+async fn confirm(w: &World, session: &str, card: &Value) -> (StatusCode, Value) {
+    let n: Vec<u64> = card["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["n"].as_u64().unwrap())
+        .collect();
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("{CARDS}/{}/confirm", card["id"].as_str().unwrap()),
+            Some(session),
+            Some(json!({ "lines": n })),
+        )
+        .await;
+    (res.status(), body_json(res).await)
+}
+
+fn outcomes(body: &Value) -> Vec<String> {
+    body["outcomes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no outcomes: {body}"))
+        .iter()
+        .map(|o| o["outcome"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The studio's templates: Product film (Modelling, Layout review, Final delivery) and Short
+/// social (Edit, Final delivery), Short social the last one used. `(product_film, short_social)`.
+async fn templates(w: &World) -> (Uuid, Uuid) {
+    let make = async |name: &str, items: Value| -> Uuid {
+        let res =
+            w.h.call(
+                Method::POST,
+                "/api/templates",
+                Some(&w.lead),
+                Some(json!({ "name": name, "items": items })),
+            )
+            .await;
+        let status = res.status();
+        let body = body_json(res).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["id"].as_str().unwrap().parse().unwrap()
+    };
+    let film = make(
+        "Product film",
+        json!([
+            { "name": "Modelling", "kind": "internal", "length_days": 5 },
+            { "name": "Layout review", "kind": "review", "length_days": 3 },
+            { "name": "Final delivery", "kind": "delivery", "length_days": 1 }
+        ]),
+    )
+    .await;
+    let social = make(
+        "Short social",
+        json!([
+            { "name": "Edit", "kind": "internal" },
+            { "name": "Final delivery", "kind": "delivery" }
+        ]),
+    )
+    .await;
+    sqlx::query("update app.milestone_templates set last_used_at = now() where id = $1")
+        .bind(social)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    (film, social)
+}
+
+/// A prospect sales holds, `name`: a company with its sales part and no client date.
+async fn prospect(w: &World, name: &str) -> Uuid {
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.companies (studio_id, name, country) values ($1, $2, 'IN') returning id",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(name)
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("insert into app.company_sales (company_id, studio_id) values ($1, $2)")
+        .bind(id)
+        .bind(w.h.studio.id.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    id
+}
+
+async fn project_named(w: &World, name: &str) -> Uuid {
+    sqlx::query_scalar("select id from app.projects where name = $1")
+        .bind(name)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// `(name, planned_start, planned_end)` of a project's milestones, in order.
+async fn plan_of(w: &World, project: Uuid) -> Vec<(String, NaiveDate, NaiveDate)> {
+    sqlx::query_as(
+        "select name, planned_start, planned_end from app.milestones where project_id = $1 \
+         order by position",
+    )
+    .bind(project)
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn people_on(w: &World, project: Uuid, milestone: &str) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "select a.user_id from app.milestone_assignees a join app.milestones m \
+         on m.id = a.milestone_id where m.project_id = $1 and m.name = $2",
+    )
+    .bind(project)
+    .bind(milestone)
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_new_reads_give_templates_companies_people_and_roles(pool: PgPool) {
+    let w = world(pool).await;
+    let (film, social) = templates(&w).await;
+    let fay =
+        w.h.studio
+            .freelancer(
+                "Fay Free",
+                "fay@example.com",
+                w.h.roles.freelancer,
+                d(12, 31) + chrono::Duration::days(60),
+            )
+            .await
+            .unwrap();
+    w.h.gemini.push(super::cards::turn(vec![
+        ("list_templates", json!({})),
+        ("find_company", json!({ "name": "kes" })),
+        ("client_roles", json!({})),
+        ("assignable_people", json!({})),
+        ("assignable_people", json!({ "name": "fay" })),
+        ("assignable_people", json!({ "project_id": w.p1 })),
+    ]));
+    w.h.gemini.push(say("Here is what I found."));
+    let (status, body) = chat(&w.h, &w.lead, ask("Who and what is there?")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let req = &w.h.gemini.requests()[1];
+
+    // Templates, the usual one marked.
+    let t = &results(req, "list_templates")[0]["templates"];
+    let by_name = |name: &str| {
+        t.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(by_name("Product film")["id"], json!(film));
+    assert_eq!(by_name("Product film")["usual"], false);
+    assert_eq!(by_name("Short social")["id"], json!(social));
+    assert_eq!(by_name("Short social")["usual"], true);
+    assert_eq!(
+        by_name("Product film")["milestones"][1],
+        json!({ "name": "Layout review", "kind": "review", "working_days": 3 })
+    );
+
+    // Companies: id, name and stage only.
+    let found = &results(req, "find_company")[0]["companies"];
+    assert_eq!(
+        found.as_array().unwrap().len(),
+        1,
+        "only Kestrel matches: {found}"
+    );
+    assert_eq!(found[0]["name"], "Kestrel");
+    assert_eq!(found[0]["stage"], "client");
+    assert_eq!(
+        found[0].as_object().unwrap().len(),
+        3,
+        "no people, no contacts: {found}"
+    );
+
+    // Client roles, with what each may do.
+    let roles = &results(req, "client_roles")[0]["roles"];
+    assert!(
+        roles
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "Client lead"
+                && r["can"].as_array().is_some_and(|c| !c.is_empty())),
+        "{roles}"
+    );
+
+    // People: staff only, unless a name is given; with a project, its own picker's list.
+    let people = results(req, "assignable_people");
+    let names = |v: &Value| -> Vec<String> {
+        v["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let staff = names(&people[0]);
+    assert!(staff.contains(&"Ari Artist".to_string()), "{staff:?}");
+    assert!(!staff.contains(&"Fay Free".to_string()), "{staff:?}");
+    assert!(people[0]["people"][0].get("role").is_some());
+    let named = &people[1]["people"];
+    assert_eq!(named.as_array().unwrap().len(), 1, "{named}");
+    assert_eq!(named[0]["user_id"], json!(fay));
+    assert_eq!(named[0]["freelancer"], true);
+    assert!(named[0]["access_ends_on"].is_string());
+    let on_alpha = names(&people[2]);
+    assert!(on_alpha.contains(&"Ari Artist".to_string()), "{on_alpha:?}");
+    assert!(!on_alpha.contains(&"Fay Free".to_string()), "{on_alpha:?}");
+    // Staff first, the least busy first.
+    assert!(
+        people[0]["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["freelancer"] == false)
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_new_reads_follow_the_persons_rights(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.gemini.push(say("Hello."));
+    let (status, _) = chat(&w.h, &w.artist, ask("Hi")).await;
+    assert_eq!(status, StatusCode::OK);
+    let offered = tool_names(&w.h.gemini.requests()[0]);
+    for t in [
+        "list_templates",
+        "find_company",
+        "assignable_people",
+        "client_roles",
+        "add_milestone",
+        "set_sharing",
+        "update_project",
+    ] {
+        assert!(!offered.contains(&t), "{t} offered to a limited artist");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_prospect_is_the_company_and_becomes_a_client_not_a_second_one(pool: PgPool) {
+    let w = world(pool).await;
+    let pine = prospect(&w, "Pine Labs").await;
+    let admin =
+        w.h.studio
+            .staff("Asha Admin", "asha@xperie.nz", w.h.roles.admin)
+            .await
+            .unwrap();
+    let admin = w.h.session_for(admin).await;
+    // The Admin sees the prospect when searching.
+    w.h.gemini.push(super::cards::turn(vec![(
+        "find_company",
+        json!({ "name": "pine" }),
+    )]));
+    w.h.gemini.push(say("Pine Labs is a prospect."));
+    let (status, _) = chat(&w.h, &admin, ask("Is Pine Labs ours?")).await;
+    assert_eq!(status, StatusCode::OK);
+    let found = &results(&w.h.gemini.requests()[1], "find_company")[0]["companies"];
+    assert_eq!(
+        found,
+        &json!([{ "id": pine, "name": "Pine Labs", "stage": "prospect" }])
+    );
+
+    let card = card_of(
+        &w,
+        &admin,
+        vec![(
+            "create_project",
+            json!({ "company_name": "pine labs", "name": "Pine one", "delivery_date": "2026-12-22" }),
+        )],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![line(
+            1,
+            "Create the project Pine one for Pine Labs (a prospect in sales: it becomes a \
+             client), delivering Tue 22 Dec. Assumed: 3 feedback rounds",
+            None
+        )]
+    );
+    let (status, body) = confirm(&w, &admin, &card).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(outcomes(&body), ["applied"]);
+    let (count, client): (i64, bool) = sqlx::query_as(
+        "select count(*), bool_and(client_since is not null) from app.companies \
+         where lower(name) = 'pine labs'",
+    )
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((count, client), (1, true));
+    let company: Uuid =
+        sqlx::query_scalar("select company_id from app.projects where name = 'Pine one'")
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(company, pine);
+    // Done says where to go on.
+    let made = project_named(&w, "Pine one").await;
+    assert_eq!(body["outcomes"][0]["href"], format!("/projects/{made}"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_card_creates_a_project_and_sets_it_up_in_one_go(pool: PgPool) {
+    let w = world(pool).await;
+    let (film, _) = templates(&w).await;
+    let new = "$1.project_id";
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31",
+                        "template_id": film }),
+            ),
+            (
+                "set_milestone_dates",
+                json!({ "project_id": new, "milestone_name": "modelling",
+                        "planned_start": "2026-12-07", "planned_end": "2026-12-11" }),
+            ),
+            (
+                "assign_people",
+                json!({ "project_id": new, "milestone_name": "Modelling", "user_ids": [w.artist_id] }),
+            ),
+            (
+                "add_milestone",
+                json!({ "project_id": new, "name": "Lighting", "kind": "internal",
+                        "planned_start": "2026-12-14", "planned_end": "2026-12-18" }),
+            ),
+            (
+                "assign_people",
+                json!({ "project_id": new, "milestone_id": "$4.milestone_id", "user_ids": [w.artist_id] }),
+            ),
+            (
+                "set_sharing",
+                json!({ "project_id": new, "qc_required": true }),
+            ),
+            (
+                "update_project",
+                json!({ "project_id": new, "round_limit": 2 }),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![
+            line(
+                1,
+                "Create the project Gamma for Kestrel, delivering Thu 31 Dec, from the template \
+                 Product film. Assumed: 3 feedback rounds",
+                None
+            ),
+            line(2, "Set Modelling (Gamma) to Mon 7 Dec – Fri 11 Dec", None),
+            line(3, "Put Ari Artist on Modelling (Gamma)", None),
+            line(
+                4,
+                "Add the milestone Lighting (internal, Mon 14 Dec – Fri 18 Dec) to Gamma",
+                None
+            ),
+            line(5, "Put Ari Artist on Lighting (Gamma)", None),
+            line(
+                6,
+                "Set sharing on Gamma: the artist shares with the client; QC by a colleague \
+                 required",
+                None
+            ),
+            line(7, "Change Gamma: 2 feedback rounds (usual 3)", None),
+        ]
+    );
+    let before: i64 = sqlx::query_scalar("select coalesce(max(id), 0) from app.audit_events")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    let (status, body) = confirm(&w, &w.lead, &card).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(outcomes(&body), ["applied"; 7], "{body}");
+    let gamma = project_named(&w, "Gamma").await;
+    assert_eq!(body["outcomes"][0]["href"], format!("/projects/{gamma}"));
+    assert!(body["outcomes"][1].get("href").is_none());
+    let plan = plan_of(&w, gamma).await;
+    let modelling = plan.iter().find(|m| m.0 == "Modelling").unwrap();
+    assert_eq!((modelling.1, modelling.2), (d(12, 7), d(12, 11)));
+    assert!(plan.iter().any(|m| m.0 == "Lighting"), "{plan:?}");
+    assert_eq!(
+        people_on(&w, gamma, "Modelling").await,
+        vec![w.artist_id.as_uuid()]
+    );
+    assert_eq!(
+        people_on(&w, gamma, "Lighting").await,
+        vec![w.artist_id.as_uuid()]
+    );
+    let (qc, rounds): (bool, i32) =
+        sqlx::query_as("select qc_required, round_limit from app.projects where id = $1")
+            .bind(gamma)
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!((qc, rounds), (true, 2));
+    // Every write went through the routes as the person, marked "via the helper".
+    let (written, unmarked): (i64, i64) = sqlx::query_as(
+        "select count(*), count(*) filter (where not via_assistant) from app.audit_events \
+         where id > $1",
+    )
+    .bind(before)
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert!(written >= 7, "{written}");
+    assert_eq!(unmarked, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_new_changes_work_on_existing_projects(pool: PgPool) {
+    let w = world(pool).await;
+    let (film, _) = templates(&w).await;
+    let kestrel: Uuid = sqlx::query_scalar("select id from app.companies where name = 'Kestrel'")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    let beta =
+        w.h.studio
+            .project(domain::ids::ClientCompanyId(kestrel), "KES-9", "Beta")
+            .await
+            .unwrap();
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            (
+                "apply_template",
+                json!({ "project_id": beta, "template_id": film }),
+            ),
+            (
+                "rename_milestone",
+                json!({ "project_id": beta, "milestone_name": "Layout review", "new_name": "Look review" }),
+            ),
+            (
+                "remove_milestone",
+                json!({ "project_id": w.p1, "milestone_id": w.modelling }),
+            ),
+            (
+                "rename_milestone",
+                json!({ "project_id": w.p1, "milestone_name": "layout review", "kind": "internal" }),
+            ),
+            (
+                "update_project",
+                json!({ "project_id": w.p1, "name": "Alpha two", "feedback_send_mode": "client_lead_only" }),
+            ),
+            (
+                "set_sharing",
+                json!({ "project_id": w.p1, "share_by": "lead" }),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![
+            line(
+                1,
+                "Start Beta's plan from the template Product film: Modelling, Layout review and \
+                 Final delivery (dates still to set)",
+                None
+            ),
+            line(2, "Rename Layout review (Beta) to Look review", None),
+            line(
+                3,
+                "Remove Modelling from Alpha's plan",
+                Some("Removes it and its tasks for good")
+            ),
+            line(4, "Make Layout review (Alpha) an internal milestone", None),
+            line(
+                5,
+                "Change Alpha: rename it Alpha two and only client leads send feedback",
+                None
+            ),
+            line(
+                6,
+                "Set sharing on Alpha two: the Lead Artist shares with the client; QC by a \
+                 colleague optional",
+                None
+            ),
+        ]
+    );
+    let (status, body) = confirm(&w, &w.lead, &card).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(outcomes(&body), ["applied"; 6], "{body}");
+    let names: Vec<String> = plan_of(&w, beta.as_uuid())
+        .await
+        .into_iter()
+        .map(|m| m.0)
+        .collect();
+    assert_eq!(names, ["Modelling", "Look review", "Final delivery"]);
+    let alpha: Vec<(String, String)> = sqlx::query_as(
+        "select name, kind from app.milestones where project_id = $1 order by position",
+    )
+    .bind(w.p1.as_uuid())
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        alpha,
+        [("Layout review".to_string(), "internal".to_string())]
+    );
+    let (name, mode, share_by): (String, String, String) =
+        sqlx::query_as("select name, feedback_send_mode, share_by from app.projects where id = $1")
+            .bind(w.p1.as_uuid())
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (name.as_str(), mode.as_str(), share_by.as_str()),
+        ("Alpha two", "client_lead_only", "lead")
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_refusal_says_why(pool: PgPool) {
+    let w = world(pool).await;
+    let (film, _) = templates(&w).await;
+    w.h.studio.agree(w.review, d(12, 5)).await.unwrap();
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            ("create_project", json!({ "company_name": "", "name": "Gamma" })),
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gamma",
+                        "milestones": [{ "name": "Modelling" }] }),
+            ),
+            (
+                "set_milestone_dates",
+                json!({ "project_id": w.p1, "milestone_name": "Lighting", "planned_end": "2026-12-20" }),
+            ),
+            (
+                "apply_template",
+                json!({ "project_id": w.p1, "template_id": film }),
+            ),
+            (
+                "remove_milestone",
+                json!({ "project_id": w.p1, "milestone_id": w.review }),
+            ),
+            (
+                "add_milestone",
+                json!({ "project_id": w.p1, "name": "Grade", "kind": "sideways",
+                        "planned_start": "2026-12-14", "planned_end": "2026-12-15" }),
+            ),
+            ("send_plan", json!({ "project_id": "$1.project_id" })),
+            ("delete_project", json!({ "project_id": w.p1 })),
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Delta", "delivery_date": "2026-12-31" }),
+            ),
+            (
+                "assign_people",
+                json!({ "project_id": "$9.project_id", "milestone_name": "Grading",
+                        "user_ids": [w.artist_id] }),
+            ),
+            (
+                "assign_people",
+                json!({ "project_id": "$9.project_id", "milestone_id": "$9.milestone_id",
+                        "user_ids": [w.artist_id] }),
+            ),
+            (
+                "add_milestone",
+                json!({ "project_id": "$9.project_id", "name": "Second delivery", "kind": "delivery",
+                        "planned_start": "2026-12-14", "planned_end": "2026-12-14" }),
+            ),
+        ],
+    )
+    .await;
+    // Delta (line 9) has the studio's usual template: Short social.
+    assert_eq!(
+        lines(&card),
+        vec![
+            refused(1, "Create a project", "the client company's name is empty"),
+            refused(
+                2,
+                "Create a project",
+                "this step doesn't take \"milestones\""
+            ),
+            refused(
+                3,
+                "Set a milestone's dates",
+                "Alpha has no milestone called Lighting"
+            ),
+            refused(
+                4,
+                "Start a plan from a template",
+                "Alpha already has milestones: a template starts only an empty plan"
+            ),
+            refused(
+                5,
+                "Remove a milestone",
+                "the client agreed Layout review's date: removing it needs their agreement (a \
+                 date change request on the project page)"
+            ),
+            refused(
+                6,
+                "Add a milestone",
+                "its kind must be internal, review or delivery"
+            ),
+            refused(
+                7,
+                "Send the plan",
+                "it needs step 1, which couldn't be prepared"
+            ),
+            refused(
+                8,
+                "A change",
+                "it isn't something the helper can do for you"
+            ),
+            line(
+                9,
+                "Create the project Delta for Kestrel, delivering Thu 31 Dec. Assumed: the \
+                 template Short social (the last one used) and 3 feedback rounds",
+                None
+            ),
+            refused(
+                10,
+                "Put people on a milestone",
+                "Delta will have no milestone called Grading (it will have Edit and Final \
+                 delivery)"
+            ),
+            refused(
+                11,
+                "Put people on a milestone",
+                "step 9 gives no milestone_id"
+            ),
+            refused(12, "Add a milestone", "Delta already has a final delivery"),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_project_without_a_company_is_refused_with_its_reason(pool: PgPool) {
+    let w = world(pool).await;
+    // The schema asks for the company; a call without one still says why.
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![("create_project", json!({ "name": "Gamma" }))],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![refused(
+            1,
+            "Create a project",
+            "a new project needs its client company: ask which company it is for"
+        )]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_model_sees_why_once_and_fixes_its_list(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.gemini.push(turn(vec![(
+        "create_project",
+        json!({ "company_name": "Kestrel", "name": "Gamma", "milestones": ["Modelling"] }),
+    )]));
+    w.h.gemini.push(turn(vec![(
+        "create_project",
+        json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31",
+                "empty_plan": true }),
+    )]));
+    let (status, body) = chat(&w.h, &w.lead, ask("Make Gamma for Kestrel")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reply"], PREPARED);
+    assert_eq!(
+        lines(&body["card"]),
+        vec![line(
+            1,
+            "Create the project Gamma for Kestrel, delivering Thu 31 Dec, with no template. \
+             Assumed: 3 feedback rounds",
+            None
+        )]
+    );
+    let reqs = w.h.gemini.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(
+        results(&reqs[1], "create_project"),
+        vec![json!({
+            "step": 1,
+            "prepared": false,
+            "why": "this step doesn't take \"milestones\"",
+            "next": "Fix this step and send the whole list again, or ask the person.",
+        })]
+    );
+    // The helper's own word stays on the server: the route gets no template.
+    let stored: Value = sqlx::query_scalar("select lines from app.assistant_cards where id = $1")
+        .bind(
+            body["card"]["id"]
+                .as_str()
+                .unwrap()
+                .parse::<Uuid>()
+                .unwrap(),
+        )
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert!(stored[0]["args"].get("empty_plan").is_none(), "{stored}");
+    assert!(stored[0]["args"].get("template_id").is_none(), "{stored}");
+
+    // Only once: a second refusal is shown on the card as it is.
+    let bad = || {
+        turn(vec![
+            ("send_plan", json!({ "project_id": w.p1 })),
+            (
+                "set_milestone_dates",
+                json!({ "project_id": w.p1, "milestone_name": "Nope", "planned_end": "2026-12-20" }),
+            ),
+        ])
+    };
+    w.h.gemini.push(bad());
+    w.h.gemini.push(bad());
+    let (_, body) = chat(&w.h, &w.lead, ask("Again")).await;
+    assert_eq!(body["reply"], PREPARED);
+    assert_eq!(w.h.gemini.requests().len(), 4);
+    assert_eq!(body["card"]["lines"][1]["prepared"], false);
+
+    // A repair turn that asks a question instead keeps the card of what could be prepared.
+    w.h.gemini.push(bad());
+    w.h.gemini.push(say("Which milestone do you mean?"));
+    let (_, body) = chat(&w.h, &w.lead, ask("Once more")).await;
+    assert_eq!(body["reply"], "Which milestone do you mean?");
+    assert_eq!(body["card"]["lines"][0]["prepared"], true, "{body}");
+    assert_eq!(
+        body["history"].as_array().unwrap().last().unwrap()["role"],
+        "card"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_helper_remembers_its_cards_and_what_became_of_them(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.gemini.push(turn(vec![(
+        "create_project",
+        json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31" }),
+    )]));
+    let (_, first) = chat(&w.h, &w.lead, ask("Make Gamma for Kestrel")).await;
+    let (status, done) = confirm(&w, &w.lead, &first["card"]).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let gamma = project_named(&w, "Gamma").await;
+
+    // Someone else's card in the history is not read back.
+    w.h.gemini
+        .push(turn(vec![("send_plan", json!({ "project_id": w.p1 }))]));
+    let (_, theirs) = chat(&w.h, &w.other_lead, ask("Send Alpha's plan")).await;
+    let mut history = first["history"].as_array().unwrap().clone();
+    history.push(json!({ "role": "card", "id": theirs["card"]["id"] }));
+
+    w.h.gemini.push(say("Gamma is made."));
+    let (status, body) = chat(
+        &w.h,
+        &w.lead,
+        json!({ "context": context(), "history": history, "text": "What did you do?" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let req = w.h.gemini.requests().last().unwrap().clone();
+    let memories: Vec<String> = req
+        .history
+        .iter()
+        .filter_map(|m| match m {
+            Message::Model(t) if t.starts_with("[A change card I proposed earlier") => {
+                Some(t.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(memories.len(), 1, "{:?}", req.history);
+    assert!(memories[0].contains("confirmed"), "{}", memories[0]);
+    assert!(
+        memories[0].contains(&format!(
+            "1. Create the project Gamma for Kestrel, delivering Thu 31 Dec. Assumed: 3 \
+             feedback rounds: done (the new project's id: {gamma})"
+        )),
+        "{}",
+        memories[0]
+    );
+    // It stands where the card was: after the helper's words that made it.
+    let at = req
+        .history
+        .iter()
+        .position(|m| matches!(m, Message::Model(t) if t.starts_with("[A change card")))
+        .unwrap();
+    assert_eq!(req.history[at - 1], Message::Model(PREPARED.into()));
+    // The card stays in the history sent back.
+    assert!(
+        body["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["role"] == "card" && m["id"] == first["card"]["id"])
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_artist_making_a_project_is_told_they_are_on_every_milestone(pool: PgPool) {
+    let w = world(pool).await;
+    let role = builtin_artist(&w.h).await;
+    let asha =
+        w.h.studio
+            .staff("Asha Artist", "asha.a@xperie.nz", role)
+            .await
+            .unwrap();
+    let asha = w.h.session_for(asha).await;
+    let card = card_of(
+        &w,
+        &asha,
+        vec![(
+            "create_project",
+            json!({ "company_name": "Kestrel", "name": "Own film", "delivery_date": "2026-12-31",
+                    "round_limit": 3 }),
+        )],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![line(
+            1,
+            "Create the project Own film for Kestrel, delivering Thu 31 Dec, with you on every \
+             milestone",
+            None
+        )]
+    );
+}
