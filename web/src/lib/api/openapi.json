@@ -19726,12 +19726,18 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Done, as a click in the page would have.",
+            "description": "Done, as a click in the page would have. `href`: the page of what it made (a new\nproject's page), to go on from there.",
             "required": [
               "n",
               "outcome"
             ],
             "properties": {
+              "href": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "n": {
                 "type": "integer",
                 "format": "int32",
@@ -20538,6 +20544,26 @@
                 "type": "string",
                 "enum": [
                   "tool_result"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A card the helper proposed at this point of the conversation, by its id. The model gets\nthe server's own record of it instead (the person's own cards only).",
+            "required": [
+              "id",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "card"
                 ]
               }
             }

@@ -23,8 +23,10 @@ export type WordsKind = 'done' | 'failed' | 'not_applied' | 'unknown' | 'waiting
 export interface Words {
 	kind: WordsKind;
 	text: string;
-	/** A link the words end with (the page's own record form). */
+	/** A link the words end with (the page's own record form, or what the line made). */
 	href?: string;
+	/** The link's words. */
+	link?: string;
 }
 
 const UNKNOWN = 'Unknown — check the page.';
@@ -52,7 +54,8 @@ export interface CardRunOptions {
 export function outcomeWords(o: Outcome): Words {
 	switch (o.outcome) {
 		case 'applied':
-			return { kind: 'done', text: 'Done' };
+			// A new project: go on from its page.
+			return o.href ? { kind: 'done', text: 'Done', href: o.href, link: 'Open the project' } : { kind: 'done', text: 'Done' };
 		case 'failed':
 			return { kind: 'failed', text: failedLineText(o) };
 		case 'not_applied':
@@ -68,7 +71,8 @@ export function outcomeWords(o: Outcome): Words {
 			return {
 				kind: 'record',
 				text: 'Record what the client said on the project page.',
-				href: `/projects/${o.project_id}#client-said`
+				href: `/projects/${o.project_id}#client-said`,
+				link: 'Open the record form'
 			};
 	}
 }

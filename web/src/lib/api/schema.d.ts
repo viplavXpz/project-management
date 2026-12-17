@@ -5809,6 +5809,7 @@ export interface components {
         };
         /** @description What became of one line. */
         CardOutcomeView: {
+            href?: string | null;
             /** Format: int32 */
             n: number;
             /** @enum {string} */
@@ -6036,6 +6037,11 @@ export interface components {
             result: Record<string, never>;
             /** @enum {string} */
             role: "tool_result";
+        } | {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            role: "card";
         };
         ChoiceOption: {
             /** Format: int64 */

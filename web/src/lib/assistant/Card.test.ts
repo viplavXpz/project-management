@@ -91,8 +91,17 @@ describe('the card', () => {
 		});
 		expect(outcomeWords({ n: 1, outcome: 'open_record_form', project_id: 'p', milestone_id: 'm' })).toMatchObject({
 			kind: 'record',
-			href: '/projects/p#client-said'
+			href: '/projects/p#client-said',
+			link: 'Open the record form'
 		});
+		// A new project: done, with a way on to its page.
+		expect(outcomeWords({ n: 1, outcome: 'applied', href: '/projects/p' })).toEqual({
+			kind: 'done',
+			text: 'Done',
+			href: '/projects/p',
+			link: 'Open the project'
+		});
+		expect(outcomeWords({ n: 2, outcome: 'applied' })).toEqual({ kind: 'done', text: 'Done' });
 	});
 
 	it('an_asked_line_shows_its_choices', async () => {

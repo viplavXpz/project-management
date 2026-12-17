@@ -12,6 +12,7 @@
 	import { markPanelOpen } from '$lib/ui/dialog-flag';
 	import Card from './Card.svelte';
 	import { pageContext } from './context';
+	import { OPENING, examples } from './examples';
 	import { assistant } from './instance';
 
 	const context = $derived(
@@ -27,6 +28,9 @@
 	$effect(() => {
 		assistant.bind({ context: () => context, startGuide: (id) => guides.start(id) });
 	});
+
+	// What to try, from the person's own rights.
+	const tries = $derived(examples((page.data.me as { studio_caps?: string[] } | null | undefined)?.studio_caps));
 
 	let input = $state<HTMLTextAreaElement>();
 	let log = $state<HTMLElement>();
@@ -68,6 +72,12 @@
 		input?.focus({ preventScroll: true });
 	}
 
+	/** An example goes into the box, to send as it is or change first. */
+	function tryIt(example: string) {
+		text = example;
+		input?.focus({ preventScroll: true });
+	}
+
 	function onkey(e: KeyboardEvent) {
 		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) void submit(e);
 	}
@@ -92,7 +102,17 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="log" bind:this={log} role="log" aria-label="Conversation" tabindex="0">
 			{#if assistant.turns.length === 0}
-				<p class="empty">Ask how to do something in the portal, or what is going on in your projects.</p>
+				<div class="empty" data-testid="ask-empty">
+					<p>{OPENING}</p>
+					{#if tries.length > 0}
+						<p class="try-head">Try:</p>
+						<ul class="tries">
+							{#each tries as example (example)}
+								<li><button type="button" class="btn quiet small try" onclick={() => tryIt(example)}>{example}</button></li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
 			{/if}
 			{#each assistant.turns as turn (turn.id)}
 				<div class="turn {turn.role}" data-role={turn.role} class:failed={turn.failed}>
@@ -115,7 +135,7 @@
 				class="input"
 				rows="2"
 				maxlength="4000"
-				placeholder="Ask a question"
+				placeholder="Ask a question or describe a change"
 				bind:this={input}
 				bind:value={text}
 				onkeydown={onkey}
@@ -173,6 +193,25 @@
 	.thinking {
 		margin: 0;
 		color: var(--text-2);
+	}
+	.empty {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.empty p {
+		margin: 0;
+	}
+	.tries {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-2);
+	}
+	.try {
+		text-align: left;
+		white-space: normal;
+		height: auto;
 	}
 	.turn {
 		display: grid;
