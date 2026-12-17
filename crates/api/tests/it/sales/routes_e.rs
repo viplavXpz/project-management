@@ -8,9 +8,13 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/google/callback", &["get"]),
     ("/api/sales/email/{person_id}", &["get"]),
     ("/api/sales/email/{person_id}/send", &["post"]),
-    ("/api/sales/email/{person_id}/brochure", &["post"]),
     ("/api/sales/email/templates", &["get", "put"]),
-    ("/api/sales/email/templates/{id}/attachment", &["post"]),
+    // A template's files (17 Dec: the brochure is the "Brochure" template's PDF).
+    ("/api/sales/email/templates/{id}/files", &["post"]),
+    (
+        "/api/sales/email/templates/{id}/files/{file_id}",
+        &["get", "delete"],
+    ),
     ("/api/sales/meetings", &["get", "post"]),
     ("/api/sales/meetings/{id}", &["patch", "delete"]),
 ];

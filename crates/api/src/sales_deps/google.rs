@@ -354,6 +354,9 @@ pub fn dev_routes() -> axum::Router<AppState> {
 struct DevBody {
     set_email: Option<DevEmail>,
     deliver: Option<DevDeliver>,
+    /// Answer what the fake mailbox of this address has sent: each mail's subject and the names
+    /// of its files (the e2e checks a template's PDF went).
+    sent_from: Option<String>,
 }
 
 #[cfg(feature = "test-endpoints")]
@@ -423,6 +426,25 @@ async fn dev(
                 .await
                 .map_err(|_| ApiError::Internal("mailbox check"))?;
         }
+    }
+    if let Some(from) = body.sent_from {
+        let Some(fakes) = &state.sales.google.fakes else {
+            return Err(ApiError::NotFound);
+        };
+        let sent: Vec<serde_json::Value> = fakes
+            .mail
+            .sent()
+            .into_iter()
+            .filter(|(mailbox, _)| mailbox.eq_ignore_ascii_case(&from))
+            .map(|(_, m)| {
+                serde_json::json!({
+                    "subject": m.subject,
+                    "to": m.to,
+                    "files": m.attachments.iter().map(|a| &a.file_name).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        return Ok(axum::Json(serde_json::json!({ "sent": sent })));
     }
     Ok(axum::Json(serde_json::json!({})))
 }

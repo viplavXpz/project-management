@@ -745,6 +745,71 @@ async fn a_rep_reads_the_brochure(pool: PgPool) {
     assert_eq!(n.rows_affected(), 0);
 }
 
+/// 17 Dec: a template's files (the brochure PDF on "Brochure") are read by every sales user and
+/// changed only by holders of sales.settings; nobody outside sales sees them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_sales_user_reads_template_files_and_only_the_lead_changes_them(pool: PgPool) {
+    use db::sales::attachments::{self, AttachmentKind, NewAttachment};
+    use db::sales::google::templates;
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let now = t(9);
+    let (template, file) = with_user(&db.app, w.lead, async |c| {
+        let template = templates::brochure_template_id(c).await?.expect("Brochure");
+        let row = attachments::create(
+            c,
+            &NewAttachment {
+                studio: w.studio,
+                kind: AttachmentKind::TemplateFile,
+                file_name: "Brochure.pdf".into(),
+                content_type: "application/pdf".into(),
+                bytes: 10,
+                person: None,
+                ref_id: Some(template),
+                created_by: Some(w.lead),
+            },
+        )
+        .await?;
+        templates::add_file(c, w.studio, template, row.id, now).await?;
+        Ok::<_, sqlx::Error>((template, row.id))
+    })
+    .await
+    .unwrap();
+    let seen = with_user(&db.app, w.rep_a, async |c| {
+        templates::files_of(c, &[template]).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen.iter().map(|f| f.id).collect::<Vec<_>>(), [file]);
+    let artist = with_user(&db.app, w.artist, async |c| {
+        templates::files_of(c, &[template]).await
+    })
+    .await
+    .unwrap();
+    assert!(artist.is_empty());
+    // A rep cannot take it off.
+    let removed = with_user(&db.app, w.rep_a, async |c| {
+        templates::remove_file(c, template, file).await
+    })
+    .await
+    .unwrap();
+    assert!(!removed);
+    // The lead takes it off; the file is not in use any more.
+    let gone = with_user(&db.app, w.lead, async |c| {
+        let removed = templates::remove_file(c, template, file).await?;
+        Ok::<_, sqlx::Error>((removed, templates::file_in_use(c, file).await?))
+    })
+    .await
+    .unwrap();
+    assert_eq!(gone, (true, false));
+    // A rep cannot put one on.
+    let added = with_user(&db.app, w.rep_a, async |c| {
+        templates::add_file(c, w.studio, template, file, now).await
+    })
+    .await;
+    assert!(added.is_err(), "a rep added a file");
+}
+
 /// Picking the same status again does not reset the attempt count (only a change does).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {

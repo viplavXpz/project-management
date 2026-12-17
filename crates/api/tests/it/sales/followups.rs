@@ -1,8 +1,7 @@
 //! The sales lead's follow-ups (Dec 2026): retry and reshuffle, "Later today", the WhatsApp
 //! follow-up after the brochure, and a closer after the meeting.
 
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use db::sales::testing::{self as fx, SalesWorld};
 use domain::clock::Clock;
@@ -11,7 +10,7 @@ use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::google_connect::{G, g_harness};
+use super::google_connect::g_harness;
 use super::retry::{at_in, ist, send, world};
 use super::today::{item, names};
 use crate::common::*;
@@ -574,35 +573,6 @@ async fn wa_follow_up(h: &Harness, who: UserId, p: SalesPersonId) -> (StatusCode
     .await
 }
 
-/// Upload a brochure file to the launch template as the sales lead; returns the template id.
-async fn brochure_with_file(g: &G) -> String {
-    let lead = g.h.session_for(g.w.lead).await;
-    let res = g
-        .req(Method::GET, "/api/sales/email/templates", &lead, None, None)
-        .await;
-    let all = body_json(res).await;
-    let id = all
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["kind"] == "brochure")
-        .expect("the launch brochure template")["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri(format!(
-            "/api/sales/email/templates/{id}/attachment?file_name=Xperienz%20brochure.pdf"
-        ))
-        .header(header::COOKIE, format!("xp_session={lead}"))
-        .header(header::CONTENT_TYPE, "application/pdf")
-        .body(Body::from(&b"%PDF-1.4 brochure"[..]))
-        .unwrap();
-    assert_eq!(g.h.send(req).await.status(), StatusCode::OK);
-    id
-}
-
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn after_the_brochure_one_click_sends_the_follow_up_template(pool: PgPool) {
     let g = g_harness(pool).await;
@@ -610,14 +580,15 @@ async fn after_the_brochure_one_click_sends_the_follow_up_template(pool: PgPool)
         .person(g.w.rep_a, "Anita Rao", Some("anita@brightleaf.example"))
         .await;
     let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
-    let template = brochure_with_file(&g).await;
+    // The brochure is the "Brochure" email template with its PDF (17 Dec).
+    let (template, _) = super::email::brochure_with_pdf(&g).await;
     let res = g
         .req(
             Method::POST,
-            &format!("/api/sales/email/{anita}/brochure"),
+            &format!("/api/sales/email/{anita}/send"),
             &s,
             None,
-            Some(json!({ "template_id": template })),
+            Some(json!({ "subject": "Our brochure", "body": "Here it is.", "template_id": template })),
         )
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
@@ -639,7 +610,7 @@ async fn after_the_brochure_one_click_sends_the_follow_up_template(pool: PgPool)
         last,
         [
             "Sent the cgi_call_followup WhatsApp template.",
-            "Brochure sent: Xperienz brochure"
+            "Email sent: Our brochure"
         ]
     );
     // Another rep's person is not there.

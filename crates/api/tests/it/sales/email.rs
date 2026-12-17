@@ -1,4 +1,5 @@
-//! Lane E, Task E2: email from the rep's own mailbox, templates, brochure, replies.
+//! Lane E, Task E2: email from the rep's own mailbox, templates and their files (the brochure is
+//! the "Brochure" template's PDF since 17 Dec), replies.
 
 use api::sales_jobs::google::{MAILBOX_CHECK, check_rep, handlers, periodic};
 use axum::{
@@ -377,88 +378,300 @@ async fn an_opted_out_person_cannot_be_emailed(pool: PgPool) {
     assert!(g.mail.sent().is_empty());
 }
 
-/// Upload a brochure file to the launch template as the sales lead; returns the template id.
-async fn brochure_with_file(g: &G) -> String {
+/// The id of the template named `name`, as the sales lead lists them.
+pub(crate) async fn template_id(g: &G, name: &str) -> String {
     let lead = g.h.session_for(g.w.lead).await;
     let res = g
         .req(Method::GET, "/api/sales/email/templates", &lead, None, None)
         .await;
     assert_eq!(res.status(), StatusCode::OK);
-    let all = body_json(res).await;
-    let t = all
+    body_json(res)
+        .await
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["name"] == "Xperienz brochure")
-        .expect("the launch brochure template")
-        .clone();
-    assert_eq!(t["kind"], "brochure");
-    assert!(t["file"].is_null());
-    let id = t["id"].as_str().unwrap().to_string();
+        .find(|t| t["name"] == name)
+        .unwrap_or_else(|| panic!("the template {name}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Add a file to a template as `session`: the status and the answer.
+pub(crate) async fn add_file(
+    g: &G,
+    session: &str,
+    template: &str,
+    file_name: &str,
+    bytes: Vec<u8>,
+) -> (StatusCode, Value) {
     let req = Request::builder()
         .method(Method::POST)
         .uri(format!(
-            "/api/sales/email/templates/{id}/attachment?file_name=Xperienz%20brochure.pdf"
+            "/api/sales/email/templates/{template}/files?file_name={}",
+            file_name.replace(' ', "%20")
         ))
-        .header(header::COOKIE, format!("xp_session={lead}"))
-        .header(header::CONTENT_TYPE, "application/pdf")
-        .body(Body::from(&b"%PDF-1.4 brochure"[..]))
+        .header(header::COOKIE, format!("xp_session={session}"))
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(bytes))
         .unwrap();
     let res = g.h.send(req).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    let t = body_json(res).await;
-    assert_eq!(t["file"]["file_name"], "Xperienz brochure.pdf");
-    id
+    (res.status(), body_json(res).await)
+}
+
+/// The "Brochure" template with its PDF, added by the sales lead: (template id, file id).
+pub(crate) async fn brochure_with_pdf(g: &G) -> (String, String) {
+    let id = template_id(g, "Brochure").await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let (status, t) = add_file(
+        g,
+        &lead,
+        &id,
+        "Xperienz brochure.pdf",
+        b"%PDF-1.4 brochure".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{t}");
+    assert_eq!(t["files"][0]["file_name"], "Xperienz brochure.pdf");
+    assert_eq!(t["files"][0]["content_type"], "application/pdf");
+    let file = t["files"][0]["id"].as_str().unwrap().to_string();
+    (id, file)
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn brochure_sends_the_template_with_its_attachment_and_writes_the_timeline(pool: PgPool) {
+async fn a_template_sends_with_its_files_and_one_can_stay_behind(pool: PgPool) {
     let g = g_harness(pool).await;
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
     let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
-    // Before a file is uploaded, nothing goes.
+    // Every studio starts with the "Brochure" email template, with no file yet.
     let v = g.view(&s, anita).await;
     let t = v["templates"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["kind"] == "brochure")
+        .find(|t| t["name"] == "Brochure")
         .unwrap()
         .clone();
     assert_eq!(t["subject"], "Xperienz brochure for Anita Rao Co");
     assert!(t["body"].as_str().unwrap().starts_with("Hi Anita,"));
-    let uri = format!("/api/sales/email/{anita}/brochure");
-    let body = json!({ "template_id": t["id"] });
-    let res = g
-        .req(Method::POST, &uri, &s, None, Some(body.clone()))
-        .await;
-    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    // A rep cannot upload; the lead can.
-    let res = g
-        .req(Method::GET, "/api/sales/email/templates", &s, None, None)
-        .await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
-    brochure_with_file(&g).await;
-    let res = g.req(Method::POST, &uri, &s, None, Some(body)).await;
-    assert_eq!(res.status(), StatusCode::CREATED);
-    assert_eq!(body_json(res).await["to"], ANITA);
+    assert_eq!(t["files"], json!([]));
+    assert!(t.get("kind").is_none());
+    // A rep cannot add files; the lead can.
+    let (status, _) = add_file(
+        &g,
+        &s,
+        t["id"].as_str().unwrap(),
+        "a.pdf",
+        b"%PDF-1".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (id, pdf) = brochure_with_pdf(&g).await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let (status, t) = add_file(&g, &lead, &id, "Rates.xlsx", b"PK\x03\x04sheet".to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{t}");
+    let xlsx = t["files"][1]["id"].as_str().unwrap().to_string();
+    // The composer sees both, in the order they were added.
+    let v = g.view(&s, anita).await;
+    let t = v["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    let names: Vec<&str> = t["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Xperienz brochure.pdf", "Rates.xlsx"]);
+
+    // Sent from the template: both files go.
+    let body = json!({ "subject": t["subject"], "body": t["body"], "template_id": id });
+    let (status, sent) = g.send(&s, anita, body, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
     let (_, mail) = &g.mail.sent()[0];
     assert_eq!(mail.subject, "Xperienz brochure for Anita Rao Co");
+    assert!(mail.body_text.contains("Ravi Rep"));
+    let files: Vec<(&str, &str, &[u8])> = mail
+        .attachments
+        .iter()
+        .map(|a| {
+            (
+                a.file_name.as_str(),
+                a.content_type.as_str(),
+                a.data.as_slice(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (
+                "Xperienz brochure.pdf",
+                "application/pdf",
+                &b"%PDF-1.4 brochure"[..]
+            ),
+            (
+                "Rates.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                &b"PK\x03\x04sheet"[..]
+            )
+        ]
+    );
+    // The thread says it had files.
+    let v = g.view(&s, anita).await;
+    assert_eq!(v["threads"][0]["messages"][0]["has_attachments"], true);
+
+    // The rep took the sheet off for this one: only the PDF goes.
+    let body = json!({ "subject": "Brochure", "body": "Here it is.", "template_id": id,
+                       "attachment_ids": [pdf] });
+    let (status, _) = g.send(&s, anita, body, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, mail) = &g.mail.sent()[1];
     assert_eq!(mail.attachments.len(), 1);
     assert_eq!(mail.attachments[0].file_name, "Xperienz brochure.pdf");
-    assert_eq!(mail.attachments[0].data, b"%PDF-1.4 brochure");
-    assert!(mail.body_text.contains("Ravi Rep"));
+    // Every file taken off: none go.
+    let body = json!({ "subject": "Brochure", "body": "Text only.", "template_id": id,
+                       "attachment_ids": [] });
+    assert_eq!(g.send(&s, anita, body, None).await.0, StatusCode::CREATED);
+    assert!(g.mail.sent()[2].1.attachments.is_empty());
+    // A file of no template, or files without a template, are refused; nothing goes.
+    let body = json!({ "subject": "x", "body": "y", "template_id": id,
+                       "attachment_ids": [uuid::Uuid::now_v7()] });
+    let (status, b) = g.send(&s, anita, body, None).await;
+    assert_eq!(
+        (status, b["error"].clone()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!("unknown_attachment")
+        )
+    );
+    let body = json!({ "subject": "x", "body": "y", "attachment_ids": [xlsx] });
+    let (status, _) = g.send(&s, anita, body, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(g.mail.sent().len(), 3);
+
+    // The timeline says what was sent; the status is left alone.
     assert_eq!(
         g.timeline(anita).await,
-        vec!["Brochure sent: Xperienz brochure"]
+        vec![
+            "Email sent: Xperienz brochure for Anita Rao Co",
+            "Email sent: Brochure",
+            "Email sent: Brochure"
+        ]
     );
-    // The status is left alone (MB only if the rep picks it).
+    let files: serde_json::Value = sqlx::query_scalar(
+        "select data -> 'files' from app.sales_timeline where person_id = $1 order by at, created_at limit 1",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(files, json!(["Xperienz brochure.pdf", "Rates.xlsx"]));
     let status: String = sqlx::query_scalar("select status from app.sales_people where id = $1")
         .bind(anita.as_uuid())
         .fetch_one(&g.h.db.admin)
         .await
         .unwrap();
     assert_eq!(status, "UNKNOWN");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn template_files_are_checked_opened_and_removed(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let rep = g.h.session_for(g.w.rep_a).await;
+    let id = template_id(&g, "Brochure").await;
+    // Only a PDF, an office document or a picture, known by its name and its first bytes.
+    for (name, bytes) in [
+        ("setup.exe", b"MZ\x90\x00".to_vec()),
+        ("Brochure.pdf", b"<html>not a pdf".to_vec()),
+        ("Brochure", b"%PDF-1.4".to_vec()),
+    ] {
+        let (status, b) = add_file(&g, &lead, &id, name, bytes).await;
+        assert_eq!(
+            (status, b["error"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("unsupported_file")),
+            "{name}"
+        );
+    }
+    // 18 MB together at most (Gmail's 25 MB, a third more once encoded).
+    let mut big = b"%PDF-1.4".to_vec();
+    big.resize(10 * 1024 * 1024, b'x');
+    assert_eq!(
+        add_file(&g, &lead, &id, "one.pdf", big.clone()).await.0,
+        StatusCode::OK
+    );
+    let (status, b) = add_file(&g, &lead, &id, "two.pdf", big).await;
+    assert_eq!(
+        (status, b["code"].clone()),
+        (StatusCode::PAYLOAD_TOO_LARGE, json!("files_too_large"))
+    );
+    // One file at most 15 MB.
+    let mut huge = b"%PDF-1.4".to_vec();
+    huge.resize(16 * 1024 * 1024, b'x');
+    assert_eq!(
+        add_file(&g, &lead, &id, "huge.pdf", huge).await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let (_, t) = add_file(&g, &lead, &id, "pic.png", b"\x89PNG\r\n\x1a\nrest".to_vec()).await;
+    let files = t["files"].as_array().unwrap().clone();
+    assert_eq!(files.len(), 2);
+    let one = files[0]["id"].as_str().unwrap().to_string();
+    // Any sales user opens a file (a short-lived link); a file of another template is not found.
+    let res = g
+        .req(
+            Method::GET,
+            &format!("/api/sales/email/templates/{id}/files/{one}"),
+            &rep,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+    let other = uuid::Uuid::now_v7();
+    let res = g
+        .req(
+            Method::GET,
+            &format!("/api/sales/email/templates/{other}/files/{one}"),
+            &rep,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    // A rep cannot remove one; the lead can, and the file is gone.
+    let uri = format!("/api/sales/email/templates/{id}/files/{one}");
+    assert_eq!(
+        g.req(Method::DELETE, &uri, &rep, None, None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let res = g.req(Method::DELETE, &uri, &lead, None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let t = body_json(res).await;
+    let left: Vec<&str> = t["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(left, ["pic.png"]);
+    assert_eq!(
+        g.count(&format!(
+            "select count(*) from app.sales_attachments where id = '{one}'"
+        ))
+        .await,
+        0
+    );
+    assert_eq!(
+        g.req(Method::DELETE, &uri, &lead, None, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -473,7 +686,7 @@ async fn templates_are_kept_by_the_lead_and_unknown_tokens_reported(pool: PgPool
             &lead,
             None,
             Some(json!({ "templates": [{
-                "kind": "email", "name": "Intro",
+                "name": "Intro",
                 "subject": "Films for {{company}}",
                 "body": "Hi {{first_name|there}}, {{deal_size}}"
             }]})),
@@ -726,17 +939,33 @@ async fn a_reply_from_beyond_the_2000_most_recent_people_is_kept(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn brochure_ready_is_false_without_a_file_and_true_with_one(pool: PgPool) {
+async fn the_lead_page_names_the_brochure_template_while_it_is_offered(pool: PgPool) {
     let g = g_harness(pool).await;
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
     let s = g.h.session_for(g.w.rep_a).await;
     let uri = format!("/api/sales/people/{anita}");
     let res = g.req(Method::GET, &uri, &s, None, None).await;
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(body_json(res).await["brochure_ready"], false);
-    brochure_with_file(&g).await;
+    let id = template_id(&g, "Brochure").await;
+    let detail = body_json(res).await;
+    assert_eq!(detail["brochure_template_id"], id.as_str());
+    assert!(detail.get("brochure_ready").is_none());
+    // Switched off: no "Email the brochure".
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(json!({ "templates": [
+            { "id": id, "name": "Brochure", "subject": "S", "body": "B", "active": false }
+        ] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
     let res = g.req(Method::GET, &uri, &s, None, None).await;
-    assert_eq!(body_json(res).await["brochure_ready"], true);
+    assert!(body_json(res).await["brochure_template_id"].is_null());
 }
 
 // ---- CRM feedback, 14 Dec: the follow-up template and a due Email next action ----
@@ -790,8 +1019,8 @@ async fn a_second_follow_up_template_unticks_the_first(pool: PgPool) {
     let lead = g.h.session_for(g.w.lead).await;
     let res = g
         .req(Method::PUT, "/api/sales/email/templates", &lead, None, Some(json!({ "templates": [
-            { "kind": "email", "name": "Follow-up one", "subject": "Hi", "body": "One", "active": true, "for_follow_ups": true },
-            { "kind": "email", "name": "Follow-up two", "subject": "Hi", "body": "Two", "active": true }
+            { "name": "Follow-up one", "subject": "Hi", "body": "One", "active": true, "for_follow_ups": true },
+            { "name": "Follow-up two", "subject": "Hi", "body": "Two", "active": true }
         ] })))
         .await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -805,7 +1034,7 @@ async fn a_second_follow_up_template_unticks_the_first(pool: PgPool) {
         .clone();
     let res = g
         .req(Method::PUT, "/api/sales/email/templates", &lead, None, Some(json!({ "templates": [
-            { "id": id_two, "kind": "email", "name": "Follow-up two", "subject": "Hi", "body": "Two", "active": true, "for_follow_ups": true }
+            { "id": id_two, "name": "Follow-up two", "subject": "Hi", "body": "Two", "active": true, "for_follow_ups": true }
         ] })))
         .await;
     assert_eq!(res.status(), StatusCode::OK);

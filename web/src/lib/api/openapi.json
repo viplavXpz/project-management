@@ -12204,7 +12204,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change\neach template; answers every template. A template is never deleted, only made inactive.",
+        "summary": "`PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change\neach template; answers every template. A template is never deleted, only made inactive.\nIts files are added and removed on their own (`/files`).",
         "operationId": "save_templates",
         "requestBody": {
           "content": {
@@ -12247,13 +12247,13 @@
         ]
       }
     },
-    "/api/sales/email/templates/{id}/attachment": {
+    "/api/sales/email/templates/{id}/files": {
       "post": {
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is\nthe brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's\nfile. `422 not_a_pdf`, `413 too_large`.",
-        "operationId": "upload_brochure",
+        "summary": "`POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the\nfile. Added to the template's files; answers the template. A PDF, an office document (Word,\nExcel, PowerPoint) or a picture, known by its name and its first bytes (`422\nunsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and\n18 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.",
+        "operationId": "upload_file",
         "parameters": [
           {
             "name": "id",
@@ -12275,7 +12275,7 @@
         ],
         "requestBody": {
           "content": {
-            "application/pdf": {
+            "application/octet-stream": {
               "schema": {
                 "type": "array",
                 "items": {
@@ -12306,6 +12306,95 @@
             "description": ""
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/email/templates/{id}/files/{file_id}": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/email/templates/{id}/files/{file_id}`: open one file of a template (any sales\nuser: the composer shows what will go). A short-lived link to the file.",
+        "operationId": "open_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "To the file"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`DELETE /api/sales/email/templates/{id}/files/{file_id}` (`sales.settings`): take a file off\nthe template (and delete it, unless another template still has it); answers the template.",
+        "operationId": "remove_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailTemplateOut"
+                }
+              }
+            }
+          },
+          "404": {
             "description": ""
           }
         },
@@ -12356,82 +12445,12 @@
         ]
       }
     },
-    "/api/sales/email/{person_id}/brochure": {
-      "post": {
-        "tags": [
-          "sales"
-        ],
-        "summary": "`POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled\nin, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.",
-        "operationId": "send_brochure",
-        "parameters": [
-          {
-            "name": "person_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmailBrochureBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SentEmail"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": ""
-          },
-          "409": {
-            "description": ""
-          },
-          "422": {
-            "description": ""
-          },
-          "503": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/api/sales/email/{person_id}/send": {
       "post": {
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress`.",
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress`. `422`: `invalid_subject`, `invalid_body`,\n`unknown_attachment`, `files_too_large`.",
         "operationId": "send_email",
         "parameters": [
           {
@@ -13557,7 +13576,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time, a\ntimeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),\nand `no_email` when the person has no address (book with `invite_person: false` instead).",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. `409 {code}` as for email (nothing changes),\nand `no_email` when the person has no address (book with `invite_person: false` instead).",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -16409,7 +16428,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.\nSends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)\nthrough the same path and rules as any send: opted out and do-not-contact refuse; a template\nmay go outside the 24-hour window.",
+        "summary": "`POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after an email with\nfiles (the \"Brochure\" template's PDF; Send brochure until 17 Dec).\nSends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)\nthrough the same path and rules as any send: opted out and do-not-contact refuse; a template\nmay go outside the 24-hour window.",
         "operationId": "follow_up",
         "parameters": [
           {
@@ -23979,19 +23998,6 @@
           }
         }
       },
-      "EmailBrochureBody": {
-        "type": "object",
-        "required": [
-          "template_id"
-        ],
-        "properties": {
-          "template_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
       "EmailMessageOut": {
         "type": "object",
         "required": [
@@ -24061,6 +24067,17 @@
           "body"
         ],
         "properties": {
+          "attachment_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Which of the template's files go (the rep took the others off for this email). Absent:\nall of them. Each must be a file of `template_id` (`422 unknown_attachment`)."
+          },
           "body": {
             "type": "string"
           },
@@ -24073,7 +24090,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The template it started from (recorded only)."
+            "description": "The template it started from: its files go with the email."
           },
           "thread_id": {
             "type": [
@@ -24178,38 +24195,31 @@
         "description": "A template filled in for one person.",
         "required": [
           "id",
-          "kind",
           "name",
           "subject",
           "body",
           "unknown_tokens",
-          "has_attachment",
-          "for_follow_ups"
+          "for_follow_ups",
+          "files"
         ],
         "properties": {
           "body": {
             "type": "string"
           },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplateFile"
+            },
+            "description": "The files that go with it (the brochure PDF on \"Brochure\"); the rep can take one off\nfor one email."
+          },
           "for_follow_ups": {
             "type": "boolean",
             "description": "The template an Email next action opens with."
           },
-          "has_attachment": {
-            "type": "boolean"
-          },
           "id": {
             "type": "string",
             "format": "uuid"
-          },
-          "kind": {
-            "type": "string",
-            "description": "`email` or `brochure`."
-          },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "name": {
             "type": "string"
@@ -24228,15 +24238,20 @@
       },
       "EmailTemplateFile": {
         "type": "object",
+        "description": "One file of a template.",
         "required": [
           "id",
           "file_name",
+          "content_type",
           "bytes"
         ],
         "properties": {
           "bytes": {
             "type": "integer",
             "format": "int64"
+          },
+          "content_type": {
+            "type": "string"
           },
           "file_name": {
             "type": "string"
@@ -24250,7 +24265,6 @@
       "EmailTemplateIn": {
         "type": "object",
         "required": [
-          "kind",
           "name"
         ],
         "properties": {
@@ -24272,15 +24286,6 @@
             "format": "uuid",
             "description": "Absent: a new template."
           },
-          "kind": {
-            "type": "string"
-          },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "name": {
             "type": "string"
           },
@@ -24294,12 +24299,12 @@
         "type": "object",
         "required": [
           "id",
-          "kind",
           "name",
           "subject",
           "body",
           "for_follow_ups",
-          "active"
+          "active",
+          "files"
         ],
         "properties": {
           "active": {
@@ -24308,15 +24313,12 @@
           "body": {
             "type": "string"
           },
-          "file": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/EmailTemplateFile"
-              }
-            ]
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplateFile"
+            },
+            "description": "Its files, in the order they were added (17 Dec: the brochure is the \"Brochure\"\ntemplate's PDF)."
           },
           "for_follow_ups": {
             "type": "boolean",
@@ -24325,16 +24327,6 @@
           "id": {
             "type": "string",
             "format": "uuid"
-          },
-          "kind": {
-            "type": "string",
-            "description": "`email` or `brochure`."
-          },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "name": {
             "type": "string"
@@ -25604,7 +25596,7 @@
           },
           "whatsapp_template": {
             "type": "string",
-            "description": "The WhatsApp template sent after the brochure: an active template's name (default\n`cgi_call_followup`)."
+            "description": "The WhatsApp template sent after an email with files (the brochure): an active template's\nname (default `cgi_call_followup`)."
           }
         },
         "additionalProperties": false
@@ -30992,7 +30984,6 @@
           "phones",
           "colleagues",
           "counts",
-          "brochure_ready",
           "added_at",
           "sent"
         ],
@@ -31009,9 +31000,13 @@
             ],
             "description": "\"Find numbers and emails\" (Apollo): `waiting` (\"Number on its way from Apollo\") or `none`\n(\"Apollo found no number\": nothing came within 24 hours and the lead still has no valid\nnumber); null otherwise."
           },
-          "brochure_ready": {
-            "type": "boolean",
-            "description": "Some brochure template has a file or a link, so Send brochure has something to send (CRM\nfeedback, 14 Dec: greyed with the reason otherwise)."
+          "brochure_template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The switched-on email template named \"Brochure\", for \"Email the brochure\" (17 Dec: the\nbrochure is an email template with its PDF); null when there is none."
           },
           "colleagues": {
             "type": "array",

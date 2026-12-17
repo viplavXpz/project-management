@@ -469,6 +469,10 @@ async fn populate_lanes(
             "insert into app.sales_email_sends (studio_id, rep_id, idempotency_key, person_id, state, created_at) values ($1, $2, 'k', $3, 'sent', now())",
         ),
         (
+            "sales_email_template_files",
+            "insert into app.sales_email_template_files (template_id, attachment_id, studio_id)           select t.id, a.id, $1 from app.sales_email_templates t, app.sales_attachments a           where t.studio_id = $1 and a.studio_id = $1 limit 1",
+        ),
+        (
             "sales_meetings",
             "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, created_at) values ($1, $3, $2, now(), 30, now())",
         ),
