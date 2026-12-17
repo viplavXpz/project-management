@@ -10,11 +10,13 @@
 //!   has not signed in).
 //! - A date change that withdraws a sent plan (`domain::planning::milestone_edit_effect`, and the
 //!   schedule's own planning for a move): "Takes the plan back from the client".
+//! - Removing a milestone: [`REMOVES`] (its tasks go with it).
+//! - A new project without a delivery date: [`NO_DELIVERY`].
 
 use chrono::NaiveDate;
 use domain::assistant::card::CardLine;
 use domain::assistant::tools::{
-    CREATE_PROJECT, INVITE_CLIENT, MOVE_DATES, SEND_PLAN, SET_MILESTONE_DATES,
+    CREATE_PROJECT, INVITE_CLIENT, MOVE_DATES, REMOVE_MILESTONE, SEND_PLAN, SET_MILESTONE_DATES,
 };
 use domain::ids::MilestoneId;
 use domain::planning::{EditEffect, MilestoneFacts, PlanStatus, WorkStatus, milestone_edit_effect};
@@ -23,6 +25,8 @@ use serde_json::Value;
 
 pub const NOTIFIES_CLIENT: &str = "The client is notified";
 pub const TAKES_PLAN_BACK: &str = "Takes the plan back from the client";
+pub const REMOVES: &str = "Removes it and its tasks for good";
+pub const NO_DELIVERY: &str = "No delivery date yet: its milestones get dates to set later";
 
 /// The milestone a date line changes, as it stands.
 #[derive(Debug, Clone)]
@@ -62,16 +66,25 @@ pub fn for_line(line: &CardLine, ctx: &Ctx) -> Option<String> {
         }
         CREATE_PROJECT => {
             let person = &args["client_person"];
-            if person["send_now"] != Value::Bool(true) {
-                return None;
+            let sends = (person["send_now"] == Value::Bool(true))
+                .then(|| {
+                    let name = trimmed(&person["name"])?;
+                    Some(if trimmed(&person["contact"])?.contains('@') {
+                        format!("Emails {name}")
+                    } else {
+                        format!("Messages {name}")
+                    })
+                })
+                .flatten();
+            let undated = day(&args["delivery_date"])
+                .is_none()
+                .then(|| NO_DELIVERY.to_string());
+            match (sends, undated) {
+                (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+                (a, b) => a.or(b),
             }
-            let name = trimmed(&person["name"])?;
-            Some(if trimmed(&person["contact"])?.contains('@') {
-                format!("Emails {name}")
-            } else {
-                format!("Messages {name}")
-            })
         }
+        REMOVE_MILESTONE => Some(REMOVES.to_string()),
         SEND_PLAN => Some(match (ctx.may_invite, ctx.unaccepted) {
             (true, 1) => {
                 format!(

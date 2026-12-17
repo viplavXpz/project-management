@@ -116,8 +116,13 @@ pub struct CardChoiceView {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum CardOutcomeView {
-    /// Done, as a click in the page would have.
-    Applied { n: u16 },
+    /// Done, as a click in the page would have. `href`: the page of what it made (a new
+    /// project's page), to go on from there.
+    Applied {
+        n: u16,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        href: Option<String>,
+    },
     /// The route refused it. The web words `code` (and a 429's `limit`) as the page does;
     /// `message` is a plain sentence for a code it does not know.
     Failed {
@@ -150,15 +155,28 @@ pub enum CardOutcomeView {
     Unknown { n: u16, reason: String },
 }
 
+/// The page of what an applied line made: a new project's.
+fn made_href(line: &CardLine, result: Option<&serde_json::Value>) -> Option<String> {
+    if line.tool != "create_project" {
+        return None;
+    }
+    let id: Uuid = result?["project_id"].as_str()?.parse().ok()?;
+    Some(format!("/projects/{id}"))
+}
+
 /// `interrupted`: a line without an outcome is unknown, not waiting.
-fn outcome_view(n: u16, o: Option<&LineOutcome>, interrupted: bool) -> CardOutcomeView {
+fn outcome_view(line: &CardLine, o: Option<&LineOutcome>, interrupted: bool) -> CardOutcomeView {
+    let n = line.n;
     match o {
         None if interrupted => CardOutcomeView::Unknown {
             n,
             reason: apply::UNKNOWN.to_string(),
         },
         None => CardOutcomeView::Waiting { n },
-        Some(LineOutcome::Applied { .. }) => CardOutcomeView::Applied { n },
+        Some(LineOutcome::Applied { result }) => CardOutcomeView::Applied {
+            n,
+            href: made_href(line, result.as_ref()),
+        },
         Some(LineOutcome::Failed {
             status,
             code,
@@ -206,7 +224,7 @@ fn views(lines: &[CardLine], progress: &Progress, interrupted: bool) -> Vec<Card
     lines
         .iter()
         .zip(progress)
-        .map(|(l, o)| outcome_view(l.n, o.as_ref(), interrupted))
+        .map(|(l, o)| outcome_view(l, o.as_ref(), interrupted))
         .collect()
 }
 
@@ -309,14 +327,17 @@ fn edit_href(line: &CardLine) -> Option<String> {
             _ => "/projects/new".to_string(),
         }),
         "set_my_status" => Some("/my-work".to_string()),
-        "set_milestone_dates" | "assign_people" => {
+        "set_milestone_dates" | "assign_people" | "rename_milestone" => {
             let p = id("project_id")?;
             Some(match id("milestone_id") {
                 Some(m) => format!("/projects/{p}#milestone-{m}"),
                 None => format!("/projects/{p}"),
             })
         }
-        "send_plan" | "move_dates" => Some(format!("/projects/{}#plan", id("project_id")?)),
+        "send_plan" | "move_dates" | "add_milestone" | "remove_milestone" | "apply_template" => {
+            Some(format!("/projects/{}#plan", id("project_id")?))
+        }
+        "set_sharing" | "update_project" => Some(format!("/projects/{}", id("project_id")?)),
         "invite_client" => Some(format!("/projects/{}/people", id("project_id")?)),
         "assign_comments" => Some(format!("/projects/{}/versions", id("project_id")?)),
         _ => None,

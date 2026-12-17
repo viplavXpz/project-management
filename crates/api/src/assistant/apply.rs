@@ -16,8 +16,11 @@
 //!   around every handler, runs it in `db::tx::run_via_assistant`, so each transaction it opens
 //!   sets `app.via_assistant` and every audit entry it writes is marked.
 //! - **In order; the first failure stops the rest** ([`AFTER_STOP`]). A line may use what an
-//!   earlier one made (`"$1.project_id"`, `tools::RESULT_KEYS`); when that line was not applied
-//!   it is not run ([`needs_line`]). A line that was not ticked or not prepared is never sent.
+//!   earlier one made (`"$1.project_id"`, `"$2.milestone_id"`, `tools::RESULT_KEYS`); when that
+//!   line was not applied it is not run ([`needs_line`]). A milestone named by name (one of a
+//!   project the card created) is found on the project, as the person sees it, when its line
+//!   runs; none by that name is a failure that says so. A line that was not ticked or not
+//!   prepared is never sent.
 //! - **What became of it:** a 2xx is `Applied` (the schedule change's `needs_consent` is a
 //!   question, not an application); the portal's "ask first" answers (`409 access_ends`, the
 //!   schedule change's consents and client-date crossing) are `Asked`, in the page's words and
@@ -42,13 +45,13 @@ use axum::{
 use chrono::NaiveDate;
 use db::tx::with_user_read_only;
 use domain::assistant::card::{CardLine, Choice, LineOutcome, Then};
-use domain::assistant::tools::{CREATE_PROJECT, MOVE_DATES};
-use domain::ids::UserId;
+use domain::assistant::tools::{ADD_MILESTONE, CREATE_PROJECT, MOVE_DATES};
+use domain::ids::{ProjectId, UserId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::cards::{NOT_PREPARED, PathId, request_of};
+use super::cards::{NOT_PREPARED, PATH_IDS, PathId, request_of, same_name};
 use crate::AppState;
 
 /// Marks a request the helper replays for a card line. An extension, so only the in-process
@@ -195,12 +198,19 @@ pub async fn run(
         if let Some((_, p)) = patch.as_ref().filter(|_| answered) {
             merge(&mut args, p);
         }
-        let outcome = match resolve(&line.tool, &args, progress) {
+        let outcome = match resolve(r, &line.tool, &args, progress).await {
             Err(Unresolved::Needs(n)) => not_applied(&needs_line(n)),
+            Err(Unresolved::NoMilestone(name)) => LineOutcome::Failed {
+                status: 422,
+                code: "milestone_not_found".to_string(),
+                limit: None,
+                message: format!("The project has no milestone called {name}."),
+            },
+            Err(Unresolved::Failed) => failed(500, "internal_error", None),
             // The answer made a body the route would not read: a failure, as the route's own.
             Err(Unresolved::NotPrepared) if answered => failed(400, "invalid_request", None),
             Err(Unresolved::NotPrepared) => not_applied(NOT_PREPARED),
-            Ok(req) => send(r, line, &args, req, answered).await,
+            Ok((args, req)) => send(r, line, &args, req, answered).await,
         };
         let (stop, waiting) = match &outcome {
             LineOutcome::Failed { .. } | LineOutcome::OpenRecordForm { .. } => (true, false),
@@ -235,6 +245,10 @@ fn merge(args: &mut Value, patch: &Value) {
 enum Unresolved {
     /// A `$N.<key>` whose line gave nothing.
     Needs(u16),
+    /// The project has no milestone by the name the line gives.
+    NoMilestone(String),
+    /// Reading the project's milestones failed.
+    Failed,
     /// The route would not take it (cannot happen for a prepared line).
     NotPrepared,
 }
@@ -252,25 +266,53 @@ fn earlier(progress: &Progress, line: u16, key: &str) -> Option<String> {
     }
 }
 
-/// The line's request with its `$N.<key>` path ids replaced by what those lines gave.
-fn resolve(
+/// The line's arguments with each `$N.<key>` path id replaced by what line `N` gave.
+fn substitute(args: &Value, progress: &Progress) -> Result<Value, Unresolved> {
+    let mut out = args.clone();
+    for key in PATH_IDS {
+        let Some(v) = out.get(key) else { continue };
+        if let Some(PathId::Earlier { line, key: given }) = PathId::parse(v) {
+            let id = earlier(progress, line, &given).ok_or(Unresolved::Needs(line))?;
+            out[key] = Value::String(id);
+        }
+    }
+    Ok(out)
+}
+
+/// The line's arguments and request, ready to send: earlier lines' results in its path ids, and
+/// a milestone named by name found on its project (read as the person, when the line runs).
+async fn resolve(
+    r: &Replay<'_>,
     tool: &str,
     args: &Value,
     progress: &Progress,
-) -> Result<super::cards::Request, Unresolved> {
-    let mut req = request_of(tool, args).ok_or(Unresolved::NotPrepared)?;
-    let mut path = Vec::new();
-    for seg in req.path.split('/') {
-        match PathId::parse(&Value::String(seg.to_string())) {
-            Some(PathId::Earlier { line, key }) if seg.starts_with('$') => {
-                let id = earlier(progress, line, &key).ok_or(Unresolved::Needs(line))?;
-                path.push(id);
-            }
-            _ => path.push(seg.to_string()),
+) -> Result<(Value, super::cards::Request), Unresolved> {
+    let mut args = substitute(args, progress)?;
+    let by_name = args
+        .get("milestone_name")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(name) = by_name.filter(|_| args.get("milestone_id").is_none()) {
+        let project: Uuid = args["project_id"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .ok_or(Unresolved::NotPrepared)?;
+        let rows = with_user_read_only(&r.state.db, r.user, async |c| {
+            db::milestones::list_studio(c, ProjectId(project)).await
+        })
+        .await
+        .map_err(|_| Unresolved::Failed)?;
+        let found = rows
+            .iter()
+            .find(|m| same_name(&m.name, &name))
+            .ok_or_else(|| Unresolved::NoMilestone(name.clone()))?;
+        if let Some(o) = args.as_object_mut() {
+            o.remove("milestone_name");
+            o.insert("milestone_id".into(), json!(found.id.as_uuid()));
         }
     }
-    req.path = path.join("/");
-    Ok(req)
+    let req = request_of(tool, &args).ok_or(Unresolved::NotPrepared)?;
+    Ok((args, req))
 }
 
 /// Send one line's request through the router and say what became of it. `answered`: sent
@@ -349,6 +391,9 @@ async fn send(
 fn result_of(tool: &str, answer: &Value) -> Option<Value> {
     match tool {
         CREATE_PROJECT => answer["id"].as_str().map(|id| json!({ "project_id": id })),
+        ADD_MILESTONE => answer["id"]
+            .as_str()
+            .map(|id| json!({ "milestone_id": id })),
         _ => None,
     }
 }
@@ -615,23 +660,37 @@ mod tests {
             }),
             None,
         ];
-        let req = resolve(
-            "send_plan",
-            &json!({ "project_id": "$1.project_id" }),
+        let args = substitute(&json!({ "project_id": "$1.project_id" }), &progress)
+            .ok()
+            .unwrap();
+        let req = request_of("send_plan", &args).unwrap();
+        assert_eq!(req.path, format!("/api/projects/{made}/plan/send"));
+        let failed: Progress = vec![Some(not_applied(AFTER_STOP)), None];
+        assert!(matches!(
+            substitute(&json!({ "project_id": "$1.project_id" }), &failed),
+            Err(Unresolved::Needs(1))
+        ));
+        // A milestone an earlier line added.
+        let added = Uuid::now_v7();
+        let progress: Progress = vec![
+            Some(LineOutcome::Applied {
+                result: Some(json!({ "project_id": made.to_string() })),
+            }),
+            Some(LineOutcome::Applied {
+                result: Some(json!({ "milestone_id": added.to_string() })),
+            }),
+        ];
+        let args = substitute(
+            &json!({ "project_id": "$1.project_id", "milestone_id": "$2.milestone_id",
+                     "user_ids": [] }),
             &progress,
         )
         .ok()
         .unwrap();
-        assert_eq!(req.path, format!("/api/projects/{made}/plan/send"));
-        let failed: Progress = vec![Some(not_applied(AFTER_STOP)), None];
-        assert!(matches!(
-            resolve(
-                "send_plan",
-                &json!({ "project_id": "$1.project_id" }),
-                &failed
-            ),
-            Err(Unresolved::Needs(1))
-        ));
+        assert_eq!(
+            request_of("assign_people", &args).unwrap().path,
+            format!("/api/projects/{made}/milestones/{added}/assignees")
+        );
     }
 
     #[test]
