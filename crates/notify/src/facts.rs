@@ -1547,7 +1547,14 @@ pub async fn load(
                 return Ok(None);
             };
             let r: Option<(String, i32, i32, Uuid)> = sqlx::query_as(
-                "select m.name, r.number, pr.round_limit, r.version_id \
+                // 0125: on each review step, "round 3 of 2" would read wrong: the step's own
+                // ordinal goes with the step's limit.
+                "select m.name, \
+                        case when pr.round_mode = 'milestone' then \
+                            (select count(*)::int from app.rounds r2 \
+                             where r2.milestone_id = r.milestone_id and r2.number <= r.number) \
+                        else r.number end, \
+                        pr.round_limit, r.version_id \
                  from app.approval_requests q join app.rounds r on r.id = q.round_id \
                  join app.milestones m on m.id = r.milestone_id \
                  join app.projects pr on pr.id = r.project_id where q.id = $1",
@@ -1689,6 +1696,7 @@ pub async fn load(
                     milestone: str_at(d, &["milestone_name"]).unwrap_or_default(),
                     due_on,
                     arrived_on: date_at(d, &["arrived_on"]),
+                    studio: str_at(d, &["cause"]).as_deref() == Some("studio_late"),
                     days,
                     moves,
                 },

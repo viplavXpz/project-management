@@ -145,6 +145,8 @@ function delayLine(kind: string, f: DelayFacts, today: string): HistoryLine | nu
 	const moves = (f.moves ?? []).map((m) => `${m.milestone_name}: ${dayText(m.to, today)}`).join(', ');
 	switch (kind) {
 		case 'dates_shifted':
+			// The studio's own late step is never put down to the client's feedback.
+			if (f.cause === 'studio_late') return line(`Dates moved by ${days(f.days)} from ${f.milestone_name ?? 'a step'}`, moves || undefined);
 			return line(`Dates moved by ${days(f.days)} after the feedback on ${f.milestone_name ?? 'a step'}`, moves || undefined);
 		case 'project_paused':
 			return line(`On hold from ${f.paused_on ? dayText(f.paused_on, today) : 'today'}`, quoted(f.reason));

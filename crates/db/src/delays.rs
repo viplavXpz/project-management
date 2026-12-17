@@ -90,7 +90,6 @@ pub struct PauseRow {
     pub id: Uuid,
     pub paused_on: NaiveDate,
     pub paused_at: DateTime<Utc>,
-    pub paused_by: Uuid,
     pub reason: Option<String>,
     pub resumed_on: Option<NaiveDate>,
     pub working_days: Option<i32>,
@@ -101,7 +100,6 @@ type PauseTuple = (
     Uuid,
     NaiveDate,
     DateTime<Utc>,
-    Uuid,
     Option<String>,
     Option<NaiveDate>,
     Option<i32>,
@@ -114,7 +112,7 @@ pub async fn pauses(
     project: ProjectId,
 ) -> Result<Vec<PauseRow>, sqlx::Error> {
     let rows: Vec<PauseTuple> = sqlx::query_as(
-        "select id, paused_on, paused_at, paused_by, reason, resumed_on, working_days, dates_moved \
+        "select id, paused_on, paused_at, reason, resumed_on, working_days, dates_moved \
          from app.project_pauses where project_id = $1 order by paused_on, paused_at, id",
     )
     .bind(project.as_uuid())
@@ -123,11 +121,10 @@ pub async fn pauses(
     Ok(rows
         .into_iter()
         .map(
-            |(id, paused_on, paused_at, paused_by, reason, resumed_on, days, moved)| PauseRow {
+            |(id, paused_on, paused_at, reason, resumed_on, days, moved)| PauseRow {
                 id,
                 paused_on,
                 paused_at,
-                paused_by,
                 reason,
                 resumed_on,
                 working_days: days,
@@ -257,11 +254,14 @@ struct Ground {
     reviews: Vec<crate::review_state::MilestoneReview>,
     arrivals: Vec<Arrival>,
     expected: Option<NaiveDate>,
+    /// The IST day the suggestion is for.
+    today: NaiveDate,
 }
 
 async fn ground(
     conn: &mut PgConnection,
     project: ProjectId,
+    today: NaiveDate,
 ) -> Result<Option<Ground>, sqlx::Error> {
     let row: Option<(String, bool, bool, bool)> = sqlx::query_as(
         "select p.plan_status, p.archived_at is not null, \
@@ -301,6 +301,7 @@ async fn ground(
         reviews: crate::review_state::for_project(conn, project, Side::Studio).await?,
         arrivals: late_arrivals(conn, project).await?,
         expected,
+        today,
     }))
 }
 
@@ -488,7 +489,7 @@ pub async fn suggestions_for(
     today: NaiveDate,
     expected_on: Option<NaiveDate>,
 ) -> Result<Vec<Suggestion>, sqlx::Error> {
-    let Some(mut g) = ground(conn, project).await? else {
+    let Some(mut g) = ground(conn, project, today).await? else {
         return Ok(Vec::new());
     };
     if expected_on.is_some() {
@@ -695,7 +696,7 @@ pub async fn move_dates(
     };
     let now = crate::history::after_lock(conn, project, now).await?;
     let today = today_ist(now);
-    let Some(g) = ground(conn, project).await? else {
+    let Some(g) = ground(conn, project, today).await? else {
         return Ok(MoveOutcome::NotFound);
     };
     if g.paused() {
@@ -831,6 +832,9 @@ fn plan_days(g: &Ground, s: &Suggestion, input: &MoveInput) -> Result<u32, &'sta
             let Some(on) = input.expected_on else {
                 return Err("expected_on_required");
             };
+            if on < g.today {
+                return Err("expected_on_past");
+            }
             let days = working_days_after(s.due_on, on, &g.days.cal());
             if days == 0 { Err("not_late") } else { Ok(days) }
         }
@@ -998,7 +1002,8 @@ pub async fn ask_client(
         return Ok(MoveOutcome::NotFound);
     };
     let now = crate::history::after_lock(conn, project, now).await?;
-    let Some(g) = ground(conn, project).await? else {
+    let today = today_ist(now);
+    let Some(g) = ground(conn, project, today).await? else {
         return Ok(MoveOutcome::NotFound);
     };
     if input.cause != Cause::StudioLate {
@@ -1038,9 +1043,30 @@ pub async fn ask_client(
     if let Some(code) = g.blocked(&moves) {
         return Ok(MoveOutcome::Refused(code));
     }
-    let (asked, now_moves): (Vec<StepMove>, Vec<StepMove>) = moves
+    let (asked, rest): (Vec<StepMove>, Vec<StepMove>) = moves
         .iter()
         .partition(|m| m.kind.client_facing() && m.agreed_from.is_some());
+    // What nobody agreed moves now, but a client-facing step only after the last agreed one: one
+    // before it could otherwise land after it should the client say no (the client order).
+    let last_asked = asked
+        .iter()
+        .filter_map(|m| {
+            g.milestones
+                .iter()
+                .find(|r| r.id.as_uuid() == m.milestone_id)
+                .map(|r| r.position)
+        })
+        .max();
+    let now_moves: Vec<StepMove> = rest
+        .into_iter()
+        .filter(|m| {
+            !m.kind.client_facing()
+                || g.milestones
+                    .iter()
+                    .find(|r| r.id.as_uuid() == m.milestone_id)
+                    .is_some_and(|r| last_asked.is_none_or(|l| r.position > l))
+        })
+        .collect();
     if asked.is_empty() {
         return Ok(MoveOutcome::Refused("nothing_to_ask"));
     }
@@ -1348,7 +1374,7 @@ pub async fn resume_plan(
     project: ProjectId,
     today: NaiveDate,
 ) -> Result<Option<ResumePlan>, sqlx::Error> {
-    let Some(g) = ground(conn, project).await? else {
+    let Some(g) = ground(conn, project, today).await? else {
         return Ok(None);
     };
     let Some(open) = g.pauses.iter().find(|p| p.resumed_on.is_none()).cloned() else {
@@ -1420,7 +1446,7 @@ pub async fn resume(
     if moved && let Some(code) = plan.blocked {
         return Ok(ResumeOutcome::Refused(code));
     }
-    let Some(g) = ground(conn, project).await? else {
+    let Some(g) = ground(conn, project, today).await? else {
         return Ok(ResumeOutcome::NotFound);
     };
     let cal = g.days.cal();

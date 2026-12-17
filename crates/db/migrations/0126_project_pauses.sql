@@ -57,7 +57,11 @@ create policy app_update on app.project_pauses as permissive for update to xp_ap
     with check ((select app.current_side()) = 'studio'
                 and project_id in (select app.visible_project_ids()));
 
-grant select, insert on app.project_pauses to xp_app;
+-- Who paused or resumed is the studio's business: the application never selects those columns.
+grant select (id, studio_id, project_id, paused_on, paused_at, reason, resumed_on, resumed_at,
+              working_days, dates_moved)
+    on app.project_pauses to xp_app;
+grant insert on app.project_pauses to xp_app;
 grant update (resumed_on, resumed_at, resumed_by, working_days, dates_moved)
     on app.project_pauses to xp_app;
 -- The notifier reads whether a project is on hold (reminders stop, so do the daily warnings)

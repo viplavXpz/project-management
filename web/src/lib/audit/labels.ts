@@ -61,6 +61,12 @@ export const LABELS: Record<string, string> = {
 	'date_change.declined': 'Declined a date change',
 	'date_change.withdrawn': 'Withdrew a date change request',
 	'delay_flag.created': 'The client flagged a delay',
+	// 0126-0128: delays and pauses.
+	'dates.shifted': 'Moved dates after a delay',
+	'dates.kept': 'Kept the dates after a delay',
+	'dates.asked': 'Asked the client to approve new dates',
+	'project.paused': 'Put the project on hold',
+	'project.resumed': 'Picked the project up again',
 	'delay_flag.settled': 'Kept the dates after a client delay',
 	'calendar.updated': 'Changed the working calendar',
 	'milestone.updated': 'Changed a milestone',

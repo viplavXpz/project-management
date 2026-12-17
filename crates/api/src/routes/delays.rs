@@ -8,8 +8,10 @@
 //! - `POST /api/projects/{id}/delays/move {cause, subject, days?, scope?, expected_on?, shown,
 //!   note?}` (`date_change.request`): `200 {shift_id, moves}`; `409 dates_changed` (what moves
 //!   now differs from `shown`); `422 not_suggested | not_late | expected_on_required |
-//!   needs_client | plan_sent | date_change_pending | paused | past_delivery |
-//!   dates_out_of_order | nothing_to_move | too_many_days | project_archived`.
+//!   needs_client | expected_on_past | plan_sent | date_change_pending | paused | past_delivery |
+//!   dates_out_of_order | nothing_to_move | too_many_days | project_archived` (the project gate
+//!   answers `project_archived` before any of these).
+//!   409 answers carry no new suggestion: read `GET …/delays` again.
 //! - `POST /api/projects/{id}/delays/keep {cause, subject, note?}` (`date_change.request`): `204`.
 //! - `POST /api/projects/{id}/delays/ask {subject, expected_on, scope?, shown, reason, agreed?}`
 //!   (`date_change.request`; with `agreed` also `client_decision.record`): the studio is late on

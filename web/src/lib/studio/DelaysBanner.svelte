@@ -64,6 +64,13 @@
 	};
 
 	const shownSuggestion = (s: Suggestion): Suggestion => preview[s.subject] ?? s;
+	// Fresh data (after a move, or a 409 "the plan changed") starts the day pickers over: moves
+	// worked out against the old plan would only be refused again.
+	$effect(() => {
+		void delays;
+		preview = {};
+		expected = {};
+	});
 
 	async function pickDay(s: Suggestion, day: string) {
 		expected[s.subject] = day;

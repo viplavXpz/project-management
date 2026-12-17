@@ -126,6 +126,8 @@ pub enum EventFacts {
         due_on: NaiveDate,
         /// `None`: moved while the answer was still awaited.
         arrived_on: Option<NaiveDate>,
+        /// The studio moved its own late step (dates nobody agreed yet): never the client's doing.
+        studio: bool,
         days: i64,
         /// The client-facing steps: name, before, after.
         moves: Vec<(String, NaiveDate, NaiveDate)>,
@@ -1475,6 +1477,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             milestone,
             due_on,
             arrived_on,
+            studio,
             days,
             moves,
         } => (
@@ -1482,6 +1485,9 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             {
                 let n = working_days(*days);
                 let mut body = match arrived_on {
+                    _ if *studio => format!(
+                        "We have updated the plan: {milestone} and the steps after it move by {n}."
+                    ),
                     Some(arrived) => format!(
                         "Thanks for your feedback on {milestone}. It reached us on {}, after the planned {}, so we have moved the remaining dates by {n} to give the team the full time.",
                         day(*arrived),
@@ -2569,6 +2575,7 @@ mod tests {
             milestone: "Look".into(),
             due_on: j(4),
             arrived_on: Some(j(7)),
+            studio: false,
             days: 3,
             moves: moves.clone(),
         });

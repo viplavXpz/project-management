@@ -177,6 +177,8 @@ async fn review(
         let Some(mode) = db::rounds::send_mode(c, project).await? else {
             return Err(ApiError::NotFound);
         };
+        // Project-wide: with rounds on each review step (0125) the per-version panel
+        // (`GET …/versions/{vid}/round`) says the step's next round; this is the shared count.
         let next = round_next(c, project, None).await?;
         let reviews = db::review_state::for_project(c, project, p.side).await?;
         match p.side {
