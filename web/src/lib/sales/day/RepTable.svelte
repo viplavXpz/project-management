@@ -105,7 +105,7 @@
 <Dialog bind:open={editOpen} title={editing ? `${editing.name}'s day` : 'Rep day'} size="lg">
 	<form class="ui-form" onsubmit={save} novalidate>
 		<FormMessage {message} {attempt} />
-		<Field label="People to call a day" width="date">
+		<Field label="Leads to call a day" width="date">
 			{#snippet children(a)}<input class="input" type="number" min="1" max="500" bind:value={target} {...a.input} data-testid="rep-target" />{/snippet}
 		</Field>
 		<fieldset class="days checks">

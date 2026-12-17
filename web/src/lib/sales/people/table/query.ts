@@ -188,8 +188,8 @@ export const TABLE_MESSAGES: Record<string, string> = {
 	changed_since: 'Some of these people changed since, so nothing was put back.',
 	already_undone: 'That was already undone.',
 	with_sales_team: 'This company is already with the sales team. Ask the sales lead.',
-	duplicate: 'You already have this person.',
-	phone_exists: 'This number is already on the person.',
+	duplicate: 'You already have this lead.',
+	phone_exists: 'This number is already on this lead.',
 	invalid_phone: 'Enter a phone number.'
 };
 

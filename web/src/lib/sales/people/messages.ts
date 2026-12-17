@@ -4,20 +4,20 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	waiting_for_too_long: 'Keep what we are waiting for under 200 characters.',
 	lead_closed: 'This lead is closed, so it has no next action.',
 	lead_parked: 'This lead is parked. The sales lead decides what happens next.',
-	duplicate: 'You already have this person.',
+	duplicate: 'You already have this lead.',
 	// A new person's number or email is someone else's lead (review 9.2): the server names nobody.
 	with_sales_team: 'This number or email is already with the sales team. Ask the sales lead.',
 	phone_not_valid: 'This does not look like a valid phone number. Check it, or press Add anyway.',
 	stale: 'Someone changed this meanwhile. The page now shows the latest. Try again.',
 	not_found: 'This is no longer yours, or it does not exist.',
-	phone_exists: 'This number is already on the person.',
+	phone_exists: 'This number is already on this lead.',
 	invalid_name: 'Enter a name of up to 200 characters.',
 	invalid_company_name: 'Enter a company name of up to 200 characters.',
 	invalid_email: 'Enter an email address like name@company.com.',
 	invalid_phone: 'Enter a phone number.',
 	invalid_country: 'Use a two-letter country code, like IN.',
 	invalid_time_zone: 'Use a time zone name, like Asia/Kolkata.',
-	too_many_phones: 'A person can have up to 10 numbers.',
+	too_many_phones: 'A lead can have up to 10 numbers.',
 	one_company: 'Choose a company or type a new one, not both.',
 	empty_note: 'Write something first.',
 	invalid_note: 'That note is too long.',
@@ -30,13 +30,13 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	remark_too_long: 'That remark is too long.',
 	already_wrapped_up: 'This call was already wrapped up.',
 	call_required: 'This call could not be found. Call again.',
-	number_required: 'This person has no number to log the call against.',
+	number_required: 'This lead has no number to log the call against.',
 	not_a_rep: 'Only a sales rep can receive leads.',
 	too_many: 'Choose up to 500 at a time.',
 	nothing_to_assign: 'Choose who or what to move first.',
 	too_many_quick_buttons: 'Only six statuses can be quick buttons.',
 	builtin_cannot_be_deleted: 'The built-in statuses cannot be deleted, only hidden.',
-	status_in_use: 'People are still on that status. Move them first.',
+	status_in_use: 'Leads are still on that status. Move them first.',
 	invalid_status: 'A status needs a code in capitals, a name, and for a new one a stage.'
 };
 
@@ -44,6 +44,6 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
  *  corrected (the same check as creating a person, review S1). */
 export const PHONE_MESSAGES: Record<string, string> = {
 	...PEOPLE_MESSAGES,
-	duplicate: 'Another of your people has this number. Open them instead.',
+	duplicate: 'Another of your leads has this number. Open them instead.',
 	with_sales_team: 'This number is already with the sales team. Ask the sales lead.'
 };

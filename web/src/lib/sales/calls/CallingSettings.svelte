@@ -232,7 +232,7 @@
 		<form onsubmit={saveSettings} class="form ui-form" novalidate>
 			<p class="note">{ringChain(Number(settings.ring.owner_seconds), Number(settings.ring.other_seconds), Number(settings.ring.others))}</p>
 			<div class="rows">
-				<SettingRow label="The lead's owner rings for" hint="5 to 120 seconds. The owner is the rep the caller's lead belongs to.">
+				<SettingRow label="The lead's rep rings for" hint="5 to 120 seconds. The rep is the one the caller's lead belongs to.">
 					{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.owner_seconds} {...a.input} data-testid="calling-ring-owner" />{/snippet}
 				</SettingRow>
 				<SettingRow label="Each other rep's browser rings for" hint="5 to 120 seconds.">

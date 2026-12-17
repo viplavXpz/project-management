@@ -22,8 +22,8 @@
 	const item = $derived(items[0]);
 
 	const LABEL: Record<Decision, string> = {
-		merge: 'Merge into this person',
-		create: 'Add as a new person',
+		merge: 'Merge into this lead',
+		create: 'Add as a new lead',
 		mark_repeat: 'They are the same: mark the newer as a repeat',
 		skip: 'Leave this row out'
 	};

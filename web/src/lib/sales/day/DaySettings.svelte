@@ -109,7 +109,7 @@
 			<SettingRow label="Working hours start">
 				{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
 			</SettingRow>
-			<SettingRow label="Working hours end" hint="The hours are each person's own time, in the time zone set for them in Settings > Team.">
+			<SettingRow label="Working hours end" hint="The hours are each person's own time, in the time zone set for them in Settings › Sales › Sales team.">
 				{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
 			</SettingRow>
 		</form>

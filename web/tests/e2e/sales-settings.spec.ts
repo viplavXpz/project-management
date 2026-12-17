@@ -170,7 +170,7 @@ test('Calling: the units are inside the boxes and the saved numbers are the same
 	await expect(box('calling-retention')).toContainText(/months?/);
 	await expect(box('calling-ring-others')).toContainText(/reps?/);
 	// The labels no longer carry the unit.
-	await expect(page.getByLabel("The lead's owner rings for", { exact: true })).toHaveCount(1);
+	await expect(page.getByLabel("The lead's rep rings for", { exact: true })).toHaveCount(1);
 	// The unit sits inside the box's edge, after its number.
 	const outer = (await box('calling-ring-owner').boundingBox())!;
 	const input = (await page.getByTestId('calling-ring-owner').boundingBox())!;

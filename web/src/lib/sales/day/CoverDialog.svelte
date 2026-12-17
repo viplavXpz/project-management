@@ -62,7 +62,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Cover for {covered.name}" description="Ownership does not change. Their due people come back to them after the last day.">
+<Dialog bind:open title="Cover for {covered.name}" description="Their leads stay theirs. The leads due come back to them after the last day.">
 	<form class="ui-form" onsubmit={save} novalidate>
 		<FormMessage {message} {attempt} />
 		<Field label="Who covers">
