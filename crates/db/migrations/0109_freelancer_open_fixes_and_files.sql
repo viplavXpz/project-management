@@ -7,8 +7,13 @@
 -- person (`app.guest_has_review_work`): open, in progress, reopened or addressed, not deleted.
 --
 -- The function is 0100's but for that filter. Its grants stay (create or replace keeps them).
--- New: app.current_user_works_on_file, the same rule for re-processing and deleting a file, and
--- a restrictive UPDATE policy on versions (0100 covered inserting them only).
+-- New: app.current_user_works_on_file, the same rule for re-processing and deleting a file.
+--
+-- Not here: a restrictive UPDATE policy on versions. The same UPDATE withdraws a released final,
+-- which a freelancer holding that capability may do on any milestone (share_queue's
+-- a_freelancer_never_releases_finals), so a row policy cannot tell the writes apart. A version's
+-- label, note and deletion are held by the API (`routes::versions::writable` asks the own-job
+-- rule).
 
 create or replace function app.current_user_works_on_milestone(p_milestone uuid) returns boolean
 language sql stable security definer
@@ -48,13 +53,3 @@ as $$
 $$;
 revoke all on function app.current_user_works_on_file(uuid) from public;
 grant execute on function app.current_user_works_on_file(uuid) to xp_app;
-
--- A version's own changes (its label, its note, its deletion) follow the same rule: 0100 limited
--- inserting versions and writing their items, not updating them. The API asks first
--- (`routes::versions::writable`); a freelancer never shares, releases or sets watermarks (her
--- role has no such capability), so no other path is narrowed. Restrictive, as 0100's.
-create policy freelancer_own_jobs_update on app.versions as restrictive for update to xp_app
-    using (not (select app.current_user_is_freelancer())
-           or (select app.current_user_works_on_milestone(milestone_id)))
-    with check (not (select app.current_user_is_freelancer())
-                or (select app.current_user_works_on_milestone(milestone_id)));
