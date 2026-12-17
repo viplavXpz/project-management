@@ -180,6 +180,10 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await signInAs(page, f.rep_a.email);
 	await page.route('tel:*', (r) => r.abort());
+	// Opening a short Today asks for fresh leads; the top-up's reload could move row b out of the
+	// drawn rows while it is measured. Only the greyed Call is measured here: Today's own tests
+	// cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	const [a, b] = f.people.filter((p) => p.owner_id === f.rep_a.id);
 	await page.goto(`/sales/people/${a.id}`);
 	await hydrated(page);
