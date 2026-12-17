@@ -3,19 +3,22 @@
 	 * The approved templates a rep may send. Outside the 24 hours this is the only way to write;
 	 * inside them it sits behind "Send a template instead". Each row shows the message as it will
 	 * be sent, filled in for this person and signed by the rep (review 6.3); the raw text with its
-	 * codes only when the server did not fill it.
+	 * codes only when the server did not fill it. Only the template being sent says "Sending…"
+	 * (owner, 17 Dec); the others stay ready.
 	 */
 	import CodeText from '../google/CodeText.svelte';
+	import { templateButton } from './composer';
 	import { FIELD_LABEL } from './settings';
 	import type { WaTemplate } from './types';
 
 	let {
 		templates,
-		sending = false,
+		sending = [],
 		onpick
 	}: {
 		templates: WaTemplate[];
-		sending?: boolean;
+		/** The names of the templates being sent (held for Undo, or on their way). */
+		sending?: readonly string[];
 		onpick: (name: string) => void;
 	} = $props();
 </script>
@@ -26,6 +29,7 @@
 	{/if}
 	<ul>
 		{#each templates as t (t.name)}
+			{@const b = templateButton(t.name, sending)}
 			<li>
 				<div class="what">
 					<strong>{t.label}</strong>
@@ -36,8 +40,8 @@
 						{#if t.params.length}<p class="fills">Filled with: {t.params.map((p) => FIELD_LABEL[p] ?? p).join(', ')}</p>{/if}
 					{/if}
 				</div>
-				<button type="button" class="btn quiet" disabled={sending} aria-label={`Send the ${t.label} template`} onclick={() => onpick(t.name)}>
-					{sending ? 'Sending…' : 'Send'}
+				<button type="button" class="btn quiet" disabled={b.disabled} aria-label={`Send the ${t.label} template`} onclick={() => onpick(t.name)} data-testid="wa-template-send">
+					{b.label}
 				</button>
 			</li>
 		{/each}

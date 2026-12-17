@@ -10,7 +10,7 @@
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import Composer from './Composer.svelte';
-	import { refusalText } from './composer';
+	import { refusalText, sendQueue } from './composer';
 	import Thread from './Thread.svelte';
 	import { newestSeen } from './window';
 	import type { WaMessage, WaThread } from './types';
@@ -70,9 +70,14 @@
 		}
 	}
 
-	async function post(body: { text?: string; template?: string }): Promise<boolean> {
-		if (!thread || sending) return false;
+	// One send at a time, in the order asked: a template pressed while another goes waits for it.
+	const queue = sendQueue();
+	let sendingTemplate = $state<string | null>(null);
+	const post = (body: { text?: string; template?: string }): Promise<boolean> => queue(() => postNow(body));
+	async function postNow(body: { text?: string; template?: string }): Promise<boolean> {
+		if (!thread) return false;
 		sending = true;
+		sendingTemplate = body.template ?? null;
 		problem = '';
 		try {
 			const res = await sendJson(fetch, 'POST', `/api/sales/whatsapp/${personId}/send`, { ...body, seen_at: newestSeen(thread.messages) ?? undefined });
@@ -92,6 +97,7 @@
 			return false;
 		} finally {
 			sending = false;
+			sendingTemplate = null;
 		}
 	}
 
@@ -125,7 +131,7 @@
 	{:else}
 		<Thread messages={thread.messages} hasMore={more} {loadingMore} onolder={older} onretry={retry} />
 		{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-		<Composer {thread} {sending} {autofocus} onsend={(text) => post({ text })} ontemplate={(name) => void post({ template: name })} />
+		<Composer {thread} {sending} {sendingTemplate} {autofocus} onsend={(text) => post({ text })} ontemplate={(name) => void post({ template: name })} />
 	{/if}
 </section>
 

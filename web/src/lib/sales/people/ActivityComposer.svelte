@@ -21,6 +21,7 @@
 		wa,
 		waPhase,
 		waSending = false,
+		waSendingTemplate = null,
 		waProblem = '',
 		waOff = '',
 		onwasend,
@@ -39,6 +40,8 @@
 		wa: WaThread | null;
 		waPhase: WaPhase;
 		waSending?: boolean;
+		/** The WhatsApp template on its way now, by name. */
+		waSendingTemplate?: string | null;
 		waProblem?: string;
 		/** Why WhatsApp is not possible for this lead (greyed); empty when it is. */
 		waOff?: string;
@@ -98,7 +101,7 @@
 					<p class="why" role="alert">We could not load the messages. <button type="button" class="btn text small" onclick={onwaretry}>Try again</button></p>
 				{:else}
 					{#if waProblem}<p class="problem" role="alert">{waProblem}</p>{/if}
-					<Composer thread={wa} sending={waSending} {autofocus} onsend={onwasend} ontemplate={onwatemplate} />
+					<Composer thread={wa} sending={waSending} sendingTemplate={waSendingTemplate} {autofocus} onsend={onwasend} ontemplate={onwatemplate} />
 				{/if}
 			</section>
 		{:else}

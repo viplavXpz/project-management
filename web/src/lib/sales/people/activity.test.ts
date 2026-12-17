@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EmailThread } from '../google/types';
 import type { WaMessage } from '../whatsapp/types';
-import { applyFilter, byDay, countByGroup, fromEntry, horizonOf, mergeActivity } from './activity';
+import { RUN_SHOW, applyFilter, byDay, countByGroup, foldRuns, fromEntry, horizonOf, mergeActivity, runShown, type ActivityItem } from './activity';
 import type { TimelineItem } from './types';
 
 const entry = (over: Partial<TimelineItem>): TimelineItem => ({
@@ -50,7 +50,7 @@ describe('one Activity list (owner, 16 Dec)', () => {
 			name: 'Ankit Shah'
 		});
 		expect(items.map((i) => i.title)).toEqual(['WhatsApp from Ankit', 'Note']);
-		expect(items[0].bubble).toBe('in');
+		expect(items[0].side).toBe('theirs');
 	});
 
 	it('shows a send once, as the message, and keeps a brochure’s name', () => {
@@ -135,5 +135,118 @@ describe('one Activity list (owner, 16 Dec)', () => {
 			horizon: '2026-12-12T00:00:00Z'
 		});
 		expect(items.map((i) => i.key)).toEqual(['t:new']);
+	});
+});
+
+describe('our side and their side (owner, 17 Dec: messages left and right)', () => {
+	const mail: EmailThread = {
+		id: 't1',
+		subject: 'CGI films',
+		last_at: '2026-12-14T11:01:00Z',
+		mine: true,
+		messages: [
+			{ id: 'm-in', direction: 'in', from: 'Ankit', to: ['r@x.example'], at: '2026-12-14T12:00:00Z', snippet: 'Thanks', body_text: 'Thanks', has_attachments: false },
+			{ id: 'm-out', direction: 'out', from: 'Ravi Rep', to: ['a@b.example'], at: '2026-12-14T11:01:00Z', snippet: 'Hello', body_text: 'Hello', has_attachments: false }
+		]
+	};
+
+	it('puts their messages and emails on their side, ours on ours, and nothing else on a side', () => {
+		const items = mergeActivity({
+			entries: [
+				entry({ id: 'n1', kind: 'note', summary: 'Bring the render.', at: '2026-12-15T12:40:00Z' }),
+				entry({ id: 'c1', kind: 'call', summary: 'No answer', data: { connected: false, attempt: 1 }, at: '2026-12-15T12:30:00Z' }),
+				entry({ id: 's1', kind: 'status', summary: 'Status changed to Hot.', at: '2026-12-15T12:20:00Z' })
+			],
+			whatsapp: [wa({ id: 'w-in', direction: 'in' }), wa({ id: 'w-out', direction: 'out', sent_by: 'u1', at: '2026-12-16T03:50:00Z' })],
+			threads: [mail],
+			name: 'Ankit Shah'
+		});
+		const side = Object.fromEntries(items.map((i) => [i.key, i.side]));
+		expect(side).toEqual({
+			'w:w-out': 'ours',
+			'w:w-in': 'theirs',
+			't:n1': null,
+			't:c1': null,
+			't:s1': null,
+			'e:m-in': 'theirs',
+			'e:m-out': 'ours'
+		});
+	});
+
+	it('names who wrote it: the lead by first name, You for your own, a colleague by first name', () => {
+		const items = mergeActivity({
+			entries: [
+				entry({ id: 't-other', kind: 'note', summary: 'x', actor_id: 'u2', actor_name: 'Meena Iyer', at: '2026-12-01T00:00:00Z' }),
+				entry({ id: 't-mail', kind: 'email', summary: 'Email sent: CGI films', data: { direction: 'out' }, ref_id: 'm-out', actor_id: 'u1', actor_name: 'Ravi Rep', at: '2026-12-14T11:01:00Z' })
+			],
+			whatsapp: [
+				wa({ id: 'w-in', direction: 'in' }),
+				wa({ id: 'w-me', direction: 'out', sent_by: 'u1', at: '2026-12-16T03:50:00Z' }),
+				wa({ id: 'w-her', direction: 'out', sent_by: 'u2', at: '2026-12-16T03:55:00Z' }),
+				wa({ id: 'w-who', direction: 'out', sent_by: null, at: '2026-12-16T03:56:00Z' })
+			],
+			threads: [mail],
+			name: 'Ankit Shah',
+			me: 'u1'
+		});
+		const by = Object.fromEntries(items.filter((i) => i.side).map((i) => [i.key, i.by]));
+		expect(by).toEqual({ 'w:w-who': '', 'w:w-her': 'Meena', 'w:w-me': 'You', 'w:w-in': 'Ankit', 'e:m-in': 'Ankit', 'e:m-out': 'You' });
+	});
+});
+
+describe('long chats fold (owner, 17 Dec)', () => {
+	let n = 0;
+	const it_ = (over: Partial<ActivityItem>): ActivityItem => ({
+		key: `x${++n}`,
+		at: '2026-12-16T03:42:00Z',
+		group: 'notes',
+		icon: 'note',
+		title: 'Note',
+		detail: '',
+		body: '',
+		side: null,
+		by: '',
+		who: '',
+		entry: null,
+		callId: null,
+		wa: null,
+		threadId: null,
+		...over
+	});
+	const msg = (id: string, side: 'ours' | 'theirs' = 'theirs') =>
+		it_({ key: `w:${id}`, group: 'whatsapp', icon: 'whatsapp', side, wa: wa({ id, direction: side === 'ours' ? 'out' : 'in' }) });
+	const note = (key: string) => it_({ key });
+	const shape = (rows: ReturnType<typeof foldRuns>) => rows.map((r) => (r.type === 'item' ? r.item.key : `${r.key}[${r.items.map((i) => i.key).join(',')}]`));
+
+	it('folds three or more WhatsApp messages in a row, both sides, keyed by the run’s first message', () => {
+		// Newest first, as the list is: m5 is the newest, m1 the first of the run.
+		const rows = foldRuns([note('n2'), msg('m5', 'ours'), msg('m4'), msg('m3', 'ours'), msg('m2'), msg('m1'), note('n1')]);
+		expect(shape(rows)).toEqual(['n2', 'run:w:m1[w:m5,w:m4,w:m3,w:m2,w:m1]', 'n1']);
+	});
+
+	it('leaves two in a row, and anything else between them, as they are', () => {
+		expect(shape(foldRuns([msg('a'), msg('b'), note('n'), msg('c'), msg('d')]))).toEqual(['w:a', 'w:b', 'n', 'w:c', 'w:d']);
+		// An email or a WhatsApp history entry (no message behind it) breaks a run too.
+		const mail = it_({ key: 'e:1', group: 'email', icon: 'email', side: 'theirs' });
+		const stop = it_({ key: 't:stop', group: 'whatsapp', icon: 'whatsapp' });
+		expect(shape(foldRuns([msg('a'), msg('b'), mail, msg('c'), stop, msg('d')]))).toEqual(['w:a', 'w:b', 'e:1', 'w:c', 't:stop', 'w:d']);
+	});
+
+	it('shows the last three (the newest) until opened, then all', () => {
+		const [run] = foldRuns([msg('m5'), msg('m4'), msg('m3'), msg('m2'), msg('m1')]);
+		if (run.type !== 'run') throw new Error('not folded');
+		expect(RUN_SHOW).toBe(3);
+		expect(runShown(run, new Set()).map((i) => i.key)).toEqual(['w:m5', 'w:m4', 'w:m3']);
+		expect(runShown(run, new Set([run.key])).map((i) => i.key)).toEqual(['w:m5', 'w:m4', 'w:m3', 'w:m2', 'w:m1']);
+	});
+
+	it('keeps the same key when a new message arrives, so an opened run stays open', () => {
+		const before = foldRuns([msg('m3'), msg('m2'), msg('m1')]);
+		const after = foldRuns([msg('m4'), msg('m3'), msg('m2'), msg('m1')]);
+		const key = (r: ReturnType<typeof foldRuns>[number]) => (r.type === 'run' ? r.key : '');
+		expect(key(after[0])).toBe(key(before[0]));
+		// The new message is among the three shown.
+		if (after[0].type !== 'run') throw new Error('not folded');
+		expect(runShown(after[0], new Set()).map((i) => i.key)).toContain('w:m4');
 	});
 });
