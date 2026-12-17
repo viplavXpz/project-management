@@ -61,6 +61,7 @@
 					<label for="cp-name-{i}">Name</label>
 					<input
 						id="cp-name-{i}"
+						aria-label="Person {i + 1} name"
 						class="input"
 						type="text"
 						maxlength="200"
@@ -77,6 +78,7 @@
 					<label for="cp-contact-{i}">Email or WhatsApp number</label>
 					<input
 						id="cp-contact-{i}"
+						aria-label="Person {i + 1} email or WhatsApp number"
 						class="input"
 						type="text"
 						autocomplete="off"

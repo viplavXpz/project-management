@@ -715,7 +715,9 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
         .unwrap()
         .1;
     assert_eq!(created["source"], "draft");
-    assert_eq!(created["template"], json!(w.product_film));
+    // Its own milestones are not the template's rows: the template is not the plan's (review
+    // finding 3).
+    assert!(created["template"].is_null(), "{created}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

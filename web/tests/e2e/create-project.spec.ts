@@ -248,14 +248,25 @@ test('a client person is invited with the project, and a bad contact is named in
 	await openNew(page);
 	await basics(page, 'Kestrel Films', 'With Maya', '2030-03-29');
 	const person = page.getByTestId('client-person').first();
-	await person.getByLabel('Name', { exact: true }).fill('Maya Shah');
-	await person.getByLabel('Email or WhatsApp number').fill('maya@');
-	await person.getByLabel('Email or WhatsApp number').blur();
+	await person.getByLabel('Person 1 name').fill('Maya Shah');
+	await person.getByLabel('Person 1 email or WhatsApp number').fill('maya@');
+	await person.getByLabel('Person 1 email or WhatsApp number').blur();
 	await expect(person.getByRole('alert')).toHaveText('Enter an email address, or a real WhatsApp number with the country code.');
-	await person.getByLabel('Email or WhatsApp number').fill('maya@kestrel.example');
+	await person.getByLabel('Person 1 email or WhatsApp number').fill('maya@kestrel.example');
 	await expect(person).toContainText('Emailed when you send the plan.');
 	await expect(person.getByRole('alert')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Create project' }).click();
 	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
 	await expect(page.getByTestId('left-to-do')).not.toContainText('no client person');
+});
+
+test('each client person has fields named by their place', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await openNew(page);
+	await page.getByRole('button', { name: 'Add a person' }).click();
+	await page.getByRole('button', { name: 'Add a person' }).click();
+	await page.getByLabel('Person 2 name').fill('Second Person');
+	await expect(page.getByLabel('Person 2 name')).toHaveValue('Second Person');
+	await expect(page.getByLabel('Person 1 name')).toHaveValue('');
+	await expect(page.getByLabel('Person 2 email or WhatsApp number')).toBeVisible();
 });

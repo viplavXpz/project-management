@@ -38,7 +38,9 @@
 			{@const pinned = rowPinned(editor.draft, i)}
 			{@const others = r.people.filter((p) => !named(i).includes(p.user_id))}
 			<li data-testid="draft-row" data-row={i}>
-				<div class="name">
+				<!-- svelte-ignore a11y_role_supports_aria_props -->
+				<!-- A focusable stop so a refused Create can land on this row (DraftForm focuses the first aria-invalid). -->
+				<div class="name" role="group" aria-label={r.name} tabindex="-1" aria-invalid={issues.some((x) => x.blocking) ? 'true' : undefined}>
 					<strong>{r.name}</strong>
 					<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}</span>
 				</div>
@@ -131,6 +133,10 @@
 		display: grid;
 		min-width: 0;
 		padding-top: var(--space-1);
+	}
+	.name:focus-visible {
+		outline: 2px solid var(--focus, currentColor);
+		outline-offset: 2px;
 	}
 	.name strong {
 		color: var(--text-strong);
