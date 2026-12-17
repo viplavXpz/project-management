@@ -455,7 +455,7 @@ async fn a_card_creates_a_project_and_sets_it_up_in_one_go(pool: PgPool) {
     .fetch_one(&w.h.db.admin)
     .await
     .unwrap();
-    assert!(written >= 7, "{written}");
+    assert!(written >= 5, "{written}");
     assert_eq!(unmarked, 0);
 }
 

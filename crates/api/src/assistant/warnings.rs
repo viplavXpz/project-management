@@ -208,14 +208,38 @@ mod tests {
         let person = |send_now: bool| {
             line(
                 CREATE_PROJECT,
-                json!({ "name": "G", "client_person": { "name": "Dev", "contact": "d@k.com", "send_now": send_now } }),
+                json!({ "name": "G", "delivery_date": "2026-12-31",
+                        "client_person": { "name": "Dev", "contact": "d@k.com", "send_now": send_now } }),
             )
         };
         assert_eq!(for_line(&person(true), &ctx).as_deref(), Some("Emails Dev"));
         assert_eq!(for_line(&person(false), &ctx), None);
         assert_eq!(
-            for_line(&line(CREATE_PROJECT, json!({ "name": "G" })), &ctx),
+            for_line(
+                &line(
+                    CREATE_PROJECT,
+                    json!({ "name": "G", "delivery_date": "2026-12-31" })
+                ),
+                &ctx
+            ),
             None
+        );
+        // No delivery date: said, with the email when there is one.
+        assert_eq!(
+            for_line(&line(CREATE_PROJECT, json!({ "name": "G" })), &ctx).as_deref(),
+            Some(NO_DELIVERY)
+        );
+        let undated = line(
+            CREATE_PROJECT,
+            json!({ "name": "G", "client_person": { "name": "Dev", "contact": "d@k.com", "send_now": true } }),
+        );
+        assert_eq!(
+            for_line(&undated, &ctx),
+            Some(format!("Emails Dev. {NO_DELIVERY}"))
+        );
+        assert_eq!(
+            for_line(&line(REMOVE_MILESTONE, json!({})), &ctx).as_deref(),
+            Some(REMOVES)
         );
     }
 
