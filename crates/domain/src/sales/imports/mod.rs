@@ -9,6 +9,7 @@ pub mod apollo;
 pub mod dates;
 pub mod fetch;
 pub mod headers;
+pub mod keys;
 pub mod matching;
 pub mod merge;
 pub mod rows;
@@ -16,12 +17,14 @@ pub mod types;
 
 pub use dates::{parse_date, parse_time};
 pub use headers::{Mapping, Target, preset, suggest_mapping};
+pub use keys::{email_key, is_role_email, linkedin_key, person_name_key};
 pub use matching::{
-    By, ExistingPerson, LookupIndex, Match, Plan, ReviewReason, SkipReason, decide, plan,
+    By, ExistingPerson, LookupIndex, Match, Plan, Remembered, ReviewReason, SkipReason, decide,
+    plan, remembered_plan, safe_to_close,
 };
 pub use merge::{
-    CompanyWrite, ExistingCompany, FieldWrite, company_key, company_matches, merge_company_fields,
-    merge_fields, name_key, site_domain,
+    CompanyWrite, ExistingCompany, FieldWrite, company_domain, company_key, company_matches,
+    merge_company_fields, merge_fields, name_key, site_domain,
 };
 pub use rows::{
     CompanyFacts, MappedRow, clean_list_name, country_from_location, import_list_name, map_row,

@@ -493,6 +493,10 @@ async fn populate_lanes(
             "insert into app.sales_import_companies (studio_id, company_id, job_id)           select $1, $4, id from app.sales_import_jobs where studio_id = $1 limit 1",
         ),
         (
+            "sales_import_memory",
+            "insert into app.sales_import_memory (studio_id, fingerprint, reason, decision, job_id, n, decided_at)           select $1, 'e:populate@example.com', 'bad_email', 'skip', id, 1, now() from app.sales_import_jobs where studio_id = $1 limit 1",
+        ),
+        (
             "sales_apollo_fetches",
             "insert into app.sales_apollo_fetches (studio_id, started_by, want_phone, created_at, heartbeat_at) values ($1, $2, true, now(), now())",
         ),

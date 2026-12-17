@@ -5,16 +5,20 @@
 	 */
 	import { invalidateAll } from '$app/navigation';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import { decideRow, refusal } from './api';
-	import { n } from './counts';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
+	import { closeSafe, decideRow, refusal } from './api';
+	import { closeSafeText, n } from './counts';
 	import type { Decision, ReviewItem } from './types';
 
-	let { importId, items, open }: {
+	let { importId, items, open, safeCount = 0 }: {
 		importId: string;
 		/** The first rows waiting (the queue is read from the start each time). */
 		items: ReviewItem[];
 		/** How many rows wait in all. */
 		open: number;
+		/** Rows "Close safe conflicts" would close now. */
+		safeCount?: number;
 	} = $props();
 
 	let busy = $state(false);
@@ -46,6 +50,32 @@
 		}
 	}
 
+	async function closeAllSafe() {
+		if (busy || safeCount <= 0) return;
+		const ok = await confirmAction({
+			title: `Close ${safeCount === 1 ? '1 safe conflict' : `${n(safeCount)} safe conflicts`}?`,
+			body: closeSafeText(safeCount),
+			confirmLabel: 'Close them'
+		});
+		if (!ok) return;
+		busy = true;
+		message = '';
+		try {
+			const res = await closeSafe(fetch, importId);
+			if (res.ok) {
+				const r = (await res.json()) as { closed: number };
+				toast(`Closed ${r.closed === 1 ? '1 row' : `${n(r.closed)} rows`}.`);
+				await invalidateAll();
+			} else {
+				message = await refusal(res);
+			}
+		} catch {
+			message = 'We could not reach the server. Check your connection and try again.';
+		} finally {
+			busy = false;
+		}
+	}
+
 	const row = (label: string, value: string | null | undefined) => ({ label, value: value || '' });
 	const incoming = $derived(
 		item
@@ -53,7 +83,7 @@
 					row('Name', item.incoming.name),
 					row('Job title', item.incoming.job_title),
 					row('Company', item.incoming.company_name),
-					row('Email', item.incoming.email),
+					row('Email', item.incoming.email ?? item.incoming.raw_email),
 					row('Phone', item.incoming.phone ?? item.incoming.corporate_phone ?? item.incoming.raw_phone),
 					row('Status', item.incoming.status),
 					row('Remarks', item.incoming.remarks)
@@ -64,7 +94,18 @@
 
 {#if item}
 	<section class="review" aria-labelledby="review-h" data-testid="review-queue">
-		<h2 id="review-h">{n(open)} {open === 1 ? 'row needs' : 'rows need'} a decision</h2>
+		<div class="head">
+			<h2 id="review-h">{n(open)} {open === 1 ? 'row needs' : 'rows need'} a decision</h2>
+			{#if safeCount > 0}
+				<button
+					type="button"
+					class="btn quiet"
+					aria-disabled={busy ? 'true' : undefined}
+					onclick={closeAllSafe}
+					data-testid="review-close-safe">Close {n(safeCount)} safe {safeCount === 1 ? 'conflict' : 'conflicts'}</button
+				>
+			{/if}
+		</div>
 		<p class="why" data-testid="review-reason">{item.reason_words}</p>
 		<div class="sides">
 			<div class="side" data-testid="review-incoming">
@@ -118,6 +159,13 @@
 	h2,
 	h3 {
 		margin: 0;
+	}
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
 	}
 	.why {
 		margin: 0;

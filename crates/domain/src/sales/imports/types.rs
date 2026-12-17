@@ -38,4 +38,11 @@ pub struct PreviewCounts {
     pub review: i64,
     /// Rows with nothing in them.
     pub empty: i64,
+    /// Of `repeats`: rows that repeat an earlier row of this same file (counted once).
+    pub in_file: i64,
+    /// Of `repeats`: leads already here that the row adds nothing to.
+    pub nothing_new: i64,
+    /// Rows the sales lead decided in an earlier import, handled the same way again (not in
+    /// `review`; in `repeats` when they go to a lead, else left out).
+    pub remembered: i64,
 }

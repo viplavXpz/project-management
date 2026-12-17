@@ -68,13 +68,19 @@
 	<ul class="results" data-testid="import-results">
 		{#each resultLines(job) as line (line)}<li>{line}</li>{/each}
 	</ul>
+	{#if job.summary?.length}
+		<!-- What happened to the rows and why, in plain sentences (how each was matched). -->
+		<ul class="results summary" data-testid="import-summary">
+			{#each job.summary as line (line)}<li>{line}</li>{/each}
+		</ul>
+	{/if}
 
 	<FormMessage {message} />
 	<div class="actions">
 		{#if job.created + job.merged > 0 && job.state !== 'undone'}
 			<a class="btn quiet" href="#import-people" data-testid="see-people">See the people</a>
 		{/if}
-		{#if job.state === 'done' && job.undo && job.undo.removable > 0}
+		{#if (job.state === 'done' || job.state === 'failed') && job.undo && job.undo.removable > 0}
 			<button type="button" class="btn quiet" aria-disabled={busy ? 'true' : undefined} onclick={undo} data-testid="undo-import">
 				{undoLabel(job.undo.removable)}
 			</button>

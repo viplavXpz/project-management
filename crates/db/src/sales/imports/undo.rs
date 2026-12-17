@@ -1,4 +1,6 @@
-//! Undo an import: remove the people it made that nobody has touched.
+//! Undo an import: remove the people it made that nobody has touched (no call, no entry of
+//! their own on the timeline, nothing a rep changed by hand). A finished import and one that
+//! failed half-way can both be undone.
 
 use chrono::{DateTime, Utc};
 use domain::sales::live::SalesTopic;
@@ -19,8 +21,8 @@ pub struct Undone {
     pub companies_removed: i64,
 }
 
-/// Remove the people this job created that have no call and nothing on their timeline but what
-/// the import and an assignment put there. People it only found again are left as they are
+/// Remove the people this job created that have no call, nothing on their timeline but what the
+/// import and an assignment put there, and no field or number a rep changed by hand. People it only found again are left as they are
 /// (what was filled in is not taken back). Marks the job `undone`.
 pub async fn undo(
     conn: &mut PgConnection,
@@ -69,7 +71,11 @@ async fn split(conn: &mut PgConnection, job: Uuid) -> Result<(Vec<Uuid>, Vec<Uui
     .fetch_all(&mut *conn)
     .await?;
     let removable: Vec<Uuid> = sqlx::query_scalar(
-        "select p.id from app.sales_people p where p.id = any($1)            and not exists (select 1 from app.sales_calls c where c.person_id = p.id)            and not exists (select 1 from app.sales_timeline t where t.person_id = p.id                            and t.kind <> 'owner' and t.ref_id is distinct from $2)",
+        "select p.id from app.sales_people p where p.id = any($1) \
+           and cardinality(p.hand_edited) = 0 \
+           and not exists (select 1 from app.sales_calls c where c.person_id = p.id) \
+           and not exists (select 1 from app.sales_timeline t where t.person_id = p.id \
+                           and t.kind <> 'owner' and t.ref_id is distinct from $2)",
     )
     .bind(&created)
     .bind(job)

@@ -61,3 +61,19 @@ describe('an honest result and a reason for no undo (screen review 09, One impor
 		expect(undoLabel(1)).toBe('Undo this import: removes 1 person');
 	});
 });
+
+import { closeSafeText } from './counts';
+
+describe('Apollo de-duplication (18 Dec): close safe conflicts, undo a failed import', () => {
+	it('says_how_many_rows_close_and_what_happens_to_them', () => {
+		expect(closeSafeText(1)).toContain('Closes 1 row whose only doubt is a different status for one lead.');
+		expect(closeSafeText(1240)).toContain('Closes 1,240 rows');
+		expect(closeSafeText(3)).toContain('keeps its own status');
+		expect(closeSafeText(3)).toContain('Rows with any other doubt stay for you.');
+	});
+	it('a_failed_import_can_be_undone', () => {
+		const failed = { state: 'failed' as ImportView['state'], total: 10, created: 4, merged: 0, skipped_no_number: 0, skipped_other: 0 };
+		expect(undoWhy({ ...failed, undo: { removable: 4, kept: 0 } })).toBe('');
+		expect(undoWhy({ ...failed, undo: { removable: 0, kept: 4 } })).toContain('contacted');
+	});
+});

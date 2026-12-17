@@ -67,3 +67,5 @@ mod pool_release;
 mod write_policies_fx1;
 // UI redesign A2: Find and "New lead" (0091).
 mod find;
+// Apollo de-duplication (18 Dec 2026): the import keys in SQL and Rust agree.
+mod import_keys;

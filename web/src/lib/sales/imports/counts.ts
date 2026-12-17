@@ -65,10 +65,20 @@ export function addedNobody(v: Outcome): boolean {
 export function undoWhy(v: Outcome & { undo?: { removable: number; kept: number } | null }): string {
 	if (v.state === 'running') return 'Undo is offered once the import has finished.';
 	if (v.state === 'undone') return 'This import was already undone.';
-	if (v.state !== 'done') return 'This import did not finish, so there is nothing to undo.';
+	if (v.state !== 'done' && v.state !== 'failed') return 'This import did not finish, so there is nothing to undo.';
 	if ((v.undo?.removable ?? 0) > 0) return '';
 	if (v.created === 0) return 'Nothing to undo: this import added nobody.';
 	return 'Nothing to undo: everyone it added has been contacted, so they stay.';
+}
+
+/** The confirmation before "Close safe conflicts": how many rows, and exactly what happens to them. */
+export function closeSafeText(count: number): string {
+	const rows = count === 1 ? '1 row' : `${n(count)} rows`;
+	return (
+		`Closes ${rows} whose only doubt is a different status for one lead. ` +
+		'Each is merged into that lead, which keeps its own status; only empty fields are filled. ' +
+		'Rows with any other doubt stay for you.'
+	);
 }
 
 /** The Undo button's words, saying what it does. */

@@ -162,7 +162,10 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
     if let Some(raw) = clean(&c.email) {
         match clean_email(&raw) {
             Some(e) => row.email = Some(e),
-            None => row.issues.push("Invalid email".into()),
+            None => {
+                row.raw_email = Some(raw.clone());
+                row.issues.push("Invalid email".into());
+            }
         }
     }
     for text in &personal {

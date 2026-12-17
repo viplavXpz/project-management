@@ -1,12 +1,20 @@
-//! Is this row someone we already have? The order of the check is the rule: email, then phone,
-//! then the Apollo id. Doubtful cases are not decided here: they wait for the sales lead.
+//! Is this row someone we already have? The order of the check is the rule: email, LinkedIn,
+//! Apollo ids, then phone; a name at the same company only when nothing else knows the row.
+//! Doubtful cases are not decided here: they wait for the sales lead.
+//!
+//! Every key is normalised first ([`super::keys`]): `Anita.Rao@googlemail.com` is
+//! `anitarao@gmail.com`, `in.linkedin.com/in/anita-rao/` is `in/anita-rao`. A shared mailbox
+//! (`info@`) only counts when the names agree: two people can read one inbox.
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::keys::{email_key, is_role_email, linkedin_key, person_name_key};
+use super::merge::name_key;
 use super::rows::MappedRow;
+use super::types::Decision;
 
 /// How a row was matched to a person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +23,53 @@ pub enum By {
     Email,
     Phone,
     Apollo,
+    Linkedin,
+    ApolloPerson,
+    /// The same name at the same company, for a row with nothing else that says who it is.
+    NameAtCompany,
+    /// The sales lead decided this row in an earlier import.
+    Remembered,
+}
+
+impl By {
+    /// How a merged row is stored (`sales_import_rows.reason`) and counted.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            By::Email => "by_email",
+            By::Phone => "by_phone",
+            By::Apollo => "by_apollo",
+            By::Linkedin => "by_linkedin",
+            By::ApolloPerson => "by_apollo_person",
+            By::NameAtCompany => "by_name_at_company",
+            By::Remembered => "remembered",
+        }
+    }
+
+    /// "by email", for the summary.
+    pub fn words(self) -> &'static str {
+        match self {
+            By::Email => "by email",
+            By::Phone => "by phone number",
+            By::Apollo | By::ApolloPerson => "by Apollo id",
+            By::Linkedin => "by LinkedIn",
+            By::NameAtCompany => "by name at the same company",
+            By::Remembered => "as you decided before",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<By> {
+        [
+            By::Email,
+            By::Phone,
+            By::Apollo,
+            By::Linkedin,
+            By::ApolloPerson,
+            By::NameAtCompany,
+            By::Remembered,
+        ]
+        .into_iter()
+        .find(|b| b.as_str() == s)
+    }
 }
 
 /// Why a row waits for the sales lead.
@@ -29,27 +84,39 @@ pub enum ReviewReason {
     MatchesTwoPeople,
     /// A number was written that is not a number.
     BadNumber,
+    /// An email was written that is not an email.
+    BadEmail,
+    /// Someone of the same name at the same company is here, with other details.
+    SameNameAtCompany,
+    /// Saving the row failed (the row is kept; nothing of it was written).
+    CreateFailed,
 }
 
 impl ReviewReason {
+    pub const ALL: [ReviewReason; 7] = [
+        ReviewReason::StatusWouldChange,
+        ReviewReason::NameDiffersOnPhoneMatch,
+        ReviewReason::MatchesTwoPeople,
+        ReviewReason::BadNumber,
+        ReviewReason::BadEmail,
+        ReviewReason::SameNameAtCompany,
+        ReviewReason::CreateFailed,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             ReviewReason::StatusWouldChange => "status_would_change",
             ReviewReason::NameDiffersOnPhoneMatch => "name_differs_on_phone_match",
             ReviewReason::MatchesTwoPeople => "matches_two_people",
             ReviewReason::BadNumber => "bad_number",
+            ReviewReason::BadEmail => "bad_email",
+            ReviewReason::SameNameAtCompany => "same_name_at_company",
+            ReviewReason::CreateFailed => "create_failed",
         }
     }
 
     pub fn parse(s: &str) -> Option<ReviewReason> {
-        [
-            ReviewReason::StatusWouldChange,
-            ReviewReason::NameDiffersOnPhoneMatch,
-            ReviewReason::MatchesTwoPeople,
-            ReviewReason::BadNumber,
-        ]
-        .into_iter()
-        .find(|r| r.as_str() == s)
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
     }
 
     /// The reason in plain words, for the review queue.
@@ -63,6 +130,28 @@ impl ReviewReason {
             }
             ReviewReason::MatchesTwoPeople => "This row fits more than one person.",
             ReviewReason::BadNumber => "The phone number cannot be read as a number.",
+            ReviewReason::BadEmail => {
+                "The email cannot be read as an email address. It is left out whatever you choose."
+            }
+            ReviewReason::SameNameAtCompany => {
+                "Someone with this name at the same company is already here, with other details."
+            }
+            ReviewReason::CreateFailed => {
+                "This row could not be saved. Nothing of it was written; add it by hand or leave it out."
+            }
+        }
+    }
+
+    /// Short words for a count ("3 bad emails").
+    pub fn short(self) -> &'static str {
+        match self {
+            ReviewReason::StatusWouldChange => "a different status",
+            ReviewReason::NameDiffersOnPhoneMatch => "a number with another name",
+            ReviewReason::MatchesTwoPeople => "fits two leads",
+            ReviewReason::BadNumber => "a number that is not a number",
+            ReviewReason::BadEmail => "an email that is not an email",
+            ReviewReason::SameNameAtCompany => "same name at the same company",
+            ReviewReason::CreateFailed => "could not be saved",
         }
     }
 }
@@ -83,7 +172,10 @@ pub struct ExistingPerson {
     pub status: String,
     pub owner_id: Option<Uuid>,
     pub company_id: Option<Uuid>,
+    /// The company's name (for "the same name at the same company").
+    pub company_name: Option<String>,
     pub apollo_id: Option<String>,
+    pub apollo_person_id: Option<String>,
     pub job_title: Option<String>,
     pub linkedin_url: Option<String>,
     pub location: Option<String>,
@@ -96,15 +188,91 @@ pub struct ExistingPerson {
     /// Valid numbers, international form.
     pub phones: Vec<String>,
     pub has_main_phone: bool,
+    /// Fields a rep changed by hand (`email`, `job_title`, `phones`...): never filled back.
+    pub hand_edited: Vec<String>,
+    /// Numbers a rep deleted: never added back.
+    pub removed_phones: Vec<String>,
 }
 
-/// The people a batch of rows can match, looked up by email, number and Apollo id.
+/// The name-and-company key of a person or row, when both are there.
+fn name_company_key(name: Option<&str>, company: Option<&str>) -> Option<String> {
+    let n = person_name_key(name?);
+    let c = name_key(company?);
+    (!n.is_empty() && !c.is_empty()).then(|| format!("{n}|{c}"))
+}
+
+/// The row's normalised email, unless it is a shared mailbox.
+fn row_email_key(row: &MappedRow) -> Option<String> {
+    row.email.as_deref().and_then(email_key)
+}
+
+impl MappedRow {
+    /// Something on the row that says who the person is: an email of their own, a LinkedIn
+    /// address, an Apollo id, or their own number. (A company's switchboard does not.)
+    pub fn has_identity(&self) -> bool {
+        self.email
+            .as_deref()
+            .is_some_and(|e| email_key(e).is_some() && !is_role_email(e))
+            || self
+                .linkedin_url
+                .as_deref()
+                .and_then(linkedin_key)
+                .is_some()
+            || self.apollo_id.is_some()
+            || self.apollo_person_id.is_some()
+            || self.phone.is_some()
+    }
+
+    /// The keys that say who this row is, normalised, in one line: how a decision about it is
+    /// remembered. `None` for a row with nothing to know it by.
+    pub fn fingerprint(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        let mut put = |tag: &str, v: Option<String>| {
+            if let Some(v) = v.filter(|v| !v.is_empty()) {
+                parts.push(format!("{tag}:{v}"));
+            }
+        };
+        put("e", row_email_key(self));
+        put(
+            "re",
+            self.raw_email.as_deref().map(|s| s.trim().to_lowercase()),
+        );
+        put("l", self.linkedin_url.as_deref().and_then(linkedin_key));
+        put("a", self.apollo_id.clone());
+        put("ap", self.apollo_person_id.clone());
+        put("t", self.phone.clone());
+        put("c", self.corporate_phone.clone());
+        put(
+            "rt",
+            self.raw_phone.as_deref().map(|s| s.trim().to_string()),
+        );
+        put("n", self.name.as_deref().map(person_name_key));
+        put("co", self.company_name.as_deref().map(name_key));
+        if parts.is_empty() {
+            return None;
+        }
+        let mut out = parts.join("\u{1f}");
+        if out.len() > 2000 {
+            let mut end = 2000;
+            while !out.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.truncate(end);
+        }
+        Some(out)
+    }
+}
+
+/// The people a batch of rows can match, looked up by every key.
 #[derive(Debug, Clone, Default)]
 pub struct LookupIndex {
     people: Vec<ExistingPerson>,
     by_email: HashMap<String, Vec<usize>>,
     by_phone: HashMap<String, Vec<usize>>,
     by_apollo: HashMap<String, Vec<usize>>,
+    by_apollo_person: HashMap<String, Vec<usize>>,
+    by_linkedin: HashMap<String, Vec<usize>>,
+    by_name: HashMap<String, Vec<usize>>,
 }
 
 impl LookupIndex {
@@ -120,13 +288,7 @@ impl LookupIndex {
             return;
         }
         let i = self.people.len();
-        Self::index_one(
-            &mut self.by_email,
-            &mut self.by_phone,
-            &mut self.by_apollo,
-            i,
-            &person,
-        );
+        self.index_one(i, &person);
         self.people.push(person);
     }
 
@@ -134,32 +296,34 @@ impl LookupIndex {
         self.by_email.clear();
         self.by_phone.clear();
         self.by_apollo.clear();
-        for (i, p) in self.people.iter().enumerate() {
-            Self::index_one(
-                &mut self.by_email,
-                &mut self.by_phone,
-                &mut self.by_apollo,
-                i,
-                p,
-            );
+        self.by_apollo_person.clear();
+        self.by_linkedin.clear();
+        self.by_name.clear();
+        let people = std::mem::take(&mut self.people);
+        for (i, p) in people.iter().enumerate() {
+            self.index_one(i, p);
         }
+        self.people = people;
     }
 
-    fn index_one(
-        by_email: &mut HashMap<String, Vec<usize>>,
-        by_phone: &mut HashMap<String, Vec<usize>>,
-        by_apollo: &mut HashMap<String, Vec<usize>>,
-        i: usize,
-        p: &ExistingPerson,
-    ) {
-        if let Some(e) = &p.email {
-            by_email.entry(e.to_lowercase()).or_default().push(i);
+    fn index_one(&mut self, i: usize, p: &ExistingPerson) {
+        if let Some(e) = p.email.as_deref().and_then(email_key) {
+            self.by_email.entry(e).or_default().push(i);
         }
         for ph in &p.phones {
-            by_phone.entry(ph.clone()).or_default().push(i);
+            self.by_phone.entry(ph.clone()).or_default().push(i);
         }
         if let Some(a) = &p.apollo_id {
-            by_apollo.entry(a.clone()).or_default().push(i);
+            self.by_apollo.entry(a.clone()).or_default().push(i);
+        }
+        if let Some(a) = &p.apollo_person_id {
+            self.by_apollo_person.entry(a.clone()).or_default().push(i);
+        }
+        if let Some(l) = p.linkedin_url.as_deref().and_then(linkedin_key) {
+            self.by_linkedin.entry(l).or_default().push(i);
+        }
+        if let Some(k) = name_company_key(Some(&p.name), p.company_name.as_deref()) {
+            self.by_name.entry(k).or_default().push(i);
         }
     }
 
@@ -175,21 +339,63 @@ impl LookupIndex {
         self.people.is_empty()
     }
 
-    /// Everyone the row can be, in the order of the check (email, phone, Apollo id), each once,
-    /// with how they were found first.
+    /// Everyone the row can be, in the order of the check (email, LinkedIn, Apollo contact id,
+    /// Apollo person id, phone), each once, with how they were found first. A shared mailbox
+    /// (`info@`) finds only people whose name agrees with the row's.
     pub fn candidates<'a>(&'a self, row: &MappedRow) -> Vec<(&'a ExistingPerson, By)> {
         let mut found: Vec<(&'a ExistingPerson, By)> = Vec::new();
-        if let Some(e) = &row.email {
-            self.collect(self.by_email.get(&e.to_lowercase()), By::Email, &mut found);
+        if let (Some(raw), Some(e)) = (row.email.as_deref(), row_email_key(row)) {
+            if is_role_email(raw) {
+                let named = row.name.as_deref();
+                for &i in self.by_email.get(&e).into_iter().flatten() {
+                    let p = &self.people[i];
+                    if named.is_some_and(|n| names_agree(n, &p.name))
+                        && !found.iter().any(|(q, _)| q.id == p.id)
+                    {
+                        found.push((p, By::Email));
+                    }
+                }
+            } else {
+                self.collect(self.by_email.get(&e), By::Email, &mut found);
+            }
+        }
+        if let Some(l) = row.linkedin_url.as_deref().and_then(linkedin_key) {
+            self.collect(self.by_linkedin.get(&l), By::Linkedin, &mut found);
+        }
+        if let Some(a) = &row.apollo_id {
+            self.collect(self.by_apollo.get(a), By::Apollo, &mut found);
+        }
+        if let Some(a) = &row.apollo_person_id {
+            self.collect(self.by_apollo_person.get(a), By::ApolloPerson, &mut found);
         }
         // Only the person's own number identifies them: a company's switchboard is shared.
         if let Some(ph) = &row.phone {
             self.collect(self.by_phone.get(ph), By::Phone, &mut found);
         }
-        if let Some(a) = &row.apollo_id {
-            self.collect(self.by_apollo.get(a), By::Apollo, &mut found);
-        }
         found
+    }
+
+    /// People of the row's name at the row's company.
+    pub fn same_name_at_company<'a>(&'a self, row: &MappedRow) -> Vec<&'a ExistingPerson> {
+        name_company_key(row.name.as_deref(), row.company_name.as_deref())
+            .and_then(|k| self.by_name.get(&k))
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.people[i])
+            .collect()
+    }
+
+    /// The people a review row is shown beside: its candidates, else the same name at the
+    /// same company.
+    pub fn review_matches(&self, row: &MappedRow) -> Vec<Uuid> {
+        let found: Vec<Uuid> = self.candidates(row).iter().map(|(p, _)| p.id).collect();
+        if !found.is_empty() {
+            return found;
+        }
+        self.same_name_at_company(row)
+            .iter()
+            .map(|p| p.id)
+            .collect()
     }
 
     fn collect<'a>(
@@ -207,24 +413,40 @@ impl LookupIndex {
     }
 }
 
-/// The match of a row. Order: email, then phone, then Apollo id.
+/// The match of a row. Order: email, LinkedIn, Apollo ids, phone; then a name at the company.
 ///
 /// - several people: [`ReviewReason::MatchesTwoPeople`];
 /// - one person found by phone alone, with another name or another email:
 ///   [`ReviewReason::NameDiffersOnPhoneMatch`];
 /// - one person whose status the file would change: [`ReviewReason::StatusWouldChange`];
+/// - nobody by any key, and one person of the same name at the same company: a repeat when the
+///   row has nothing else that says who it is, else [`ReviewReason::SameNameAtCompany`];
 /// - nobody, and a number that is not a number: [`ReviewReason::BadNumber`];
+/// - an email that is not an email, on a row that would be added or would fill a person with
+///   no email: [`ReviewReason::BadEmail`] (the value is never dropped silently);
 /// - otherwise a repeat of that one person, or new.
 pub fn decide(row: &MappedRow, index: &LookupIndex) -> Match {
     let found = index.candidates(row);
-    match found.as_slice() {
-        [] => {
-            if row.has_bad_number_only() {
-                Match::Review(ReviewReason::BadNumber)
-            } else {
+    let m = match found.as_slice() {
+        [] => match index.same_name_at_company(row).as_slice() {
+            [] => {
+                if row.has_bad_number_only() {
+                    return Match::Review(ReviewReason::BadNumber);
+                }
                 Match::New
             }
-        }
+            [p] if !row.has_identity() => {
+                if status_would_change(row, p) {
+                    return Match::Review(ReviewReason::StatusWouldChange);
+                }
+                Match::Repeat {
+                    person: p.id,
+                    by: By::NameAtCompany,
+                }
+            }
+            [_] => return Match::Review(ReviewReason::SameNameAtCompany),
+            _ => return Match::Review(ReviewReason::MatchesTwoPeople),
+        },
         [(p, by)] => {
             if *by == By::Phone && identity_doubtful(row, p) {
                 return Match::Review(ReviewReason::NameDiffersOnPhoneMatch);
@@ -237,13 +459,25 @@ pub fn decide(row: &MappedRow, index: &LookupIndex) -> Match {
                 by: *by,
             }
         }
-        _ => Match::Review(ReviewReason::MatchesTwoPeople),
+        _ => return Match::Review(ReviewReason::MatchesTwoPeople),
+    };
+    if row.raw_email.is_some() {
+        let fills_nobody = match &m {
+            Match::Repeat { person, .. } => index
+                .person(*person)
+                .is_some_and(|p| p.email.as_deref().is_some_and(|e| !e.trim().is_empty())),
+            _ => false,
+        };
+        if !fills_nobody {
+            return Match::Review(ReviewReason::BadEmail);
+        }
     }
+    m
 }
 
 fn identity_doubtful(row: &MappedRow, p: &ExistingPerson) -> bool {
-    let email_differs = matches!((&row.email, &p.email),
-        (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b));
+    let email_differs = matches!((row.email.as_deref().and_then(email_key), p.email.as_deref().and_then(email_key)),
+        (Some(a), Some(b)) if a != b);
     let name_differs = row
         .name
         .as_deref()
@@ -286,6 +520,8 @@ pub enum SkipReason {
     NoNumber,
     /// Nothing in the row that identifies anyone.
     Empty,
+    /// The sales lead left this row out in an earlier import, for the same doubt.
+    DecidedBefore,
 }
 
 impl SkipReason {
@@ -293,6 +529,7 @@ impl SkipReason {
         match self {
             SkipReason::NoNumber => "no_number",
             SkipReason::Empty => "empty",
+            SkipReason::DecidedBefore => "decided_before",
         }
     }
 }
@@ -330,6 +567,43 @@ pub fn plan(row: &MappedRow, index: &LookupIndex, keep_without_number: bool) -> 
             }
         }
     }
+}
+
+/// A decision the sales lead made on a row like this one in an earlier import.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remembered {
+    pub decision: Decision,
+    /// The doubt the row had then.
+    pub reason: ReviewReason,
+    /// The lead it went to (merged into, added as, or the older of a repeat).
+    pub person: Option<Uuid>,
+}
+
+/// What a remembered decision makes of a row that would wait for review again, or `None` to ask
+/// again. A row left out is left out while its doubt is the same; a row that went to a lead goes
+/// to that lead again while the lead is still one of its matches, filling blanks only (the
+/// file's status is never taken from memory).
+pub fn remembered_plan(r: &Remembered, now: ReviewReason, matches: &[Uuid]) -> Option<Plan> {
+    match r.decision {
+        Decision::Skip => (r.reason == now).then_some(Plan::Skip(SkipReason::DecidedBefore)),
+        Decision::Merge | Decision::Create | Decision::MarkRepeat => r
+            .person
+            .filter(|p| matches.contains(p))
+            .map(|p| Plan::Merge {
+                person: p,
+                by: By::Remembered,
+            }),
+    }
+}
+
+/// The one rule of "Close safe conflicts" in the review queue. A row is safe to close without a
+/// person looking when closing it can lose nothing and overwrite nothing: its only doubt is that
+/// the file has another status for exactly one lead. It is merged into that lead, which keeps
+/// its own status; only empty fields are filled, as for any repeat. Every other doubt (two
+/// leads, another name on a number, a bad number or email, the same name at a company, a failed
+/// save) needs a person.
+pub fn safe_to_close(reason: ReviewReason, matches: usize, row: &MappedRow) -> bool {
+    reason == ReviewReason::StatusWouldChange && matches == 1 && row.raw_email.is_none()
 }
 
 #[cfg(test)]
@@ -534,6 +808,227 @@ mod tests {
             "UNKNOWN",
         ));
         assert!(matches!(decide(&r, &i), Match::Repeat { .. }));
+    }
+
+    #[test]
+    fn emails_match_once_normalised() {
+        let i = index(vec![person(
+            1,
+            "Anita Rao",
+            Some("anita.rao@gmail.com"),
+            None,
+            "UNKNOWN",
+        )]);
+        for e in [
+            "AnitaRao@googlemail.com",
+            "anita.rao+apollo@gmail.com",
+            " ANITA.RAO@GMAIL.COM ",
+        ] {
+            assert_eq!(
+                decide(&row("Anita Rao", Some(e), None), &i),
+                Match::Repeat {
+                    person: Uuid::from_u128(1),
+                    by: By::Email
+                },
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shared_mailbox_only_matches_the_same_name() {
+        let mut ravi = person(1, "Ravi Iyer", Some("info@acme.example"), None, "UNKNOWN");
+        ravi.company_name = Some("Acme".into());
+        let i = index(vec![ravi]);
+        // Meera reads the same inbox: she is someone else.
+        let meera = row(
+            "Meera Nair",
+            Some("info@acme.example"),
+            Some("+919876500001"),
+        );
+        assert_eq!(decide(&meera, &i), Match::New);
+        let again = row("Ravi K Iyer", Some("Info@Acme.example"), None);
+        assert!(matches!(
+            decide(&again, &i),
+            Match::Repeat { by: By::Email, .. }
+        ));
+    }
+
+    #[test]
+    fn linkedin_and_apollo_person_ids_find_people() {
+        let mut a = person(1, "Anita Rao", Some("anita@x.example"), None, "UNKNOWN");
+        a.linkedin_url = Some("https://www.linkedin.com/in/anita-rao".into());
+        let mut b = person(2, "Ravi Iyer", None, None, "UNKNOWN");
+        b.apollo_person_id = Some("p-2".into());
+        let i = index(vec![a, b]);
+        let mut by_link = row("Anita Rao", Some("anita.personal@gmail.com"), None);
+        by_link.linkedin_url = Some("in.linkedin.com/in/Anita-Rao/?trk=x".into());
+        assert_eq!(
+            decide(&by_link, &i),
+            Match::Repeat {
+                person: Uuid::from_u128(1),
+                by: By::Linkedin
+            }
+        );
+        let mut by_person = row("Ravi Iyer", None, None);
+        by_person.apollo_id = Some("new-contact-id".into());
+        by_person.apollo_person_id = Some("p-2".into());
+        assert_eq!(
+            decide(&by_person, &i),
+            Match::Repeat {
+                person: Uuid::from_u128(2),
+                by: By::ApolloPerson
+            }
+        );
+    }
+
+    #[test]
+    fn the_same_name_at_the_same_company() {
+        let mut nnf = person(1, "Anita Rao", None, None, "NNF");
+        nnf.company_name = Some("Brightleaf Appliances Pvt Ltd".into());
+        let i = index(vec![nnf]);
+        // A row with nothing else to know it by is the same person (a re-import of a sheet
+        // brought in "without a number").
+        let mut bare = row("anita  rao", None, None);
+        bare.company_name = Some("Brightleaf Appliances".into());
+        assert_eq!(
+            decide(&bare, &i),
+            Match::Repeat {
+                person: Uuid::from_u128(1),
+                by: By::NameAtCompany
+            }
+        );
+        // A switchboard is not the person's own: still nothing that says who they are.
+        bare.corporate_phone = Some("+912040001234".into());
+        assert!(matches!(decide(&bare, &i), Match::Repeat { .. }));
+        // With an email of their own it may be someone else: a person decides.
+        let mut other = row("Anita Rao", Some("anita@brightleaf.example"), None);
+        other.company_name = Some("Brightleaf Appliances Pvt. Ltd.".into());
+        assert_eq!(
+            decide(&other, &i),
+            Match::Review(ReviewReason::SameNameAtCompany)
+        );
+        // Another company is another person.
+        bare.company_name = Some("Northwind".into());
+        assert_eq!(decide(&bare, &i), Match::New);
+        // Two of the same name: a person decides.
+        let mut twin = person(2, "Anita Rao", None, None, "NNF");
+        twin.company_name = Some("Brightleaf Appliances".into());
+        let j = index(vec![i.person(Uuid::from_u128(1)).unwrap().clone(), twin]);
+        bare.company_name = Some("Brightleaf Appliances".into());
+        assert_eq!(
+            decide(&bare, &j),
+            Match::Review(ReviewReason::MatchesTwoPeople)
+        );
+        assert_eq!(j.review_matches(&bare).len(), 2);
+    }
+
+    #[test]
+    fn a_bad_email_waits_unless_the_person_has_one() {
+        let i = index(vec![
+            person(
+                1,
+                "Anita Rao",
+                Some("a@x.example"),
+                Some("+919876501234"),
+                "UNKNOWN",
+            ),
+            person(2, "Ravi Iyer", None, Some("+919876500000"), "UNKNOWN"),
+        ]);
+        let mut r = row("Zed", None, Some("+919876509999"));
+        r.raw_email = Some("zed@nowhere".into());
+        assert_eq!(decide(&r, &i), Match::Review(ReviewReason::BadEmail));
+        // Anita has an email: the bad one would add nothing.
+        let mut a = row("Anita Rao", None, Some("+919876501234"));
+        a.raw_email = Some("anita@".into());
+        assert!(matches!(decide(&a, &i), Match::Repeat { .. }));
+        // Ravi has none: the lead decides.
+        let mut b = row("Ravi Iyer", None, Some("+919876500000"));
+        b.raw_email = Some("ravi at x".into());
+        assert_eq!(decide(&b, &i), Match::Review(ReviewReason::BadEmail));
+    }
+
+    #[test]
+    fn remembered_decisions() {
+        let p = Uuid::from_u128(7);
+        let skip = Remembered {
+            decision: Decision::Skip,
+            reason: ReviewReason::NameDiffersOnPhoneMatch,
+            person: None,
+        };
+        assert_eq!(
+            remembered_plan(&skip, ReviewReason::NameDiffersOnPhoneMatch, &[p]),
+            Some(Plan::Skip(SkipReason::DecidedBefore))
+        );
+        assert_eq!(
+            remembered_plan(&skip, ReviewReason::MatchesTwoPeople, &[p]),
+            None,
+            "a new doubt is asked again"
+        );
+        let created = Remembered {
+            decision: Decision::Create,
+            reason: ReviewReason::NameDiffersOnPhoneMatch,
+            person: Some(p),
+        };
+        assert_eq!(
+            remembered_plan(
+                &created,
+                ReviewReason::MatchesTwoPeople,
+                &[Uuid::from_u128(1), p]
+            ),
+            Some(Plan::Merge {
+                person: p,
+                by: By::Remembered
+            })
+        );
+        assert_eq!(
+            remembered_plan(
+                &created,
+                ReviewReason::MatchesTwoPeople,
+                &[Uuid::from_u128(1)]
+            ),
+            None,
+            "the lead is no longer a match"
+        );
+    }
+
+    #[test]
+    fn only_a_status_doubt_on_one_lead_is_safe_to_close() {
+        let r = row("Anita", None, None);
+        assert!(safe_to_close(ReviewReason::StatusWouldChange, 1, &r));
+        assert!(!safe_to_close(ReviewReason::StatusWouldChange, 2, &r));
+        for reason in ReviewReason::ALL {
+            if reason != ReviewReason::StatusWouldChange {
+                assert!(!safe_to_close(reason, 1, &r), "{reason:?}");
+            }
+        }
+        let mut bad = r.clone();
+        bad.raw_email = Some("x".into());
+        assert!(!safe_to_close(ReviewReason::StatusWouldChange, 1, &bad));
+    }
+
+    #[test]
+    fn a_fingerprint_is_who_the_row_is() {
+        let mut a = row(
+            "Anita Rao",
+            Some("Anita.Rao@Gmail.com"),
+            Some("+919876501234"),
+        );
+        a.job_title = Some("Head of Sales".into());
+        let mut b = row(
+            "anita rao",
+            Some("anitarao@googlemail.com"),
+            Some("+919876501234"),
+        );
+        b.job_title = Some("CEO".into());
+        assert_eq!(
+            a.fingerprint(),
+            b.fingerprint(),
+            "a new title is the same row"
+        );
+        b.email = Some("other@x.example".into());
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        assert_eq!(MappedRow::default().fingerprint(), None);
     }
 
     #[test]

@@ -16,5 +16,6 @@ export const IMPORT_MESSAGES: Record<string, string> = {
 	already_undone: 'This import was already undone.',
 	already_decided: 'Someone has already decided this row.',
 	not_allowed: 'That choice does not fit this row.',
+	cannot_save: 'This row cannot be saved as it is. Add the lead by hand, or leave the row out.',
 	name_taken: 'Another list has that name.'
 };

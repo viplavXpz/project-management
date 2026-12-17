@@ -21,6 +21,7 @@
 	let listName = $state('');
 	let counts = $state<Counts | null>(null);
 	let problems = $state<string[]>([]);
+	let summary = $state<string[]>([]);
 	let message = $state('');
 	let busy = $state(false);
 
@@ -35,6 +36,7 @@
 		keep = false;
 		listName = p.suggested_list_name;
 		counts = p.counts;
+		summary = p.summary ?? [];
 		problems = p.problems;
 		message = '';
 	}
@@ -60,6 +62,7 @@
 			if (mine !== asked) return;
 			if (r.ok) {
 				counts = r.data.counts;
+				summary = r.data.summary ?? [];
 				problems = r.data.problems;
 			}
 		}, 250);
@@ -91,7 +94,7 @@
 	<section class="step" aria-labelledby="check-h" data-testid="import-check-step">
 		<h2 id="check-h">{preview.file_name ?? 'Apollo list'}: {preview.rows.toLocaleString('en-US')} rows</h2>
 		{#if counts}
-			<PreviewCounts {counts} bind:keepWithoutNumber={keep} />
+			<PreviewCounts {counts} {summary} bind:keepWithoutNumber={keep} />
 		{/if}
 		{#if isFile}
 			<div class="fold"><MappingFold columns={preview.columns} bind:mapping /></div>

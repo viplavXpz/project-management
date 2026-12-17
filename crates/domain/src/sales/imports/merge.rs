@@ -33,32 +33,36 @@ pub enum FieldWrite {
 /// added again.
 pub fn merge_fields(existing: &ExistingPerson, row: &MappedRow) -> Vec<FieldWrite> {
     let mut out = Vec::new();
-    let empty = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
-    if empty(&existing.email)
+    // Empty, and not emptied by a rep: a value a rep cleared by hand stays cleared.
+    let open = |field: &str, v: &Option<String>| {
+        v.as_deref().is_none_or(|s| s.trim().is_empty())
+            && !existing.hand_edited.iter().any(|f| f == field)
+    };
+    if open("email", &existing.email)
         && let Some(e) = &row.email
     {
         out.push(FieldWrite::Email(e.clone()));
     }
-    if empty(&existing.job_title)
+    if open("job_title", &existing.job_title)
         && let Some(v) = &row.job_title
     {
         out.push(FieldWrite::JobTitle(v.clone()));
     }
-    if empty(&existing.linkedin_url)
+    if open("linkedin_url", &existing.linkedin_url)
         && let Some(v) = &row.linkedin_url
     {
         out.push(FieldWrite::LinkedinUrl(v.clone()));
     }
-    if empty(&existing.location)
+    if open("location", &existing.location)
         && let Some(v) = &row.location
     {
         out.push(FieldWrite::Location(v.clone()));
     }
     // Country and time zone follow the main number: only when the person has neither.
-    if empty(&existing.country)
+    if open("country", &existing.country)
         && let Some(c) = row.country()
     {
-        if empty(&existing.time_zone)
+        if open("time_zone", &existing.time_zone)
             && let Some(z) = zone_for_country(&c)
         {
             out.push(FieldWrite::TimeZone(z.to_string()));
@@ -70,17 +74,17 @@ pub fn merge_fields(existing: &ExistingPerson, row: &MappedRow) -> Vec<FieldWrit
     {
         out.push(FieldWrite::LeadDate(d));
     }
-    if empty(&existing.data_source)
+    if open("data_source", &existing.data_source)
         && let Some(v) = &row.data_source
     {
         out.push(FieldWrite::DataSource(v.clone()));
     }
-    if empty(&existing.lead_category)
+    if open("lead_category", &existing.lead_category)
         && let Some(v) = &row.lead_category
     {
         out.push(FieldWrite::LeadCategory(v.clone()));
     }
-    if empty(&existing.apollo_id)
+    if open("apollo_id", &existing.apollo_id)
         && let Some(v) = &row.apollo_id
     {
         out.push(FieldWrite::ApolloId(v.clone()));
@@ -89,7 +93,9 @@ pub fn merge_fields(existing: &ExistingPerson, row: &MappedRow) -> Vec<FieldWrit
         .into_iter()
         .flatten()
     {
+        // A number a rep deleted is not brought back.
         if !existing.phones.contains(p)
+            && !existing.removed_phones.contains(p)
             && !out
                 .iter()
                 .any(|w| matches!(w, FieldWrite::Phone { e164, .. } if e164 == p))
@@ -206,25 +212,62 @@ pub fn company_key(name: &str, website: Option<&str>) -> String {
     }
 }
 
-/// Are these the same company? The names agree once the legal ending is off, and the sites
-/// agree when both have one. A company with no site matches by name alone.
+/// Hosts that say nothing about which company it is (a social page, a free mailbox, a site
+/// builder): two companies "on" them are not the same company.
+const SHARED_HOSTS: &[&str] = &[
+    "linkedin.com",
+    "facebook.com",
+    "instagram.com",
+    "twitter.com",
+    "x.com",
+    "youtube.com",
+    "google.com",
+    "sites.google.com",
+    "gmail.com",
+    "yahoo.com",
+    "yahoo.co.in",
+    "hotmail.com",
+    "outlook.com",
+    "rediffmail.com",
+    "wixsite.com",
+    "wordpress.com",
+    "blogspot.com",
+    "business.site",
+    "indiamart.com",
+    "justdial.com",
+    "bit.ly",
+    "linktr.ee",
+];
+
+/// The site's domain when it can tell a company apart (not a shared host like linkedin.com).
+pub fn company_domain(website: &str) -> Option<String> {
+    site_domain(website).filter(|d| {
+        !SHARED_HOSTS
+            .iter()
+            .any(|h| d == h || d.ends_with(&format!(".{h}")))
+    })
+}
+
+/// Are these the same company?
+///
+/// - Both have a site of their own: the same site is the same company (whatever the name says:
+///   "Brightleaf" and "Brightleaf Appliances India" on brightleaf.example), another site is
+///   another company.
+/// - Otherwise the names agree once case, punctuation and the legal ending are off.
 pub fn company_matches(
     existing_name: &str,
     existing_site: Option<&str>,
     row_name: &str,
     row_site: Option<&str>,
 ) -> bool {
-    let a = name_key(existing_name);
-    if a.is_empty() || a != name_key(row_name) {
-        return false;
-    }
-    match (
-        existing_site.and_then(site_domain),
-        row_site.and_then(site_domain),
+    if let (Some(x), Some(y)) = (
+        existing_site.and_then(company_domain),
+        row_site.and_then(company_domain),
     ) {
-        (Some(x), Some(y)) => x == y,
-        _ => true,
+        return x == y;
     }
+    let a = name_key(existing_name);
+    !a.is_empty() && a == name_key(row_name)
 }
 
 #[cfg(test)]
@@ -371,6 +414,50 @@ mod tests {
             Some("acme.other")
         ));
         assert!(!company_matches("Acme", None, "Acme Labs", None));
+        // The same site under another name is the same company.
+        assert!(company_matches(
+            "Brightleaf",
+            Some("https://www.brightleaf.example"),
+            "Brightleaf Appliances India",
+            Some("brightleaf.example/in")
+        ));
+        // A shared host says nothing: the names decide.
+        assert!(!company_matches(
+            "Acme",
+            Some("https://www.linkedin.com/company/acme"),
+            "Zeta",
+            Some("linkedin.com/company/zeta")
+        ));
+        assert!(company_matches(
+            "Acme Pvt Ltd",
+            Some("https://facebook.com/acme"),
+            "ACME",
+            Some("acme.example")
+        ));
+        // Punctuation is not a different company.
+        assert!(company_matches(
+            "Acme-Tech Solutions",
+            None,
+            "Acme Tech Solutions Pvt. Ltd.",
+            None
+        ));
+    }
+
+    #[test]
+    fn hand_edits_are_not_filled_back() {
+        let mut p = bare();
+        p.hand_edited = vec!["job_title".into(), "email".into()];
+        p.phones = vec![];
+        p.removed_phones = vec!["+919876501234".into()];
+        let row = MappedRow {
+            job_title: Some("CEO".into()),
+            email: Some("anita@x.example".into()),
+            location: Some("Pune".into()),
+            phone: Some("+919876501234".into()),
+            ..Default::default()
+        };
+        let w = merge_fields(&p, &row);
+        assert_eq!(w, vec![FieldWrite::Location("Pune".into())]);
     }
 
     #[test]

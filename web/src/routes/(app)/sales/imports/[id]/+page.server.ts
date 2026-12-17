@@ -10,7 +10,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, depends }) 
 	const job = await adminGet<ImportView>(fetch, request, `/api/sales/imports/${params.id}`);
 	const review =
 		job && job.review_open > 0
-			? await adminGet<{ items: ReviewItem[] }>(fetch, request, `/api/sales/imports/${params.id}/review`)
+			? await adminGet<{ items: ReviewItem[]; safe_count?: number }>(fetch, request, `/api/sales/imports/${params.id}/review`)
 			: null;
 	const people = await adminGet<{ items: ImportPersonLine[]; next_cursor: string | null }>(
 		fetch,
@@ -26,6 +26,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, depends }) 
 		apollo,
 		job: job as ImportView,
 		review: review?.items ?? [],
+		safeCount: review?.safe_count ?? 0,
 		people: people?.items ?? [],
 		nextCursor: people?.next_cursor ?? null
 	};
