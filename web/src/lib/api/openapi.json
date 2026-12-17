@@ -4010,6 +4010,144 @@
         ]
       }
     },
+    "/api/projects/draft": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "project_draft_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftRefused"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/draft/preview": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "project_draft_preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/draft/{id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "project_draft_helper",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The stored draft's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelperDraft"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "410": {
+            "description": "draft_expired"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}": {
       "get": {
         "tags": [
@@ -12204,7 +12342,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change\neach template; answers every template. A template is never deleted, only made inactive.",
+        "summary": "`PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change\neach template; answers every template. A template is never deleted, only made inactive.\nIts files are added and removed on their own (`/files`).",
         "operationId": "save_templates",
         "requestBody": {
           "content": {
@@ -12247,13 +12385,13 @@
         ]
       }
     },
-    "/api/sales/email/templates/{id}/attachment": {
+    "/api/sales/email/templates/{id}/files": {
       "post": {
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is\nthe brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's\nfile. `422 not_a_pdf`, `413 too_large`.",
-        "operationId": "upload_brochure",
+        "summary": "`POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the\nfile. Added to the template's files; answers the template. A PDF, an office document (Word,\nExcel, PowerPoint) or a picture, known by its name and its first bytes (`422\nunsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and\n17 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.",
+        "operationId": "upload_file",
         "parameters": [
           {
             "name": "id",
@@ -12275,7 +12413,7 @@
         ],
         "requestBody": {
           "content": {
-            "application/pdf": {
+            "application/octet-stream": {
               "schema": {
                 "type": "array",
                 "items": {
@@ -12306,6 +12444,95 @@
             "description": ""
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/email/templates/{id}/files/{file_id}": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/email/templates/{id}/files/{file_id}`: open one file of a template (any sales\nuser: the composer shows what will go). A short-lived link to the file.",
+        "operationId": "open_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "To the file"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`DELETE /api/sales/email/templates/{id}/files/{file_id}` (`sales.settings`): take a file off\nthe template (and delete it, unless another template still has it); answers the template.",
+        "operationId": "remove_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailTemplateOut"
+                }
+              }
+            }
+          },
+          "404": {
             "description": ""
           }
         },
@@ -12356,82 +12583,12 @@
         ]
       }
     },
-    "/api/sales/email/{person_id}/brochure": {
-      "post": {
-        "tags": [
-          "sales"
-        ],
-        "summary": "`POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled\nin, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.",
-        "operationId": "send_brochure",
-        "parameters": [
-          {
-            "name": "person_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmailBrochureBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SentEmail"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": ""
-          },
-          "409": {
-            "description": ""
-          },
-          "422": {
-            "description": ""
-          },
-          "503": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/api/sales/email/{person_id}/send": {
       "post": {
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress`.",
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.",
         "operationId": "send_email",
         "parameters": [
           {
@@ -12472,6 +12629,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SentEmail"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSending"
                 }
               }
             }
@@ -13557,7 +13724,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time, a\ntimeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),\nand `no_email` when the person has no address (book with `invite_person: false` instead).",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep\nalready has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -16409,7 +16576,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.\nSends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)\nthrough the same path and rules as any send: opted out and do-not-contact refuse; a template\nmay go outside the 24-hour window.",
+        "summary": "`POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after an email with\nfiles (the \"Brochure\" template's PDF; Send brochure until 17 Dec).\nSends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)\nthrough the same path and rules as any send: opted out and do-not-contact refuse; a template\nmay go outside the 24-hour window.",
         "operationId": "follow_up",
         "parameters": [
           {
@@ -18061,6 +18228,17 @@
               }
             ]
           },
+          "draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DraftRef",
+                "description": "The new project the helper drafted, stored for the person: the Create screen opens it\n(`href`). Nothing is created until they press Create there."
+              }
+            ]
+          },
           "guide": {
             "oneOf": [
               {
@@ -18094,6 +18272,17 @@
         "properties": {
           "context": {
             "$ref": "#/components/schemas/PageContext"
+          },
+          "flow": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatFlow",
+                "description": "Left out: the helper as the Ask panel has it."
+              }
+            ]
           },
           "history": {
             "type": "array",
@@ -19726,12 +19915,18 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Done, as a click in the page would have.",
+            "description": "Done, as a click in the page would have. `href`: the page of what it made (a new\nproject's page), to go on from there.",
             "required": [
               "n",
               "outcome"
             ],
             "properties": {
+              "href": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "n": {
                 "type": "integer",
                 "format": "int32",
@@ -20458,6 +20653,13 @@
           }
         }
       },
+      "ChatFlow": {
+        "type": "string",
+        "description": "Which helper the message is for.",
+        "enum": [
+          "draft"
+        ]
+      },
       "ChatMessage": {
         "oneOf": [
           {
@@ -20538,6 +20740,46 @@
                 "type": "string",
                 "enum": [
                   "tool_result"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A card the helper proposed at this point of the conversation, by its id. The model gets\nthe server's own record of it instead (the person's own cards only).",
+            "required": [
+              "id",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "card"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A project draft the helper made at this point of the conversation, by its id. The model\ngets the server's own record of it instead (the person's own drafts only).",
+            "required": [
+              "id",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "draft"
                 ]
               }
             }
@@ -23889,6 +24131,748 @@
           }
         }
       },
+      "DraftAssignment": {
+        "type": "object",
+        "description": "People on one row of the plan.",
+        "required": [
+          "row",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "row": {
+            "type": "integer",
+            "description": "The row's place in the plan, from 0.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "DraftCandidate": {
+        "type": "object",
+        "description": "Someone the person may put on the draft's milestones (the Create screen's people picker), with\nhow busy they are in each milestone of the plan.",
+        "required": [
+          "user_id",
+          "name",
+          "freelancer",
+          "busy_days",
+          "free_from"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A freelancer's last day."
+          },
+          "busy_days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "One per row of `plan`, in its order: the milestone's working days on which they are\nalready booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long\nfor the bookings to be read: how busy they are is then not known."
+          },
+          "free_from": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            },
+            "description": "One per row of `plan`: the milestone's first working day on which they are free; `null`\nwhen they are booked on every one, or the row has no dates yet. Empty with `busy_days`."
+          },
+          "freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "DraftClientPerson": {
+        "type": "object",
+        "description": "A person at the client.",
+        "required": [
+          "name",
+          "contact"
+        ],
+        "properties": {
+          "contact": {
+            "type": "string",
+            "description": "Their email address or phone number, as the person typed it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A client role. Default: the built-in Client lead."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DraftClientView": {
+        "type": "object",
+        "description": "A person at the client as the draft will invite them.",
+        "required": [
+          "name",
+          "contact"
+        ],
+        "properties": {
+          "contact": {
+            "type": "string",
+            "description": "The contact as it will be stored (email in lower case, phone in international form)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DraftCompany": {
+        "type": "object",
+        "description": "The client company: `id` for one that exists (a client, or a prospect that becomes one), or\n`name` (with optional details) for one to look up or make.",
+        "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Two letters (`IN`)."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "DraftCompanyView": {
+        "type": "object",
+        "description": "The company as the draft resolves it.",
+        "required": [
+          "name",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent for a new one."
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`client`, `prospect` (it becomes a client on Create), `new`, or `ambiguous` (several\nprospects have the name: see the `company_ambiguous` issue)."
+          }
+        }
+      },
+      "DraftCreated": {
+        "type": "object",
+        "description": "The project a draft made.",
+        "required": [
+          "id",
+          "code",
+          "company_id",
+          "milestones",
+          "invitations",
+          "client_notified",
+          "warnings"
+        ],
+        "properties": {
+          "client_notified": {
+            "type": "boolean",
+            "description": "Always `false`: nothing reaches the client until the plan is sent."
+          },
+          "code": {
+            "type": "string"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Client people invited; their invitations go with the plan when it is sent.",
+            "minimum": 0
+          },
+          "milestones": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftIssue"
+            },
+            "description": "The draft's problems that did not stop it (a delivery too soon, someone busy)."
+          }
+        }
+      },
+      "DraftIssue": {
+        "type": "object",
+        "description": "A problem with one part of the draft. `blocking` ones stop Create; the others are shown in\nplace and Create goes ahead.",
+        "required": [
+          "code",
+          "field",
+          "blocking"
+        ],
+        "properties": {
+          "blocking": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string",
+            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery\nmilestone is not on the delivery date), `unknown_row`, `invalid_assignee`,\n`too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects\nhave that name and none is a client: one `use_company` suggestion each),\n`unknown_helper_draft`, `draft_used` (the helper's draft already made a project),\n`draft_expired`. Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The company concerned (`company_exists`, `company_prospect`)."
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A day (`access_ends_first`: the last day of access)."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A count of working days (`person_busy`: booked days inside the milestone;\n`delivery_too_soon`: the working days there are).",
+            "minimum": 0
+          },
+          "field": {
+            "type": "string",
+            "description": "The part of the draft: `company`, `name`, `delivery_date`, `template_id`,\n`milestones[2].people[0]`, `client_people[1].contact`, ..."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name to show with it (the company or person)."
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person concerned (`person_busy`, `access_ends_first`, `invalid_assignee`)."
+          }
+        }
+      },
+      "DraftMilestone": {
+        "type": "object",
+        "description": "One milestone of the plan.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "length_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Working days it usually takes, for the spread (1 to 250)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Studio people on it."
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Left out: worked back from the delivery."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DraftPersonView": {
+        "type": "object",
+        "description": "A studio person on a milestone of the draft.",
+        "required": [
+          "user_id",
+          "name",
+          "freelancer",
+          "busy_days"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A freelancer's last day."
+          },
+          "busy_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days of the milestone on which they are already booked elsewhere.",
+            "minimum": 0
+          },
+          "freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "DraftPlanRow": {
+        "type": "object",
+        "description": "One milestone of the plan, dated.",
+        "required": [
+          "name",
+          "kind",
+          "dates_worked_out",
+          "added",
+          "people"
+        ],
+        "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "Added by the server: the plan had no delivery milestone."
+          },
+          "dates_worked_out": {
+            "type": "boolean",
+            "description": "The server chose the dates (worked back from the delivery)."
+          },
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "length_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftPersonView"
+            }
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Absent only while the draft has no delivery date (and the person gave none)."
+          }
+        }
+      },
+      "DraftPreview": {
+        "type": "object",
+        "description": "What Create would make of the draft, and what is wrong with it. Nothing was written.",
+        "required": [
+          "ready",
+          "missing",
+          "settings",
+          "plan",
+          "client_people",
+          "assumed",
+          "issues",
+          "suggestions"
+        ],
+        "properties": {
+          "assumed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the server filled in because the draft left it out: `template`, `round_limit`,\n`feedback_send_mode`, `share_by`, `qc_required`, `final_delivery` (a plan with no delivery\nmilestone gets one), `creator_on_milestones` (an artist who makes a project is on every\nmilestone)."
+          },
+          "brief_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftClientView"
+            }
+          },
+          "company": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DraftCompanyView"
+              }
+            ]
+          },
+          "delivery_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftIssue"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The essentials still missing (`company`, `name`, `delivery_date`): the only questions."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftCandidate"
+            },
+            "description": "The studio people the person may put on milestones, for the people picker: staff first,\nthen freelancers, each by name. Empty without the right to give work."
+          },
+          "plan": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftPlanRow"
+            }
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "No blocking issue: Create would make this project."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/DraftSettings"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftSuggestion"
+            }
+          },
+          "template": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DraftTemplateView"
+              }
+            ]
+          },
+          "working_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Working days from today to the delivery, both included.",
+            "minimum": 0
+          }
+        }
+      },
+      "DraftRef": {
+        "type": "object",
+        "description": "A stored draft, as the chat hands it over and the Create screen opens it.",
+        "required": [
+          "id",
+          "href",
+          "ready",
+          "missing"
+        ],
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "The Create screen with this draft loaded (`/projects/new?draft=<id>`)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The essentials still missing (`company`, `name`, `delivery_date`)."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "No blocking problem: Create would make it as it is."
+          }
+        }
+      },
+      "DraftRefused": {
+        "type": "object",
+        "description": "`422`: the draft cannot be created; nothing was written.",
+        "required": [
+          "error",
+          "issues"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Always `draft_invalid`."
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftIssue"
+            },
+            "description": "The blocking problems, each naming its part of the draft."
+          }
+        }
+      },
+      "DraftSettings": {
+        "type": "object",
+        "description": "The project's settings as Create would write them.",
+        "required": [
+          "round_limit",
+          "feedback_send_mode",
+          "share_by",
+          "qc_required"
+        ],
+        "properties": {
+          "feedback_send_mode": {
+            "type": "string"
+          },
+          "job_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qc_required": {
+            "type": "boolean"
+          },
+          "round_limit": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "share_by": {
+            "type": "string"
+          }
+        }
+      },
+      "DraftSuggestion": {
+        "type": "object",
+        "description": "Something the person may accept with one click.",
+        "required": [
+          "code",
+          "field"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`use_template` (`template_id`, `name`), `assign` (`user_id`, `name`, `days`: booked\nworking days inside the milestone; free staff first, freelancers only when the draft names\nthem), `later_delivery` (`date`: the first that fits the plan), `working_delivery`\n(`date`: the nearest working day), `use_company` (`company_id`, `name`, and `location`\nand `website` when the company has them: a look-alike, or one of several prospects of\nthe same name)."
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "field": {
+            "type": "string"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What tells same-named companies apart (`use_company`): where it is, its website."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DraftTemplateView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Dropped": {
         "type": "object",
         "description": "What a clean-up took out of a view on read.",
@@ -23979,19 +24963,6 @@
           }
         }
       },
-      "EmailBrochureBody": {
-        "type": "object",
-        "required": [
-          "template_id"
-        ],
-        "properties": {
-          "template_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "additionalProperties": false
-      },
       "EmailMessageOut": {
         "type": "object",
         "required": [
@@ -24061,6 +25032,17 @@
           "body"
         ],
         "properties": {
+          "attachment_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Which of the template's files go (the rep took the others off for this email). Absent:\nall of them. Each must be a file of `template_id` (`422 unknown_attachment`)."
+          },
           "body": {
             "type": "string"
           },
@@ -24073,7 +25055,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The template it started from (recorded only)."
+            "description": "The template it started from: its files go with the email."
           },
           "thread_id": {
             "type": [
@@ -24085,6 +25067,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "EmailSending": {
+        "type": "object",
+        "description": "The answer while Gmail is still taking a large email: `202 {state: \"sending\", to}`. The send\ngoes on and is recorded (on the timeline, in its thread) once Gmail has it; a failure is\nwritten on the timeline too. Another Send to the person meanwhile is `409\nrequest_in_progress`.",
+        "required": [
+          "state",
+          "to"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "`sending`."
+          },
+          "to": {
+            "type": "string",
+            "description": "The address it goes to."
+          }
+        }
       },
       "EmailState": {
         "type": "object",
@@ -24178,38 +25178,31 @@
         "description": "A template filled in for one person.",
         "required": [
           "id",
-          "kind",
           "name",
           "subject",
           "body",
           "unknown_tokens",
-          "has_attachment",
-          "for_follow_ups"
+          "for_follow_ups",
+          "files"
         ],
         "properties": {
           "body": {
             "type": "string"
           },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplateFile"
+            },
+            "description": "The files that go with it (the brochure PDF on \"Brochure\"); the rep can take one off\nfor one email."
+          },
           "for_follow_ups": {
             "type": "boolean",
             "description": "The template an Email next action opens with."
           },
-          "has_attachment": {
-            "type": "boolean"
-          },
           "id": {
             "type": "string",
             "format": "uuid"
-          },
-          "kind": {
-            "type": "string",
-            "description": "`email` or `brochure`."
-          },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "name": {
             "type": "string"
@@ -24228,15 +25221,20 @@
       },
       "EmailTemplateFile": {
         "type": "object",
+        "description": "One file of a template.",
         "required": [
           "id",
           "file_name",
+          "content_type",
           "bytes"
         ],
         "properties": {
           "bytes": {
             "type": "integer",
             "format": "int64"
+          },
+          "content_type": {
+            "type": "string"
           },
           "file_name": {
             "type": "string"
@@ -24250,7 +25248,6 @@
       "EmailTemplateIn": {
         "type": "object",
         "required": [
-          "kind",
           "name"
         ],
         "properties": {
@@ -24272,15 +25269,6 @@
             "format": "uuid",
             "description": "Absent: a new template."
           },
-          "kind": {
-            "type": "string"
-          },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "name": {
             "type": "string"
           },
@@ -24294,12 +25282,12 @@
         "type": "object",
         "required": [
           "id",
-          "kind",
           "name",
           "subject",
           "body",
           "for_follow_ups",
-          "active"
+          "active",
+          "files"
         ],
         "properties": {
           "active": {
@@ -24308,15 +25296,12 @@
           "body": {
             "type": "string"
           },
-          "file": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/EmailTemplateFile"
-              }
-            ]
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplateFile"
+            },
+            "description": "Its files, in the order they were added (17 Dec: the brochure is the \"Brochure\"\ntemplate's PDF)."
           },
           "for_follow_ups": {
             "type": "boolean",
@@ -24325,16 +25310,6 @@
           "id": {
             "type": "string",
             "format": "uuid"
-          },
-          "kind": {
-            "type": "string",
-            "description": "`email` or `brochure`."
-          },
-          "link": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "name": {
             "type": "string"
@@ -25604,7 +26579,7 @@
           },
           "whatsapp_template": {
             "type": "string",
-            "description": "The WhatsApp template sent after the brochure: an active template's name (default\n`cgi_call_followup`)."
+            "description": "The WhatsApp template sent after an email with files (the brochure): an active template's\nname (default `cgi_call_followup`)."
           }
         },
         "additionalProperties": false
@@ -25815,6 +26790,63 @@
         "properties": {
           "held": {
             "type": "boolean"
+          }
+        }
+      },
+      "HelperDraft": {
+        "type": "object",
+        "description": "A draft the helper filled in, as the Create screen opens it.",
+        "required": [
+          "id",
+          "draft",
+          "helper_fields",
+          "notes",
+          "preview",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/ProjectDraft",
+            "description": "The draft, ready to edit and send to preview and Create (`helper_draft_id` is this id)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "helper_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,\n`delivery_date`, `template_id`, `milestones`, `milestones[2].people`,\n`client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the\nstudio's usual instead."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolveNote"
+            },
+            "description": "What the helper was given that it could not use, and why."
+          },
+          "preview": {
+            "$ref": "#/components/schemas/DraftPreview",
+            "description": "The draft as Create would make it now, judged with the person's rights."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project the person already created from it."
           }
         }
       },
@@ -30992,7 +32024,6 @@
           "phones",
           "colleagues",
           "counts",
-          "brochure_ready",
           "added_at",
           "sent"
         ],
@@ -31009,9 +32040,13 @@
             ],
             "description": "\"Find numbers and emails\" (Apollo): `waiting` (\"Number on its way from Apollo\") or `none`\n(\"Apollo found no number\": nothing came within 24 hours and the lead still has no valid\nnumber); null otherwise."
           },
-          "brochure_ready": {
-            "type": "boolean",
-            "description": "Some brochure template has a file or a link, so Send brochure has something to send (CRM\nfeedback, 14 Dec: greyed with the reason otherwise)."
+          "brochure_template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The switched-on email template named \"Brochure\", for \"Email the brochure\" (17 Dec: the\nbrochure is an email template with its PDF); null when there is none."
           },
           "colleagues": {
             "type": "array",
@@ -32403,6 +33438,125 @@
         ],
         "description": "Documentation-only: see [`ProjectListDoc`]."
       },
+      "ProjectDraft": {
+        "type": "object",
+        "description": "A whole new project. Every field may be missing in a preview; create needs the company, the\nname and the delivery date.",
+        "properties": {
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftAssignment"
+            },
+            "description": "Studio people put on rows of the plan by their place (0 is the first), added to each\nrow's own `people`: how the template's milestones get people without being rewritten."
+          },
+          "brief_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A few words about the brief, kept on the project for the studio. Brief files are added\nto the project after it is created (`purpose: brief` uploads)."
+          },
+          "client_people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftClientPerson"
+            },
+            "description": "People at the client, invited with the project. Nothing is sent to them until the plan\nis sent."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Left out: made from the client's name and the year (\"KEST-26-1\")."
+          },
+          "company": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DraftCompany"
+              }
+            ]
+          },
+          "delivery_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the client gets the final files; the plan is worked back from it."
+          },
+          "feedback_send_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`any_member` or `client_lead_only`."
+          },
+          "helper_draft_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The helper's stored draft this one started from (`GET /api/projects/draft/{id}` fills\nit in): one of the person's own. Create then marks its audit entries \"via the helper\" and\nremembers the project on that draft."
+          },
+          "job_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "milestones": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/DraftMilestone"
+            },
+            "description": "The plan as the person edited it, in order. Left out: the template's milestones."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qc_required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Sharing waits for a colleague's QC."
+          },
+          "round_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "share_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`artist` or `lead`: who shares review versions with the client."
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The plan template. Left out: the studio's usual one (the last used), marked assumed, unless\n`milestones` gives the plan; `null`: no template."
+          }
+        },
+        "additionalProperties": false
+      },
       "ProjectId": {
         "type": "string",
         "format": "uuid"
@@ -32835,6 +33989,13 @@
         "properties": {
           "archived": {
             "type": "boolean"
+          },
+          "brief_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A few words about the brief, given when the project was created from a draft."
           },
           "client_company_id": {
             "type": "string",
@@ -34198,6 +35359,36 @@
             }
           }
         ]
+      },
+      "ResolveNote": {
+        "type": "object",
+        "description": "Something of the named draft that was not used, and why.",
+        "required": [
+          "code",
+          "field",
+          "given"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names it could be, for `ambiguous_*`."
+          },
+          "code": {
+            "type": "string",
+            "description": "`unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,\n`unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or\nnumber the person never wrote: refused, the client person left out), `unknown_role`,\n`unknown_field`, `too_many` (more milestones, people or client people than a draft holds:\nthe rest left out)."
+          },
+          "field": {
+            "type": "string",
+            "description": "Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ..."
+          },
+          "given": {
+            "type": "string",
+            "description": "The name that was given."
+          }
+        }
       },
       "RetryRule": {
         "type": "object",
@@ -36451,7 +37642,8 @@
           "at",
           "channel",
           "what",
-          "brochure"
+          "brochure",
+          "files"
         ],
         "properties": {
           "at": {
@@ -36465,9 +37657,16 @@
             "type": "string",
             "description": "`email` or `whatsapp`."
           },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The template's files an email carried (since 17 Dec)."
+          },
           "what": {
             "type": "string",
-            "description": "\"Brochure (Studio reel)\", a template's name, \"“Subject”\", \"Message\"."
+            "description": "\"Brochure (Studio reel)\", \"Email · Brochure.pdf\", a template's name, \"“Subject”\",\n\"Message\"."
           }
         }
       },

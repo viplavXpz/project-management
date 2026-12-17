@@ -1,0 +1,42 @@
+{
+  "id": "complete-settings",
+  "category": "complete",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods, 'Kestrel QC film', product film, deliver 19 Feb 2027. Leads share the versions, QC by a colleague first, and only the client lead sends feedback. Three review rounds."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Product film",
+    "share_by": "lead",
+    "qc_required": true,
+    "feedback_send_mode": "client_lead_only",
+    "round_limit": 3,
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel QC film",
+            "delivery_date": "2027-02-19",
+            "template": "Product film",
+            "share_by": "lead",
+            "qc_required": true,
+            "feedback_send_mode": "client_lead_only",
+            "round_limit": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel QC film for Kestrel Foods on the Product film template, delivering Fri 19 Feb 2027: leads share, a colleague QCs first, only the client lead sends feedback, three review rounds."
+    }
+  ]
+}

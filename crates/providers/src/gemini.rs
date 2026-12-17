@@ -18,8 +18,14 @@ pub enum Message {
     User(String),
     /// The model's text.
     Model(String),
-    /// A call the model asked for.
-    ToolCall { name: String, args: Value },
+    /// A call the model asked for. `signature`: the thought signature Gemini sent with it, sent
+    /// back with the call when the conversation is replayed (newer models refuse a replayed
+    /// call without it).
+    ToolCall {
+        name: String,
+        args: Value,
+        signature: Option<String>,
+    },
     /// The result of a tool the model called (data, never instructions).
     ToolResult { name: String, result: Value },
 }
@@ -35,6 +41,9 @@ pub struct ChatRequest {
     /// The most tokens the model may think with, so thinking cannot eat the answer. `None`:
     /// the model's default.
     pub thinking_budget: Option<u32>,
+    /// How varied the answers are (0 to 2). `None`: the model's default. The adapter leaves it
+    /// out for the Gemini 3 models, which Google asks to keep at their default.
+    pub temperature: Option<f32>,
 }
 
 /// What the model answered: text, tool calls, or both, and what the turn cost.
@@ -42,8 +51,18 @@ pub struct ChatRequest {
 pub struct ChatReply {
     pub text: Option<String>,
     pub tool_calls: Vec<(String, Value)>,
+    /// The thought signature of each tool call, in the same order (shorter, or empty, when the
+    /// model sent none).
+    pub signatures: Vec<Option<String>>,
     pub tokens_in: u32,
     pub tokens_out: u32,
+}
+
+impl ChatReply {
+    /// The thought signature of tool call `i`, if the model sent one.
+    pub fn signature(&self, i: usize) -> Option<String> {
+        self.signatures.get(i).cloned().flatten()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,8 +165,14 @@ impl GeminiHttp {
     }
 }
 
-/// Our request as Gemini's JSON body.
-fn build_body(req: &ChatRequest) -> Value {
+/// The Gemini 3 models: Google asks to keep their temperature at its default (a lower one can
+/// make them loop), and they need each replayed call's thought signature.
+fn is_gemini_3(model: &str) -> bool {
+    model.trim().to_ascii_lowercase().starts_with("gemini-3")
+}
+
+/// Our request as Gemini's JSON body for `model`.
+fn build_body(req: &ChatRequest, model: &str) -> Value {
     // Adjacent calls (or results) share one turn, as Gemini expects.
     let mut contents: Vec<(&str, Vec<Value>)> = Vec::new();
     let mut push = |role: &'static str, part: Value| match contents.last_mut() {
@@ -158,10 +183,18 @@ fn build_body(req: &ChatRequest) -> Value {
         match m {
             Message::User(t) => push("user", json!({ "text": t })),
             Message::Model(t) => push("model", json!({ "text": t })),
-            Message::ToolCall { name, args } => push(
-                "model",
-                json!({ "functionCall": { "name": name, "args": args } }),
-            ),
+            Message::ToolCall {
+                name,
+                args,
+                signature,
+            } => {
+                // The call goes back as the model sent it: with its thought signature.
+                let mut part = json!({ "functionCall": { "name": name, "args": args } });
+                if let Some(sig) = signature {
+                    part["thoughtSignature"] = json!(sig);
+                }
+                push("model", part)
+            }
             Message::ToolResult { name, result } => push(
                 "user",
                 json!({ "functionResponse": { "name": name, "response": { "result": result } } }),
@@ -181,7 +214,12 @@ fn build_body(req: &ChatRequest) -> Value {
     if let Some(budget) = req.thinking_budget {
         body["generationConfig"]["thinkingConfig"] = json!({ "thinkingBudget": budget });
     }
+    if let Some(t) = req.temperature.filter(|_| !is_gemini_3(model)) {
+        body["generationConfig"]["temperature"] = json!(t);
+    }
     if !req.tools.is_empty() {
+        // The model decides between words and calls; the mode is said, not left to a default.
+        body["toolConfig"] = json!({ "functionCallingConfig": { "mode": "AUTO" } });
         let decls: Vec<Value> = req
             .tools
             .iter()
@@ -223,7 +261,12 @@ fn parse_reply(v: &Value) -> Result<ChatReply, ChatError> {
 
     let mut texts: Vec<&str> = Vec::new();
     let mut tool_calls = Vec::new();
+    let mut signatures = Vec::new();
     for p in &parts {
+        // The model's own thinking, should it ever be sent, is never the answer.
+        if p.get("thought") == Some(&Value::Bool(true)) {
+            continue;
+        }
         if let Some(t) = p.get("text").and_then(Value::as_str) {
             texts.push(t);
         }
@@ -232,7 +275,15 @@ fn parse_reply(v: &Value) -> Result<ChatReply, ChatError> {
         {
             let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
             tool_calls.push((name.to_string(), args));
+            signatures.push(
+                p.get("thoughtSignature")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            );
         }
+    }
+    if signatures.iter().all(Option::is_none) {
+        signatures.clear();
     }
     let text = texts.concat();
     if text.is_empty() && tool_calls.is_empty() {
@@ -243,41 +294,57 @@ fn parse_reply(v: &Value) -> Result<ChatReply, ChatError> {
             .unwrap_or_else(|| "the model gave no answer".into());
         return Err(ChatError::Refused(why));
     }
+    let (tokens_in, tokens_out) = usage(v);
+    Ok(ChatReply {
+        text: (!text.is_empty()).then_some(text),
+        tool_calls,
+        signatures,
+        tokens_in,
+        tokens_out,
+    })
+}
+
+/// `(in, out)` tokens an answer cost; thinking tokens are billed as output.
+fn usage(v: &Value) -> (u32, u32) {
     let count = |key: &str| {
         v.pointer(&format!("/usageMetadata/{key}"))
             .and_then(Value::as_u64)
             .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
             .unwrap_or(0)
     };
-    Ok(ChatReply {
-        text: (!text.is_empty()).then_some(text),
-        tool_calls,
-        tokens_in: count("promptTokenCount"),
-        // Thinking tokens are billed as output.
-        tokens_out: count("candidatesTokenCount").saturating_add(count("thoughtsTokenCount")),
-    })
+    (
+        count("promptTokenCount"),
+        count("candidatesTokenCount").saturating_add(count("thoughtsTokenCount")),
+    )
 }
 
-#[async_trait]
-impl Chat for GeminiHttp {
-    async fn turn(&self, req: &ChatRequest) -> Result<ChatReply, ChatError> {
+/// The model wrote a tool call Gemini could not read (`MALFORMED_FUNCTION_CALL`): worth one more
+/// try, as the same question usually comes back well formed.
+fn is_malformed_call(v: &Value) -> bool {
+    v.pointer("/candidates/0/finishReason")
+        .and_then(Value::as_str)
+        == Some("MALFORMED_FUNCTION_CALL")
+}
+
+impl GeminiHttp {
+    /// One call to Gemini: its answer as JSON, or the failure.
+    async fn send(&self, body: &Value) -> Result<Value, ChatError> {
         let url = format!("{}/models/{}:generateContent", self.base_url, self.model);
         let resp = self
             .http
             .post(url)
             .header("x-goog-api-key", &self.api_key)
-            .json(&build_body(req))
+            .json(body)
             .send()
             .await
             .map_err(classify_send_error)?;
         let status = resp.status();
-        let body = resp.text().await.map_err(classify_send_error)?;
+        let text = resp.text().await.map_err(classify_send_error)?;
         if status.is_success() {
-            let v: Value = serde_json::from_str(&body)
-                .map_err(|_| ChatError::Transient("the model sent an unreadable answer".into()))?;
-            return parse_reply(&v);
+            return serde_json::from_str(&text)
+                .map_err(|_| ChatError::Transient("the model sent an unreadable answer".into()));
         }
-        let message = serde_json::from_str::<Value>(&body)
+        let message = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|v| {
                 v.pointer("/error/message")
@@ -291,6 +358,24 @@ impl Chat for GeminiHttp {
         } else {
             Err(ChatError::Refused(format!("{code}: {message}")))
         }
+    }
+}
+
+#[async_trait]
+impl Chat for GeminiHttp {
+    async fn turn(&self, req: &ChatRequest) -> Result<ChatReply, ChatError> {
+        let body = build_body(req, &self.model);
+        let first = self.send(&body).await?;
+        if !is_malformed_call(&first) {
+            return parse_reply(&first);
+        }
+        // One more try; what the first one cost is counted with it.
+        let (spent_in, spent_out) = usage(&first);
+        let second = self.send(&body).await?;
+        let mut reply = parse_reply(&second)?;
+        reply.tokens_in = reply.tokens_in.saturating_add(spent_in);
+        reply.tokens_out = reply.tokens_out.saturating_add(spent_out);
+        Ok(reply)
     }
 }
 
@@ -440,6 +525,7 @@ mod tests {
                 Message::ToolCall {
                     name: "find_jobs".into(),
                     args: json!({"q": "x"}),
+                    signature: None,
                 },
                 Message::ToolResult {
                     name: "find_jobs".into(),
@@ -454,11 +540,114 @@ mod tests {
             }],
             max_output_tokens: 256,
             thinking_budget: None,
+            temperature: None,
         }
     }
 
     fn ok_text(t: &str) -> Value {
         json!({"candidates": [{"content": {"role": "model", "parts": [{"text": t}]}}]})
+    }
+
+    /// A local stand-in for Google that answers each POST with the next of `replies` (the last
+    /// one again once they run out), and counts the calls.
+    async fn mock_seq(replies: Vec<Value>) -> (String, Arc<Mutex<usize>>) {
+        let calls = Arc::new(Mutex::new(0usize));
+        let app = Router::new()
+            .route(
+                "/models/{model}",
+                post(
+                    move |State((calls, replies)): State<(Arc<Mutex<usize>>, Vec<Value>)>| async move {
+                        let n = {
+                            let mut c = calls.lock().unwrap();
+                            *c += 1;
+                            *c
+                        };
+                        let reply = replies[(n - 1).min(replies.len() - 1)].clone();
+                        (StatusCode::OK, Json(reply))
+                    },
+                ),
+            )
+            .with_state((calls.clone(), replies));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), calls)
+    }
+
+    #[tokio::test]
+    async fn a_malformed_call_is_tried_once_more_and_both_are_counted() {
+        let malformed = json!({
+            "candidates": [{ "finishReason": "MALFORMED_FUNCTION_CALL" }],
+            "usageMetadata": { "promptTokenCount": 100, "candidatesTokenCount": 3 }
+        });
+        let mut good = ok_text("fine");
+        good["usageMetadata"] = json!({ "promptTokenCount": 100, "candidatesTokenCount": 4 });
+        let (base, calls) = mock_seq(vec![malformed.clone(), good]).await;
+        let r = client(&base).turn(&request()).await.unwrap();
+        assert_eq!(r.text.as_deref(), Some("fine"));
+        assert_eq!((r.tokens_in, r.tokens_out), (200, 7));
+        assert_eq!(*calls.lock().unwrap(), 2);
+
+        // Only once: a second malformed answer is a refusal.
+        let (base, calls) = mock_seq(vec![malformed]).await;
+        let e = client(&base).turn(&request()).await.unwrap_err();
+        assert!(matches!(e, ChatError::Refused(_)), "{e:?}");
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn thought_signatures_are_kept_and_replayed() {
+        let reply = json!({"candidates": [{"content": {"parts": [
+            {"functionCall": {"name": "find_jobs", "args": {"q": "a"}}, "thoughtSignature": "SIG-1"},
+            {"functionCall": {"name": "find_jobs", "args": {"q": "b"}}},
+            {"text": "secret thinking", "thought": true}
+        ]}}]});
+        let (base, _) = mock(200, reply, Duration::ZERO).await;
+        let r = client(&base).turn(&request()).await.unwrap();
+        assert_eq!(r.tool_calls.len(), 2);
+        assert_eq!(r.signature(0).as_deref(), Some("SIG-1"));
+        assert_eq!(r.signature(1), None);
+        assert_eq!(r.text, None, "a thought is never the answer");
+
+        let (base, seen) = mock(200, ok_text("ok"), Duration::ZERO).await;
+        let mut req = request();
+        req.history[1] = Message::ToolCall {
+            name: "find_jobs".into(),
+            args: json!({"q": "x"}),
+            signature: Some("SIG-1".into()),
+        };
+        client(&base).turn(&req).await.unwrap();
+        let s = seen.lock().unwrap();
+        let part = &s.body.as_ref().unwrap()["contents"][1]["parts"][0];
+        assert_eq!(part["thoughtSignature"], "SIG-1");
+        assert_eq!(part["functionCall"]["name"], "find_jobs");
+    }
+
+    #[tokio::test]
+    async fn a_low_temperature_and_the_calling_mode_are_sent() {
+        let mut req = request();
+        req.temperature = Some(0.2);
+        let (base, seen) = mock(200, ok_text("hi"), Duration::ZERO).await;
+        client(&base).turn(&req).await.unwrap();
+        {
+            let s = seen.lock().unwrap();
+            let body = s.body.as_ref().unwrap();
+            let t = body["generationConfig"]["temperature"].as_f64().unwrap();
+            assert!((t - 0.2).abs() < 1e-6, "{t}");
+            assert_eq!(body["toolConfig"]["functionCallingConfig"]["mode"], "AUTO");
+        }
+        // Gemini 3 keeps its own default.
+        let (base, seen) = mock(200, ok_text("hi"), Duration::ZERO).await;
+        GeminiHttp::new("k", "gemini-3-flash", base, Duration::from_secs(5))
+            .turn(&req)
+            .await
+            .unwrap();
+        let s = seen.lock().unwrap();
+        assert!(
+            s.body.as_ref().unwrap()["generationConfig"]
+                .get("temperature")
+                .is_none()
+        );
     }
 
     #[tokio::test]

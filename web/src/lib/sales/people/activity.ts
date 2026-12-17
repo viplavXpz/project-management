@@ -9,6 +9,7 @@
  * as the message, which carries its words; a brochure keeps its name from the entry.
  */
 import { dayIn, rowDay } from '$lib/format';
+import { CALENDAR, HISTORY, MAIL, MESSAGE, PHONE } from '$lib/ui/icons';
 import type { PersonCall } from '../calls/api';
 import type { EmailThread } from '../google/types';
 import type { WaMessage, WaThread } from '../whatsapp/types';
@@ -53,6 +54,20 @@ export interface ActivityItem {
 	/** The email thread behind it, for Reply. */
 	threadId: string | null;
 }
+
+/** A note's pencil. */
+export const NOTE_ICON = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4';
+
+/** One icon per kind, the same in the list and on the box's Note · WhatsApp · Email row
+ *  (owner, 17 Dec: one design for the three). */
+export const ACTIVITY_ICON: Record<ActivityIcon, string> = {
+	call: PHONE,
+	whatsapp: MESSAGE,
+	email: MAIL,
+	note: NOTE_ICON,
+	meeting: CALENDAR,
+	change: HISTORY
+};
 
 export const FILTERS: { value: ActivityFilter; label: string }[] = [
 	{ value: 'all', label: 'All' },
@@ -159,7 +174,8 @@ export function fromWhatsApp(m: WaMessage, name: string, who = '', me: string | 
 	};
 }
 
-/** One email as an Activity item; `brochure` names a brochure sent in it. */
+/** One email as an Activity item; `brochure` names a brochure sent in it (before 17 Dec),
+ *  `files` the template's files it carried (since). */
 export function fromEmail(
 	m: EmailThread['messages'][number],
 	thread: Pick<EmailThread, 'id' | 'subject' | 'mine'>,
@@ -167,7 +183,8 @@ export function fromEmail(
 	brochure: string | null,
 	who = '',
 	senderId: string | null = null,
-	me: string | null = null
+	me: string | null = null,
+	files: string[] = []
 ): ActivityItem {
 	const inbound = m.direction === 'in';
 	const subject = thread.subject || '(no subject)';
@@ -177,7 +194,7 @@ export function fromEmail(
 		group: 'email',
 		icon: 'email',
 		title: inbound ? `Email from ${first(name)}` : brochure !== null ? 'Brochure sent' : 'Email sent',
-		detail: brochure ? `${brochure} · ${subject}` : subject,
+		detail: files.length ? `${files.join(', ')} · ${subject}` : brochure ? `${brochure} · ${subject}` : subject,
 		body: (m.body_text || m.snippet || '').trim(),
 		side: inbound ? 'theirs' : 'ours',
 		by: inbound ? first(name) : byline(senderId, who, me),
@@ -210,6 +227,8 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 	const waIds = new Set(s.whatsapp.map((m) => m.id));
 	const mailIds = new Set(s.threads.flatMap((t) => t.messages.map((m) => m.id)));
 	const brochures = new Map<string, string>();
+	// The files an email carried, by its message (review, 17 Dec: "Email · Brochure.pdf").
+	const files = new Map<string, string[]>();
 	// Who sent a message, as the history names them (a message carries only an id or an address).
 	const senders = new Map<string, string>();
 	const senderIds = new Map<string, string>();
@@ -226,6 +245,8 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 		}
 		if (e.kind === 'email' && ref && mailIds.has(ref)) {
 			if (e.data?.brochure === true) brochures.set(ref, e.summary.replace(/^Brochure sent:\s*/, ''));
+			const carried = e.data?.files;
+			if (Array.isArray(carried) && carried.length) files.set(ref, carried.map(String));
 			if (e.actor_name) senders.set(ref, e.actor_name);
 			continue;
 		}
@@ -234,7 +255,7 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 	const me = s.me ?? null;
 	for (const m of s.whatsapp) items.push(fromWhatsApp(m, s.name, senders.get(m.id) ?? (m.sent_by ? names.get(m.sent_by) : undefined) ?? '', me));
 	for (const t of s.threads)
-		for (const m of t.messages) items.push(fromEmail(m, t, s.name, brochures.get(m.id) ?? null, senders.get(m.id) ?? '', senderIds.get(m.id) ?? null, me));
+		for (const m of t.messages) items.push(fromEmail(m, t, s.name, brochures.get(m.id) ?? null, senders.get(m.id) ?? '', senderIds.get(m.id) ?? null, me, files.get(m.id) ?? []));
 	const horizon = s.horizon ? Date.parse(s.horizon) : null;
 	return items
 		.filter((i) => horizon === null || Date.parse(i.at) >= horizon)
@@ -246,6 +267,18 @@ export function countByGroup(items: ActivityItem[]): Record<ActivityFilter, numb
 	const c: Record<ActivityFilter, number> = { all: items.length, calls: 0, whatsapp: 0, email: 0, notes: 0, changes: 0 };
 	for (const i of items) c[i.group]++;
 	return c;
+}
+
+/**
+ * The "Show" list over Activity (owner, 17 Dec): one dropdown, not a row of chips, so the channel
+ * names are on screen once, on the box's Note · WhatsApp · Email row. "Everything", then each
+ * kind with how many it shows ("Calls · 3"; no number when there are none).
+ */
+export function filterOptions(counts: Record<ActivityFilter, number>): { value: ActivityFilter; label: string }[] {
+	return FILTERS.map((f) => ({
+		value: f.value,
+		label: f.value === 'all' ? 'Everything' : counts[f.value] > 0 ? `${f.label} · ${counts[f.value]}` : f.label
+	}));
 }
 
 export function applyFilter(items: ActivityItem[], f: ActivityFilter): ActivityItem[] {

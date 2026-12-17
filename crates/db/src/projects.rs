@@ -39,6 +39,8 @@ pub struct StudioProject {
     pub created_on: chrono::NaiveDate,
     /// UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`.
     pub milestone_order: String,
+    /// A few words about the brief, from the project draft (0116).
+    pub brief_note: Option<String>,
 }
 
 /// A project as client users see it: id, name, the round limit and the plan state.
@@ -55,7 +57,7 @@ pub struct ClientProject {
 
 const STUDIO_SELECT: &str = "select p.id, p.code, p.name, p.client_company_id, c.name as client_company_name, \
      p.job_type, p.round_limit, p.feedback_send_mode, p.share_by, p.qc_required, p.plan_status, p.archived_at, \
-     (p.created_at at time zone 'Asia/Kolkata')::date as created_on, p.milestone_order \
+     (p.created_at at time zone 'Asia/Kolkata')::date as created_on, p.milestone_order, p.brief_note \
      from app.projects p \
      join app.companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 
@@ -147,6 +149,20 @@ pub struct NewProject<'a> {
     pub round_limit: i32,
     pub feedback_send_mode: &'a str,
     pub now: DateTime<Utc>,
+}
+
+/// Keep a few words about the brief on a new project (the project draft, 0116).
+pub async fn set_brief_note(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    note: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("update app.projects set brief_note = $2 where id = $1")
+        .bind(project.as_uuid())
+        .bind(note)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// The caller joins the project they have just created, when their role reaches only the projects

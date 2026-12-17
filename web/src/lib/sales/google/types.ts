@@ -46,17 +46,17 @@ export type TeamMember = { id: string; name: string };
 
 export type MeetingList = { person_time_zone?: string | null; meetings: Meeting[]; team: TeamMember[] };
 
-export type TemplateFile = { id: string; file_name: string; bytes: number };
+/** One file of an email template (17 Dec: the brochure is the "Brochure" template's PDF). */
+export type TemplateFile = { id: string; file_name: string; content_type: string; bytes: number };
 
 export type TemplateRow = {
 	id: string;
-	kind: 'email' | 'brochure' | string;
 	name: string;
 	subject: string;
 	body: string;
-	link?: string | null;
 	active: boolean;
-	file?: TemplateFile | null;
+	/** Its files, in the order they were added (added and removed on their own, at once). */
+	files: TemplateFile[];
 	/** The template an Email next action opens with (CRM feedback, 14 Dec). */
 	for_follow_ups?: boolean;
 };

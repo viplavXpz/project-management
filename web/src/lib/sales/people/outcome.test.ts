@@ -10,7 +10,9 @@ import {
 	saveWhy,
 	savePlan,
 	statusKeys,
-	statusNote
+	statusNote,
+	bookedPick,
+	extrasBook
 } from './outcome';
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
@@ -232,5 +234,22 @@ describe('the line under a chosen status', () => {
 		expect(statusNote({ needs_follow_up: false, lane: 'meeting' })).toBe('Pick the meeting day below.');
 		expect(statusNote({ needs_follow_up: false, lane: 'closed' })).toContain('takes it out of your queue');
 		expect(statusNote({ needs_follow_up: false, lane: 'working' })).toBe('');
+	});
+});
+
+describe('after a meeting is booked from the form (review, 17 Dec)', () => {
+	it('refuses a status that is not a meeting, with the reason', () => {
+		expect(bookedPick('2026-12-18T09:30:00Z', { lane: 'working' })).toMatch(/meeting is booked/);
+		expect(bookedPick('2026-12-18T09:30:00Z', { lane: 'closed' })).toMatch(/meeting is booked/);
+		expect(bookedPick('2026-12-18T09:30:00Z', { lane: 'meeting' })).toBeNull();
+		expect(bookedPick(null, { lane: 'working' })).toBeNull();
+	});
+
+	it('offers the extra Book meeting only with nothing booked and no meeting status waiting', () => {
+		expect(extrasBook({ lane: 'working' }, null, null)).toBe(true);
+		expect(extrasBook(null, null, null)).toBe(true);
+		expect(extrasBook({ lane: 'meeting' }, null, null)).toBe(false);
+		expect(extrasBook({ lane: 'meeting' }, '2026-12-18T09:30:00Z', null)).toBe(false);
+		expect(extrasBook({ lane: 'working' }, null, 'm1')).toBe(false);
 	});
 });

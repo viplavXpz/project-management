@@ -1,0 +1,87 @@
+{
+  "id": "complete-dated-plan",
+  "category": "complete",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods, 'Kestrel recipe film', delivery 29 Jan 2027. Modelling 4 to 8 Jan, Layout review 11 to 13 Jan, Lighting 14 to 22 Jan, Final review 25 to 27 Jan, then Final delivery on the 29th."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "delivery_date": "2027-01-29",
+    "milestone_names": [
+      "Modelling",
+      "Layout review",
+      "Lighting",
+      "Final review",
+      "Final delivery"
+    ],
+    "milestone_dates": {
+      "Modelling": [
+        "2027-01-04",
+        "2027-01-08"
+      ],
+      "Lighting": [
+        "2027-01-14",
+        "2027-01-22"
+      ],
+      "Final delivery": [
+        "2027-01-29",
+        "2027-01-29"
+      ]
+    },
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel recipe film",
+            "delivery_date": "2027-01-29",
+            "template": "none",
+            "milestones": [
+              {
+                "name": "Modelling",
+                "kind": "internal",
+                "start": "2027-01-04",
+                "end": "2027-01-08"
+              },
+              {
+                "name": "Layout review",
+                "kind": "review",
+                "start": "2027-01-11",
+                "end": "2027-01-13"
+              },
+              {
+                "name": "Lighting",
+                "kind": "internal",
+                "start": "2027-01-14",
+                "end": "2027-01-22"
+              },
+              {
+                "name": "Final review",
+                "kind": "review",
+                "start": "2027-01-25",
+                "end": "2027-01-27"
+              },
+              {
+                "name": "Final delivery",
+                "kind": "delivery",
+                "start": "2027-01-29",
+                "end": "2027-01-29"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel recipe film for Kestrel Foods with your dates, delivering Fri 29 Jan 2027. Nobody is on the milestones yet."
+    }
+  ]
+}

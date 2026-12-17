@@ -247,3 +247,98 @@ pub async fn cancel_open_cards(c: &mut PgConnection) -> Result<(), sqlx::Error> 
     .await?;
     Ok(())
 }
+
+/// A stored project draft the helper filled in (migration 0121), as its maker reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    pub id: uuid::Uuid,
+    /// The draft as the model gave it, by names (`api::draft::resolve::NamedDraft`).
+    pub named: serde_json::Value,
+    /// The draft resolved to ids (`api::draft::ProjectDraft`).
+    pub draft: serde_json::Value,
+    /// What of `named` was not used, and why (`api::draft::resolve::ResolveNote`s).
+    pub notes: serde_json::Value,
+    /// The parts of the draft the helper filled in.
+    pub helper_fields: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// The project the person created from it.
+    pub project_id: Option<uuid::Uuid>,
+}
+
+/// Store a new draft for `draft.id`'s maker, the caller (`user`, in `studio`).
+pub async fn insert_draft(
+    c: &mut PgConnection,
+    studio: StudioId,
+    user: UserId,
+    draft: &Draft,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into app.assistant_drafts \
+         (id, studio_id, user_id, named, draft, notes, helper_fields, created_at, expires_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(draft.id)
+    .bind(studio.as_uuid())
+    .bind(user.as_uuid())
+    .bind(&draft.named)
+    .bind(&draft.draft)
+    .bind(&draft.notes)
+    .bind(&draft.helper_fields)
+    .bind(draft.created_at)
+    .bind(draft.expires_at)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+type DraftRow = (
+    uuid::Uuid,
+    serde_json::Value,
+    serde_json::Value,
+    serde_json::Value,
+    serde_json::Value,
+    DateTime<Utc>,
+    DateTime<Utc>,
+    Option<uuid::Uuid>,
+);
+
+/// The caller's draft `id`; `None` for one that is not theirs (row-level security) or not there.
+pub async fn draft(c: &mut PgConnection, id: uuid::Uuid) -> Result<Option<Draft>, sqlx::Error> {
+    let row: Option<DraftRow> = sqlx::query_as(
+        "select id, named, draft, notes, helper_fields, created_at, expires_at, project_id \
+         from app.assistant_drafts where id = $1 and user_id = app.current_user_id()",
+    )
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(
+        |(id, named, draft, notes, helper_fields, created_at, expires_at, project_id)| Draft {
+            id,
+            named,
+            draft,
+            notes,
+            helper_fields,
+            created_at,
+            expires_at,
+            project_id,
+        },
+    ))
+}
+
+/// Remember that the caller created `project` from their draft `id` (the first project only).
+pub async fn set_draft_project(
+    c: &mut PgConnection,
+    id: uuid::Uuid,
+    project: uuid::Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.assistant_drafts set project_id = $2 \
+         where id = $1 and user_id = app.current_user_id() and project_id is null",
+    )
+    .bind(id)
+    .bind(project)
+    .execute(c)
+    .await?;
+    Ok(())
+}

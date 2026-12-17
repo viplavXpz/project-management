@@ -1,0 +1,35 @@
+{
+  "id": "missing-delivery-date",
+  "category": "missing",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods called Kestrel spring film."
+  ],
+  "expect": {
+    "drafts": true,
+    "asks_for": [
+      "delivery_date"
+    ],
+    "company_existing": "Kestrel Foods",
+    "template": "Product film"
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel spring film",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "I've started Kestrel spring film for Kestrel Foods on the Product film template. Which day should the final files reach the client?"
+    }
+  ]
+}

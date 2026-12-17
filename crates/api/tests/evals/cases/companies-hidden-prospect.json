@@ -1,0 +1,32 @@
+{
+  "id": "companies-hidden-prospect",
+  "category": "companies",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Bluefin Apparel, 'Bluefin teaser', deliver 26 Feb 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_new": "Bluefin Apparel"
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Bluefin Apparel",
+            "name": "Bluefin teaser",
+            "delivery_date": "2027-02-26",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Bluefin teaser for Bluefin Apparel as a new client company, delivering Fri 26 Feb 2027."
+    }
+  ]
+}

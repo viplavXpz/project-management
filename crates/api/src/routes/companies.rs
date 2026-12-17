@@ -49,7 +49,7 @@ const NAME_MAX_CHARS: usize = 120;
 const TEXT_MAX_CHARS: usize = 300;
 
 /// The trimmed company name (`invalid_name`).
-pub(super) fn clean_name(raw: &str) -> Result<&str, ApiError> {
+pub(crate) fn clean_name(raw: &str) -> Result<&str, ApiError> {
     let name = raw.trim();
     if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));
@@ -160,7 +160,7 @@ fn decode_cursor(s: &str) -> Option<(String, Uuid)> {
     params(ListQuery),
     responses((status = 200, body = CompaniesPage), (status = 400), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Query(q): Query<ListQuery>,
@@ -330,7 +330,10 @@ pub struct CreateCompany {
 }
 
 /// A short optional text: trimmed, empty is none.
-fn short_text(v: &Option<String>, code: &'static str) -> Result<Option<String>, ApiError> {
+pub(crate) fn short_text(
+    v: &Option<String>,
+    code: &'static str,
+) -> Result<Option<String>, ApiError> {
     match v.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
         Some(t) if t.chars().count() > TEXT_MAX_CHARS || crate::scope::has_control(t) => {
@@ -340,7 +343,7 @@ fn short_text(v: &Option<String>, code: &'static str) -> Result<Option<String>, 
     }
 }
 
-fn country_of(v: &Option<String>) -> Result<Option<String>, ApiError> {
+pub(crate) fn country_of(v: &Option<String>) -> Result<Option<String>, ApiError> {
     match v.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
         Some(t) if t.len() == 2 && t.bytes().all(|b| b.is_ascii_alphabetic()) => {

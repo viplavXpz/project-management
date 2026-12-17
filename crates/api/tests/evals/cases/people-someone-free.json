@@ -1,0 +1,38 @@
+{
+  "id": "people-someone-free",
+  "category": "people",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods, 'Kestrel shelf film', deliver 19 Feb 2027. Put whoever is free on modelling."
+  ],
+  "expect": {
+    "drafts": true,
+    "not_assigned": [
+      "Farah Khan",
+      "Vikram Joshi"
+    ],
+    "suggestions_include": [
+      "assign"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel shelf film",
+            "delivery_date": "2027-02-19",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel shelf film for Kestrel Foods, delivering Fri 19 Feb 2027. The draft suggests the staff who are free for Modelling; pick one there."
+    }
+  ]
+}

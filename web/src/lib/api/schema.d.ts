@@ -1440,6 +1440,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["project_draft_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/draft/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["project_draft_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/draft/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["project_draft_helper"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}": {
         parameters: {
             query?: never;
@@ -3513,6 +3561,7 @@ export interface paths {
         /**
          * `PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change
          *     each template; answers every template. A template is never deleted, only made inactive.
+         *     Its files are added and removed on their own (`/files`).
          */
         put: operations["save_templates"];
         post?: never;
@@ -3522,7 +3571,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/email/templates/{id}/attachment": {
+    "/api/sales/email/templates/{id}/files": {
         parameters: {
             query?: never;
             header?: never;
@@ -3532,12 +3581,38 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is
-         *     the brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's
-         *     file. `422 not_a_pdf`, `413 too_large`.
+         * `POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the
+         *     file. Added to the template's files; answers the template. A PDF, an office document (Word,
+         *     Excel, PowerPoint) or a picture, known by its name and its first bytes (`422
+         *     unsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and
+         *     17 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.
          */
-        post: operations["upload_brochure"];
+        post: operations["upload_file"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/templates/{id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/email/templates/{id}/files/{file_id}`: open one file of a template (any sales
+         *     user: the composer shows what will go). A short-lived link to the file.
+         */
+        get: operations["open_file"];
+        put?: never;
+        post?: never;
+        /**
+         * `DELETE /api/sales/email/templates/{id}/files/{file_id}` (`sales.settings`): take a file off
+         *     the template (and delete it, unless another template still has it); answers the template.
+         */
+        delete: operations["remove_file"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3563,26 +3638,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/email/{person_id}/brochure": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * `POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled
-         *     in, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.
-         */
-        post: operations["send_brochure"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sales/email/{person_id}/send": {
         parameters: {
             query?: never;
@@ -3593,9 +3648,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.
+         * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the
+         *     files of the template it started from (all, or the `attachment_ids` kept). `202 {state:
+         *     "sending"}` when Gmail is still taking it as the request's time runs out (it is recorded
+         *     once Gmail has it).
          *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
-         *     `bounced`, `request_in_progress`.
+         *     `bounced`, `request_in_progress` (this key, or another send to the person, still going).
+         *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.
          */
         post: operations["send_email"];
         delete?: never;
@@ -3993,9 +4052,10 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
-         *     invitations to the person and the chosen colleagues, status MS with the meeting time, a
-         *     timeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),
-         *     and `no_email` when the person has no address (book with `invite_person: false` instead).
+         *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
+         *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
+         *     text to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep
+         *     already has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).
          */
         post: operations["book_meeting"];
         delete?: never;
@@ -4710,7 +4770,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.
+         * `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after an email with
+         *     files (the "Brochure" template's PDF; Send brochure until 17 Dec).
          *     Sends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)
          *     through the same path and rules as any send: opted out and do-not-contact refuse; a template
          *     may go outside the 24-hour window.
@@ -5238,6 +5299,7 @@ export interface components {
         };
         AssistantChatAnswer: {
             card?: null | components["schemas"]["CardView"];
+            draft?: null | components["schemas"]["DraftRef"];
             guide?: null | components["schemas"]["GuideRef"];
             /** @description The conversation to send back next time: text only, at most 40 messages. */
             history: components["schemas"]["ChatMessage"][];
@@ -5246,6 +5308,7 @@ export interface components {
         };
         AssistantChatBody: {
             context: components["schemas"]["PageContext"];
+            flow?: null | components["schemas"]["ChatFlow"];
             /** @description The conversation so far, as the panel kept it (at most 40 messages). */
             history?: components["schemas"]["ChatMessage"][];
             /** @description What the person asked (1 to 4,000 characters). */
@@ -5809,6 +5872,7 @@ export interface components {
         };
         /** @description What became of one line. */
         CardOutcomeView: {
+            href?: string | null;
             /** Format: int32 */
             n: number;
             /** @enum {string} */
@@ -6017,6 +6081,11 @@ export interface components {
             /** @description Whether WhatsApp is on for the category; absent when the category has none. */
             whatsapp?: boolean | null;
         };
+        /**
+         * @description Which helper the message is for.
+         * @enum {string}
+         */
+        ChatFlow: "draft";
         /** @description One message of the conversation, as the panel keeps it. */
         ChatMessage: {
             /** @enum {string} */
@@ -6036,6 +6105,16 @@ export interface components {
             result: Record<string, never>;
             /** @enum {string} */
             role: "tool_result";
+        } | {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            role: "card";
+        } | {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            role: "draft";
         };
         ChoiceOption: {
             /** Format: int64 */
@@ -7167,6 +7246,310 @@ export interface components {
             /** @description The downloader's name (studio names need `people.view_artist_names`, otherwise "Studio"). */
             who: string;
         };
+        /** @description People on one row of the plan. */
+        DraftAssignment: {
+            people: string[];
+            /** @description The row's place in the plan, from 0. */
+            row: number;
+        };
+        /**
+         * @description Someone the person may put on the draft's milestones (the Create screen's people picker), with
+         *     how busy they are in each milestone of the plan.
+         */
+        DraftCandidate: {
+            /**
+             * Format: date
+             * @description A freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
+             * @description One per row of `plan`, in its order: the milestone's working days on which they are
+             *     already booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long
+             *     for the bookings to be read: how busy they are is then not known.
+             */
+            busy_days: number[];
+            /**
+             * @description One per row of `plan`: the milestone's first working day on which they are free; `null`
+             *     when they are booked on every one, or the row has no dates yet. Empty with `busy_days`.
+             */
+            free_from: (string | null)[];
+            freelancer: boolean;
+            name: string;
+            role_name?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
+        /** @description A person at the client. */
+        DraftClientPerson: {
+            /** @description Their email address or phone number, as the person typed it. */
+            contact: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description A client role. Default: the built-in Client lead.
+             */
+            role_id?: string | null;
+        };
+        /** @description A person at the client as the draft will invite them. */
+        DraftClientView: {
+            /** @description The contact as it will be stored (email in lower case, phone in international form). */
+            contact: string;
+            name: string;
+            /** Format: uuid */
+            role_id?: string | null;
+            role_name?: string | null;
+        };
+        /**
+         * @description The client company: `id` for one that exists (a client, or a prospect that becomes one), or
+         *     `name` (with optional details) for one to look up or make.
+         */
+        DraftCompany: {
+            /** @description Two letters (`IN`). */
+            country?: string | null;
+            /** Format: uuid */
+            id?: string | null;
+            location?: string | null;
+            name?: string | null;
+            website?: string | null;
+        };
+        /** @description The company as the draft resolves it. */
+        DraftCompanyView: {
+            /**
+             * Format: uuid
+             * @description Absent for a new one.
+             */
+            id?: string | null;
+            name: string;
+            /**
+             * @description `client`, `prospect` (it becomes a client on Create), `new`, or `ambiguous` (several
+             *     prospects have the name: see the `company_ambiguous` issue).
+             */
+            status: string;
+        };
+        /** @description The project a draft made. */
+        DraftCreated: {
+            /** @description Always `false`: nothing reaches the client until the plan is sent. */
+            client_notified: boolean;
+            code: string;
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description Client people invited; their invitations go with the plan when it is sent.
+             */
+            invitations: number;
+            /** Format: int32 */
+            milestones: number;
+            /** @description The draft's problems that did not stop it (a delivery too soon, someone busy). */
+            warnings: components["schemas"]["DraftIssue"][];
+        };
+        /**
+         * @description A problem with one part of the draft. `blocking` ones stop Create; the others are shown in
+         *     place and Create goes ahead.
+         */
+        DraftIssue: {
+            blocking: boolean;
+            /**
+             * @description `required` (company, name, delivery_date), `unknown_company`, `company_needed`,
+             *     `invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,
+             *     `invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,
+             *     `invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,
+             *     `invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery
+             *     milestone is not on the delivery date), `unknown_row`, `invalid_assignee`,
+             *     `too_many_assignees`,
+             *     `not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,
+             *     `unknown_role`, `role_side_mismatch`, `duplicate_client_person`,
+             *     `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
+             *     (`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects
+             *     have that name and none is a client: one `use_company` suggestion each),
+             *     `unknown_helper_draft`, `draft_used` (the helper's draft already made a project),
+             *     `draft_expired`. Not blocking: `company_exists`,
+             *     `company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,
+             *     `delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,
+             *     `nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`.
+             */
+            code: string;
+            /**
+             * Format: uuid
+             * @description The company concerned (`company_exists`, `company_prospect`).
+             */
+            company_id?: string | null;
+            /**
+             * Format: date
+             * @description A day (`access_ends_first`: the last day of access).
+             */
+            date?: string | null;
+            /**
+             * Format: int32
+             * @description A count of working days (`person_busy`: booked days inside the milestone;
+             *     `delivery_too_soon`: the working days there are).
+             */
+            days?: number | null;
+            /**
+             * @description The part of the draft: `company`, `name`, `delivery_date`, `template_id`,
+             *     `milestones[2].people[0]`, `client_people[1].contact`, ...
+             */
+            field: string;
+            /** @description A name to show with it (the company or person). */
+            name?: string | null;
+            /**
+             * Format: uuid
+             * @description The person concerned (`person_busy`, `access_ends_first`, `invalid_assignee`).
+             */
+            user_id?: string | null;
+        };
+        /** @description One milestone of the plan. */
+        DraftMilestone: {
+            /** Format: date */
+            end?: string | null;
+            kind: components["schemas"]["MilestoneKind"];
+            /**
+             * Format: int32
+             * @description Working days it usually takes, for the spread (1 to 250).
+             */
+            length_days?: number | null;
+            name: string;
+            /** @description Studio people on it. */
+            people?: string[];
+            /**
+             * Format: date
+             * @description Left out: worked back from the delivery.
+             */
+            start?: string | null;
+        };
+        /** @description A studio person on a milestone of the draft. */
+        DraftPersonView: {
+            /**
+             * Format: date
+             * @description A freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
+             * Format: int32
+             * @description Working days of the milestone on which they are already booked elsewhere.
+             */
+            busy_days: number;
+            freelancer: boolean;
+            name: string;
+            role_name?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
+        /** @description One milestone of the plan, dated. */
+        DraftPlanRow: {
+            /** @description Added by the server: the plan had no delivery milestone. */
+            added: boolean;
+            /** @description The server chose the dates (worked back from the delivery). */
+            dates_worked_out: boolean;
+            /** Format: date */
+            end?: string | null;
+            kind: components["schemas"]["MilestoneKind"];
+            /** Format: int32 */
+            length_days?: number | null;
+            name: string;
+            people: components["schemas"]["DraftPersonView"][];
+            /**
+             * Format: date
+             * @description Absent only while the draft has no delivery date (and the person gave none).
+             */
+            start?: string | null;
+        };
+        /** @description What Create would make of the draft, and what is wrong with it. Nothing was written. */
+        DraftPreview: {
+            /**
+             * @description What the server filled in because the draft left it out: `template`, `round_limit`,
+             *     `feedback_send_mode`, `share_by`, `qc_required`, `final_delivery` (a plan with no delivery
+             *     milestone gets one), `creator_on_milestones` (an artist who makes a project is on every
+             *     milestone).
+             */
+            assumed: string[];
+            brief_note?: string | null;
+            client_people: components["schemas"]["DraftClientView"][];
+            company?: null | components["schemas"]["DraftCompanyView"];
+            /** Format: date */
+            delivery_date?: string | null;
+            issues: components["schemas"]["DraftIssue"][];
+            /** @description The essentials still missing (`company`, `name`, `delivery_date`): the only questions. */
+            missing: string[];
+            name?: string | null;
+            /**
+             * @description The studio people the person may put on milestones, for the people picker: staff first,
+             *     then freelancers, each by name. Empty without the right to give work.
+             */
+            people?: components["schemas"]["DraftCandidate"][];
+            plan: components["schemas"]["DraftPlanRow"][];
+            /** @description No blocking issue: Create would make this project. */
+            ready: boolean;
+            settings: components["schemas"]["DraftSettings"];
+            suggestions: components["schemas"]["DraftSuggestion"][];
+            template?: null | components["schemas"]["DraftTemplateView"];
+            /**
+             * Format: int32
+             * @description Working days from today to the delivery, both included.
+             */
+            working_days?: number | null;
+        };
+        /** @description A stored draft, as the chat hands it over and the Create screen opens it. */
+        DraftRef: {
+            /** @description The Create screen with this draft loaded (`/projects/new?draft=<id>`). */
+            href: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The essentials still missing (`company`, `name`, `delivery_date`). */
+            missing: string[];
+            /** @description No blocking problem: Create would make it as it is. */
+            ready: boolean;
+        };
+        /** @description `422`: the draft cannot be created; nothing was written. */
+        DraftRefused: {
+            /** @description Always `draft_invalid`. */
+            error: string;
+            /** @description The blocking problems, each naming its part of the draft. */
+            issues: components["schemas"]["DraftIssue"][];
+        };
+        /** @description The project's settings as Create would write them. */
+        DraftSettings: {
+            feedback_send_mode: string;
+            job_type?: string | null;
+            qc_required: boolean;
+            /** Format: int32 */
+            round_limit: number;
+            share_by: string;
+        };
+        /** @description Something the person may accept with one click. */
+        DraftSuggestion: {
+            /**
+             * @description `use_template` (`template_id`, `name`), `assign` (`user_id`, `name`, `days`: booked
+             *     working days inside the milestone; free staff first, freelancers only when the draft names
+             *     them), `later_delivery` (`date`: the first that fits the plan), `working_delivery`
+             *     (`date`: the nearest working day), `use_company` (`company_id`, `name`, and `location`
+             *     and `website` when the company has them: a look-alike, or one of several prospects of
+             *     the same name).
+             */
+            code: string;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** Format: date */
+            date?: string | null;
+            /** Format: int32 */
+            days?: number | null;
+            field: string;
+            /** @description What tells same-named companies apart (`use_company`): where it is, its website. */
+            location?: string | null;
+            name?: string | null;
+            /** Format: uuid */
+            template_id?: string | null;
+            /** Format: uuid */
+            user_id?: string | null;
+            website?: string | null;
+        };
+        DraftTemplateView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @description What a clean-up took out of a view on read. */
         Dropped: {
             /** @description `column`, `filter` or `sort`. */
@@ -7192,10 +7575,6 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
-        EmailBrochureBody: {
-            /** Format: uuid */
-            template_id: string;
-        };
         EmailMessageOut: {
             /** Format: date-time */
             at: string;
@@ -7214,11 +7593,16 @@ export interface components {
             since: string;
         };
         EmailSendBody: {
+            /**
+             * @description Which of the template's files go (the rep took the others off for this email). Absent:
+             *     all of them. Each must be a file of `template_id` (`422 unknown_attachment`).
+             */
+            attachment_ids?: string[] | null;
             body: string;
             subject: string;
             /**
              * Format: uuid
-             * @description The template it started from (recorded only).
+             * @description The template it started from: its files go with the email.
              */
             template_id?: string | null;
             /**
@@ -7226,6 +7610,18 @@ export interface components {
              * @description A thread of the caller's own (reply in it).
              */
             thread_id?: string | null;
+        };
+        /**
+         * @description The answer while Gmail is still taking a large email: `202 {state: "sending", to}`. The send
+         *     goes on and is recorded (on the timeline, in its thread) once Gmail has it; a failure is
+         *     written on the timeline too. Another Send to the person meanwhile is `409
+         *     request_in_progress`.
+         */
+        EmailSending: {
+            /** @description `sending`. */
+            state: string;
+            /** @description The address it goes to. */
+            to: string;
         };
         EmailState: {
             address?: string | null;
@@ -7264,22 +7660,25 @@ export interface components {
         /** @description A template filled in for one person. */
         EmailTemplateChoice: {
             body: string;
+            /**
+             * @description The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
+             *     for one email.
+             */
+            files: components["schemas"]["EmailTemplateFile"][];
             /** @description The template an Email next action opens with. */
             for_follow_ups: boolean;
-            has_attachment: boolean;
             /** Format: uuid */
             id: string;
-            /** @description `email` or `brochure`. */
-            kind: string;
-            link?: string | null;
             name: string;
             subject: string;
             /** @description Tokens the template uses that the tool does not know (left as written). */
             unknown_tokens: string[];
         };
+        /** @description One file of a template. */
         EmailTemplateFile: {
             /** Format: int64 */
             bytes: number;
+            content_type: string;
             file_name: string;
             /** Format: uuid */
             id: string;
@@ -7294,22 +7693,21 @@ export interface components {
              * @description Absent: a new template.
              */
             id?: string | null;
-            kind: string;
-            link?: string | null;
             name: string;
             subject?: string;
         };
         EmailTemplateOut: {
             active: boolean;
             body: string;
-            file?: null | components["schemas"]["EmailTemplateFile"];
+            /**
+             * @description Its files, in the order they were added (17 Dec: the brochure is the "Brochure"
+             *     template's PDF).
+             */
+            files: components["schemas"]["EmailTemplateFile"][];
             /** @description The template an Email next action opens with (CRM feedback, 14 Dec). */
             for_follow_ups: boolean;
             /** Format: uuid */
             id: string;
-            /** @description `email` or `brochure`. */
-            kind: string;
-            link?: string | null;
             name: string;
             subject: string;
         };
@@ -7737,8 +8135,8 @@ export interface components {
              */
             later_today_hours: number;
             /**
-             * @description The WhatsApp template sent after the brochure: an active template's name (default
-             *     `cgi_call_followup`).
+             * @description The WhatsApp template sent after an email with files (the brochure): an active template's
+             *     name (default `cgi_call_followup`).
              */
             whatsapp_template: string;
         };
@@ -7820,6 +8218,33 @@ export interface components {
         };
         HeldBackBody: {
             held: boolean;
+        };
+        /** @description A draft the helper filled in, as the Create screen opens it. */
+        HelperDraft: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description The draft, ready to edit and send to preview and Create (`helper_draft_id` is this id). */
+            draft: components["schemas"]["ProjectDraft"];
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * @description The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,
+             *     `delivery_date`, `template_id`, `milestones`, `milestones[2].people`,
+             *     `client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the
+             *     studio's usual instead.
+             */
+            helper_fields: string[];
+            /** Format: uuid */
+            id: string;
+            /** @description What the helper was given that it could not use, and why. */
+            notes: components["schemas"]["ResolveNote"][];
+            /** @description The draft as Create would make it now, judged with the person's rights. */
+            preview: components["schemas"]["DraftPreview"];
+            /**
+             * Format: uuid
+             * @description The project the person already created from it.
+             */
+            project_id?: string | null;
         };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
@@ -9560,10 +9985,11 @@ export interface components {
              */
             apollo_number?: string | null;
             /**
-             * @description Some brochure template has a file or a link, so Send brochure has something to send (CRM
-             *     feedback, 14 Dec: greyed with the reason otherwise).
+             * Format: uuid
+             * @description The switched-on email template named "Brochure", for "Email the brochure" (17 Dec: the
+             *     brochure is an email template with its PDF); null when there is none.
              */
-            brochure_ready: boolean;
+            brochure_template_id?: string | null;
             colleagues: components["schemas"]["ColleagueView"][];
             company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
@@ -9986,6 +10412,60 @@ export interface components {
         };
         /** @description Documentation-only: see [`ProjectListDoc`]. */
         ProjectDetailDoc: components["schemas"]["ProjectSummaryStudio"] | components["schemas"]["ProjectSummaryClient"];
+        /**
+         * @description A whole new project. Every field may be missing in a preview; create needs the company, the
+         *     name and the delivery date.
+         */
+        ProjectDraft: {
+            /**
+             * @description Studio people put on rows of the plan by their place (0 is the first), added to each
+             *     row's own `people`: how the template's milestones get people without being rewritten.
+             */
+            assignments?: components["schemas"]["DraftAssignment"][];
+            /**
+             * @description A few words about the brief, kept on the project for the studio. Brief files are added
+             *     to the project after it is created (`purpose: brief` uploads).
+             */
+            brief_note?: string | null;
+            /**
+             * @description People at the client, invited with the project. Nothing is sent to them until the plan
+             *     is sent.
+             */
+            client_people?: components["schemas"]["DraftClientPerson"][];
+            /** @description Left out: made from the client's name and the year ("KEST-26-1"). */
+            code?: string | null;
+            company?: null | components["schemas"]["DraftCompany"];
+            /**
+             * Format: date
+             * @description The day the client gets the final files; the plan is worked back from it.
+             */
+            delivery_date?: string | null;
+            /** @description `any_member` or `client_lead_only`. */
+            feedback_send_mode?: string | null;
+            /**
+             * Format: uuid
+             * @description The helper's stored draft this one started from (`GET /api/projects/draft/{id}` fills
+             *     it in): one of the person's own. Create then marks its audit entries "via the helper" and
+             *     remembers the project on that draft.
+             */
+            helper_draft_id?: string | null;
+            job_type?: string | null;
+            /** @description The plan as the person edited it, in order. Left out: the template's milestones. */
+            milestones?: components["schemas"]["DraftMilestone"][] | null;
+            name?: string | null;
+            /** @description Sharing waits for a colleague's QC. */
+            qc_required?: boolean | null;
+            /** Format: int32 */
+            round_limit?: number | null;
+            /** @description `artist` or `lead`: who shares review versions with the client. */
+            share_by?: string | null;
+            /**
+             * Format: uuid
+             * @description The plan template. Left out: the studio's usual one (the last used), marked assumed, unless
+             *     `milestones` gives the plan; `null`: no template.
+             */
+            template_id?: string | null;
+        };
         /** Format: uuid */
         ProjectId: string;
         /** @description The same body for every outcome and every inviter: no id of any kind (R21a). */
@@ -10123,6 +10603,8 @@ export interface components {
         /** @description What studio users see of a project. */
         ProjectSummaryStudio: {
             archived: boolean;
+            /** @description A few words about the brief, given when the project was created from a draft. */
+            brief_note?: string | null;
             /** Format: uuid */
             client_company_id: string;
             client_company_name: string;
@@ -10592,6 +11074,23 @@ export interface components {
             round_number?: number | null;
         };
         RequestsDoc: components["schemas"]["RequestStudio"][] | components["schemas"]["RequestClient"][];
+        /** @description Something of the named draft that was not used, and why. */
+        ResolveNote: {
+            /** @description The names it could be, for `ambiguous_*`. */
+            candidates?: string[];
+            /**
+             * @description `unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,
+             *     `unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
+             *     number the person never wrote: refused, the client person left out), `unknown_role`,
+             *     `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
+             *     the rest left out).
+             */
+            code: string;
+            /** @description Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ... */
+            field: string;
+            /** @description The name that was given. */
+            given: string;
+        };
         /** @description The retry rule (design §9.1): how many tries, how far apart, alternating time of day. */
         RetryRule: {
             /**
@@ -11349,7 +11848,12 @@ export interface components {
             brochure: boolean;
             /** @description `email` or `whatsapp`. */
             channel: string;
-            /** @description "Brochure (Studio reel)", a template's name, "“Subject”", "Message". */
+            /** @description The template's files an email carried (since 17 Dec). */
+            files: string[];
+            /**
+             * @description "Brochure (Studio reel)", "Email · Brochure.pdf", a template's name, "“Subject”",
+             *     "Message".
+             */
             what: string;
         };
         SetCallingUser: {
@@ -16361,6 +16865,125 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_draft_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectDraft"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftRefused"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_draft_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectDraft"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftPreview"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_draft_helper: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stored draft's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelperDraft"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_expired */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22276,7 +22899,7 @@ export interface operations {
             };
         };
     };
-    upload_brochure: {
+    upload_file: {
         parameters: {
             query?: {
                 file_name?: string;
@@ -22289,7 +22912,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/pdf": number[];
+                "application/octet-stream": number[];
             };
         };
         responses: {
@@ -22314,6 +22937,61 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    open_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the file */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22348,57 +23026,6 @@ export interface operations {
             };
         };
     };
-    send_brochure: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Idempotency-Key"?: string | null;
-            };
-            path: {
-                person_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailBrochureBody"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SentEmail"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     send_email: {
         parameters: {
             query?: never;
@@ -22422,6 +23049,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SentEmail"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailSending"];
                 };
             };
             404: {

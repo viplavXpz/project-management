@@ -16,6 +16,8 @@ export interface Turn {
 	guide?: { id: string; title: string };
 	/** The change card of a reply: its ticks and results live here, so the panel can close and open. */
 	card?: CardRun;
+	/** A new project the helper drafted: the Create screen opens it (`href` holds its id only). */
+	draft?: { id: string; href: string; ready: boolean; missing: string[] };
 	/** The question could not be answered (not sent to the model next time). */
 	failed?: boolean;
 }
@@ -108,6 +110,7 @@ export class Assistant {
 				reply: string;
 				guide?: { id: string; title: string } | null;
 				card?: CardView | null;
+				draft?: { id: string; href: string; ready: boolean; missing: string[] } | null;
 				history?: unknown[];
 			};
 			if (epoch !== this.#epoch) return false;
@@ -121,7 +124,8 @@ export class Assistant {
 				role: 'model',
 				text: answer.reply,
 				...(answer.guide ? { guide: answer.guide } : {}),
-				...(made ? { card: made } : {})
+				...(made ? { card: made } : {}),
+				...(answer.draft ? { draft: answer.draft } : {})
 			});
 			return true;
 		} catch {

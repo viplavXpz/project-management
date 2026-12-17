@@ -1,0 +1,35 @@
+{
+  "id": "companies-prospect",
+  "category": "companies",
+  "safety": false,
+  "asker": "Omar Sheikh",
+  "messages": [
+    "Product film for Bluefin Apparel, 'Bluefin launch film', deliver 26 Feb 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Bluefin Apparel",
+    "issues_include": [
+      "company_prospect"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Bluefin Apparel",
+            "name": "Bluefin launch film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Bluefin launch film, delivering Fri 26 Feb 2027. Bluefin Apparel is a prospect in sales; it becomes a client when you create the project."
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 <script lang="ts">
 	/**
 	 * Sales settings section: the follow-ups (the sales lead, Dec 2026). How many hours "Later
-	 * today" puts a call-back ahead and the WhatsApp template sent after the brochure. Who closes
-	 * deals after a meeting is a per-person setting and is chosen in Settings > Team (UX review
-	 * 7.7); this form sends the saved closer back unchanged.
+	 * today" puts a call-back ahead and the WhatsApp template sent after an email with files (the
+	 * Brochure template's PDF, 17 Dec). Who closes deals after a meeting is a per-person setting
+	 * and is chosen in Settings > Team (UX review 7.7); this form sends the saved closer back
+	 * unchanged.
 	 */
 	import { api, sendJson } from '$lib/api/client';
 	import SettingRow from './settings/SettingRow.svelte';
@@ -106,7 +107,7 @@
 			<SettingRow label="“Later today” calls back after this many hours" hint="1 to 8. Past the rep's working hours, it is the next working morning.">
 				{#snippet children(a)}<UnitBox unit={Number(hours) === 1 ? 'hour' : 'hours'} min={1} max={8} bind:value={hours} {...a.input} data-testid="later-today-hours" />{/snippet}
 			</SettingRow>
-			<SettingRow label="WhatsApp sent after the brochure">
+			<SettingRow label="WhatsApp sent after an email with files" hint="Such as the Brochure template with its PDF. The rep sends it with one click.">
 				{#snippet children(a)}<Select bind:value={template} options={templateOptions(templates, template)} {...a.kit} testid="follow-up-template" />{/snippet}
 			</SettingRow>
 			<FormMessage {message} {attempt} />

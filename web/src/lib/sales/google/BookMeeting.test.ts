@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { errorText } from '$lib/admin/errors';
-import { GOOGLE_REFUSALS, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
+import { GOOGLE_REFUSALS, canBook, defaultStart, givenStart, inputsFor, instantOf, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
 
 describe('book a meeting', () => {
 	it('the_default_time_is_the_next_half_hour', () => {
@@ -60,5 +60,47 @@ describe('Google refuses or does not answer', () => {
 	});
 	it('another_5xx_keeps_the_general_sentence', async () => {
 		expect(await errorText(answer(500, 'internal'), GOOGLE_REFUSALS)).toMatch(/^Something went wrong on our side/);
+	});
+});
+
+describe('the meeting date is asked once (17 Dec)', () => {
+	const now = new Date('2026-12-17T06:00:00Z');
+
+	it('a day and time already chosen come in when they are still ahead', () => {
+		expect(givenStart('2026-12-18', '15:00', 'Asia/Kolkata', now)).toEqual({ date: '2026-12-18', time: '15:00' });
+		// 11:00 in Kolkata on the 17th is 05:30 UTC: already gone.
+		expect(givenStart('2026-12-17', '11:00', 'Asia/Kolkata', now)).toBeNull();
+		expect(givenStart('', '15:00', 'Asia/Kolkata', now)).toBeNull();
+		expect(givenStart('2026-12-18', '', 'Asia/Kolkata', now)).toBeNull();
+	});
+
+	it('is the rep’s clock: the same words are another instant in another zone', () => {
+		// 11:00 in London on the 17th is 11:00 UTC, still ahead of 06:00 UTC.
+		expect(givenStart('2026-12-17', '11:00', 'Europe/London', now)).toEqual({ date: '2026-12-17', time: '11:00' });
+	});
+
+	it('says the chosen day and time in one line', () => {
+		expect(whenText('2026-12-18', '15:00')).toBe('Fri 18 Dec at 15:00');
+		expect(whenText('bad', '15:00')).toBe('15:00');
+	});
+});
+
+describe('no second meeting from the lead page (review, 17 Dec)', () => {
+	const at = '2026-12-18T09:30:00Z';
+
+	it('starts from the meeting a status set, never from a meeting already booked', () => {
+		expect(meetingPreset({ lane: 'meeting', meeting_at: at, meeting_id: null }, 'Asia/Kolkata')).toEqual({ day: '2026-12-18', time: '15:00' });
+		expect(meetingPreset({ lane: 'meeting', meeting_at: at, meeting_id: 'm1' }, 'Asia/Kolkata')).toEqual({ day: '', time: '' });
+		expect(meetingPreset({ lane: 'working', meeting_at: at, meeting_id: null }, 'Asia/Kolkata')).toEqual({ day: '', time: '' });
+	});
+
+	it('offers Book meeting only while nothing is booked', () => {
+		expect(canBook({ meeting_id: null })).toBe(true);
+		expect(canBook({})).toBe(true);
+		expect(canBook({ meeting_id: 'm1' })).toBe(false);
+	});
+
+	it('says why a second booking was refused', () => {
+		expect(GOOGLE_REFUSALS.already_booked).toMatch(/already has a meeting booked/);
 	});
 });

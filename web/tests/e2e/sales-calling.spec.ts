@@ -184,7 +184,8 @@ test('the Calls filter in Activity plays a recording @integration', async ({ pag
 	await wrap.getByTestId('chip-3 days').click();
 	await wrap.getByTestId('wrapup-save').click();
 	await expect(wrap).toHaveCount(0);
-	await page.getByTestId('activity-filter-calls').click();
+	await page.getByTestId('activity-filter').click();
+	await page.getByRole('option', { name: /^Calls/ }).click();
 	await expect(page.getByTestId('activity')).toContainText('Answered');
 	await page.getByTestId('call-play').click({ timeout: 30_000 });
 	await expect(page.getByTestId('call-recording')).toBeVisible();

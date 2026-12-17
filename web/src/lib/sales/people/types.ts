@@ -91,8 +91,11 @@ export interface LastCall {
 export interface SentItem {
 	at: string;
 	channel: 'email' | 'whatsapp' | string;
+	/** "Email · Brochure.pdf" for an email with files (review, 17 Dec). */
 	what: string;
 	brochure: boolean;
+	/** The template's files an email carried. */
+	files?: string[];
 }
 
 /** One of the studio's projects for the company, as sales sees it. */
@@ -141,8 +144,9 @@ export interface PersonDetail extends PersonItem {
 	phones: PhoneView[];
 	colleagues: Colleague[];
 	counts: { calls: number };
-	/** Some brochure has a file or a link (CRM feedback, 14 Dec). */
-	brochure_ready?: boolean;
+	/** The switched-on "Brochure" email template, for "Email the brochure" (17 Dec: the brochure
+	 *  is an email template with its PDF); null when there is none. */
+	brochure_template_id?: string | null;
 	/** From the server's lead-page fields (R2): the newest note, and the try limit for "2 of 5".
 	 *  Absent from an API that does not send them yet: the page then shows nothing for them. */
 	last_note?: { text: string; at: string; by: string | null } | null;

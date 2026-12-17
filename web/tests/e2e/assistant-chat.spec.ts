@@ -341,16 +341,22 @@ test('unticking leaves a line out, Edit opens its page, Cancel ends the card, an
 	await expect(second.getByRole('button', { name: 'Confirm all' })).toHaveCount(0);
 });
 
-test('Edit on a one-line card opens the new project form with the name filled in', async ({ page }) => {
+test('a new project is never a card: the helper drafts it and hands it to the Create screen', async ({ page }) => {
 	await switchOn(page);
 	await signInAs(page, seed.admin_email);
-	await cardScript(page, [{ name: 'create_project', args: { company_name: 'Kestrel Films', name: 'Gamma film' } }]);
+	await script(page, [
+		{ tool_calls: [{ name: 'draft_project', args: { company: 'Kestrel Films', name: 'Gamma film', delivery_date: '2030-03-29' } }] },
+		{ text: 'I drafted Gamma film for Kestrel Films. Review it and press Create.' }
+	]);
 	await open(page, '/');
 	await pressAsk(page);
-	await ask(page, 'make a project called Gamma film for Kestrel Films');
-	const card = page.getByTestId('ask-panel').getByRole('group', { name: 'Ready to apply (1 change)' });
-	await expect(card).toBeVisible();
-	await card.getByRole('button', { name: 'Edit', exact: true }).click();
-	await expect(page).toHaveURL(/\/projects\/new\?name=Gamma%20film|\/projects\/new\?name=Gamma\+film/);
-	await expect(page.getByLabel('Name', { exact: false }).first()).toHaveValue('Gamma film');
+	await ask(page, 'make a project called Gamma film for Kestrel Films, delivery 29 March 2030');
+	const panel = page.getByTestId('ask-panel');
+	await expect(panel).toContainText('I drafted Gamma film');
+	await expect(panel.getByRole('group', { name: /Ready to apply/ })).toHaveCount(0);
+	const handOver = panel.getByTestId('ask-draft');
+	await expect(handOver).toHaveText('Review and create');
+	await handOver.click();
+	await expect(page).toHaveURL(/\/projects\/new\?draft=[0-9a-f-]{36}$/);
+	await expect(page.getByLabel('Project name')).toHaveValue('Gamma film');
 });

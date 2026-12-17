@@ -82,6 +82,7 @@ async fn script(
         fake.push(ChatReply {
             text: r.text,
             tool_calls: r.tool_calls.into_iter().map(|c| (c.name, c.args)).collect(),
+            signatures: vec![],
             tokens_in: r.tokens_in,
             tokens_out: r.tokens_out,
         });

@@ -1,0 +1,72 @@
+{
+  "id": "complete-kestrel",
+  "category": "complete",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "30 second product film for Kestrel Foods, call it Kestrel spring film, deliver 26 Feb 2027. Asha models, Dev lights. Riya Shah is the client lead, riya@kestrel.example. Two review rounds."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Product film",
+    "delivery_date": "2027-02-26",
+    "people": {
+      "Modelling": [
+        "Asha Rao"
+      ],
+      "Lighting and look": [
+        "Dev Mehta"
+      ]
+    },
+    "client_people": [
+      [
+        "Riya Shah",
+        "riya@kestrel.example"
+      ]
+    ],
+    "round_limit": 2,
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel spring film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Asha"
+                ]
+              },
+              {
+                "milestone": "Lighting and look",
+                "people": [
+                  "Dev"
+                ]
+              }
+            ],
+            "client_people": [
+              {
+                "name": "Riya Shah",
+                "contact": "riya@kestrel.example"
+              }
+            ],
+            "round_limit": 2,
+            "brief_note": "30 second product film."
+          }
+        }
+      ]
+    },
+    {
+      "text": "I've drafted Kestrel spring film for Kestrel Foods on the Product film template, delivering Fri 26 Feb 2027, with Asha on Modelling and Dev on Lighting and look, two review rounds and Riya Shah as client lead. Sharing and QC follow your usual settings. Nobody is on the two reviews yet. Check the draft and press Create when it looks right."
+    }
+  ]
+}

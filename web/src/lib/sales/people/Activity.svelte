@@ -11,16 +11,23 @@
 	 *
 	 * Messages and emails are bubbles, theirs on the left and ours on the right; three or more
 	 * WhatsApp messages in a row fold into one block showing the last three (owner, 17 Dec).
+	 *
+	 * One design for every entry (owner, 17 Dec): a round icon, who or what in bold, the time on
+	 * the far side, the words in a card, then the entry's own buttons (Play, Reply, Retry, Show
+	 * all, Edit). Theirs sit left, ours right with the icon on our side; notes, calls and changes
+	 * span the column. The filter is one "Show" list: the channel names are on screen once, on
+	 * the box's Note · WhatsApp · Email row.
 	 */
 	import type { Snippet } from 'svelte';
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
-	import { currentZone, formatInstant, clockAt } from '$lib/format';
+	import { STUDIO_ZONE, currentZone, formatInstant, clockAt } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
-	import { CALENDAR, HISTORY, MAIL, MESSAGE, MORE, PHONE, PLAY } from '$lib/ui/icons';
+	import Select from '$lib/ui/Select.svelte';
+	import { MORE, PLAY } from '$lib/ui/icons';
 	import { createMutator } from '$lib/ui/mutate.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { personCalls, recordingUrl, type PersonCall } from '../calls/api';
@@ -29,8 +36,10 @@
 	import { newestSeen } from '../whatsapp/window';
 	import type { WaMessage, WaThread } from '../whatsapp/types';
 	import {
+		ACTIVITY_ICON,
 		FILTERS,
 		applyFilter,
+		filterOptions,
 		byDay,
 		countByGroup,
 		foldRuns,
@@ -43,7 +52,6 @@
 		recordings,
 		type OlderReaders,
 		type ActivityFilter,
-		type ActivityIcon,
 		type ActivityItem,
 		type ComposeMode,
 		type WaPhase
@@ -93,7 +101,17 @@
 	} = $props();
 
 	const personId = $derived(person.id);
-	const zone = $derived(currentZone());
+	// The server draws the list in the studio's zone; the first draw in the browser matches it,
+	// or the days (the list's keys) differ from the server's on hydration. The viewer's own zone
+	// follows a moment later, in a task of its own: on a phone the page swaps this list out in
+	// the same moment it mounts, and re-keying the days in that same update broke the page
+	// (seen between 18:30 and 24:00 UTC, when the viewer's day is not India's).
+	let mounted = $state(false);
+	onMount(() => {
+		const t = setTimeout(() => (mounted = true), 0);
+		return () => clearTimeout(t);
+	});
+	const zone = $derived(mounted ? currentZone() : STUDIO_ZONE);
 
 	// ---- The history: the page's first page, then older pages on request.
 	let older = $state<TimelineItem[]>([]);
@@ -326,14 +344,8 @@
 	const runId = (key: string) => `run-${key.replace(/[^a-zA-Z0-9-]/g, '-')}`;
 	const more = $derived(before !== null || waMore);
 
-	const ICON: Record<ActivityIcon, string> = {
-		call: PHONE,
-		whatsapp: MESSAGE,
-		email: MAIL,
-		note: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
-		meeting: CALENDAR,
-		change: HISTORY
-	};
+	const ICON = ACTIVITY_ICON;
+	const showOptions = $derived(filterOptions(counts));
 
 	// ---- Editing your own entries (CRM feedback, 14 Dec).
 	const mutator = createMutator();
@@ -394,21 +406,30 @@
 		mode = 'email';
 	}
 	const isLong = (i: ActivityItem) => i.group === 'email' && i.body.length > 180;
+	/** A message's bold words: who wrote it ("Ankit", "You", "Priya"), else what it is. */
+	const msgTitle = (i: ActivityItem) => i.by || i.title;
+	/** After who wrote it: a WhatsApp's template and ticks; an email says it is one. */
+	function msgDetail(i: ActivityItem): string {
+		if (i.group === 'whatsapp') return i.detail;
+		if (!i.by) return '';
+		return i.title === 'Brochure sent' ? 'Brochure sent' : 'Email';
+	}
+	const canReply = (i: ActivityItem) => !!i.threadId && !!email?.can_send && i.side === 'theirs';
 </script>
 
 {#snippet row(i: ActivityItem)}
 	{#if i.side}
 		<!-- A message or an email: a bubble on its writer's side, theirs left, ours right. -->
-		<li class="msg" data-side={i.side} data-kind={i.group} data-testid="activity-item">
-			<div class="say">
-				<span class="meta num" title={formatInstant(i.at)}>
-					<span class="mi" aria-hidden="true"><Icon path={ICON[i.icon]} size={12} /></span>
-					{#if i.group === 'whatsapp'}<span class="sr">{i.title}: </span>{/if}
-					{[i.by, clockAt(i.at, zone), i.group === 'whatsapp' ? i.detail : ''].filter(Boolean).join(' · ')}
-				</span>
-				<div class="bubble" data-testid={i.wa ? 'wa-message' : 'email-message'}>
-					{#if i.group === 'email'}
-						<span class="head">{i.title}{#if i.detail}<span class="d">{` · ${i.detail}`}</span>{/if}</span>
+		<li class="entry" data-side={i.side} data-kind={i.group} data-testid="activity-item">
+			<div class="col">
+				<div class="eh">
+					<span class="ic" aria-hidden="true"><Icon path={ICON[i.icon]} size={14} /></span>
+					<span class="ti"><span class="sr">{i.title}: </span>{msgTitle(i)}{#if msgDetail(i)}<span class="de" aria-hidden={i.group === 'email' ? 'true' : undefined}>{` · ${msgDetail(i)}`}</span>{/if}</span>
+					<span class="wh num" title={formatInstant(i.at)}>{clockAt(i.at, zone)}</span>
+				</div>
+				<div class="card" data-testid={i.wa ? 'wa-message' : 'email-message'}>
+					{#if i.group === 'email' && i.detail}
+						<span class="sub">{i.detail}</span>
 					{/if}
 					{#if i.wa?.media}
 						{#if i.wa.media.content_type.startsWith('image/')}
@@ -422,59 +443,60 @@
 					{#if i.body}
 						<span class="text" class:clamp={isLong(i) && !expanded.has(i.key)}>{i.body}</span>
 					{/if}
-					{#if isLong(i) || (i.threadId && email?.can_send && i.side === 'theirs')}
-						<span class="row">
-							{#if isLong(i)}
-								<button type="button" class="btn text small" onclick={() => toggle(i.key)}>{expanded.has(i.key) ? 'Show less' : 'Show all'}</button>
-							{/if}
-							{#if i.threadId && email?.can_send && i.side === 'theirs'}
-								<button type="button" class="btn text small" onclick={() => reply(i)} data-testid="email-reply">Reply</button>
-							{/if}
-						</span>
-					{/if}
 				</div>
+				{#if isLong(i) || canReply(i)}
+					<div class="acts">
+						{#if isLong(i)}
+							<button type="button" class="btn text small" onclick={() => toggle(i.key)}>{expanded.has(i.key) ? 'Show less' : 'Show all'}</button>
+						{/if}
+						{#if canReply(i)}
+							<button type="button" class="btn text small" onclick={() => reply(i)} data-testid="email-reply">Reply</button>
+						{/if}
+					</div>
+				{/if}
 				{#if i.wa?.status === 'failed'}
-					<span class="problem" role="alert">
-						{i.wa.error ?? 'WhatsApp did not accept the message.'}
+					<div class="acts problem" role="alert">
+						<span>{i.wa.error ?? 'WhatsApp did not accept the message.'}</span>
 						<button type="button" class="btn text small" onclick={() => i.wa && retryWa(i.wa)}>Retry</button>
-					</span>
+					</div>
 				{/if}
 			</div>
 		</li>
 	{:else}
 		{@const can = i.entry ? entryActions(i.entry) : null}
 		{@const rec = i.callId ? recs.get(i.callId) : undefined}
-		<li class="ev" data-kind={i.group} data-testid={i.entry ? 'timeline-entry' : 'activity-item'}>
-			<span class="ic" aria-hidden="true"><Icon path={ICON[i.icon]} size={14} /></span>
-			<span class="t">{i.title}{#if i.callId && i.title === 'Answered' && talkText(talk.get(i.callId))}<span class="d">{` · ${talkText(talk.get(i.callId))}`}</span>{/if}{#if i.detail}<span class="d">{` · ${i.detail}`}</span>{/if}{#if i.entry?.edited}<span class="d">{' (edited)'}</span>{/if}</span>
-			<span class="when num" title={formatInstant(i.at)}>
-				{clockAt(i.at, zone)}{#if i.who}{` · ${firstName(i.who)}`}{/if}
-				{#if can && (can.editText || can.change || can.delete) && editing !== i.entry?.id}
-					<button
-						type="button"
-						class="btn icon more"
-						aria-label="More for this entry"
-						aria-expanded={open === i.entry?.id}
-						onclick={() => (open = open === i.entry?.id ? null : (i.entry?.id ?? null))}
-						data-testid="entry-more"><Icon path={MORE} size={16} /></button
-					>
-				{/if}
-			</span>
-			{#if i.entry && editing === i.entry.id}
-				{@const e = i.entry}
-				<span class="body edit">
-					<textarea class="input" rows="2" maxlength="4000" bind:value={text} aria-label="Edit the note" data-testid="entry-edit-text"></textarea>
-					<span class="row">
-						<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => saveEdit(e)} data-testid="entry-edit-save">Save</button>
-						<button type="button" class="btn text small" onclick={() => (editing = null)}>Cancel</button>
-					</span>
-				</span>
-			{:else if i.body || rec === 'ready'}
-				<span class="body">
-					{#if i.body}
-						<span class="text">{i.body}</span>
+		<!-- A call, a note, a change: the same anatomy, across the column. -->
+		<li class="entry" data-side="none" data-kind={i.group} data-testid={i.entry ? 'timeline-entry' : 'activity-item'}>
+			<div class="col">
+				<div class="eh">
+					<span class="ic" aria-hidden="true"><Icon path={ICON[i.icon]} size={14} /></span>
+					<span class="ti">{i.title}{#if i.callId && i.title === 'Answered' && talkText(talk.get(i.callId))}<span class="de">{` · ${talkText(talk.get(i.callId))}`}</span>{/if}{#if i.detail}<span class="de">{` · ${i.detail}`}</span>{/if}{#if i.entry?.edited}<span class="de">{' (edited)'}</span>{/if}</span>
+					<span class="wh num" title={formatInstant(i.at)}>{#if i.who}{`${firstName(i.who)} · `}{/if}{clockAt(i.at, zone)}</span>
+					{#if can && (can.editText || can.change || can.delete) && editing !== i.entry?.id}
+						<button
+							type="button"
+							class="btn icon more"
+							aria-label="More for this entry"
+							aria-expanded={open === i.entry?.id}
+							onclick={() => (open = open === i.entry?.id ? null : (i.entry?.id ?? null))}
+							data-testid="entry-more"><Icon path={MORE} size={16} /></button
+						>
 					{/if}
-					{#if i.callId && rec === 'ready'}
+				</div>
+				{#if i.entry && editing === i.entry.id}
+					{@const e = i.entry}
+					<div class="edit">
+						<textarea class="input" rows="2" maxlength="4000" bind:value={text} aria-label="Edit the note" data-testid="entry-edit-text"></textarea>
+						<div class="acts">
+							<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => saveEdit(e)} data-testid="entry-edit-save">Save</button>
+							<button type="button" class="btn text small" onclick={() => (editing = null)}>Cancel</button>
+						</div>
+					</div>
+				{:else if i.body}
+					<div class="card"><span class="text">{i.body}</span></div>
+				{/if}
+				{#if i.callId && rec === 'ready' && !(i.entry && editing === i.entry.id)}
+					<div class="acts">
 						{#if playing?.id === i.callId}
 							<!-- svelte-ignore a11y_media_has_caption -->
 							<audio controls autoplay src={playing.url} data-testid="call-recording"></audio>
@@ -483,25 +505,25 @@
 								><Icon path={PLAY} size={14} />Play</button
 							>
 						{/if}
-					{/if}
-				</span>
-			{/if}
-			{#if i.entry && open === i.entry.id && can}
-				{@const e = i.entry}
-				<span class="actions" role="group" aria-label="This entry">
-					{#if can.editText}<button type="button" class="btn quiet small" onclick={() => startEdit(e)} data-testid="entry-edit">{e.kind === 'note' ? 'Edit' : 'Edit note'}</button>{/if}
-					{#if can.change}<button type="button" class="btn quiet small" onclick={() => { open = null; onchange(e); }} data-testid="entry-change">Change</button>{/if}
-					{#if can.delete}<button type="button" class="btn quiet small danger" onclick={() => { open = null; asking = e.id; }} data-testid="entry-delete">Delete</button>{/if}
-				</span>
-			{/if}
-			{#if i.entry && asking === i.entry.id}
-				{@const e = i.entry}
-				<span class="actions ask" role="alertdialog" aria-label={deleteQuestion(e)}>
-					<span>{deleteQuestion(e)}</span>
-					<button type="button" class="btn small danger" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => remove(e)} data-testid="entry-delete-yes">Delete</button>
-					<button type="button" class="btn quiet small" onclick={() => (asking = null)}>Cancel</button>
-				</span>
-			{/if}
+					</div>
+				{/if}
+				{#if i.entry && open === i.entry.id && can}
+					{@const e = i.entry}
+					<div class="acts" role="group" aria-label="This entry">
+						{#if can.editText}<button type="button" class="btn quiet small" onclick={() => startEdit(e)} data-testid="entry-edit">{e.kind === 'note' ? 'Edit' : 'Edit note'}</button>{/if}
+						{#if can.change}<button type="button" class="btn quiet small" onclick={() => { open = null; onchange(e); }} data-testid="entry-change">Change</button>{/if}
+						{#if can.delete}<button type="button" class="btn quiet small danger" onclick={() => { open = null; asking = e.id; }} data-testid="entry-delete">Delete</button>{/if}
+					</div>
+				{/if}
+				{#if i.entry && asking === i.entry.id}
+					{@const e = i.entry}
+					<div class="acts ask" role="alertdialog" aria-label={deleteQuestion(e)}>
+						<span>{deleteQuestion(e)}</span>
+						<button type="button" class="btn small danger" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => remove(e)} data-testid="entry-delete-yes">Delete</button>
+						<button type="button" class="btn quiet small" onclick={() => (asking = null)}>Cancel</button>
+					</div>
+				{/if}
+			</div>
 		</li>
 	{/if}
 {/snippet}
@@ -513,16 +535,20 @@
 	{/if}
 	<div class="head">
 		<h2 id="activity-h">Activity</h2>
-		<div class="filters" role="group" aria-label="Show">
-			{#each FILTERS as f (f.value)}
-				<button type="button" class="chip" aria-pressed={filter === f.value} onclick={() => (filter = f.value)} data-testid="activity-filter-{f.value}">
-					{f.label}{#if f.value !== 'all' && counts[f.value] > 0}<span class="c num">{counts[f.value]}</span>{/if}
-				</button>
-			{/each}
+		<!-- Filtering what you see: one list, named Show. Choosing what to write is the box's row. -->
+		<div class="show">
+			<label for="activity-show">Show</label>
+			<Select
+				id="activity-show"
+				bind:value={() => filter, (v) => (filter = (v || 'all') as ActivityFilter)}
+				options={showOptions}
+				testid="activity-filter"
+			/>
 		</div>
 	</div>
 	<ActivityComposer
 		personId={person.id}
+		leadName={person.name}
 		bind:mode
 		bind:threadId
 		{wa}
@@ -550,7 +576,7 @@
 		<EmptyState
 			testid="timeline-empty"
 			line={filter === 'all' ? 'Nothing yet. Add a note after your next call.' : `No ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} yet.`}
-			action={filter === 'all' ? undefined : { label: 'Show all', onclick: () => (filter = 'all') }}
+			action={filter === 'all' ? undefined : { label: 'Show everything', onclick: () => (filter = 'all') }}
 		/>
 	{:else}
 		<ol class="feed" data-testid="timeline">
@@ -562,25 +588,30 @@
 					{:else}
 						{@const isOpen = openRuns.has(r.key)}
 						<!-- Three or more WhatsApp messages in a row: one block, the last three shown. -->
-						<li class="run" data-testid="activity-run">
-							<p class="run-head" id="{runId(r.key)}-h">
-								<span class="mi" aria-hidden="true"><Icon path={MESSAGE} size={12} /></span>WhatsApp · {r.items.length} messages
-							</p>
-							<ol class="run-items" id={runId(r.key)} aria-labelledby="{runId(r.key)}-h">
-								{#each runShown(r, openRuns) as i (i.key)}
-									{@render row(i)}
-								{/each}
-							</ol>
-							{#if r.items.length > RUN_SHOW}
-								<button
-									type="button"
-									class="btn text small run-toggle"
-									aria-expanded={isOpen}
-									aria-controls={runId(r.key)}
-									onclick={() => toggleRun(r.key)}
-									data-testid="activity-run-toggle">{isOpen ? 'Show fewer' : `Show all ${r.items.length} messages`}</button
-								>
-							{/if}
+						<li class="entry run" data-side="none" data-kind="whatsapp" data-testid="activity-run">
+							<div class="col">
+								<p class="eh" id="{runId(r.key)}-h">
+									<span class="ic" aria-hidden="true"><Icon path={ICON.whatsapp} size={14} /></span>
+									<span class="ti">WhatsApp · {r.items.length} messages</span>
+								</p>
+								<ol class="run-items" id={runId(r.key)} aria-labelledby="{runId(r.key)}-h">
+									{#each runShown(r, openRuns) as i (i.key)}
+										{@render row(i)}
+									{/each}
+								</ol>
+								{#if r.items.length > RUN_SHOW}
+									<div class="acts">
+										<button
+											type="button"
+											class="btn text small"
+											aria-expanded={isOpen}
+											aria-controls={runId(r.key)}
+											onclick={() => toggleRun(r.key)}
+											data-testid="activity-run-toggle">{isOpen ? 'Show fewer' : `Show all ${r.items.length} messages`}</button
+										>
+									</div>
+								{/if}
+							</div>
 						</li>
 					{/if}
 				{/each}
@@ -604,70 +635,85 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
-		min-height: var(--hit-s);
+		min-height: var(--hit);
 	}
 	h2 {
 		margin: 0;
 		font: var(--t-strong);
 		white-space: nowrap;
 	}
-	.filters {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: 5px;
-		margin-left: auto;
-	}
-	.chip {
+	.show {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
-		min-height: 26px;
-		padding: 0 9px;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-round);
-		background: transparent;
-		color: var(--text);
-		font: var(--t-tiny);
-		white-space: nowrap;
-		cursor: pointer;
-	}
-	.chip:hover {
-		border-color: var(--control-line);
-		color: var(--text-strong);
-	}
-	.chip[aria-pressed='true'] {
-		background: var(--text-strong);
-		border-color: var(--text-strong);
-		color: var(--bg);
-	}
-	.chip .c {
+		gap: var(--space-2);
+		margin-left: auto;
+		font: var(--t-label);
 		color: var(--text-2);
 	}
-	.chip[aria-pressed='true'] .c {
-		color: var(--bg);
+	.show :global(.ui-field) {
+		width: 11.5rem;
+		min-height: var(--hit-s);
+		padding: 0 10px 0 12px;
+		font: var(--t-label);
 	}
+
+	/* ---- One anatomy for every entry (owner, 17 Dec). Icon 24 px + 8 px gap: cards and
+	   buttons line up 32 px in, under the words. */
 	.feed {
 		list-style: none;
 		margin: 0;
 		padding: 0;
+		display: grid;
+		gap: var(--space-3);
 	}
 	.day {
-		padding: var(--space-3) 0 var(--space-1);
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding-top: var(--space-2);
 		font: var(--t-tiny);
 		color: var(--text-2);
 	}
-	.ev {
+	.day::after {
+		content: '';
+		flex: 1;
+		height: 1px;
+		background: var(--border);
+	}
+	.entry {
+		display: flex;
+		min-width: 0;
+	}
+	.entry[data-side='ours'] {
+		justify-content: flex-end;
+	}
+	.col {
 		display: grid;
-		grid-template-columns: 24px minmax(0, 1fr) auto;
-		gap: 2px var(--space-2);
-		align-items: start;
-		padding: 7px 0 8px;
-		border-bottom: 1px solid var(--border);
+		gap: var(--space-1);
+		width: 100%;
+		min-width: 0;
+	}
+	/* A message is as wide as its words, up to most of the column. */
+	.entry:is([data-side='ours'], [data-side='theirs']) > .col {
+		width: auto;
+		max-width: 80%;
+	}
+	.eh {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.entry[data-side='ours'] > .col > .eh {
+		flex-direction: row-reverse;
 	}
 	.ic {
 		width: 24px;
 		height: 24px;
+		flex: none;
 		border-radius: 50%;
 		background: var(--surface-2);
 		color: var(--text-2);
@@ -675,33 +721,102 @@
 		align-items: center;
 		justify-content: center;
 	}
-	.t {
+	.ti {
 		min-width: 0;
-		padding-top: 2px;
 		color: var(--text-strong);
-		font: var(--t-label);
 		font-weight: 600;
 		overflow-wrap: anywhere;
 	}
-	.t .d {
+	.de {
 		font-weight: 400;
 		color: var(--text);
 	}
-	.when {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-1);
-		padding-top: 3px;
+	.wh {
+		margin-left: auto;
+		padding-left: var(--space-2);
 		font: var(--t-tiny);
 		color: var(--text-2);
 		white-space: nowrap;
 	}
+	.entry[data-side='ours'] > .col > .eh .wh {
+		margin-left: 0;
+		margin-right: auto;
+		padding-left: 0;
+		padding-right: var(--space-2);
+	}
+	/* The words: one card shape for all. Theirs on a plain surface, ours in a faint green (like
+	   WhatsApp; the side carries it, the colour only helps), notes and remarks outlined. */
+	.card {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-1);
+		justify-self: start;
+		max-width: calc(100% - 32px);
+		min-width: 0;
+		margin-left: 32px;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		color: var(--text);
+		font: var(--t-label);
+		font-weight: 400;
+		overflow-wrap: anywhere;
+	}
+	.entry[data-side='theirs'] > .col > .card {
+		border-color: transparent;
+		border-top-left-radius: var(--space-1);
+		background: var(--surface-2);
+	}
+	.entry[data-side='ours'] > .col > .card {
+		justify-self: end;
+		margin-left: 0;
+		margin-right: 32px;
+		border-color: transparent;
+		border-top-right-radius: var(--space-1);
+		background: color-mix(in srgb, var(--success) 16%, var(--surface-1));
+	}
+	.sub {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.text {
+		min-width: 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	/* The entry's own buttons, under its words, on its side. */
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-left: 32px;
+		min-width: 0;
+		font: var(--t-label);
+		font-weight: 400;
+	}
+	.entry[data-side='ours'] > .col > .acts {
+		justify-content: flex-end;
+		margin-left: 0;
+		margin-right: 32px;
+	}
+	.acts .btn.text.small {
+		padding-inline: 0;
+	}
+	.edit {
+		display: grid;
+		gap: var(--space-2);
+		margin-left: 32px;
+	}
+	.edit .acts {
+		margin-left: 0;
+	}
 	/* Your entries' "…" is quiet until the row is pointed at or focused. */
-	.ev .more {
+	.entry .more {
 		opacity: 0.55;
 	}
-	.ev:hover .more,
-	.ev:focus-within .more,
+	.entry:hover .more,
+	.entry:focus-within .more,
 	.more[aria-expanded='true'] {
 		opacity: 1;
 	}
@@ -709,86 +824,7 @@
 		width: 24px;
 		height: 24px;
 		min-height: 24px;
-		margin: -3px 0;
-	}
-	.body {
-		grid-column: 2 / 4;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-1) var(--space-2);
-		min-width: 0;
-		color: var(--text);
-		font: var(--t-label);
-		font-weight: 400;
-	}
-	.body.edit {
-		display: grid;
-	}
-	.text {
-		min-width: 0;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	/* Messages and emails (owner, 17 Dec): bubbles, theirs on the left on a plain surface, ours on
-	   the right in a faint green, like WhatsApp. The side carries it; the colour only helps. */
-	.msg {
-		display: flex;
-		padding: 5px 0;
-	}
-	.msg[data-side='ours'] {
-		justify-content: flex-end;
-	}
-	.say {
-		display: grid;
-		justify-items: start;
-		gap: 2px;
-		max-width: 80%;
-		min-width: 0;
-	}
-	.msg[data-side='ours'] .say {
-		justify-items: end;
-	}
-	.meta {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-1);
-		font: var(--t-tiny);
-		color: var(--text-2);
-	}
-	.mi {
-		display: inline-flex;
-	}
-	.bubble {
-		display: grid;
-		justify-items: start;
-		gap: var(--space-1);
-		max-width: 100%;
-		min-width: 0;
-		padding: 6px 10px;
-		border-radius: var(--radius-card);
-		border-top-left-radius: var(--space-1);
-		background: var(--surface-2);
-		color: var(--text);
-		font: var(--t-label);
-		font-weight: 400;
-		overflow-wrap: anywhere;
-	}
-	.msg[data-side='ours'] .bubble {
-		border-top-left-radius: var(--radius-card);
-		border-top-right-radius: var(--space-1);
-		background: color-mix(in srgb, var(--success) 16%, var(--surface-1));
-	}
-	.bubble .head {
-		color: var(--text-strong);
-		font-weight: 600;
-	}
-	.bubble .head .d {
-		font-weight: 400;
-		color: var(--text);
-	}
-	.say .problem {
-		font: var(--t-tiny);
+		margin: -3px 0 -3px calc(-1 * var(--space-1));
 	}
 	.sr {
 		position: absolute;
@@ -797,27 +833,14 @@
 		overflow: hidden;
 		clip-path: inset(50%);
 	}
-	/* A long WhatsApp run, folded: one block, the last three shown. */
-	.run {
-		padding: var(--space-1) 0 var(--space-2);
-		border-bottom: 1px solid var(--border);
-	}
-	.run-head {
-		display: flex;
-		align-items: center;
-		gap: var(--space-1);
-		margin: 0;
-		padding-top: var(--space-1);
-		font: var(--t-tiny);
-		color: var(--text-2);
-	}
+	/* A long WhatsApp run, folded: one entry, its messages on a thread line under its icon. */
 	.run-items {
 		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.run-toggle {
-		margin-top: var(--space-1);
+		display: grid;
+		gap: var(--space-3);
+		margin: var(--space-1) 0 0 11px;
+		padding: 0 0 0 20px;
+		border-left: 1px solid var(--border);
 	}
 	.clamp {
 		display: -webkit-box !important;
@@ -845,17 +868,6 @@
 	.problem {
 		color: var(--danger);
 	}
-	.row,
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2);
-	}
-	.actions {
-		grid-column: 2 / 4;
-		padding-top: var(--space-1);
-	}
 	.ask span {
 		color: var(--text-strong);
 	}
@@ -872,17 +884,16 @@
 			overflow: hidden;
 			clip-path: inset(50%);
 		}
-		.head {
-			flex-wrap: wrap;
-		}
-		.filters {
+		.show {
 			margin-left: 0;
-			justify-content: flex-start;
+			width: 100%;
 		}
-		.chip {
-			min-height: 36px;
-			padding: 0 12px;
-			font: var(--t-label);
+		.show :global(.ui-field) {
+			flex: 1;
+			width: auto;
+		}
+		.entry:is([data-side='ours'], [data-side='theirs']) > .col {
+			max-width: 90%;
 		}
 		.more {
 			width: 36px;

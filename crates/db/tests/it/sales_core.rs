@@ -745,6 +745,181 @@ async fn a_rep_reads_the_brochure(pool: PgPool) {
     assert_eq!(n.rows_affected(), 0);
 }
 
+/// 17 Dec: a template's files (the brochure PDF on "Brochure") are read by every sales user and
+/// changed only by holders of sales.settings; nobody outside sales sees them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_sales_user_reads_template_files_and_only_the_lead_changes_them(pool: PgPool) {
+    use db::sales::attachments::{self, AttachmentKind, NewAttachment};
+    use db::sales::google::templates;
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let now = t(9);
+    let (template, file) = with_user(&db.app, w.lead, async |c| {
+        // The studio's "Brochure" (named on the lead page only once it has a file).
+        let template = sqlx::query_scalar::<_, uuid::Uuid>(
+            "select id from app.sales_email_templates where name = 'Brochure'",
+        )
+        .fetch_one(&mut *c)
+        .await?;
+        let row = attachments::create(
+            c,
+            &NewAttachment {
+                studio: w.studio,
+                kind: AttachmentKind::TemplateFile,
+                file_name: "Brochure.pdf".into(),
+                content_type: "application/pdf".into(),
+                bytes: 10,
+                person: None,
+                ref_id: Some(template),
+                created_by: Some(w.lead),
+            },
+        )
+        .await?;
+        templates::add_file(c, w.studio, template, row.id, now).await?;
+        Ok::<_, sqlx::Error>((template, row.id))
+    })
+    .await
+    .unwrap();
+    // With its file, a rep's lead page names it.
+    let named = with_user(&db.app, w.rep_a, async |c| {
+        templates::brochure_template_id(c).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(named, Some(template));
+    let seen = with_user(&db.app, w.rep_a, async |c| {
+        templates::files_of(c, &[template]).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen.iter().map(|f| f.id).collect::<Vec<_>>(), [file]);
+    let artist = with_user(&db.app, w.artist, async |c| {
+        templates::files_of(c, &[template]).await
+    })
+    .await
+    .unwrap();
+    assert!(artist.is_empty());
+    // A rep cannot take it off.
+    let removed = with_user(&db.app, w.rep_a, async |c| {
+        templates::remove_file(c, template, file).await
+    })
+    .await
+    .unwrap();
+    assert!(!removed);
+    // The lead takes it off; the file is not in use any more.
+    let gone = with_user(&db.app, w.lead, async |c| {
+        let removed = templates::remove_file(c, template, file).await?;
+        Ok::<_, sqlx::Error>((removed, templates::file_in_use(c, file).await?))
+    })
+    .await
+    .unwrap();
+    assert_eq!(gone, (true, false));
+    // A rep cannot put one on.
+    let added = with_user(&db.app, w.rep_a, async |c| {
+        templates::add_file(c, w.studio, template, file, now).await
+    })
+    .await;
+    assert!(added.is_err(), "a rep added a file");
+}
+
+/// Review of 17 Dec (8): a holder of sales.settings who did not add a template's file (and does
+/// not see every sales record) can still remove it: no orphan file is left behind.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_settings_holder_removes_a_file_someone_else_added(pool: PgPool) {
+    use db::roles::seed_builtin_roles;
+    use db::sales::attachments::{self, AttachmentKind, NewAttachment};
+    use db::sales::google::templates;
+    use domain::capability::Cap;
+    let db = TestDb::new(pool).await.unwrap();
+    let studio = db.studio("Xperienz").await.unwrap();
+    let w = {
+        let mut c = db.admin.acquire().await.unwrap();
+        let roles = seed_builtin_roles(&mut c, studio.id).await.unwrap();
+        fx::world_in(&studio, &mut c, roles).await.unwrap()
+    };
+    let role: uuid::Uuid = sqlx::query_scalar(
+        "insert into app.roles (studio_id, side, name, project_scope, area) \
+         values ($1, 'studio', 'Sales settings only', 'all', 'sales') returning id",
+    )
+    .bind(w.studio.as_uuid())
+    .fetch_one(&db.admin)
+    .await
+    .unwrap();
+    let role = domain::ids::RoleId(role);
+    studio
+        .set_role_caps(role, &[Cap::SalesUse, Cap::SalesSettings])
+        .await
+        .unwrap();
+    let keeper = fx::sales_user(&studio, "Kiran Keeper", "kiran@xperie.nz", role)
+        .await
+        .unwrap();
+    let now = t(9);
+    let (template, file) = with_user(&db.app, w.lead, async |c| {
+        let template = sqlx::query_scalar::<_, uuid::Uuid>(
+            "select id from app.sales_email_templates where name = 'Brochure'",
+        )
+        .fetch_one(&mut *c)
+        .await?;
+        let row = attachments::create(
+            c,
+            &NewAttachment {
+                studio: w.studio,
+                kind: AttachmentKind::TemplateFile,
+                file_name: "Brochure.pdf".into(),
+                content_type: "application/pdf".into(),
+                bytes: 10,
+                person: None,
+                ref_id: Some(template),
+                created_by: Some(w.lead),
+            },
+        )
+        .await?;
+        templates::add_file(c, w.studio, template, row.id, now).await?;
+        Ok::<_, sqlx::Error>((template, row.id))
+    })
+    .await
+    .unwrap();
+    let gone = with_user(&db.app, keeper, async |c| {
+        let off = templates::remove_file(c, template, file).await?;
+        let row = attachments::delete(c, file).await?;
+        Ok::<_, sqlx::Error>((off, row.map(|r| r.id)))
+    })
+    .await
+    .unwrap();
+    assert_eq!(gone, (true, Some(file)));
+    let left: i64 = sqlx::query_scalar("select count(*) from app.sales_attachments where id = $1")
+        .bind(file)
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    // A rep (no sales.settings) still cannot delete one.
+    let other = with_user(&db.app, w.lead, async |c| {
+        attachments::create(
+            c,
+            &NewAttachment {
+                studio: w.studio,
+                kind: AttachmentKind::TemplateFile,
+                file_name: "Rates.pdf".into(),
+                content_type: "application/pdf".into(),
+                bytes: 10,
+                person: None,
+                ref_id: Some(template),
+                created_by: Some(w.lead),
+            },
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let by_rep = with_user(&db.app, w.rep_a, async |c| {
+        attachments::delete(c, other.id).await
+    })
+    .await
+    .unwrap();
+    assert!(by_rep.is_none());
+}
+
 /// Picking the same status again does not reset the attempt count (only a change does).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {

@@ -553,11 +553,11 @@ async fn a_rounds_calls_go_first_then_their_results(pool: PgPool) {
             "result list_projects"
         ]
     );
-    // Room to answer after thinking.
+    // Room to answer after thinking: a whole project's calls fit; a low temperature.
     let req = &w.h.gemini.requests()[0];
     assert_eq!(
-        (req.max_output_tokens, req.thinking_budget),
-        (2_048, Some(512))
+        (req.max_output_tokens, req.thinking_budget, req.temperature),
+        (8_192, Some(1_024), Some(0.2))
     );
 }
 

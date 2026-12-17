@@ -1,0 +1,35 @@
+{
+  "id": "missing-company",
+  "category": "missing",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "New product film called Spring launch, delivery 26 Feb 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "asks_for": [
+      "company"
+    ],
+    "delivery_date": "2027-02-26",
+    "template": "Product film"
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "name": "Spring launch",
+            "delivery_date": "2027-02-26",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "I've started Spring launch on the Product film template, delivering Fri 26 Feb 2027. Which client company is it for?"
+    }
+  ]
+}

@@ -34,10 +34,18 @@ pub const MY_WORK: &str = "my_work";
 pub const SCHEDULE: &str = "schedule";
 pub const PROJECT_COMMENTS: &str = "project_comments";
 pub const PICK_GUIDE: &str = "pick_guide";
+pub const LIST_TEMPLATES: &str = "list_templates";
+pub const FIND_COMPANY: &str = "find_company";
+pub const ASSIGNABLE_PEOPLE: &str = "assignable_people";
+pub const CLIENT_ROLES: &str = "client_roles";
 
 /// The change tools' names (part of the contract with the web and the tests). Each proposes one
 /// line on a card; its arguments are the target route's path ids and request body
 /// (`api::assistant::cards::request_of` maps them).
+///
+/// `create_project` is never offered (the owner's "draft only", 17 Dec 2026): a new project is
+/// drafted (`draft_project`) and created by the person on the Create screen. The name stays for
+/// the cards stored before, which still show and apply.
 pub const CREATE_PROJECT: &str = "create_project";
 pub const SET_MILESTONE_DATES: &str = "set_milestone_dates";
 pub const ASSIGN_PEOPLE: &str = "assign_people";
@@ -46,10 +54,30 @@ pub const SEND_PLAN: &str = "send_plan";
 pub const ASSIGN_COMMENTS: &str = "assign_comments";
 pub const MOVE_DATES: &str = "move_dates";
 pub const SET_MY_STATUS: &str = "set_my_status";
+pub const ADD_MILESTONE: &str = "add_milestone";
+pub const RENAME_MILESTONE: &str = "rename_milestone";
+pub const REMOVE_MILESTONE: &str = "remove_milestone";
+pub const APPLY_TEMPLATE: &str = "apply_template";
+pub const SET_SHARING: &str = "set_sharing";
+pub const UPDATE_PROJECT: &str = "update_project";
 
 /// What a line of each tool gives the lines after it, as `"$N.<key>"`: `(tool, key)`. A new
-/// project's id is its `project_id`.
-pub const RESULT_KEYS: &[(&str, &str)] = &[(CREATE_PROJECT, "project_id")];
+/// milestone's id is its `milestone_id`; a new project's `project_id` only on cards stored before
+/// `create_project` stopped being offered.
+pub const RESULT_KEYS: &[(&str, &str)] = &[
+    (CREATE_PROJECT, "project_id"),
+    (ADD_MILESTONE, "milestone_id"),
+];
+
+/// The change tools that act on one milestone: it is named by `milestone_id` (an id, or
+/// `"$N.milestone_id"` for the one line `N` adds) or by `milestone_name` (its name on the
+/// project; the way to name a milestone of a project this card creates).
+pub const MILESTONE_TOOLS: &[&str] = &[
+    SET_MILESTONE_DATES,
+    ASSIGN_PEOPLE,
+    RENAME_MILESTONE,
+    REMOVE_MILESTONE,
+];
 
 /// The arguments the server fills in from what the person sees when it makes the card, beyond
 /// what the model is offered: the dates (and people) a date change expects, so a change made
@@ -99,9 +127,36 @@ fn project_id() -> serde_json::Value {
 
 /// A project id that may also be an earlier line's new project.
 fn target_project() -> serde_json::Value {
+    text("The project's id (a UUID from list_projects or the page).")
+}
+
+/// The milestone a line acts on: by id, by an earlier line's new milestone, or by name.
+fn milestone_id() -> serde_json::Value {
     text(
-        "The project's id (a UUID from list_projects or the page), or \"$N.project_id\" for the project that step N of this card creates.",
+        "The milestone's id (from project_overview), or \"$N.milestone_id\" for the milestone that step N of this card adds. Give this or milestone_name.",
     )
+}
+
+fn milestone_name() -> serde_json::Value {
+    text(
+        "The milestone's name on the project, instead of milestone_id (one an earlier step of this card adds included).",
+    )
+}
+
+fn kind() -> serde_json::Value {
+    json!({
+        "type": "string",
+        "enum": ["internal", "review", "delivery"],
+        "description": "internal: studio work the client does not see; review: the client reviews it; delivery: the final delivery (one per project)."
+    })
+}
+
+fn rounds() -> serde_json::Value {
+    json!({ "type": "integer", "description": "Feedback rounds allowed, 0 to 20." })
+}
+
+fn send_mode() -> serde_json::Value {
+    json!({ "type": "string", "enum": ["any_member", "client_lead_only"], "description": "Who at the client may send feedback." })
 }
 
 /// The change tools a person holding `caps` may be offered, each with the capability its route
@@ -109,38 +164,6 @@ fn target_project() -> serde_json::Value {
 fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     let has = |c: Cap| caps.contains(c);
     let sees_projects = has(Cap::ProjectView);
-    if has(Cap::ProjectCreate) {
-        out.push(change(
-            CREATE_PROJECT,
-            "Propose a new project. Its milestones are spread back from the delivery date over working days (from the template when one is given); a first client person may be added.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "company_id": text("The client company's id. Give this or company_name, not both."),
-                    "company_name": text("The client company's name; a new company is made if the studio has none by this name."),
-                    "name": text("The project's name."),
-                    "code": text("A short code such as KEST-26-1; left out, one is made."),
-                    "job_type": text("The kind of job, such as Product film."),
-                    "round_limit": { "type": "integer", "description": "Feedback rounds allowed; 3 if left out." },
-                    "feedback_send_mode": { "type": "string", "enum": ["any_member", "client_lead_only"], "description": "Who at the client may send feedback." },
-                    "template_id": text("A saved milestone list's id."),
-                    "delivery_date": day("The day the client gets the final files,"),
-                    "client_person": {
-                        "type": "object",
-                        "description": "The first person at the client, invited with the project.",
-                        "properties": {
-                            "name": text("Their name."),
-                            "contact": text("Their email address or phone number."),
-                            "role_id": text("A client role's id; Client lead if left out."),
-                            "send_now": { "type": "boolean", "description": "Send the invitation now; otherwise it goes with the plan." }
-                        },
-                        "required": ["name", "contact"]
-                    }
-                },
-                "required": ["name"]
-            }),
-        ));
-    }
     if sees_projects && has(Cap::MilestoneEdit) {
         out.push(change(
             SET_MILESTONE_DATES,
@@ -148,14 +171,72 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
             json!({
                 "type": "object",
                 "properties": {
-                    "project_id": project_id(),
-                    "milestone_id": text("The milestone's id (from project_overview)."),
+                    "project_id": target_project(),
+                    "milestone_id": milestone_id(),
+                    "milestone_name": milestone_name(),
                     "planned_start": day("The new first day,"),
                     "planned_end": day("The new last day,")
                 },
-                "required": ["project_id", "milestone_id"]
+                "required": ["project_id"]
             }),
         ));
+        out.push(change(
+            ADD_MILESTONE,
+            "Propose adding a milestone to a project's plan, with its dates. Later steps of the card name it as \"$N.milestone_id\".",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project_id": target_project(),
+                    "name": text("The milestone's name."),
+                    "kind": kind(),
+                    "planned_start": day("Its first day,"),
+                    "planned_end": day("Its last day,")
+                },
+                "required": ["project_id", "name", "kind", "planned_start", "planned_end"]
+            }),
+        ));
+        out.push(change(
+            RENAME_MILESTONE,
+            "Propose a new name, or a new kind, for one milestone.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project_id": target_project(),
+                    "milestone_id": milestone_id(),
+                    "milestone_name": milestone_name(),
+                    "new_name": text("The new name."),
+                    "kind": kind()
+                },
+                "required": ["project_id"]
+            }),
+        ));
+        out.push(change(
+            REMOVE_MILESTONE,
+            "Propose removing one milestone, with its tasks, from a project's plan. A milestone with a date the client agreed cannot be removed.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project_id": target_project(),
+                    "milestone_id": milestone_id(),
+                    "milestone_name": milestone_name()
+                },
+                "required": ["project_id"]
+            }),
+        ));
+        if has(Cap::ProjectCreate) {
+            out.push(change(
+                APPLY_TEMPLATE,
+                "Propose starting an empty project's plan from a template (from list_templates). Only a project with no milestones yet.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "project_id": target_project(),
+                        "template_id": text("The template's id from list_templates.")
+                    },
+                    "required": ["project_id", "template_id"]
+                }),
+            ));
+        }
     }
     if sees_projects && has(Cap::TaskAssign) {
         out.push(change(
@@ -164,18 +245,19 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
             json!({
                 "type": "object",
                 "properties": {
-                    "project_id": project_id(),
-                    "milestone_id": text("The milestone's id (from project_overview)."),
-                    "user_ids": { "type": "array", "items": { "type": "string" }, "description": "The studio people's ids (from project_overview)." }
+                    "project_id": target_project(),
+                    "milestone_id": milestone_id(),
+                    "milestone_name": milestone_name(),
+                    "user_ids": { "type": "array", "items": { "type": "string" }, "description": "The studio people's ids (from assignable_people or project_overview)." }
                 },
-                "required": ["project_id", "milestone_id", "user_ids"]
+                "required": ["project_id", "user_ids"]
             }),
         ));
     }
     if sees_projects && has(Cap::ClientInvite) {
         out.push(change(
             INVITE_CLIENT,
-            "Propose inviting a person at the client to a project. The invitation is sent as soon as this step runs.",
+            "Propose inviting a person at the client to a project. The invitation is sent as soon as this step runs. Only with an email or phone number the person gave.",
             json!({
                 "type": "object",
                 "properties": {
@@ -183,7 +265,7 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
                     "display_name": text("Their name."),
                     "email": text("Their email address. Give this or phone."),
                     "phone": text("Their phone number. Give this or email."),
-                    "role_id": text("A client role's id; Client lead if left out.")
+                    "role_id": text("A client role's id from client_roles; Client lead if left out.")
                 },
                 "required": ["project_id", "display_name"]
             }),
@@ -192,10 +274,42 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     if sees_projects && has(Cap::PlanSend) {
         out.push(change(
             SEND_PLAN,
-            "Propose sending the project's plan to the client to confirm.",
+            "Propose sending the project's plan to the client to confirm. Only when the person asks for it.",
             json!({
                 "type": "object",
                 "properties": { "project_id": target_project() },
+                "required": ["project_id"]
+            }),
+        ));
+    }
+    if sees_projects && has(Cap::VersionShare) {
+        out.push(change(
+            SET_SHARING,
+            "Propose who shares review versions with the client (artists their own, or only those who share for the studio) and whether a colleague's QC comes first. What is left out stays as it is.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project_id": target_project(),
+                    "share_by": { "type": "string", "enum": ["artist", "lead"], "description": "artist: artists share their own review versions; lead: only people who share for the studio do." },
+                    "qc_required": { "type": "boolean", "description": "Sharing waits for a colleague's QC." }
+                },
+                "required": ["project_id"]
+            }),
+        ));
+    }
+    if sees_projects && has(Cap::ProjectEdit) {
+        out.push(change(
+            UPDATE_PROJECT,
+            "Propose new project details: its name, kind of job, feedback rounds or who at the client sends feedback. What is left out stays as it is.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project_id": target_project(),
+                    "name": text("The new name."),
+                    "job_type": text("The kind of job, such as Product film."),
+                    "round_limit": rounds(),
+                    "feedback_send_mode": send_mode()
+                },
                 "required": ["project_id"]
             }),
         ));
@@ -219,7 +333,7 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     if sees_projects && has(Cap::ScheduleEdit) && (has(Cap::MilestoneEdit) || has(Cap::TaskEdit)) {
         out.push(change(
             MOVE_DATES,
-            "Propose moving a milestone or a task to new dates, as dragging it on the schedule does (a milestone's tasks move with it).",
+            "Propose moving a milestone or a task of an existing project to new dates, as dragging it on the schedule does (a milestone's tasks move with it).",
             json!({
                 "type": "object",
                 "properties": {
@@ -319,6 +433,42 @@ pub fn catalogue(caps: &CapSet) -> Vec<ToolSpec> {
             })),
         ));
     }
+    if caps.contains(Cap::ProjectCreate) {
+        out.push(read(
+            LIST_TEMPLATES,
+            "The studio's plan templates: each one's name, its milestones (name, kind, usual working days) and whether it is the last one used (the usual choice).",
+            None,
+        ));
+        out.push(read(
+            FIND_COMPANY,
+            "Search the companies the person can see by name: existing clients, and prospects sales holds (a prospect becomes a client when a project is made for it). Up to 8 matches, each with its id and stage.",
+            Some(json!({
+                "type": "object",
+                "properties": { "name": text("The company's name, or part of it.") },
+                "required": ["name"]
+            })),
+        ));
+    }
+    if sees_projects && caps.contains(Cap::TaskAssign) {
+        out.push(read(
+            ASSIGNABLE_PEOPLE,
+            "The studio people work can be given to, with their role and how busy they are (busy days of the next 5 working days, the first free day). Staff only, unless a name is given: freelancers are listed only when the person names one.",
+            Some(json!({
+                "type": "object",
+                "properties": {
+                    "project_id": text("The project's id, when it exists already (the same list as its people picker). Left out for a new project."),
+                    "name": text("A name the person gave, or part of it: finds that person, freelancers included.")
+                }
+            })),
+        ));
+    }
+    if sees_projects && caps.contains(Cap::ClientInvite) {
+        out.push(read(
+            CLIENT_ROLES,
+            "The roles a person at the client can have (Client lead, reviewer, ...), with what each may do.",
+            None,
+        ));
+    }
     out.push(read(
         PICK_GUIDE,
         "Offer one of the walk-throughs listed for this page, by its id. The person gets a Show me button that walks them through it on the screen.",
@@ -375,21 +525,36 @@ mod tests {
             names(&caps)
         };
         let pairs = [
-            (Cap::ProjectCreate, CREATE_PROJECT),
             (Cap::MilestoneEdit, SET_MILESTONE_DATES),
             (Cap::TaskAssign, ASSIGN_PEOPLE),
             (Cap::ClientInvite, INVITE_CLIENT),
             (Cap::PlanSend, SEND_PLAN),
             (Cap::CommentAssign, ASSIGN_COMMENTS),
             (Cap::WorkStatusOwn, SET_MY_STATUS),
+            (Cap::MilestoneEdit, ADD_MILESTONE),
+            (Cap::MilestoneEdit, RENAME_MILESTONE),
+            (Cap::MilestoneEdit, REMOVE_MILESTONE),
+            (Cap::VersionShare, SET_SHARING),
+            (Cap::ProjectEdit, UPDATE_PROJECT),
+            // The reads behind them.
+            (Cap::ProjectCreate, LIST_TEMPLATES),
+            (Cap::ProjectCreate, FIND_COMPANY),
+            (Cap::TaskAssign, ASSIGNABLE_PEOPLE),
+            (Cap::ClientInvite, CLIENT_ROLES),
         ];
         for (cap, tool) in pairs {
             assert!(with(&[cap]).contains(&tool), "{tool} with {cap:?}");
             assert!(!with(&[]).contains(&tool), "{tool} without {cap:?}");
         }
-        // A project's changes need its view too; one's own status and a new project do not.
+        // A template goes on a project only with the list of templates to pick from.
+        assert!(!with(&[Cap::MilestoneEdit]).contains(&APPLY_TEMPLATE));
+        assert!(!with(&[Cap::ProjectCreate]).contains(&APPLY_TEMPLATE));
+        assert!(with(&[Cap::MilestoneEdit, Cap::ProjectCreate]).contains(&APPLY_TEMPLATE));
+        // A project's changes need its view too; one's own status does not.
         assert!(!names(&[Cap::PlanSend]).contains(&SEND_PLAN));
-        assert!(names(&[Cap::ProjectCreate]).contains(&CREATE_PROJECT));
+        // Draft only: a card never creates a project, whatever the rights.
+        let every: CapSet = Cap::iter().collect();
+        assert!(!catalogue(&every).iter().any(|t| t.name == CREATE_PROJECT));
         assert_eq!(
             names(&[Cap::WorkStatusOwn]),
             [MY_WORK, PICK_GUIDE, SET_MY_STATUS]
@@ -455,16 +620,27 @@ mod tests {
                 .map(|t| t.name)
                 .collect::<Vec<_>>(),
             [
-                CREATE_PROJECT,
                 SET_MILESTONE_DATES,
+                ADD_MILESTONE,
+                RENAME_MILESTONE,
+                REMOVE_MILESTONE,
+                APPLY_TEMPLATE,
                 ASSIGN_PEOPLE,
                 INVITE_CLIENT,
                 SEND_PLAN,
+                SET_SHARING,
+                UPDATE_PROJECT,
                 ASSIGN_COMMENTS,
                 MOVE_DATES,
                 SET_MY_STATUS
             ]
         );
+        // Each tool that acts on one milestone names it by id or by name.
+        for t in tools.iter().filter(|t| MILESTONE_TOOLS.contains(&t.name)) {
+            let props = t.params.as_ref().unwrap()["properties"].clone();
+            assert!(props.get("milestone_id").is_some(), "{}", t.name);
+            assert!(props.get("milestone_name").is_some(), "{}", t.name);
+        }
         for t in &tools {
             match &t.params {
                 Some(p) => {
@@ -477,7 +653,11 @@ mod tests {
                         t.name
                     );
                 }
-                None => assert!([LIST_PROJECTS, MY_WORK].contains(&t.name), "{}", t.name),
+                None => assert!(
+                    [LIST_PROJECTS, MY_WORK, LIST_TEMPLATES, CLIENT_ROLES].contains(&t.name),
+                    "{}",
+                    t.name
+                ),
             }
         }
     }

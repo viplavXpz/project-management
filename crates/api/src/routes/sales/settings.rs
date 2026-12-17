@@ -6,7 +6,8 @@
 //! the nine the tool relies on are renamed, re-coded and hidden but never removed.
 //!
 //! The follow-ups: how far ahead "Later today" puts a call-back, the WhatsApp template sent after
-//! the brochure, and who closes deals after a meeting (empty: nobody). Read and written with
+//! an email with files (the "Brochure" template's PDF), and who closes deals after a meeting
+//! (empty: nobody). Read and written with
 //! `sales.settings` only.
 
 use axum::{
@@ -368,8 +369,8 @@ async fn remove_status_route(
 pub struct FollowUpSettings {
     /// How many hours "Later today" puts a call-back ahead: 1 to 8 (default 3).
     pub later_today_hours: u8,
-    /// The WhatsApp template sent after the brochure: an active template's name (default
-    /// `cgi_call_followup`).
+    /// The WhatsApp template sent after an email with files (the brochure): an active template's
+    /// name (default `cgi_call_followup`).
     pub whatsapp_template: String,
     /// Who closes deals after a meeting: a sales user. `null`: nobody (leads stay with their rep).
     pub closer_id: Option<Uuid>,

@@ -69,8 +69,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/unarchive", post(unarchive))
 }
 
-const CODE_MAX_CHARS: usize = 40;
-const NAME_MAX_CHARS: usize = 120;
+pub(crate) const CODE_MAX_CHARS: usize = 40;
+pub(crate) const NAME_MAX_CHARS: usize = 120;
 const JOB_TYPE_MAX_CHARS: usize = 60;
 const ROUND_LIMIT_MAX: i32 = 20;
 
@@ -130,6 +130,9 @@ pub struct ProjectSummaryStudio {
     pub created_on: NaiveDate,
     /// UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`.
     pub milestone_order: String,
+    /// A few words about the brief, given when the project was created from a draft.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brief_note: Option<String>,
 }
 
 /// The agreed date that was missed: the client's one sentence about lateness (owner answer 5).
@@ -253,6 +256,7 @@ pub(crate) fn studio_view(
         turn_due_on: c.turn_due_on,
         client_overdue_days: c.client_overdue_days,
         created_on: row.created_on,
+        brief_note: row.brief_note,
     }
 }
 
@@ -591,7 +595,7 @@ pub struct CreatedProject {
     pub client_notified: bool,
 }
 
-fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError> {
+pub(crate) fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError> {
     let t = text.trim();
     if t.is_empty() || crate::scope::has_control(t) || t.chars().count() > max {
         return Err(ApiError::Unprocessable(code));
@@ -599,7 +603,7 @@ fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError>
     Ok(t.to_string())
 }
 
-fn send_mode(text: &str) -> Result<&'static str, ApiError> {
+pub(crate) fn send_mode(text: &str) -> Result<&'static str, ApiError> {
     match text {
         "any_member" => Ok("any_member"),
         "client_lead_only" => Ok("client_lead_only"),
@@ -607,7 +611,7 @@ fn send_mode(text: &str) -> Result<&'static str, ApiError> {
     }
 }
 
-fn round_limit(n: i32) -> Result<i32, ApiError> {
+pub(crate) fn round_limit(n: i32) -> Result<i32, ApiError> {
     if (0..=ROUND_LIMIT_MAX).contains(&n) {
         Ok(n)
     } else {
@@ -615,7 +619,7 @@ fn round_limit(n: i32) -> Result<i32, ApiError> {
     }
 }
 
-fn job_type(text: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn job_type(text: &str) -> Result<Option<String>, ApiError> {
     let t = text.trim();
     if t.is_empty() {
         return Ok(None);
@@ -676,7 +680,7 @@ async fn create(
             // The project does not exist yet: its creator will be on it (an artist joins what they
             // make), so the role's own rights decide here.
             require_in(&as_creator(&p, id), Cap::ClientInvite, id)?;
-            let person = checked_person(&state, person)?;
+            let person = checked_person(&state.config.google_workspace_domain, person)?;
             // Counted whatever becomes of the project, as on the invitation route: in its own
             // transaction, so a refusal below does not give the attempt back.
             let allowed = with_user(&state.db, p.user_id, async |c| {
@@ -804,7 +808,7 @@ async fn create(
 
 /// The principal as it stands once it has made `project`: a role that reaches only the projects
 /// it is on is on this one (`db::projects::join_created`), with the role's own rights.
-fn as_creator(p: &Principal, project: ProjectId) -> Principal {
+pub(crate) fn as_creator(p: &Principal, project: ProjectId) -> Principal {
     let mut mine = p.clone();
     if let Some(role) = &p.studio_role
         && role.scope == ProjectScope::Assigned
@@ -881,7 +885,7 @@ async fn company_for(
 }
 
 /// A prospect given a project becomes a client (once), with an audit entry.
-async fn became_client(
+pub(crate) async fn became_client(
     c: &mut PgConnection,
     p: &Principal,
     company: &db::companies::Company,
@@ -940,19 +944,12 @@ async fn dated_plan(
         }
         vec![(delivery, delivery)]
     } else {
-        // Everything up to the delivery shares the time; a milestone a template lists after the
-        // delivery happens on that day.
-        let upto = items
-            .iter()
-            .position(|i| i.kind == MilestoneKind::Delivery)
-            .map_or(items.len(), |i| i + 1);
-        let lengths: Vec<Option<i32>> = items[..upto].iter().map(|i| i.length_days).collect();
-        let spread = spread_back(&lengths, today, delivery, &cal);
-        if spread.too_soon {
+        let kinds: Vec<(MilestoneKind, Option<i32>)> =
+            items.iter().map(|i| (i.kind, i.length_days)).collect();
+        let (dates, too_soon) = spread_plan(&kinds, today, delivery, &cal);
+        if too_soon {
             warnings.push("delivery_too_soon".to_string());
         }
-        let mut dates = spread.dates;
-        dates.resize(items.len(), (delivery, delivery));
         dates
     };
     if !cal.is_working(delivery) {
@@ -974,16 +971,42 @@ async fn dated_plan(
     Ok(warnings)
 }
 
+/// The dates of a new plan's milestones (`(kind, length in working days)` each, in plan order),
+/// worked back from the delivery over the studio's working days; and whether the time is too
+/// short. Everything up to the delivery shares the time; a milestone listed after the delivery
+/// happens on that day. The Create form's plan and the project draft's (`routes::project_draft`)
+/// are dated the same way.
+pub(crate) fn spread_plan(
+    items: &[(MilestoneKind, Option<i32>)],
+    today: NaiveDate,
+    delivery: NaiveDate,
+    cal: &Calendar<'_>,
+) -> (Vec<(NaiveDate, NaiveDate)>, bool) {
+    let upto = items
+        .iter()
+        .position(|(kind, _)| *kind == MilestoneKind::Delivery)
+        .map_or(items.len(), |i| i + 1);
+    let lengths: Vec<Option<i32>> = items[..upto].iter().map(|(_, l)| *l).collect();
+    let spread = spread_back(&lengths, today, delivery, cal);
+    let mut dates = spread.dates;
+    dates.resize(items.len(), (delivery, delivery));
+    (dates, spread.too_soon)
+}
+
 /// A client person whose name and contact are in order.
-struct Person {
-    name: String,
-    identifier: Identifier,
-    role: Option<RoleId>,
-    send_now: bool,
+#[derive(Debug, Clone)]
+pub(crate) struct Person {
+    pub(crate) name: String,
+    pub(crate) identifier: Identifier,
+    pub(crate) role: Option<RoleId>,
+    pub(crate) send_now: bool,
 }
 
 /// The same checks as the invitation route, before anything is written.
-fn checked_person(state: &AppState, person: &ClientPerson) -> Result<Person, ApiError> {
+pub(crate) fn checked_person(
+    workspace_domain: &str,
+    person: &ClientPerson,
+) -> Result<Person, ApiError> {
     let name = super::invitations::display_name(&person.name)?;
     let invalid = ApiError::Unprocessable("invalid_identifier");
     if person.contact.contains('\0') {
@@ -992,7 +1015,7 @@ fn checked_person(state: &AppState, person: &ClientPerson) -> Result<Person, Api
     let identifier = normalise_identifier(&person.contact, super::auth::DEFAULT_PHONE_REGION)
         .map_err(|_| invalid)?;
     if let Identifier::Email(e) = &identifier
-        && super::invitations::in_workspace_domain(e, &state.config.google_workspace_domain)
+        && super::invitations::in_workspace_domain(e, workspace_domain)
     {
         return Err(ApiError::Unprocessable("workspace_address"));
     }
@@ -1004,7 +1027,7 @@ fn checked_person(state: &AppState, person: &ClientPerson) -> Result<Person, Api
     })
 }
 
-async fn invite_person(
+pub(crate) async fn invite_person(
     c: &mut PgConnection,
     p: &Principal,
     project: ProjectId,
@@ -1244,6 +1267,8 @@ enum ProjectListDoc {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
 #[allow(dead_code)]
+// Never built: it only names the two shapes for the contract.
+#[allow(clippy::large_enum_variant)]
 enum ProjectDetailDoc {
     Studio(ProjectSummaryStudio),
     Client(ProjectSummaryClient),

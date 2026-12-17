@@ -10,7 +10,7 @@
 	// Activity are two tabs, the lead's own bar (Call · Log outcome · …) takes the place of the
 	// app's bottom menu, and the outcome is a sheet. The call (the dock, the card) lives in the app
 	// layout, so moving from lead to lead never cuts it.
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onLive } from '$lib/live/connection.svelte';
@@ -34,7 +34,9 @@
 	import QueueBar from '$lib/sales/day/QueueBar.svelte';
 	import { shouldAutoCall, triesLine } from '$lib/sales/day/today';
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
-	import SendBrochure from '$lib/sales/google/SendBrochure.svelte';
+	import { requestTemplate } from '$lib/sales/google/compose-request.svelte';
+	import { canBook, meetingPreset as presetOf } from '$lib/sales/google/book-meeting';
+	import { emailBrochure as brochureState } from '$lib/sales/google/brochure';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
@@ -92,7 +94,6 @@
 	let editAt = $state<'contact' | 'company' | null>(null);
 	let keysOpen = $state(false);
 	let addingLead = $state(false);
-	let brochure: ReturnType<typeof SendBrochure> | undefined = $state();
 	// "Find number and email" (Apollo) for this one lead (17 Dec): the sales lead and Admins, who
 	// may spend credits (`sales.import`); the cost is shown before anything is spent.
 	const canFind = $derived((data.me.sales_caps ?? []).includes('sales.import'));
@@ -153,6 +154,29 @@
 		phoneTab = 'activity';
 		document.querySelector<HTMLElement>('[data-testid="activity-composer"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 	}
+
+	/** "Email the brochure" (17 Dec: the brochure is the "Brochure" email template with its PDF):
+	 *  the Email box, in place, starting from that template. */
+	function emailBrochure() {
+		const id = person.brochure_template_id;
+		if (!id) return;
+		// No address (or no email allowed): the Email box says why, and nothing waits to fill it
+		// later. Google not connected: the request lapses after a few seconds (review, 17 Dec).
+		if (!emailOff) requestTemplate(person.id, id);
+		mode = 'email';
+		phoneTab = 'activity';
+		void tick().then(() =>
+			document.querySelector<HTMLElement>('[data-testid="activity-composer"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+		);
+	}
+
+	/** Book meeting from the menu starts from the lead's meeting day and time when a meeting
+	 *  status already set them (17 Dec: asked once). */
+	// Never from a meeting already booked: that one is moved from the meeting line (review,
+	// 17 Dec), and the menu does not offer Book meeting then.
+	const meetingPreset = $derived(presetOf(person, repZone.zone));
+	// "Email the brochure" only once the Brochure template has its PDF (review, 17 Dec).
+	const brochure = $derived(brochureState(person, (data.me.sales_caps ?? []).includes('sales.settings')));
 
 	// ---- Call ----
 	const mainPhone = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
@@ -354,11 +378,9 @@
 	}
 
 	const menu = $derived<MenuEntry[]>([
-		{ label: 'Book meeting', onselect: () => (bookOpen = true) },
-		// Greyed, with the reason in its words, when no brochure has a file (CRM feedback, 14 Dec).
-		person.brochure_ready === false
-			? { label: 'Send brochure (no file yet)', disabled: true }
-			: { label: 'Send brochure', onselect: () => void brochure?.start() },
+		...(canBook(person) ? [{ label: 'Book meeting', onselect: () => (bookOpen = true) }] : []),
+		// The brochure is the "Brochure" email template with its PDF (17 Dec).
+		brochure.ready ? { label: 'Email the brochure', onselect: emailBrochure } : { label: 'Email the brochure (no PDF yet)', disabled: true },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
 		...(canFind ? [{ label: 'Find number and email', onselect: () => void finder?.ask() }] : []),
 		{ label: 'Edit details', onselect: () => edit() },
@@ -387,7 +409,7 @@
 	<!-- One card for the call (CRM feedback, 14 Dec): the result, the outcome, the next action and
 	     the note. R44: a floating call card stands beside it, never over its choices or Save. -->
 	<div class="outcome" use:callBeside={true} use:fitToWindow>
-		<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={closeForm} />
+		<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} onemailbrochure={emailBrochure} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={closeForm} />
 	</div>
 {/snippet}
 
@@ -504,12 +526,11 @@
 {#if canMove}
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
 {/if}
-<BookMeeting personId={person.id} bind:open={bookOpen} button={false} onbooked={() => booked++} />
+<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} remarks={person.meeting_remarks ?? ''} onbooked={() => booked++} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
 {#if canFind}
 	<ApolloFetchButton bind:this={finder} target={{ person_ids: [person.id] }} button={false} title="Find number and email" onstarted={reload} />
 {/if}
-<SendBrochure bind:this={brochure} personId={person.id} button={false} ready={person.brochure_ready !== false} />
 {#if person.company_id}
 	<!-- Added from a lead page: the rep is usually mid-call with the colleague, so the page stays
 	     and says so, with the new lead a click away (17 Dec). -->
@@ -562,7 +583,7 @@
 		}}
 	>
 		<div class="sheet-form">
-			<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={closeForm} />
+			<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} onemailbrochure={emailBrochure} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={closeForm} />
 		</div>
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />

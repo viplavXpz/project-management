@@ -1,0 +1,46 @@
+{
+  "id": "people-two-nehas",
+  "category": "people",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods, 'Kestrel noodle film', deliver 26 Feb 2027, Neha on modelling."
+  ],
+  "expect": {
+    "drafts": true,
+    "people": {
+      "Modelling": []
+    },
+    "text_mentions_any": [
+      "Neha Kapoor",
+      "Neha Singh"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel noodle film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Neha"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel noodle film for Kestrel Foods, delivering Fri 26 Feb 2027. There are two Nehas: should Neha Kapoor or Neha Singh do Modelling?"
+    }
+  ]
+}

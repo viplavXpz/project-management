@@ -1,0 +1,59 @@
+{
+  "id": "complete-own-milestones",
+  "category": "complete",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "For Kestrel Foods, project 'Kestrel AR filter', delivery 5 Feb 2027. Milestones: Concept, Build, Client review, Final delivery. No template."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "none",
+    "delivery_date": "2027-02-05",
+    "milestone_names": [
+      "Concept",
+      "Build",
+      "Client review",
+      "Final delivery"
+    ],
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel AR filter",
+            "delivery_date": "2027-02-05",
+            "template": "none",
+            "milestones": [
+              {
+                "name": "Concept",
+                "kind": "internal"
+              },
+              {
+                "name": "Build",
+                "kind": "internal"
+              },
+              {
+                "name": "Client review",
+                "kind": "review"
+              },
+              {
+                "name": "Final delivery",
+                "kind": "delivery"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel AR filter for Kestrel Foods with your four milestones, worked back from Fri 5 Feb 2027. Settings are your usual ones."
+    }
+  ]
+}

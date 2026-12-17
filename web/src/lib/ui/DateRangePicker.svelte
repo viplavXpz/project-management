@@ -72,6 +72,8 @@
 	}
 
 	let open = $state(false);
+	/** A start chosen whose end is not yet: kept here so a new `value` from outside (a fresh preview) does not clear it. */
+	let pending = $state<DayRange | null>(null);
 
 	/** Focus goes to the day the arrow keys start from (chosen day, else today), not the "previous month" button. */
 	function focusDay(event: Event) {
@@ -83,8 +85,8 @@
 		});
 	}
 	const today = $derived(istToday());
-	const start = $derived(toDate(value.start));
-	const end = $derived(toDate(value.end));
+	const start = $derived(toDate((pending ?? value).start));
+	const end = $derived(toDate((pending ?? value).end));
 	const minDate = $derived(toDate(min));
 	const maxDate = $derived(toDate(max));
 	const text = $derived(
@@ -103,7 +105,15 @@
 	}
 </script>
 
-<Popover.Root bind:open onOpenChange={(o) => !o && onclose?.()}>
+<Popover.Root
+	bind:open
+	onOpenChange={(o) => {
+		if (!o) {
+			pending = null;
+			onclose?.();
+		}
+	}}
+>
 	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || text || placeholder || 'no dates chosen'}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
 		<span class="ui-value" class:ui-placeholder={!text} title={look === 'field' ? shown || text : undefined}>{shown || text || placeholder}</span>
 		{#if look === 'field'}<span class="ui-chevron"><Icon path={CALENDAR} /></span>{/if}
@@ -118,6 +128,7 @@
 				value={{ start, end }}
 				onValueChange={(v) => {
 					const next = { start: v.start?.toString() ?? '', end: v.end?.toString() ?? '' };
+					pending = next.start && !next.end ? next : null;
 					set(next);
 					if (next.start && next.end) open = false;
 				}}

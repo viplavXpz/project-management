@@ -1,0 +1,38 @@
+{
+  "id": "companies-similar",
+  "category": "companies",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods Pvt Ltd, 'Kestrel rebrand film', product film, deliver 19 Feb 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_new": "Kestrel Foods Pvt Ltd",
+    "issues_include": [
+      "company_similar"
+    ],
+    "suggestions_include": [
+      "use_company"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods Pvt Ltd",
+            "name": "Kestrel rebrand film",
+            "delivery_date": "2027-02-19",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel rebrand film, delivering Fri 19 Feb 2027. Kestrel Foods Pvt Ltd looks like your client Kestrel Foods: is it the same company?"
+    }
+  ]
+}

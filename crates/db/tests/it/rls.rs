@@ -99,6 +99,8 @@ const ALL_TABLES: &[&str] = &[
     "assistant_usage",
     // AI helper (0082): each person's change cards.
     "assistant_cards",
+    // AI helper, Phase 3 (0121): each person's project drafts.
+    "assistant_drafts",
     // One company record (0097): the company and its sales part.
     "companies",
     "company_sales",
@@ -699,6 +701,16 @@ async fn populate_everything(w: &World) {
     .unwrap(); // AI helper (0082): one person's change card.
     sqlx::query(
         "insert into app.assistant_cards (id, studio_id, user_id, lines, created_at, expires_at)          values (uuidv7(), $1, $2, '[]', now(), now() + interval '30 minutes')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // AI helper, Phase 3 (0121): one person's project draft.
+    sqlx::query(
+        "insert into app.assistant_drafts (id, studio_id, user_id, named, draft, created_at, expires_at) \
+         values (uuidv7(), $1, $2, '{}', '{}', now(), now() + interval '1 day')",
     )
     .bind(w.s.id.as_uuid())
     .bind(w.admin.as_uuid())
@@ -2989,6 +3001,100 @@ async fn assistant_cards_are_their_makers(pool: PgPool) {
     assert!(forged.is_err());
     let deleted = with_user(&w.db.app, w.artist, async |c| {
         sqlx::query("delete from app.assistant_cards")
+            .execute(c)
+            .await
+    })
+    .await;
+    assert_permission_denied(deleted, "the maker deletes");
+}
+
+/// AI helper, Phase 3 (0121): a stored project draft is its maker's alone. Nobody else in the
+/// studio reads it or marks it used, nobody stores one for someone else, and nobody deletes one
+/// or rewrites what it holds.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_drafts_are_their_makers(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id;
+    let draft = db::assistant::Draft {
+        id: Uuid::now_v7(),
+        named: serde_json::json!({ "company": "Kestrel", "client_people": [{ "name": "Riya", "contact": "riya@kestrel.example" }] }),
+        draft: serde_json::json!({ "name": "Spring film" }),
+        notes: serde_json::json!([]),
+        helper_fields: serde_json::json!(["name"]),
+        created_at: t0(),
+        expires_at: t0() + Duration::days(1),
+        project_id: None,
+    };
+    with_user(&w.db.app, w.artist, async |c| {
+        db::assistant::insert_draft(c, studio, w.artist, &draft).await
+    })
+    .await
+    .unwrap();
+    let read = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            db::assistant::draft(c, draft.id).await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        read(w.artist).await,
+        Some(draft.clone()),
+        "the maker reads it"
+    );
+    assert_eq!(read(w.admin).await, None, "an Admin of the same studio");
+    assert_eq!(read(w.riya).await, None, "a client");
+    // A raw read sees no row either, whatever the filter.
+    let seen: i64 = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query_scalar("select count(*) from app.assistant_drafts where user_id = $1")
+            .bind(w.artist.as_uuid())
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, 0);
+
+    // Nobody else marks it used, or stores one in someone else's name.
+    let project = Uuid::now_v7();
+    with_user(&w.db.app, w.admin, async |c| {
+        db::assistant::set_draft_project(c, draft.id, project).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(read(w.artist).await.unwrap().project_id, None);
+    let forged = with_user(&w.db.app, w.admin, async |c| {
+        db::assistant::insert_draft(
+            c,
+            studio,
+            w.artist,
+            &db::assistant::Draft {
+                id: Uuid::now_v7(),
+                ..draft.clone()
+            },
+        )
+        .await
+    })
+    .await;
+    assert!(forged.is_err());
+
+    // The maker marks it once; what it holds is never rewritten, and nobody deletes it.
+    with_user(&w.db.app, w.artist, async |c| {
+        db::assistant::set_draft_project(c, draft.id, project).await?;
+        db::assistant::set_draft_project(c, draft.id, Uuid::now_v7()).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(read(w.artist).await.unwrap().project_id, Some(project));
+    let rewritten = with_user(&w.db.app, w.artist, async |c| {
+        sqlx::query("update app.assistant_drafts set named = '{}'")
+            .execute(c)
+            .await
+    })
+    .await;
+    assert_permission_denied(rewritten, "the maker rewrites what it holds");
+    let deleted = with_user(&w.db.app, w.artist, async |c| {
+        sqlx::query("delete from app.assistant_drafts")
             .execute(c)
             .await
     })

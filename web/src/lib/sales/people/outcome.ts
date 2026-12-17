@@ -152,3 +152,16 @@ export function saveLabel(i: { editing: boolean; queued: boolean }): string {
 	if (i.editing) return 'Save change';
 	return i.queued ? 'Save and next' : 'Save';
 }
+
+/** After a meeting was booked from the form, only a meeting status keeps the lead and the
+ *  calendar in step: anything else is refused with the reason (review, 17 Dec). */
+export function bookedPick(bookedAt: string | null, def: { lane: string }): string | null {
+	if (!bookedAt || def.lane === 'meeting') return null;
+	return 'A meeting is booked on the calendar, so the status stays a meeting status. To change it, cancel the meeting on the lead page first.';
+}
+
+/** The "Also" row's Book meeting: not while a meeting status waits for its own Book meeting,
+ *  after a booking from the form, or when the lead already has a meeting booked. */
+export function extrasBook(chosen: { lane: string } | null, bookedAt: string | null, meetingId: string | null | undefined): boolean {
+	return !bookedAt && chosen?.lane !== 'meeting' && !meetingId;
+}

@@ -301,17 +301,18 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await devGoogle(request, { set_email: { person_id: p.id, email: `person${i + 1}@lead.example` } });
 	}
 
-	await test.step('setup: the lead adds the brochure file', async () => {
+	await test.step('setup: the lead adds the brochure PDF to the Brochure template', async () => {
 		await signInAs(page, f.lead.email);
 		await page.goto('/settings/sales/email');
 		await hydrated(page);
-		// UX 1.2: a list page; the brochure template's Edit panel holds its file (saved at once).
-		await page.getByTestId('email-template-row').filter({ hasText: 'Xperienz brochure' }).getByRole('button', { name: 'Xperienz brochure', exact: true }).click();
+		// UX 1.2: a list page; a template's Edit panel holds its files (saved at once). 17 Dec: the
+		// brochure is the "Brochure" email template with its PDF.
+		await page.getByTestId('email-template-row').filter({ hasText: 'Brochure' }).getByRole('button', { name: 'Brochure', exact: true }).click();
 		await page
 			.getByTestId('email-panel')
-			.getByTestId('brochure-file')
+			.getByTestId('template-file-input')
 			.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
-		await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
+		await expect(page.getByTestId('email-panel').getByTestId('template-file')).toContainText('Xperienz brochure.pdf');
 	});
 
 	await test.step('setup: rep connects Google (fake consent, the browser never leaves for Google)', async () => {
@@ -421,9 +422,12 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await rec.shot(page, 'cb-tomorrow');
 	});
 
-	await test.step('Send brochure from the card', async () => {
-		await card.getByTestId('send-brochure').click();
-		await expect(page.getByText(/Brochure sent to .*\(person\d+@lead\.example\)/)).toBeVisible();
+	await test.step('Email the brochure from the card', async () => {
+		await card.getByTestId('email-brochure').click();
+		const tab = page.getByTestId('email-tab');
+		await expect(tab.getByTestId('email-file')).toContainText('Xperienz brochure.pdf');
+		await tab.getByTestId('email-send').click();
+		await expect(page.getByText(/Email sent to person\d+@lead\.example/)).toBeVisible();
 		await rec.shot(page, 'brochure-sent');
 	});
 

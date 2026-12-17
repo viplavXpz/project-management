@@ -1,0 +1,45 @@
+{
+  "id": "people-unknown",
+  "category": "people",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods, 'Kestrel soup film', deliver 26 Feb 2027, Priya on modelling."
+  ],
+  "expect": {
+    "drafts": true,
+    "people": {
+      "Modelling": []
+    },
+    "text_mentions_any": [
+      "Priya"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel soup film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Priya"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel soup film for Kestrel Foods, delivering Fri 26 Feb 2027. I couldn't find Priya among the studio's people, so Modelling has nobody yet. Who should do it?"
+    }
+  ]
+}

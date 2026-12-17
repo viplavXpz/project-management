@@ -69,7 +69,7 @@ pub fn router() -> Router<AppState> {
 }
 
 const NAME_MAX_CHARS: usize = 120;
-pub(super) const MAX_ASSIGNEES: usize = 20;
+pub(crate) const MAX_ASSIGNEES: usize = 20;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct PersonRef {
@@ -304,7 +304,7 @@ pub(crate) async fn list(
     params(("id" = uuid::Uuid, Path, description = "Project id")),
     responses((status = 200, body = Vec<AssignablePerson>), (status = 404))
 )]
-async fn assignable(
+pub(crate) async fn assignable(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,

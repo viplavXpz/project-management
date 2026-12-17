@@ -19,7 +19,15 @@ use crate::google_oauth::fake_token_email;
 
 /// Gmail's API root for the token's own mailbox.
 pub const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+/// Gmail's upload root: a mail larger than [`PLAIN_SEND_MAX`] (a template's files: the brochure
+/// PDF) is sent there, as an upload of up to 35 MB, not inside a JSON body.
+pub const UPLOAD_API: &str = "https://gmail.googleapis.com/upload/gmail/v1/users/me";
+/// The largest message sent through the plain endpoint (base64 in JSON).
+const PLAIN_SEND_MAX: usize = 3 * 1024 * 1024;
+const UPLOAD_BOUNDARY: &str = "=_xp_gmail_upload_boundary";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// An upload of a few tens of megabytes from a small server.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// History pages read in one check (500 changes each).
 const MAX_HISTORY_PAGES: usize = 10;
@@ -107,6 +115,9 @@ pub enum MailError {
     Unavailable(String),
     #[error("gmail rejected the request: {0}")]
     Rejected(String),
+    /// The message is larger than Gmail takes (`413`).
+    #[error("gmail refused the message as too large")]
+    TooLarge,
 }
 
 #[async_trait]
@@ -207,6 +218,27 @@ pub fn build_rfc822(mail: &OutMail) -> String {
     }
     h.push_str(&format!("--{BOUNDARY}--\r\n"));
     h
+}
+
+/// Gmail's multipart upload of one message (`uploadType=multipart`): the message's metadata (its
+/// thread) as JSON, then the message itself. The request's content type and body.
+pub fn upload_body(raw: &str, thread_id: Option<&str>) -> (String, Vec<u8>) {
+    let meta = match thread_id {
+        Some(t) => json!({ "threadId": t }),
+        None => json!({}),
+    };
+    let mut body = String::with_capacity(raw.len() + 256);
+    body.push_str(&format!("--{UPLOAD_BOUNDARY}\r\n"));
+    body.push_str("Content-Type: application/json; charset=UTF-8\r\n\r\n");
+    body.push_str(&meta.to_string());
+    body.push_str(&format!("\r\n--{UPLOAD_BOUNDARY}\r\n"));
+    body.push_str("Content-Type: message/rfc822\r\n\r\n");
+    body.push_str(raw);
+    body.push_str(&format!("\r\n--{UPLOAD_BOUNDARY}--\r\n"));
+    (
+        format!("multipart/related; boundary=\"{UPLOAD_BOUNDARY}\""),
+        body.into_bytes(),
+    )
 }
 
 /// The addresses of an address-list header (`"Name" <a@b>, c@d`), lower case.
@@ -404,6 +436,7 @@ impl HttpGmail {
             200..=299 => Err(MailError::Rejected("answer too large".into())),
             401 => Err(MailError::Unauthorized),
             404 => Err(MailError::NotFound),
+            413 => Err(MailError::TooLarge),
             429 | 500.. => Err(MailError::Unavailable(format!("status {status}"))),
             _ => Err(MailError::Rejected(format!("status {status}"))),
         }
@@ -424,21 +457,27 @@ fn str_of(v: &Value, key: &str) -> String {
 #[async_trait]
 impl Mailbox for HttpGmail {
     async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError> {
-        let raw = URL_SAFE_NO_PAD.encode(build_rfc822(mail).as_bytes());
-        let mut body = json!({ "raw": raw });
-        if let Some(t) = &mail.thread_id {
-            body["threadId"] = json!(t);
-        }
-        let v = json_of(
-            &self
-                .call(
-                    self.http
-                        .post(format!("{API}/messages/send"))
-                        .bearer_auth(token)
-                        .json(&body),
-                )
-                .await?,
-        )?;
+        let message = build_rfc822(mail);
+        let req = if message.len() <= PLAIN_SEND_MAX {
+            let raw = URL_SAFE_NO_PAD.encode(message.as_bytes());
+            let mut body = json!({ "raw": raw });
+            if let Some(t) = &mail.thread_id {
+                body["threadId"] = json!(t);
+            }
+            self.http
+                .post(format!("{API}/messages/send"))
+                .bearer_auth(token)
+                .json(&body)
+        } else {
+            let (content_type, body) = upload_body(&message, mail.thread_id.as_deref());
+            self.http
+                .post(format!("{UPLOAD_API}/messages/send?uploadType=multipart"))
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .timeout(UPLOAD_TIMEOUT)
+                .body(body)
+        };
+        let v = json_of(&self.call(req).await?)?;
         Ok(SentMail {
             id: str_of(&v, "id"),
             thread_id: str_of(&v, "threadId"),
@@ -579,6 +618,10 @@ struct FakeMailState {
     sent: Vec<(String, OutMail)>,
     searches: Vec<String>,
     fail_sends: bool,
+    /// Every send takes this long first (a large upload).
+    send_delay: Option<Duration>,
+    /// Gmail refuses every send as too large (`413`).
+    refuse_large: bool,
 }
 
 /// In-memory mailboxes keyed by address. The token names its mailbox
@@ -666,6 +709,16 @@ impl FakeMailbox {
         self.state.lock().unwrap().fail_sends = on;
     }
 
+    /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
+    pub fn delay_sends(&self, d: Option<Duration>) {
+        self.state.lock().unwrap().send_delay = d;
+    }
+
+    /// Gmail refuses every send as too large, as its upload endpoint does past 35 MB.
+    pub fn refuse_large(&self, on: bool) {
+        self.state.lock().unwrap().refuse_large = on;
+    }
+
     /// Empty every mailbox (a browser test's fresh world). The history and id counters keep
     /// counting, so nothing from before is ever named again.
     pub fn forget_all(&self) {
@@ -683,11 +736,18 @@ impl FakeMailbox {
 impl Mailbox for FakeMailbox {
     async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError> {
         let email = Self::mailbox_of(token)?;
+        let delay = self.state.lock().unwrap().send_delay;
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         {
             let mut s = self.state.lock().unwrap();
             Self::open(&mut s, token)?;
             if s.fail_sends {
                 return Err(MailError::Unavailable("fake outage".into()));
+            }
+            if s.refuse_large {
+                return Err(MailError::TooLarge);
             }
             s.sent.push((email.clone(), mail.clone()));
         }
@@ -819,6 +879,41 @@ mod tests {
         assert!(raw.contains("filename=\"brochure.pdf\""));
         assert!(raw.contains(&STANDARD.encode(b"%PDF-1.4")));
         assert!(raw.trim_end().ends_with(&format!("--{BOUNDARY}--")));
+    }
+
+    #[test]
+    fn a_template_at_its_limit_fits_in_one_gmail_message() {
+        // Review of 17 Dec (6): 18 MiB of files was about 25.8 MB once encoded; at 17 MiB the
+        // whole message stays under Gmail's 25 MB.
+        let mut m = mail();
+        m.attachments = vec![OutAttachment {
+            file_name: "brochure.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: vec![b'x'; domain::sales::google::files::TEMPLATE_MAX_BYTES as usize],
+        }];
+        let size = build_rfc822(&m).len();
+        assert!(
+            size <= domain::sales::google::files::MESSAGE_MAX_BYTES,
+            "{size}"
+        );
+    }
+
+    #[test]
+    fn a_large_mail_is_an_upload_with_its_thread() {
+        let (content_type, body) = upload_body("From: <a@b>\r\n\r\nHi", Some("t-1"));
+        assert_eq!(
+            content_type,
+            format!("multipart/related; boundary=\"{UPLOAD_BOUNDARY}\"")
+        );
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.starts_with(&format!(
+            "--{UPLOAD_BOUNDARY}\r\nContent-Type: application/json"
+        )));
+        assert!(body.contains("{\"threadId\":\"t-1\"}"));
+        assert!(body.contains("Content-Type: message/rfc822\r\n\r\nFrom: <a@b>\r\n\r\nHi\r\n"));
+        assert!(body.ends_with(&format!("--{UPLOAD_BOUNDARY}--\r\n")));
+        let (_, body) = upload_body("x", None);
+        assert!(String::from_utf8(body).unwrap().contains("\r\n\r\n{}\r\n"));
     }
 
     #[test]

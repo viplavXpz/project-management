@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Settings > Sales > Email templates (`/settings/sales/email`, holders of `sales.settings`):
-	 * the email and brochure templates with the brochure file. The person's own Google connection
+	 * the email templates and their files. The brochure is the template named "Brochure" with its
+	 * PDF (17 Dec 2026: there is no separate brochure any more). The person's own Google connection
 	 * is on Settings > You > Email and calendar (`GoogleConnection.svelte`).
 	 *
 	 * A list page, laid out like the WhatsApp templates (UI review 2.3): each template is a row
@@ -10,6 +11,8 @@
 	 * template at once. No page-wide Save bar. Codes show as chips ("First name") in the editors
 	 * (`CodeEditor`), stored as `{{first_name|there}}` like the WhatsApp ones; a preview shows the
 	 * template for a sample person. A template is never deleted, only switched off (the server).
+	 * Files are added and removed in the panel at once (a new template is saved first, and its
+	 * panel stays open for them).
 	 */
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -20,7 +23,6 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
-	import Select from '$lib/ui/Select.svelte';
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
@@ -29,15 +31,9 @@
 	import CodeEditor from './CodeEditor.svelte';
 	import CodeInserts from './CodeInserts.svelte';
 	import CodeText from './CodeText.svelte';
+	import { ACCEPT, UPLOAD_MESSAGES, fileHref, fileLabel, fileProblem } from './files';
 	import { INSERTS, SAMPLE, fillSample, normalizeCodes } from './template-codes';
-	import type { TemplateRow } from './types';
-
-	const KINDS = [
-		{ value: 'email', label: 'Email' },
-		{ value: 'brochure', label: 'Brochure' }
-	];
-
-	const MAX_PDF = 15 * 1024 * 1024;
+	import type { TemplateFile, TemplateRow } from './types';
 
 	let templates = $state<TemplateRow[]>([]);
 	let loaded = $state(false);
@@ -64,12 +60,12 @@
 	let last = $state<'subject' | 'body'>('body');
 
 	function blank(): TemplateRow {
-		return { id: '', kind: 'email', name: '', subject: '', body: '', link: null, active: true, file: null, for_follow_ups: false };
+		return { id: '', name: '', subject: '', body: '', active: true, files: [], for_follow_ups: false };
 	}
 
-	/** What the panel can change (the file is saved on its own, at once). */
+	/** What the panel can change (the files are saved on their own, at once). */
 	function editable(t: TemplateRow) {
-		const { file: _f, ...rest } = $state.snapshot(t) as TemplateRow;
+		const { files: _f, ...rest } = $state.snapshot(t) as TemplateRow;
 		return rest;
 	}
 
@@ -122,8 +118,6 @@
 	function problem(t: TemplateRow): string | null {
 		if (!t.name.trim()) return 'Give it a name your team will recognise.';
 		if (templates.some((o) => o.id !== t.id && o.name.trim().toLowerCase() === t.name.trim().toLowerCase())) return 'Another template has this name.';
-		const link = t.link?.trim();
-		if (t.kind === 'brochure' && link && !/^https?:\/\/\S+$/.test(link)) return 'The link must start with https://.';
 		return null;
 	}
 
@@ -133,11 +127,9 @@
 			templates: [
 				{
 					...(t.id ? { id: t.id } : {}),
-					kind: t.kind,
 					name: t.name.trim(),
 					subject: t.subject,
 					body: t.body,
-					link: t.link?.trim() ? t.link.trim() : null,
 					active: t.active,
 					for_follow_ups: !!t.for_follow_ups
 				}
@@ -147,7 +139,7 @@
 			done,
 			invalidate: false,
 			messages: {
-				invalid_template: 'Each template needs a name; a link must start with https://.',
+				invalid_template: 'Each template needs a name.',
 				name_taken: 'Another template has this name.'
 			},
 			onOk: (data) => {
@@ -155,7 +147,7 @@
 			}
 		});
 		if (r.status !== 'ok') return { row: null, error: messageOf(r) };
-		const row = templates.find((x) => (t.id ? x.id === t.id : x.kind === t.kind && x.name === t.name.trim())) ?? null;
+		const row = templates.find((x) => (t.id ? x.id === t.id : x.name === t.name.trim())) ?? null;
 		return { row, error: '' };
 	}
 
@@ -175,8 +167,8 @@
 			attempt++;
 			return;
 		}
-		// A new brochure stays open, so its PDF can be added now that it exists.
-		if (isNew && row && row.kind === 'brochure') {
+		// A new template stays open, so its files can be added now that it exists.
+		if (isNew && row) {
 			openAt(templates.indexOf(row));
 			return;
 		}
@@ -193,53 +185,64 @@
 
 	function menuFor(t: TemplateRow, i: number): MenuEntry[] {
 		const entries: MenuEntry[] = [{ label: 'Edit…', onselect: () => openAt(i) }];
-		if (t.kind === 'email' && !t.for_follow_ups) entries.push({ label: 'Use for follow-ups', onselect: () => void useForFollowUps(i) });
+		if (!t.for_follow_ups) entries.push({ label: 'Use for follow-ups', onselect: () => void useForFollowUps(i) });
 		entries.push({ type: 'separator' });
 		entries.push(t.active ? { label: 'Stop offering', onselect: () => void setActive(i, false) } : { label: 'Offer it again', onselect: () => void setActive(i, true) });
 		return entries;
 	}
 
 	function kindLine(t: TemplateRow): string {
-		if (t.kind === 'brochure') return ['Brochure', t.file ? t.file.file_name : t.link ? 'a link' : 'no file yet'].join(' · ');
-		return t.for_follow_ups ? 'Email · used for follow-ups' : 'Email';
+		const files = t.files.length === 0 ? '' : t.files.length === 1 ? t.files[0].file_name : `${t.files.length} files`;
+		return ['Email', files, t.for_follow_ups ? 'used for follow-ups' : ''].filter(Boolean).join(' · ');
 	}
 
+	/** Each chosen file to the template, one after the other; a refused one says why. */
 	async function upload(input: HTMLInputElement) {
-		const file = input.files?.[0];
+		const chosen = [...(input.files ?? [])];
 		input.value = '';
 		const id = draft.id;
-		if (!file || !id) return;
-		if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-			toast('Choose a PDF file.', 'error');
-			return;
-		}
-		if (file.size > MAX_PDF) {
-			toast('The file is larger than 15 MB.', 'error');
-			return;
-		}
-		const r = await mutator.run<TemplateRow>(
-			() =>
-				api(fetch, `/api/sales/email/templates/${id}/attachment?file_name=${encodeURIComponent(file.name)}`, {
-					method: 'POST',
-					headers: { 'content-type': 'application/pdf' },
-					body: file
-				}),
-			{
-				done: `${file.name} is the brochure file now`,
-				invalidate: false,
-				messages: { not_a_pdf: 'That file is not a PDF.', too_large: 'The file is larger than 15 MB.' },
-				onOk: (data) => {
-					if (!data) return;
-					if (draft.id === id) draft.file = data.file;
-					const row = templates.find((x) => x.id === id);
-					if (row) row.file = data.file;
-				}
+		if (!id) return;
+		for (const file of chosen) {
+			const wrong = fileProblem(file, draft.files);
+			if (wrong) {
+				toast(wrong, 'error');
+				return;
 			}
-		);
+			const r = await mutator.run<TemplateRow>(
+				() =>
+					api(fetch, `/api/sales/email/templates/${id}/files?file_name=${encodeURIComponent(file.name)}`, {
+						method: 'POST',
+						headers: { 'content-type': file.type || 'application/octet-stream' },
+						body: file
+					}),
+				{ done: `${file.name} added`, invalidate: false, messages: UPLOAD_MESSAGES, onOk: (data) => { if (data) filesNow(id, data.files); } }
+			);
+			if (r.status === 'error') {
+				toast(messageOf(r), 'error');
+				return;
+			}
+		}
+	}
+
+	async function removeFile(f: TemplateFile) {
+		const id = draft.id;
+		const r = await mutator.run<TemplateRow>(() => sendJson(fetch, 'DELETE', `/api/sales/email/templates/${id}/files/${f.id}`), {
+			done: `${f.file_name} removed`,
+			invalidate: false,
+			onOk: (data) => {
+				if (data) filesNow(id, data.files);
+			}
+		});
 		if (r.status === 'error') toast(messageOf(r), 'error');
 	}
 
-	const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+	/** The files the server says the template has now, in the panel and the list. */
+	function filesNow(id: string, files: TemplateFile[]) {
+		if (draft.id === id) draft.files = files;
+		const row = templates.find((x) => x.id === id);
+		if (row) row.files = files;
+	}
+
 	const firstLine = (s: string) => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
 </script>
 
@@ -254,7 +257,7 @@
 		<List
 			label="Templates"
 			count={templates.length}
-			columns={{ name: 'Name', detail: 'Kind, and what it says', status: 'Offered?', menu: true, statusWidth: '9rem' }}
+			columns={{ name: 'Name', detail: 'Files, and what it says', status: 'Offered?', menu: true, statusWidth: '9rem' }}
 			testid="email-template-list"
 		>
 			{#snippet side()}<button type="button" class="btn quiet small" onclick={() => openAt(-1)} data-testid="email-add">Add a template</button>{/snippet}
@@ -274,11 +277,6 @@
 <SidePanel key={at === null ? null : String(at)} title={at === -1 ? 'Add a template' : `Edit ${draft.name || 'template'}`} onclose={() => void close()} testid="email-panel">
 	<form id="email-template-form" class="ui-form panel" onsubmit={saveTemplate} novalidate>
 		<FormMessage {message} {attempt} />
-		{#if !draft.id}
-			<Field label="Kind">
-				{#snippet children(a)}<Select bind:value={draft.kind} options={KINDS} {...a.kit} />{/snippet}
-			</Field>
-		{/if}
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={draft.name} {...a.input} data-testid="email-name" />{/snippet}
 		</Field>
@@ -294,25 +292,33 @@
 			<p class="subject">{fillSample(draft.subject, sample) || 'No subject yet'}</p>
 			<p class="msg">{fillSample(draft.body, sample) || 'No message yet'}</p>
 		</div>
-		{#if draft.kind === 'brochure'}
-			<Field label="Link" optional hint="Added under the message. Use it with or without a PDF.">
-				{#snippet children(a)}<input class="input" type="url" bind:value={draft.link} {...a.input} />{/snippet}
-			</Field>
-			{#if draft.id}
-				<div class="file">
-					<span>{draft.file ? `File: ${draft.file.file_name} (${size(draft.file.bytes)})` : 'No file yet'}</span>
-					<label class="btn quiet">
-						{draft.file ? 'Replace the PDF' : 'Add a PDF'}
-						<input class="visually-hidden" type="file" accept="application/pdf" onchange={(e) => upload(e.currentTarget)} data-testid="brochure-file" />
-					</label>
-				</div>
+		<div class="files" role="group" aria-label="Files sent with it" data-testid="template-files">
+			<p class="lbl">Files sent with it</p>
+			{#if !draft.id}
+				<p class="muted">Save the template first, then add its files.</p>
+			{:else}
+				{#if draft.files.length === 0}
+					<p class="muted">No files. Add a PDF such as the brochure, a Word, Excel or PowerPoint file, or a picture.</p>
+				{:else}
+					<ul>
+						{#each draft.files as f (f.id)}
+							<li data-testid="template-file">
+								<a href={fileHref(draft.id, f.id)} target="_blank" rel="noopener noreferrer">{fileLabel(f)}</a>
+								<button type="button" class="btn text small" aria-label="Remove {f.file_name}" onclick={() => void removeFile(f)} data-testid="template-file-remove">Remove</button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				<label class="btn quiet add">
+					Add files
+					<input class="visually-hidden" type="file" multiple accept={ACCEPT} onchange={(e) => upload(e.currentTarget)} data-testid="template-file-input" />
+				</label>
+				<p class="muted">Up to 15 MB a file and 17 MB together: Gmail's limit for one email.</p>
 			{/if}
-		{/if}
+		</div>
 		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.active} data-testid="email-active" /> The team can send it</label>
-		{#if draft.kind === 'email'}
-			<!-- One per studio: ticking it unticks the others when saved (CRM feedback, 14 Dec). -->
-			<label class="check"><input type="checkbox" bind:checked={draft.for_follow_ups} data-testid="template-follow-up" /> Use for follow-ups</label>
-		{/if}
+		<!-- One per studio: ticking it unticks the others when saved (CRM feedback, 14 Dec). -->
+		<label class="check"><input type="checkbox" bind:checked={draft.for_follow_ups} data-testid="template-follow-up" /> Use for follow-ups</label>
 	</form>
 	{#snippet footer()}
 		<button type="button" class="btn quiet" onclick={() => void close()}>Cancel</button>
@@ -370,11 +376,23 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.file {
+	.files {
+		display: grid;
+		gap: var(--space-2);
+		justify-items: start;
+	}
+	.files ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: var(--space-1);
+	}
+	.files li {
 		display: flex;
 		align-items: center;
-		gap: var(--space-3);
-		flex-wrap: wrap;
+		gap: var(--space-2);
+		overflow-wrap: anywhere;
 	}
 	.visually-hidden {
 		position: absolute;

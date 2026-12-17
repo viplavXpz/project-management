@@ -12,7 +12,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, State, rejection::JsonRejection, rejection::QueryRejection,
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, patch, post},
 };
 use base64::Engine;
@@ -28,6 +28,10 @@ use db::sales::{inbox, timeline};
 use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{StudioId, UserId};
+use domain::sales::google::files::{
+    FILE_MAX_BYTES, MESSAGE_MAX_BYTES, TEMPLATE_MAX_BYTES, TEMPLATE_MAX_FILES, clean_name,
+    content_type_of,
+};
 use domain::sales::google::meetings::{copy_text, when_label};
 use domain::sales::google::templates::{TemplateVars, first_name, render};
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
@@ -41,6 +45,7 @@ use providers::gmail::{MailError, OutAttachment, OutMail};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::Sha256;
+use storage::Disposition;
 use uuid::Uuid;
 
 use super::SalesUser;
@@ -59,12 +64,15 @@ pub fn router() -> Router<AppState> {
             get(list_templates).put(save_templates),
         )
         .route(
-            "/api/sales/email/templates/{id}/attachment",
-            post(upload_brochure).layer(DefaultBodyLimit::max(BROCHURE_MAX_BYTES + 1024)),
+            "/api/sales/email/templates/{id}/files",
+            post(upload_file).layer(DefaultBodyLimit::max(FILE_MAX_BYTES + 1024)),
+        )
+        .route(
+            "/api/sales/email/templates/{id}/files/{file_id}",
+            get(open_file).delete(remove_file),
         )
         .route("/api/sales/email/{person_id}", get(email_view))
         .route("/api/sales/email/{person_id}/send", post(send_email))
-        .route("/api/sales/email/{person_id}/brochure", post(send_brochure))
         .route("/api/sales/meetings", get(list_meetings).post(book_meeting))
         .route(
             "/api/sales/meetings/{id}",
@@ -463,8 +471,6 @@ async fn disconnect(State(state): State<AppState>, user: SalesUser) -> Result<Re
 // Email
 // ---------------------------------------------------------------------------------------------
 
-/// Largest brochure file (PDF).
-pub const BROCHURE_MAX_BYTES: usize = 15 * 1024 * 1024;
 const SUBJECT_MAX_CHARS: usize = 300;
 const BODY_MAX_CHARS: usize = 20_000;
 const IDEMPOTENCY_KEY_MAX: usize = 200;
@@ -569,17 +575,16 @@ pub struct EmailThreadOut {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct EmailTemplateChoice {
     pub id: Uuid,
-    /// `email` or `brochure`.
-    pub kind: String,
     pub name: String,
     pub subject: String,
     pub body: String,
     /// Tokens the template uses that the tool does not know (left as written).
     pub unknown_tokens: Vec<String>,
-    pub has_attachment: bool,
     /// The template an Email next action opens with.
     pub for_follow_ups: bool,
-    pub link: Option<String>,
+    /// The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
+    /// for one email.
+    pub files: Vec<EmailTemplateFile>,
 }
 
 /// The Email tab of a person.
@@ -627,6 +632,8 @@ async fn email_view(
         let ids: Vec<Uuid> = threads.iter().map(|t| t.id).collect();
         let mut messages = threads::messages_of(c, &ids, MESSAGES_PER_THREAD).await?;
         let templates = templates::list(c, true).await?;
+        let ids: Vec<Uuid> = templates.iter().map(|t| t.id).collect();
+        let mut files = templates::files_of(c, &ids).await?;
         let vars = vars_for(&person, company.as_ref(), &my_name);
         let why_not = person_block(&person).or_else(|| connection_block(&state, row.as_ref()));
         let google = GoogleStatus {
@@ -671,14 +678,15 @@ async fn email_view(
                     let r = render(&t.subject, &t.body, &vars);
                     EmailTemplateChoice {
                         id: t.id,
-                        kind: t.kind,
                         name: t.name,
                         subject: r.subject,
                         body: r.body,
                         unknown_tokens: r.unknown,
-                        has_attachment: t.attachment_id.is_some(),
                         for_follow_ups: t.for_follow_ups,
-                        link: t.link,
+                        files: files
+                            .extract_if(.., |f| f.template_id == t.id)
+                            .map(EmailTemplateFile::from)
+                            .collect(),
                     }
                 })
                 .collect(),
@@ -696,15 +704,13 @@ pub struct EmailSendBody {
     /// A thread of the caller's own (reply in it).
     #[serde(default)]
     pub thread_id: Option<Uuid>,
-    /// The template it started from (recorded only).
+    /// The template it started from: its files go with the email.
     #[serde(default)]
     pub template_id: Option<Uuid>,
-}
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EmailBrochureBody {
-    pub template_id: Uuid,
+    /// Which of the template's files go (the rep took the others off for this email). Absent:
+    /// all of them. Each must be a file of `template_id` (`422 unknown_attachment`).
+    #[serde(default)]
+    pub attachment_ids: Option<Vec<Uuid>>,
 }
 
 /// A sent email.
@@ -734,12 +740,26 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     Ok(Some(k.to_string()))
 }
 
+/// The answer while Gmail is still taking a large email: `202 {state: "sending", to}`. The send
+/// goes on and is recorded (on the timeline, in its thread) once Gmail has it; a failure is
+/// written on the timeline too. Another Send to the person meanwhile is `409
+/// request_in_progress`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct EmailSending {
+    /// `sending`.
+    pub state: String,
+    /// The address it goes to.
+    pub to: String,
+}
+
 /// What one send carries.
 struct Outgoing {
     subject: String,
     body: String,
     thread: Option<Uuid>,
-    attachments: Vec<OutAttachment>,
+    /// The template whose files go with it, and which of them (`None`: all).
+    template: Option<Uuid>,
+    chosen: Option<Vec<Uuid>>,
     /// The timeline line.
     summary: String,
     data: serde_json::Value,
@@ -771,9 +791,61 @@ fn created(answer: serde_json::Value, replay: bool) -> Response {
     res
 }
 
+/// A send of the rep to the person that began this long ago and never finished (the process
+/// stopped mid-send) no longer holds back the next one. Longer than Gmail's upload time.
+const SENDING_HOLDS_MINUTES: i64 = 5;
+/// The send answers this long before the request's own time limit: `202 sending` then, while
+/// the work goes on (review of 17 Dec, item 1).
+const SEND_ANSWER_MARGIN_SECS: u64 = 3;
+
+/// How long a send waits for Gmail before answering `202 sending`: the request time limit less a
+/// margin, at least a second. The global limit (`REQUEST_TIMEOUT_SECS`) stays the one limit: it
+/// and the shutdown grace share the container's 45 s stop budget, which Gmail's 180 s upload
+/// could never fit, so the send runs in a tracked task instead (drained on shutdown like the
+/// other background sends) and the request only waits for it within its own time.
+fn send_deadline(request_timeout_secs: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(
+        request_timeout_secs
+            .saturating_sub(SEND_ANSWER_MARGIN_SECS)
+            .max(1),
+    )
+}
+
+/// The template's files for one email, by their rows: all of them, or the ones `chosen`. `422
+/// unknown_attachment` for a chosen file that is not the template's; `files_too_large` past the
+/// template's limit. Reads the database only (the bytes come later).
+async fn files_of_send(
+    c: &mut sqlx::PgConnection,
+    template: Option<Uuid>,
+    chosen: Option<&[Uuid]>,
+) -> Result<Vec<templates::TemplateFileRow>, ApiError> {
+    let Some(template) = template else {
+        if chosen.is_some_and(|c| !c.is_empty()) {
+            return Err(ApiError::Unprocessable("unknown_attachment"));
+        }
+        return Ok(Vec::new());
+    };
+    let mut files = templates::files_of(c, &[template]).await?;
+    if let Some(chosen) = chosen {
+        if chosen.iter().any(|id| !files.iter().any(|f| f.id == *id)) {
+            return Err(ApiError::Unprocessable("unknown_attachment"));
+        }
+        files.retain(|f| chosen.contains(&f.id));
+    }
+    if files.iter().map(|f| f.bytes).sum::<i64>() > TEMPLATE_MAX_BYTES {
+        return Err(ApiError::Unprocessable("files_too_large"));
+    }
+    Ok(files)
+}
+
 /// Send `out` to `person` from the caller's own mailbox, and record it: the message in its
 /// thread, a timeline entry, the email Inbox flag cleared. `Idempotency-Key`: the same key
 /// sends once and answers the first answer again.
+///
+/// Order (review of 17 Dec): the person, the connection, a replay and a send still going are
+/// checked first; then the files are chosen (the database only); then Gmail is called and the
+/// email recorded in a task of its own, so a request that runs out of time never cuts a send in
+/// half. Past [`send_deadline`] the answer is `202 sending`.
 async fn deliver(
     state: &AppState,
     me: UserId,
@@ -782,6 +854,8 @@ async fn deliver(
     out: Outgoing,
 ) -> Result<Response, ApiError> {
     let now = state.clock.now();
+    // Without a key, one of our own: a second Send still sees this one going.
+    let key = key.unwrap_or_else(|| format!("auto-{}", Uuid::now_v7()));
     let before = with_user(&state.db, me, async |c| {
         let Some(p) = people::person(c, person).await? else {
             return Err(ApiError::NotFound);
@@ -805,12 +879,17 @@ async fn deliver(
             None => (None, None),
         };
         let studio = StudioId(p.studio_id);
-        if let Some(k) = &key {
-            match threads::reserve_send(c, studio, me, k, person, now).await? {
-                Reservation::New => {}
-                Reservation::InProgress => return Ok(Before::InProgress),
-                Reservation::Done(a) => return Ok(Before::Replay(a)),
-            }
+        // One send of the rep to the person at a time: two at once wait for each other here.
+        threads::lock_sends(c, me, person).await?;
+        match threads::reserve_send(c, studio, me, &key, person, now).await? {
+            Reservation::New => {}
+            Reservation::InProgress => return Ok(Before::InProgress),
+            Reservation::Done(a) => return Ok(Before::Replay(a)),
+        }
+        let since = now - Duration::minutes(SENDING_HOLDS_MINUTES);
+        if threads::sending_to(c, me, person, &key, since).await? {
+            threads::drop_send(c, me, &key).await?;
+            return Ok(Before::InProgress);
         }
         let (_, from_name) = connections::me(c, me).await?;
         Ok(Before::Go(Ready {
@@ -829,26 +908,95 @@ async fn deliver(
         Before::InProgress => return Ok(refused("request_in_progress")),
         Before::Go(r) => r,
     };
-    let release = async || {
-        if let Some(k) = &key {
-            let _ = with_user(&state.db, me, async |c| threads::drop_send(c, me, k).await).await;
-        }
-    };
-    let token = match access_token(state, Ctx::User(me), me).await {
-        Ok(t) => t,
-        Err(GoogleAuthError::Db(e)) => {
-            release().await;
-            return Err(e.into());
-        }
-        Err(GoogleAuthError::Unavailable(_)) => {
-            release().await;
-            return Ok(unavailable());
-        }
+    // The files, chosen in the database before a byte is read.
+    let files = with_user(&state.db, me, async |c| {
+        files_of_send(c, out.template, out.chosen.as_deref()).await
+    })
+    .await;
+    let files = match files {
+        Ok(f) => f,
         Err(e) => {
-            release().await;
-            return Ok(refused(e.code()));
+            let _ = with_user(&state.db, me, async |c| {
+                threads::drop_send(c, me, &key).await
+            })
+            .await;
+            return Err(e);
         }
     };
+    let mut out = out;
+    if !files.is_empty() {
+        let names: Vec<&str> = files.iter().map(|f| f.file_name.as_str()).collect();
+        out.data["files"] = json!(names);
+    }
+    let to = ready.to.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<Response, ApiError>>();
+    let task = state.clone();
+    crate::ops::background().spawn(async move {
+        let subject = out.subject.clone();
+        let studio = ready.studio;
+        let (answer, failed) = send_and_record(&task, me, person, &key, ready, out, files).await;
+        if tx.send(answer).is_err()
+            && let Some(why) = failed
+        {
+            // Nobody waits for the answer any more (it said "sending"): the rep reads it here.
+            note_not_sent(&task, me, person, studio, &subject, why).await;
+        }
+    });
+    match tokio::time::timeout(send_deadline(state.config.request_timeout_secs), rx).await {
+        Ok(Ok(answer)) => answer,
+        // The task ended without an answer (it panicked): the key stays held until it ages out.
+        Ok(Err(_)) => Ok(unavailable()),
+        Err(_) => Ok((
+            StatusCode::ACCEPTED,
+            Json(EmailSending {
+                state: "sending".into(),
+                to,
+            }),
+        )
+            .into_response()),
+    }
+}
+
+/// Read the files, call Gmail and record the email: the answer, and the reason when it was not
+/// sent. The key is freed on every failure, so the rep can try again.
+async fn send_and_record(
+    state: &AppState,
+    me: UserId,
+    person: SalesPersonId,
+    key: &str,
+    ready: Ready,
+    out: Outgoing,
+    files: Vec<templates::TemplateFileRow>,
+) -> (Result<Response, ApiError>, Option<&'static str>) {
+    let release = async || {
+        let _ = with_user(&state.db, me, async |c| {
+            threads::drop_send(c, me, key).await
+        })
+        .await;
+    };
+    let mut attachments = Vec::with_capacity(files.len());
+    for f in files {
+        let data = if f.bytes > 0 {
+            match state
+                .storage
+                .get_range(&f.object_key, 0, (f.bytes - 1) as u64)
+                .await
+            {
+                Ok(d) => d.to_vec(),
+                Err(e) => {
+                    release().await;
+                    return (Err(e.into()), Some("a file could not be read"));
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        attachments.push(OutAttachment {
+            file_name: f.file_name,
+            content_type: f.content_type,
+            data,
+        });
+    }
     let mail = OutMail {
         from_name: ready.from_name.clone(),
         from_addr: ready.from_addr.clone(),
@@ -857,21 +1005,60 @@ async fn deliver(
         body_text: out.body.clone(),
         thread_id: ready.gmail_thread.clone(),
         in_reply_to: ready.in_reply_to.clone(),
-        attachments: out.attachments,
+        attachments,
+    };
+    // Gmail takes 25 MB in one email, the encoded files included.
+    if !mail.attachments.is_empty()
+        && providers::gmail::build_rfc822(&mail).len() > MESSAGE_MAX_BYTES
+    {
+        release().await;
+        return (
+            Err(ApiError::Unprocessable("files_too_large")),
+            Some("the files are more than Gmail sends in one email"),
+        );
+    }
+    let token = match access_token(state, Ctx::User(me), me).await {
+        Ok(t) => t,
+        Err(GoogleAuthError::Db(e)) => {
+            release().await;
+            return (Err(e.into()), Some("something went wrong on our side"));
+        }
+        Err(GoogleAuthError::Unavailable(_)) => {
+            release().await;
+            return (Ok(unavailable()), Some("Google did not answer"));
+        }
+        Err(e) => {
+            release().await;
+            return (Ok(refused(e.code())), Some("Google needs connecting again"));
+        }
     };
     let sent = match state.sales.google.mail.send(&token, &mail).await {
         Ok(s) => s,
         Err(MailError::Unauthorized) => {
-            mark_needs_reconnect(state, Ctx::User(me), me, "revoked").await?;
+            if let Err(e) = mark_needs_reconnect(state, Ctx::User(me), me, "revoked").await {
+                release().await;
+                return (Err(e.into()), Some("Google needs connecting again"));
+            }
             release().await;
-            return Ok(refused("needs_reconnect"));
+            return (
+                Ok(refused("needs_reconnect")),
+                Some("Google needs connecting again"),
+            );
+        }
+        Err(MailError::TooLarge) => {
+            release().await;
+            return (
+                Err(ApiError::Unprocessable("files_too_large")),
+                Some("Gmail refused it as too large"),
+            );
         }
         Err(e) => {
             tracing::warn!(reason = %e, "email send failed");
             release().await;
-            return Ok(unavailable());
+            return (Ok(unavailable()), Some("Gmail did not answer"));
         }
     };
+    let now = state.clock.now();
     let studio = ready.studio;
     let answer = with_user(&state.db, me, async |c| {
         let thread =
@@ -937,24 +1124,70 @@ async fn deliver(
             next_action_cleared: cleared,
         })
         .map_err(|_| ApiError::Internal("answer"))?;
-        if let Some(k) = &key {
-            threads::finish_send(c, me, k, &answer).await?;
-        }
+        threads::finish_send(c, me, key, &answer).await?;
         Ok::<_, ApiError>(answer)
     })
-    .await?;
-    Ok(created(answer, false))
+    .await;
+    match answer {
+        Ok(a) => (Ok(created(a, false)), None),
+        // Gmail has it but it was not recorded: the key stays held (a retry must not send it
+        // again) until it ages out.
+        Err(e) => (Err(e), None),
+    }
 }
 
-/// `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.
+/// A send the rep was told is still going did not go: said on the timeline, where they look.
+async fn note_not_sent(
+    state: &AppState,
+    me: UserId,
+    person: SalesPersonId,
+    studio: StudioId,
+    subject: &str,
+    why: &'static str,
+) {
+    let now = state.clock.now();
+    let noted = with_user(&state.db, me, async |c| {
+        timeline::add(
+            c,
+            studio,
+            &NewEntry {
+                person,
+                at: now,
+                actor: Some(me),
+                kind: EntryKind::Email,
+                summary: format!("Email not sent: {subject} ({why})"),
+                data: json!({ "failed": true }),
+                ref_id: None,
+            },
+        )
+        .await?;
+        let owner = people::person(c, person).await?.and_then(|p| p.owner());
+        people::hint_person(c, studio, owner, person).await?;
+        Ok::<_, ApiError>(())
+    })
+    .await;
+    if let Err(e) = noted {
+        tracing::warn!(reason = %e, "could not note an email that was not sent");
+    }
+}
+
+/// `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the
+/// files of the template it started from (all, or the `attachment_ids` kept). `202 {state:
+/// "sending"}` when Gmail is still taking it as the request's time runs out (it is recorded
+/// once Gmail has it).
 /// `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
-/// `bounced`, `request_in_progress`.
+/// `bounced`, `request_in_progress` (this key, or another send to the person, still going).
+/// `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.
 #[utoipa::path(
     post, path = "/api/sales/email/{person_id}/send", tag = "sales",
     security(("session" = [])),
     params(("person_id" = Uuid, Path), ("Idempotency-Key" = Option<String>, Header)),
     request_body = EmailSendBody,
-    responses((status = 201, body = SentEmail), (status = 404), (status = 409), (status = 422), (status = 503))
+    responses(
+        (status = 201, body = SentEmail),
+        (status = 202, body = EmailSending),
+        (status = 404), (status = 409), (status = 422), (status = 503)
+    )
 )]
 async fn send_email(
     State(state): State<AppState>,
@@ -983,98 +1216,10 @@ async fn send_email(
             subject,
             body: body.body,
             thread: body.thread_id,
-            attachments: Vec::new(),
+            template: body.template_id,
+            chosen: body.attachment_ids,
             summary,
             data: json!({ "direction": "out", "template_id": body.template_id }),
-        },
-    )
-    .await
-}
-
-/// `POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled
-/// in, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.
-#[utoipa::path(
-    post, path = "/api/sales/email/{person_id}/brochure", tag = "sales",
-    security(("session" = [])),
-    params(("person_id" = Uuid, Path), ("Idempotency-Key" = Option<String>, Header)),
-    request_body = EmailBrochureBody,
-    responses((status = 201, body = SentEmail), (status = 404), (status = 409), (status = 422), (status = 503))
-)]
-async fn send_brochure(
-    State(state): State<AppState>,
-    user: SalesUser,
-    Path(raw): Path<String>,
-    headers: HeaderMap,
-    body: Result<Json<EmailBrochureBody>, JsonRejection>,
-) -> Result<Response, ApiError> {
-    let person = SalesPersonId(path_id(&raw)?);
-    let Json(body) = body.map_err(ApiError::bad_json)?;
-    let key = idempotency_key(&headers)?;
-    let me = user.0.user_id;
-    let (template, rendered, file) = with_user(&state.db, me, async |c| {
-        let t = templates::get(c, body.template_id)
-            .await?
-            .filter(|t| t.kind == "brochure" && t.active)
-            .ok_or(ApiError::NotFound)?;
-        let p = people::person(c, person).await?.ok_or(ApiError::NotFound)?;
-        let company = match p.company_id {
-            Some(co) => people::company(c, SalesCompanyId(co)).await?,
-            None => None,
-        };
-        let (_, my_name) = connections::me(c, me).await?;
-        let rendered = render(
-            &t.subject,
-            &t.body,
-            &vars_for(&p, company.as_ref(), &my_name),
-        );
-        let file = match t.attachment_id {
-            Some(a) => attachments::get(c, a).await?,
-            None => None,
-        };
-        Ok::<_, ApiError>((t, rendered, file))
-    })
-    .await?;
-    if file.is_none() && template.link.is_none() {
-        return Err(ApiError::Unprocessable("brochure_has_no_file"));
-    }
-    let mut files = Vec::new();
-    if let Some(f) = &file
-        && f.bytes > 0
-    {
-        let data = state
-            .storage
-            .get_range(&f.object_key, 0, (f.bytes - 1) as u64)
-            .await?;
-        files.push(OutAttachment {
-            file_name: f.file_name.clone(),
-            content_type: f.content_type.clone(),
-            data: data.to_vec(),
-        });
-    }
-    let mut text = rendered.body;
-    if let Some(link) = &template.link
-        && !text.contains(link.as_str())
-    {
-        text.push_str("\n\n");
-        text.push_str(link);
-    }
-    let subject = if rendered.subject.trim().is_empty() {
-        template.name.clone()
-    } else {
-        rendered.subject.trim().to_string()
-    };
-    deliver(
-        &state,
-        me,
-        person,
-        key,
-        Outgoing {
-            subject,
-            body: text,
-            thread: None,
-            attachments: files,
-            summary: format!("Brochure sent: {}", template.name),
-            data: json!({ "direction": "out", "template_id": template.id, "brochure": true }),
         },
     )
     .await
@@ -1084,26 +1229,38 @@ async fn send_brochure(
 // Templates (sales.settings)
 // ---------------------------------------------------------------------------------------------
 
+/// One file of a template.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct EmailTemplateFile {
     pub id: Uuid,
     pub file_name: String,
+    pub content_type: String,
     pub bytes: i64,
+}
+
+impl From<templates::TemplateFileRow> for EmailTemplateFile {
+    fn from(f: templates::TemplateFileRow) -> Self {
+        EmailTemplateFile {
+            id: f.id,
+            file_name: f.file_name,
+            content_type: f.content_type,
+            bytes: f.bytes,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct EmailTemplateOut {
     pub id: Uuid,
-    /// `email` or `brochure`.
-    pub kind: String,
     pub name: String,
     pub subject: String,
     pub body: String,
-    pub link: Option<String>,
     /// The template an Email next action opens with (CRM feedback, 14 Dec).
     pub for_follow_ups: bool,
     pub active: bool,
-    pub file: Option<EmailTemplateFile>,
+    /// Its files, in the order they were added (17 Dec: the brochure is the "Brochure"
+    /// template's PDF).
+    pub files: Vec<EmailTemplateFile>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1112,14 +1269,11 @@ pub struct EmailTemplateIn {
     /// Absent: a new template.
     #[serde(default)]
     pub id: Option<Uuid>,
-    pub kind: String,
     pub name: String,
     #[serde(default)]
     pub subject: String,
     #[serde(default)]
     pub body: String,
-    #[serde(default)]
-    pub link: Option<String>,
     #[serde(default = "yes")]
     pub active: bool,
     /// Ticking it unticks any other.
@@ -1138,29 +1292,33 @@ pub struct EmailTemplatesBody {
 }
 
 async fn templates_out(c: &mut sqlx::PgConnection) -> Result<Vec<EmailTemplateOut>, ApiError> {
-    let mut out = Vec::new();
-    for t in templates::list(c, false).await? {
-        let file = match t.attachment_id {
-            Some(a) => attachments::get(c, a).await?.map(|f| EmailTemplateFile {
-                id: f.id,
-                file_name: f.file_name,
-                bytes: f.bytes,
-            }),
-            None => None,
-        };
-        out.push(EmailTemplateOut {
+    let rows = templates::list(c, false).await?;
+    let ids: Vec<Uuid> = rows.iter().map(|t| t.id).collect();
+    let mut files = templates::files_of(c, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|t| EmailTemplateOut {
+            files: files
+                .extract_if(.., |f| f.template_id == t.id)
+                .map(EmailTemplateFile::from)
+                .collect(),
             id: t.id,
-            kind: t.kind,
             name: t.name,
             subject: t.subject,
             body: t.body,
-            link: t.link,
             for_follow_ups: t.for_follow_ups,
             active: t.active,
-            file,
-        });
-    }
-    Ok(out)
+        })
+        .collect())
+}
+
+/// One template as [`templates_out`] gives it.
+async fn template_out(c: &mut sqlx::PgConnection, id: Uuid) -> Result<EmailTemplateOut, ApiError> {
+    templates_out(c)
+        .await?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or(ApiError::NotFound)
 }
 
 /// `GET /api/sales/email/templates` (`sales.settings`): every template, active or not.
@@ -1180,14 +1338,9 @@ async fn list_templates(
     ))
 }
 
-fn valid_link(link: &str) -> bool {
-    (link.starts_with("https://") || link.starts_with("http://"))
-        && link.len() <= 2000
-        && !link.chars().any(char::is_whitespace)
-}
-
 /// `PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change
 /// each template; answers every template. A template is never deleted, only made inactive.
+/// Its files are added and removed on their own (`/files`).
 #[utoipa::path(
     put, path = "/api/sales/email/templates", tag = "sales",
     security(("session" = [])),
@@ -1206,12 +1359,10 @@ async fn save_templates(
     }
     for t in &body.templates {
         let name = t.name.trim();
-        if !matches!(t.kind.as_str(), "email" | "brochure")
-            || name.is_empty()
+        if name.is_empty()
             || name.chars().count() > 120
             || t.subject.chars().count() > SUBJECT_MAX_CHARS
             || t.body.chars().count() > BODY_MAX_CHARS
-            || t.link.as_deref().is_some_and(|l| !valid_link(l.trim()))
         {
             return Err(ApiError::Unprocessable("invalid_template"));
         }
@@ -1221,17 +1372,14 @@ async fn save_templates(
     let studio = user.0.studio_id;
     let out = with_user(&state.db, me, async |c| {
         for t in &body.templates {
-            let link = t.link.as_deref().map(str::trim).filter(|l| !l.is_empty());
             let saved = templates::save(
                 c,
                 studio,
                 &templates::TemplateInput {
                     id: t.id,
-                    kind: &t.kind,
                     name: t.name.trim(),
                     subject: t.subject.trim(),
                     body: &t.body,
-                    link,
                     active: t.active,
                     for_follow_ups: t.for_follow_ups,
                 },
@@ -1260,22 +1408,31 @@ struct FileQuery {
     file_name: Option<String>,
 }
 
-/// `POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is
-/// the brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's
-/// file. `422 not_a_pdf`, `413 too_large`.
+fn too_large(code: &str) -> Response {
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        Json(json!({ "error": code, "code": code })),
+    )
+        .into_response()
+}
+
+/// `POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the
+/// file. Added to the template's files; answers the template. A PDF, an office document (Word,
+/// Excel, PowerPoint) or a picture, known by its name and its first bytes (`422
+/// unsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and
+/// 17 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.
 #[utoipa::path(
-    post, path = "/api/sales/email/templates/{id}/attachment", tag = "sales",
+    post, path = "/api/sales/email/templates/{id}/files", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path), ("file_name" = Option<String>, Query)),
-    request_body(content = Vec<u8>, content_type = "application/pdf"),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
     responses((status = 200, body = EmailTemplateOut), (status = 404), (status = 413), (status = 422))
 )]
-async fn upload_brochure(
+async fn upload_file(
     State(state): State<AppState>,
     user: SalesUser,
     Path(raw): Path<String>,
     Query(q): Query<FileQuery>,
-    headers: HeaderMap,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> Result<Response, ApiError> {
     user.require(Cap::SalesSettings)?;
@@ -1286,50 +1443,42 @@ async fn upload_brochure(
         return Err(ApiError::NotFound);
     }
     let Ok(bytes) = body else {
-        return Ok((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({ "error": "too_large" })),
-        )
-            .into_response());
+        return Ok(too_large("too_large"));
     };
-    let is_pdf_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/pdf"));
-    if !is_pdf_type || !bytes.starts_with(b"%PDF-") {
-        return Err(ApiError::Unprocessable("not_a_pdf"));
+    if bytes.len() > FILE_MAX_BYTES {
+        return Ok(too_large("too_large"));
     }
-    if bytes.len() > BROCHURE_MAX_BYTES {
-        return Ok((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({ "error": "too_large" })),
-        )
-            .into_response());
-    }
-    let mut name: String = q
-        .file_name
-        .as_deref()
-        .unwrap_or("brochure.pdf")
-        .chars()
-        .filter(|c| !c.is_control() && !"/\\\"".contains(*c))
-        .take(120)
-        .collect();
-    if name.trim().is_empty() {
-        name = "brochure.pdf".into();
-    }
-    if !name.to_lowercase().ends_with(".pdf") {
-        name.push_str(".pdf");
-    }
+    let name = clean_name(q.file_name.as_deref().unwrap_or(""));
+    let Some(content_type) = content_type_of(&name, &bytes) else {
+        return Err(ApiError::Unprocessable("unsupported_file"));
+    };
     let now = state.clock.now();
     let studio = user.0.studio_id;
+    enum Added {
+        Template(Box<EmailTemplateOut>),
+        TooMany,
+        TooLarge,
+    }
     let out = with_user(&state.db, me, async |c| {
+        // The limits are checked with the template held: two uploads at once take turns
+        // (review of 17 Dec).
+        if !templates::lock(c, id).await? {
+            return Err(ApiError::NotFound);
+        }
+        let existing = templates::files_of(c, &[id]).await?;
+        if existing.len() >= TEMPLATE_MAX_FILES {
+            return Ok(Added::TooMany);
+        }
+        if existing.iter().map(|f| f.bytes).sum::<i64>() + bytes.len() as i64 > TEMPLATE_MAX_BYTES {
+            return Ok(Added::TooLarge);
+        }
         let row = attachments::create(
             c,
             &attachments::NewAttachment {
                 studio,
-                kind: AttachmentKind::Brochure,
+                kind: AttachmentKind::TemplateFile,
                 file_name: name.clone(),
-                content_type: "application/pdf".into(),
+                content_type: content_type.into(),
                 bytes: bytes.len() as i64,
                 person: None,
                 ref_id: Some(id),
@@ -1337,15 +1486,99 @@ async fn upload_brochure(
             },
         )
         .await?;
-        put_bytes(&state, &row.object_key, &bytes, "application/pdf").await?;
-        templates::set_attachment(c, id, row.id, now)
-            .await?
-            .ok_or(ApiError::NotFound)?;
-        let all = templates_out(c).await?;
-        Ok::<_, ApiError>(all.into_iter().find(|t| t.id == id))
+        put_bytes(&state, &row.object_key, &bytes, content_type).await?;
+        templates::add_file(c, studio, id, row.id, now).await?;
+        templates::touch(c, id, now).await?;
+        Ok(Added::Template(Box::new(template_out(c, id).await?)))
     })
     .await?;
-    Ok(Json(out.ok_or(ApiError::NotFound)?).into_response())
+    match out {
+        Added::Template(t) => Ok(Json(*t).into_response()),
+        Added::TooMany => Err(ApiError::Unprocessable("too_many_files")),
+        Added::TooLarge => Ok(too_large("files_too_large")),
+    }
+}
+
+/// `DELETE /api/sales/email/templates/{id}/files/{file_id}` (`sales.settings`): take a file off
+/// the template (and delete it, unless another template still has it); answers the template.
+#[utoipa::path(
+    delete, path = "/api/sales/email/templates/{id}/files/{file_id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path), ("file_id" = Uuid, Path)),
+    responses((status = 200, body = EmailTemplateOut), (status = 404))
+)]
+async fn remove_file(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path((raw, raw_file)): Path<(String, String)>,
+) -> Result<Json<EmailTemplateOut>, ApiError> {
+    user.require(Cap::SalesSettings)?;
+    let id = path_id(&raw)?;
+    let file = path_id(&raw_file)?;
+    let me = user.0.user_id;
+    let now = state.clock.now();
+    let (out, gone) = with_user(&state.db, me, async |c| {
+        if !templates::remove_file(c, id, file).await? {
+            return Err(ApiError::NotFound);
+        }
+        let gone = if templates::file_in_use(c, file).await? {
+            None
+        } else {
+            attachments::delete(c, file).await?.map(|a| a.object_key)
+        };
+        templates::touch(c, id, now).await?;
+        Ok::<_, ApiError>((template_out(c, id).await?, gone))
+    })
+    .await?;
+    if let Some(key) = gone
+        && let Err(e) = state.storage.delete(&key).await
+    {
+        tracing::warn!(reason = %e, "a removed template file stays in storage");
+    }
+    Ok(Json(out))
+}
+
+/// `GET /api/sales/email/templates/{id}/files/{file_id}`: open one file of a template (any sales
+/// user: the composer shows what will go). A short-lived link to the file.
+#[utoipa::path(
+    get, path = "/api/sales/email/templates/{id}/files/{file_id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path), ("file_id" = Uuid, Path)),
+    responses((status = 307, description = "To the file"), (status = 404))
+)]
+async fn open_file(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path((raw, raw_file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let id = path_id(&raw)?;
+    let file = path_id(&raw_file)?;
+    let me = user.0.user_id;
+    let f = with_user(&state.db, me, async |c| templates::files_of(c, &[id]).await)
+        .await?
+        .into_iter()
+        .find(|f| f.id == file)
+        .ok_or(ApiError::NotFound)?;
+    let inline = f.content_type == "application/pdf" || f.content_type.starts_with("image/");
+    let disposition = if inline {
+        Disposition::Inline
+    } else {
+        Disposition::Attachment {
+            ascii: f.file_name.clone(),
+            utf8: f.file_name.clone(),
+        }
+    };
+    let signed = state
+        .storage
+        .presign_get(
+            &f.object_key,
+            std::time::Duration::from_secs(300),
+            state.clock.now(),
+            &f.content_type,
+            disposition,
+        )
+        .await?;
+    Ok(Redirect::temporary(&signed.url).into_response())
 }
 
 /// Write `bytes` to `key` through a private temporary file (the store uploads files).
@@ -1358,7 +1591,7 @@ async fn put_bytes(
     let path = std::env::temp_dir().join(format!("xp-sales-{}.bin", Uuid::now_v7()));
     tokio::fs::write(&path, bytes)
         .await
-        .map_err(|_| ApiError::Internal("brochure temp file"))?;
+        .map_err(|_| ApiError::Internal("template file temp file"))?;
     let put = state.storage.put_file(key, &path, content_type).await;
     let _ = tokio::fs::remove_file(&path).await;
     put.map_err(ApiError::from)
@@ -1508,9 +1741,10 @@ fn event_for(
 }
 
 /// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
-/// invitations to the person and the chosen colleagues, status MS with the meeting time, a
-/// timeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),
-/// and `no_email` when the person has no address (book with `invite_person: false` instead).
+/// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
+/// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
+/// text to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep
+/// already has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).
 #[utoipa::path(
     post, path = "/api/sales/meetings", tag = "sales",
     security(("session" = [])),
@@ -1595,6 +1829,11 @@ async fn book_meeting(
                 attendees.push(e.clone());
             }
         }
+        // One meeting coming with this rep at a time: a second is moved, not booked (review of
+        // 17 Dec: Book meeting made a second Google event).
+        if meetings::has_upcoming(c, person_id, me, now).await? {
+            return Ok(Pre::Refuse("already_booked"));
+        }
         let (_, my_name) = connections::me(c, me).await?;
         let zone = rep_zone(c, me).await?;
         Ok::<_, ApiError>(Pre::Go(Box::new(Booking {
@@ -1615,6 +1854,20 @@ async fn book_meeting(
     } = match pre {
         Pre::Refuse(code) => return Ok(refused(code)),
         Pre::Go(x) => *x,
+    };
+    // A lead already in a meeting status keeps it (and its remarks, when none are given): the
+    // booking only sets the meeting's time, so the status and the calendar never disagree.
+    // Anyone else becomes MS (17 Dec).
+    let in_meeting = person.lane == "meeting";
+    let code = if in_meeting {
+        person.status.clone()
+    } else {
+        "MS".to_string()
+    };
+    let remarks = if in_meeting {
+        remarks.or_else(|| person.meeting_remarks.clone())
+    } else {
+        remarks
     };
     let token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
@@ -1670,7 +1923,7 @@ async fn book_meeting(
             me,
             person_id,
             &SetStatus {
-                code: "MS".into(),
+                code: code.clone(),
                 follow_up_on: None,
                 follow_up_time: None,
                 meeting_at: Some(body.at),
@@ -1962,10 +2215,11 @@ async fn cancel_meeting(
         disconnect,
         email_view,
         send_email,
-        send_brochure,
         list_templates,
         save_templates,
-        upload_brochure,
+        upload_file,
+        remove_file,
+        open_file,
         book_meeting,
         list_meetings,
         move_meeting,
@@ -1978,8 +2232,8 @@ async fn cancel_meeting(
         EmailMessageOut,
         EmailTemplateChoice,
         EmailSendBody,
-        EmailBrochureBody,
         SentEmail,
+        EmailSending,
         EmailTemplateOut,
         EmailTemplateFile,
         EmailTemplateIn,

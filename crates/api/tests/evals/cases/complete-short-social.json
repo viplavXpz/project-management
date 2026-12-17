@@ -1,0 +1,41 @@
+{
+  "id": "complete-short-social",
+  "category": "complete",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Short social for Kestrel Foods, call it Kestrel winter reel, delivery Friday 15 January 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Short social",
+    "delivery_date": "2027-01-15",
+    "milestone_names": [
+      "Storyboard",
+      "Animation",
+      "Client review",
+      "Final delivery"
+    ],
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel winter reel",
+            "delivery_date": "2027-01-15",
+            "template": "Short social"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel winter reel for Kestrel Foods on the Short social template, delivering Fri 15 Jan 2027. Review rounds, feedback, sharing and QC are your usual settings. Nobody is on the milestones yet; the draft suggests who is free."
+    }
+  ]
+}

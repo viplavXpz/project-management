@@ -43,6 +43,10 @@ pub enum ApiError {
         row: Option<usize>,
         milestone: Option<uuid::Uuid>,
     },
+    /// A project draft that cannot be created (nothing was): `422 {"error":"draft_invalid",
+    /// "issues":[...]}`, each issue naming its part of the draft (`routes::project_draft`).
+    #[error("draft invalid")]
+    Draft(Vec<crate::draft::DraftIssue>),
     /// Too many invitation requests: `429 {"error":"rate_limited"}`.
     #[error("rate limited")]
     RateLimited,
@@ -210,8 +214,16 @@ impl IntoResponse for ApiError {
             };
             return (status, Json(body)).into_response();
         }
+        if let ApiError::Draft(issues) = self {
+            let body = crate::routes::project_draft::DraftRefused {
+                error: "draft_invalid".into(),
+                issues,
+            };
+            return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
+        }
         let (status, code) = match &self {
             ApiError::PlanRow { code, .. } => (StatusCode::UNPROCESSABLE_ENTITY, *code),
+            ApiError::Draft(_) => (StatusCode::UNPROCESSABLE_ENTITY, "draft_invalid"),
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),

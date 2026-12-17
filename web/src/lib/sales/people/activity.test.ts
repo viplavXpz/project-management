@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EmailThread } from '../google/types';
 import type { WaMessage } from '../whatsapp/types';
-import { RUN_SHOW, applyFilter, byDay, countByGroup, foldRuns, fromEntry, horizonOf, mergeActivity, runShown, type ActivityItem } from './activity';
+import { ACTIVITY_ICON, NOTE_ICON, RUN_SHOW, applyFilter, filterOptions, byDay, countByGroup, foldRuns, fromEntry, horizonOf, mergeActivity, runShown, type ActivityItem } from './activity';
 import type { TimelineItem } from './types';
 
 const entry = (over: Partial<TimelineItem>): TimelineItem => ({
@@ -75,6 +75,25 @@ describe('one Activity list (owner, 16 Dec)', () => {
 			['WhatsApp sent', 'read'],
 			['Brochure sent', 'Studio reel · CGI films for Brightleaf']
 		]);
+	});
+
+	it('names the files an email carried (review, 17 Dec)', () => {
+		const mail: EmailThread = {
+			id: 't2',
+			subject: 'Xperienz brochure for Brightleaf',
+			last_at: '2026-12-17T11:01:00Z',
+			mine: true,
+			messages: [{ id: 'm2', direction: 'out', from: 'Ravi Rep', to: ['a@b.example'], at: '2026-12-17T11:01:00Z', snippet: 'Hi', body_text: 'Hi Priya', has_attachments: true }]
+		};
+		const items = mergeActivity({
+			entries: [
+				entry({ id: 't-f', kind: 'email', summary: 'Email sent: Xperienz brochure for Brightleaf', data: { direction: 'out', files: ['Brochure.pdf', 'Rates.xlsx'] }, ref_id: 'm2', at: '2026-12-17T11:01:00Z' })
+			],
+			whatsapp: [],
+			threads: [mail],
+			name: 'Priya Nair'
+		});
+		expect(items.map((i) => [i.title, i.detail])).toEqual([['Email sent', 'Brochure.pdf, Rates.xlsx · Xperienz brochure for Brightleaf']]);
 	});
 
 	it('keeps STOP and a bounce, which no message carries', () => {
@@ -248,5 +267,24 @@ describe('long chats fold (owner, 17 Dec)', () => {
 		// The new message is among the three shown.
 		if (after[0].type !== 'run') throw new Error('not folded');
 		expect(runShown(after[0], new Set()).map((i) => i.key)).toContain('w:m4');
+	});
+});
+
+describe('the Show list (owner, 17 Dec: the channel names once, on the box)', () => {
+	it('offers_everything_then_each_kind_with_its_count', () => {
+		const counts = { all: 9, calls: 3, whatsapp: 5, email: 1, notes: 0, changes: 0 };
+		expect(filterOptions(counts)).toEqual([
+			{ value: 'all', label: 'Everything' },
+			{ value: 'calls', label: 'Calls · 3' },
+			{ value: 'whatsapp', label: 'WhatsApp · 5' },
+			{ value: 'email', label: 'Email · 1' },
+			{ value: 'notes', label: 'Notes' },
+			{ value: 'changes', label: 'Changes' }
+		]);
+	});
+
+	it('the_box_and_the_list_share_one_icon_per_kind', () => {
+		expect(ACTIVITY_ICON.note).toBe(NOTE_ICON);
+		expect(new Set(Object.values(ACTIVITY_ICON)).size).toBe(Object.keys(ACTIVITY_ICON).length);
 	});
 });

@@ -124,6 +124,91 @@ async fn booking_sets_ms_and_the_meeting_time(pool: PgPool) {
     assert_eq!(list["person_time_zone"], "Asia/Kolkata");
 }
 
+/// 17 Dec: the meeting's date is asked once. A lead already in a meeting status (set with its
+/// date by the outcome) keeps that status and its remarks when the meeting is booked; only the
+/// time follows the booking, so the lead and the calendar never disagree.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn booking_a_lead_in_a_meeting_status_keeps_it_and_moves_its_time(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::POST,
+            "/api/sales/settings/statuses",
+            &lead,
+            None,
+            Some(
+                json!({ "short_code": "DEMO", "label": "Demo booked", "lane": "meeting",
+                         "needs_follow_up": false, "quick_button": false, "hidden": false }),
+            ),
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::CREATED,
+        "{}",
+        body_json(res).await
+    );
+    let earlier = at() - chrono::Duration::hours(2);
+    sqlx::query(
+        "update app.sales_people set status = 'DEMO', lane = 'meeting', meeting_at = $2, \
+         meeting_remarks = 'Bring the reel' where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .bind(earlier)
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(g.person_row(anita).await, ("DEMO".to_string(), Some(at())));
+    let remarks: Option<String> =
+        sqlx::query_scalar("select meeting_remarks from app.sales_people where id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(remarks.as_deref(), Some("Bring the reel"));
+    // The calendar event carries them too.
+    assert!(
+        g.cal.events()[0]
+            .event
+            .description
+            .contains("Bring the reel")
+    );
+}
+
+/// Review of 17 Dec (2): a second meeting for a person who already has one coming up with the
+/// same rep is refused (409 `already_booked`): no second Google event. Moving it is the way.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_second_upcoming_meeting_is_refused(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, _) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let later = at() + chrono::Duration::days(1);
+    let (status, b) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": later, "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(
+        (status, b["code"].clone()),
+        (StatusCode::CONFLICT, json!("already_booked")),
+        "{b}"
+    );
+    assert_eq!(g.cal.events().len(), 1);
+    assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(at())));
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_person_in_another_zone_sees_both_times(pool: PgPool) {
     let g = g_harness(pool).await;

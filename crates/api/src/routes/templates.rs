@@ -73,7 +73,7 @@ pub struct CreateTemplate {
     security(("session" = [])),
     responses((status = 200, body = Vec<TemplateView>), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
 ) -> Result<Json<Vec<TemplateView>>, ApiError> {

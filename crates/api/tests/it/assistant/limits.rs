@@ -104,6 +104,7 @@ async fn monthly_cap_notifies_admins_at_80_percent_once(pool: PgPool) {
     let costs = |n: u32| providers::gemini::ChatReply {
         text: Some(format!("{n} tokens")),
         tool_calls: vec![],
+        signatures: vec![],
         tokens_in: n,
         tokens_out: 0,
     };
@@ -173,6 +174,7 @@ fn costly(tokens_in: u32, call: &str) -> providers::gemini::ChatReply {
     providers::gemini::ChatReply {
         text: None,
         tool_calls: vec![(call.to_string(), json!({}))],
+        signatures: vec![],
         tokens_in,
         tokens_out: 0,
     }

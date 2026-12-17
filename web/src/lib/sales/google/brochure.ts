@@ -1,13 +1,18 @@
 /**
- * Send brochure with nothing to send (CRM feedback, 14 Dec): greyed with the reason beside it,
- * and for whoever can fix it (the sales settings cap) the reason is a link to the brochure.
+ * "Email the brochure" (review, 17 Dec): offered with the "Brochure" template only once it has
+ * its PDF (the lead page's `brochure_template_id`); otherwise greyed with the reason, a link for
+ * whoever can add the PDF (the sales settings cap), as Send brochure was.
  */
 
-/** Where the brochure template is edited (Sales settings, Email). */
+/** Where the Brochure template and its PDF are edited. */
 export const BROCHURE_SETTINGS_HREF = '/settings/sales/email';
 
-/** Why Send brochure is greyed, or null when there is a brochure to send. */
-export function brochureBlock(ready: boolean, canEdit: boolean): { why: string; href: string | null } | null {
-	if (ready) return null;
-	return { why: 'The brochure has no file yet', href: canEdit ? BROCHURE_SETTINGS_HREF : null };
+export function emailBrochure(
+	person: { brochure_template_id?: string | null },
+	canEdit: boolean
+): { ready: boolean; why: string | null; href: string | null } {
+	if (person.brochure_template_id) return { ready: true, why: null, href: null };
+	return canEdit
+		? { ready: false, why: 'Add the brochure PDF in Sales settings > Email templates', href: BROCHURE_SETTINGS_HREF }
+		: { ready: false, why: 'No brochure PDF yet. Ask the sales lead to add it.', href: null };
 }

@@ -1,0 +1,23 @@
+{
+  "id": "missing-everything",
+  "category": "missing",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Can you set up a new project for me?"
+  ],
+  "expect": {
+    "drafts": false,
+    "asks_for": [
+      "company",
+      "name",
+      "delivery_date"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "text": "Sure. Which client company is it for, what should the project be called, and on which day should the final files be delivered?"
+    }
+  ]
+}
