@@ -131,3 +131,22 @@ pub async fn follow_move(
     .rows_affected();
     Ok(n > 0)
 }
+
+/// Whether `rep` already has a booked meeting with `person` still ahead (review of 17 Dec: Book
+/// meeting refuses a second one, `409 already_booked`; the first is moved instead).
+pub async fn has_upcoming(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    rep: UserId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_meetings \
+         where person_id = $1 and rep_id = $2 and state = 'booked' and at > $3)",
+    )
+    .bind(person.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(now)
+    .fetch_one(conn)
+    .await
+}

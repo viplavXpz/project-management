@@ -319,6 +319,45 @@ pub async fn finish_send(
     Ok(())
 }
 
+/// Hold the rep's sends to the person for the rest of the transaction: two Sends at once check
+/// for each other one after the other.
+pub async fn lock_sends(
+    conn: &mut PgConnection,
+    rep: UserId,
+    person: SalesPersonId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('sales-send:' || $1::text || ':' || $2::text, 0))")
+        .bind(rep.as_uuid())
+        .bind(person.as_uuid())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether another send of `rep` to `person` (another key) is still going and began after
+/// `since`: a second Send then waits (review of 17 Dec: a send that outlived its request must not
+/// go twice). A send that never finished (the process stopped mid-send) stops counting at
+/// `since`.
+pub async fn sending_to(
+    conn: &mut PgConnection,
+    rep: UserId,
+    person: SalesPersonId,
+    key: &str,
+    since: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_email_sends \
+         where rep_id = $1 and person_id = $2 and idempotency_key <> $3 \
+           and state = 'sending' and created_at > $4)",
+    )
+    .bind(rep.as_uuid())
+    .bind(person.as_uuid())
+    .bind(key)
+    .bind(since)
+    .fetch_one(conn)
+    .await
+}
+
 /// The send failed: free the key so the rep can try again.
 pub async fn drop_send(conn: &mut PgConnection, rep: UserId, key: &str) -> Result<(), sqlx::Error> {
     sqlx::query(

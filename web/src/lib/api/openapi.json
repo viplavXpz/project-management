@@ -12252,7 +12252,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the\nfile. Added to the template's files; answers the template. A PDF, an office document (Word,\nExcel, PowerPoint) or a picture, known by its name and its first bytes (`422\nunsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and\n18 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.",
+        "summary": "`POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the\nfile. Added to the template's files; answers the template. A PDF, an office document (Word,\nExcel, PowerPoint) or a picture, known by its name and its first bytes (`422\nunsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and\n17 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.",
         "operationId": "upload_file",
         "parameters": [
           {
@@ -12450,7 +12450,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress`. `422`: `invalid_subject`, `invalid_body`,\n`unknown_attachment`, `files_too_large`.",
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.",
         "operationId": "send_email",
         "parameters": [
           {
@@ -12491,6 +12491,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SentEmail"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSending"
                 }
               }
             }
@@ -13576,7 +13586,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. `409 {code}` as for email (nothing changes),\nand `no_email` when the person has no address (book with `invite_person: false` instead).",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep\nalready has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -24102,6 +24112,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "EmailSending": {
+        "type": "object",
+        "description": "The answer while Gmail is still taking a large email: `202 {state: \"sending\", to}`. The send\ngoes on and is recorded (on the timeline, in its thread) once Gmail has it; a failure is\nwritten on the timeline too. Another Send to the person meanwhile is `409\nrequest_in_progress`.",
+        "required": [
+          "state",
+          "to"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "`sending`."
+          },
+          "to": {
+            "type": "string",
+            "description": "The address it goes to."
+          }
+        }
       },
       "EmailState": {
         "type": "object",
@@ -36446,7 +36474,8 @@
           "at",
           "channel",
           "what",
-          "brochure"
+          "brochure",
+          "files"
         ],
         "properties": {
           "at": {
@@ -36460,9 +36489,16 @@
             "type": "string",
             "description": "`email` or `whatsapp`."
           },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The template's files an email carried (since 17 Dec)."
+          },
           "what": {
             "type": "string",
-            "description": "\"Brochure (Studio reel)\", a template's name, \"“Subject”\", \"Message\"."
+            "description": "\"Brochure (Studio reel)\", \"Email · Brochure.pdf\", a template's name, \"“Subject”\",\n\"Message\"."
           }
         }
       },

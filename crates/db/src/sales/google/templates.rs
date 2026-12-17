@@ -4,7 +4,8 @@
 //!
 //! Since 17 Dec 2026 there is one kind of template: an email, with files if it has any. The
 //! brochure is the template named "Brochure" with its PDF (migration 0119). The old columns
-//! `kind`, `attachment_id` and `link` are no longer read; new rows say `email`.
+//! `kind`, `attachment_id` and `link` are neither read nor changed (the release before still
+//! reads them while a deploy rolls); new rows say `email`.
 
 use chrono::{DateTime, Utc};
 use domain::ids::StudioId;
@@ -83,7 +84,7 @@ pub async fn save(
     match t.id {
         Some(id) => {
             sqlx::query_as(&format!(
-                "update app.sales_email_templates set kind = 'email', name = $2, subject = $3, \
+                "update app.sales_email_templates set name = $2, subject = $3, \
                    body = $4, active = $5, updated_at = $6, for_follow_ups = $7 \
              where id = $1 returning {COLS}"
             ))
@@ -115,6 +116,18 @@ pub async fn save(
             .await
         }
     }
+}
+
+/// Lock the template's row for the rest of the transaction (two uploads at once are checked
+/// against its limits one after the other). Whether it exists for the caller.
+pub async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query_scalar::<_, Uuid>(
+        "select id from app.sales_email_templates where id = $1 for update",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?
+    .is_some())
 }
 
 /// Mark a template changed (a file added or removed).
@@ -214,12 +227,18 @@ pub async fn file_in_use(conn: &mut PgConnection, attachment: Uuid) -> Result<bo
     .await
 }
 
-/// The switched-on template named "Brochure" (any case), for the lead page's "Email the
-/// brochure". Row security keeps it to the caller's studio.
+/// The switched-on template named "Brochure" (any case or spacing) that has at least one file,
+/// for the lead page's "Email the brochure"; none without a file, as there is nothing to send
+/// (review of 17 Dec). Two such: the one changed last, then by id, the same on every read. Row
+/// security keeps it to the caller's studio.
 pub async fn brochure_template_id(conn: &mut PgConnection) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "select id from app.sales_email_templates \
-         where active and lower(btrim(name)) = lower($1) order by id limit 1",
+        "select t.id from app.sales_email_templates t \
+         where t.active and lower(btrim(t.name)) = lower($1) \
+           and exists (select 1 from app.sales_email_template_files f \
+                       join app.sales_attachments a on a.id = f.attachment_id \
+                       where f.template_id = t.id) \
+         order by t.updated_at desc, t.id limit 1",
     )
     .bind(BROCHURE_NAME)
     .fetch_optional(conn)

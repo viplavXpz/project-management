@@ -5,14 +5,15 @@
 -- What the brochure templates held moves into the shape of 0118, so nothing is lost:
 -- 1. Each template's one file (`attachment_id`) becomes its first file.
 -- 2. A brochure's link goes under its message (the link setting is gone from the screens).
--- 3. Each studio has an email template named "Brochure": the one already named so, else its
---    brochure template (the one with a file first, then a switched-on one, then the latest
---    changed) renamed, else a new one. The brochure PDF that was uploaded is attached to it.
--- 4. There is one kind of template from now on: every template is an email template.
--- 5. A new studio starts with the "Brochure" template (no file yet).
+-- 3. Each studio has an email template named "brochure" (any case or spacing): the one already
+--    so named, else its brochure template renamed "Brochure" (a switched-on one first, then one
+--    with a file, then the latest changed), else a new one. The brochure PDF that was uploaded
+--    (from a switched-on template first) is put on it too.
+-- 4. A new studio starts with the "Brochure" template (no file yet).
 --
--- Expand-only: `attachment_id`, `link` and `kind` stay as they are, unused; the clean-up
--- release after this one drops them.
+-- Expand-only: `kind`, `attachment_id` and `link` are left exactly as they were (review of
+-- 17 Dec), so the release before can still run on this database during a deploy or a rollback.
+-- The new code neither reads nor writes them; the clean-up release after this one drops them.
 
 -- 1. The one file of each template.
 insert into app.sales_email_template_files (template_id, attachment_id, studio_id, created_at)
@@ -34,19 +35,29 @@ do $$
 declare
     s record;
     source_id uuid;
-    source_file uuid;
+    pdf uuid;
     target_id uuid;
 begin
     for s in select id from app.studios loop
-        select t.id, t.attachment_id into source_id, source_file
+        -- The template to call "Brochure": a switched-on brochure template first.
+        select t.id into source_id
         from app.sales_email_templates t
         where t.studio_id = s.id and t.kind = 'brochure'
-        order by (t.attachment_id is not null) desc, t.active desc, t.updated_at desc, t.id
+        order by t.active desc, (t.attachment_id is not null) desc, t.updated_at desc, t.id
+        limit 1;
+
+        -- The PDF uploaded: a switched-on template's first.
+        select t.attachment_id into pdf
+        from app.sales_email_templates t
+        where t.studio_id = s.id and t.kind = 'brochure' and t.attachment_id is not null
+        order by t.active desc, t.updated_at desc, t.id
         limit 1;
 
         select t.id into target_id
         from app.sales_email_templates t
-        where t.studio_id = s.id and t.name = 'Brochure';
+        where t.studio_id = s.id and lower(btrim(t.name)) = 'brochure'
+        order by t.active desc, t.id
+        limit 1;
 
         if target_id is null and source_id is not null then
             update app.sales_email_templates set name = 'Brochure' where id = source_id;
@@ -58,9 +69,9 @@ begin
             returning id into target_id;
         end if;
 
-        if source_file is not null then
+        if pdf is not null then
             insert into app.sales_email_template_files (template_id, attachment_id, studio_id)
-            values (target_id, source_file, s.id)
+            values (target_id, pdf, s.id)
             on conflict do nothing;
         end if;
 
@@ -74,10 +85,7 @@ begin
 end
 $$;
 
--- 4. One kind.
-update app.sales_email_templates set kind = 'email' where kind = 'brochure';
-
--- 5. A new studio's template.
+-- 4. A new studio's template.
 create or replace function app.sales_google_seed_studio() returns trigger
 language plpgsql volatile security definer
 set search_path = app, pg_temp

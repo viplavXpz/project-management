@@ -385,6 +385,8 @@ pub struct Sent {
     pub kind: String,
     pub summary: String,
     pub brochure: bool,
+    /// The template's files the email carried (`data.files`, since 17 Dec).
+    pub files: Vec<String>,
 }
 
 /// The newest `limit` things the studio sent the person, from the timeline.
@@ -394,7 +396,10 @@ pub async fn recent_sends(
     limit: i64,
 ) -> Result<Vec<Sent>, sqlx::Error> {
     sqlx::query_as(
-        "select t.at, t.kind, t.summary, coalesce((t.data ->> 'brochure')::boolean, false) as brochure \
+        "select t.at, t.kind, t.summary, coalesce((t.data ->> 'brochure')::boolean, false) as brochure, \
+                coalesce(array(select jsonb_array_elements_text( \
+                    case when jsonb_typeof(t.data -> 'files') = 'array' then t.data -> 'files' \
+                         else '[]'::jsonb end)), '{}') as files \
          from app.sales_timeline t \
          where t.person_id = $1 and t.kind in ('email', 'whatsapp') \
            and t.data ->> 'direction' = 'out' \

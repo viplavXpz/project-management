@@ -115,6 +115,9 @@ pub enum MailError {
     Unavailable(String),
     #[error("gmail rejected the request: {0}")]
     Rejected(String),
+    /// The message is larger than Gmail takes (`413`).
+    #[error("gmail refused the message as too large")]
+    TooLarge,
 }
 
 #[async_trait]
@@ -433,6 +436,7 @@ impl HttpGmail {
             200..=299 => Err(MailError::Rejected("answer too large".into())),
             401 => Err(MailError::Unauthorized),
             404 => Err(MailError::NotFound),
+            413 => Err(MailError::TooLarge),
             429 | 500.. => Err(MailError::Unavailable(format!("status {status}"))),
             _ => Err(MailError::Rejected(format!("status {status}"))),
         }
@@ -743,7 +747,7 @@ impl Mailbox for FakeMailbox {
                 return Err(MailError::Unavailable("fake outage".into()));
             }
             if s.refuse_large {
-                return Err(MailError::Rejected("status 413".into()));
+                return Err(MailError::TooLarge);
             }
             s.sent.push((email.clone(), mail.clone()));
         }
@@ -875,6 +879,23 @@ mod tests {
         assert!(raw.contains("filename=\"brochure.pdf\""));
         assert!(raw.contains(&STANDARD.encode(b"%PDF-1.4")));
         assert!(raw.trim_end().ends_with(&format!("--{BOUNDARY}--")));
+    }
+
+    #[test]
+    fn a_template_at_its_limit_fits_in_one_gmail_message() {
+        // Review of 17 Dec (6): 18 MiB of files was about 25.8 MB once encoded; at 17 MiB the
+        // whole message stays under Gmail's 25 MB.
+        let mut m = mail();
+        m.attachments = vec![OutAttachment {
+            file_name: "brochure.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: vec![b'x'; domain::sales::google::files::TEMPLATE_MAX_BYTES as usize],
+        }];
+        let size = build_rfc822(&m).len();
+        assert!(
+            size <= domain::sales::google::files::MESSAGE_MAX_BYTES,
+            "{size}"
+        );
     }
 
     #[test]
