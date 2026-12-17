@@ -23,6 +23,7 @@ import { getContext, setContext, tick, untrack } from 'svelte';
 import { invalidateAll } from '$app/navigation';
 import { errorText } from '$lib/admin/errors';
 import { newIdempotencyKey, withIdempotencyKey } from '$lib/api/idempotency';
+import { reloadsSettled } from '$lib/live/reloads';
 import { dismissDone, toast } from './toast.svelte';
 
 export const NETWORK_ERROR = 'We could not reach the server. Check your connection and try again.';
@@ -263,6 +264,9 @@ async function reload() {
 	} catch {
 		// The data stays as it was; the next navigation loads it again.
 	}
+	// A live hint's reload that started meanwhile overtakes this one, and SvelteKit drops the result
+	// of the one overtaken: wait for the live one, so the caller goes on with the new data on the page.
+	await reloadsSettled();
 }
 
 const KEY = Symbol('mutator');

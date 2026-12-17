@@ -205,6 +205,8 @@ test('a_double_press_shares_once_and_a_refusal_keeps_the_reason', async ({ page 
 	const other = await page.request.post(`/api/projects/${fx.project}/versions/${draft}/share`, { data: { reason: 'Same minute' } });
 	expect(other.status()).toBe(200);
 	await dialog.getByTestId('share-confirm').click();
+	// The other share reaches the room behind the dialog (its data reads again): the dialog keeps all of it.
+	await expect(page.getByTestId('review-actions')).toContainText(/Going to /);
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByTestId('share-reason')).toHaveValue('The client call is at noon');
 	await expect(dialog.getByRole('alert').or(dialog.locator('[data-testid="form-message"]'))).toBeVisible();
