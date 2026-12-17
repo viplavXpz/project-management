@@ -164,9 +164,10 @@ test('new_project_to_plan_sent_takes_four_presses', async ({ page }) => {
 	const beforeDate = await clicks();
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	const datePresses = (await clicks()) - beforeDate;
-	await page.getByLabel(/Client person/).fill('Maya Shah');
-	await page.getByLabel(/Their email/).fill('maya@acme.example');
-	await page.getByRole('button', { name: 'Create' }).click();
+	const person = page.getByTestId('client-person').first();
+	await person.getByLabel('Name', { exact: true }).fill('Maya Shah');
+	await person.getByLabel('Email or WhatsApp number').fill('maya@acme.example');
+	await page.getByRole('button', { name: 'Create project' }).click();
 	await page.getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
 	await expect(page.getByTestId('plan-status')).toContainText('waiting for Acme Foods to confirm');

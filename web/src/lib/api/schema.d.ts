@@ -7239,6 +7239,33 @@ export interface components {
             /** @description The row's place in the plan, from 0. */
             row: number;
         };
+        /**
+         * @description Someone the person may put on the draft's milestones (the Create screen's people picker), with
+         *     how busy they are in each milestone of the plan.
+         */
+        DraftCandidate: {
+            /**
+             * Format: date
+             * @description A freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
+             * @description One per row of `plan`, in its order: the milestone's working days on which they are
+             *     already booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long
+             *     for the bookings to be read: how busy they are is then not known.
+             */
+            busy_days: number[];
+            /**
+             * @description One per row of `plan`: the milestone's first working day on which they are free; `null`
+             *     when they are booked on every one, or the row has no dates yet. Empty with `busy_days`.
+             */
+            free_from: (string | null)[];
+            freelancer: boolean;
+            name: string;
+            role_name?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
         /** @description A person at the client. */
         DraftClientPerson: {
             /** @description Their email address or phone number, as the person typed it. */
@@ -7433,6 +7460,11 @@ export interface components {
             /** @description The essentials still missing (`company`, `name`, `delivery_date`): the only questions. */
             missing: string[];
             name?: string | null;
+            /**
+             * @description The studio people the person may put on milestones, for the people picker: staff first,
+             *     then freelancers, each by name. Empty without the right to give work.
+             */
+            people?: components["schemas"]["DraftCandidate"][];
             plan: components["schemas"]["DraftPlanRow"][];
             /** @description No blocking issue: Create would make this project. */
             ready: boolean;

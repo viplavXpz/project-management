@@ -24125,6 +24125,63 @@
         },
         "additionalProperties": false
       },
+      "DraftCandidate": {
+        "type": "object",
+        "description": "Someone the person may put on the draft's milestones (the Create screen's people picker), with\nhow busy they are in each milestone of the plan.",
+        "required": [
+          "user_id",
+          "name",
+          "freelancer",
+          "busy_days",
+          "free_from"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A freelancer's last day."
+          },
+          "busy_days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "One per row of `plan`, in its order: the milestone's working days on which they are\nalready booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long\nfor the bookings to be read: how busy they are is then not known."
+          },
+          "free_from": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            },
+            "description": "One per row of `plan`: the milestone's first working day on which they are free; `null`\nwhen they are booked on every one, or the row has no dates yet. Empty with `busy_days`."
+          },
+          "freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "DraftClientPerson": {
         "type": "object",
         "description": "A person at the client.",
@@ -24568,6 +24625,13 @@
               "string",
               "null"
             ]
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftCandidate"
+            },
+            "description": "The studio people the person may put on milestones, for the people picker: staff first,\nthen freelancers, each by name. Empty without the right to give work."
           },
           "plan": {
             "type": "array",

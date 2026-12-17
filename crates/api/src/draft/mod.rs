@@ -309,6 +309,27 @@ pub struct DraftPlanRow {
     pub people: Vec<DraftPersonView>,
 }
 
+/// Someone the person may put on the draft's milestones (the Create screen's people picker), with
+/// how busy they are in each milestone of the plan.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DraftCandidate {
+    pub user_id: Uuid,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    pub freelancer: bool,
+    /// A freelancer's last day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_ends_on: Option<NaiveDate>,
+    /// One per row of `plan`, in its order: the milestone's working days on which they are
+    /// already booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long
+    /// for the bookings to be read: how busy they are is then not known.
+    pub busy_days: Vec<u32>,
+    /// One per row of `plan`: the milestone's first working day on which they are free; `null`
+    /// when they are booked on every one, or the row has no dates yet. Empty with `busy_days`.
+    pub free_from: Vec<Option<NaiveDate>>,
+}
+
 /// A person at the client as the draft will invite them.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DraftClientView {
@@ -341,6 +362,10 @@ pub struct DraftPreview {
     pub template: Option<DraftTemplateView>,
     pub settings: DraftSettings,
     pub plan: Vec<DraftPlanRow>,
+    /// The studio people the person may put on milestones, for the people picker: staff first,
+    /// then freelancers, each by name. Empty without the right to give work.
+    #[serde(default)]
+    pub people: Vec<DraftCandidate>,
     pub client_people: Vec<DraftClientView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_note: Option<String>,
@@ -528,6 +553,23 @@ pub fn plan_of(
 
 /// The name of the delivery milestone a plan without one gets.
 pub const FINAL_DELIVERY: &str = "Final delivery";
+
+/// Whether `milestones` are `t`'s rows, in order (names and kinds; dates, lengths and people may
+/// differ), with the Final delivery a plan without a delivery gets (`plan_of`) allowed at the end.
+fn rows_of_template(t: &db::templates::Template, milestones: &[DraftMilestone]) -> bool {
+    let want = plan_of(
+        t.items.iter().map(|i| (i.name.clone(), i.kind)),
+        Some(NaiveDate::MIN),
+    );
+    let same = |n: usize| {
+        milestones.len() == n
+            && milestones
+                .iter()
+                .zip(&want)
+                .all(|(m, (name, kind, _))| m.name.trim() == name && m.kind == *kind)
+    };
+    same(want.len()) || (want.last().is_some_and(|(_, _, added)| *added) && same(want.len() - 1))
+}
 
 /// What `name` finds among the companies the person sees.
 pub(crate) enum Named {
@@ -806,10 +848,20 @@ pub(crate) async fn evaluate(
     };
 
     // The template and the plan's rows.
-    // The person's own milestones are the plan: a template given beside them is not used (not
-    // shown, not marked used, not in the audit entry).
+    // The person's own milestones are the plan. A template given beside them stays the plan's
+    // template only while the milestones are still its rows (the Create screen writes the plan
+    // into the draft to set one row's dates); otherwise it is not used (not shown, not marked
+    // used, not in the audit entry).
     let explicit_rows = draft.milestones.is_some();
     let template = match draft.template_id {
+        Some(Some(id)) if explicit_rows => db::templates::get(c, domain::ids::TemplateId(id))
+            .await?
+            .filter(|t| {
+                draft
+                    .milestones
+                    .as_deref()
+                    .is_some_and(|ms| rows_of_template(t, ms))
+            }),
         _ if explicit_rows => None,
         Some(Some(id)) => {
             let t = db::templates::get(c, domain::ids::TemplateId(id)).await?;
@@ -1077,10 +1129,9 @@ pub(crate) async fn evaluate(
                 None => Some((d.start.min(d.end), d.end.max(d.start))),
                 Some((a, b)) => Some((a.min(d.start), b.max(d.end))),
             });
+    let read_bookings = span.is_some_and(|(from, to)| (to - from).num_days() <= BUSY_WINDOW_DAYS);
     let booked = match span {
-        Some((from, to)) if (to - from).num_days() <= BUSY_WINDOW_DAYS => {
-            bookings(c, from, to).await?
-        }
+        Some((from, to)) if read_bookings => bookings(c, from, to).await?,
         _ => BTreeMap::new(),
     };
     let none: Vec<(NaiveDate, NaiveDate)> = Vec::new();
@@ -1202,6 +1253,44 @@ pub(crate) async fn evaluate(
         }
     }
 
+    // The people picker: who may be given each milestone, and how busy they are in it (nothing
+    // said when the plan is too long for the bookings to be read). Staff first, then
+    // freelancers (each by name: `staff` is read in that order).
+    let mut candidates: Vec<DraftCandidate> = if may_assign {
+        staff
+            .iter()
+            .map(|s| {
+                let mine = booked.get(&s.id).unwrap_or(&none);
+                DraftCandidate {
+                    user_id: s.id,
+                    name: s.name.clone(),
+                    role_name: s.role_name.clone(),
+                    freelancer: s.freelancer,
+                    access_ends_on: s.access_ends_on,
+                    busy_days: if read_bookings {
+                        dated
+                            .iter()
+                            .map(|d| d.map_or(0, |d| busy_in(s.id, &d)))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    free_from: if read_bookings {
+                        dated
+                            .iter()
+                            .map(|d| d.and_then(|d| plan::free_from(mine, d.start, d.end, &cal)))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    candidates.sort_by_key(|c| c.freelancer);
+
     // Client people.
     let mut client_views = Vec::new();
     let mut persons = Vec::new();
@@ -1315,6 +1404,7 @@ pub(crate) async fn evaluate(
         }),
         settings: settings.clone(),
         plan: plan_rows,
+        people: candidates,
         client_people: client_views,
         brief_note: brief_note.clone(),
         assumed,

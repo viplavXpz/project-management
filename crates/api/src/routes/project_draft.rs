@@ -536,6 +536,7 @@ async fn write(
         crate::draft::DraftSettings,
         crate::draft::DraftPersonView,
         crate::draft::DraftPlanRow,
+        crate::draft::DraftCandidate,
         crate::draft::DraftClientView,
         DraftPreview,
         DraftRefused,

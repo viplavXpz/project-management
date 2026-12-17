@@ -324,6 +324,69 @@ async fn preview_works_the_plan_back_from_the_delivery_and_writes_nothing(pool: 
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_people_picker_lists_staff_then_freelancers_and_how_busy_each_is(pool: PgPool) {
+    let w = world(pool).await;
+    let draft = json!({
+        "company": { "id": w.kestrel.as_uuid() },
+        "name": "Picker",
+        "delivery_date": "2027-02-26"
+    });
+    let (status, p) = send(&w.h, PREVIEW, &w.lena, draft.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    let people = p["people"].as_array().unwrap();
+    let rows = p["plan"].as_array().unwrap().len();
+    let names: Vec<&str> = people.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    // Staff by name first; the freelancer last, with her last day.
+    assert_eq!(names.last(), Some(&"Fay Lee"), "{names:?}");
+    let staff = &names[..names.len() - 1];
+    let mut sorted = staff.to_vec();
+    sorted.sort_by_key(|n| n.to_lowercase());
+    assert_eq!(staff, sorted.as_slice());
+    let fay = people.last().unwrap();
+    assert_eq!(fay["freelancer"], true);
+    assert_eq!(fay["access_ends_on"], "2027-01-15");
+    let one = |id: UserId| {
+        people
+            .iter()
+            .find(|x| x["user_id"] == json!(id.as_uuid()))
+            .unwrap()
+    };
+    // One figure per milestone. Asha is free throughout; Dev is booked to Fri 11 Dec.
+    let asha = one(w.asha);
+    assert_eq!(asha["busy_days"].as_array().unwrap().len(), rows);
+    assert_eq!(asha["free_from"].as_array().unwrap().len(), rows);
+    assert_eq!(asha["busy_days"][0], 0);
+    assert_eq!(asha["free_from"][0], p["plan"][0]["start"]);
+    let dev = one(w.dev);
+    assert!(dev["busy_days"][0].as_u64().unwrap() > 0, "{dev}");
+    assert!(
+        dev["free_from"][0].is_null() || dev["free_from"][0].as_str() > Some("2026-12-11"),
+        "{dev}"
+    );
+
+    // Someone who may not give work gets no list.
+    let bare =
+        w.h.studio
+            .role(
+                Side::Studio,
+                "Producer (bare)",
+                Some(ProjectScope::All),
+                &[Cap::ProjectView, Cap::ProjectCreate],
+            )
+            .await
+            .unwrap();
+    let pia =
+        w.h.studio
+            .staff("Pia", "pia@xperie.nz", bare)
+            .await
+            .unwrap();
+    let pia_s = w.h.session_for(pia).await;
+    let (status, p) = send(&w.h, PREVIEW, &pia_s, draft).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["people"], json!([]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn preview_asks_only_for_the_essentials(pool: PgPool) {
     let w = world(pool).await;
     let (status, p) = send(&w.h, PREVIEW, &w.lena, json!({})).await;
@@ -1073,6 +1136,56 @@ async fn explicit_milestones_replace_a_template_named_beside_them(pool: PgPool) 
             .unwrap();
     assert!(data.as_object().unwrap().contains_key("template"), "{data}");
     assert!(data["template"].is_null(), "{data}");
+}
+
+/// The Create screen writes the template's plan into the draft to set one row's dates: while the
+/// milestones are still the template's rows, it stays the plan's template.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_template_stays_while_the_milestones_are_its_rows(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({
+            "company": { "id": w.kestrel.as_uuid() }, "name": "Pinned", "delivery_date": "2027-02-26",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    let rows: Vec<Value> = p["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut m = json!({ "name": r["name"], "kind": r["kind"] });
+            if i == 0 {
+                m["start"] = json!("2026-12-02");
+                m["end"] = json!("2026-12-04");
+            }
+            m
+        })
+        .collect();
+    let (status, pinned) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({
+            "company": { "id": w.kestrel.as_uuid() }, "name": "Pinned", "delivery_date": "2027-02-26",
+            "template_id": w.product_film, "milestones": rows,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pinned}");
+    assert_eq!(pinned["template"]["name"], "Product film", "{pinned}");
+    assert_eq!(pinned["plan"][0]["start"], "2026-12-02");
+    assert!(
+        !pinned["assumed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("template"))
+    );
 }
 
 /// Review finding 4: at most 60 assignments, and 20 people on any one row.

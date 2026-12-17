@@ -163,6 +163,21 @@ pub fn busy_days(
         .count() as u32
 }
 
+/// The first working day of `start..=end` on which someone has none of `bookings`: `None` when
+/// they are booked on every one (or none comes within two years of `start`).
+pub fn free_from(
+    bookings: &[(NaiveDate, NaiveDate)],
+    start: NaiveDate,
+    end: NaiveDate,
+    cal: &Calendar<'_>,
+) -> Option<NaiveDate> {
+    start
+        .iter_days()
+        .take_while(|d| *d <= end)
+        .take(LOOK_AHEAD_DAYS as usize)
+        .find(|d| cal.is_working(*d) && !bookings.iter().any(|(f, t)| f <= d && d <= t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +307,30 @@ mod tests {
             4
         );
         assert_eq!(busy_days(&[], d(2000, 1, 1), d(2100, 12, 31), &cal), 0);
+    }
+
+    #[test]
+    fn free_from_is_the_first_working_day_without_a_booking() {
+        let holidays = [d(2026, 12, 9)];
+        let cal = Calendar {
+            weekdays: &WEEK,
+            holidays: &holidays,
+        };
+        let bookings = [(d(2026, 12, 3), d(2026, 12, 8))];
+        // Free on Tue 1 already.
+        assert_eq!(
+            free_from(&bookings, d(2026, 12, 1), d(2026, 12, 11), &cal),
+            Some(d(2026, 12, 1))
+        );
+        // Booked Thu 3 to Tue 8, Wed 9 a holiday: free from Thu 10.
+        assert_eq!(
+            free_from(&bookings, d(2026, 12, 3), d(2026, 12, 11), &cal),
+            Some(d(2026, 12, 10))
+        );
+        // Booked on every working day of it.
+        assert_eq!(
+            free_from(&bookings, d(2026, 12, 3), d(2026, 12, 9), &cal),
+            None
+        );
     }
 }
