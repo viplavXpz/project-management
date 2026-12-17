@@ -100,6 +100,33 @@ test('replying clears the row', async ({ page, request }) => {
 	await expect(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName('Inbox');
 });
 
+test('on a wide window a row that loads slowly leaves the rep in the box: what they type still sends', async ({ page, request }) => {
+	const p = repAPerson();
+	await incoming(request, p.phone, 'Are you free after lunch?');
+	await signInAs(page, world.rep_a.email);
+	await openInbox(page);
+	// The oldest waiting message is open at once on a wide window.
+	await expect(page.getByTestId('wa-thread')).toContainText('Are you free after lunch?');
+	// The row's page is held, as on a slow server, while the rep starts writing in the box.
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route((url) => url.pathname === '/sales/inbox/__data.json', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.getByTestId('inbox-row').filter({ hasText: p.name }).click();
+	const box = page.getByTestId('wa-text');
+	await box.fill('Yes, call me at three.');
+	await expect(box).toBeFocused();
+	// The page lands: the box keeps the focus, so Enter (pressed wherever the focus is) sends.
+	release();
+	await expect(page).toHaveURL(new RegExp(`person=${p.id}`));
+	await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+	await expect(box).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('wa-thread')).toContainText('Yes, call me at three.');
+});
+
 test('Done clears the row and Undo brings it back', async ({ page, request }) => {
 	const p = repAPerson();
 	await incoming(request, p.phone, 'Thanks, noted.');
