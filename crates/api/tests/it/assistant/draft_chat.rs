@@ -302,6 +302,8 @@ async fn the_missing_essentials_are_the_only_questions_and_the_answer_carries_th
 
     // The answer to the question runs as the drafting turn from its start, with the draft read
     // back as the server's record of it.
+    // The fake keeps every request it was sent: this message's start at `n`.
+    let n = w.h.gemini.requests().len();
     w.h.gemini.clear();
     w.h.gemini.push(drafts(json!({
         "company": "Kestrel Foods",
@@ -316,7 +318,8 @@ async fn the_missing_essentials_are_the_only_questions_and_the_answer_carries_th
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{second}");
-    let reqs = w.h.gemini.requests();
+    let all = w.h.gemini.requests();
+    let reqs = &all[n..];
     assert_eq!(tool_names(&reqs[0]), ["draft_project"]);
     assert!(reqs[0].system.contains("Studio facts"));
     let memory = reqs[0]
@@ -339,11 +342,12 @@ async fn the_missing_essentials_are_the_only_questions_and_the_answer_carries_th
     assert_ne!(second["draft"]["id"], first["draft"]["id"]);
 
     // Once nothing is missing, the next message is the Ask panel again.
+    let n = w.h.gemini.requests().len();
     w.h.gemini.clear();
     w.h.gemini.push(say("Hello."));
     let (status, _) = chat(&w.h, &w.lena, asked("Thanks", second["history"].clone())).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(tool_names(&w.h.gemini.requests()[0]).contains(&"my_work"));
+    assert!(tool_names(&w.h.gemini.requests()[n]).contains(&"my_work"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -515,10 +519,11 @@ async fn creating_from_a_helper_draft_is_marked_via_the_helper(pool: PgPool) {
     assert_eq!(unmarked, 0);
 
     // The helper is reminded that the person created it.
+    let n = w.h.gemini.requests().len();
     w.h.gemini.clear();
     w.h.gemini.push(say("Good."));
     let (_, _) = chat(&w.h, &w.lena, asked("Done?", body["history"].clone())).await;
-    let memory = w.h.gemini.requests()[0]
+    let memory = w.h.gemini.requests()[n]
         .history
         .iter()
         .find_map(|m| match m {
@@ -594,4 +599,46 @@ async fn a_record_of_a_card_or_draft_in_the_browsers_history_is_left_out(pool: P
         !kept.contains("proposed earlier") && !kept.contains("made earlier"),
         "{kept}"
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_message_that_does_not_draft_again_ends_the_question(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.gemini.push(drafts(
+        json!({ "company": "Kestrel Foods", "name": "Spring film" }),
+    ));
+    w.h.gemini.push(say("When is the delivery?"));
+    let (_, first) = chat(
+        &w.h,
+        &w.lena,
+        asked("Set up Spring film for Kestrel Foods", json!([])),
+    )
+    .await;
+    assert_eq!(first["draft"]["missing"], json!(["delivery_date"]));
+
+    // The person moves on: that message is still the draft's, and the model answers in words.
+    let n = w.h.gemini.requests().len();
+    w.h.gemini.push(say(
+        "I can only help with this project here. Ask again for anything else.",
+    ));
+    let (_, second) = chat(
+        &w.h,
+        &w.lena,
+        asked("Never mind. What is on my plate?", first["history"].clone()),
+    )
+    .await;
+    assert_eq!(tool_names(&w.h.gemini.requests()[n]), ["draft_project"]);
+    assert!(second.get("draft").is_none(), "{second}");
+
+    // The next one is the Ask panel again.
+    let n = w.h.gemini.requests().len();
+    w.h.gemini.push(say("Here is your work."));
+    let (status, _) = chat(
+        &w.h,
+        &w.lena,
+        asked("What is on my plate?", second["history"].clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(tool_names(&w.h.gemini.requests()[n]).contains(&"my_work"));
 }

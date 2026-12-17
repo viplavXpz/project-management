@@ -1472,6 +1472,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/draft/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["project_draft_helper"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}": {
         parameters: {
             query?: never;
@@ -5270,6 +5286,7 @@ export interface components {
         };
         AssistantChatAnswer: {
             card?: null | components["schemas"]["CardView"];
+            draft?: null | components["schemas"]["DraftRef"];
             guide?: null | components["schemas"]["GuideRef"];
             /** @description The conversation to send back next time: text only, at most 40 messages. */
             history: components["schemas"]["ChatMessage"][];
@@ -5278,6 +5295,7 @@ export interface components {
         };
         AssistantChatBody: {
             context: components["schemas"]["PageContext"];
+            flow?: null | components["schemas"]["ChatFlow"];
             /** @description The conversation so far, as the panel kept it (at most 40 messages). */
             history?: components["schemas"]["ChatMessage"][];
             /** @description What the person asked (1 to 4,000 characters). */
@@ -6050,6 +6068,11 @@ export interface components {
             /** @description Whether WhatsApp is on for the category; absent when the category has none. */
             whatsapp?: boolean | null;
         };
+        /**
+         * @description Which helper the message is for.
+         * @enum {string}
+         */
+        ChatFlow: "draft";
         /** @description One message of the conversation, as the panel keeps it. */
         ChatMessage: {
             /** @enum {string} */
@@ -6074,6 +6097,11 @@ export interface components {
             id: string;
             /** @enum {string} */
             role: "card";
+        } | {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            role: "draft";
         };
         ChoiceOption: {
             /** Format: int64 */
@@ -7252,7 +7280,10 @@ export interface components {
              */
             id?: string | null;
             name: string;
-            /** @description `client`, `prospect` (it becomes a client on Create) or `new`. */
+            /**
+             * @description `client`, `prospect` (it becomes a client on Create), `new`, or `ambiguous` (several
+             *     prospects have the name: see the `company_ambiguous` issue).
+             */
             status: string;
         };
         /** @description The project a draft made. */
@@ -7291,7 +7322,9 @@ export interface components {
              *     `not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,
              *     `unknown_role`, `role_side_mismatch`, `duplicate_client_person`,
              *     `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
-             *     (`is_staff`, `belongs_to_other_company`, ...). Not blocking: `company_exists`,
+             *     (`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects
+             *     have that name and none is a client: one `use_company` suggestion each),
+             *     `unknown_helper_draft`. Not blocking: `company_exists`,
              *     `company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,
              *     `delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,
              *     `nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`.
@@ -7412,6 +7445,17 @@ export interface components {
              */
             working_days?: number | null;
         };
+        /** @description A stored draft, as the chat hands it over and the Create screen opens it. */
+        DraftRef: {
+            /** @description The Create screen with this draft loaded (`/projects/new?draft=<id>`). */
+            href: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The essentials still missing (`company`, `name`, `delivery_date`). */
+            missing: string[];
+            /** @description No blocking problem: Create would make it as it is. */
+            ready: boolean;
+        };
         /** @description `422`: the draft cannot be created; nothing was written. */
         DraftRefused: {
             /** @description Always `draft_invalid`. */
@@ -7434,7 +7478,9 @@ export interface components {
              * @description `use_template` (`template_id`, `name`), `assign` (`user_id`, `name`, `days`: booked
              *     working days inside the milestone; free staff first, freelancers only when the draft names
              *     them), `later_delivery` (`date`: the first that fits the plan), `working_delivery`
-             *     (`date`: the nearest working day), `use_company` (`company_id`, `name`).
+             *     (`date`: the nearest working day), `use_company` (`company_id`, `name`, and `location`
+             *     and `website` when the company has them: a look-alike, or one of several prospects of
+             *     the same name).
              */
             code: string;
             /** Format: uuid */
@@ -7444,11 +7490,14 @@ export interface components {
             /** Format: int32 */
             days?: number | null;
             field: string;
+            /** @description What tells same-named companies apart (`use_company`): where it is, its website. */
+            location?: string | null;
             name?: string | null;
             /** Format: uuid */
             template_id?: string | null;
             /** Format: uuid */
             user_id?: string | null;
+            website?: string | null;
         };
         DraftTemplateView: {
             /** Format: uuid */
@@ -8108,6 +8157,33 @@ export interface components {
         };
         HeldBackBody: {
             held: boolean;
+        };
+        /** @description A draft the helper filled in, as the Create screen opens it. */
+        HelperDraft: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description The draft, ready to edit and send to preview and Create (`helper_draft_id` is this id). */
+            draft: components["schemas"]["ProjectDraft"];
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * @description The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,
+             *     `delivery_date`, `template_id`, `milestones`, `milestones[2].people`,
+             *     `client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the
+             *     studio's usual instead.
+             */
+            helper_fields: string[];
+            /** Format: uuid */
+            id: string;
+            /** @description What the helper was given that it could not use, and why. */
+            notes: components["schemas"]["ResolveNote"][];
+            /** @description The draft as Create would make it now, judged with the person's rights. */
+            preview: components["schemas"]["DraftPreview"];
+            /**
+             * Format: uuid
+             * @description The project the person already created from it.
+             */
+            project_id?: string | null;
         };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
@@ -10304,6 +10380,13 @@ export interface components {
             delivery_date?: string | null;
             /** @description `any_member` or `client_lead_only`. */
             feedback_send_mode?: string | null;
+            /**
+             * Format: uuid
+             * @description The helper's stored draft this one started from (`GET /api/projects/draft/{id}` fills
+             *     it in): one of the person's own. Create then marks its audit entries "via the helper" and
+             *     remembers the project on that draft.
+             */
+            helper_draft_id?: string | null;
             job_type?: string | null;
             /** @description The plan as the person edited it, in order. Left out: the template's milestones. */
             milestones?: components["schemas"]["DraftMilestone"][] | null;
@@ -10929,6 +11012,23 @@ export interface components {
             round_number?: number | null;
         };
         RequestsDoc: components["schemas"]["RequestStudio"][] | components["schemas"]["RequestClient"][];
+        /** @description Something of the named draft that was not used, and why. */
+        ResolveNote: {
+            /** @description The names it could be, for `ambiguous_*`. */
+            candidates?: string[];
+            /**
+             * @description `unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,
+             *     `unknown_milestone`, `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
+             *     number the person never wrote: refused, the client person left out), `unknown_role`,
+             *     `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
+             *     the rest left out).
+             */
+            code: string;
+            /** @description Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ... */
+            field: string;
+            /** @description The name that was given. */
+            given: string;
+        };
         /** @description The retry rule (design §9.1): how many tries, how far apart, alternating time of day. */
         RetryRule: {
             /**
@@ -16782,6 +16882,41 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_draft_helper: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stored draft's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelperDraft"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_expired */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

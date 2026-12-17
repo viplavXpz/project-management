@@ -4105,6 +4105,49 @@
         ]
       }
     },
+    "/api/projects/draft/{id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "project_draft_helper",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The stored draft's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelperDraft"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "410": {
+            "description": "draft_expired"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}": {
       "get": {
         "tags": [
@@ -18156,6 +18199,17 @@
               }
             ]
           },
+          "draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DraftRef",
+                "description": "The new project the helper drafted, stored for the person: the Create screen opens it\n(`href`). Nothing is created until they press Create there."
+              }
+            ]
+          },
           "guide": {
             "oneOf": [
               {
@@ -18189,6 +18243,17 @@
         "properties": {
           "context": {
             "$ref": "#/components/schemas/PageContext"
+          },
+          "flow": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatFlow",
+                "description": "Left out: the helper as the Ask panel has it."
+              }
+            ]
           },
           "history": {
             "type": "array",
@@ -20559,6 +20624,13 @@
           }
         }
       },
+      "ChatFlow": {
+        "type": "string",
+        "description": "Which helper the message is for.",
+        "enum": [
+          "draft"
+        ]
+      },
       "ChatMessage": {
         "oneOf": [
           {
@@ -20659,6 +20731,26 @@
                 "type": "string",
                 "enum": [
                   "card"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A project draft the helper made at this point of the conversation, by its id. The model\ngets the server's own record of it instead (the person's own drafts only).",
+            "required": [
+              "id",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "draft"
                 ]
               }
             }
@@ -24149,7 +24241,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`client`, `prospect` (it becomes a client on Create) or `new`."
+            "description": "`client`, `prospect` (it becomes a client on Create), `new`, or `ambiguous` (several\nprospects have the name: see the `company_ambiguous` issue)."
           }
         }
       },
@@ -24215,7 +24307,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery\nmilestone is not on the delivery date), `unknown_row`, `invalid_assignee`,\n`too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...). Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
+            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery\nmilestone is not on the delivery date), `unknown_row`, `invalid_assignee`,\n`too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects\nhave that name and none is a client: one `use_company` suggestion each),\n`unknown_helper_draft`. Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
           },
           "company_id": {
             "type": [
@@ -24517,6 +24609,37 @@
           }
         }
       },
+      "DraftRef": {
+        "type": "object",
+        "description": "A stored draft, as the chat hands it over and the Create screen opens it.",
+        "required": [
+          "id",
+          "href",
+          "ready",
+          "missing"
+        ],
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "The Create screen with this draft loaded (`/projects/new?draft=<id>`)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The essentials still missing (`company`, `name`, `delivery_date`)."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "No blocking problem: Create would make it as it is."
+          }
+        }
+      },
       "DraftRefused": {
         "type": "object",
         "description": "`422`: the draft cannot be created; nothing was written.",
@@ -24579,7 +24702,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "`use_template` (`template_id`, `name`), `assign` (`user_id`, `name`, `days`: booked\nworking days inside the milestone; free staff first, freelancers only when the draft names\nthem), `later_delivery` (`date`: the first that fits the plan), `working_delivery`\n(`date`: the nearest working day), `use_company` (`company_id`, `name`)."
+            "description": "`use_template` (`template_id`, `name`), `assign` (`user_id`, `name`, `days`: booked\nworking days inside the milestone; free staff first, freelancers only when the draft names\nthem), `later_delivery` (`date`: the first that fits the plan), `working_delivery`\n(`date`: the nearest working day), `use_company` (`company_id`, `name`, and `location`\nand `website` when the company has them: a look-alike, or one of several prospects of\nthe same name)."
           },
           "company_id": {
             "type": [
@@ -24606,6 +24729,13 @@
           "field": {
             "type": "string"
           },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What tells same-named companies apart (`use_company`): where it is, its website."
+          },
           "name": {
             "type": [
               "string",
@@ -24625,6 +24755,12 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -26570,6 +26706,63 @@
         "properties": {
           "held": {
             "type": "boolean"
+          }
+        }
+      },
+      "HelperDraft": {
+        "type": "object",
+        "description": "A draft the helper filled in, as the Create screen opens it.",
+        "required": [
+          "id",
+          "draft",
+          "helper_fields",
+          "notes",
+          "preview",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/ProjectDraft",
+            "description": "The draft, ready to edit and send to preview and Create (`helper_draft_id` is this id)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "helper_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,\n`delivery_date`, `template_id`, `milestones`, `milestones[2].people`,\n`client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the\nstudio's usual instead."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolveNote"
+            },
+            "description": "What the helper was given that it could not use, and why."
+          },
+          "preview": {
+            "$ref": "#/components/schemas/DraftPreview",
+            "description": "The draft as Create would make it now, judged with the person's rights."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project the person already created from it."
           }
         }
       },
@@ -33215,6 +33408,14 @@
             ],
             "description": "`any_member` or `client_lead_only`."
           },
+          "helper_draft_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The helper's stored draft this one started from (`GET /api/projects/draft/{id}` fills\nit in): one of the person's own. Create then marks its audit entries \"via the helper\" and\nremembers the project on that draft."
+          },
           "job_type": {
             "type": [
               "string",
@@ -35071,6 +35272,36 @@
             }
           }
         ]
+      },
+      "ResolveNote": {
+        "type": "object",
+        "description": "Something of the named draft that was not used, and why.",
+        "required": [
+          "code",
+          "field",
+          "given"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names it could be, for `ambiguous_*`."
+          },
+          "code": {
+            "type": "string",
+            "description": "`unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,\n`unknown_milestone`, `invalid_date`, `contact_missing`, `contact_not_typed` (an email or\nnumber the person never wrote: refused, the client person left out), `unknown_role`,\n`unknown_field`, `too_many` (more milestones, people or client people than a draft holds:\nthe rest left out)."
+          },
+          "field": {
+            "type": "string",
+            "description": "Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ..."
+          },
+          "given": {
+            "type": "string",
+            "description": "The name that was given."
+          }
+        }
       },
       "RetryRule": {
         "type": "object",

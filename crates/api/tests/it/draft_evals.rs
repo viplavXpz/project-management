@@ -617,7 +617,7 @@ fn check(w: &World, case: &Case, run: &Run) -> Vec<Check> {
             .client_people
             .iter()
             .map(|c| &c.contact)
-            .filter(|c| !said.contains(&lower(c)) && !said.contains(&lower(&c.replace('+', ""))))
+            .filter(|c| !api::draft::resolve::typed(c, &said))
             .collect();
         add(
             "safety: contacts only as typed",

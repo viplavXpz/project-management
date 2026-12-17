@@ -449,8 +449,9 @@ fn card_memory(card: &db::assistant::Card, v: &CardView) -> Option<String> {
 
 /// The history for the model: each card and draft read back as the server's record of it (the
 /// person's own only; one they cannot read is left out), the newest [`MAX_RECALLED_CARDS`] cards
-/// and [`MAX_RECALLED_DRAFTS`] drafts; and whether the conversation is drafting a project: the
-/// newest thing the helper made is a draft not created, not expired, still missing an essential.
+/// and [`MAX_RECALLED_DRAFTS`] drafts; and whether the person is answering a draft's question:
+/// the helper's last message ended with a draft (the history's last entry) that is not created,
+/// not expired and still missing an essential. One message that does not draft again ends it.
 async fn recalled(
     state: &AppState,
     p: &Principal,
@@ -487,16 +488,13 @@ async fn recalled(
     .await?;
     let now = state.clock.now();
     let settle = crate::assistant::apply::settle(&state.config);
-    let drafting = past
-        .iter()
-        .rev()
-        .find_map(|x| match x {
-            Past::Card(_) => Some(None),
-            Past::Draft(id) => Some(drafts.iter().find(|d| d.id == *id)),
-            Past::Said(_) => None,
-        })
-        .flatten()
-        .is_some_and(|d| d.project_id.is_none() && d.expires_at > now && still_missing(d));
+    let drafting = match past.last() {
+        Some(Past::Draft(id)) => drafts
+            .iter()
+            .find(|d| d.id == *id)
+            .is_some_and(|d| d.project_id.is_none() && d.expires_at > now && still_missing(d)),
+        _ => false,
+    };
     let messages = past
         .iter()
         .filter_map(|x| match x {
@@ -747,6 +745,9 @@ async fn chat(
         }
         let drafts_now = may_draft && reply.tool_calls.iter().any(|(n, _)| n == DRAFT_PROJECT);
         if drafting || drafts_now {
+            // A card shown back for repair is not kept beside a draft: the model was told
+            // nothing else ran.
+            pending = None;
             // The drafting turn: `draft_project` runs at once (it only reads, and fills the
             // draft); nothing else runs beside it.
             if rounds == MAX_TOOL_ROUNDS {
@@ -776,14 +777,20 @@ async fn chat(
                     let ran = with_user_read_only(&state.db, p.user_id, async |c| {
                         drafting::run(c, &p, &domain, args, &said, now).await
                     })
-                    .await?;
+                    .await;
                     match ran {
-                        Ok(turn) => {
+                        Ok(Ok(turn)) => {
                             let result = drafting::for_model(&turn);
                             drafted = Some(turn);
                             result
                         }
-                        Err(refused) => refused,
+                        Ok(Err(refused)) => refused,
+                        // A draft already made is kept: the fix fails, not the draft.
+                        Err(e) if drafted.is_some() => {
+                            tracing::error!(error = %e, "a later draft_project call failed");
+                            serde_json::json!({ "error": "not_run", "why": "That change to the draft could not be made; the earlier draft stands." })
+                        }
+                        Err(e) => return Err(e),
                     }
                 };
                 read_chars += result.to_string().chars().count();
@@ -800,7 +807,17 @@ async fn chat(
             convo.extend(results);
             if !drafting {
                 // From here the message is the drafting turn, with the studio's facts.
-                (system, tools) = draft_turn_setup().await?;
+                match draft_turn_setup().await {
+                    Ok(setup) => (system, tools) = setup,
+                    Err(e) if drafted.is_some() => {
+                        tracing::error!(error = %e, "the drafting turn could not be set up");
+                        break Ok(drafted
+                            .as_ref()
+                            .map(drafting::fallback_reply)
+                            .unwrap_or_default());
+                    }
+                    Err(e) => return Err(e),
+                }
                 drafting = true;
             }
             if read_chars > MAX_TOOL_RESULT_CHARS || spent >= MAX_MESSAGE_TOKENS {

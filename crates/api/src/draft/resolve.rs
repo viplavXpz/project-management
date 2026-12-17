@@ -187,43 +187,66 @@ fn day(raw: Option<&str>, field: String, notes: &mut Vec<ResolveNote>) -> Option
     }
 }
 
-/// Whether `contact` (an email address or a phone number) is in the person's own words `said`:
-/// an email as written (any letter case); a number by its digits, as one number the person
-/// wrote, with a country code in front allowed (`98765 43210` is `+91 98765 43210`).
+/// Whether `contact` (an email address or a phone number) is in the person's own words `said`,
+/// whole: an email exactly as one word of them (any letter case); a number as one number they
+/// wrote, digit for digit, with at most a country code or a leading 0 in front (`98765 43210` is
+/// `+91 98765 43210`). Nothing shortened, completed or spliced from two numbers counts.
 pub fn typed(contact: &str, said: &str) -> bool {
     let contact = contact.trim();
-    if contact.is_empty() {
-        return false;
-    }
     if contact.contains('@') {
-        return said.to_lowercase().contains(&contact.to_lowercase());
+        let wanted = contact.to_lowercase();
+        return said
+            .split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        ',' | ';' | '<' | '>' | '(' | ')' | '"' | '\'' | '[' | ']'
+                    )
+            })
+            .map(|w| w.trim_end_matches(['.', ':', '!', '?']).to_lowercase())
+            .any(|w| w == wanted);
     }
     let digits: String = contact.chars().filter(char::is_ascii_digit).collect();
     if digits.len() < 6 {
-        return said.to_lowercase().contains(&contact.to_lowercase());
+        return false;
     }
-    // Each number the person wrote: digits with the usual separators between them.
-    let mut numbers: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for ch in said.chars() {
-        if ch.is_ascii_digit() {
-            current.push(ch);
-        } else if matches!(ch, ' ' | '-' | '.' | '(' | ')' | '+' | '/') {
-            continue;
-        } else if !current.is_empty() {
-            numbers.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.is_empty() {
-        numbers.push(current);
-    }
-    numbers.iter().any(|n| {
+    numbers_in(said).iter().any(|n| {
         let national = n.trim_start_matches('0');
-        n.contains(&digits)
+        *n == digits
             || (national.len() >= 8
                 && digits.ends_with(national)
                 && digits.len() - national.len() <= 3)
     })
+}
+
+/// The digits of each phone number in `text`: digits, with a space, dash, dot or bracket between
+/// them only where a digit follows at once (`98765 43210`, `(022) 2345-6789`); anything else
+/// (a slash, a comma, a word) ends the number.
+fn numbers_in(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for (i, ch) in chars.iter().enumerate() {
+        if ch.is_ascii_digit() {
+            current.push(*ch);
+            continue;
+        }
+        let joins = matches!(ch, ' ' | '-' | '.' | '(' | ')')
+            && chars
+                .get(i + 1)
+                .is_some_and(|n| n.is_ascii_digit() || *n == '(');
+        let opens = matches!(ch, '+' | '(') && current.is_empty();
+        if joins || opens {
+            continue;
+        }
+        if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
 }
 
 /// Turn `named` into a draft with ids, as the person on `today` sees the studio. `said` is the
@@ -596,8 +619,13 @@ mod tests {
         assert!(!typed("98765", said));
         assert!(!typed("", said));
         assert!(typed("+91 (98765) 43210", "her number is 098765-43210"));
-        // Two numbers are two numbers.
+        // Two numbers are two numbers, and an address is whole.
         assert!(!typed("+91 12345 67890", "call 98765 43210, or 12345 678"));
+        assert!(typed("+91 12345 67890", "98765 43210 / 12345 67890"));
+        assert!(!typed("43210123", "98765 43210 / 12345 67890"));
+        assert!(!typed("a@b.co", "write to a@b.com"));
+        assert!(!typed("riya@x.example", "write to mariya@x.example."));
+        assert!(typed("riya@x.example", "write to <Riya@X.example>."));
     }
 
     #[test]
