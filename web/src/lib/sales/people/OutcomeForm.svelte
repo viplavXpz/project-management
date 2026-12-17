@@ -139,9 +139,6 @@
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	/** The meeting booked from this form (its instant): its day and time are then fixed here. */
 	let bookedAt = $state<string | null>(null);
-	/** Book meeting's window: one, whichever button opened it, so it outlives the switch to the
-	 *  meeting status that the booking makes. */
-	let bookOpen = $state(false);
 	let later = $state(false);
 	let remark = $state('');
 	let callBackOpen = $state(false);
@@ -653,9 +650,9 @@
 									</div>
 								{/if}
 								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
-								{#if !bookedAt}
-									<button type="button" class="btn quiet" onclick={() => (bookOpen = true)} data-testid="book-meeting">Book meeting</button>
-								{/if}
+								<!-- Mounted while the meeting status is chosen, so its "Meeting booked" window stays
+								     open after booking; its button goes once booked. -->
+								<BookMeeting personId={person.id} button={!bookedAt} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} onbooked={booked} />
 							</div>
 						</div>
 					{/if}
@@ -673,9 +670,9 @@
 				{#if onemailbrochure && person.brochure_template_id}
 					<button type="button" class="btn quiet" onclick={onemailbrochure} data-testid="email-brochure">Email the brochure</button>
 				{/if}
-				{#if chosen?.lane !== 'meeting'}
-					<button type="button" class="btn quiet" onclick={() => (bookOpen = true)} data-testid="book-meeting">Book meeting</button>
-				{/if}
+				<!-- Always mounted (its window outlives the switch to the meeting status a booking makes);
+				     its button steps aside while a meeting status waits for its own Book meeting. -->
+				<BookMeeting personId={person.id} button={chosen?.lane !== 'meeting' || bookedAt !== null} onbooked={booked} />
 			</div>
 		{/if}
 		{#if error}<FormMessage message={error} />{/if}
@@ -700,16 +697,6 @@
 			{/if}
 		</div>
 	</div>
-	<!-- With a meeting status, the day and time chosen above (asked once, 17 Dec). -->
-	<BookMeeting
-		personId={person.id}
-		bind:open={bookOpen}
-		button={false}
-		day={chosen?.lane === 'meeting' ? input.meetingDay : ''}
-		time={chosen?.lane === 'meeting' ? input.meetingTime : ''}
-		remarks={chosen?.lane === 'meeting' ? input.meetingRemarks : ''}
-		onbooked={booked}
-	/>
 </section>
 
 <style>
