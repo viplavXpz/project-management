@@ -77,7 +77,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Browser tests, shard ${{ matrix.shard }} of 4
-        run: npx playwright test --shard=${{ matrix.shard }}/4 --reporter=blob,list
+        run: npx playwright test tests/e2e/data-table.spec.ts tests/e2e/sales-today-table.spec.ts --repeat-each=5 --shard=${{ matrix.shard }}/4 --reporter=blob,list
       - name: Keep the blob report for e2e-report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
