@@ -92,6 +92,7 @@ pub fn helper_fields(draft: &ProjectDraft) -> Vec<String> {
     add(draft.template_id.is_some(), "template_id");
     add(draft.milestones.is_some(), "milestones");
     add(draft.round_limit.is_some(), "round_limit");
+    add(draft.round_mode.is_some(), "round_mode");
     add(draft.feedback_send_mode.is_some(), "feedback_send_mode");
     add(draft.share_by.is_some(), "share_by");
     add(draft.qc_required.is_some(), "qc_required");

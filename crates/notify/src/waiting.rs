@@ -221,9 +221,13 @@ async fn raw_waiting(
 ) -> Result<Vec<Raw>, sqlx::Error> {
     let people = client_people(conn, studio, project).await?;
     let principals = db::notify_side::load_principals(conn, &people, now).await?;
+    // A paused project waits on nobody (0126): its reminders stop until it is picked up again.
     let live: Vec<Uuid> = sqlx::query_scalar(
-        "select id from app.projects where studio_id = $1 and archived_at is null \
-           and ($2::uuid is null or id = $2) order by id",
+        "select id from app.projects p where studio_id = $1 and archived_at is null \
+           and ($2::uuid is null or id = $2) \
+           and not exists (select 1 from app.project_pauses pp \
+                           where pp.project_id = p.id and pp.resumed_at is null) \
+         order by id",
     )
     .bind(studio.as_uuid())
     .bind(project.map(|p| p.as_uuid()))
@@ -238,7 +242,7 @@ async fn raw_waiting(
     }
     for p in principals.iter().filter(|p| p.side == Side::Client) {
         for f in needs_facts_all(conn, p).await? {
-            if project.is_some_and(|only| only != f.project) {
+            if project.is_some_and(|only| only != f.project) || !live.contains(&f.project) {
                 continue;
             }
             let powers = powers_of(p, f.project, f.send_mode);

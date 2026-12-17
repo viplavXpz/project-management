@@ -19,7 +19,7 @@ use crate::config::NotifierConfig;
 use crate::deliver::drain;
 use crate::maintenance;
 use crate::senders::Senders;
-use crate::{access, clashes, digest, reminders};
+use crate::{access, clashes, digest, late, reminders};
 
 /// The channel the outbox triggers notify.
 pub const CHANNEL: &str = "xp_notify";
@@ -37,6 +37,7 @@ pub struct Scans {
     digest: Option<NaiveDate>,
     reminders: Option<NaiveDate>,
     access: Option<NaiveDate>,
+    late: Option<NaiveDate>,
 }
 
 impl Scans {
@@ -71,6 +72,15 @@ impl Scans {
                     tracing::info!(rows = n, "double-booking scan");
                 }
                 Err(e) => tracing::warn!("double-booking scan failed: {e}"),
+            }
+        }
+        if self.late != Some(today) && late::due_now(now) {
+            match late::scan(db, now).await {
+                Ok(n) => {
+                    self.late = Some(today);
+                    tracing::info!(rows = n, "delay warning scan");
+                }
+                Err(e) => tracing::warn!("delay warning scan failed: {e}"),
             }
         }
         if self.reminders != Some(today) && reminders::due_now(now) {

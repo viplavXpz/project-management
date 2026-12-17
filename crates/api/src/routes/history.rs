@@ -267,6 +267,12 @@ pub enum HistoryKind {
     ReviewReopened,
     /// Changes checked ("looks good") without comments or approvals (fix round A).
     ChangesChecked,
+    /// The studio moved the open dates after a late answer (0128).
+    DatesShifted,
+    /// The project went on hold (0128).
+    ProjectPaused,
+    /// It was picked up again (0128).
+    ProjectResumed,
 }
 
 impl From<db::history::HistoryKind> for HistoryKind {
@@ -285,6 +291,9 @@ impl From<db::history::HistoryKind> for HistoryKind {
             K::ExtraRoundDecided => HistoryKind::ExtraRoundDecided,
             K::ReviewReopened => HistoryKind::ReviewReopened,
             K::ChangesChecked => HistoryKind::ChangesChecked,
+            K::DatesShifted => HistoryKind::DatesShifted,
+            K::ProjectPaused => HistoryKind::ProjectPaused,
+            K::ProjectResumed => HistoryKind::ProjectResumed,
         }
     }
 }
@@ -367,6 +376,44 @@ pub struct ReviewEventFacts {
     pub reason: Option<String>,
 }
 
+/// One step whose date moved, as the client reads it (0128).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DelayMoveFacts {
+    pub milestone_name: String,
+    /// `review` or `delivery`.
+    pub kind: String,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+/// `dates_shifted`, `project_paused`, `project_resumed` (0128).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DelayFacts {
+    /// `client_late` (dates moved after a late answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    /// Working days the dates moved by, or the project was paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<i32>,
+    /// The step whose answer was late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrived_on: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_on: Option<NaiveDate>,
+    /// Why the project is on hold, in the studio's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Resumed: whether the dates moved by the paused days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<DelayMoveFacts>,
+}
+
 /// The facts of one entry, by kind. Client-safe values only; the same for both audiences.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
@@ -375,6 +422,7 @@ pub enum HistoryFactsClient {
     DateChange(DateChangeFacts),
     Finals(FinalsFacts),
     Review(ReviewEventFacts),
+    Delay(DelayFacts),
 }
 
 impl HistoryFactsClient {
@@ -401,6 +449,9 @@ impl HistoryFactsClient {
             | K::ChangesChecked => serde_json::from_value(facts)
                 .ok()
                 .map(HistoryFactsClient::Review),
+            K::DatesShifted | K::ProjectPaused | K::ProjectResumed => serde_json::from_value(facts)
+                .ok()
+                .map(HistoryFactsClient::Delay),
         }
     }
 }
@@ -623,6 +674,8 @@ async fn list(
         DateChangeFacts,
         FinalsFacts,
         ReviewEventFacts,
+        DelayFacts,
+        DelayMoveFacts,
         HistoryFactsClient,
         HistoryEntryClient,
         HistoryEntryStudio,

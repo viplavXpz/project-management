@@ -41,8 +41,8 @@ use domain::on_behalf::{Agreement, SubjectKind};
 use domain::planning::today_ist;
 use domain::principal::Side;
 use domain::review::{
-    ClientPowers, ReviewEvent, ReviewState, SendKind, SendMode, client_may_comment, may_send,
-    next_send, validate_note,
+    ClientPowers, ReviewEvent, ReviewState, RoundMode, SendKind, SendMode, client_may_comment,
+    may_send, next_send, validate_note,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -264,22 +264,50 @@ pub async fn send_modes(
         .collect())
 }
 
-/// `(rounds used, round limit)` of the project as the caller sees it.
+/// `(rounds used, round limit)` that a send on `step` is measured against, as the caller sees
+/// it: the project's counted rounds when they are shared across the project, the step's own when
+/// each review step has its rounds (0125). `step: None` counts the whole project either way.
 async fn used_and_limit(
     conn: &mut PgConnection,
     project: ProjectId,
+    step: Option<MilestoneId>,
 ) -> Result<(u32, u32), sqlx::Error> {
     let (used, limit): (i64, i32) = sqlx::query_as(
-        "select (select count(*) from app.rounds where project_id = $1 and counted), \
+        "select (select count(*) from app.rounds r where r.project_id = $1 and r.counted \
+                   and (p.round_mode = 'project' or $2::uuid is null or r.milestone_id = $2)), \
                 p.round_limit from app.projects p where p.id = $1",
     )
     .bind(project.as_uuid())
+    .bind(step.map(|m| m.as_uuid()))
     .fetch_one(conn)
     .await?;
     Ok((
         u32::try_from(used).unwrap_or(u32::MAX),
         u32::try_from(limit).unwrap_or(0),
     ))
+}
+
+/// The project's rounds mode (0125); the shared mode for a project the caller cannot see.
+pub async fn round_mode(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<RoundMode, sqlx::Error> {
+    let mode: Option<String> =
+        sqlx::query_scalar("select round_mode from app.projects where id = $1")
+            .bind(project.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(mode.and_then(|m| RoundMode::parse(&m)).unwrap_or_default())
+}
+
+/// Whether the project has any round at all, counted or not (the rounds mode is then fixed,
+/// `domain::review::may_change_round_mode`).
+pub async fn any_round(conn: &mut PgConnection, project: ProjectId) -> Result<u64, sqlx::Error> {
+    let n: i64 = sqlx::query_scalar("select count(*) from app.rounds where project_id = $1")
+        .bind(project.as_uuid())
+        .fetch_one(conn)
+        .await?;
+    Ok(u64::try_from(n).unwrap_or(0))
 }
 
 fn set(ids: &[CommentId]) -> BTreeSet<CommentId> {
@@ -1150,7 +1178,7 @@ pub async fn send(
             Some(o) if o.extra => SendKind::Extra,
             Some(_) => SendKind::Included,
             None => {
-                let (used, limit) = used_and_limit(conn, project).await?;
+                let (used, limit) = used_and_limit(conn, project, Some(t.milestone)).await?;
                 next_send(used, limit)
             }
         };
@@ -1260,7 +1288,7 @@ pub async fn record_feedback(
     let round = if logged.is_empty() {
         RoundPlan::None
     } else {
-        let (used, limit) = used_and_limit(conn, project).await?;
+        let (used, limit) = used_and_limit(conn, project, Some(t.milestone)).await?;
         RoundPlan::New {
             extra: next_send(used, limit) == SendKind::Extra,
         }
@@ -1688,19 +1716,21 @@ pub async fn list(
     Ok(out)
 }
 
-/// `(rounds used, approved extra rounds)` of the project (D4: used = counted rounds; extra =
-/// counted extra rounds whose request was approved).
+/// `(rounds used, approved extra rounds)` of the project, or of the one `step` (D4: used =
+/// counted rounds; extra = counted extra rounds whose request was approved).
 pub async fn counts(
     conn: &mut PgConnection,
     project: ProjectId,
+    step: Option<MilestoneId>,
 ) -> Result<(u32, u32), sqlx::Error> {
     let (used, extra): (i64, i64) = sqlx::query_as(
         "select count(*) filter (where r.counted), \
                 count(*) filter (where r.counted and r.extra and q.status = 'approved') \
          from app.rounds r left join app.approval_requests q on q.round_id = r.id \
-         where r.project_id = $1",
+         where r.project_id = $1 and ($2::uuid is null or r.milestone_id = $2)",
     )
     .bind(project.as_uuid())
+    .bind(step.map(|m| m.as_uuid()))
     .fetch_one(conn)
     .await?;
     Ok((
@@ -1709,11 +1739,13 @@ pub async fn counts(
     ))
 }
 
-/// The next round as the client reads it before sending: `(rounds used + 1, limit, kind)`.
+/// The next round as the client reads it before sending: `(rounds used + 1, limit, kind)`, on
+/// `step` when each review step has its own rounds (0125).
 pub async fn next_round(
     conn: &mut PgConnection,
     project: ProjectId,
+    step: Option<MilestoneId>,
 ) -> Result<(u32, u32, SendKind), sqlx::Error> {
-    let (used, limit) = used_and_limit(conn, project).await?;
+    let (used, limit) = used_and_limit(conn, project, step).await?;
     Ok((used.saturating_add(1), limit, next_send(used, limit)))
 }

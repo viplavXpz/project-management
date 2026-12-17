@@ -35,6 +35,7 @@ fn turn_of(f: &db::projects::PlanFacts) -> (Turn, Option<NaiveDate>) {
         client_reviews: &f.client_reviews,
         ever_sent: f.ever_sent,
         ever_confirmed: f.ever_confirmed,
+        on_hold: f.on_hold.is_some(),
     };
     (turn(&p), turn_due_with(&p, &f.waiting_due))
 }

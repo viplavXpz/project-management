@@ -44,6 +44,8 @@ pub struct NamedDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_limit: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback_send_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_by: Option<String>,
@@ -586,6 +588,7 @@ pub async fn resolve(
         assignments,
         client_people,
         round_limit: named.round_limit,
+        round_mode: named.round_mode.clone(),
         feedback_send_mode: named.feedback_send_mode.clone(),
         job_type: named.job_type.clone(),
         share_by: named.share_by.clone(),

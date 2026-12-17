@@ -39,6 +39,13 @@ pub enum HistoryKind {
     /// Fix round A (C-2, P-2): an answer of "looks good" checks only (no comments, no
     /// approvals), the client's own or recorded; the subject is the version.
     ChangesChecked,
+    /// 0128: the studio moved the open dates after a late answer (the subject is the
+    /// `date_shifts` row). The studio's, never recorded.
+    DatesShifted,
+    /// 0128: the project went on hold (the subject is the `project_pauses` row).
+    ProjectPaused,
+    /// 0128: it was picked up again (the same row), with the dates it moved.
+    ProjectResumed,
 }
 
 impl HistoryKind {
@@ -57,6 +64,9 @@ impl HistoryKind {
             HistoryKind::ExtraRoundDecided => "extra_round_decided",
             HistoryKind::ReviewReopened => "review_reopened",
             HistoryKind::ChangesChecked => "changes_checked",
+            HistoryKind::DatesShifted => "dates_shifted",
+            HistoryKind::ProjectPaused => "project_paused",
+            HistoryKind::ProjectResumed => "project_resumed",
         }
     }
 
@@ -74,6 +84,9 @@ impl HistoryKind {
             "extra_round_decided" => Some(HistoryKind::ExtraRoundDecided),
             "review_reopened" => Some(HistoryKind::ReviewReopened),
             "changes_checked" => Some(HistoryKind::ChangesChecked),
+            "dates_shifted" => Some(HistoryKind::DatesShifted),
+            "project_paused" => Some(HistoryKind::ProjectPaused),
+            "project_resumed" => Some(HistoryKind::ProjectResumed),
             _ => None,
         }
     }

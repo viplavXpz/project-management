@@ -97,6 +97,9 @@ pub enum EventFacts {
         reason: String,
         /// When an answer is wanted by.
         due_on: Option<NaiveDate>,
+        /// The other steps of the same ask (0127: the studio is late on several agreed dates):
+        /// name, now, asked. One message for the whole ask.
+        more: Vec<(String, NaiveDate, NaiveDate)>,
     },
     ExtraRoundDecided {
         project: ProjectLabel,
@@ -114,6 +117,29 @@ pub enum EventFacts {
     ReviewReopened {
         project: ProjectLabel,
         milestone: String,
+    },
+    /// The studio moved the open dates after the client's late answer (0128).
+    DatesMoved {
+        project: ProjectLabel,
+        /// The step whose answer was late.
+        milestone: String,
+        due_on: NaiveDate,
+        /// `None`: moved while the answer was still awaited.
+        arrived_on: Option<NaiveDate>,
+        days: i64,
+        /// The client-facing steps: name, before, after.
+        moves: Vec<(String, NaiveDate, NaiveDate)>,
+    },
+    ProjectPaused {
+        project: ProjectLabel,
+        paused_on: NaiveDate,
+        reason: Option<String>,
+    },
+    ProjectResumed {
+        project: ProjectLabel,
+        days: i64,
+        moved: bool,
+        moves: Vec<(String, NaiveDate, NaiveDate)>,
     },
     FinalsReleased {
         project: ProjectLabel,
@@ -298,6 +324,14 @@ pub enum EventFacts {
         days: i64,
         evidence: String,
     },
+    /// The daily scan's warning (studio): `due_tomorrow`, `studio_late`, `client_late` or
+    /// `plan_late`, about `milestone` (empty for a plan), due on `due_on`.
+    LateWarning {
+        project: ProjectLabel,
+        kind: String,
+        milestone: String,
+        due_on: NaiveDate,
+    },
     RecordedByColleague {
         project: ProjectLabel,
         entry: HistoryEntryId,
@@ -342,6 +376,10 @@ impl EventFacts {
             F::ExtraRoundDecided { .. } => E::ExtraRoundDecided,
             F::RoundNotCounted { .. } => E::RoundNotCounted,
             F::ReviewReopened { .. } => E::ReviewReopened,
+            F::DatesMoved { .. } => E::DatesMoved,
+            F::ProjectPaused { .. } => E::ProjectPaused,
+            F::ProjectResumed { .. } => E::ProjectResumed,
+            F::LateWarning { .. } => E::LateWarning,
             F::FinalsReleased { .. } => E::FinalsReleased,
             F::FinalsWithdrawn { .. } => E::FinalsWithdrawn,
             F::RecordedForYou { .. } => E::RecordedForYou,
@@ -386,6 +424,10 @@ impl EventFacts {
             | F::ExtraRoundDecided { project, .. }
             | F::RoundNotCounted { project, .. }
             | F::ReviewReopened { project, .. }
+            | F::DatesMoved { project, .. }
+            | F::ProjectPaused { project, .. }
+            | F::ProjectResumed { project, .. }
+            | F::LateWarning { project, .. }
             | F::FinalsReleased { project, .. }
             | F::FinalsWithdrawn { project, .. }
             | F::RecordedForYou { project, .. }
@@ -864,6 +906,23 @@ pub fn recorded_sentence(decision: &str, via: Via, agreed_on: NaiveDate, note: &
 }
 
 /// "by Fri 4 Dec", or "in the portal" when no day is asked.
+/// "3 working days".
+fn working_days(n: i64) -> String {
+    if n == 1 {
+        "1 working day".to_string()
+    } else {
+        format!("{n} working days")
+    }
+}
+
+/// "\nHero film: Wed 20 Jan (was Fri 15 Jan)", one line per step.
+fn moved_lines(moves: &[(String, NaiveDate, NaiveDate)]) -> String {
+    moves
+        .iter()
+        .map(|(name, from, to)| format!("\n{name}: {} (was {})", day(*to), day(*from)))
+        .collect()
+}
+
 fn answer_by(due: Option<NaiveDate>) -> String {
     due.map_or_else(|| "in the portal".to_string(), |d| format!("by {}", day(d)))
 }
@@ -1296,6 +1355,41 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             to: new,
             reason,
             due_on,
+            more,
+        } if !more.is_empty() => (
+            format!("{}: a new date for {milestone}", project.name),
+            {
+                let mut all = vec![(milestone.clone(), *from, *new)];
+                all.extend(more.iter().cloned());
+                format!(
+                    "{}. We'd like to move {milestone} to {}, and the steps after it with it.{}\nPlease approve the new dates {}, or tell us if they don't work for you. If you say no, the dates stay as they are.",
+                    sentence(reason),
+                    day(*new),
+                    moved_lines(&all),
+                    answer_by(*due_on)
+                )
+            },
+            wa(
+                "xp_date_change_request",
+                vec![
+                    first,
+                    milestone.clone(),
+                    project.name.clone(),
+                    day(*from),
+                    day(*new),
+                    reason.clone(),
+                    answer_by(*due_on),
+                ],
+            ),
+        ),
+        F::DateChangeRequested {
+            project,
+            milestone,
+            from,
+            to: new,
+            reason,
+            due_on,
+            ..
         } => (
             format!(
                 "{}: the studio asks to move {milestone} to {}",
@@ -1376,6 +1470,113 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             "You can look at it again, then approve it or send your changes.".to_string(),
             None,
         ),
+        F::DatesMoved {
+            project,
+            milestone,
+            due_on,
+            arrived_on,
+            days,
+            moves,
+        } => (
+            format!("New dates for {}", project.name),
+            {
+                let n = working_days(*days);
+                let mut body = match arrived_on {
+                    Some(arrived) => format!(
+                        "Thanks for your feedback on {milestone}. It reached us on {}, after the planned {}, so we have moved the remaining dates by {n} to give the team the full time.",
+                        day(*arrived),
+                        day(*due_on)
+                    ),
+                    None => format!(
+                        "We are waiting for your feedback on {milestone}, planned for {}. To keep the work on track we have moved the remaining dates by {n}.",
+                        day(*due_on)
+                    ),
+                };
+                body.push_str(&moved_lines(moves));
+                body.push_str("\nReply to this email if these dates don't work for you.");
+                body
+            },
+            None,
+        ),
+        F::ProjectPaused {
+            project,
+            paused_on,
+            reason,
+        } => (
+            format!("{} is on hold", project.name),
+            format!(
+                "We've put {} on hold from {}.{}\nWhile it's on hold you won't get reminders. When we pick it up again, we'll move the dates by the time it was paused and let you know.",
+                project.name,
+                day(*paused_on),
+                reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty())
+                    .map_or_else(String::new, |r| format!(" {}.", sentence(r)))
+            ),
+            None,
+        ),
+        F::ProjectResumed {
+            project,
+            days,
+            moved,
+            moves,
+        } => (
+            format!("{} is back on", project.name),
+            if *moved {
+                format!(
+                    "We've picked {} up again today. It was on hold for {}, so the dates have moved by the same.{}",
+                    project.name,
+                    working_days(*days),
+                    moved_lines(moves)
+                )
+            } else {
+                format!(
+                    "We've picked {} up again today. Your dates stay as they were.",
+                    project.name
+                )
+            },
+            None,
+        ),
+        F::LateWarning {
+            project,
+            kind,
+            milestone,
+            due_on,
+        } => match kind.as_str() {
+            "due_tomorrow" => (
+                format!("{}: {milestone} is due tomorrow", project.name),
+                "Nothing is with the client for it yet.".to_string(),
+                None,
+            ),
+            "client_late" => (
+                format!(
+                    "{}: the client's feedback on {milestone} is late",
+                    project.name
+                ),
+                format!(
+                    "It was due {}. Dates will be suggested when it arrives.",
+                    day(*due_on)
+                ),
+                None,
+            ),
+            "plan_late" => (
+                format!("{}: the client hasn't confirmed the plan", project.name),
+                format!(
+                    "It was due {}. Edit the dates and send the plan again if needed.",
+                    day(*due_on)
+                ),
+                None,
+            ),
+            _ => (
+                format!("{}: {milestone} is late", project.name),
+                format!(
+                    "It was due {}. Open the project to move the dates or keep them.",
+                    day(*due_on)
+                ),
+                None,
+            ),
+        },
         F::FinalsReleased { project, label } => (
             format!("{}: your final files are ready to download", project.name),
             format!(
@@ -2365,6 +2566,7 @@ mod tests {
             to: d(12, 15),
             reason: "Late pack shots.".into(),
             due_on: None,
+            more: vec![],
         });
         // UX review 11.6: the portal's Yes or No, and what a No means.
         assert_eq!(

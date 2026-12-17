@@ -17,7 +17,7 @@
 //! Anything the caller cannot access, and anything that does not exist, is the same
 //! `404 not_found`. Errors: `409 code_taken`, `422 invalid_code | invalid_name | invalid_job_type |
 //! invalid_round_limit | invalid_send_mode | unknown_company | unknown_template | company_needed |
-//! company_fixed | invalid_date`, and for the client person the invitation's own codes
+//! company_fixed | invalid_date | round_mode_locked`, and for the client person the invitation's own codes
 //! (`routes::invitations`).
 
 use std::collections::HashMap;
@@ -45,6 +45,7 @@ use domain::planning::{
     delivery_date, health, plan_update, stage, today_ist, turn, turn_due_with,
 };
 use domain::principal::{Principal, ProjectScope, Side};
+use domain::review::RoundMode;
 use domain::schedule::Calendar;
 use domain::spread::spread_back;
 use domain::studio_home::{HealthReasonCode, HealthReasonView};
@@ -92,10 +93,15 @@ pub struct ProjectSummaryStudio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_type: Option<String>,
     pub round_limit: i32,
+    /// How the rounds are counted (0125): shared across the project, or on each review step.
+    pub round_mode: RoundMode,
     /// Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
     pub rounds_used: i32,
     /// Approved extra rounds ("1/3 +1 extra").
     pub extra_rounds: i32,
+    /// The same per step, for the steps with a round (step mode only; empty when shared).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_rounds: Vec<StepRounds>,
     pub feedback_send_mode: String,
     /// Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`).
     pub share_by: String,
@@ -133,6 +139,24 @@ pub struct ProjectSummaryStudio {
     /// A few words about the brief, given when the project was created from a draft.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief_note: Option<String>,
+    /// The project is paused (0126): nothing counts as late, reminders stop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<OnHold>,
+}
+
+/// On hold since `since`, with the reason the client reads.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct OnHold {
+    pub since: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+fn on_hold(facts: &PlanFacts) -> Option<OnHold> {
+    facts
+        .on_hold
+        .clone()
+        .map(|(since, reason)| OnHold { since, reason })
 }
 
 /// The agreed date that was missed: the client's one sentence about lateness (owner answer 5).
@@ -156,10 +180,15 @@ pub struct ProjectSummaryClient {
     pub id: Uuid,
     pub name: String,
     pub round_limit: i32,
+    /// How the rounds are counted (0125): shared across the project, or on each review step.
+    pub round_mode: RoundMode,
     /// Counted rounds (D4).
     pub rounds_used: i32,
     /// Approved extra rounds.
     pub extra_rounds: i32,
+    /// The same per step, for the steps with a round (step mode only; empty when shared).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_rounds: Vec<StepRounds>,
     pub plan_status: PlanStatus,
     /// Archived: still readable, nothing can be changed or uploaded.
     pub archived: bool,
@@ -181,6 +210,39 @@ pub struct ProjectSummaryClient {
     /// date-change request two working days after it was sent, SPEC-3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_due_on: Option<NaiveDate>,
+    /// The project is paused (0126): "On hold since Mon 11 Jan", with the studio's reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<OnHold>,
+}
+
+/// One step's rounds (0125): "Look: 1 of 2 feedback rounds used".
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StepRounds {
+    pub milestone_id: Uuid,
+    /// Counted rounds on the step, approved extra rounds included.
+    pub rounds_used: i32,
+    /// Approved extra rounds on the step.
+    pub extra_rounds: i32,
+}
+
+fn round_mode_of(text: &str) -> RoundMode {
+    RoundMode::parse(text).unwrap_or_default()
+}
+
+/// The steps' rounds when each review step has its own (nothing when they are shared).
+fn step_rounds(mode: RoundMode, facts: &PlanFacts) -> Vec<StepRounds> {
+    if mode != RoundMode::Milestone {
+        return Vec::new();
+    }
+    facts
+        .step_rounds
+        .iter()
+        .map(|(m, used, extra)| StepRounds {
+            milestone_id: *m,
+            rounds_used: rounds(*used),
+            extra_rounds: rounds(*extra),
+        })
+        .collect()
 }
 
 struct Computed {
@@ -230,6 +292,7 @@ pub(crate) fn studio_view(
     today: NaiveDate,
 ) -> ProjectSummaryStudio {
     let c = compute(facts, today);
+    let mode = round_mode_of(&row.round_mode);
     ProjectSummaryStudio {
         id: row.id,
         code: row.code,
@@ -238,8 +301,10 @@ pub(crate) fn studio_view(
         client_company_name: row.client_company_name,
         job_type: row.job_type,
         round_limit: row.round_limit,
+        round_mode: mode,
         rounds_used: rounds(facts.rounds_used),
         extra_rounds: rounds(facts.extra_rounds),
+        step_rounds: step_rounds(mode, facts),
         feedback_send_mode: row.feedback_send_mode,
         share_by: row.share_by,
         qc_required: row.qc_required,
@@ -257,6 +322,7 @@ pub(crate) fn studio_view(
         client_overdue_days: c.client_overdue_days,
         created_on: row.created_on,
         brief_note: row.brief_note,
+        on_hold: on_hold(facts),
     }
 }
 
@@ -324,12 +390,15 @@ fn client_view(
     if facts.plan == PlanStatus::Draft && !delivery_agreed {
         c.delivery_date = None;
     }
+    let mode = round_mode_of(&row.round_mode);
     ProjectSummaryClient {
         id: row.id,
         name: row.name,
         round_limit: row.round_limit,
+        round_mode: mode,
         rounds_used: rounds(facts.rounds_used),
         extra_rounds: rounds(facts.extra_rounds),
+        step_rounds: step_rounds(mode, facts),
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived,
         stage: c.stage,
@@ -339,6 +408,7 @@ fn client_view(
         delivery_date: c.delivery_date,
         studio_note: note_view(note),
         turn_due_on: c.turn_due_on,
+        on_hold: on_hold(facts),
     }
 }
 
@@ -544,6 +614,9 @@ pub struct CreateProject {
     pub job_type: Option<String>,
     /// Default 3.
     pub round_limit: Option<i32>,
+    /// `project` (default: the rounds are shared across the project) or `milestone` (each review
+    /// step gets `round_limit` rounds).
+    pub round_mode: Option<RoundMode>,
     /// `any_member` (default) or `client_lead_only`.
     pub feedback_send_mode: Option<String>,
     /// Start from a saved milestone list.
@@ -711,6 +784,7 @@ async fn create(
             name: &name,
             job_type: job.as_deref(),
             round_limit: rounds,
+            round_mode: body.round_mode.unwrap_or_default().as_str(),
             feedback_send_mode: mode,
             now,
         };
@@ -1105,6 +1179,9 @@ pub struct UpdateProject {
     pub round_limit: Option<i32>,
     #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub feedback_send_mode: Option<String>,
+    /// `project` or `milestone`: only while the project has no round (`422 round_mode_locked`).
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
+    pub round_mode: Option<RoundMode>,
     /// Another client company, while nothing has reached a client (`422 company_fixed`).
     #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub company_id: Option<Uuid>,
@@ -1145,7 +1222,18 @@ async fn update(
             job_type: job.as_ref().map(|j| j.as_deref()),
             round_limit: rounds,
             feedback_send_mode: mode,
+            round_mode: body.round_mode.map(RoundMode::as_str),
         };
+        // 0125: the mode is fixed once a round exists (the trigger is the backstop).
+        let mut mode_change = serde_json::Value::Null;
+        if let Some(want) = body.round_mode {
+            let before = db::rounds::round_mode(c, id).await?;
+            if before != want {
+                domain::review::may_change_round_mode(db::rounds::any_round(c, id).await?)
+                    .map_err(ApiError::Unprocessable)?;
+                mode_change = json!(want.as_str());
+            }
+        }
         // The company first: it takes the stronger row lock.
         let mut company_change = serde_json::Value::Null;
         if let Some(company) = body.company_id {
@@ -1178,7 +1266,7 @@ async fn update(
                 action: "project.updated",
                 target_type: "project",
                 target_id: Some(id.as_uuid()),
-                data: json!({ "round_limit": rounds, "feedback_send_mode": mode, "renamed": name.is_some(), "company": company_change }),
+                data: json!({ "round_limit": rounds, "round_mode": mode_change, "feedback_send_mode": mode, "renamed": name.is_some(), "company": company_change }),
                 at: now,
             },
         )
@@ -1281,6 +1369,8 @@ enum ProjectDetailDoc {
     components(schemas(
         ProjectSummaryStudio,
         ProjectSummaryClient,
+        StepRounds,
+        OnHold,
         ClientLate,
         HealthReasonView,
         HealthReasonCode,

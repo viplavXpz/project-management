@@ -2,7 +2,7 @@
 //! a browser test starts from, so UI tests do not click through set-up.
 //!
 //! `{project_id?, state, kind?: "video"|"image"|"model", items?: n, no_client_login?: bool,
-//! round_limit?: n, send_mode?: "any_member"|"client_lead_only",
+//! round_limit?: n, round_mode?: "project"|"milestone", send_mode?: "any_member"|"client_lead_only",
 //! uploaded_by_artist?: bool}`.
 //!
 //! Foundation F4 builds the base for every state: in the given project (else a new project of
@@ -58,6 +58,8 @@ pub struct ReviewFixtureBody {
     #[serde(default)]
     pub no_client_login: bool,
     pub round_limit: Option<i32>,
+    /// `project` (default: as the project has it) or `milestone` (0125).
+    pub round_mode: Option<String>,
     pub send_mode: Option<String>,
     /// The first artist uploaded the files (default: the Lead did), so a client's feedback goes
     /// to that artist by itself (the team runs itself, Task 3).
@@ -150,6 +152,13 @@ pub async fn review_fixture(
     let mode = body.send_mode.as_deref().unwrap_or("any_member");
     if !matches!(mode, "any_member" | "client_lead_only") {
         return Err(ApiError::Unprocessable("bad_send_mode"));
+    }
+    if body
+        .round_mode
+        .as_deref()
+        .is_some_and(|m| domain::review::RoundMode::parse(m).is_none())
+    {
+        return Err(ApiError::Unprocessable("bad_round_mode"));
     }
     let limit = body.round_limit.unwrap_or(3);
     if !(0..=20).contains(&limit) {
@@ -275,12 +284,16 @@ async fn build_base(
                 .await?
         }
     };
-    sqlx::query("update app.projects set round_limit = $2, feedback_send_mode = $3 where id = $1")
-        .bind(project.as_uuid())
-        .bind(limit)
-        .bind(mode)
-        .execute(admin)
-        .await?;
+    sqlx::query(
+        "update app.projects set round_limit = $2, feedback_send_mode = $3, \
+                round_mode = coalesce($4, round_mode) where id = $1",
+    )
+    .bind(project.as_uuid())
+    .bind(limit)
+    .bind(mode)
+    .bind(body.round_mode.as_deref())
+    .execute(admin)
+    .await?;
     s.assign(project, lead.id).await?;
     for a in &artists {
         s.assign(project, a.id).await?;

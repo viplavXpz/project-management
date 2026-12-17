@@ -734,9 +734,13 @@ fn every_recordable_kind_has_a_phrase() {
             | K::VersionApproved
             | K::ExtraRoundRequested
             | K::ChangesChecked => true,
-            K::FinalsReleased | K::FinalsWithdrawn | K::ExtraRoundDecided | K::ReviewReopened => {
-                false
-            }
+            K::FinalsReleased
+            | K::FinalsWithdrawn
+            | K::ExtraRoundDecided
+            | K::ReviewReopened
+            | K::DatesShifted
+            | K::ProjectPaused
+            | K::ProjectResumed => false,
         }
     }
     let all = [
@@ -752,6 +756,9 @@ fn every_recordable_kind_has_a_phrase() {
         K::ExtraRoundDecided,
         K::ReviewReopened,
         K::ChangesChecked,
+        K::DatesShifted,
+        K::ProjectPaused,
+        K::ProjectResumed,
     ];
     for k in all {
         assert_eq!(

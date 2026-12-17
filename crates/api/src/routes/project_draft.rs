@@ -347,6 +347,7 @@ async fn write(
         name: &r.name,
         job_type: r.settings.job_type.as_deref(),
         round_limit: r.settings.round_limit,
+        round_mode: &r.settings.round_mode,
         feedback_send_mode: &r.settings.feedback_send_mode,
         now,
     };

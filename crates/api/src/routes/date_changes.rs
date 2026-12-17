@@ -23,6 +23,11 @@
 //!   before it was raised in the portal, requested and approved in one step. `201 {id}`;
 //!   `409 request_pending`; `422` the request and decision codes and the agreement codes.
 //!
+//! - `POST /api/date-changes/groups/{group}/decide {approve, note?}` (`date_change.decide` on the
+//!   group's project): every pending request of one ask at once (0127; the studio is late on
+//!   several agreed dates). `204`; `404` when none is pending; `422` as `decide` (nothing is
+//!   decided then).
+//!
 //! Until a request is approved the old date stands and the project shows "At risk".
 
 use axum::{
@@ -60,6 +65,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/date-changes", get(list).post(create))
         .route("/api/date-changes/{id}/decide", post(decide))
         .route("/api/date-changes/{id}/withdraw", post(withdraw))
+        .route(
+            "/api/date-changes/groups/{group}/decide",
+            post(decide_group),
+        )
         .route(
             "/api/date-changes/{id}/record-decision",
             post(record_decision),
@@ -219,6 +228,10 @@ pub struct DateChangeView {
     /// Set when the studio recorded the decision on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfStudio>,
+    /// The requests of one ask share it (the studio is late on several agreed dates): they are
+    /// approved or declined together (`POST /api/date-changes/groups/{group}/decide`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<Uuid>,
 }
 
 /// A request as client users see it: never who asked, decided or recorded.
@@ -247,6 +260,9 @@ pub struct DateChangeClientView {
     /// How and when the client agreed, when the studio recorded the decision on their behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfClient>,
+    /// The requests of one ask share it: "Approve all new dates" answers them together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<Uuid>,
 }
 
 /// Documentation-only: the studio or the client shape, by audience.
@@ -296,6 +312,7 @@ async fn list(
                     agreed_on: o.agreed_on,
                     note: o.note,
                 }),
+                group_id: r.group_id,
             })
             .collect();
         return Ok(Json(out).into_response());
@@ -357,6 +374,7 @@ async fn list(
                 }),
                 decided_by,
                 on_behalf,
+                group_id: r.group_id,
             }
         })
         .collect();
@@ -412,6 +430,56 @@ async fn decide(
             DecideOutcome::Withdrawn => Err(ApiError::Conflict("request_withdrawn")),
             DecideOutcome::NotFound => Err(ApiError::NotFound),
             DecideOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+        }
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(
+    post, path = "/api/date-changes/groups/{group}/decide", tag = "planning",
+    security(("session" = [])),
+    params(("group" = uuid::Uuid, Path, description = "The ask's group id")),
+    request_body = DecideBody,
+    responses((status = 204), (status = 404), (status = 409), (status = 422))
+)]
+async fn decide_group(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<DecideBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let group: Uuid = raw.parse().map_err(|_| ApiError::NotFound)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let note = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    if note.is_some_and(|n| crate::scope::bad_multiline(n) || n.chars().count() > NOTE_MAX_CHARS) {
+        return Err(ApiError::Unprocessable("invalid_note"));
+    }
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let project: Option<Uuid> = sqlx::query_scalar(
+            "select project_id from app.date_change_requests where group_id = $1 limit 1",
+        )
+        .bind(group)
+        .fetch_optional(&mut *c)
+        .await?;
+        let project = ProjectId(project.ok_or(ApiError::NotFound)?);
+        if !can(&p, Cap::DateChangeDecide, Some(project)) {
+            return Err(ApiError::NotFound);
+        }
+        match db::delays::decide_group(c, project, group, body.approve, note, p.user_id, None, now)
+            .await?
+        {
+            db::delays::GroupOutcome::Decided { .. } => Ok(()),
+            db::delays::GroupOutcome::NotFound => Err(ApiError::Conflict("already_decided")),
+            db::delays::GroupOutcome::Refused("already_decided") => {
+                Err(ApiError::Conflict("already_decided"))
+            }
+            db::delays::GroupOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
         }
     })
     .await?;
@@ -565,7 +633,15 @@ async fn record_change(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(create, list, decide, withdraw, record_decision, record_change),
+    paths(
+        create,
+        list,
+        decide,
+        decide_group,
+        withdraw,
+        record_decision,
+        record_change
+    ),
     components(schemas(
         CreateRequest,
         CreatedRequest,

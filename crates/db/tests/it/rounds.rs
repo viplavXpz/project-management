@@ -781,7 +781,7 @@ async fn second_send_on_same_version_is_next_round(pool: PgPool) {
         w.comment(late).await,
         ("open".into(), Some(2), Some(round.as_uuid()))
     );
-    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!(used, 2);
@@ -868,7 +868,7 @@ async fn extra_approved_counts_extra_declined_closes_comments(pool: PgPool) {
             Some("Extra round not accepted: Out of scope")
         )
     );
-    let (used, extra) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, extra) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!((used, extra), (1, 1));
@@ -931,7 +931,7 @@ async fn not_counted_is_one_way_and_audited(pool: PgPool) {
     assert_eq!(audits[0]["before"]["counted"], true);
     assert_eq!(audits[0]["after"]["counted"], false);
     assert_eq!(audits[0]["after"]["reason"], "Tiny fix");
-    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!(used, 0);
@@ -1387,7 +1387,7 @@ async fn recorded_round_counts_and_numbers(pool: PgPool) {
         (h_kind.as_str(), h_side.as_str(), h_record, h_day),
         ("feedback_sent", "studio", record, d(12, 1))
     );
-    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!(used, 1);

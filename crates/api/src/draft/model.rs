@@ -86,6 +86,7 @@ pub fn draft_tool() -> ToolSpec {
                     }
                 },
                 "round_limit": { "type": "integer", "description": "Review rounds, only when the person said." },
+                "round_mode": { "type": "string", "enum": ["project", "milestone"], "description": "Whether the review rounds are shared across the project or given to each review step, only when the person said." },
                 "feedback_send_mode": { "type": "string", "enum": ["any_member", "client_lead_only"], "description": "Who at the client sends feedback, only when the person said." },
                 "share_by": { "type": "string", "enum": ["artist", "lead"], "description": "Who shares review versions with the client, only when the person said." },
                 "qc_required": { "type": "boolean", "description": "Sharing waits for a colleague's QC, only when the person said." },
@@ -118,6 +119,9 @@ question. A date like \"end of February\" is not a delivery date; ask which day.
 - Do not ask about anything else. What the person leaves out (template, review rounds, who sends \
 feedback, sharing and QC) is filled in from the studio's usual settings and shown to them as \
 assumed.
+- Review rounds: \"two rounds per stage\", \"per review\" or \"on each step\" means round_mode \
+milestone with that number; \"three rounds in total\" means round_mode project. Leave both out when \
+the person said nothing about rounds.
 - Template: the one the person names, or the one that clearly fits what they describe. \"The \
 usual\" means leave it out. If a template they name is not in the list, say so and leave it out.
 - Studio people: put people on milestones only as the person says, by the names in the list. A \
@@ -210,12 +214,18 @@ pub async fn studio_facts(c: &mut PgConnection, today: NaiveDate) -> Result<Stri
     ));
     let super::Usual {
         round_limit: rounds,
+        round_mode,
         feedback_send_mode: mode,
         share_by: share,
         qc_required: qc,
     } = super::USUAL;
     out.push_str(&format!(
-        "Usual settings: {rounds} review rounds, feedback from {}, {} share review versions, {}.\n",
+        "Usual settings: {rounds} review rounds {}, feedback from {}, {} share review versions, {}.\n",
+        if round_mode == "milestone" {
+            "on each review step"
+        } else {
+            "shared across the project"
+        },
         if mode == "client_lead_only" {
             "the client lead only"
         } else {

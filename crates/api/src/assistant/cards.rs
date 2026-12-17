@@ -1359,6 +1359,33 @@ impl Builder<'_> {
             }
             parts.push(rounds_text(n));
         }
+        if let Some(mode) = body.round_mode {
+            // A project an earlier line of this card creates has no round yet.
+            let changes = if self.track.projects[&key].new {
+                true
+            } else {
+                let pid = ProjectId(key.parse().map_err(|_| ApiError::Internal("card key"))?);
+                let changes = db::rounds::round_mode(c, pid).await? != mode;
+                if changes
+                    && domain::review::may_change_round_mode(db::rounds::any_round(c, pid).await?)
+                        .is_err()
+                {
+                    return self.refuse(
+                        "the rounds are already counted on this project; you can change the number",
+                    );
+                }
+                changes
+            };
+            if changes {
+                parts.push(
+                    match mode {
+                        domain::review::RoundMode::Project => "rounds shared across the project",
+                        domain::review::RoundMode::Milestone => "rounds on each review step",
+                    }
+                    .to_string(),
+                );
+            }
+        }
         match body.feedback_send_mode.as_deref() {
             None => {}
             Some("any_member") => parts.push("anyone at the client sends feedback".to_string()),

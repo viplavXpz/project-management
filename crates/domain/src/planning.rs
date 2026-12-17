@@ -92,6 +92,9 @@ pub struct ProjectFacts<'a> {
     pub ever_sent: bool,
     /// The client confirmed a plan at least once (the plan may be reopened since).
     pub ever_confirmed: bool,
+    /// The project is paused (0126): nothing counts as late or at risk, for either audience,
+    /// and the client's feedback is not overdue.
+    pub on_hold: bool,
 }
 
 /// The studio's calendar day for an instant.
@@ -112,6 +115,9 @@ fn held_by_client(f: &ProjectFacts, m: &MilestoneFacts) -> bool {
 /// How many days the client's feedback is overdue, at most over the reviews they hold
 /// (studio-only, D21); `None` when nothing they hold is past its due day.
 pub fn client_overdue_days(f: &ProjectFacts, today: NaiveDate) -> Option<i64> {
+    if f.on_hold {
+        return None;
+    }
     f.client_reviews
         .iter()
         .map(|r| (today - r.feedback_due).num_days())
@@ -188,8 +194,9 @@ pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
 /// are several. `None` when it is on track. Used by the Projects list, the studio home, the
 /// project page and the daily summary alike.
 pub fn health_reason(f: &ProjectFacts, today: NaiveDate) -> Option<HealthReason> {
-    // Delivered is the end: leftover open milestones no longer make the project late.
-    if stage(f) == Stage::Delivered {
+    // Delivered is the end: leftover open milestones no longer make the project late. On hold,
+    // nothing is late either: the clock stopped.
+    if stage(f) == Stage::Delivered || f.on_hold {
         return None;
     }
     let not_done = || {
@@ -265,7 +272,7 @@ pub fn expected_version_on(f: &ProjectFacts, m: &MilestoneFacts) -> Option<Naive
 /// finish: `(position, agreed date)`, the one missed first leading. Empty once delivered. A
 /// review the client holds is not the studio's lateness (D21).
 pub fn missed_agreed(f: &ProjectFacts, today: NaiveDate) -> Vec<(i32, NaiveDate)> {
-    if stage(f) == Stage::Delivered {
+    if stage(f) == Stage::Delivered || f.on_hold {
         return Vec::new();
     }
     let mut out: Vec<(i32, NaiveDate)> = f
@@ -551,6 +558,7 @@ mod tests {
             client_reviews: &[],
             ever_sent: plan != PlanStatus::Draft,
             ever_confirmed: plan == PlanStatus::Confirmed,
+            on_hold: false,
         }
     }
 

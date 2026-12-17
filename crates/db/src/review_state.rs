@@ -340,6 +340,32 @@ pub async fn round_counts(
         .collect())
 }
 
+/// `(milestone, rounds used, approved extra rounds)` per project and step, for every project the
+/// caller sees or only `projects` (0125: what each review step has used). Steps without a round
+/// are absent.
+pub async fn step_round_counts(
+    conn: &mut PgConnection,
+    projects: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, Vec<(Uuid, u32, u32)>>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, i64, i64)> = sqlx::query_as(
+        "select r.project_id, r.milestone_id, count(*) filter (where r.counted), \
+                count(*) filter (where r.counted and r.extra and q.status = 'approved') \
+         from app.rounds r left join app.approval_requests q on q.round_id = r.id \
+         where ($1::uuid[] is null or r.project_id = any($1)) \
+         group by r.project_id, r.milestone_id order by r.project_id, r.milestone_id",
+    )
+    .bind(projects)
+    .fetch_all(conn)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<(Uuid, u32, u32)>> = HashMap::new();
+    for (p, m, used, extra) in rows {
+        out.entry(p)
+            .or_default()
+            .push((m, count(used), count(extra)));
+    }
+    Ok(out)
+}
+
 /// What the release dialog and the refusal name: the final review's milestone and version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalReviewNames {

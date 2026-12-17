@@ -1173,6 +1173,35 @@ pub async fn load(
             let Some((milestone, from, to, reason, asked)) = r else {
                 return Ok(None);
             };
+            // 0127: one ask moves several agreed dates. The first step's request speaks for
+            // the whole ask; the others say nothing of their own.
+            let group: Option<Uuid> =
+                sqlx::query_scalar("select group_id from app.date_change_requests where id = $1")
+                    .bind(request)
+                    .fetch_one(&mut *conn)
+                    .await?;
+            let mut more: Vec<(String, chrono::NaiveDate, chrono::NaiveDate)> = Vec::new();
+            if let Some(group) = group {
+                let all: Vec<(Uuid, String, chrono::NaiveDate, chrono::NaiveDate)> =
+                    sqlx::query_as(
+                        "select d.id, m.name, d.from_date, d.to_date \
+                         from app.date_change_requests d \
+                         join app.milestones m on m.id = d.milestone_id \
+                         where d.group_id = $1 and d.status = 'pending' and d.to_date is not null \
+                         order by m.position",
+                    )
+                    .bind(group)
+                    .fetch_all(&mut *conn)
+                    .await?;
+                if all.first().is_some_and(|(id, ..)| *id != request) {
+                    return Ok(None);
+                }
+                more = all
+                    .into_iter()
+                    .skip(1)
+                    .map(|(_, name, from, to)| (name, from, to))
+                    .collect();
+            }
             let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
             let due_on = domain::needs_you::client_due_on(
                 domain::needs_you::NeedKind::DecideDateChange,
@@ -1190,6 +1219,7 @@ pub async fn load(
                         to,
                         reason,
                         due_on: Some(due_on),
+                        more,
                     },
                     vec![Who::ClientHolders(Cap::DateChangeDecide)],
                     links::date_change_section(p, request),
@@ -1625,6 +1655,61 @@ pub async fn load(
                 links::project_page(p),
             ))
         }
+        // 0128: the client's delay rows. Their facts ride in the history row (client-safe).
+        EventKey::DatesMoved | EventKey::ProjectPaused | EventKey::ProjectResumed => {
+            let (Some(p), Some(label)) = (project, label) else {
+                return Ok(None);
+            };
+            let d = &row.data;
+            let moves: Vec<(String, chrono::NaiveDate, chrono::NaiveDate)> = d
+                .get("moves")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|m| {
+                            Some((
+                                str_at(m, &["milestone_name"])?,
+                                date_at(m, &["from"])?,
+                                date_at(m, &["to"])?,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let days = at(d, &["days"]).and_then(Value::as_i64).unwrap_or(0);
+            let (Some(due_on), Some(paused_on)) = (
+                date_at(d, &["due_on"]).or(date_at(d, &["paused_on"])),
+                date_at(d, &["paused_on"]).or(date_at(d, &["due_on"])),
+            ) else {
+                return Ok(None);
+            };
+            let facts = match event {
+                EventKey::DatesMoved => EventFacts::DatesMoved {
+                    project: label,
+                    milestone: str_at(d, &["milestone_name"]).unwrap_or_default(),
+                    due_on,
+                    arrived_on: date_at(d, &["arrived_on"]),
+                    days,
+                    moves,
+                },
+                EventKey::ProjectPaused => EventFacts::ProjectPaused {
+                    project: label,
+                    paused_on,
+                    reason: str_at(d, &["reason"]),
+                },
+                _ => EventFacts::ProjectResumed {
+                    project: label,
+                    days,
+                    moved: at(d, &["moved"]).and_then(Value::as_bool).unwrap_or(false),
+                    moves,
+                },
+            };
+            Some(Loaded {
+                else_client_all: true,
+                ..base(facts, vec![Who::ClientAll], links::project_page(p))
+            })
+        }
+        EventKey::LateWarning => crate::late::load(row, project, label),
         // The scanners' events (S4): their facts ride in the outbox row's data.
         EventKey::Reminder => {
             let cal = crate::waiting::studio_calendar(conn, row.studio).await?;

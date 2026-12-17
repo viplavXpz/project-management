@@ -192,6 +192,12 @@ pub enum EventKey {
     /// A colleague at the client is done commenting (UX redesign S1): for the client leads, never
     /// the studio.
     ClientReady,
+    /// The studio moved the open dates after a late answer (0128, from the history row).
+    DatesMoved,
+    /// The project is on hold (0128): the client is always told (owner answer, 18 Dec).
+    ProjectPaused,
+    /// It was picked up again, with the dates it moved.
+    ProjectResumed,
     // Studio side.
     FeedbackArrived,
     ClientApproved,
@@ -224,6 +230,9 @@ pub enum EventKey {
     #[serde(rename = "whatsapp_reply")]
     WhatsAppReply,
     DoubleBooked,
+    /// The daily scan's word about a delay (18 Dec): a step due tomorrow with nothing shared, the
+    /// first day a step or the client's answer is late, a plan not confirmed in time.
+    LateWarning,
     Digest,
     AdminAlert,
     /// Sales onboarded a company: for who may create projects, in the app only (the project is
@@ -249,6 +258,9 @@ impl EventKey {
             EventKey::StudioNote => "studio_note",
             EventKey::Reminder => "reminder",
             EventKey::ClientReady => "client_ready",
+            EventKey::DatesMoved => "dates_moved",
+            EventKey::ProjectPaused => "project_paused",
+            EventKey::ProjectResumed => "project_resumed",
             EventKey::FeedbackArrived => "feedback_arrived",
             EventKey::ClientApproved => "client_approved",
             EventKey::ExtraRoundRequested => "extra_round_requested",
@@ -269,6 +281,7 @@ impl EventKey {
             EventKey::RecordedByColleague => "recorded_by_colleague",
             EventKey::WhatsAppReply => "whatsapp_reply",
             EventKey::DoubleBooked => "double_booked",
+            EventKey::LateWarning => "late_warning",
             EventKey::Digest => "digest",
             EventKey::AdminAlert => "admin_alert",
             EventKey::SalesOnboarded => "sales_onboarded",
@@ -341,6 +354,10 @@ pub fn spec(k: EventKey) -> EventSpec {
         E::StudioNote => row(client, C::StudioNotes, true, Some("xp_studio_note")),
         E::Reminder => row(client, C::Reminders, true, Some("xp_reminder")),
         E::ClientReady => row(client, C::Reviews, true, Some("xp_client_ready")),
+        // No WhatsApp until Meta approves templates for them (design, 18 Dec): email and in the app.
+        E::DatesMoved => row(client, C::PlansDates, true, None),
+        E::ProjectPaused => row(client, C::PlansDates, true, None),
+        E::ProjectResumed => row(client, C::PlansDates, true, None),
         E::FeedbackArrived => row(studio, C::Feedback, true, Some("xp_feedback_arrived")),
         // WhatsApp only for a whole-version approval (`version.approved`); the fan-out drops it
         // for `items.approved`.
@@ -391,6 +408,7 @@ pub fn spec(k: EventKey) -> EventSpec {
             ..row(studio, C::ClientAnswers, true, None)
         },
         E::DoubleBooked => row(studio, C::Clashes, true, None),
+        E::LateWarning => row(studio, C::ClientDelays, true, None),
         E::Digest => EventSpec {
             in_app: false,
             ..row(studio, C::Digest, true, None)
@@ -494,6 +512,9 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                 "review_reopened" => vec![E::ReviewReopened],
                 "finals_released" => vec![E::FinalsReleased],
                 "finals_withdrawn" => vec![E::FinalsWithdrawn],
+                "dates_shifted" => vec![E::DatesMoved],
+                "project_paused" => vec![E::ProjectPaused],
+                "project_resumed" => vec![E::ProjectResumed],
                 // The client's own decisions reach the studio through their audit actions.
                 _ => vec![],
             }

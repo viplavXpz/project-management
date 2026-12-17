@@ -28,6 +28,8 @@ pub struct StudioProject {
     pub client_company_name: String,
     pub job_type: Option<String>,
     pub round_limit: i32,
+    /// How the rounds are counted (0125): `project` or `milestone`.
+    pub round_mode: String,
     pub feedback_send_mode: String,
     /// Who shares review versions: `artist` or `lead`.
     pub share_by: String,
@@ -49,6 +51,8 @@ pub struct ClientProject {
     pub id: Uuid,
     pub name: String,
     pub round_limit: i32,
+    /// How the rounds are counted (0125): `project` or `milestone`.
+    pub round_mode: String,
     pub plan_status: String,
     /// Archived projects stay readable to their clients; the pages say so and offer no
     /// writes (P-11/F-6).
@@ -56,12 +60,12 @@ pub struct ClientProject {
 }
 
 const STUDIO_SELECT: &str = "select p.id, p.code, p.name, p.client_company_id, c.name as client_company_name, \
-     p.job_type, p.round_limit, p.feedback_send_mode, p.share_by, p.qc_required, p.plan_status, p.archived_at, \
+     p.job_type, p.round_limit, p.round_mode, p.feedback_send_mode, p.share_by, p.qc_required, p.plan_status, p.archived_at, \
      (p.created_at at time zone 'Asia/Kolkata')::date as created_on, p.milestone_order, p.brief_note \
      from app.projects p \
      join app.companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 
-const CLIENT_SELECT: &str = "select id, name, round_limit, plan_status, archived_at is not null as archived \
+const CLIENT_SELECT: &str = "select id, name, round_limit, round_mode, plan_status, archived_at is not null as archived \
      from app.projects";
 
 /// Active projects (archived ones are left out).
@@ -147,6 +151,8 @@ pub struct NewProject<'a> {
     pub name: &'a str,
     pub job_type: Option<&'a str>,
     pub round_limit: i32,
+    /// `project` or `milestone` (0125).
+    pub round_mode: &'a str,
     pub feedback_send_mode: &'a str,
     pub now: DateTime<Utc>,
 }
@@ -182,8 +188,8 @@ pub async fn insert(conn: &mut PgConnection, p: &NewProject<'_>) -> Result<bool,
     let rows = sqlx::query(
         "insert into app.projects \
          (id, studio_id, client_company_id, code, name, job_type, round_limit, feedback_send_mode, \
-          created_at, updated_at) \
-         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8, $8) \
+          created_at, updated_at, round_mode) \
+         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8, $8, $9) \
          on conflict do nothing",
     )
     .bind(p.id.as_uuid())
@@ -194,6 +200,7 @@ pub async fn insert(conn: &mut PgConnection, p: &NewProject<'_>) -> Result<bool,
     .bind(p.round_limit)
     .bind(p.feedback_send_mode)
     .bind(p.now)
+    .bind(p.round_mode)
     .execute(conn)
     .await?
     .rows_affected();
@@ -251,6 +258,8 @@ pub struct ProjectPatch<'a> {
     pub job_type: Option<Option<&'a str>>,
     pub round_limit: Option<i32>,
     pub feedback_send_mode: Option<&'a str>,
+    /// `project` or `milestone`; refused by the database once the project has a round (0125).
+    pub round_mode: Option<&'a str>,
 }
 
 /// `false` when the project is not visible to the caller.
@@ -270,6 +279,7 @@ pub async fn update(
             job_type = case when $3 then $4 else job_type end, \
             round_limit = coalesce($5, round_limit), \
             feedback_send_mode = coalesce($6, feedback_send_mode), \
+            round_mode = coalesce($8, round_mode), \
             updated_at = $7 \
          where id = $1",
     )
@@ -280,6 +290,7 @@ pub async fn update(
     .bind(patch.round_limit)
     .bind(patch.feedback_send_mode)
     .bind(now)
+    .bind(patch.round_mode)
     .execute(conn)
     .await?
     .rows_affected();
@@ -371,6 +382,9 @@ pub struct PlanFacts {
     /// Rounds used (counted rounds, D4) and approved extra rounds.
     pub rounds_used: u32,
     pub extra_rounds: u32,
+    /// The same per step: `(milestone, rounds used, approved extra rounds)`, steps with a round
+    /// only (0125; read when each review step has its own rounds).
+    pub step_rounds: Vec<(Uuid, u32, u32)>,
     /// SPEC-3: the due days of what else waits on the client (a sent plan, pending date-change
     /// requests), by the one rule `domain::needs_you::client_due_on`.
     pub waiting_due: Vec<NaiveDate>,
@@ -379,6 +393,8 @@ pub struct PlanFacts {
     pub milestone_names: HashMap<i32, (Uuid, String)>,
     /// The oldest pending date-change request. Studio only, like [`Self::health_reason`].
     pub pending_change: Option<PendingChangeFact>,
+    /// On hold since that day (0126), with the reason the client reads.
+    pub on_hold: Option<(NaiveDate, Option<String>)>,
 }
 
 /// What a pending date-change request asks.
@@ -402,9 +418,11 @@ impl PlanFacts {
             client_reviews: Vec::new(),
             rounds_used: 0,
             extra_rounds: 0,
+            step_rounds: Vec::new(),
             waiting_due: Vec::new(),
             milestone_names: HashMap::new(),
             pending_change: None,
+            on_hold: None,
         }
     }
 
@@ -417,6 +435,7 @@ impl PlanFacts {
             client_reviews: &self.client_reviews,
             ever_sent: self.ever_sent,
             ever_confirmed: self.ever_confirmed,
+            on_hold: self.on_hold.is_some(),
         }
     }
 
@@ -634,6 +653,16 @@ async fn load_facts(
         if let Some(facts) = out.get_mut(&project) {
             facts.rounds_used = used;
             facts.extra_rounds = extra;
+        }
+    }
+    for (project, steps) in crate::review_state::step_round_counts(&mut *conn, only).await? {
+        if let Some(facts) = out.get_mut(&project) {
+            facts.step_rounds = steps;
+        }
+    }
+    for (project, hold) in crate::delays::open_pauses(&mut *conn, only).await? {
+        if let Some(facts) = out.get_mut(&project) {
+            facts.on_hold = Some(hold);
         }
     }
     waiting_due(conn, only, &mut out).await?;

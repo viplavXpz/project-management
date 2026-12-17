@@ -847,3 +847,44 @@ fn no_round_while_extra_round_waits() {
     f.extra_pending = false;
     assert_eq!(may_send_round(&f), Ok(()));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Rounds per step (0125, owner decision 18 Dec 2026)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn round_mode_counts_rounds_on_the_project_or_on_the_step() {
+    let (look, hero) = (MilestoneId::new(), MilestoneId::new());
+    assert_eq!(RoundMode::default(), RoundMode::Project);
+    assert!(RoundMode::Project.counts_on(look, hero));
+    assert!(RoundMode::Project.counts_on(look, look));
+    assert!(RoundMode::Milestone.counts_on(look, look));
+    assert!(!RoundMode::Milestone.counts_on(look, hero));
+
+    // Two rounds on Look use up Look's 2, and Hero film's are still all there.
+    let steps = [look, look];
+    let used_on = |step| {
+        steps
+            .iter()
+            .filter(|s| RoundMode::Milestone.counts_on(**s, step))
+            .count() as u32
+    };
+    assert_eq!(next_send(used_on(look), 2), SendKind::Extra);
+    assert_eq!(next_send(used_on(hero), 2), SendKind::Included);
+    // Shared across the project, the same two rounds use up all 2.
+    let shared = steps
+        .iter()
+        .filter(|s| RoundMode::Project.counts_on(**s, hero))
+        .count() as u32;
+    assert_eq!(next_send(shared, 2), SendKind::Extra);
+
+    assert_eq!(RoundMode::parse("milestone"), Some(RoundMode::Milestone));
+    assert_eq!(RoundMode::parse("step"), None);
+    assert_eq!(RoundMode::Project.as_str(), "project");
+}
+
+#[test]
+fn the_round_mode_is_fixed_once_a_round_exists() {
+    assert_eq!(may_change_round_mode(0), Ok(()));
+    assert_eq!(may_change_round_mode(1), Err("round_mode_locked"));
+}

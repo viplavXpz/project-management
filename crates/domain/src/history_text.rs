@@ -147,6 +147,24 @@ pub fn line(kind: &str, facts: &Value) -> String {
             with_reason(format!("Extra round{n} {verb}"), f)
         }
         "review_reopened" => with_reason(format!("Review of {} reopened", milestone(f)), f),
+        // 0128: the studio's delay rows.
+        "dates_shifted" => format!(
+            "Dates moved by {} after the feedback on {}",
+            plural(int(f, "days").unwrap_or(0), "working day", "working days"),
+            milestone(f)
+        ),
+        "project_paused" => with_reason(
+            format!(
+                "On hold from {}",
+                day_of(f, "paused_on").unwrap_or_default()
+            ),
+            f,
+        ),
+        "project_resumed" if f.get("moved") == Some(&Value::Bool(true)) => format!(
+            "Back on, dates moved by {}",
+            plural(int(f, "days").unwrap_or(0), "working day", "working days")
+        ),
+        "project_resumed" => "Back on, dates kept".to_string(),
         other => other.to_string(),
     }
 }
@@ -163,6 +181,7 @@ pub fn item(kind: &str, facts: &Value) -> String {
         },
         "date_change_approved" | "date_change_declined" => milestone(f).to_string(),
         "finals_released" | "finals_withdrawn" => final_name(f),
+        "project_paused" | "project_resumed" => "Project".to_string(),
         _ => {
             let mut parts = vec![milestone(f).to_string()];
             if let Some(n) = int(f, "version_client_number").filter(|n| *n > 0) {
@@ -285,6 +304,26 @@ mod tests {
                 json!({ "milestone_name": "Hero film", "reason": "One more pass." }),
                 "Review of Hero film reopened · Reason: “One more pass.”",
             ),
+            (
+                "dates_shifted",
+                json!({ "milestone_name": "Look", "days": 3 }),
+                "Dates moved by 3 working days after the feedback on Look",
+            ),
+            (
+                "project_paused",
+                json!({ "paused_on": "2027-01-11", "reason": "Waiting for artwork." }),
+                "On hold from 11 Jan 2027 · Reason: “Waiting for artwork.”",
+            ),
+            (
+                "project_resumed",
+                json!({ "days": 10, "moved": true }),
+                "Back on, dates moved by 10 working days",
+            ),
+            (
+                "project_resumed",
+                json!({ "moved": false }),
+                "Back on, dates kept",
+            ),
         ];
         for (kind, facts, want) in cases {
             assert_eq!(line(kind, &facts), want, "{kind} {facts}");
@@ -306,6 +345,9 @@ mod tests {
             "extra_round_decided",
             "review_reopened",
             "changes_checked",
+            "dates_shifted",
+            "project_paused",
+            "project_resumed",
         ] {
             let l = line(kind, &json!({}));
             assert!(!l.is_empty() && l != kind, "{kind}: {l}");

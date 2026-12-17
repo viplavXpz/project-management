@@ -55,10 +55,12 @@ use db::tx::with_user;
 use domain::approval::ApprovalStatus;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{CommentId, ProjectId, RoundId, UserId, VersionId, VersionItemId};
+use domain::ids::{CommentId, MilestoneId, ProjectId, RoundId, UserId, VersionId, VersionItemId};
 use domain::planning::today_ist;
 use domain::principal::Side;
-use domain::review::{ClientPowers, ReviewState, SendKind, SendMode, client_powers, review_state};
+use domain::review::{
+    ClientPowers, ReviewState, RoundMode, SendKind, SendMode, client_powers, review_state,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -121,6 +123,10 @@ pub struct RoundNext {
     pub limit: u32,
     /// The next send becomes an extra-round request (D6; every send with a limit of 0).
     pub extra: bool,
+    /// The step the count is on, when each review step has its own rounds (0125): "round 2 of 2
+    /// on Look". `None` when the rounds are shared across the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 /// The approval of the version's review, when complete.
@@ -266,15 +272,34 @@ enum RoundPanelDoc {
     Client(RoundPanelClient),
 }
 
+/// The next round of a send on `version` (its step's when each review step has its own rounds),
+/// or of the project when `version` is `None`.
 pub(crate) async fn round_next(
     c: &mut PgConnection,
     project: ProjectId,
+    version: Option<VersionId>,
 ) -> Result<RoundNext, sqlx::Error> {
-    let (number, limit, kind) = db::rounds::next_round(c, project).await?;
+    let step: Option<(Uuid, String)> = match version {
+        None => None,
+        Some(v) => {
+            sqlx::query_as(
+                "select m.id, m.name from app.versions v \
+                 join app.milestones m on m.id = v.milestone_id where v.id = $1",
+            )
+            .bind(v.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?
+        }
+    };
+    let per_step = db::rounds::round_mode(c, project).await? == RoundMode::Milestone;
+    let on = step.as_ref().filter(|_| per_step);
+    let (number, limit, kind) =
+        db::rounds::next_round(c, project, on.map(|(m, _)| MilestoneId(*m))).await?;
     Ok(RoundNext {
         number,
         limit,
         extra: kind == SendKind::Extra,
+        step: on.map(|(_, name)| name.clone()),
     })
 }
 
@@ -375,7 +400,7 @@ async fn panel(
         let (true, Some(facts)) = (belongs, facts) else {
             return Err(ApiError::NotFound);
         };
-        let next = round_next(c, project).await?;
+        let next = round_next(c, project, Some(version)).await?;
         let approved = if facts.complete {
             approval_of(c, version).await?
         } else {
@@ -650,10 +675,30 @@ pub struct BatchChanged {
     pub verdicts: Vec<Uuid>,
 }
 
+/// The rounds a send on `version` is counted among: the project's when they are shared, its
+/// step's when each review step has its own (0125).
+pub(crate) async fn rounds_used_on(
+    c: &mut PgConnection,
+    project: ProjectId,
+    version: VersionId,
+) -> Result<u32, sqlx::Error> {
+    let step = if db::rounds::round_mode(c, project).await? == RoundMode::Milestone {
+        sqlx::query_scalar::<_, Uuid>("select milestone_id from app.versions where id = $1")
+            .bind(version.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?
+            .map(MilestoneId)
+    } else {
+        None
+    };
+    Ok(db::rounds::counts(c, project, step).await?.0)
+}
+
 /// A send's outcome as the answer (the db wrote nothing on anything but `Sent`).
 async fn sent_answer(
     c: &mut PgConnection,
     project: ProjectId,
+    version: VersionId,
     o: SendOutcome,
     recorded: bool,
 ) -> Result<Response, ApiError> {
@@ -665,7 +710,7 @@ async fn sent_answer(
             joined,
             milestone_done,
         } => {
-            let (used, _) = db::rounds::counts(c, project).await?;
+            let used = rounds_used_on(c, project, version).await?;
             Ok(Json(SentAnswer {
                 round_id: round.map(|r| r.as_uuid()),
                 number,
@@ -681,7 +726,7 @@ async fn sent_answer(
             Json(RoundChanged {
                 error: "round_changed".into(),
                 joins_round: joins,
-                round_next: round_next(c, project).await?,
+                round_next: round_next(c, project, Some(version)).await?,
             }),
         )
             .into_response()),
@@ -746,7 +791,7 @@ async fn send_feedback(
             .ok_or(ApiError::NotFound)?;
         let powers = client_powers(&p, project, mode);
         let o = db::rounds::send(c, project, p.user_id, powers, &input, now).await?;
-        sent_answer(c, project, o, false).await
+        sent_answer(c, project, version, o, false).await
     })
     .await
 }
@@ -906,7 +951,7 @@ async fn record_feedback(
     with_user(&state.db, p.user_id, async |c| {
         let agreed = agreement(c, project, &body.agreed, now).await?;
         let o = db::rounds::record_feedback(c, project, p.user_id, &agreed, &input, now).await?;
-        sent_answer(c, project, o, true).await
+        sent_answer(c, project, version, o, true).await
     })
     .await
 }

@@ -177,7 +177,7 @@ async fn review(
         let Some(mode) = db::rounds::send_mode(c, project).await? else {
             return Err(ApiError::NotFound);
         };
-        let next = round_next(c, project).await?;
+        let next = round_next(c, project, None).await?;
         let reviews = db::review_state::for_project(c, project, p.side).await?;
         match p.side {
             Side::Client => {
