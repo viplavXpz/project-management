@@ -7,16 +7,25 @@
  */
 import { findRepeat, placeToast, staleOkIds, toastMs, type ToastLike } from './toast-rules';
 
+/** A link at the end of a toast ("Priya Shah added · Open"): where it goes. */
+export interface ToastLink {
+	label: string;
+	href: string;
+}
+
 export interface Toast extends ToastLike {
 	sticky: boolean;
 	undo?: () => void;
+	link?: ToastLink;
 }
 
 export interface ToastOptions {
 	tone?: Toast['tone'];
-	/** Milliseconds; 0 stays until dismissed. Default: 8 s with Undo, 4 s without, errors stay. */
+	/** Milliseconds; 0 stays until dismissed. Default: 8 s with Undo or a link, 4 s without, errors stay. */
 	ms?: number;
 	undo?: () => void;
+	/** A link after the words ("Open"), for what was made somewhere else than the page in view. */
+	link?: ToastLink;
 }
 
 let next = 1;
@@ -33,20 +42,21 @@ function start(id: number, ms: number) {
 
 /** Show a message. `toast(text, 'error')` and `toast(text, 'warning', 8000)` are short forms. */
 export function toast(text: string, how: Toast['tone'] | ToastOptions = 'ok', time?: number) {
-	const { tone = 'ok', ms = time, undo } = typeof how === 'string' ? { tone: how } as ToastOptions : how;
-	const stay = ms ?? toastMs(tone, !!undo);
+	const { tone = 'ok', ms = time, undo, link } = typeof how === 'string' ? { tone: how } as ToastOptions : how;
+	const stay = ms ?? toastMs(tone, !!undo || !!link);
 	const again = findRepeat(toasts, text, tone);
 	let id: number;
 	if (again >= 0) {
 		id = toasts[again].id;
 		toasts[again].count = (toasts[again].count ?? 1) + 1;
 		toasts[again].undo = undo;
+		toasts[again].link = link;
 		if (stay === 0) toasts[again].sticky = true;
 	} else {
 		const place = placeToast(toasts);
 		if (place.drop !== null) dismiss(place.drop);
 		id = next++;
-		toasts.push({ id, text, tone, sticky: stay === 0, undo, slot: place.slot });
+		toasts.push({ id, text, tone, sticky: stay === 0, undo, link, slot: place.slot });
 	}
 	// An action often removes the very button that was clicked (a row, a dialog): if focus fell
 	// back to the page body, put it on the main content so keyboard users keep their place.

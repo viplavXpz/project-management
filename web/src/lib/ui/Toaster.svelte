@@ -89,6 +89,9 @@
 		>
 			{#if t}<span class="mark"><Icon path={t.tone === 'ok' ? CHECK : INFO} size={18} /></span>{/if}
 			<p class="text" role="status" aria-live="polite">{t ? toastText(t) : ''}</p>
+			{#if t?.link}
+				<a class="btn text" href={t.link.href} onclick={() => dismiss(t.id)} data-testid="toast-link">{t.link.label}</a>
+			{/if}
 			{#if t?.undo}
 				<button type="button" class="btn text" onclick={() => undoToast(t.id)}>Undo</button>
 			{/if}
@@ -151,7 +154,7 @@
 		overflow-wrap: anywhere;
 		animation: ui-pop-in var(--fast);
 	}
-	.toast:has(button) {
+	.toast:has(button, a) {
 		pointer-events: auto;
 	}
 	.mark {
@@ -175,6 +178,7 @@
 	}
 	.toast .btn.text {
 		flex: none;
+		text-decoration: none;
 		margin: 0 var(--space-2);
 	}
 </style>
