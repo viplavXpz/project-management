@@ -227,7 +227,7 @@ test.describe('the sales lead, at a desk', () => {
 		await expect(panel).toBeHidden();
 	});
 
-	test('a bulk Edit names the count and the change, and Undo puts the follow-up back', async ({ page }) => {
+	test('a bulk Edit names the count and the change, and Undo puts the next action back', async ({ page }) => {
 		await open(page, f.lead.email);
 		const ids = (await page.locator('[data-col="name"][role="gridcell"] a').evaluateAll((as) => as.slice(0, 2).map((a) => (a as HTMLAnchorElement).href.split('/').pop()!)));
 		const followUps = async () => Promise.all(ids.map(async (id) => ((await (await page.request.get(`/api/sales/people/${id}`)).json()) as { follow_up_on: string | null }).follow_up_on));
@@ -236,11 +236,11 @@ test.describe('the sales lead, at a desk', () => {
 		await page.getByTestId('pick-row').nth(1).check();
 		await expect(page.getByTestId('bulk-count')).toHaveText('2 selected');
 		await page.getByTestId('bulk-follow_up').click();
-		await page.getByRole('button', { name: /New follow-up/ }).first().click();
+		await page.getByRole('button', { name: /New next action/ }).first().click();
 		await page.getByRole('button', { name: /^\w+day, \d+ \w+ \d{4}$/ }).and(page.locator(':not([disabled])')).nth(10).click();
 		await page.getByTestId('bulk-apply').click();
 		// The panel with the date picker is a dialog too; the question is the one that says "Change".
-		const ask = page.getByRole('dialog').filter({ hasText: /Change the follow-up of 2 leads to / });
+		const ask = page.getByRole('dialog').filter({ hasText: /Change the next action of 2 leads to / });
 		await expect(ask).toBeVisible();
 		await ask.getByRole('button', { name: 'Change' }).click();
 		await expect(page.getByText(/Next action changed for 2 leads/)).toBeVisible();
@@ -283,7 +283,7 @@ test.describe('the sales lead, at a desk', () => {
 		const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download these rows (CSV)' }).click()]);
 		expect(download.suggestedFilename()).toMatch(/^sales-people-\d{8}\.csv$/);
 		const header = readFileSync((await download.path())!, 'utf8').split(/\r?\n/)[0];
-		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Rep');
+		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Next action,Last note,Rep');
 	});
 
 	test('no accessibility violations', async ({ page }) => {

@@ -237,7 +237,7 @@ test.describe('desktop', () => {
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 		await expect(cell(sample, 1, 'follow_up')).toContainText(before);
-		await expect(sample.getByRole('textbox', { name: 'Follow-up, edit' })).toHaveCount(0);
+		await expect(sample.getByRole('textbox', { name: 'Next action, edit' })).toHaveCount(0);
 	});
 
 	test('focus_survives_a_sort_and_returns_to_filters_after_a_chip_is_removed', async ({ page, request }) => {

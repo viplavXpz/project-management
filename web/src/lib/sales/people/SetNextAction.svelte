@@ -50,14 +50,21 @@
 	const now = $derived(JSON.stringify([day, time, action, waitingFor.trim()]));
 	const dirty = $derived(open && !mutator.busy && start !== '' && now !== start);
 
-	// Each opening starts from the lead's current next action.
+	// Each opening starts from the lead's current next action. Only `open` and the lead are read
+	// here: reading the fields too would put them back on every change.
 	$effect(() => {
 		if (!open) return;
-		day = person.follow_up_on ?? '';
-		time = person.follow_up_time?.slice(0, 5) ?? '';
-		action = person.follow_up_action ?? 'call';
-		waitingFor = person.waiting_for ?? '';
-		start = JSON.stringify([day, time, action, waitingFor.trim()]);
+		const from = {
+			day: person.follow_up_on ?? '',
+			time: person.follow_up_time?.slice(0, 5) ?? '',
+			action: person.follow_up_action ?? ('call' as NextAction),
+			waitingFor: person.waiting_for ?? ''
+		};
+		day = from.day;
+		time = from.time;
+		action = from.action;
+		waitingFor = from.waitingFor;
+		start = JSON.stringify([from.day, from.time, from.action, from.waitingFor.trim()]);
 		error = dayError = '';
 		void loadStatuses(fetch)
 			.then((s) => (options = s.waiting_for ?? []))

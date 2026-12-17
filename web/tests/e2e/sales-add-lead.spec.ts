@@ -77,8 +77,8 @@ test('a rep adds a whole lead, with a new company, in one go', async ({ page }) 
 	await dialog.getByTestId('new-save').click();
 
 	await expect(page.getByRole('heading', { name: 'Priya Shah', level: 1 })).toBeVisible();
-	const lead = await leadOf(page, idInUrl(page));
-	expect(lead.owner_id).toBe(f.rep_a.id);
+	const id = idInUrl(page);
+	const lead = await leadOf(page, id);
 	expect(lead.company_name).toBe('Nordwind Studio E2E');
 	expect(lead.data_source).toBe('Referral');
 	expect(lead.linkedin_url).toBe('https://www.linkedin.com/in/priya-e2e');
@@ -87,6 +87,9 @@ test('a rep adds a whole lead, with a new company, in one go', async ({ page }) 
 	expect(lead.phones.map((p) => p.is_main)).toEqual([true, false]);
 	// The note is the brief's Last note.
 	await expect(page.getByText('Met at the Hamburg design fair.').first()).toBeVisible();
+	// It is the rep's own lead (a rep is not told rep ids: the sales lead reads it).
+	await signInAs(page, f.lead.email);
+	expect((await leadOf(page, id)).owner_id).toBe(f.rep_a.id);
 });
 
 test('the sales lead gives a new lead to a rep and a list; left alone it stays in the pool', async ({ page }) => {
