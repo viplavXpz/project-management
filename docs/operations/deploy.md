@@ -320,40 +320,69 @@ contract release; it should be rare and always follows a release that stopped us
 df97f8d) moved `app.client_companies` and `app.sales_companies` into `app.companies` and
 `app.company_sales` and kept the old tables for one release. 0113 drops them. Before it drops
 anything it checks, row by row, that every old row is in the new tables as 0097 carried it, and that
-nothing points at an old table; the first row that is missing or differs stops the migration with
-its id (`company_cleanup: ...; nothing was dropped`) and nothing changes. A rename, a details or notes
-edit, a merge or an import Undo of a moved company since 17 Dec also counts as "differs": look
-before releasing, with the read-only check below (no rows: go ahead).
+nothing points at an old table. A deliberate change since the move is no loss and passes: a value
+that differs, when the record's `updated_at` (the company's, or the sales part's) is after the move
+(every edit, Apollo fill and merge sets it); an old id that is gone, when a `company.merged` audit
+event after the move removed it into a company that is still there. Anything else (a row with no
+record and no merge, a difference on a record nobody changed since, a reference to an old id) stops
+the migration with the row's id (`company_cleanup: ...; nothing was dropped`) and nothing changes.
+Look before releasing, with the read-only check below (no rows: go ahead).
 
 ```bash
 xp exec -T postgres psql -U postgres -d xperienz <<'SQL'
+with recursive moved as (
+    select coalesce((select installed_on from _sqlx_migrations where version = 97 and success),
+                    'infinity'::timestamptz) as at
+), merges as (
+    select (a.data ->> 'removed')::uuid as removed, a.target_id as kept
+    from app.audit_events a, moved
+    where a.action = 'company.merged' and a.target_type = 'company' and a.at > moved.at
+      and a.data ? 'removed' and a.target_id is not null
+), chain (removed, kept, depth) as (
+    select removed, kept, 1 from merges
+    union all
+    select c.removed, m.kept, c.depth + 1 from chain c join merges m on m.removed = c.kept
+    where c.depth < 100
+), merged as (
+    select distinct c.removed as id from chain c
+    where exists (select 1 from app.companies k where k.id = c.kept)
+      and not exists (select 1 from app.companies r where r.id = c.removed)
+)
 select 'app.client_companies' as old_table, cc.id,
-       case when c.id is null then 'missing' else 'differs' end as problem
-from app.client_companies cc left join app.companies c on c.id = cc.id
-where c.id is null
-   or (c.studio_id, c.name, c.client_since, c.created_at)
-      is distinct from (cc.studio_id, cc.name, cc.created_at, cc.created_at)
+       case when c.id is null then 'missing' else 'differs, not changed since' end as problem
+from app.client_companies cc cross join moved
+left join app.companies c on c.id = cc.id
+where (c.id is null and cc.id not in (select id from merged))
+   or (c.id is not null
+       and (c.studio_id, c.name, c.client_since, c.created_at)
+           is distinct from (cc.studio_id, cc.name, cc.created_at, cc.created_at)
+       and not (c.updated_at > moved.at and c.updated_at > cc.created_at))
 union all
-select 'app.sales_companies', sc.id, case when c.id is null then 'missing' else 'differs' end
-from app.sales_companies sc
+select 'app.sales_companies', sc.id,
+       case when c.id is null then 'missing' else 'differs, not changed since' end
+from app.sales_companies sc cross join moved
 left join app.companies c on c.id = coalesce(sc.client_company_id, sc.id)
-where c.id is null
-   or (sc.client_company_id is null
+where (c.id is null and coalesce(sc.client_company_id, sc.id) not in (select id from merged))
+   or (c.id is not null and sc.client_company_id is null
        and (c.studio_id, c.name, c.website, c.location, c.country, c.created_at, c.updated_at)
            is distinct from (sc.studio_id, sc.name, sc.website, sc.location, sc.country,
-                             sc.created_at, sc.updated_at))
-   or (sc.client_company_id is not null
+                             sc.created_at, sc.updated_at)
+       and not (c.updated_at > moved.at and c.updated_at > sc.updated_at))
+   or (c.id is not null and sc.client_company_id is not null
        and (c.studio_id, c.website, c.location, c.country)
-           is distinct from (sc.studio_id, sc.website, sc.location, sc.country))
+           is distinct from (sc.studio_id, sc.website, sc.location, sc.country)
+       and not (c.updated_at > moved.at and c.updated_at > sc.updated_at))
 union all
 select 'app.sales_companies (sales part)', sc.id,
-       case when s.company_id is null then 'missing' else 'differs' end
-from app.sales_companies sc
+       case when s.company_id is null then 'missing' else 'differs, not changed since' end
+from app.sales_companies sc cross join moved
 left join app.company_sales s on s.company_id = coalesce(sc.client_company_id, sc.id)
-where s.company_id is null
-   or (s.studio_id, s.segment, s.sub_segment, s.notes, s.twenty_id, s.added_by, s.created_at)
-      is distinct from (sc.studio_id, sc.segment, sc.sub_segment, sc.notes, sc.twenty_id,
-                        sc.owner_id, sc.created_at)
+where (s.company_id is null and coalesce(sc.client_company_id, sc.id) not in (select id from merged))
+   or (s.company_id is not null
+       and (s.studio_id, s.segment, s.sub_segment, s.notes, s.twenty_id, s.added_by, s.created_at)
+           is distinct from (sc.studio_id, sc.segment, sc.sub_segment, sc.notes, sc.twenty_id,
+                             sc.owner_id, sc.created_at)
+       and not (s.updated_at > moved.at and s.updated_at > sc.updated_at))
 order by 1, 2;
 SQL
 ```
