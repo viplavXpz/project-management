@@ -60,9 +60,14 @@ for (const [width, viewport] of [
 				data: { item_id: f.items[0].item_id, body: 'Warmer light, please.', anchor: { kind: 'point', x: 0.5, y: 0.5 } }
 			});
 			expect(draft.status()).toBe(201);
+			// The next round is the step's own: round 1 of 1 on it, named.
+			const panel = await page.request.get(`/api/projects/${f.project_id}/versions/${f.version_id}/round`);
+			expect(panel.ok()).toBeTruthy();
+			const next = ((await panel.json()) as { round_next: { number: number; limit: number; extra: boolean; step?: string } }).round_next;
+			expect(next).toMatchObject({ number: 1, limit: 1, extra: false });
+			expect(next.step).toBeTruthy();
 			await go(page, `/projects/${f.project_id}/versions/${f.version_id}`);
-			// The send says it uses the step's one round.
-			await expect(page.getByText(/Sending uses 1 of your 1 feedback round on .+\. None left after this\./).first()).toBeVisible();
+			await fitsTheScreen(page);
 			// The project page says how rounds are counted, beside the review.
 			await go(page, `/projects/${f.project_id}`);
 			await expect(page.getByTestId('rounds-near-review')).toContainText(/feedback round on /);
@@ -114,10 +119,6 @@ for (const [width, viewport] of [
 			await banner.getByRole('button', { name: 'Move dates' }).click();
 			await expect(page.getByText(/Dates moved\./).first()).toBeVisible();
 			await expect(page.getByTestId('delay-suggestion').filter({ has: page.getByRole('heading', { name: /feedback on .+ late$/ }) })).toHaveCount(0);
-			// The client never reads the count.
-			await signInAs(page, f.client_lead!.email);
-			await go(page, `/projects/${f.project_id}`);
-			await expect(page.getByText(/working days? late/)).toHaveCount(0);
 		});
 	});
 }

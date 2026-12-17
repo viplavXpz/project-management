@@ -30,6 +30,7 @@ begin
 end
 $$;
 revoke all on function app.guard_round_mode() from public;
+grant execute on function app.guard_round_mode() to xp_app;
 
 create trigger projects_round_mode_guard before update of round_mode on app.projects
     for each row execute function app.guard_round_mode();

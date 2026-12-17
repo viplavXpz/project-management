@@ -424,7 +424,7 @@ async fn keep(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AskBody {
+pub struct AskClientBody {
     /// The milestone the studio is late on.
     pub subject: Uuid,
     /// The day it now comes.
@@ -452,14 +452,14 @@ pub struct AskedAnswer {
     post, path = "/api/projects/{id}/delays/ask", tag = "planning",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id")),
-    request_body = AskBody,
+    request_body = AskClientBody,
     responses((status = 200, body = AskedAnswer), (status = 404), (status = 409), (status = 422))
 )]
 async fn ask(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
-    body: Result<Json<AskBody>, JsonRejection>,
+    body: Result<Json<AskClientBody>, JsonRejection>,
 ) -> Result<Json<AskedAnswer>, ApiError> {
     let project = parse_project_id(&raw)?;
     studio_only(&p)?;
@@ -628,7 +628,7 @@ async fn resume(
         MoveBody,
         MovedAnswer,
         KeepBody,
-        AskBody,
+        AskClientBody,
         AskedAnswer,
         PauseBody,
         PausedAnswer,

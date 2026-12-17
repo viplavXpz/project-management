@@ -492,6 +492,7 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
             "plan_status",
             "qc_required",
             "round_limit",
+            "round_mode",
             "rounds_used",
             "share_by",
             "stage",

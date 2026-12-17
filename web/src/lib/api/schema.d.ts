@@ -5330,6 +5330,23 @@ export interface components {
         AskBody: {
             text: string;
         };
+        AskClientBody: {
+            agreed?: null | components["schemas"]["AgreementBody"];
+            /**
+             * Format: date
+             * @description The day it now comes.
+             */
+            expected_on: string;
+            /** @description For the client: why (1-500 characters). */
+            reason: string;
+            scope?: null | components["schemas"]["Scope"];
+            shown: components["schemas"]["ShownMove"][];
+            /**
+             * Format: uuid
+             * @description The milestone the studio is late on.
+             */
+            subject: string;
+        };
         AskedAnswer: {
             /** Format: uuid */
             group_id: string;
@@ -18625,7 +18642,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AskBody"];
+                "application/json": components["schemas"]["AskClientBody"];
             };
         };
         responses: {

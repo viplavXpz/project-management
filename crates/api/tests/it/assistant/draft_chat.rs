@@ -365,7 +365,7 @@ async fn the_create_screens_box_drafts_from_the_start_with_the_studio_up_front(p
         "Asha Rao: Artist, staff",
         "Neha Kapoor",
         "Working days:",
-        "Usual settings: 3 review rounds, feedback from anyone at the client, artists share review versions, no QC step.",
+        "Usual settings: 3 review rounds shared across the project, feedback from anyone at the client, artists share review versions, no QC step.",
     ] {
         assert!(system.contains(fact), "{fact} missing from:\n{system}");
     }

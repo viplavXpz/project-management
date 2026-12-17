@@ -5846,7 +5846,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AskBody"
+                "$ref": "#/components/schemas/AskClientBody"
               }
             }
           },
@@ -18358,6 +18358,59 @@
         "properties": {
           "text": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AskClientBody": {
+        "type": "object",
+        "required": [
+          "subject",
+          "expected_on",
+          "shown",
+          "reason"
+        ],
+        "properties": {
+          "agreed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgreementBody",
+                "description": "The client already agreed (on a call, ...): recorded as approved at once."
+              }
+            ]
+          },
+          "expected_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it now comes."
+          },
+          "reason": {
+            "type": "string",
+            "description": "For the client: why (1-500 characters)."
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Scope"
+              }
+            ]
+          },
+          "shown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShownMove"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The milestone the studio is late on."
           }
         },
         "additionalProperties": false

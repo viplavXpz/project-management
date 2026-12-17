@@ -206,6 +206,7 @@
 				{/if}
 			</div>
 		{/if}
+		<div class="table-wrap">
 		<table class="moves" data-testid="delay-moves">
 			<thead><tr><th scope="col">Step</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
 			<tbody>
@@ -214,6 +215,7 @@
 				{/each}
 			</tbody>
 		</table>
+		</div>
 		<p class="quiet">{deliveryMove(s.moves, today)}</p>
 		{#if s.blocked}
 			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
@@ -325,6 +327,17 @@
 		display: grid;
 		gap: var(--space-3);
 		margin: var(--space-3) 0;
+	}
+	.table-wrap {
+		max-width: 100%;
+		overflow-x: auto;
+	}
+	.banner,
+	.hold {
+		min-width: 0;
+		max-width: 100%;
+		box-sizing: border-box;
+		overflow-wrap: anywhere;
 	}
 	.moves {
 		border-collapse: collapse;

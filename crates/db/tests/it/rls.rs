@@ -30,6 +30,8 @@ const ALL_TABLES: &[&str] = &[
     "comments",
     "conflict_flags",
     "date_change_requests",
+    // Delays (0127): the studio's decisions about a delay.
+    "date_shifts",
     "files",
     "gc_queue",
     "holidays",
@@ -57,6 +59,8 @@ const ALL_TABLES: &[&str] = &[
     "plan_snapshots",
     "project_history",
     "project_members",
+    // Pausing a project (0126).
+    "project_pauses",
     "projects",
     // The team runs itself (0049): QC by a colleague.
     "qc_requests",
@@ -256,7 +260,7 @@ async fn seed_planning(w: &World) {
         .await
         .unwrap();
     let studio = w.s.id.as_uuid();
-    let statements: [(&str, Vec<Uuid>); 7] = [
+    let statements: [(&str, Vec<Uuid>); 9] = [
         (
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
              values ($1, $2, $3, $4)",
@@ -292,6 +296,17 @@ async fn seed_planning(w: &World) {
         (
             "insert into app.holidays (studio_id, on_date, name) values ($1, '2026-12-25', 'Christmas')",
             vec![studio],
+        ),
+        (
+            "insert into app.project_pauses (studio_id, project_id, paused_on, paused_at, paused_by) \
+             values ($1, $2, '2026-12-02', now(), $3)",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
+        ),
+        (
+            "insert into app.date_shifts (studio_id, project_id, cause, subject_kind, subject_id, \
+                 due_on, days, outcome, decided_by, decided_at) \
+             values ($1, $2, 'client_late', 'version', $2, '2026-12-02', 1, 'kept', $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
         ),
     ];
     for (sql, binds) in statements {
