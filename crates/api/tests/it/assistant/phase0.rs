@@ -872,3 +872,257 @@ async fn an_artist_making_a_project_is_told_they_are_on_every_milestone(pool: Pg
         )]
     );
 }
+
+/// A template made by SQL (the API refuses these shapes): `(name, kind)` of each row.
+async fn raw_template(w: &World, name: &str, items: &[(&str, &str)]) -> Uuid {
+    let studio = w.h.studio.id.as_uuid();
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.milestone_templates (studio_id, name) values ($1, $2) returning id",
+    )
+    .bind(studio)
+    .bind(name)
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    for (i, (n, k)) in items.iter().enumerate() {
+        sqlx::query(
+            "insert into app.template_milestones (template_id, studio_id, position, name, kind, \
+             length_days) values ($1, $2, $3, $4, $5, 2)",
+        )
+        .bind(id)
+        .bind(studio)
+        .bind(i as i32)
+        .bind(n)
+        .bind(k)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    }
+    id
+}
+
+/// The lines a card stored, with their tools and arguments.
+async fn stored_lines(w: &World, card: &Value) -> Vec<Value> {
+    let stored: Value = sqlx::query_scalar("select lines from app.assistant_cards where id = $1")
+        .bind(card["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    stored.as_array().unwrap().clone()
+}
+
+/// Review finding 1: two prospects of one name are never picked for a new project.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_card_never_picks_between_prospects_of_one_name(pool: PgPool) {
+    let w = world(pool).await;
+    prospect(&w, "Pine Labs").await;
+    prospect(&w, "Pine Labs").await;
+    let admin =
+        w.h.studio
+            .staff("Asha Admin", "asha@xperie.nz", w.h.roles.admin)
+            .await
+            .unwrap();
+    let admin = w.h.session_for(admin).await;
+    let card = card_of(
+        &w,
+        &admin,
+        vec![(
+            "create_project",
+            json!({ "company_name": "Pine Labs", "name": "Pine one", "delivery_date": "2026-12-22" }),
+        )],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![refused(
+            1,
+            "Create a project",
+            "2 companies are called Pine Labs: find them with find_company and give the one meant \
+             by its id, or ask the person which"
+        )]
+    );
+}
+
+/// Review finding 2: a template with no delivery gets a Final delivery line added at the end.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_template_without_a_delivery_gets_a_final_delivery_line_at_the_end(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, social) = templates(&w).await;
+    let bare = raw_template(
+        &w,
+        "Bare",
+        &[("Edit", "internal"), ("Client look", "review")],
+    )
+    .await;
+    let create = |template: Uuid| {
+        json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31",
+                "template_id": template })
+    };
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            ("create_project", create(bare)),
+            (
+                "set_sharing",
+                json!({ "project_id": "$1.project_id", "qc_required": true }),
+            ),
+        ],
+    )
+    .await;
+    let shown = lines(&card);
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert!(shown.iter().all(|l| l.2.is_none()), "{shown:?}");
+    assert!(shown[1].1.starts_with("Set sharing on Gamma"), "{shown:?}");
+    assert_eq!(shown[2].0, 3);
+    assert!(shown[2].1.contains("Final delivery"), "{shown:?}");
+    let stored = stored_lines(&w, &card).await;
+    assert_eq!(stored[0]["tool"], "create_project");
+    assert_eq!(stored[1]["tool"], "set_sharing");
+    assert_eq!(stored[2]["tool"], "add_milestone");
+    assert_eq!(stored[2]["args"]["project_id"], "$1.project_id");
+    assert_eq!(stored[2]["args"]["kind"], "delivery");
+    assert_eq!(stored[2]["args"]["planned_start"], "2026-12-31");
+    assert_eq!(stored[2]["args"]["planned_end"], "2026-12-31");
+
+    // A template that has its delivery needs no extra line.
+    let card = card_of(&w, &w.lead, vec![("create_project", create(social))]).await;
+    assert_eq!(lines(&card).len(), 1, "{card}");
+}
+
+/// Review finding 11: two milestones of one name on a new project are a question, not a pick.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_name_shared_by_two_new_milestones_is_refused(pool: PgPool) {
+    let w = world(pool).await;
+    let twice = raw_template(
+        &w,
+        "Twice",
+        &[
+            ("Polish", "internal"),
+            ("Polish", "internal"),
+            ("Final delivery", "delivery"),
+        ],
+    )
+    .await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-31",
+                        "template_id": twice }),
+            ),
+            (
+                "assign_people",
+                json!({ "project_id": "$1.project_id", "milestone_name": "Polish",
+                        "user_ids": [w.artist_id] }),
+            ),
+        ],
+    )
+    .await;
+    let shown = lines(&card);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert!(shown[0].2.is_none(), "{shown:?}");
+    assert_eq!(
+        shown[1],
+        refused(
+            2,
+            "Put people on a milestone",
+            "Gamma will have 2 milestones called Polish: say which, or ask the person"
+        )
+    );
+}
+
+/// Review finding 6: the people finder takes whole words of two letters or more.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_people_finder_matches_whole_words_of_two_letters(pool: PgPool) {
+    let w = world(pool).await;
+    let fay =
+        w.h.studio
+            .freelancer(
+                "Fay Free",
+                "fay@example.com",
+                w.h.roles.freelancer,
+                d(12, 31) + chrono::Duration::days(60),
+            )
+            .await
+            .unwrap();
+    w.h.gemini.push(turn(vec![
+        ("assignable_people", json!({ "name": "a" })),
+        ("assignable_people", json!({ "name": "Fay" })),
+        ("assignable_people", json!({ "name": "ay" })),
+    ]));
+    w.h.gemini.push(say("Done."));
+    let (status, body) = chat(&w.h, &w.lead, ask("Who is Fay?")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found = results(&w.h.gemini.requests()[1], "assignable_people");
+    let ids = |v: &Value| -> Vec<Value> { v["people"].as_array().unwrap().to_vec() };
+    assert!(
+        ids(&found[0]).is_empty(),
+        "one letter names nobody: {found:?}"
+    );
+    let named = ids(&found[1]);
+    assert_eq!(named.len(), 1, "{found:?}");
+    assert_eq!(named[0]["user_id"], json!(fay));
+    assert!(ids(&found[2]).is_empty(), "part of a word: {found:?}");
+}
+
+/// Review finding 7: the brief's words are not sent to the model.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_project_overview_leaves_out_the_brief_note(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "update app.projects set brief_note = 'Secret pricing: zebra-quartz-77' where id = $1",
+    )
+    .bind(w.p1.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    w.h.gemini.push(turn(vec![(
+        "project_overview",
+        json!({ "project_id": w.p1 }),
+    )]));
+    w.h.gemini.push(say("Here it is."));
+    let (status, body) = chat(&w.h, &w.lead, ask("Tell me about Alpha")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let got = &results(&w.h.gemini.requests()[1], "project_overview")[0];
+    assert_eq!(got["project"]["name"], "Alpha", "{got}");
+    assert!(got["project"].get("brief_note").is_none(), "{got}");
+    assert!(!got.to_string().contains("zebra-quartz-77"), "{got}");
+}
+
+const TOO_BIG: &str = "That needed more reading than one message allows. Please ask about one \
+                       project, or a shorter period.";
+
+/// Review finding 5: a repair turn over the reading cap says so and keeps the prepared lines.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_repair_turn_over_the_reading_cap_still_returns_the_prepared_card(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "insert into app.projects (studio_id, client_company_id, code, name) \
+         select $1, client_company_id, 'BIG-' || g, 'A very long project name to fill the answer ' \
+         || repeat('x', 120) || g from app.projects, generate_series(1, 100) g where code = 'KES-1'",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let mut calls: Vec<(&str, Value)> = (0..8).map(|_| ("list_projects", json!({}))).collect();
+    calls.push((
+        "update_project",
+        json!({ "project_id": w.p1, "round_limit": 2 }),
+    ));
+    calls.push((
+        "set_milestone_dates",
+        json!({ "project_id": w.p1, "milestone_name": "Nope", "planned_end": "2026-12-20" }),
+    ));
+    w.h.gemini.push(turn(calls));
+    w.h.gemini.push(say("Unused."));
+    let (status, body) = chat(&w.h, &w.lead, ask("Change Alpha")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reply"], TOO_BIG, "{body}");
+    assert_eq!(body["card"]["lines"][0]["prepared"], true, "{body}");
+    assert_eq!(body["card"]["lines"][1]["prepared"], false, "{body}");
+    assert_eq!(w.h.gemini.requests().len(), 1, "no second turn was asked");
+}

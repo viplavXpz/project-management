@@ -1353,7 +1353,7 @@ impl Builder<'_> {
                 // One company record: a client or a prospect the person sees by that name is
                 // that company, sent by its id.
                 match crate::draft::company_named(c, &wanted).await? {
-                    crate::draft::Named::One(known) => known,
+                    crate::draft::Named::One(known) => *known,
                     crate::draft::Named::Several(all) => {
                         // Making a prospect a client cannot be undone: never a guess.
                         return self.refuse(format!(

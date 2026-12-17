@@ -887,3 +887,246 @@ async fn another_studios_person_is_never_reached(pool: PgPool) {
     );
     assert!(!p.to_string().contains("Zoe"));
 }
+
+/// Whether the draft answer has an issue `code` on `field`.
+fn has_issue(v: &Value, code: &str, field: &str) -> bool {
+    v["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["code"] == code && i["field"] == field)
+}
+
+/// Two prospects called Twin Foods (Pune with a website, Goa without), the first one made first.
+async fn twin_prospects(w: &World) -> (uuid::Uuid, uuid::Uuid) {
+    let mut ids = Vec::new();
+    for (location, website) in [("Pune", Some("https://twin-pune.example")), ("Goa", None)] {
+        let id: uuid::Uuid = sqlx::query_scalar(
+            "insert into app.companies (studio_id, name, location, website) \
+             values ($1, 'Twin Foods', $2, $3) returning id",
+        )
+        .bind(w.h.studio.id.as_uuid())
+        .bind(location)
+        .bind(website)
+        .fetch_one(&w.h.studio.admin)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    (ids[0], ids[1])
+}
+
+/// Review finding 1: several prospects of one name are never picked; the person chooses.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn several_prospects_of_one_name_are_never_picked(pool: PgPool) {
+    let w = world(pool).await;
+    let (pune, goa) = twin_prospects(&w).await;
+    let draft =
+        json!({ "company": { "name": "Twin Foods" }, "name": "X", "delivery_date": "2027-02-26" });
+    let (status, p) = send(&w.h, PREVIEW, &w.omar, draft.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    let found = issue(&p, "company_ambiguous");
+    assert_eq!(found["blocking"], true);
+    assert_eq!(found["field"], "company");
+    assert_eq!(found["name"], "Twin Foods");
+    assert_eq!(found["days"], 2);
+    assert_eq!(p["ready"], false, "{p}");
+    assert_eq!(p["company"]["status"], "ambiguous");
+    assert!(p["company"].get("id").is_none(), "{p}");
+    let picks: Vec<&Value> = p["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["code"] == "use_company")
+        .collect();
+    assert_eq!(picks.len(), 2, "{p}");
+    let by = |id: uuid::Uuid| {
+        picks
+            .iter()
+            .find(|s| s["company_id"] == json!(id))
+            .unwrap_or_else(|| panic!("no suggestion for {id}: {p}"))
+    };
+    assert_eq!(by(pune)["name"], "Twin Foods");
+    assert_eq!(by(pune)["location"], "Pune");
+    assert_eq!(by(pune)["website"], "https://twin-pune.example");
+    assert_eq!(by(goa)["location"], "Goa");
+    assert!(by(goa).get("website").is_none(), "{p}");
+
+    // Create refuses it and writes nothing: both stay prospects.
+    let before = totals(&w).await;
+    let (status, e) = send(&w.h, CREATE, &w.omar, draft).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert_eq!(e["error"], "draft_invalid");
+    assert!(has_issue(&e, "company_ambiguous", "company"), "{e}");
+    assert_eq!(totals(&w).await, before, "nothing was written");
+    assert_eq!(
+        count(
+            &w,
+            "select count(*) from app.companies where name = 'Twin Foods' and client_since is null"
+        )
+        .await,
+        2
+    );
+}
+
+/// Review finding 1: a client and a prospect of one name: the client is the company.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_is_picked_over_a_prospect_of_the_same_name(pool: PgPool) {
+    let w = world(pool).await;
+    let client = w.h.studio.client_company("Twin Foods").await.unwrap();
+    sqlx::query(
+        "insert into app.companies (studio_id, name, location) values ($1, 'Twin Foods', 'Goa')",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.omar,
+        json!({ "company": { "name": "Twin Foods" }, "name": "X", "delivery_date": "2027-02-26" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["company"]["status"], "client");
+    assert_eq!(p["company"]["id"], json!(client.as_uuid()));
+    assert!(!codes(&p, "issues").contains(&"company_ambiguous".to_string()));
+}
+
+/// Review finding 2: a new project's settings are the fixed usual ones, not the newest project's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn usual_settings_are_fixed_not_copied_from_the_newest_project(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "update app.projects set round_limit = 5, share_by = 'lead', qc_required = true, \
+         feedback_send_mode = 'client_lead_only'",
+    )
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({ "company": { "id": w.kestrel.as_uuid() }, "name": "X", "delivery_date": "2027-02-26" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["settings"]["round_limit"], 3);
+    assert_eq!(p["settings"]["feedback_send_mode"], "any_member");
+    assert_eq!(p["settings"]["share_by"], "artist");
+    assert_eq!(p["settings"]["qc_required"], false);
+    for a in [
+        "round_limit",
+        "feedback_send_mode",
+        "share_by",
+        "qc_required",
+    ] {
+        assert!(
+            p["assumed"].as_array().unwrap().contains(&json!(a)),
+            "{a}: {p}"
+        );
+    }
+}
+
+/// Review finding 3: the person's own milestones replace a template named beside them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn explicit_milestones_replace_a_template_named_beside_them(pool: PgPool) {
+    let w = world(pool).await;
+    let used = async || -> Option<chrono::DateTime<chrono::Utc>> {
+        sqlx::query_scalar("select last_used_at from app.milestone_templates where id = $1")
+            .bind(w.product_film)
+            .fetch_one(&w.h.studio.admin)
+            .await
+            .unwrap()
+    };
+    let before = used().await;
+    assert!(before.is_some());
+    let draft = json!({
+        "company": { "id": w.kestrel.as_uuid() },
+        "name": "Own plan",
+        "delivery_date": "2027-02-26",
+        "template_id": w.product_film,
+        "milestones": [
+            { "name": "Modelling", "kind": "internal", "length_days": 8, "people": [w.asha.as_uuid()] },
+            { "name": "Final delivery", "kind": "delivery", "start": "2027-02-26", "end": "2027-02-26" }
+        ]
+    });
+    let (status, p) = send(&w.h, PREVIEW, &w.omar, draft.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert!(p["template"].is_null(), "{p}");
+    assert!(
+        !p["assumed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("template")),
+        "{p}"
+    );
+    let (status, made) = send(&w.h, CREATE, &w.omar, draft).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(used().await, before, "the template was not used");
+    let data: Value =
+        sqlx::query_scalar("select data from app.audit_events where action = 'project.created'")
+            .fetch_one(&w.h.studio.admin)
+            .await
+            .unwrap();
+    assert!(data.as_object().unwrap().contains_key("template"), "{data}");
+    assert!(data["template"].is_null(), "{data}");
+}
+
+/// Review finding 4: at most 60 assignments, and 20 people on any one row.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assignments_and_people_per_row_are_capped(pool: PgPool) {
+    let w = world(pool).await;
+    let base = |extra: Value| {
+        let mut d = json!({
+            "company": { "id": w.kestrel.as_uuid() }, "name": "X", "delivery_date": "2027-02-26"
+        });
+        d.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        d
+    };
+    let people = |n: u128| -> Vec<uuid::Uuid> { (1..=n).map(uuid::Uuid::from_u128).collect() };
+    let started = std::time::Instant::now();
+
+    let many: Vec<Value> = (0..61).map(|_| json!({ "row": 0, "people": [] })).collect();
+    let (status, p) = send(&w.h, PREVIEW, &w.lena, base(json!({ "assignments": many }))).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert!(has_issue(&p, "too_many_assignees", "assignments"), "{p}");
+    assert_eq!(issue(&p, "too_many_assignees")["blocking"], true);
+
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        base(json!({ "milestones": [
+            { "name": "Modelling", "kind": "internal", "people": people(21) }
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert!(
+        has_issue(&p, "too_many_assignees", "milestones[0].people"),
+        "{p}"
+    );
+
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        base(json!({ "assignments": [{ "row": 0, "people": people(21) }] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert!(
+        has_issue(&p, "too_many_assignees", "assignments[0].people"),
+        "{p}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+}

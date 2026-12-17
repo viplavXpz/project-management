@@ -533,7 +533,7 @@ pub const FINAL_DELIVERY: &str = "Final delivery";
 pub(crate) enum Named {
     None,
     /// The client of that name, or the one prospect.
-    One(db::companies::Company),
+    One(Box<db::companies::Company>),
     /// Several prospects of that name and no client: which is meant is a question.
     Several(Vec<db::companies::Company>),
 }
@@ -544,7 +544,9 @@ pub(crate) async fn company_named(c: &mut PgConnection, name: &str) -> Result<Na
     let mut all = db::companies::named(c, name).await?;
     Ok(match all.first() {
         None => Named::None,
-        Some(first) if first.is_client() || all.len() == 1 => Named::One(all.swap_remove(0)),
+        Some(first) if first.is_client() || all.len() == 1 => {
+            Named::One(Box::new(all.swap_remove(0)))
+        }
         Some(_) => Named::Several(all),
     })
 }
@@ -1402,6 +1404,7 @@ async fn company(
     };
     match company_named(c, &name).await? {
         Named::One(company) => {
+            let company = *company;
             known(&company, issues, "company_exists");
             if !company.is_client() {
                 known(&company, issues, "company_prospect");
