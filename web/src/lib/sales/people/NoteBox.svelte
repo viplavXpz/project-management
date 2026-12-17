@@ -8,7 +8,7 @@
 
 	let { personId, bare = false }: {
 		personId: string;
-		/** Inside the Activity box (16 Dec): no heading of its own, two rows, Ctrl+Enter adds. */
+		/** Inside the Activity box (16 Dec): no heading of its own, Ctrl+Enter adds. */
 		bare?: boolean;
 	} = $props();
 	const mutator = useMutator();
@@ -63,7 +63,7 @@
 	<textarea
 		id="note-text"
 		class="input"
-		rows={bare ? 2 : 3}
+		rows={3}
 		bind:value={text}
 		oninput={keep}
 		onkeydown={(e) => {
@@ -74,14 +74,16 @@
 		}}
 		maxlength="4000"
 		placeholder={bare ? 'Write a note…' : undefined}
+		aria-describedby={bare ? 'note-keys' : undefined}
 		data-testid="note-text"
 	></textarea>
 	{#if error}<FormMessage message={error} />{/if}
-	{#if !bare || text.trim() !== '' || error}
-		<div class="actions">
-			<button type="submit" class="btn quiet" class:small={bare} aria-disabled={mutator.busy} data-testid="note-add">Add note</button>
-		</div>
-	{/if}
+	<!-- The box's one foot (owner, 17 Dec): help on the left, the main button on the right; grey
+	     until there is a note to add, like WhatsApp's and the email's Send. -->
+	<div class="foot">
+		{#if bare}<span class="keys" id="note-keys">Ctrl+Enter adds it</span>{/if}
+		<button type="submit" class="btn" disabled={!text.trim()} aria-disabled={mutator.busy ? 'true' : undefined} data-testid="note-add">Add note</button>
+	</div>
 </form>
 
 <style>
@@ -103,12 +105,26 @@
 		margin: 0;
 		max-width: none;
 	}
-	.bare textarea {
-		min-height: 0;
-		resize: none;
-	}
-	.actions {
+	.foot {
 		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		justify-content: flex-end;
+		gap: var(--space-2) var(--space-3);
+	}
+	.keys {
+		margin-right: auto;
+		font: var(--t-tiny);
+		color: var(--text-2);
+	}
+	/* A phone has no Ctrl key. */
+	@media (max-width: 767px), (pointer: coarse) {
+		.keys {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
 	}
 </style>

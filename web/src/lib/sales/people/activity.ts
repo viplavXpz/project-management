@@ -9,6 +9,7 @@
  * as the message, which carries its words; a brochure keeps its name from the entry.
  */
 import { dayIn, rowDay } from '$lib/format';
+import { CALENDAR, HISTORY, MAIL, MESSAGE, PHONE } from '$lib/ui/icons';
 import type { PersonCall } from '../calls/api';
 import type { EmailThread } from '../google/types';
 import type { WaMessage, WaThread } from '../whatsapp/types';
@@ -53,6 +54,20 @@ export interface ActivityItem {
 	/** The email thread behind it, for Reply. */
 	threadId: string | null;
 }
+
+/** A note's pencil. */
+export const NOTE_ICON = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4';
+
+/** One icon per kind, the same in the list and on the box's Note · WhatsApp · Email row
+ *  (owner, 17 Dec: one design for the three). */
+export const ACTIVITY_ICON: Record<ActivityIcon, string> = {
+	call: PHONE,
+	whatsapp: MESSAGE,
+	email: MAIL,
+	note: NOTE_ICON,
+	meeting: CALENDAR,
+	change: HISTORY
+};
 
 export const FILTERS: { value: ActivityFilter; label: string }[] = [
 	{ value: 'all', label: 'All' },
@@ -246,6 +261,18 @@ export function countByGroup(items: ActivityItem[]): Record<ActivityFilter, numb
 	const c: Record<ActivityFilter, number> = { all: items.length, calls: 0, whatsapp: 0, email: 0, notes: 0, changes: 0 };
 	for (const i of items) c[i.group]++;
 	return c;
+}
+
+/**
+ * The "Show" list over Activity (owner, 17 Dec): one dropdown, not a row of chips, so the channel
+ * names are on screen once, on the box's Note · WhatsApp · Email row. "Everything", then each
+ * kind with how many it shows ("Calls · 3"; no number when there are none).
+ */
+export function filterOptions(counts: Record<ActivityFilter, number>): { value: ActivityFilter; label: string }[] {
+	return FILTERS.map((f) => ({
+		value: f.value,
+		label: f.value === 'all' ? 'Everything' : counts[f.value] > 0 ? `${f.label} · ${counts[f.value]}` : f.label
+	}));
 }
 
 export function applyFilter(items: ActivityItem[], f: ActivityFilter): ActivityItem[] {

@@ -4,6 +4,9 @@
 	 * Shift+Enter makes a new line) with "Send a template instead" behind it. Outside them: only
 	 * the template picker, because Meta takes nothing else. When the person cannot be written to,
 	 * a sentence says why.
+	 *
+	 * The foot is the Activity box's (owner, 17 Dec): the other way to write on the left, Send on
+	 * the right. `bare` inside that box: no frame of its own, and the 24-hour line is the box's.
 	 */
 	import { onDestroy, tick } from 'svelte';
 	import { blockText, canSubmit, composerMode, keyAction } from './composer';
@@ -16,6 +19,7 @@
 		sending = false,
 		sendingTemplate = null,
 		autofocus = false,
+		bare = false,
 		onsend,
 		ontemplate
 	}: {
@@ -25,6 +29,8 @@
 		sendingTemplate?: string | null;
 		/** Open with the box ready (or the template list, outside the window). */
 		autofocus?: boolean;
+		/** Inside the lead page's Activity box: no frame, and the box shows the 24-hour line. */
+		bare?: boolean;
 		onsend: (text: string) => Promise<boolean> | boolean;
 		ontemplate: (name: string) => void;
 	} = $props();
@@ -86,24 +92,24 @@
 	}
 </script>
 
-<div class="composer" data-testid="wa-composer">
+<div class="composer" class:bare data-testid="wa-composer">
 	{#if mode === 'blocked'}
 		<p class="muted note" role="status">{blockText(thread.send_block)}</p>
 	{:else}
-		<p class="window" class:closed={mode === 'template'} data-testid="wa-window">{windowLine(thread.window, thread.messages.length > 0)}</p>
+		{#if !bare}
+			<p class="window" class:closed={mode === 'template'} data-testid="wa-window">{windowLine(thread.window, thread.messages.length > 0)}</p>
+		{/if}
 		{#if mode === 'text' && !asTemplate}
-			<div class="row">
-				<label class="sr" for="wa-text">Message</label>
-				<textarea id="wa-text" class="input" rows="2" bind:this={box} bind:value={text} {onkeydown} placeholder="Write a message" data-testid="wa-text"></textarea>
+			<label class="sr" for="wa-text">Message</label>
+			<textarea id="wa-text" class="input" rows="3" bind:this={box} bind:value={text} {onkeydown} placeholder="Write a message" aria-describedby="wa-keys" data-testid="wa-text"></textarea>
+			<div class="foot">
+				<span class="sr" id="wa-keys">Enter sends, Shift+Enter starts a new line.</span>
+				<button type="button" class="btn text small other" onclick={() => (asTemplate = true)}>Send a template instead</button>
 				<button type="button" class="btn" disabled={!canSubmit(text, sending, mode)} onclick={submit} data-testid="wa-send">
 					{sending ? 'Sending…' : 'Send'}
 				</button>
 			</div>
-			<button type="button" class="btn text small" onclick={() => (asTemplate = true)}>Send a template instead</button>
 		{:else}
-			{#if mode === 'text'}
-				<button type="button" class="btn text small" onclick={() => (asTemplate = false)}>Write a message instead</button>
-			{/if}
 			{#if held}
 				<p class="held" role="status" data-testid="wa-template-held">
 					Sending “{held.label}” in 5 seconds.
@@ -112,6 +118,11 @@
 				</p>
 			{/if}
 			<TemplatePicker templates={thread.templates} sending={[held?.name, sendingTemplate].filter((n): n is string => !!n)} onpick={pickTemplate} />
+			{#if mode === 'text'}
+				<div class="foot">
+					<button type="button" class="btn text small other" onclick={() => (asTemplate = false)}>Write a message instead</button>
+				</div>
+			{/if}
 		{/if}
 	{/if}
 </div>
@@ -122,6 +133,10 @@
 		gap: var(--space-2);
 		padding: var(--space-3);
 		border-top: 1px solid var(--border);
+	}
+	.composer.bare {
+		padding: 0;
+		border-top: 0;
 	}
 	.window {
 		margin: 0;
@@ -142,15 +157,22 @@
 		margin: 0;
 		color: var(--text-strong);
 	}
-	.row {
-		display: flex;
-		gap: var(--space-2);
-		align-items: flex-end;
-	}
 	textarea {
-		flex: 1;
+		width: 100%;
 		resize: vertical;
 		min-height: 3rem;
+	}
+	/* The foot: the other way to write on the left, Send on the right. */
+	.foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-2) var(--space-3);
+	}
+	.other {
+		margin-right: auto;
+		padding-inline: 0;
 	}
 	.sr {
 		position: absolute;
