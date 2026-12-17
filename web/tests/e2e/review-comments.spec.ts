@@ -91,8 +91,8 @@ test('lead_logs_call_feedback', async ({ page, request }) => {
 	const logged = page.getByTestId('logged-section');
 	await expect(logged.getByTestId('comment-card')).toHaveCount(2);
 	await expect(logged).toContainText('From the client, not recorded yet');
-	// Delete one.
-	await logged.getByRole('button', { name: 'More for comment 1' }).click();
+	// Delete one. The lead may edit and delete what they logged, so the card's menu says both.
+	await logged.getByRole('button', { name: 'Edit or delete comment 1', exact: true }).click();
 	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await expect(logged.getByTestId('comment-card')).toHaveCount(1);
 });
