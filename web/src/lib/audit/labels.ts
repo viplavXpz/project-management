@@ -23,6 +23,7 @@ export const LABELS: Record<string, string> = {
 	'user.sign_in_lock_cleared': "Cleared a person's sign-in lock",
 	'user.assignments_removed': "Removed a person's project assignments",
 	'company.created': 'Added a company',
+	'company.updated': "Changed a company's details",
 	'company.became_client': 'A company became a client',
 	'company.merged': 'Merged two companies',
 	'user.made_staff': 'Made a freelancer a staff member',
