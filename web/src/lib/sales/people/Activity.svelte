@@ -414,7 +414,7 @@
 			<div class="col">
 				<div class="eh">
 					<span class="ic" aria-hidden="true"><Icon path={ICON[i.icon]} size={14} /></span>
-					<span class="ti"><span class="sr">{i.title}: </span><span aria-hidden={i.by ? 'true' : undefined}>{msgTitle(i)}</span>{#if msgDetail(i)}<span class="de" aria-hidden={i.group === 'email' ? 'true' : undefined}>{` · ${msgDetail(i)}`}</span>{/if}</span>
+					<span class="ti"><span class="sr">{i.title}: </span>{msgTitle(i)}{#if msgDetail(i)}<span class="de" aria-hidden={i.group === 'email' ? 'true' : undefined}>{` · ${msgDetail(i)}`}</span>{/if}</span>
 					<span class="wh num" title={formatInstant(i.at)}>{clockAt(i.at, zone)}</span>
 				</div>
 				<div class="card" data-testid={i.wa ? 'wa-message' : 'email-message'}>
