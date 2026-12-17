@@ -212,6 +212,8 @@ async fn change_calls_become_one_card_and_nothing_changes(pool: PgPool) {
         body["history"],
         json!([
             { "role": "user", "text": "Put Ari on modelling and send the plan" },
+            // The model's words of the turn shown back for repair.
+            { "role": "model", "text": "Sure, doing that now." },
             { "role": "model", "text": PREPARED },
             { "role": "card", "id": card["id"] }
         ])

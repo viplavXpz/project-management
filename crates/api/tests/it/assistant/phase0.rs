@@ -338,7 +338,7 @@ async fn a_prospect_is_the_company_and_becomes_a_client_not_a_second_one(pool: P
     .unwrap();
     assert_eq!((count, client), (1, true));
     let company: Uuid =
-        sqlx::query_scalar("select company_id from app.projects where name = 'Pine one'")
+        sqlx::query_scalar("select client_company_id from app.projects where name = 'Pine one'")
             .fetch_one(&w.h.db.admin)
             .await
             .unwrap();
@@ -597,30 +597,30 @@ async fn every_refusal_says_why(pool: PgPool) {
                         "planned_start": "2026-12-14", "planned_end": "2026-12-15" }),
             ),
             ("send_plan", json!({ "project_id": "$1.project_id" })),
-            ("delete_project", json!({ "project_id": w.p1 })),
             (
                 "create_project",
                 json!({ "company_name": "Kestrel", "name": "Delta", "delivery_date": "2026-12-31" }),
             ),
             (
                 "assign_people",
-                json!({ "project_id": "$9.project_id", "milestone_name": "Grading",
+                json!({ "project_id": "$8.project_id", "milestone_name": "Grading",
                         "user_ids": [w.artist_id] }),
             ),
             (
                 "assign_people",
-                json!({ "project_id": "$9.project_id", "milestone_id": "$9.milestone_id",
+                json!({ "project_id": "$8.project_id", "milestone_id": "$8.milestone_id",
                         "user_ids": [w.artist_id] }),
             ),
             (
                 "add_milestone",
-                json!({ "project_id": "$9.project_id", "name": "Second delivery", "kind": "delivery",
+                json!({ "project_id": "$8.project_id", "name": "Second delivery", "kind": "delivery",
                         "planned_start": "2026-12-14", "planned_end": "2026-12-14" }),
             ),
         ],
     )
     .await;
-    // Delta (line 9) has the studio's usual template: Short social.
+    // Delta (line 8) has the studio's usual template: Short social. (A tool the person is not
+    // offered is no line at all: it reads as unknown_tool.)
     assert_eq!(
         lines(&card),
         vec![
@@ -656,29 +656,24 @@ async fn every_refusal_says_why(pool: PgPool) {
                 "Send the plan",
                 "it needs step 1, which couldn't be prepared"
             ),
-            refused(
-                8,
-                "A change",
-                "it isn't something the helper can do for you"
-            ),
             line(
-                9,
+                8,
                 "Create the project Delta for Kestrel, delivering Thu 31 Dec. Assumed: the \
                  template Short social (the last one used) and 3 feedback rounds",
                 None
             ),
             refused(
-                10,
+                9,
                 "Put people on a milestone",
                 "Delta will have no milestone called Grading (it will have Edit and Final \
                  delivery)"
             ),
             refused(
-                11,
+                10,
                 "Put people on a milestone",
-                "step 9 gives no milestone_id"
+                "step 8 gives no milestone_id"
             ),
-            refused(12, "Add a milestone", "Delta already has a final delivery"),
+            refused(11, "Add a milestone", "Delta already has a final delivery"),
         ]
     );
 }
