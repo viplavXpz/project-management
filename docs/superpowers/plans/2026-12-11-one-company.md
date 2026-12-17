@@ -445,10 +445,10 @@ Exact words: page title is the company's name; the stage beside it as a quiet pi
 
 ### Task B8: the clean-up release (after B7 is live)
 
-**Files:** `crates/db/migrations/0093_one_company_cleanup.sql`, `crates/db/tests/it/rls.rs`, `upgrade_order.rs`
+**Files:** `crates/db/migrations/0113_one_company_cleanup.sql` (numbered 0113: 0093 to 0112 were taken by then), `crates/db/tests/it/rls.rs`, `one_company.rs`, `upgrade_order.rs`, `docs/operations/deploy.md`
 
 - [ ] **Step 1:** test `the_old_company_tables_are_gone` (`to_regclass('app.client_companies')` and `to_regclass('app.sales_companies')` are null; `app.projects`' foreign key names `app.companies`). Run, see it fail.
-- [ ] **Step 2:** `0093`: drop the two triggers, then `app.sales_companies`, then `app.client_companies`; remove both from `ALL_TABLES`.
+- [ ] **Step 2:** `0113`: first check, inside the migration, that every row of both old tables is in `app.companies` / `app.company_sales` as 0097 carried it and that nothing points at an old table (the owner's condition, 17 Dec: no data loss); the first missing or differing row stops it with its id and nothing is dropped (tests `the_cleanup_refuses_a_row_the_new_tables_lack_and_drops_nothing`, `the_cleanup_drops_the_old_tables_when_every_row_moved`). Then drop the two triggers and their functions, then `app.sales_companies`, then `app.client_companies`; remove both from `ALL_TABLES`. A contract release: `deploy/release.sh <sha> --contract`, after the read-only check in `docs/operations/deploy.md`.
 - [ ] **Step 3:** run the db tests of B7; commit; its own pull request; no merge or deploy without the owner's word.
 
 ---

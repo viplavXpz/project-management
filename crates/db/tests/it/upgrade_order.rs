@@ -61,8 +61,13 @@ const MAIN_RELEASES: &[&[i64]] = &[
     // The CRM feedback of 14 Dec (call keys, next action, follow-up template, entry edits),
     // released together on 15 Dec 2026.
     &[93, 94, 95, 96],
-    // Not released yet (0097 one company record onward): the test applies every migration newer
-    // than the last release above in number order, as the next deploy will.
+    // One company record (expand), the UI/UX review fixes, the 15 Dec requests and the lead page,
+    // released together on 17 Dec 2026 (df97f8d).
+    &[
+        97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
+    ],
+    // Not released yet (0113, the one-company clean-up: a contract release): the test applies
+    // every migration newer than the last release above in number order, as the next deploy will.
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {

@@ -316,6 +316,54 @@ release failed after migrating) and points to a point-in-time restore
 `deploy/backup/README.md` section 3. Release notes say when a release is a
 contract release; it should be rare and always follows a release that stopped using the old shape.
 
+**The one-company clean-up (migration 0113, a contract release).** 0097 (released 17 Dec 2026,
+df97f8d) moved `app.client_companies` and `app.sales_companies` into `app.companies` and
+`app.company_sales` and kept the old tables for one release. 0113 drops them. Before it drops
+anything it checks, row by row, that every old row is in the new tables as 0097 carried it, and that
+nothing points at an old table; the first row that is missing or differs stops the migration with
+its id (`company_cleanup: ...; nothing was dropped`) and nothing changes. A rename, a details or notes
+edit, a merge or an import Undo of a moved company since 17 Dec also counts as "differs": look
+before releasing, with the read-only check below (no rows: go ahead).
+
+```bash
+xp exec -T postgres psql -U postgres -d xperienz <<'SQL'
+select 'app.client_companies' as old_table, cc.id,
+       case when c.id is null then 'missing' else 'differs' end as problem
+from app.client_companies cc left join app.companies c on c.id = cc.id
+where c.id is null
+   or (c.studio_id, c.name, c.client_since, c.created_at)
+      is distinct from (cc.studio_id, cc.name, cc.created_at, cc.created_at)
+union all
+select 'app.sales_companies', sc.id, case when c.id is null then 'missing' else 'differs' end
+from app.sales_companies sc
+left join app.companies c on c.id = coalesce(sc.client_company_id, sc.id)
+where c.id is null
+   or (sc.client_company_id is null
+       and (c.studio_id, c.name, c.website, c.location, c.country, c.created_at, c.updated_at)
+           is distinct from (sc.studio_id, sc.name, sc.website, sc.location, sc.country,
+                             sc.created_at, sc.updated_at))
+   or (sc.client_company_id is not null
+       and (c.studio_id, c.website, c.location, c.country)
+           is distinct from (sc.studio_id, sc.website, sc.location, sc.country))
+union all
+select 'app.sales_companies (sales part)', sc.id,
+       case when s.company_id is null then 'missing' else 'differs' end
+from app.sales_companies sc
+left join app.company_sales s on s.company_id = coalesce(sc.client_company_id, sc.id)
+where s.company_id is null
+   or (s.studio_id, s.segment, s.sub_segment, s.notes, s.twenty_id, s.added_by, s.created_at)
+      is distinct from (sc.studio_id, sc.segment, sc.sub_segment, sc.notes, sc.twenty_id,
+                        sc.owner_id, sc.created_at)
+order by 1, 2;
+SQL
+```
+
+Then release with `deploy/release.sh <sha> --contract` (the merge commit CI published). From then
+on `rollback.sh` refuses to go back before it; going back means `restore.sh --pitr` to just before
+the release (`deploy/backup/README.md` sections 2 and 3). A refused 0113 also writes its
+`release-started ... migrations=contract` line, so run the check first rather than relying on the
+refusal.
+
 **Changing the database image** (a new WAL-G or Postgres patch release) is separate on purpose,
 because it restarts Postgres (a few seconds of errors, then the app reconnects): change the pinned
 version in `deploy/postgres.Dockerfile`, let CI publish it, set `XP_POSTGRES_TAG=<sha>` in
