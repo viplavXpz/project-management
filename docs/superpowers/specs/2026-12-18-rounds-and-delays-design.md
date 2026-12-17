@@ -376,3 +376,23 @@ Nothing is dropped or renamed, and nothing old is rewritten.
   - The banner text.
 - **One Playwright tour**
   - Create in step mode, then confirm a late-feedback move, then pause and resume.
+
+## As built (18 Dec)
+
+Built on `claude/rounds-delays` as designed, with these differences:
+
+- The client's emails about moved dates, a pause and a resume come from their history rows
+  (0028's history trigger), so `app.notify_audit_actions()` is unchanged; 0128 only widens the
+  history kinds and their insert policy. The audit actions `dates.shifted`, `dates.kept`,
+  `dates.asked`, `project.paused` and `project.resumed` are recorded as designed.
+- The studio is late on dates nobody agreed yet: those steps move at once, worded for the client
+  as "We have updated the plan", never as their late feedback. When agreed dates are asked for,
+  only internal steps and client steps after the last agreed one move before the client answers.
+- The new date the studio picks may not be in the past (`expected_on_past`).
+- A client reads the pause's day and reason; who paused is not granted to the application role.
+- In the extra-round email of a project with rounds on each step, the round is the step's own
+  ordinal ("round 3 of 2" never appears).
+- Not built in this release: the studio home's "Move dates?" item, the digest's "Dates to move"
+  count, the client's "no rush while on hold" line on *Needs you*, and the day-before warning to
+  the step's own people (it goes to whoever may move the dates). The banner on the project page
+  carries every suggestion.
