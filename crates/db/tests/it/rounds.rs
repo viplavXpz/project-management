@@ -3188,3 +3188,80 @@ async fn auto_assign_is_no_way_around_the_rules(pool: PgPool) {
     .unwrap();
     assert!(!public);
 }
+
+/// 0125 (owner decision, 18 Dec 2026): on each review step, a step's own rounds decide whether a
+/// send is extra; the mode is fixed once a round exists.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rounds_per_step_count_on_their_step_and_fix_the_mode(pool: PgPool) {
+    let w = w(pool).await;
+    w.set_limit(1, "any_member").await;
+    let look =
+        w.s.milestone(
+            w.p1,
+            2,
+            "Look review",
+            MilestoneKind::Review,
+            d(12, 7),
+            d(12, 9),
+        )
+        .await
+        .unwrap();
+    // No round yet: the mode changes freely.
+    let patch = db::projects::ProjectPatch {
+        round_mode: Some("milestone"),
+        ..Default::default()
+    };
+    assert!(
+        with_user(&w.db.app, w.lead, async |c| {
+            db::projects::update(c, w.p1, &patch, t(1)).await
+        })
+        .await
+        .unwrap()
+    );
+    w.draft(w.items[0], w.rv).await;
+    let (_, number, extra, _) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    assert_eq!((number, extra), (1, false));
+    let next = |step: Option<MilestoneId>| {
+        let w = &w;
+        async move {
+            with_user(&w.db.app, w.cl, async |c| {
+                db::rounds::next_round(c, w.p1, step).await
+            })
+            .await
+            .unwrap()
+        }
+    };
+    // The layout step used its one round; the look step has all of its own.
+    assert_eq!(next(Some(w.ms)).await.2, domain::review::SendKind::Extra);
+    assert_eq!(next(Some(look)).await.2, domain::review::SendKind::Included);
+    assert_eq!(next(Some(look)).await.0, 1);
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, Some(look)).await)
+        .await
+        .unwrap();
+    assert_eq!(used, 0);
+    // Counting the whole project (as the shared mode does), the one round is used up.
+    assert_eq!(next(None).await.2, domain::review::SendKind::Extra);
+    let back = db::projects::ProjectPatch {
+        round_mode: Some("project"),
+        ..Default::default()
+    };
+    let err = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::update(c, w.p1, &back, t(2)).await
+    })
+    .await
+    .expect_err("the mode is fixed once a round exists");
+    assert!(err.to_string().contains("round_mode_locked"), "{err}");
+    // The number may still change.
+    let more = db::projects::ProjectPatch {
+        round_limit: Some(2),
+        ..Default::default()
+    };
+    assert!(
+        with_user(&w.db.app, w.lead, async |c| {
+            db::projects::update(c, w.p1, &more, t(2)).await
+        })
+        .await
+        .unwrap()
+    );
+    assert_eq!(next(Some(w.ms)).await.2, domain::review::SendKind::Included);
+}

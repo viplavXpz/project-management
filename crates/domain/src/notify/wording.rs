@@ -2558,6 +2558,75 @@ mod tests {
     }
 
     #[test]
+    fn delays_are_told_plainly_without_blame() {
+        let j = |day: u32| NaiveDate::from_ymd_opt(2027, 1, day).unwrap();
+        let moves = vec![
+            ("Hero film".to_string(), j(15), j(20)),
+            ("Delivery".to_string(), j(22), j(27)),
+        ];
+        let c = compose_client(&EventFacts::DatesMoved {
+            project: lumen(),
+            milestone: "Look".into(),
+            due_on: j(4),
+            arrived_on: Some(j(7)),
+            days: 3,
+            moves: moves.clone(),
+        });
+        assert_eq!(c.title, "New dates for Lumen film");
+        assert!(c.body.starts_with("Thanks for your feedback on Look. It reached us on Thu 7 Jan, after the planned Mon 4 Jan, so we have moved the remaining dates by 3 working days"), "{}", c.body);
+        assert!(
+            c.body.contains("\nHero film: Wed 20 Jan (was Fri 15 Jan)"),
+            "{}",
+            c.body
+        );
+        assert!(!c.body.contains("late"), "no blame: {}", c.body);
+        assert!(c.whatsapp.is_none());
+        let c = compose_client(&EventFacts::ProjectPaused {
+            project: lumen(),
+            paused_on: j(11),
+            reason: Some("Waiting for the new packaging artwork.".into()),
+        });
+        assert_eq!(c.title, "Lumen film is on hold");
+        assert!(c.body.starts_with("We've put Lumen film on hold from Mon 11 Jan. Waiting for the new packaging artwork.\n"), "{}", c.body);
+        let c = compose_client(&EventFacts::ProjectResumed {
+            project: lumen(),
+            days: 10,
+            moved: true,
+            moves,
+        });
+        assert_eq!(c.title, "Lumen film is back on");
+        assert!(c.body.contains("on hold for 10 working days"), "{}", c.body);
+        // The studio is late: one tactful message for the whole ask.
+        let c = compose_client(&EventFacts::DateChangeRequested {
+            project: lumen(),
+            milestone: "Hero film".into(),
+            from: j(15),
+            to: j(19),
+            reason: "We need a little more time on Hero film to get it right.".into(),
+            due_on: None,
+            more: vec![("Delivery".into(), j(22), j(27))],
+        });
+        assert_eq!(c.title, "Lumen film: a new date for Hero film");
+        assert!(
+            c.body.contains("\nDelivery: Wed 27 Jan (was Fri 22 Jan)"),
+            "{}",
+            c.body
+        );
+        let w = compose(
+            &EventFacts::LateWarning {
+                project: lumen(),
+                kind: "due_tomorrow".into(),
+                milestone: "Hero film".into(),
+                due_on: j(15),
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(w.title, "Lumen film: Hero film is due tomorrow");
+    }
+
+    #[test]
     fn date_change_request_says_what_is_planned_now() {
         let c = compose_client(&EventFacts::DateChangeRequested {
             project: lumen(),

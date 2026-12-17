@@ -2543,6 +2543,55 @@
         ]
       }
     },
+    "/api/date-changes/groups/{group}/decide": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "decide_group",
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "description": "The ask's group id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/date-changes/{id}/decide": {
       "post": {
         "tags": [
@@ -5723,6 +5772,216 @@
         ]
       }
     },
+    "/api/projects/{id}/delays": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "expected_on",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelaysView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/delays/ask": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "ask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskedAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/delays/keep": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "keep",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/delays/move": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "move_dates",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovedAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/delivery": {
       "get": {
         "tags": [
@@ -7678,6 +7937,59 @@
         ]
       }
     },
+    "/api/projects/{id}/pause": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "pause",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PausedAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/people": {
       "get": {
         "tags": [
@@ -8411,6 +8723,62 @@
           },
           "400": {
             "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/resume": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "resume",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResumedAnswer"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -17994,6 +18362,35 @@
         },
         "additionalProperties": false
       },
+      "AskedAnswer": {
+        "type": "object",
+        "required": [
+          "group_id",
+          "requests",
+          "moves",
+          "recorded"
+        ],
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveView"
+            }
+          },
+          "recorded": {
+            "type": "boolean",
+            "description": "The client's answer was recorded with the ask."
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "AskedQuestion": {
         "type": "object",
         "required": [
@@ -20252,6 +20649,15 @@
             "description": "`client` or `studio`."
           }
         }
+      },
+      "Cause": {
+        "type": "string",
+        "description": "Why dates move: the client answered late, the studio is late, or the project was paused.",
+        "enum": [
+          "client_late",
+          "studio_late",
+          "pause"
+        ]
       },
       "ChallengeResponse": {
         "type": "object",
@@ -23067,6 +23473,17 @@
             "format": "int32",
             "description": "Default 3."
           },
+          "round_mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RoundMode",
+                "description": "`project` (default: the rounds are shared across the project) or `milestone` (each review\nstep gets `round_limit` rounds)."
+              }
+            ]
+          },
           "template_id": {
             "type": [
               "string",
@@ -23517,6 +23934,14 @@
             "format": "date",
             "description": "The agreed date when the request was made."
           },
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The requests of one ask share it: \"Approve all new dates\" answers them together."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -23665,6 +24090,14 @@
             "format": "date",
             "description": "The agreed date when the request was made."
           },
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The requests of one ask share it (the studio is late on several agreed dates): they are\napproved or declined together (`POST /api/date-changes/groups/{group}/decide`)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -23792,6 +24225,75 @@
           "decline"
         ]
       },
+      "DelayFacts": {
+        "type": "object",
+        "description": "`dates_shifted`, `project_paused`, `project_resumed` (0128).",
+        "properties": {
+          "arrived_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`client_late` (dates moved after a late answer)."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Working days the dates moved by, or the project was paused."
+          },
+          "due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "milestone_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step whose answer was late."
+          },
+          "moved": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Resumed: whether the dates moved by the paused days."
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DelayMoveFacts"
+            }
+          },
+          "paused_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the project is on hold, in the studio's words."
+          }
+        }
+      },
       "DelayFlagView": {
         "type": "object",
         "required": [
@@ -23849,6 +24351,77 @@
           "source": {
             "type": "string",
             "description": "`manual` now; `auto` once reviews create flags themselves (Plan 4)."
+          }
+        }
+      },
+      "DelayMoveFacts": {
+        "type": "object",
+        "description": "One step whose date moved, as the client reads it (0128).",
+        "required": [
+          "milestone_name",
+          "kind",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`review` or `delivery`."
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "DelaysView": {
+        "type": "object",
+        "required": [
+          "suggestions",
+          "can_move",
+          "can_pause"
+        ],
+        "properties": {
+          "can_move": {
+            "type": "boolean",
+            "description": "The caller may confirm suggestions (`date_change.request`)."
+          },
+          "can_pause": {
+            "type": "boolean",
+            "description": "The caller may pause and resume (`project.edit`)."
+          },
+          "paused": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PausedView"
+              }
+            ]
+          },
+          "resume": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResumeView"
+              }
+            ]
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestionView"
+            }
           }
         }
       },
@@ -24393,7 +24966,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery\nmilestone is not on the delivery date), `unknown_row`, `invalid_assignee`,\n`too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects\nhave that name and none is a client: one `use_company` suggestion each),\n`unknown_helper_draft`, `draft_used` (the helper's draft already made a project),\n`draft_expired`. Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
+            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_round_mode`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery\nmilestone is not on the delivery date), `unknown_row`, `invalid_assignee`,\n`too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...), `company_ambiguous` (several prospects\nhave that name and none is a client: one `use_company` suggestion each),\n`unknown_helper_draft`, `draft_used` (the helper's draft already made a project),\n`draft_expired`. Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
           },
           "company_id": {
             "type": [
@@ -24605,7 +25178,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What the server filled in because the draft left it out: `template`, `round_limit`,\n`feedback_send_mode`, `share_by`, `qc_required`, `final_delivery` (a plan with no delivery\nmilestone gets one), `creator_on_milestones` (an artist who makes a project is on every\nmilestone)."
+            "description": "What the server filled in because the draft left it out: `template`, `round_limit`,\n`round_mode`,\n`feedback_send_mode`, `share_by`, `qc_required`, `final_delivery` (a plan with no delivery\nmilestone gets one), `creator_on_milestones` (an artist who makes a project is on every\nmilestone)."
           },
           "brief_note": {
             "type": [
@@ -24759,6 +25332,7 @@
         "description": "The project's settings as Create would write them.",
         "required": [
           "round_limit",
+          "round_mode",
           "feedback_send_mode",
           "share_by",
           "qc_required"
@@ -24779,6 +25353,10 @@
           "round_limit": {
             "type": "integer",
             "format": "int32"
+          },
+          "round_mode": {
+            "type": "string",
+            "description": "`project` or `milestone`."
           },
           "share_by": {
             "type": "string"
@@ -25487,6 +26065,9 @@
           "studio_note",
           "reminder",
           "client_ready",
+          "dates_moved",
+          "project_paused",
+          "project_resumed",
           "feedback_arrived",
           "client_approved",
           "extra_round_requested",
@@ -25507,6 +26088,7 @@
           "recorded_by_colleague",
           "whatsapp_reply",
           "double_booked",
+          "late_warning",
           "digest",
           "admin_alert",
           "sales_onboarded",
@@ -27033,6 +27615,9 @@
           },
           {
             "$ref": "#/components/schemas/ReviewEventFacts"
+          },
+          {
+            "$ref": "#/components/schemas/DelayFacts"
           }
         ],
         "description": "The facts of one entry, by kind. Client-safe values only; the same for both audiences."
@@ -27052,7 +27637,10 @@
           "extra_round_requested",
           "extra_round_decided",
           "review_reopened",
-          "changes_checked"
+          "changes_checked",
+          "dates_shifted",
+          "project_paused",
+          "project_resumed"
         ]
       },
       "HolidayView": {
@@ -27975,6 +28563,29 @@
             "type": "string"
           }
         }
+      },
+      "KeepBody": {
+        "type": "object",
+        "required": [
+          "cause",
+          "subject"
+        ],
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/Cause"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "Lane": {
         "type": "string",
@@ -29918,6 +30529,130 @@
           }
         }
       },
+      "MoveBody": {
+        "type": "object",
+        "required": [
+          "cause",
+          "subject",
+          "shown"
+        ],
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/Cause"
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Client late: the working days to move by (at most the suggested days).",
+            "minimum": 0
+          },
+          "expected_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Studio late: the day the step now comes."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Scope",
+                "description": "`from_here` (default) or `before_delivery`."
+              }
+            ]
+          },
+          "shown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShownMove"
+            }
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MoveView": {
+        "type": "object",
+        "description": "One step whose dates move.",
+        "required": [
+          "milestone_id",
+          "milestone_name",
+          "kind",
+          "from",
+          "to",
+          "start_to",
+          "end_to",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "boolean",
+            "description": "The client agreed this date."
+          },
+          "end_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it was due (agreed, else planned) and the day it will be."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "start_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "MovedAnswer": {
+        "type": "object",
+        "required": [
+          "shift_id",
+          "moves"
+        ],
+        "properties": {
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveView"
+            }
+          },
+          "shift_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "MovedFrom": {
         "type": "object",
         "required": [
@@ -30874,6 +31609,25 @@
         "properties": {
           "on": {
             "type": "boolean"
+          }
+        }
+      },
+      "OnHold": {
+        "type": "object",
+        "description": "On hold since `since`, with the reason the client reads.",
+        "required": [
+          "since"
+        ],
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -31849,6 +32603,55 @@
           }
         },
         "additionalProperties": false
+      },
+      "PauseBody": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the client (up to 200 characters)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PausedAnswer": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PausedView": {
+        "type": "object",
+        "description": "The project is on hold.",
+        "required": [
+          "id",
+          "paused_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paused_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "PeopleChangeResult": {
         "type": "object",
@@ -33539,6 +34342,13 @@
             ],
             "format": "int32"
           },
+          "round_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`project` (the rounds are shared across the project) or `milestone` (each review step\ngets `round_limit` rounds)."
+          },
           "share_by": {
             "type": [
               "string",
@@ -33872,6 +34682,7 @@
           "id",
           "name",
           "round_limit",
+          "round_mode",
           "rounds_used",
           "extra_rounds",
           "plan_status",
@@ -33914,6 +34725,17 @@
           "name": {
             "type": "string"
           },
+          "on_hold": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnHold",
+                "description": "The project is paused (0126): \"On hold since Mon 11 Jan\", with the studio's reason."
+              }
+            ]
+          },
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
           },
@@ -33932,6 +34754,10 @@
             "type": "integer",
             "format": "int32"
           },
+          "round_mode": {
+            "$ref": "#/components/schemas/RoundMode",
+            "description": "How the rounds are counted (0125): shared across the project, or on each review step."
+          },
           "rounds_used": {
             "type": "integer",
             "format": "int32",
@@ -33939,6 +34765,13 @@
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
+          },
+          "step_rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepRounds"
+            },
+            "description": "The same per step, for the steps with a round (step mode only; empty when shared)."
           },
           "studio_note": {
             "oneOf": [
@@ -33973,6 +34806,7 @@
           "client_company_id",
           "client_company_name",
           "round_limit",
+          "round_mode",
           "rounds_used",
           "extra_rounds",
           "feedback_send_mode",
@@ -34066,6 +34900,17 @@
           "name": {
             "type": "string"
           },
+          "on_hold": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnHold",
+                "description": "The project is paused (0126): nothing counts as late, reminders stop."
+              }
+            ]
+          },
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
           },
@@ -34088,6 +34933,10 @@
             "type": "integer",
             "format": "int32"
           },
+          "round_mode": {
+            "$ref": "#/components/schemas/RoundMode",
+            "description": "How the rounds are counted (0125): shared across the project, or on each review step."
+          },
           "rounds_used": {
             "type": "integer",
             "format": "int32",
@@ -34099,6 +34948,13 @@
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
+          },
+          "step_rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepRounds"
+            },
+            "description": "The same per step, for the steps with a round (step mode only; empty when shared)."
           },
           "studio_note": {
             "oneOf": [
@@ -35390,6 +36246,79 @@
           }
         }
       },
+      "ResumeBody": {
+        "type": "object",
+        "required": [
+          "move_dates",
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The working days the dialog showed.",
+            "minimum": 0
+          },
+          "move_dates": {
+            "type": "boolean",
+            "description": "Move every open date by the working days paused."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResumeView": {
+        "type": "object",
+        "description": "What resuming today would do.",
+        "required": [
+          "days",
+          "moves"
+        ],
+        "properties": {
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the dates cannot move now; \"Resume, keep dates\" still works."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days paused (the resume day not counted).",
+            "minimum": 0
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveView"
+            }
+          }
+        }
+      },
+      "ResumedAnswer": {
+        "type": "object",
+        "required": [
+          "days",
+          "moved",
+          "moves"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "moved": {
+            "type": "boolean"
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveView"
+            }
+          }
+        }
+      },
       "RetryRule": {
         "type": "object",
         "description": "The retry rule (design §9.1): how many tries, how far apart, alternating time of day.",
@@ -36044,6 +36973,14 @@
           }
         }
       },
+      "RoundMode": {
+        "type": "string",
+        "description": "How a project counts its feedback rounds (0125; owner decision 18 Dec 2026): `project`, N\nrounds shared across the whole project (every project before 0125); `milestone`, N rounds\non each review or delivery step, counted on that step.",
+        "enum": [
+          "project",
+          "milestone"
+        ]
+      },
       "RoundNext": {
         "type": "object",
         "description": "The next round as people read it before sending: \"Round 2 of 3\", or an extra round.",
@@ -36066,6 +37003,13 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step the count is on, when each review step has its own rounds (0125): \"round 2 of 2\non Look\". `None` when the rounds are shared across the project."
           }
         }
       },
@@ -37434,6 +38378,14 @@
           }
         ]
       },
+      "Scope": {
+        "type": "string",
+        "description": "What moves: the step and every open step after it (`from_here`, delivery too), or only\nthe steps before the final delivery, which keeps its date (`before_delivery`).",
+        "enum": [
+          "from_here",
+          "before_delivery"
+        ]
+      },
       "ScopeIn": {
         "type": "string",
         "enum": [
@@ -38025,6 +38977,25 @@
           }
         }
       },
+      "ShownMove": {
+        "type": "object",
+        "description": "One step as the dialog showed it.",
+        "required": [
+          "milestone_id",
+          "to"
+        ],
+        "properties": {
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "additionalProperties": false
+      },
       "SideIn": {
         "type": "string",
         "enum": [
@@ -38496,6 +39467,38 @@
               "type": "string"
             },
             "description": "What a next action can be waiting for (CRM feedback, 14 Dec)."
+          }
+        }
+      },
+      "StepRounds": {
+        "type": "object",
+        "description": "One step's rounds (0125): \"Look: 1 of 2 feedback rounds used\".",
+        "required": [
+          "milestone_id",
+          "rounds_used",
+          "extra_rounds"
+        ],
+        "properties": {
+          "extra_rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Approved extra rounds on the step."
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step's name (studio only: a client reads the names their plan shows)."
+          },
+          "rounds_used": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counted rounds on the step, approved extra rounds included."
           }
         }
       },
@@ -38995,6 +39998,107 @@
           "user_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "SuggestionView": {
+        "type": "object",
+        "description": "What the portal suggests.",
+        "required": [
+          "cause",
+          "subject",
+          "milestone_id",
+          "milestone_name",
+          "due_on",
+          "days",
+          "moves",
+          "asks_client"
+        ],
+        "properties": {
+          "arrived_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Client late: the day the answer arrived; absent while it is still awaited."
+          },
+          "asks_client": {
+            "type": "boolean",
+            "description": "The studio is late on dates the client agreed: they approve the move."
+          },
+          "before_delivery": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MoveView"
+            },
+            "description": "\"Move only steps before delivery\", when it fits."
+          },
+          "before_delivery_refused": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why \"before delivery\" is not offered (`past_delivery`, ...)."
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing can move now (`plan_sent`, `date_change_pending`)."
+          },
+          "cause": {
+            "$ref": "#/components/schemas/Cause",
+            "description": "`client_late` or `studio_late`."
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "\"Version 2\" of the late review."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days to move by.",
+            "minimum": 0
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "expected_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Studio late: the day the step is now expected (pre-filled from the studio note)."
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveView"
+            },
+            "description": "\"Move dates\": this step and the open ones after it, delivery too."
+          },
+          "subject": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The review version (client late) or the milestone (studio late): what a decision names."
           }
         }
       },
@@ -40280,6 +41384,17 @@
               "null"
             ],
             "format": "int32"
+          },
+          "round_mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RoundMode",
+                "description": "`project` or `milestone`: only while the project has no round (`422 round_mode_locked`)."
+              }
+            ]
           }
         },
         "additionalProperties": false

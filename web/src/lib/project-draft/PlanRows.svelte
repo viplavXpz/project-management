@@ -24,6 +24,10 @@
 	const optionsFor = (row: number, start: string | null | undefined): Option[] =>
 		people.map((c) => ({ value: c.user_id, label: c.name, hint: candidateHint(c, row, start, today) || undefined }));
 	const named = (row: number) => peopleOn(editor.draft, row);
+	/** On each review step (0125): each review and delivery row says its rounds. */
+	const stepRounds = $derived(
+		(editor.draft.round_mode ?? preview?.settings.round_mode) === 'milestone' ? (editor.draft.round_limit ?? preview?.settings.round_limit ?? 3) : null
+	);
 </script>
 
 {#if plan.length === 0}
@@ -43,7 +47,7 @@
 				<!-- A focusable stop so a refused Create can land on this row (DraftForm focuses the first aria-invalid). -->
 				<div class="name" role="group" aria-label={r.name} tabindex="-1" aria-invalid={issues.some((x) => x.blocking) ? 'true' : undefined}>
 					<strong>{r.name}</strong><HelperMark {editor} field="milestones[{i}].people" />
-					<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}</span>
+					<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}</span>
 				</div>
 				<div class="dates">
 					{#if !r.start || !r.end}

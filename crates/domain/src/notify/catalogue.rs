@@ -875,6 +875,22 @@ mod tests {
             vec![]
         );
 
+        // 0128: the client hears of moved dates and of a pause from the history row.
+        assert_eq!(
+            history("dates_shifted", false, Side::Studio),
+            vec![E::DatesMoved]
+        );
+        assert_eq!(
+            history("project_paused", false, Side::Studio),
+            vec![E::ProjectPaused]
+        );
+        assert_eq!(
+            history("project_resumed", false, Side::Studio),
+            vec![E::ProjectResumed]
+        );
+        assert_eq!(spec(E::LateWarning).audience, Some(Side::Studio));
+        assert_eq!(spec(E::DatesMoved).whatsapp, None);
+
         // History: a recorded decision → both recorded events, whatever its kind.
         for kind in [
             "plan_confirmed",

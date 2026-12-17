@@ -257,6 +257,8 @@ export function issueText(i: DraftIssue, today?: string): string {
 			return 'That project code is taken.';
 		case 'invalid_round_limit':
 			return 'Enter a whole number from 0 to 20.';
+		case 'invalid_round_mode':
+			return 'Choose how the rounds are counted.';
 		case 'invalid_send_mode':
 		case 'invalid_share_by':
 			return 'Choose one of the options.';
@@ -349,9 +351,15 @@ export function candidateHint(c: DraftCandidate, row: number, rowStart: string |
 }
 
 /** The settings as one short line each, in the order the screen lists them. */
+/** "3 review rounds included" (shared across the project) or "2 review rounds on each review step". */
+export function roundsSetting(limit: number, mode?: string | null): string {
+	if (mode === 'milestone') return limit === 0 ? 'No review rounds on any review step' : `${plural(limit, 'review round')} on each review step`;
+	return limit === 0 ? 'No review rounds included' : `${plural(limit, 'review round')} included`;
+}
+
 export function settingsLines(s: DraftPreview['settings']): { key: string; text: string }[] {
 	return [
-		{ key: 'round_limit', text: s.round_limit === 0 ? 'No review rounds included' : `${plural(s.round_limit, 'review round')} included` },
+		{ key: 'round_limit', text: roundsSetting(s.round_limit, s.round_mode) },
 		{ key: 'feedback_send_mode', text: s.feedback_send_mode === 'client_lead_only' ? 'Only client leads send feedback' : 'Anyone at the client sends feedback' },
 		{ key: 'share_by', text: s.share_by === 'lead' ? 'The Lead Artist shares versions' : 'Artists share their own versions' },
 		{ key: 'qc_required', text: s.qc_required ? 'QC by a colleague first' : 'QC optional' },

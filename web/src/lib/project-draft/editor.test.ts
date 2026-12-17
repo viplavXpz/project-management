@@ -10,7 +10,7 @@ const base: DraftPreview = {
 	suggestions: [],
 	client_people: [],
 	people: [],
-	settings: { round_limit: 3, feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false },
+	settings: { round_limit: 3, round_mode: 'project', feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false },
 	plan: []
 };
 const answer = (extra: Partial<DraftPreview>) => new Response(JSON.stringify({ ...base, ...extra }), { status: 200 });

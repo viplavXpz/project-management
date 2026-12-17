@@ -35,7 +35,7 @@ function preview(extra: Partial<DraftPreview> = {}): DraftPreview {
 		suggestions: [],
 		client_people: [],
 		people: [],
-		settings: { round_limit: 3, feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false },
+		settings: { round_limit: 3, round_mode: 'project', feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false },
 		template: { id: 't-film', name: 'Product film' },
 		plan: [
 			{ name: 'Modelling', kind: 'internal', start: '2027-01-04', end: '2027-01-15', length_days: 8, dates_worked_out: true, added: false, people: [] },
@@ -170,19 +170,22 @@ describe('the words', () => {
 	it('words_never_use_the_old_names', () => {
 		const all = [
 			...['required', 'invalid_round_limit', 'too_many_client_people', 'no_client_person', 'delivery_mismatch'].map((code) => issueText({ code, field: 'company', blocking: true })),
-			...settingsLines({ round_limit: 1, feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: 'Product film' }).map((l) => l.text)
+			...settingsLines({ round_limit: 1, round_mode: 'project', feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: 'Product film' }).map((l) => l.text)
 		].join(' ');
 		expect(all).not.toMatch(/feedback rounds|\bjobs?\b|people tab/i);
 	});
 
 	it('lists_the_settings_one_line_each', () => {
-		expect(settingsLines({ round_limit: 3, feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false }).map((l) => l.text)).toEqual([
+		expect(settingsLines({ round_limit: 3, round_mode: 'project', feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false }).map((l) => l.text)).toEqual([
 			'3 review rounds included',
 			'Anyone at the client sends feedback',
 			'Artists share their own versions',
 			'QC optional'
 		]);
-		expect(settingsLines({ round_limit: 0, feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: 'Turntable' }).map((l) => l.text)).toEqual([
+		expect(settingsLines({ round_limit: 2, round_mode: 'milestone', feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false }).map((l) => l.text)[0]).toBe(
+			'2 review rounds on each review step'
+		);
+		expect(settingsLines({ round_limit: 0, round_mode: 'project', feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: 'Turntable' }).map((l) => l.text)).toEqual([
 			'No review rounds included',
 			'Only client leads send feedback',
 			'The Lead Artist shares versions',

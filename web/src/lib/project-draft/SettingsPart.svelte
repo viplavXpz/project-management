@@ -17,7 +17,7 @@
 	const assumed = $derived(new Set(editor.preview?.assumed ?? []));
 	const lines = $derived(settings ? settingsLines(settings) : []);
 	const issues = $derived(
-		['round_limit', 'feedback_send_mode', 'share_by', 'qc_required', 'job_type'].flatMap((f) => editor.issuesAt(f)).filter((x) => x.blocking)
+		['round_limit', 'round_mode', 'feedback_send_mode', 'share_by', 'qc_required', 'job_type'].flatMap((f) => editor.issuesAt(f)).filter((x) => x.blocking)
 	);
 	// Something here cannot go as it is: the fields are shown, with what is wrong.
 	$effect(() => {
@@ -25,6 +25,9 @@
 	});
 
 	const rounds = $derived(editor.draft.round_limit ?? settings?.round_limit ?? 3);
+	const roundMode = $derived(editor.draft.round_mode ?? settings?.round_mode ?? 'project');
+	/** The steps that get rounds of their own: review and delivery rows of the plan. */
+	const steps = $derived((editor.preview?.plan ?? []).filter((r) => r.kind !== 'internal').length);
 	const sendMode = $derived(editor.draft.feedback_send_mode ?? settings?.feedback_send_mode ?? 'any_member');
 	const shareBy = $derived(editor.draft.share_by ?? settings?.share_by ?? 'artist');
 	const qc = $derived(editor.draft.qc_required ?? settings?.qc_required ?? false);
@@ -43,11 +46,28 @@
 </div>
 {#if open}
 	<div class="fields" id="draft-settings-fields">
+		<Field label="How review rounds are counted" error={editor.issuesAt('round_mode').map((x) => issueText(x))[0] ?? ''}>
+			{#snippet children(a)}
+				<Select
+					value={roundMode}
+					options={[
+						{ value: 'project', label: 'Shared across the project', hint: 'One count for the whole project' },
+						{ value: 'milestone', label: 'On each review step', hint: 'Every review step gets the same number' }
+					]}
+					onValueChange={(v) => editor.change({ ...editor.draft, round_mode: v })}
+					{...a.kit}
+				/>
+			{/snippet}
+		</Field>
 		<Field
-			label="Review rounds included"
+			label={roundMode === 'milestone' ? 'Review rounds on each step' : 'Review rounds included'}
 			width="date"
 			error={roundsError}
-			hint={rounds === 0 ? 'Every review round needs your OK: each send arrives as an extra round for a Lead Artist to accept.' : 'Past this, a send arrives as an extra round for a Lead Artist to accept or decline.'}
+			hint={rounds === 0
+				? 'Every review round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
+				: roundMode === 'milestone'
+					? `Each review step${steps > 0 ? ` (${steps} in this plan, ${steps * rounds} rounds in all)` : ''} gets ${rounds}. Past that, a send on that step arrives as an extra round for a Lead Artist to accept or decline.`
+					: 'Past this, a send arrives as an extra round for a Lead Artist to accept or decline.'}
 		>
 			{#snippet children(a)}
 				<input

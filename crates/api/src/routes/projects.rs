@@ -219,6 +219,9 @@ pub struct ProjectSummaryClient {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct StepRounds {
     pub milestone_id: Uuid,
+    /// The step's name (studio only: a client reads the names their plan shows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone_name: Option<String>,
     /// Counted rounds on the step, approved extra rounds included.
     pub rounds_used: i32,
     /// Approved extra rounds on the step.
@@ -229,8 +232,9 @@ fn round_mode_of(text: &str) -> RoundMode {
     RoundMode::parse(text).unwrap_or_default()
 }
 
-/// The steps' rounds when each review step has its own (nothing when they are shared).
-fn step_rounds(mode: RoundMode, facts: &PlanFacts) -> Vec<StepRounds> {
+/// The steps' rounds when each review step has its own (nothing when they are shared), named
+/// for the studio.
+fn step_rounds(mode: RoundMode, facts: &PlanFacts, named: bool) -> Vec<StepRounds> {
     if mode != RoundMode::Milestone {
         return Vec::new();
     }
@@ -239,6 +243,15 @@ fn step_rounds(mode: RoundMode, facts: &PlanFacts) -> Vec<StepRounds> {
         .iter()
         .map(|(m, used, extra)| StepRounds {
             milestone_id: *m,
+            milestone_name: named
+                .then(|| {
+                    facts
+                        .milestone_names
+                        .values()
+                        .find(|(id, _)| id == m)
+                        .map(|(_, name)| name.clone())
+                })
+                .flatten(),
             rounds_used: rounds(*used),
             extra_rounds: rounds(*extra),
         })
@@ -304,7 +317,7 @@ pub(crate) fn studio_view(
         round_mode: mode,
         rounds_used: rounds(facts.rounds_used),
         extra_rounds: rounds(facts.extra_rounds),
-        step_rounds: step_rounds(mode, facts),
+        step_rounds: step_rounds(mode, facts, true),
         feedback_send_mode: row.feedback_send_mode,
         share_by: row.share_by,
         qc_required: row.qc_required,
@@ -398,7 +411,7 @@ fn client_view(
         round_mode: mode,
         rounds_used: rounds(facts.rounds_used),
         extra_rounds: rounds(facts.extra_rounds),
-        step_rounds: step_rounds(mode, facts),
+        step_rounds: step_rounds(mode, facts, false),
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived,
         stage: c.stage,

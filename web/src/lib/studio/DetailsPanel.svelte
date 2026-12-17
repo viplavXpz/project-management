@@ -21,6 +21,13 @@
 		onsaved: () => void;
 	} = $props();
 
+	const ROUND_MODES = [
+		{ value: 'project', label: 'Shared across the project', hint: 'One count for the whole project' },
+		{ value: 'milestone', label: 'On each review step', hint: 'Every review step gets the same number' }
+	];
+	/** 0125: the way rounds are counted is fixed once the client has sent one. */
+	const modeFixed = $derived(project.rounds_used > 0);
+
 	const SEND_MODES = [
 		{ value: 'any_member', label: 'Anyone at the client (default)' },
 		{ value: 'client_lead_only', label: 'Only client leads' }
@@ -43,6 +50,7 @@
 		company: project.client_company_id,
 		jobType: project.job_type ?? '',
 		rounds: project.round_limit as number | null,
+		roundMode: project.round_mode as string,
 		mode: project.feedback_send_mode
 	}));
 	const f = fields.draft;
@@ -67,11 +75,15 @@
 		if ('company' in changed) body.company_id = f.company;
 		if ('jobType' in changed) body.job_type = f.jobType.trim();
 		if ('rounds' in changed) body.round_limit = f.rounds;
+		if ('roundMode' in changed) body.round_mode = f.roundMode;
 		if ('mode' in changed) body.feedback_send_mode = f.mode;
 		if (Object.keys(body).length === 0) return onsaved();
 		const result = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/projects/${project.id}`, body), {
 			done: 'Project details saved.',
-			messages: { company_fixed: 'Something already reached this client, so the project stays with them.' },
+			messages: {
+				company_fixed: 'Something already reached this client, so the project stays with them.',
+				round_mode_locked: 'The client has sent a round already, so how rounds are counted stays as it is. You can still change the number.'
+			},
 			onOk: () => fields.saved(changed)
 		});
 		message = messageOf(result);
@@ -97,8 +109,19 @@
 	<Field label="Kind of project" optional width="full">
 		{#snippet children(a)}<input class="input" type="text" maxlength="60" bind:value={f.jobType} {...a.input} />{/snippet}
 	</Field>
+	{#if modeFixed}
+		<p class="fixed" data-testid="round-mode-fixed">
+			Review rounds: {project.round_mode === 'milestone' ? 'on each review step' : 'shared across the project'}. Set when the first round was sent.
+		</p>
+	{:else}
+		<Field label="How review rounds are counted" width="full">
+			{#snippet children(a)}
+				<Select bind:value={f.roundMode} options={ROUND_MODES} onValueChange={() => (message = '')} {...a.kit} />
+			{/snippet}
+		</Field>
+	{/if}
 	<Field
-		label="Review rounds included"
+		label={f.roundMode === 'milestone' ? 'Review rounds on each step' : 'Review rounds included'}
 		width="date"
 		error={tried && !roundsOk ? 'Review rounds must be a whole number from 0 to 20.' : ''}
 		hint={f.rounds === 0
@@ -119,6 +142,11 @@
 	form {
 		display: grid;
 		gap: var(--space-4);
+	}
+	.fixed {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	/* The container owns the gap. */
 	form :global(.fld + .fld) {

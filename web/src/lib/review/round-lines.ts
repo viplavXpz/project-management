@@ -11,12 +11,14 @@ export interface RoundNextView {
 	number: number;
 	limit: number;
 	extra: boolean;
+	/** The step, when each review step has its own rounds (0125). */
+	step?: string | null;
 }
 
 /** What the record dialog says before recording (D6: a logged round at the limit). */
 export function recordNotice(next: RoundNextView): string {
 	if (next.extra) return 'This is an extra round: the client asked for it.';
-	return `This becomes round ${next.number} of ${next.limit}.`;
+	return `This becomes round ${next.number} of ${next.limit}${next.step ? ` on ${next.step}` : ''}.`;
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -108,11 +110,37 @@ function countLine(row: RoundLineRow, audience: 'client' | 'studio'): string {
 	return row.extra ? 'extra round, counted' : 'counted';
 }
 
+/** A project's round counts as the API gives them (0125: shared, or per step). */
+export interface RoundCounts {
+	rounds_used: number;
+	round_limit: number;
+	extra_rounds: number;
+	round_mode?: 'project' | 'milestone' | string;
+	step_rounds?: { milestone_id: string; rounds_used: number; extra_rounds: number }[];
+}
+
+/** Each step with a round, by name: the included rounds used and the extra ones. */
+export function stepCounts(p: RoundCounts, names: Record<string, string>): { id: string; name: string; used: number; extra: number }[] {
+	return (p.step_rounds ?? [])
+		.filter((s) => names[s.milestone_id])
+		.map((s) => ({
+			id: s.milestone_id,
+			name: names[s.milestone_id],
+			used: Math.min(p.round_limit, Math.max(0, s.rounds_used - s.extra_rounds)),
+			extra: s.extra_rounds
+		}));
+}
+
 /**
  * "Rounds used 1 of 3", "Rounds used 3 of 3 + 1 extra". `rounds_used` counts approved extra
  * rounds as well, so the included rounds used are `rounds_used - extra_rounds` (P-7).
  */
-export function roundsUsedLine(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
+export function roundsUsedLine(p: RoundCounts, names: Record<string, string> = {}): string {
+	if (p.round_mode === 'milestone') {
+		const steps = stepCounts(p, names);
+		const head = p.round_limit === 0 ? 'Review rounds: every one needs the studio\'s OK' : `Review rounds: ${p.round_limit} on each review step`;
+		return steps.length === 0 ? head : `${head} (${steps.map((s) => `${s.name} ${s.used} of ${p.round_limit}${s.extra > 0 ? ` + ${s.extra} extra` : ''}`).join(', ')})`;
+	}
 	const included = Math.max(0, p.rounds_used - p.extra_rounds);
 	if (p.round_limit === 0) return `Rounds used ${included}, every feedback round needs the studio's OK`;
 	return `Rounds used ${included} of ${p.round_limit}${p.extra_rounds > 0 ? ` + ${p.extra_rounds} extra` : ''}`;

@@ -36,6 +36,7 @@
 	import type { MenuEntry, Option } from '$lib/ui/types';
 	import BriefUpload from './BriefUpload.svelte';
 	import DatesCell from './DatesCell.svelte';
+	import DelaysBanner from './DelaysBanner.svelte';
 	import DelaysPanel from './DelaysPanel.svelte';
 	import DetailsPanel from './DetailsPanel.svelte';
 	import MediaPanel from './MediaPanel.svelte';
@@ -432,8 +433,12 @@
 		});
 		rowMessage = messageOf(result, { confirmed: true });
 	}
+	/** The Pause dialog (0126). */
+	let pausing = $state(false);
+	const mayPause = $derived(!!data.delays?.can_pause && !data.delays?.paused && !project.archived && project.stage !== 'delivered');
 	const menu = $derived<MenuEntry[]>([
 		...(allowed.details ? [{ label: 'Project details', onselect: () => panel.open('details') }] : []),
+		...(mayPause ? [{ label: 'Put the project on hold', onselect: () => (pausing = true) }] : []),
 		...(allowed.sharing ? [{ label: 'Sharing and QC', onselect: () => panel.open('sharing') }] : []),
 		...(allowed.media ? [{ label: 'Watermark', onselect: () => panel.open('media') }] : []),
 		...(allowed.delays ? [{ label: 'Client delays', onselect: () => panel.open('delays') }] : []),
@@ -493,6 +498,8 @@
 {/if}
 
 <BriefUpload projectId={id} />
+
+<DelaysBanner {id} {client} delays={data.delays} {today} readOnly={data.previewing || project.archived} bind:pausing />
 
 {#if freelancer && overview.lead && overview.lead.user_id !== myId}
 	<p class="your-lead" data-testid="your-lead">Your lead: <strong>{overview.lead.name}</strong>. They plan this project and deal with {client}.</p>

@@ -42,6 +42,10 @@ const PLANNING: &[&str] = &[
     "/templates",
     "/requests",
     "/record",
+    // 0126-0128: moving dates for a delay, pausing and resuming.
+    "/delays",
+    "/pause",
+    "/resume",
 ];
 
 /// `/api/projects/{uuid}` and what follows it.

@@ -1,0 +1,231 @@
+//! Delays and pauses through the API (0126-0128; owner decision, 18 Dec 2026): the studio reads
+//! the suggestions and pauses, the client never reads a suggestion but sees "On hold"; the rounds
+//! mode is fixed once a round exists.
+
+use axum::http::{Method, StatusCode};
+use chrono::{NaiveDate, TimeZone, Utc};
+use db::testing::MemberStatus;
+use domain::ids::ProjectId;
+use domain::planning::MilestoneKind;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use crate::common::*;
+
+struct W {
+    h: Harness,
+    p: ProjectId,
+    lead: String,
+    client: String,
+}
+
+fn d(m: u32, day: u32) -> NaiveDate {
+    let y = if m == 12 { 2026 } else { 2027 };
+    NaiveDate::from_ymd_opt(y, m, day).unwrap()
+}
+
+async fn world(pool: PgPool) -> W {
+    let h = harness(pool).await;
+    let lead = h
+        .studio
+        .staff("Lena Lead", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let company = h.studio.client_company("Brightleaf").await.unwrap();
+    let riya = h
+        .studio
+        .client(company, "Riya", "riya@brightleaf.com")
+        .await
+        .unwrap();
+    let p = h
+        .studio
+        .project(company, "BRI-1", "Lumen film")
+        .await
+        .unwrap();
+    h.studio.assign(p, lead).await.unwrap();
+    h.studio
+        .member(p, riya, Some(h.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    h.studio
+        .milestone(
+            p,
+            1,
+            "Look review",
+            MilestoneKind::Review,
+            d(12, 28),
+            d(1, 4),
+        )
+        .await
+        .unwrap();
+    h.studio
+        .milestone(
+            p,
+            2,
+            "Delivery",
+            MilestoneKind::Delivery,
+            d(1, 18),
+            d(1, 22),
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.working_calendar set working_weekdays = '{1,2,3,4,5}' where studio_id = $1",
+    )
+    .bind(h.studio.id.as_uuid())
+    .execute(&h.studio.admin)
+    .await
+    .unwrap();
+    // Mon 11 Jan 2027, 14:30 IST.
+    h.clock
+        .set(Utc.with_ymd_and_hms(2027, 1, 11, 9, 0, 0).unwrap());
+    let lead = h.session_for(lead).await;
+    let client = h.session_for(riya).await;
+    W { h, p, lead, client }
+}
+
+impl W {
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        s: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let res = self
+            .h
+            .call(
+                method,
+                &format!("/api/projects/{}{path}", self.p),
+                Some(s),
+                body,
+            )
+            .await;
+        let status = res.status();
+        (status, body_json(res).await)
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn suggestions_are_the_studios_and_a_pause_reaches_the_client(pool: PgPool) {
+    let w = world(pool).await;
+    // A client never reads what the studio is told about delays.
+    let (status, _) = w.call(Method::GET, "/delays", &w.client, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, v) = w.call(Method::GET, "/delays", &w.lead, None).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["can_move"].as_bool(), v["can_pause"].as_bool()),
+        (Some(true), Some(true))
+    );
+    assert!(v.get("paused").is_none(), "{v}");
+
+    // Pause: the client reads "On hold" with the reason; a second pause is refused.
+    let (status, v) = w
+        .call(
+            Method::POST,
+            "/pause",
+            &w.lead,
+            Some(json!({ "reason": "Waiting for the new packaging artwork." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let (status, v) = w
+        .call(Method::POST, "/pause", &w.lead, Some(json!({})))
+        .await;
+    assert_eq!(
+        (status, v["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("already_paused"))
+    );
+    let (_, project) = w.call(Method::GET, "", &w.client, None).await;
+    assert_eq!(project["on_hold"]["since"], "2027-01-11");
+    assert_eq!(
+        project["on_hold"]["reason"],
+        "Waiting for the new packaging artwork."
+    );
+    // The client cannot pause or resume.
+    let (status, _) = w
+        .call(
+            Method::POST,
+            "/resume",
+            &w.client,
+            Some(json!({ "move_dates": false, "days": 0 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Mon 25 Jan: 10 working days on hold. The dialog's days are checked.
+    w.h.clock
+        .set(Utc.with_ymd_and_hms(2027, 1, 25, 9, 0, 0).unwrap());
+    let (_, v) = w.call(Method::GET, "/delays", &w.lead, None).await;
+    assert_eq!(v["resume"]["days"], 10, "{v}");
+    let (status, v) = w
+        .call(
+            Method::POST,
+            "/resume",
+            &w.lead,
+            Some(json!({ "move_dates": true, "days": 9 })),
+        )
+        .await;
+    assert_eq!(
+        (status, v["error"].as_str(), v["days"].as_i64()),
+        (StatusCode::CONFLICT, Some("days_changed"), Some(10))
+    );
+    let (status, v) = w
+        .call(
+            Method::POST,
+            "/resume",
+            &w.lead,
+            Some(json!({ "move_dates": true, "days": 10 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["days"].as_i64(), v["moved"].as_bool()),
+        (Some(10), Some(true))
+    );
+    let (_, project) = w.call(Method::GET, "", &w.client, None).await;
+    assert!(project.get("on_hold").is_none(), "{project}");
+    // The history the client reads names the pause and the move.
+    let (_, history) = w.call(Method::GET, "/history", &w.client, None).await;
+    let kinds: Vec<&str> = history
+        .as_array()
+        .or_else(|| history["entries"].as_array())
+        .map(|a| a.iter().filter_map(|e| e["kind"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        kinds.contains(&"project_paused") && kinds.contains(&"project_resumed"),
+        "{history}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_rounds_mode_changes_until_a_round_exists(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, v) = w
+        .call(
+            Method::PATCH,
+            "",
+            &w.lead,
+            Some(json!({ "round_mode": "milestone", "round_limit": 2 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    let (_, project) = w.call(Method::GET, "", &w.client, None).await;
+    assert_eq!(
+        (
+            project["round_mode"].as_str(),
+            project["round_limit"].as_i64()
+        ),
+        (Some("milestone"), Some(2))
+    );
+    let (status, v) = w
+        .call(
+            Method::PATCH,
+            "",
+            &w.lead,
+            Some(json!({ "round_mode": "per_stage" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+}

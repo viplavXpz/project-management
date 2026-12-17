@@ -167,13 +167,15 @@ impl World {
 
 /// What a client sees of a project (no delivery date or note before there is one). No health:
 /// clients read `late` with the missed agreed date, or nothing (owner answer 5).
-const CLIENT_PROJECT_KEYS: [&str; 9] = [
+const CLIENT_PROJECT_KEYS: [&str; 10] = [
     "archived",
     "extra_rounds",
     "id",
     "name",
     "plan_status",
     "round_limit",
+    // 0125: how the rounds are counted.
+    "round_mode",
     "rounds_used",
     "stage",
     "turn",
@@ -435,6 +437,7 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "client_company_id": w.company.to_string(),
             "client_company_name": "Kestrel Films",
             "round_limit": 3,
+            "round_mode": "project",
             "rounds_used": 0,
             "extra_rounds": 0,
             "feedback_send_mode": "any_member",

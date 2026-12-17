@@ -61,8 +61,18 @@
 					})
 			: []
 	);
+	/** The requests of one ask (0127: the studio is late on several agreed dates), earliest first. */
+	const groupOf = (c: DateChange | undefined): DateChange[] =>
+		c?.group_id
+			? dateChanges.filter((x) => x.group_id === c.group_id && x.status === 'pending').sort((a, b) => a.from_date.localeCompare(b.from_date))
+			: [];
+	/** One ask is answered as one: only its first request stands in the list. */
+	const grouped = (n: NeedItem) => {
+		const g = n.kind === 'decide_date_change' ? groupOf(changeOf(n)) : [];
+		return g.length > 1 && g[0].id !== n.subject_id;
+	};
 	const items = $derived(
-		progress.needs_you.filter((n) => n.can_act && !folded.some((f) => f.need.key === n.key))
+		progress.needs_you.filter((n) => n.can_act && !folded.some((f) => f.need.key === n.key) && !grouped(n))
 	);
 	const placed = $derived(items.some((n) => n.key === about));
 	const waits = $derived(progress.needs_you.filter((n) => !n.can_act));
@@ -166,6 +176,21 @@
 					: `${change.milestone_name} stays on ${rowDay(change.from_date, today)}.`;
 	}
 
+	async function decideGroup(changes: DateChange[], approve: boolean) {
+		if (m.busy || !changes[0]?.group_id) return;
+		message = '';
+		said = '';
+		working = changes[0].id;
+		about = items.find((n) => n.subject_id === changes[0].id)?.key ?? '';
+		const r = await m.run(
+			() => sendJson(fetch, 'POST', `/api/date-changes/groups/${changes[0].group_id}/decide`, { approve }),
+			{ messages: DECIDE, fallback: () => heading }
+		);
+		working = '';
+		if (r.status !== 'ok') return refused(r, 'Your answer was not saved.');
+		said = approve ? 'The new dates are agreed.' : 'The dates stay as they were.';
+	}
+
 	async function question(text: string): Promise<boolean> {
 		message = '';
 		working = 'question';
@@ -223,6 +248,20 @@
 						onquestion={question}
 					/>
 				{/if}
+			{:else if c && groupOf(c).length > 1}
+				{@const g = groupOf(c)}
+				<div class="group" data-testid="date-change-group">
+					<p>{g[0].reason}</p>
+					<ul>
+						{#each g as x (x.id)}
+							<li>{x.milestone_name}: {x.to_date ? rowDay(x.to_date, today) : ''} <span class="was">(now {rowDay(x.from_date, today)})</span></li>
+						{/each}
+					</ul>
+					<div class="answers">
+						<button type="button" class="btn" disabled={!ready || readOnly} aria-disabled={m.busy} onclick={() => decideGroup(g, true)}>Approve the new dates</button>
+						<button type="button" class="btn" disabled={!ready || readOnly} aria-disabled={m.busy} onclick={() => decideGroup(g, false)}>Keep the dates</button>
+					</div>
+				</div>
 			{:else if c}
 				<DateAnswer
 					change={c}
@@ -290,6 +329,18 @@
 	}
 	.bar {
 		margin: var(--space-2) 0 var(--space-3);
+	}
+	.group ul {
+		margin: 0 0 var(--space-3);
+		padding-left: var(--space-5);
+	}
+	.group .was {
+		color: var(--text-2);
+	}
+	.group .answers {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 	.item + .item {
 		margin-top: var(--space-3);

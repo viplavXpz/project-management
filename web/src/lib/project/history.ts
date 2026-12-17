@@ -8,6 +8,7 @@ import { istToday } from '$lib/format';
 import type {
 	Channel,
 	DateChangeFacts,
+	DelayFacts,
 	FinalsFacts,
 	HistoryEntryClient,
 	HistoryEntryStudio,
@@ -138,6 +139,22 @@ function reviewLine(
 	}
 }
 
+/** 0128: the studio moved the dates, or the project went on hold and came back (both audiences). */
+function delayLine(kind: string, f: DelayFacts, today: string): HistoryLine | null {
+	const days = (n: number | null | undefined) => `${n ?? 0} working ${n === 1 ? 'day' : 'days'}`;
+	const moves = (f.moves ?? []).map((m) => `${m.milestone_name}: ${dayText(m.to, today)}`).join(', ');
+	switch (kind) {
+		case 'dates_shifted':
+			return line(`Dates moved by ${days(f.days)} after the feedback on ${f.milestone_name ?? 'a step'}`, moves || undefined);
+		case 'project_paused':
+			return line(`On hold from ${f.paused_on ? dayText(f.paused_on, today) : 'today'}`, quoted(f.reason));
+		case 'project_resumed':
+			return line(f.moved ? `Back on, dates moved by ${days(f.days)}` : 'Back on, dates kept', moves || undefined);
+		default:
+			return null;
+	}
+}
+
 export interface HistoryLine {
 	text: string;
 	detail?: string;
@@ -217,6 +234,10 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 			// UX review 11.5: "replaced", not studio jargon about taking files back.
 			return line(`${clientFinalName(f)} were replaced`, quoted(f.reason));
 		}
+		case 'dates_shifted':
+		case 'project_paused':
+		case 'project_resumed':
+			return delayLine(e.kind, e.facts as DelayFacts, today) ?? line('');
 		default:
 			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, 'the studio', note) ?? line('');
 	}
@@ -246,6 +267,12 @@ function studioLine(e: HistoryEntryStudio, today: string): HistoryLine {
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
 			return line(`${finalName(f)} taken back by ${name}`, quoted(f.reason));
+		}
+		case 'dates_shifted':
+		case 'project_paused':
+		case 'project_resumed': {
+			const l = delayLine(e.kind, e.facts as DelayFacts, today) ?? line('');
+			return { ...l, text: `${l.text} · by ${name}` };
 		}
 		default:
 			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, name, note) ?? line('');

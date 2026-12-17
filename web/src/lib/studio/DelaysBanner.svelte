@@ -1,0 +1,355 @@
+<!--
+	Delays and pauses on the studio's project page (owner decision, 18 Dec 2026). What the portal
+	suggests when the client answered late or the studio is late, with one press to move the dates,
+	keep them, or (the studio late on dates the client agreed) ask the client to approve; and the
+	project's pause: "On hold since …", Resume, and the Pause dialog the "..." menu opens. Dates
+	never move by themselves; the server works out every move.
+-->
+<script lang="ts">
+	import { sendJson } from '$lib/api/client';
+	import { rowDay } from '$lib/format';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import {
+		deliveryMove,
+		moveRows,
+		onHoldLine,
+		refusedText,
+		resumeLine,
+		shown,
+		suggestionLine,
+		suggestionTitle,
+		type DelaysView,
+		type MoveView,
+		type Suggestion
+	} from './delays';
+
+	let { id, client, delays, today, readOnly = false, pausing = $bindable(false) }: {
+		id: string;
+		/** The client company, as the sentences name it. */
+		client: string;
+		delays: DelaysView | null;
+		today: string;
+		readOnly?: boolean;
+		/** The Pause dialog (the "..." menu opens it). */
+		pausing?: boolean;
+	} = $props();
+
+	const m = useMutator();
+	const base = $derived(`/api/projects/${encodeURIComponent(id)}`);
+	let message = $state('');
+	let about = $state('');
+
+	/** Studio late: the day picked, and the moves worked out to it. */
+	let expected = $state<Record<string, string>>({});
+	let preview = $state<Record<string, Suggestion>>({});
+	let reason = $state<Record<string, string>>({});
+	/** "They agreed already": how and the note. */
+	let agreedVia = $state<Record<string, string>>({});
+	let agreedNote = $state<Record<string, string>>({});
+
+	const MESSAGES: Record<string, string> = {
+		dates_changed: 'The plan changed meanwhile. The page now shows what would move.',
+		not_suggested: 'This is no longer suggested. The page now shows what is.',
+		needs_client: 'The client agreed these dates: ask them to approve the move.',
+		plan_sent: 'The plan is with the client: move dates once they answer.',
+		date_change_pending: 'A date change for a step here waits for the client.',
+		reason_required: 'Say in a line why the date moves. The client reads it.',
+		paused: 'The project is on hold. Resume it first.',
+		days_changed: 'A day has passed since the dialog opened. Look at the days again.'
+	};
+
+	const shownSuggestion = (s: Suggestion): Suggestion => preview[s.subject] ?? s;
+
+	async function pickDay(s: Suggestion, day: string) {
+		expected[s.subject] = day;
+		if (!day) return;
+		try {
+			const res = await fetch(`${base}/delays?expected_on=${encodeURIComponent(day)}`);
+			if (!res.ok) return;
+			const v = (await res.json()) as DelaysView;
+			const found = v.suggestions.find((x) => x.subject === s.subject && x.cause === s.cause);
+			if (found) preview[s.subject] = found;
+		} catch {
+			// The banner keeps the moves it shows; the press is checked against the server anyway.
+		}
+	}
+
+	async function act(s: Suggestion, what: 'move' | 'before' | 'keep' | 'ask') {
+		if (m.busy || readOnly) return;
+		message = '';
+		about = s.subject;
+		const shownNow = shownSuggestion(s);
+		const moves: MoveView[] = what === 'before' ? (shownNow.before_delivery ?? []) : shownNow.moves;
+		const day = expected[s.subject] || shownNow.expected_on || undefined;
+		const call =
+			what === 'keep'
+				? () => sendJson(fetch, 'POST', `${base}/delays/keep`, { cause: s.cause, subject: s.subject })
+				: what === 'ask'
+					? () =>
+							sendJson(fetch, 'POST', `${base}/delays/ask`, {
+								subject: s.subject,
+								expected_on: day,
+								shown: shown(moves),
+								reason: (reason[s.subject] ?? '').trim() || `We need a little more time on ${s.milestone_name} to get it right.`,
+								agreed: agreedVia[s.subject]
+									? { via: agreedVia[s.subject], agreed_on: today, note: (agreedNote[s.subject] ?? '').trim() || 'Agreed with the client.' }
+									: undefined
+							})
+					: () =>
+							sendJson(fetch, 'POST', `${base}/delays/move`, {
+								cause: s.cause,
+								subject: s.subject,
+								days: s.cause === 'client_late' ? shownNow.days : undefined,
+								scope: what === 'before' ? 'before_delivery' : 'from_here',
+								expected_on: s.cause === 'studio_late' ? day : undefined,
+								shown: shown(moves)
+							});
+		const done =
+			what === 'keep'
+				? 'The dates stay as they are.'
+				: what === 'ask'
+					? agreedVia[s.subject]
+						? 'The new dates are recorded as agreed.'
+						: `Asked ${client} to approve the new dates.`
+					: `Dates moved. ${client} gets an email with the new dates.`;
+		message = messageOf(await m.run(call, { done, messages: MESSAGES }), { confirmed: true });
+	}
+
+	// ---- pause and resume
+	let pauseReason = $state('');
+	let pauseMessage = $state('');
+	let resuming = $state(false);
+	let resumeMessage = $state('');
+
+	async function pauseNow() {
+		if (m.busy) return;
+		pauseMessage = '';
+		const result = await m.run(() => sendJson(fetch, 'POST', `${base}/pause`, { reason: pauseReason.trim() || undefined }), {
+			done: `On hold. ${client} gets an email.`,
+			messages: { already_paused: 'It is on hold already.', project_delivered: 'The project is delivered: there is nothing to pause.' }
+		});
+		pauseMessage = messageOf(result, { confirmed: true });
+		if (result.status === 'ok') {
+			pausing = false;
+			pauseReason = '';
+		}
+	}
+
+	async function resumeNow(move: boolean) {
+		if (m.busy || !delays?.resume) return;
+		resumeMessage = '';
+		const result = await m.run(
+			() => sendJson(fetch, 'POST', `${base}/resume`, { move_dates: move, days: delays!.resume!.days }),
+			{ done: move ? `Back on, dates moved. ${client} gets an email.` : `Back on. ${client} gets an email.`, messages: MESSAGES }
+		);
+		resumeMessage = messageOf(result, { confirmed: true });
+		if (result.status === 'ok') resuming = false;
+	}
+
+	const VIAS = [
+		{ value: '', label: 'Not yet: ask them in the portal' },
+		{ value: 'call', label: 'On a call' },
+		{ value: 'meeting', label: 'In a meeting' },
+		{ value: 'email', label: 'By email' },
+		{ value: 'whatsapp', label: 'On WhatsApp' },
+		{ value: 'other', label: 'Some other way' }
+	];
+</script>
+
+{#if delays?.paused}
+	<section class="hold" data-testid="on-hold" aria-label="On hold">
+		<div>
+			<p class="title"><span class="chip">{onHoldLine(delays.paused.paused_on, today)}</span></p>
+			{#if delays.paused.reason}<p class="quiet">“{delays.paused.reason}”</p>{/if}
+			<p class="quiet">No reminders go to {client}, and nothing counts as late while it is on hold.</p>
+		</div>
+		{#if delays.can_pause && delays.resume && !readOnly}
+			<button type="button" class="btn" onclick={() => ((resuming = true), (resumeMessage = ''))}>Resume…</button>
+		{/if}
+	</section>
+{/if}
+
+{#each delays?.suggestions ?? [] as s0 (s0.cause + s0.subject)}
+	{@const s = shownSuggestion(s0)}
+	<section class="banner" class:studio={s.cause === 'studio_late'} data-testid="delay-suggestion" data-cause={s.cause} aria-label={suggestionTitle(s, client)}>
+		<h2>{suggestionTitle(s, client)}</h2>
+		<p class="quiet">{suggestionLine(s, today)}</p>
+		{#if s.cause === 'studio_late' && !readOnly}
+			<div class="fields">
+				<Field label="We now expect it" width="date">
+					{#snippet children(a)}<DatePicker value={expected[s.subject] ?? s.expected_on ?? ''} min={today} label="We now expect it" onValueChange={(v) => pickDay(s0, v ?? '')} {...a.kit} />{/snippet}
+				</Field>
+				{#if s.asks_client}
+					<Field label="Why, for {client}" optional width="full">
+						{#snippet children(a)}<input class="input" type="text" maxlength="500" placeholder="We need a little more time on {s.milestone_name} to get it right." bind:value={reason[s.subject]} {...a.input} />{/snippet}
+					</Field>
+					<Field label="Did {client} agree already?" width="full">
+						{#snippet children(a)}<Select value={agreedVia[s.subject] ?? ''} options={VIAS} onValueChange={(v) => (agreedVia[s.subject] = v)} {...a.kit} />{/snippet}
+					</Field>
+					{#if agreedVia[s.subject]}
+						<Field label="What was agreed" width="full">
+							{#snippet children(a)}<input class="input" type="text" maxlength="300" bind:value={agreedNote[s.subject]} {...a.input} />{/snippet}
+						</Field>
+					{/if}
+				{/if}
+			</div>
+		{/if}
+		<table class="moves" data-testid="delay-moves">
+			<thead><tr><th scope="col">Step</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
+			<tbody>
+				{#each moveRows(s.moves, today) as r (r.id)}
+					<tr><td>{r.name}{#if r.agreed}<span class="quiet"> · agreed</span>{/if}</td><td>{r.from}</td><td class="new">{r.to}</td></tr>
+				{/each}
+			</tbody>
+		</table>
+		<p class="quiet">{deliveryMove(s.moves, today)}</p>
+		{#if s.blocked}
+			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
+		{:else if !readOnly && delays?.can_move}
+			<div class="actions">
+				{#if s.asks_client}
+					<button type="button" class="btn primary" aria-disabled={m.busy} onclick={() => act(s0, 'ask')}>
+						{agreedVia[s.subject] ? 'Record the new dates' : `Ask ${client} to approve`}
+					</button>
+				{:else}
+					<button type="button" class="btn primary" aria-disabled={m.busy} onclick={() => act(s0, 'move')}>Move dates</button>
+					{#if s.cause === 'client_late'}
+						<button type="button" class="btn" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
+					{/if}
+				{/if}
+				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
+			</div>
+			{#if s.cause === 'client_late' && !s.before_delivery && s.before_delivery_refused}
+				<p class="why">{refusedText(s.before_delivery_refused, client)}</p>
+			{/if}
+			<p class="why">
+				{s.asks_client
+					? `${client} agreed these dates, so they move once ${client} approves. That is one press for them.`
+					: `${client} gets an email with the new dates.`}
+			</p>
+		{/if}
+		{#if about === s.subject}<FormMessage {message} />{/if}
+	</section>
+{/each}
+
+<Dialog bind:open={pausing} title="Put the project on hold?" dirty={!!pauseReason.trim()}>
+	<p>Reminders to {client} stop and nothing counts as late. Work and reviews can go on as normal. When you resume, the open dates can move by the time it was on hold.</p>
+	<Field label="Reason, {client} reads it" optional width="full">
+		{#snippet children(a)}<textarea class="input" maxlength="200" rows="3" bind:value={pauseReason} {...a.input}></textarea>{/snippet}
+	</Field>
+	<p class="quiet">{client} gets an email.</p>
+	<FormMessage message={pauseMessage} />
+	<div class="ui-dialog__actions">
+		<button type="button" class="btn quiet" onclick={() => (pausing = false)}>Cancel</button>
+		<button type="button" class="btn" aria-disabled={m.busy ? 'true' : undefined} onclick={pauseNow}>Put on hold</button>
+	</div>
+</Dialog>
+
+{#if delays?.resume && delays.paused}
+	<Dialog bind:open={resuming} title="Pick the project up again">
+		<p data-testid="resume-line">{resumeLine(delays.paused.paused_on, delays.resume.days, today)}</p>
+		{#if delays.resume.moves.length > 0}
+			<table class="moves">
+				<thead><tr><th scope="col">Step</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
+				<tbody>
+					{#each moveRows(delays.resume.moves, today) as r (r.id)}
+						<tr><td>{r.name}</td><td>{r.from}</td><td class="new">{r.to}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+			<p class="quiet">{deliveryMove(delays.resume.moves, today)}. {client} gets an email with the new dates.</p>
+		{/if}
+		{#if delays.resume.blocked}<p class="why">{refusedText(delays.resume.blocked, client)}</p>{/if}
+		<FormMessage message={resumeMessage} />
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (resuming = false)}>Cancel</button>
+			<button type="button" class="btn" aria-disabled={m.busy ? 'true' : undefined} onclick={() => resumeNow(false)}>Resume, keep dates</button>
+			{#if delays.resume.moves.length > 0 && !delays.resume.blocked}
+				<button type="button" class="btn primary" aria-disabled={m.busy ? 'true' : undefined} onclick={() => resumeNow(true)}>Resume and move dates</button>
+			{/if}
+		</div>
+	</Dialog>
+{/if}
+
+<style>
+	.banner,
+	.hold {
+		background: var(--surface-1);
+		border-radius: var(--radius-card);
+		border-left: 4px solid var(--warning);
+		padding: var(--space-4) var(--space-5);
+		margin: 0 0 var(--space-4);
+	}
+	.banner.studio {
+		border-left-color: var(--danger);
+	}
+	.hold {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+		justify-content: space-between;
+		align-items: center;
+	}
+	h2 {
+		font: var(--t-strong);
+		color: var(--text-strong);
+		margin: 0 0 var(--space-1);
+	}
+	p {
+		margin: 0 0 var(--space-2);
+	}
+	.quiet {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.chip {
+		font: var(--t-label);
+		color: var(--warning);
+		border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+		border-radius: var(--radius-round);
+		padding: 2px var(--space-3);
+	}
+	.fields {
+		display: grid;
+		gap: var(--space-3);
+		margin: var(--space-3) 0;
+	}
+	.moves {
+		border-collapse: collapse;
+		margin: var(--space-3) 0 var(--space-2);
+		font: var(--t-label);
+	}
+	.moves th,
+	.moves td {
+		text-align: left;
+		padding: var(--space-1) var(--space-4) var(--space-1) 0;
+		color: var(--text);
+	}
+	.moves th {
+		color: var(--text-2);
+		font-weight: 500;
+	}
+	.moves .new {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+	.why {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	textarea.input {
+		width: 100%;
+		min-height: 72px;
+	}
+</style>

@@ -610,6 +610,7 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
             { "name": "Tom Roy", "contact": "+91 98765 43210" }
         ],
         "round_limit": 2,
+        "round_mode": "milestone",
         "share_by": "lead",
         "qc_required": true,
         "brief_note": "Launch film for the spring range."
@@ -638,6 +639,8 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
     };
     assert_eq!(status, StatusCode::OK);
     assert_eq!(p["round_limit"], 2);
+    // 0125: two rounds on each review step.
+    assert_eq!(p["round_mode"], "milestone");
     assert_eq!(p["share_by"], "lead");
     assert_eq!(p["qc_required"], true);
     assert_eq!(p["brief_note"], "Launch film for the spring range.");
@@ -1082,8 +1085,11 @@ async fn usual_settings_are_fixed_not_copied_from_the_newest_project(pool: PgPoo
     assert_eq!(p["settings"]["feedback_send_mode"], "any_member");
     assert_eq!(p["settings"]["share_by"], "artist");
     assert_eq!(p["settings"]["qc_required"], false);
+    // Owner answer, 18 Dec 2026: rounds shared across the project unless the person says.
+    assert_eq!(p["settings"]["round_mode"], "project");
     for a in [
         "round_limit",
+        "round_mode",
         "feedback_send_mode",
         "share_by",
         "qc_required",
@@ -1244,4 +1250,24 @@ async fn assignments_and_people_per_row_are_capped(pool: PgPool) {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// 0125: a mode the draft does not know is a blocking issue at its field.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unknown_rounds_mode_is_named_at_its_field(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({ "company": { "id": w.kestrel.as_uuid() }, "name": "X", "delivery_date": "2027-02-26", "round_mode": "per_stage" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    let i = issue(&p, "invalid_round_mode");
+    assert_eq!(
+        (i["field"].as_str(), i["blocking"].as_bool()),
+        (Some("round_mode"), Some(true))
+    );
+    assert_eq!(p["ready"], false);
 }
