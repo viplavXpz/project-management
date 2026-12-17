@@ -123,9 +123,9 @@
 	{#if phase === 'loading'}
 		<p class="muted pad" role="status">Loading…</p>
 	{:else if phase === 'claim'}
-		<p class="muted pad">No rep has this person yet. Claim them in the Inbox to write.</p>
+		<p class="muted pad">No rep has this lead yet. Claim them in the Inbox to write.</p>
 	{:else if phase === 'gone'}
-		<p class="muted pad">We could not find this person.</p>
+		<p class="muted pad">We could not find this lead.</p>
 	{:else if phase === 'failed' || !thread}
 		<p class="muted pad" role="alert">We could not load the messages. <button type="button" class="btn text small" onclick={load}>Try again</button></p>
 	{:else}

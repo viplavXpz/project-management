@@ -120,7 +120,7 @@ describe('the sentences', () => {
 	it('a refusal is the server message, else the contract sentence, else the fallback', () => {
 		expect(refusalSentence({ code: 'stale', message: 'Own words.' })).toBe('Own words.');
 		expect(refusalSentence({ code: 'stale' })).toBe('This changed while you were looking. It has been reloaded; try again.');
-		expect(refusalSentence({ error: 'follow_up_date_required' })).toBe('This status needs a follow-up date.');
+		expect(refusalSentence({ error: 'follow_up_date_required' })).toBe('This status needs a next action day.');
 		expect(refusalSentence({ code: 'who_knows' }, 'Try again.')).toBe('Try again.');
 		expect(refusalSentence(null, 'Try again.')).toBe('Try again.');
 	});

@@ -85,7 +85,7 @@ export function laneChangeAsk(
 	const moved = n === 1 ? 'Move 1 person' : `Move ${n} people`;
 	return {
 		title: `${moved} to ${LANE_NAME[lane] ?? lane}?`,
-		body: `${who} on this status. They move to ${LANE_NAME[lane] ?? lane} with it.${lane === 'closed' ? ' Their follow-up dates are cleared.' : ''}`,
+		body: `${who} on this status. They move to ${LANE_NAME[lane] ?? lane} with it.${lane === 'closed' ? ' Their next actions are cleared.' : ''}`,
 		confirmLabel: moved,
 		cancelLabel: 'Cancel'
 	};

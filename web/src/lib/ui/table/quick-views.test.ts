@@ -8,12 +8,12 @@ const cols = [{ id: 'name' }, { id: 'follow_up' }] as ColumnDef<unknown>[];
 
 describe('quick views', () => {
 	it('offers the two that need no date from today', () => {
-		expect(QUICK_VIEWS.map((q) => q.name)).toEqual(['No follow-up set', 'Follow-up is late']);
+		expect(QUICK_VIEWS.map((q) => q.name)).toEqual(['No next action set', 'Next action is late']);
 		expect(QUICK_VIEWS.map((q) => q.cond)).toEqual(['empty', 'late']);
 	});
 	it('opens the built-in view with only that filter on, keeping its columns and sort', () => {
 		const v = quickView(base, cols, QUICK_VIEWS[0])!;
-		expect(v.name).toBe('No follow-up set');
+		expect(v.name).toBe('No next action set');
 		expect(v.filters).toEqual([{ column: 'follow_up', cond: 'empty', values: [] }]);
 		expect(v.columns).toEqual(base.columns);
 		expect(v.sort).toEqual(base.sort);

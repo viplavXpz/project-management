@@ -61,7 +61,7 @@ test('Today is one table: the sections are group rows in Today\'s order, and the
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByTestId('data-table')).toBeVisible();
-	await expect(headings(page)).toHaveText([/^Follow-ups due 1$/, /^Fresh \d+$/]);
+	await expect(headings(page)).toHaveText([/^Next actions due 1$/, /^Fresh \d+$/]);
 	// No heading sorts: the order is what tells a rep who to call next.
 	await expect(page.locator('[role="grid"] [aria-sort]')).toHaveCount(0);
 	await expect(page.getByTestId('today-progress')).toBeVisible();
@@ -95,7 +95,7 @@ test('a filter keeps the sections, and says Save and next still follows the whol
 	await page.goto(`/sales/today?f=${encodeURIComponent(`company:contains:${company}`)}`);
 	await hydrated(page);
 	await expect(page.getByTestId('filters-button')).toContainText('1');
-	await expect(headings(page)).toHaveText([/^Follow-ups due \d+$/, /^Fresh \d+$/]);
+	await expect(headings(page)).toHaveText([/^Next actions due \d+$/, /^Fresh \d+$/]);
 	await expect(page.getByTestId('whole-list-note')).toContainText('Save and next still follows the whole list');
 	// Taking the filter off takes the line away.
 	await page.getByRole('button', { name: /Clear filters/ }).first().click();
@@ -161,7 +161,7 @@ test('Today on a phone keeps its two-line rows with a round 44 px Call, under th
 	await twoSections(page);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'Follow-ups due' })).toBeVisible();
+	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'Next actions due' })).toBeVisible();
 	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'Fresh' })).toBeVisible();
 	const row = page.getByTestId(/today-row/).first();
 	const call = row.getByTestId('row-call');
@@ -180,6 +180,10 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await signInAs(page, f.rep_a.email);
 	await page.route('tel:*', (r) => r.abort());
+	// Opening a short Today asks for fresh leads; the top-up's reload could move row b out of the
+	// drawn rows while it is measured. Only the greyed Call is measured here: Today's own tests
+	// cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	const [a, b] = f.people.filter((p) => p.owner_id === f.rep_a.id);
 	await page.goto(`/sales/people/${a.id}`);
 	await hydrated(page);

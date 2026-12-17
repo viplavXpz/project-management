@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusDef } from '../types';
-import { type PeopleContext, type PersonRow, choiceOptions, pickableStatuses, countryName, followUpText, isLate, noteText, phoneSecondLine, peopleColumns, statusNeedsMore, statusOptions } from './columns';
+import { type PeopleContext, type PersonRow, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusNeedsMore, statusOptions } from './columns';
 
 const def = (code: string, over: Partial<StatusDef> = {}): StatusDef => ({
 	code,
@@ -146,10 +146,27 @@ describe('what a saved cell changes at once', () => {
 		expect(c.value!(row())).toEqual({ id: 'c1', name: 'Lumen Audio' });
 		expect(c.value!(row({ company_id: null, company_name: null }))).toBeNull();
 	});
-	it('Follow-up sets the day and the time together', () => {
+	it('Next action sets the day and the time together', () => {
 		const c = byId(peopleColumns(ctx()), 'follow_up');
+		expect(c.label).toBe('Next action');
 		expect(c.toPatch!({ follow_up_on: '2026-12-20', follow_up_time: '09:00' }, row())).toEqual({ follow_up_on: '2026-12-20', follow_up_time: '09:00' });
 		expect(c.describe!({ follow_up_on: null, follow_up_time: null }, row())).toBe('no date');
+	});
+	it('Next action also sets what to do and what we wait for, as the lead page does (17 Dec)', () => {
+		const r: Pick<PersonRow, 'follow_up_on' | 'follow_up_time' | 'follow_up_action' | 'waiting_for'> = { follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'call', waiting_for: null };
+		// Nothing changed: nothing to save.
+		expect(nextActionValue(r, { day: '2026-12-18', time: '', action: 'call', waitingFor: '' })).toBeNull();
+		// Only the day: Do and Waiting for are not sent (a closed lead's day still moves).
+		expect(nextActionValue(r, { day: '2026-12-19', time: '10:30', action: 'call', waitingFor: '' })).toEqual({ follow_up_on: '2026-12-19', follow_up_time: '10:30' });
+		// What to do and what we wait for, when they change.
+		const v = nextActionValue(r, { day: '2026-12-18', time: '', action: 'email', waitingFor: ' A reply ' });
+		expect(v).toEqual({ follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'email', waiting_for: 'A reply' });
+		expect(nextActionPatch(v!)).toEqual({ follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'email', waiting_for: 'A reply' });
+		// Waiting for nothing any more.
+		expect(nextActionValue({ ...r, waiting_for: 'A reply' }, { day: '2026-12-18', time: '', action: 'call', waitingFor: '' })).toEqual({ follow_up_on: '2026-12-18', follow_up_time: null, waiting_for: null });
+		// A removed day sends the day alone (the server clears the rest with it).
+		expect(nextActionValue(r, { day: '', time: '10:00', action: 'email', waitingFor: 'x' })).toEqual({ follow_up_on: null, follow_up_time: null });
+		expect(nextActionPatch({ follow_up_on: null, follow_up_time: null, follow_up_action: 'email', waiting_for: 'x' })).toEqual({ follow_up_on: null, follow_up_time: null });
 	});
 	it('List and Country put empty as null', () => {
 		const cols = peopleColumns(ctx());
@@ -207,12 +224,12 @@ describe('words', () => {
 	it('the phone second line keeps the space before every dot and names the follow-up', () => {
 		const row = { company_name: 'Nord Home', job_title: null, follow_up_on: '2026-12-15', follow_up_time: null } as PersonRow;
 		const line = phoneSecondLine(row, '2026-12-13', 'Lata Lead');
-		expect(line).toMatch(/^Nord Home · Follow-up .+ · Lata Lead$/);
+		expect(line).toMatch(/^Nord Home · Next action .+ · Lata Lead$/);
 		expect(phoneSecondLine({ ...row, company_name: null, follow_up_on: null } as PersonRow, '2026-12-13')).toBe('No company');
 	});
 });
 
-describe('the next action in the Follow-up cell (CRM feedback, 14 Dec)', () => {
+describe('the next action in the Next action cell (CRM feedback, 14 Dec)', () => {
 	it('shows an email action and what we wait for after the day', () => {
 		expect(
 			followUpText(

@@ -41,7 +41,7 @@
 			{
 				done: (d) => {
 					const n = (d?.moved ?? []).reduce((s, m) => s + m.people, 0);
-					return `${leaving.name}'s ${n === 1 ? '1 person' : `${n} people`} moved`;
+					return `${leaving.name}'s ${n === 1 ? '1 lead' : `${n} leads`} moved`;
 				},
 				invalidate: false,
 				onOk: async () => {
@@ -56,7 +56,7 @@
 </script>
 
 <Dialog bind:open title="Move {leaving.name}'s leads"
-	description="Everyone they own moves now, closed leads too. With several reps the people are split evenly.">
+	description="All their leads move now, closed ones too. With several reps the leads are split evenly.">
 	<FormMessage {message} {attempt} />
 	{#if lines.owns}<p class="said" data-testid="hand-over-owns">{lines.owns}</p>{/if}
 	<fieldset class="checks to">
@@ -73,7 +73,7 @@
 		{/each}
 	</fieldset>
 	{#if lines.split}<p class="said" aria-live="polite" data-testid="hand-over-split">{lines.split}</p>{/if}
-	<p class="said quiet">This can't be undone. To move someone back later, change their owner on People.</p>
+	<p class="said quiet">This can't be undone. To move a lead back later, change its Rep on Leads.</p>
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 		<button type="button" class="btn danger" aria-disabled={to.length === 0 ? 'true' : undefined} onclick={confirm} data-testid="hand-over-confirm">Move their leads</button>

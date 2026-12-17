@@ -45,6 +45,7 @@ pub const NUMBERS_PATH: &str = "/api/sales/apollo/numbers/";
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/sales/apollo/rates", get(rates))
         .route("/api/sales/apollo/fetch/preview", post(preview))
         .route("/api/sales/apollo/fetch", post(start))
         .route("/api/sales/apollo/fetches/{id}", get(get_fetch))
@@ -84,7 +85,7 @@ pub struct FetchPreview {
     pub leads: i64,
     /// Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can
     /// match them by surely (imported before Apollo's person id was kept, with no LinkedIn
-    /// address: import their list again).
+    /// address: import their list again; added by hand with no LinkedIn address).
     pub skipped: i64,
     /// Taken by a press (at most `cap`).
     pub taken: i64,
@@ -148,6 +149,18 @@ impl From<FetchRowView> for FetchView {
             finished_at: f.finished_at,
         }
     }
+}
+
+/// What one lead would cost before it exists (Add lead's "Find their number and email with
+/// Apollo", 17 Dec): nothing is spent and Apollo is not called.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ApolloRates {
+    /// `APOLLO_API_KEY` is set: false hides the tick.
+    pub set_up: bool,
+    /// Credits per email and per phone number.
+    pub rates: ApolloCredits,
+    /// As [`FetchPreview::phones_reachable`]: false finds the email only.
+    pub phones_reachable: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -236,6 +249,29 @@ async fn preview(
         sentence: cost_sentence(e.need_email as u64, e.need_phone as u64, rates),
         cap: MAX_PER_PRESS as i64,
         too_many: too_many(&t),
+        rates,
+        phones_reachable: state.config.public_origin(),
+    }))
+}
+
+/// Whether Apollo is set up and what a credit buys, for a lead not yet added. `sales.import`
+/// only (anyone else `404`); never calls Apollo.
+#[utoipa::path(
+    get, path = "/api/sales/apollo/rates", tag = "sales_imports", security(("session" = [])),
+    responses((status = 200, body = ApolloRates), (status = 404, description = "not_found"))
+)]
+async fn rates(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<ApolloRates>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let studio = user.0.studio_id;
+    let rates = with_user_read_only(&state.db, user.0.user_id, async |c| {
+        Ok::<_, ApiError>(db::sales::settings::get::<ApolloCreditsKey>(c, studio).await?)
+    })
+    .await?;
+    Ok(Json(ApolloRates {
+        set_up: state.sales.apollo.client.is_some(),
         rates,
         phones_reachable: state.config.public_origin(),
     }))
@@ -495,8 +531,9 @@ fn body_shape(body: Option<&serde_json::Value>) -> String {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(preview, start, get_fetch, import_fetch, numbers),
+    paths(rates, preview, start, get_fetch, import_fetch, numbers),
     components(schemas(
+        ApolloRates,
         FetchTargetBody,
         FetchBody,
         FetchPreview,

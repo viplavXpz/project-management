@@ -53,9 +53,9 @@
 		busy = true;
 		try {
 			const res = await sendJson(fetch, 'POST', `/api/sales/inbox/${item.person_id}/claim`);
-			if (res.status === 409) toast('Someone else has just claimed this person.', 'warning');
+			if (res.status === 409) toast('Someone else has just claimed this lead.', 'warning');
 			else if (!res.ok) throw new Error('claim');
-			else toast('This person is yours now.');
+			else toast('This lead is yours now.');
 			await invalidate('app:sales_inbox');
 		} catch {
 			toast('We could not claim that. Try again.', 'error');
@@ -83,7 +83,7 @@
 
 	{#if item.unassigned}
 		<div class="claim">
-			<p>Nobody has this person yet. Claim them to reply.</p>
+			<p>Nobody has this lead yet. Claim them to reply.</p>
 			{#if item.preview}<p class="preview">“{item.preview}”</p>{/if}
 		</div>
 	{:else if item.channels.length > 1}

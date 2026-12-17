@@ -258,7 +258,7 @@
 			testid="email-template-list"
 		>
 			{#snippet side()}<button type="button" class="btn quiet small" onclick={() => openAt(-1)} data-testid="email-add">Add a template</button>{/snippet}
-			{#snippet empty()}<EmptyState line="No templates yet. Add one to let the team send it from a person's Email tab." />{/snippet}
+			{#snippet empty()}<EmptyState line="No templates yet. Add one to let the team send it from the lead page's Email." />{/snippet}
 			{#each templates as t, i (t.id)}
 				<ListRow name={t.name} onopen={() => openAt(i)} selected={at === i} statusWidth="9rem" menu={menuFor(t, i)} testid="email-template-row">
 					{#snippet detail()}

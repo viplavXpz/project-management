@@ -25,9 +25,9 @@ export function assignBody(
 	return { person_ids: what.personIds ?? [], company_ids: what.companyIds ?? [], to: choice === POOL ? null : choice };
 }
 
-/** "2 people moved to Asha", "1 person is unassigned now". People only: a company has no owner. */
+/** "2 leads moved to Asha", "1 lead is unassigned now". Leads only: a company has no rep. */
 export function movedText(people: number, repName: string | null): string {
-	const what = `${people} ${people === 1 ? 'person' : 'people'}`;
+	const what = `${people} ${people === 1 ? 'lead' : 'leads'}`;
 	if (repName) return `${what} moved to ${repName}`;
 	return `${what} ${people === 1 ? 'is' : 'are'} unassigned now`;
 }

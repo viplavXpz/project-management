@@ -1084,7 +1084,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let mut lines = text.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "\"Name\",\"Job title\",\"Status\",\"Follow-up\",\"Rep\",\"Tries\""
+        "\"Name\",\"Job title\",\"Status\",\"Next action\",\"Rep\",\"Tries\""
     );
     // The formula is neutralised, the follow-up has its time, the status is its label, the
     // lead sees every owner.
@@ -1103,7 +1103,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let (st, body, _) = get_text(&h, w.lead, "/api/sales/people/export").await;
     assert_eq!(st, StatusCode::OK);
     assert!(body.contains(
-        "\"Name\",\"Company\",\"Job title\",\"Status\",\"Follow-up\",\"Last note\",\"Rep\""
+        "\"Name\",\"Company\",\"Job title\",\"Status\",\"Next action\",\"Last note\",\"Rep\""
     ));
     for bad in ["columns=their_time", "columns=nothing", "columns=name,name"] {
         let (st, b) = get(&h, w.lead, &format!("/api/sales/people/export?{bad}")).await;
@@ -1460,7 +1460,7 @@ async fn list_and_follow_up_edits_write_history_and_keep_the_status_rules(pool: 
             .await
             .iter()
             .any(|(k, s)| k == "change"
-                && s == "Follow-up changed from Sat 5 Dec to Thu 10 Dec 09:30")
+                && s == "Next action moved from Sat 5 Dec to Thu 10 Dec 09:30")
     );
     // A status that needs a date refuses to lose it: the same code as the status form.
     let (st, b) = patch(&h, w.rep_a, cb, json!({ "follow_up_on": null })).await;
@@ -1483,7 +1483,7 @@ async fn list_and_follow_up_edits_write_history_and_keep_the_status_rules(pool: 
         timeline_of(&h, un)
             .await
             .iter()
-            .any(|(_, s)| s.starts_with("Follow-up cleared"))
+            .any(|(_, s)| s.starts_with("Next action removed"))
     );
     // A save from a stale copy is refused.
     let (st, b) = send(

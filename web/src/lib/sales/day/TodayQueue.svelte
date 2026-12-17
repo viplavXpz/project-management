@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Today as one table (sales tables, Lane E): the rows in Today's own order under group rows
-	 * (Follow-ups due, Timed call-backs, Retries, Fresh, Done today), the People columns and filters,
+	 * (Next actions due, Timed call-backs, Retries, Fresh, Done today), the People columns and filters,
 	 * and the Call button last, outside the view. There is no sort: the order is what tells a rep who
 	 * to call next. A row whose status or date is changed here stays in place, marked "updated",
 	 * until Today is next read. Every name and Call link opens the lead in the calling layout
@@ -33,7 +33,7 @@
 	import OwnerCell from '$lib/sales/people/table/OwnerCell.svelte';
 	import StatusCell from '$lib/sales/people/table/StatusCell.svelte';
 	import { assignPerson, patchPerson, postStatus } from '$lib/sales/people/table/api';
-	import { type Choices, type CompanyValue, type FollowUpValue, type PersonRow, type StatusValue, patchField } from '$lib/sales/people/table/columns';
+	import { type Choices, type CompanyValue, type FollowUpValue, type PersonRow, type StatusValue, nextActionPatch, patchField } from '$lib/sales/people/table/columns';
 	import type { StatusDef } from '$lib/sales/people/types';
 	import type { CellContext, ColumnDef, EditorContext } from '$lib/ui/table/columns';
 	import { repZone } from '$lib/sales/rep-zone';
@@ -85,7 +85,7 @@
 		today: () => repZone.today()
 	});
 	const plain = untrack(() => todayColumns(ctx, () => localTime(zone)));
-	// The cells People draws for Status, Owner, Company, Numbers and Follow-up.
+	// The cells People draws for Status, Owner, Company, Numbers and Next action.
 	const drawn = $derived<Record<string, Partial<ColumnDef<TodayRow>>>>({
 		status: { cell: statusCell, editor: statusEditor },
 		owner: { editor: ownerEditor },
@@ -207,7 +207,7 @@
 				break;
 			}
 			case 'follow_up':
-				out = await patchPerson(row, { follow_up_on: (value as FollowUpValue).follow_up_on, follow_up_time: (value as FollowUpValue).follow_up_time });
+				out = await patchPerson(row, nextActionPatch(value as FollowUpValue));
 				break;
 			case 'list':
 				out = await patchPerson(row, { list_id: value ? String(value) : null });

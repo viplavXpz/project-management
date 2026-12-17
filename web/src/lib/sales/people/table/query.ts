@@ -171,7 +171,7 @@ export const TABLE_MESSAGES: Record<string, string> = {
 	forbidden: 'You do not have the right to do that.',
 	not_found: 'That is not there any more.',
 	stale: 'This changed while you were looking. It has been reloaded; try again.',
-	follow_up_date_required: 'This status needs a follow-up date.',
+	follow_up_date_required: 'This status needs a next action day.',
 	meeting_time_required: 'A meeting needs a time.',
 	reason_required: 'Choose why it is not going ahead.',
 	onboard_instead: 'Company onboarded is set by onboarding the company.',
@@ -188,8 +188,8 @@ export const TABLE_MESSAGES: Record<string, string> = {
 	changed_since: 'Some of these people changed since, so nothing was put back.',
 	already_undone: 'That was already undone.',
 	with_sales_team: 'This company is already with the sales team. Ask the sales lead.',
-	duplicate: 'You already have this person.',
-	phone_exists: 'This number is already on the person.',
+	duplicate: 'You already have this lead.',
+	phone_exists: 'This number is already on this lead.',
 	invalid_phone: 'Enter a phone number.'
 };
 

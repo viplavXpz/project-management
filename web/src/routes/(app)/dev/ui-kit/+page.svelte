@@ -7,6 +7,7 @@
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import ActionButton from '$lib/ui/ActionButton.svelte';
 	import List from '$lib/ui/List.svelte';
@@ -54,6 +55,13 @@
 	let dialogOpen = $state(false);
 	let dialogRole = $state('');
 	let dialogDay = $state('');
+	let dialogNote = $state('');
+	let dialogError = $state('');
+	function saveDialog(event: SubmitEvent) {
+		event.preventDefault();
+		dialogError = dialogRole ? '' : 'Choose a role.';
+		if (!dialogError) dialogOpen = false;
+	}
 	let popoverOpen = $state(false);
 	let pinOpen = $state(false);
 	let pin = $state({ x: 0, y: 0 });
@@ -74,15 +82,25 @@
 	<section aria-labelledby="k-dialog" data-testid="kit-dialog">
 		<h2 id="k-dialog">Dialog</h2>
 		<button type="button" class="btn" data-testid="open-dialog" onclick={() => (dialogOpen = true)}>Open dialog</button>
-		<Dialog bind:open={dialogOpen} title="Assign the review" description="Pick a role and a day. Escape closes this window.">
-			<label class="field-label" for="dlg-role">Role</label>
-			<Select id="dlg-role" bind:value={dialogRole} options={roles} />
-			<p class="label-gap"><span class="field-label" id="dlg-day-l">Day</span></p>
-			<DatePicker bind:value={dialogDay} label="Day" />
-			<div class="ui-dialog__actions">
-				<button type="button" class="btn quiet" onclick={() => (dialogOpen = false)}>Cancel</button>
-				<button type="button" class="btn" onclick={() => (dialogOpen = false)}>Save</button>
-			</div>
+		<!-- The form dialog as every screen builds it (17 Dec): Field (label on top, the error under
+		     it), ui-form, the action row (Cancel, then the one filled button), and `dirty` so typed
+		     words are not thrown away by Escape. -->
+		<Dialog bind:open={dialogOpen} title="Assign the review" description="Pick a role and a day. Escape closes this window." dirty={dialogNote.trim() !== ''}>
+			<form class="ui-form" novalidate onsubmit={saveDialog}>
+				<Field label="Role" error={dialogError}>
+					{#snippet children(a)}<Select bind:value={dialogRole} options={roles} {...a.kit} />{/snippet}
+				</Field>
+				<Field label="Day" width="date" optional>
+					{#snippet children(a)}<DatePicker bind:value={dialogDay} label="Day" {...a.kit} />{/snippet}
+				</Field>
+				<Field label="Note" width="full" optional hint="The artist sees it with the review.">
+					{#snippet children(a)}<textarea class="input" rows="2" bind:value={dialogNote} {...a.input}></textarea>{/snippet}
+				</Field>
+				<div class="ui-dialog__actions">
+					<button type="button" class="btn quiet" onclick={() => (dialogOpen = false)}>Cancel</button>
+					<button type="submit" class="btn">Save</button>
+				</div>
+			</form>
 		</Dialog>
 	</section>
 
@@ -273,9 +291,6 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 		align-items: center;
-	}
-	.label-gap {
-		margin: var(--space-3) 0 0;
 	}
 	.stage {
 		width: 100%;

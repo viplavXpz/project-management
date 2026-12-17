@@ -50,9 +50,9 @@
 	async function claim(personId: string) {
 		try {
 			const res = await sendJson(fetch, 'POST', `/api/sales/inbox/${personId}/claim`);
-			if (res.status === 409) toast('Someone else has just claimed this person.', 'warning');
+			if (res.status === 409) toast('Someone else has just claimed this lead.', 'warning');
 			else if (!res.ok) throw new Error('claim');
-			else toast('This person is yours now.');
+			else toast('This lead is yours now.');
 			await invalidate('app:sales_inbox');
 		} catch {
 			toast('We could not take that one. Try again.', 'error');

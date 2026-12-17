@@ -104,12 +104,12 @@ describe("Today's list as one queue", () => {
 			{ key: 'fresh', items: [item('c'), item('d')] }
 		]));
 		expect(q.map((r) => [r.id, r.section])).toEqual([
-			['a', 'Follow-ups due'],
+			['a', 'Next actions due'],
 			['b', 'Try again'],
 			['c', 'Fresh'],
 			['d', 'Fresh']
 		]);
-		expect(q[0]).toEqual({ id: 'a', name: 'a', company: 'a Co', section: 'Follow-ups due', done: false });
+		expect(q[0]).toEqual({ id: 'a', name: 'a', company: 'a Co', section: 'Next actions due', done: false });
 	});
 	it("ticks the people called today, and lists the ones no longer in a section under Done today, last, as Today does", () => {
 		const q = queueOf(today([{ key: 'retry', items: [item('b')] }, { key: 'fresh', items: [item('c')] }], [item('b'), item('x')]));

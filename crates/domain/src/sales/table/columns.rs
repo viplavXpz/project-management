@@ -102,7 +102,7 @@ pub const PEOPLE: [Column; 27] = [
     col("job_title", "Job title", Text),
     col("status", "Status", Choice),
     col("stage", "Stage", Choice),
-    col("follow_up", "Follow-up", Date),
+    col("follow_up", "Next action", Date),
     col("last_note", "Last note", Text),
     col("tries", "Tries", Number),
     col("last_activity", "Last activity", Date),
@@ -140,7 +140,7 @@ pub const FILTER_ONLY: [Column; 3] = [
         exportable: false,
         ..col("has_number", "Has number", YesNo)
     },
-    // What a next action waits for (CRM feedback, 14 Dec); shown inside the Follow-up cell.
+    // What a next action waits for (CRM feedback, 14 Dec); shown inside the Next action cell.
     Column {
         is_column: false,
         sortable: false,

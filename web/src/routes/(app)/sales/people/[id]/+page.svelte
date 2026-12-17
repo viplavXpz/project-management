@@ -21,7 +21,7 @@
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
-	import { clearToasts } from '$lib/ui/toast.svelte';
+	import { clearToasts, toast } from '$lib/ui/toast.svelte';
 	import { flagKeyboard } from '$lib/ui/keyboard';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
@@ -36,6 +36,7 @@
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
 	import SendBrochure from '$lib/sales/google/SendBrochure.svelte';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
+	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
 	import { callTone, lastNote, nextStep, summaryNext } from '$lib/sales/people/lead';
@@ -44,6 +45,7 @@
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonForm from '$lib/sales/people/PersonForm.svelte';
+	import { addedText } from '$lib/sales/people/add-lead';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
 	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
@@ -87,10 +89,14 @@
 	let bookOpen = $state(false);
 	let booked = $state(0);
 	let editOpen = $state(false);
-	let editAt = $state<'contact' | null>(null);
+	let editAt = $state<'contact' | 'company' | null>(null);
 	let keysOpen = $state(false);
 	let addingLead = $state(false);
 	let brochure: ReturnType<typeof SendBrochure> | undefined = $state();
+	// "Find number and email" (Apollo) for this one lead (17 Dec): the sales lead and Admins, who
+	// may spend credits (`sales.import`); the cost is shown before anything is spent.
+	const canFind = $derived((data.me.sales_caps ?? []).includes('sales.import'));
+	let finder: ReturnType<typeof ApolloFetchButton> | undefined = $state();
 
 	// ---- Phone or laptop: the phone's tabs and bar.
 	let narrow = $state(false);
@@ -342,7 +348,7 @@
 	const city = $derived((person.location ?? '').split(',')[0]?.trim() ?? '');
 	const metaTail = $derived([city, canSeeAll ? `Rep: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
 
-	function edit(at?: 'contact') {
+	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
 		editOpen = true;
 	}
@@ -354,6 +360,7 @@
 			? { label: 'Send brochure (no file yet)', disabled: true }
 			: { label: 'Send brochure', onselect: () => void brochure?.start() },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
+		...(canFind ? [{ label: 'Find number and email', onselect: () => void finder?.ask() }] : []),
 		{ label: 'Edit details', onselect: () => edit() },
 		...(person.company_id ? [{ label: `Add lead at ${person.company_name ?? 'this company'}`, onselect: () => (addingLead = true) }] : []),
 		...(narrow ? [] : [{ label: 'Keyboard keys', onselect: () => (keysOpen = true) }])
@@ -499,9 +506,22 @@
 {/if}
 <BookMeeting personId={person.id} bind:open={bookOpen} button={false} onbooked={() => booked++} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
+{#if canFind}
+	<ApolloFetchButton bind:this={finder} target={{ person_ids: [person.id] }} button={false} title="Find number and email" onstarted={reload} />
+{/if}
 <SendBrochure bind:this={brochure} personId={person.id} button={false} ready={person.brochure_ready !== false} />
 {#if person.company_id}
-	<PersonForm bind:open={addingLead} companyId={person.company_id} companyName={person.company_name ?? 'this company'} onsaved={(id) => goto(`/sales/people/${id}`)} />
+	<!-- Added from a lead page: the rep is usually mid-call with the colleague, so the page stays
+	     and says so, with the new lead a click away (17 Dec). -->
+	<PersonForm
+		bind:open={addingLead}
+		companyId={person.company_id}
+		companyName={person.company_name ?? 'this company'}
+		onsaved={(id, name) => {
+			toast(addedText(name), { link: { label: 'Open', href: `/sales/people/${id}` } });
+			reload();
+		}}
+	/>
 {/if}
 
 <!-- The person's details, edited in place (the Details tab's fields, 16 Dec). -->
@@ -509,9 +529,14 @@
 	bind:open={editOpen}
 	title="Edit {person.name}"
 	size="lg"
-	initialFocus={() => (editAt === 'contact' ? document.querySelector<HTMLElement>('[data-testid="opt-dnc"]') : null)}
+	initialFocus={() =>
+		editAt === 'contact'
+			? document.querySelector<HTMLElement>('[data-testid="opt-dnc"]')
+			: editAt === 'company'
+				? document.querySelector<HTMLElement>('[data-testid="edit-company-input"]')
+				: null}
 >
-	<PersonHeader {person} part="fields" />
+	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (editOpen = false)} data-testid="edit-done">Done</button>
 	</div>

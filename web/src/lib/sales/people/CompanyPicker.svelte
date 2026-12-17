@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The Company field of Add person (review 9.3): type to see the companies that match, pick one,
+	 * The Company field of Add lead and Edit (review 9.3): type to see the companies that match, pick one,
 	 * or choose the explicit "Create new company 'Nord'" row, so a typo never makes a second company
 	 * next to "Nord Home" without the person seeing it. The same search as the table's Company cell.
 	 *
@@ -29,6 +29,7 @@
 		createNew?: boolean;
 		matches?: boolean;
 		id?: string;
+		'aria-label'?: string;
 		'aria-describedby'?: string;
 		'aria-invalid'?: 'true';
 		'data-testid'?: string;
@@ -120,7 +121,7 @@
 		}
 	}
 
-	const hint = (c: Found) => (c.people_count !== undefined ? `${c.people_count} ${c.people_count === 1 ? 'person' : 'people'}` : '');
+	const hint = (c: Found) => (c.people_count !== undefined ? `${c.people_count} ${c.people_count === 1 ? 'lead' : 'leads'}` : '');
 </script>
 
 <div class="picker">

@@ -120,8 +120,8 @@
 				</SettingRow>
 			</div>
 			<div class="rows" data-testid="rule-late">
-				<SettingRow label="Flag a rep with more than" hint="Late follow-ups before a rep is flagged." error={problems?.lateFollowUps || null}>
-					{#snippet children(a)}<UnitBox unit="late follow-ups" bind:value={form!.lateFollowUps} min={0} {...a.input} data-testid="board-late" />{/snippet}
+				<SettingRow label="Flag a rep with more than" hint="Late next actions before a rep is flagged." error={problems?.lateFollowUps || null}>
+					{#snippet children(a)}<UnitBox unit="late next actions" bind:value={form!.lateFollowUps} min={0} {...a.input} data-testid="board-late" />{/snippet}
 				</SettingRow>
 			</div>
 			<h2 class="h">Warn the team</h2>

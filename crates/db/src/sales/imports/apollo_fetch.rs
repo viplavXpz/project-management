@@ -43,8 +43,9 @@ pub struct Eligible {
     /// Leads of the target the caller can see.
     pub considered: i64,
     /// Left out: no Apollo id (they came from a file), nothing Apollo can match them by surely
-    /// (no person id and no LinkedIn address: imported before 16 Dec, import the list again), or
-    /// do-not-contact.
+    /// (no person id and no LinkedIn address: imported before 16 Dec, import the list again; or
+    /// added by hand with no LinkedIn), or do-not-contact. A lead added by hand (no import) is
+    /// found by its LinkedIn address alone (Add lead, 17 Dec).
     pub skipped: i64,
     /// Leads that need something, past the first [`MAX_PER_PRESS`] (an import's next press).
     pub more: i64,
@@ -75,9 +76,13 @@ pub async fn eligible(
               or ($2::uuid[] is not null and p.id = any($2)) \
          ) \
          select t.id, \
-           (t.apollo_id is not null and btrim(t.apollo_id) <> '' and not t.do_not_contact \
-            and (btrim(coalesce(t.apollo_person_id, '')) <> '' \
-                 or btrim(coalesce(t.linkedin_url, '')) <> '')), \
+           (not t.do_not_contact and ( \
+              (t.apollo_id is not null and btrim(t.apollo_id) <> '' \
+               and (btrim(coalesce(t.apollo_person_id, '')) <> '' \
+                    or btrim(coalesce(t.linkedin_url, '')) <> '')) \
+              or (btrim(coalesce(t.linkedin_url, '')) <> '' \
+                  and not exists (select 1 from app.sales_people_imports pi \
+                                  where pi.person_id = t.id)))), \
            (t.email is null and not exists ( \
               select 1 from app.sales_apollo_fetch_people fp \
               join app.sales_apollo_fetches f on f.id = fp.fetch_id \

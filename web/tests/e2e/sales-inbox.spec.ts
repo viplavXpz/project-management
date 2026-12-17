@@ -165,7 +165,7 @@ test('an unknown caller needs a Claim, and the second rep is told someone else h
 	await page.getByTestId('inbox-claim').click();
 	await expect(page.getByTestId('wa-composer')).toBeVisible();
 	await page2.getByTestId('inbox-claim').click();
-	await expect(page2.getByText('Someone else has just claimed this person.')).toBeVisible();
+	await expect(page2.getByText('Someone else has just claimed this lead.')).toBeVisible();
 	await other.close();
 });
 

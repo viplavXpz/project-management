@@ -11,13 +11,13 @@ describe('the Check column', () => {
 
 	it('names each flag in words', () => {
 		expect(checkText(rep({ flags: ['pickup_far_below_team'] }))).toBe('Pick-up rate far below team');
-		expect(checkText(rep({ flags: ['behind_on_follow_ups'] }))).toBe('Behind on follow-ups');
+		expect(checkText(rep({ flags: ['behind_on_follow_ups'] }))).toBe('Behind on next actions');
 		expect(checkKind(rep({ flags: ['behind_on_follow_ups'] }))).toBe('at_risk');
 	});
 
 	it('joins both flags in one sentence', () => {
 		expect(checkText(rep({ flags: ['pickup_far_below_team', 'behind_on_follow_ups'] }))).toBe(
-			'Pick-up rate far below team, behind on follow-ups'
+			'Pick-up rate far below team, behind on next actions'
 		);
 	});
 
@@ -87,7 +87,7 @@ describe('the Check column says why (screen review 09, Team 1)', () => {
 		expect(checkReason(base)).toBe('No calls yet today');
 	});
 	it('writes_the_numbers_behind_a_flag', () => {
-		expect(checkReason({ ...base, flags: ['pickup_far_below_team', 'behind_on_follow_ups'] as never, dials_today: 9 })).toBe("Pick-up rate 12% against the team's 40%. 3 late follow-ups");
+		expect(checkReason({ ...base, flags: ['pickup_far_below_team', 'behind_on_follow_ups'] as never, dials_today: 9 })).toBe("Pick-up rate 12% against the team's 40%. 3 late next actions");
 	});
 	it('uses_the_expected_count_when_the_server_gives_it', () => {
 		expect(checkReason({ ...base, dials_today: 4, called_today: 12, expected_called_by_now: 40 })).toBe('12 of 50 called, 40 expected by now');

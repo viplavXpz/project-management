@@ -86,7 +86,8 @@
 	.chip {
 		display: inline-flex;
 		align-items: center;
-		min-height: 32px;
+		/* The control scale (17 Dec): 36 px, 44 px on touch (was a fixed 32 px). */
+		min-height: var(--hit);
 		border: 1px solid var(--control-line);
 		border-radius: var(--radius-round);
 		background: var(--surface-2);
@@ -94,7 +95,8 @@
 		color: var(--text-strong);
 	}
 	.chip button {
-		min-height: 32px;
+		/* Inside the chip's 1 px border: the chip itself is the size. */
+		min-height: calc(var(--hit) - 2px);
 		border: 0;
 		background: transparent;
 		color: inherit;
@@ -109,7 +111,7 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-width: 32px;
+		min-width: calc(var(--hit) - 2px);
 		padding: 0;
 		border-radius: 0 var(--radius-round) var(--radius-round) 0;
 	}

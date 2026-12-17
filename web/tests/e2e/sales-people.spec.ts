@@ -220,7 +220,7 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	const save = page.getByTestId('outcome-form').getByTestId('wrapup-save');
 	await expect(save).toHaveAttribute('aria-disabled', 'true');
 	await save.click({ force: true });
-	await expect(page.getByText('Pick the day to follow up.')).toBeVisible();
+	await expect(page.getByText('Pick the next action’s day.')).toBeVisible();
 });
 
 test.describe('a rep in London', () => {

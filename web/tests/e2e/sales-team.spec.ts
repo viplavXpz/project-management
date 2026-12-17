@@ -71,7 +71,7 @@ test('the board has the columns Called, Pick-up, Meetings and Check (finding 14)
 	expect(cells).toEqual(heads.slice(1, 4));
 });
 
-test('a rep with too many late follow-ups is flagged @integration', async ({ page, browser }) => {
+test('a rep with too many late next actions is flagged @integration', async ({ page, browser }) => {
 	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id).slice(0, 6);
 	await signInAs(page, f.rep_a.email);
 	await lateFollowUps(page, mine.map((p) => p.id));
@@ -81,7 +81,7 @@ test('a rep with too many late follow-ups is flagged @integration', async ({ pag
 	await hydrated(lead);
 	const row = lead.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
 	// UX 7.1: it may also be behind on calls; the follow-ups are named either way.
-	await expect(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on follow-ups/);
+	await expect(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on next actions/);
 	await expect(lead.getByTestId('board-alerts')).toBeVisible();
 });
 

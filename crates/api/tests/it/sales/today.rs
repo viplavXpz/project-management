@@ -205,7 +205,7 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
         .collect();
     assert_eq!(keys, ["replied", "due", "timed", "retry", "fresh"]);
     assert_eq!(body["sections"][0]["label"], json!("Replied"));
-    assert_eq!(body["sections"][1]["label"], json!("Follow-ups due"));
+    assert_eq!(body["sections"][1]["label"], json!("Next actions due"));
     assert_eq!(names(&body, "due"), ["Late Three", "Late Two", "Due Today"]);
     assert_eq!(names(&body, "timed"), ["Timed Early", "Timed Late"]);
     assert_eq!(

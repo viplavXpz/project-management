@@ -11,7 +11,9 @@ The words people read on screen. Code identifiers and API fields keep their old 
 | The page of the reps' day | **Team board** | Team | Sales team › Team board |
 | Who is in sales, and each rep's settings | **Sales team** | Team | Settings › Sales › Sales team |
 | A business (prospect or client) | **Company**; "client" or "prospect" is its stage | Client (as the record), account | New project's "Company" field, Settings › Client companies, "Add company" |
-| The rep responsible for a lead | **Rep** | Owner | Leads' "Rep" column, the lead page's "Rep:", Parked's "Rep:" |
+| The rep responsible for a lead | **Rep** | Owner | Leads' "Rep" column, the lead page's "Rep:", Parked's "Rep:", Add lead's "Rep" |
+| What happens next with a lead: the day (and time), Call / Email / WhatsApp, what we are waiting for | **Next action** (17 Dec) | Follow-up, follow up | Leads' "Next action" column and filter, Set next action, Add lead, the outcome form, Today's "Next actions due", the company page's Leads, the CSV export |
+| A lead someone typed in (not imported) | Source **Added by hand** (17 Dec) | manual | The brief's "Came from", Leads' "Source" |
 | A planned step of a project | **Milestone** | job | Plan, Overview, Schedule |
 | A piece of a milestone | **Task** | job | My work, Schedule |
 | Giving a milestone or task to someone else | **Reassign** | Give a job away / to someone else | Home, Schedule |
@@ -20,6 +22,9 @@ The words people read on screen. Code identifiers and API fields keep their old 
 | How many review rounds a project includes (studio side) | **Review rounds** | Feedback rounds | New project, project Details, Review rounds panel |
 | Where a new project's milestones come from | **Plan template** | Template, Plan | New project |
 | A project's type ("Product film") | **Kind of project** | Kind of job | New project, project Details |
+
+A follow-up *message* (the WhatsApp or email sent after a call, "Use for follow-ups" on a template)
+keeps its name: it is a message, not the lead's next action.
 
 The client's own screens keep "Feedback rounds": it is the word the client uses for sending
 feedback, and the client never sees the studio's "Review rounds".

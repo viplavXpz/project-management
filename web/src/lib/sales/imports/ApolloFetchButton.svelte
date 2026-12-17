@@ -3,7 +3,8 @@
 	 * "Find numbers and emails" (Apollo): asks the server what a press would take and cost, shows
 	 * it ("12 leads have no email, 30 have no number. Up to 12 email credits and 240 phone
 	 * credits…"), then Find both, Emails only or Cancel. The search runs in the background.
-	 * Used on an Apollo import's page and in the People table's bulk bar.
+	 * Used on an Apollo import's page, in the People table's bulk bar, and (17 Dec) in the lead
+	 * page's "…" menu for one lead (`button={false}`: the menu calls `ask()`).
 	 */
 	import { postJson } from '$lib/api/client';
 	import ActionButton from '$lib/ui/ActionButton.svelte';
@@ -18,12 +19,18 @@
 		target,
 		notSetUp = false,
 		look = 'quiet',
+		button = true,
+		title = 'Find numbers and emails',
 		onstarted
 	}: {
 		target: FetchTarget;
 		/** Known up front (from the setup checklist): the button is greyed and says why. */
 		notSetUp?: boolean;
 		look?: 'main' | 'quiet' | 'text';
+		/** False: no button of its own; a menu item calls `ask()`. */
+		button?: boolean;
+		/** The dialog's title ("Find number and email" for one lead). */
+		title?: string;
 		onstarted?: (v: FetchView) => void;
 	} = $props();
 
@@ -40,7 +47,8 @@
 		}
 	}
 
-	async function ask() {
+	/** What a press would cost, in the dialog (or the refusal, said in a toast for leads). */
+	export async function ask() {
 		if (busy) return;
 		busy = true;
 		message = '';
@@ -48,7 +56,7 @@
 			const res = await postJson(fetch, '/api/sales/apollo/fetch/preview', target);
 			if (!res.ok) {
 				const sentence = fetchRefusal(await codeOf(res));
-				if ('person_ids' in target) toast(sentence, 'error');
+				if ('person_ids' in target || !button) toast(sentence, 'error');
 				else message = sentence;
 				return;
 			}
@@ -85,6 +93,7 @@
 	const nothing = $derived(!!preview && (preview.too_many || preview.taken === 0));
 </script>
 
+{#if button}
 <span class="apollo-fetch">
 	{#if notSetUp}
 		<button type="button" class="btn {look === 'main' ? '' : look}" aria-disabled="true" aria-describedby="apollo-off-why" data-testid="apollo-fetch">Find numbers and emails</button>
@@ -102,8 +111,9 @@
 	{/if}
 	{#if message && !open}<span class="msg" role="alert" data-testid="apollo-fetch-message">{message}</span>{/if}
 </span>
+{/if}
 
-<Dialog bind:open title="Find numbers and emails" size="sm" dismissible={!busy} class="apollo-fetch-dialog">
+<Dialog bind:open {title} size="sm" dismissible={!busy} class="apollo-fetch-dialog">
 	{#if preview}
 		{#if preview.too_many}
 			<p data-testid="apollo-fetch-cost">{fetchRefusal('too_many')}</p>

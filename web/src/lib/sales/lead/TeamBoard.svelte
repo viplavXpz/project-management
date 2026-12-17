@@ -59,7 +59,7 @@
 			{#snippet status()}
 				<span class="check">
 				{#if !rep.away_today && rep.flags.includes('behind_on_follow_ups')}
-					<a class="late" href={lateListHref(rep)} title="See {rep.name}'s late follow-ups">
+					<a class="late" href={lateListHref(rep)} title="See {rep.name}'s late next actions">
 						<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
 					</a>
 				{:else}

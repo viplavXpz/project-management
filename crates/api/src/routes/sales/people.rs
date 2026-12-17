@@ -165,7 +165,7 @@ fn patch_fail(e: PatchError) -> Fail {
         PatchError::NameTaken => coded(StatusCode::CONFLICT, "name_taken"),
         PatchError::FollowUpRequired => unprocessable_msg(
             "follow_up_date_required",
-            "This status needs a follow-up date.",
+            "This status needs a next action day.",
         ),
         PatchError::LeadClosed => unprocessable("lead_closed"),
         PatchError::LeadParked => unprocessable("lead_parked"),
@@ -212,7 +212,7 @@ fn wrap_up_fail(e: WrapUpFail) -> Fail {
 
 fn status_sentence(code: &str) -> &'static str {
     match code {
-        "follow_up_date_required" => "This status needs a follow-up date.",
+        "follow_up_date_required" => "This status needs a next action day.",
         "meeting_time_required" => "A meeting needs a time.",
         "onboard_instead" => "Company onboarded is set by onboarding the company.",
         _ => "That change could not be made.",
@@ -982,6 +982,36 @@ pub struct CreatePerson {
     /// (review 9.4).
     #[serde(default)]
     pub check_phones: bool,
+    /// The rep who gets the lead (Add lead, 17 Dec): only with `sales.assign` (the sales lead,
+    /// Admins; anyone else `404`), and only a sales rep (`422 not_a_rep`). Left out or `null`:
+    /// the creator's own lead, or for the sales lead and Admins the unassigned pool, as before.
+    pub owner_id: Option<Uuid>,
+    /// A list for the lead (the pool's top-up reads lists in order): only with `sales.assign`
+    /// (anyone else `404`); a list that does not exist `404`.
+    pub list_id: Option<Uuid>,
+    /// Where the lead came from ("Referral"), at most 500 characters; left out or empty:
+    /// "Added by hand".
+    pub data_source: Option<String>,
+    /// The lead's first note (Activity, and the brief's "Last note"), at most 4,000 characters.
+    pub note: Option<String>,
+    /// What is known of the company named in `company_name` when it is new (a company that
+    /// exists keeps its own facts).
+    pub company: Option<NewLeadCompany>,
+    /// Refuse a new company whose name is near one the caller sees (`409 similar` with its
+    /// `id` and `name`, as Add company): Add lead asks "Looks like Nord Home. Use that?", then
+    /// sends again without this to keep the new name.
+    #[serde(default)]
+    pub check_company: bool,
+}
+
+/// A new company's facts, given with its first lead.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewLeadCompany {
+    pub website: Option<String>,
+    pub location: Option<String>,
+    /// A two-letter country code ("IN"); left out, the location's country when it names one.
+    pub country: Option<String>,
 }
 
 /// A next action given with a new lead.
@@ -1025,9 +1055,10 @@ fn new_country(phones: &[record::ParsedPhone], location: Option<&str>) -> Option
     post, path = "/api/sales/people", tag = "sales",
     security(("session" = [])),
     request_body = CreatePerson,
-    responses((status = 201, body = IdResponse), (status = 404),
-              (status = 409, description = "duplicate (names the person) or with_sales_team"),
-              (status = 422))
+    responses((status = 201, body = IdResponse),
+              (status = 404, description = "the company or list is gone, or owner_id / list_id without sales.assign"),
+              (status = 409, description = "duplicate (names the person), with_sales_team, or similar (with check_company: names the near company)"),
+              (status = 422, description = "invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long"))
 )]
 async fn create_person(
     State(state): State<AppState>,
@@ -1066,6 +1097,33 @@ async fn create_person(
         return Err(unprocessable("phone_not_valid"));
     }
     let location = text_field(&b.location, "invalid_location")?;
+    // Giving the lead to a rep, or a list, is the sales lead's (as Move to… and the List cell).
+    if (b.owner_id.is_some() || b.list_id.is_some()) && !can(&p, Cap::SalesAssign, None) {
+        return Err(not_found());
+    }
+    let data_source = text_field(&b.data_source, "invalid_data_source")?;
+    let note = match &b.note {
+        None => None,
+        Some(n) => record::clean_text(n, NOTE_MAX_CHARS)
+            .map_err(|Invalid| unprocessable("invalid_note"))?,
+    };
+    let facts = match &b.company {
+        None => write::CompanyFacts::default(),
+        Some(f) => {
+            let location = text_field(&f.location, "invalid_company_location")?;
+            let country = opt_country(&f.country)?.flatten().or_else(|| {
+                location
+                    .as_deref()
+                    .and_then(record::country_from_location)
+                    .map(str::to_string)
+            });
+            write::CompanyFacts {
+                website: text_field(&f.website, "invalid_website")?,
+                location,
+                country,
+            }
+        }
+    };
     let new = NewPerson {
         name,
         company,
@@ -1085,10 +1143,23 @@ async fn create_person(
                     .map_err(|_| unprocessable("waiting_for_too_long"))?,
             }),
         },
+        owner: b.owner_id.map(UserId),
+        list: b.list_id,
+        data_source,
+        note,
+        company_facts: facts,
+        check_company: b.check_company,
     };
     let actor = actor_of(&p);
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
+        // Only a sales rep may receive a lead (as Move to…).
+        if let Some(rep) = new.owner {
+            let reps = db::sales::access::sales_reps(c, p.studio_id).await?;
+            if !reps.iter().any(|r| r.user_id == rep) {
+                return Err(unprocessable("not_a_rep"));
+            }
+        }
         write::create_person(c, &actor, &new, now)
             .await
             .map_err(create_fail)
@@ -1157,8 +1228,8 @@ pub struct PatchPerson {
     pub do_not_contact: Option<bool>,
     pub whatsapp_opt_out: Option<bool>,
     pub email_opt_out: Option<bool>,
-    /// An existing company of the caller's (a rep: one they own); `null` removes the company.
-    /// The sales lead may choose any: the person then goes to that company's owner.
+    /// An existing company the caller sees; `null` removes the company. A company has no owner
+    /// (15 Dec): the lead's rep stays the same.
     #[serde(default, deserialize_with = "crate::routes::milestones::present")]
     #[schema(value_type = Option<Uuid>)]
     pub company_id: Option<Option<Uuid>>,
@@ -2369,6 +2440,7 @@ async fn statuses(
         CountriesInUse,
         IdResponse,
         CreatePerson,
+        NewLeadCompany,
         NextActionBody,
         domain::sales::status::FollowUpAction,
         PatchPerson,

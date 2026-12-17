@@ -200,6 +200,10 @@ test('at phone width the phone state is in More, not over the page, and the outc
 	await callingOn(request, f.rep_a.id);
 	await fakeSoftphone(page);
 	await page.route('tel:*', (r) => r.abort());
+	// Opening a short Today asks for fresh leads; the top-up's reload ("+6 new leads added") could
+	// move the rows while each is scrolled into view and checked. Only where they stand is checked
+	// here: Today's own tests cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);

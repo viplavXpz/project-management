@@ -62,7 +62,7 @@
 		onsetnext: () => void;
 		onbook: () => void;
 		/** Open Edit details (`contact`: at the contact switches). */
-		onedit: (at?: 'contact') => void;
+		onedit: (at?: 'contact' | 'company') => void;
 		/** A meeting was just booked: the meeting line reads again. */
 		booked?: number;
 		/** The outcome card is open: the next action changes when it is saved. */
@@ -242,7 +242,7 @@
 		{:else if person.company_name}
 			<div class="cohd"><b>{person.company_name}</b></div>
 		{:else}
-			<p class="s none">No company yet. <button type="button" class="link" onclick={() => onedit()}>Add one</button></p>
+			<p class="s none">No company yet. <button type="button" class="link" onclick={() => onedit('company')} data-testid="brief-add-company">Add one</button></p>
 		{/if}
 	</section>
 </div>

@@ -3,7 +3,7 @@
  *
  * The page keeps reading Today's own answer (`GET /api/sales/today`): its sections in Today's
  * order, then the people called today. Here that answer becomes one flat list of rows, each
- * marked with its section, which `DataTable` draws as group rows ("Follow-ups due", ...). The
+ * marked with its section, which `DataTable` draws as group rows ("Next actions due", ...). The
  * order is the server's and is never changed here: there is no sort.
  */
 import { doneLine } from '../today';
@@ -14,7 +14,7 @@ import type { DoneItem, Today, TodayItem } from '../types';
 export const SECTION_LABELS: Record<string, string> = {
 	// D1 (owner, 16 Dec): people who wrote back, first.
 	replied: 'Replied',
-	due: 'Follow-ups due',
+	due: 'Next actions due',
 	timed: 'Timed call-backs',
 	retry: 'Try again',
 	fresh: 'Fresh',

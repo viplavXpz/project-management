@@ -38,7 +38,7 @@ export function isShort(today: Listed): boolean {
 const HEADINGS: Record<string, string> = {
 	replied: 'Replied',
 	// One name with Today's table (review 8.8).
-	due: 'Follow-ups due',
+	due: 'Next actions due',
 	timed: 'Timed call-backs',
 	retry: 'Try again',
 	fresh: 'Fresh'
@@ -138,11 +138,11 @@ export function triesLine(tries: number, max: number | null | undefined): string
 	return tries > 0 && max ? `${tries} of ${max}` : '';
 }
 
-/** What a person called today was set to: "Call back, follow up Mon 14 Dec, 10:30". */
+/** What a lead called today was set to: "Call back, next action Mon 14 Dec, 10:30". */
 export function doneLine(d: { status_label?: string | null; follow_up_on?: string | null; follow_up_time?: string | null }): string {
 	if (!d.status_label) return '';
 	if (!d.follow_up_on) return d.status_label;
-	return `${d.status_label}, follow up ${dayAndClock(d.follow_up_on, d.follow_up_time)}`;
+	return `${d.status_label}, next action ${dayAndClock(d.follow_up_on, d.follow_up_time)}`;
 }
 
 /** The first person in the queue other than `current`: where Save and next goes after an outcome

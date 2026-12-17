@@ -18,6 +18,8 @@
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import { countryNameOf, countryOptions } from '$lib/sales/people/local-time';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
@@ -85,8 +87,19 @@
 	]);
 
 	const hasDetails = $derived(
-		company.can.edit_details || !!company.website || !!company.location || !!company.linkedin_url || !!company.phone || !!company.founded_year
+		company.can.edit_details || !!company.website || !!company.location || !!company.country || !!company.linkedin_url || !!company.phone || !!company.founded_year
 	);
+	// The country (17 Dec: the record, the Companies table and the PATCH had it, the page did
+	// not), chosen by its name from the list as on Edit lead; saved on a choice. A refused change
+	// shows the country held again.
+	const countries = $derived(countryOptions(company.country));
+	let countryDraw = $state(0);
+	async function setCountry(code: string) {
+		if (!code || code === company.country) return;
+		const r = await mutator.run(() => patcher.patch({ country: code }), { done: 'Country changed', messages: COMPANY_PAGE_MESSAGES });
+		if (r.status !== 'ok') countryDraw++;
+	}
+
 	/** The founded year as typed: a year, empty to clear; anything else the server refuses
 	 *  (`invalid_founded_year`, said under the field). */
 	const founded = (v: string) => {
@@ -140,6 +153,18 @@
 		<div>
 			<dt>Location</dt>
 			<dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add location" readonly={!company.can.edit_details} save={detail('location')} messages={COMPANY_PAGE_MESSAGES} /></dd>
+		</div>
+		<div>
+			<dt>Country</dt>
+			<dd>
+				{#if company.can.edit_details}
+					{#key countryDraw}
+						<Select label="Country" value={company.country ?? ''} options={countries} placeholder="Add country" onValueChange={setCountry} testid="company-country" />
+					{/key}
+				{:else}
+					<span data-testid="company-country">{countryNameOf(company.country) || company.country || ''}</span>
+				{/if}
+			</dd>
 		</div>
 		<!-- Apollo's free facts (16 Dec), or a person's own: a person's value is never replaced by an import. -->
 		<div>

@@ -588,8 +588,8 @@
 			{#if chosen && needsDetail}
 				<div class="detail" data-testid="status-detail">
 					{#if chosen.needs_follow_up}
-						<div class="row" role="group" aria-label="Follow up">
-							<span class="label">Follow up</span>
+						<div class="row" role="group" aria-label="Next action">
+							<span class="label">Next action</span>
 							<div class="chips">
 								{#each chips as c, i (c.id)}
 									<button
@@ -603,10 +603,10 @@
 										{#if i < 2}<kbd class="hint" aria-hidden="true">{i === 0 ? 'L' : 'T'}</kbd>{/if}
 									</button>
 								{/each}
-								<DatePicker value={input.followUpOn} onValueChange={setDay} label="Follow-up day" min={today} {today} placeholder="Pick a date" />
+								<DatePicker value={input.followUpOn} onValueChange={setDay} label="Next action day" min={today} {today} placeholder="Pick a date" />
 								{#if !laterNow}
 									<div class="time">
-										<Select bind:value={input.followUpTime} label="Follow-up time" placeholder="Any time" options={times} testid="follow-up-time" />
+										<Select bind:value={input.followUpTime} label="Next action time" placeholder="Any time" options={times} testid="follow-up-time" />
 									</div>
 								{/if}
 							</div>

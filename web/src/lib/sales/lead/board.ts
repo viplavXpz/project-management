@@ -12,7 +12,7 @@ export type RepFlag = components['schemas']['RepFlag'] | 'behind_on_calls';
 const FLAG_WORDS: Record<RepFlag, string> = {
 	behind_on_calls: 'Behind on calls',
 	pickup_far_below_team: 'Pick-up rate far below team',
-	behind_on_follow_ups: 'Behind on follow-ups'
+	behind_on_follow_ups: 'Behind on next actions'
 };
 
 /** What the server may add to a row (optional: the page degrades quietly without them). */
@@ -70,7 +70,7 @@ export function checkReason(
 		out.push(`Pick-up rate ${percent(rep.pickup_rate_3d)} against the team's ${percent(rep.team_pickup_rate_3d)}`);
 	}
 	if (rep.flags.includes('behind_on_follow_ups')) {
-		out.push(`${rep.late_follow_ups} late follow-up${rep.late_follow_ups === 1 ? '' : 's'}`);
+		out.push(`${rep.late_follow_ups} late next action${rep.late_follow_ups === 1 ? '' : 's'}`);
 	}
 	if (rep.flags.length === 0 && rep.dials_today === 0) out.push('No calls yet today');
 	if (rep.expected_called_by_now != null && rep.called_today < rep.expected_called_by_now) {

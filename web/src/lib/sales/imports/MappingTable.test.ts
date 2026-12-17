@@ -39,7 +39,7 @@ describe('the mapping of columns', () => {
 
 	it('names_the_targets_in_plain_words', () => {
 		expect(targetLabel('corporate_phone')).toBe('Company phone');
-		expect(targetLabel('follow_up_date')).toBe('Follow-up date');
+		expect(targetLabel('follow_up_date')).toBe('Next action date');
 	});
 });
 

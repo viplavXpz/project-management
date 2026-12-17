@@ -44,7 +44,7 @@ impl SectionKey {
     pub fn label(self) -> &'static str {
         match self {
             SectionKey::Replied => "Replied",
-            SectionKey::Due => "Follow-ups due",
+            SectionKey::Due => "Next actions due",
             SectionKey::Timed => "Call back at a set time",
             SectionKey::Retry => "Try again",
             SectionKey::Fresh => "Fresh leads",

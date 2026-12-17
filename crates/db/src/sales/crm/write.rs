@@ -91,6 +91,33 @@ pub struct NewPerson {
     pub country: Option<String>,
     /// Start with a next action (CRM feedback, 14 Dec: "emailed them, back in two days").
     pub next_action: Option<NextActionInput>,
+    /// The rep who gets the lead (Add lead, 17 Dec: the sales lead's or an Admin's choice). The
+    /// caller has checked that they may give leads out and that this is a sales rep. `None`: the
+    /// creator's, or the pool's when the creator sees everything (as before).
+    pub owner: Option<UserId>,
+    /// The list the lead joins (the pool's top-up reads lists in order).
+    pub list: Option<Uuid>,
+    /// Where the lead came from ("Referral", "Event"); `None` is [`ADDED_BY_HAND`].
+    pub data_source: Option<String>,
+    /// The first note on the lead's Activity (already cleaned).
+    pub note: Option<String>,
+    /// What is known of the company when `company` names a new one (used only if it is made).
+    pub company_facts: CompanyFacts,
+    /// Refuse a new company whose name is near one the caller sees (409 `similar`, names it),
+    /// as Add company does; the caller then picks that one or sends again without this.
+    pub check_company: bool,
+}
+
+/// The source of a lead added by hand (shown as is in the brief's "Came from" and the Leads
+/// table's Source; it was `manual` before 17 Dec, see migration 0114).
+pub const ADDED_BY_HAND: &str = "Added by hand";
+
+/// A new company's website, location and country, given with its first lead.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompanyFacts {
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
 }
 
 /// A next action given with a new lead.
@@ -199,8 +226,31 @@ pub async fn create_person(
         ),
         // Any company of that name, whoever works it (15 Dec): it becomes visible to the
         // caller through this person; the other reps' people there stay hidden.
-        CompanyRef::Named(name) => Some(company_for_name(conn, actor, name, now).await?),
+        CompanyRef::Named(name) => {
+            if new.check_company
+                && visible_company_named(conn, actor.studio, name)
+                    .await?
+                    .is_none()
+                && crate::companies::find_for_sales(conn, name)
+                    .await?
+                    .is_none()
+                && let Some((id, near)) = similar_company_named(conn, actor.studio, name).await?
+            {
+                return Err(CreateError::Similar(id, near));
+            }
+            Some(company_with_facts(conn, actor, name, &new.company_facts, now).await?)
+        }
     };
+    if let Some(list) = new.list {
+        let seen: bool =
+            sqlx::query_scalar("select exists (select 1 from app.sales_lists where id = $1)")
+                .bind(list)
+                .fetch_one(&mut *conn)
+                .await?;
+        if !seen {
+            return Err(CreateError::NotFound);
+        }
+    }
 
     let main_country = new
         .phones
@@ -211,10 +261,12 @@ pub async fn create_person(
     let zone = country.as_deref().and_then(zone_for_country);
     // The creator owns what they make (the sales lead's goes to the pool), at a company or not.
     let owner = actor.owns_new();
+    let source = new.data_source.as_deref().unwrap_or(ADDED_BY_HAND);
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_people (studio_id, company_id, owner_id, name, job_title, email, \
-           linkedin_url, location, country, time_zone, data_source, created_at, updated_at) \
-         values ($1, $2, $3, $4, $5, $6::public.citext, $7, $8, $9, $10, 'manual', $11, $11) \
+           linkedin_url, location, country, time_zone, data_source, list_id, created_at, \
+           updated_at) \
+         values ($1, $2, $3, $4, $5, $6::public.citext, $7, $8, $9, $10, $12, $13, $11, $11) \
          returning id",
     )
     .bind(actor.studio.as_uuid())
@@ -228,6 +280,8 @@ pub async fn create_person(
     .bind(&country)
     .bind(zone)
     .bind(now)
+    .bind(source)
+    .bind(new.list)
     .fetch_one(&mut *conn)
     .await?;
     if let Some(n) = &new.next_action {
@@ -278,6 +332,29 @@ pub async fn create_person(
         .await?;
     }
     let person = SalesPersonId(id);
+    if let Some(text) = &new.note {
+        timeline::add(
+            conn,
+            actor.studio,
+            &NewEntry {
+                person,
+                at: now,
+                actor: Some(actor.user),
+                kind: EntryKind::Note,
+                summary: text.clone(),
+                data: json!({}),
+                ref_id: None,
+            },
+        )
+        .await?;
+    }
+    // Given to a rep (the sales lead's choice on Add lead): the same move as "Move to…", so the
+    // rep's history says who gave it and the audit has it.
+    if let Some(rep) = new.owner
+        && owner != Some(rep.as_uuid())
+    {
+        people::assign_person(conn, Some(actor.user), person, Some(rep), now).await?;
+    }
     let owner_now: Option<Uuid> =
         sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
             .bind(id)
@@ -295,22 +372,38 @@ async fn company_for_name(
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Uuid, sqlx::Error> {
+    company_with_facts(conn, actor, name, &CompanyFacts::default(), now).await
+}
+
+/// [`company_for_name`], with what is known of the company if it has to be made (a company that
+/// exists keeps its own facts).
+async fn company_with_facts(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    name: &str,
+    facts: &CompanyFacts,
+    now: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
     if let Some(id) = visible_company_named(conn, actor.studio, name).await? {
         return Ok(id);
     }
     if let Some(id) = crate::companies::find_for_sales(conn, name).await? {
         return Ok(id);
     }
-    insert_company(conn, name, now).await
+    insert_company(conn, name, facts, now).await
 }
 
 async fn insert_company(
     conn: &mut PgConnection,
     name: &str,
+    facts: &CompanyFacts,
     now: DateTime<Utc>,
 ) -> Result<Uuid, sqlx::Error> {
     let new = crate::companies::NewCompany {
         name: name.to_string(),
+        website: facts.website.clone(),
+        location: facts.location.clone(),
+        country: facts.country.clone(),
         ..Default::default()
     };
     crate::companies::create(conn, &new, now)
@@ -521,20 +614,20 @@ pub fn follow_up_text(on: NaiveDate, time: Option<NaiveTime>) -> String {
     }
 }
 
-/// The history line of a follow-up change.
+/// The history line of a change of the next action's day (17 Dec: "Next action", one word).
 pub fn follow_up_summary(
     from: (Option<NaiveDate>, Option<NaiveTime>),
     to: (Option<NaiveDate>, Option<NaiveTime>),
 ) -> String {
     match (from.0, to.0) {
         (Some(a), Some(b)) => format!(
-            "Follow-up changed from {} to {}",
+            "Next action moved from {} to {}",
             follow_up_text(a, from.1),
             follow_up_text(b, to.1)
         ),
-        (None, Some(b)) => format!("Follow-up set to {}", follow_up_text(b, to.1)),
-        (Some(a), None) => format!("Follow-up cleared (was {})", follow_up_text(a, from.1)),
-        (None, None) => "Follow-up cleared".to_string(),
+        (None, Some(b)) => format!("Next action set for {}", follow_up_text(b, to.1)),
+        (Some(a), None) => format!("Next action removed (was {})", follow_up_text(a, from.1)),
+        (None, None) => "Next action removed".to_string(),
     }
 }
 
