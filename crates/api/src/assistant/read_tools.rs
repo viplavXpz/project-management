@@ -11,8 +11,11 @@ use axum::{
     response::IntoResponse,
 };
 use domain::assistant::tools::{
-    LIST_PROJECTS, MY_WORK, PICK_GUIDE, PROJECT_COMMENTS, PROJECT_OVERVIEW, SCHEDULE, ToolSpec,
+    ASSIGNABLE_PEOPLE, CLIENT_ROLES, FIND_COMPANY, LIST_PROJECTS, LIST_TEMPLATES, MY_WORK,
+    PICK_GUIDE, PROJECT_COMMENTS, PROJECT_OVERVIEW, SCHEDULE, ToolSpec,
 };
+use domain::capability::Cap;
+use domain::ids::ProjectId;
 use domain::principal::Principal;
 use serde_json::{Value, json};
 
@@ -73,6 +76,10 @@ pub async fn run(
             MY_WORK => my_work(state, p).await,
             SCHEDULE => schedule(state, p, args).await,
             PROJECT_COMMENTS => project_comments(state, p, args).await,
+            LIST_TEMPLATES => list_templates(state, p).await,
+            FIND_COMPANY => find_company(state, p, args).await,
+            ASSIGNABLE_PEOPLE => assignable_people(state, p, args).await,
+            CLIENT_ROLES => client_roles(state, p).await,
             _ => Ok(error("unknown_tool")),
         }
     })
@@ -288,6 +295,227 @@ async fn project_comments(
         "version_id": version,
         "comments": first(read["comments"].clone(), MAX_ROWS),
     }))
+}
+
+/// The studio's templates, the usual one (the last used, else the first, as the New project form
+/// picks) marked.
+async fn list_templates(state: &AppState, p: &Principal) -> Result<Value, ApiError> {
+    let rows = json_of(routes::templates::list(State(state.clone()), me(p)).await).await?;
+    let rows = rows.as_array().cloned().unwrap_or_default();
+    let usual = usual_template(&rows);
+    let templates: Vec<Value> = rows
+        .iter()
+        .map(|t| {
+            let milestones: Vec<Value> = t["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| json!({ "name": i["name"], "kind": i["kind"], "working_days": i["length_days"] }))
+                .collect();
+            json!({
+                "id": t["id"],
+                "name": t["name"],
+                "milestones": milestones,
+                "usual": usual.as_deref() == t["id"].as_str(),
+            })
+        })
+        .collect();
+    Ok(json!({ "templates": first(Value::Array(templates), MAX_ROWS) }))
+}
+
+/// The id of the template a new project gets when none is named: the last used, else the first
+/// (the list is by name), as the New project form picks it.
+pub fn usual_template(rows: &[Value]) -> Option<String> {
+    rows.iter()
+        .filter(|t| t["last_used_at"].is_string())
+        .max_by(|a, b| {
+            let at = |t: &Value| t["last_used_at"].as_str().unwrap_or_default().to_string();
+            at(a).cmp(&at(b))
+        })
+        .or_else(|| rows.first())
+        .and_then(|t| t["id"].as_str().map(str::to_string))
+}
+
+/// The most companies one search answers with.
+const MAX_COMPANIES: i64 = 8;
+
+/// Companies the person sees by part of their name: id, name and stage only (no people, no
+/// contacts: what sales keeps about them stays out of the model).
+async fn find_company(state: &AppState, p: &Principal, args: &Value) -> Result<Value, ApiError> {
+    let name = text_arg(args, "name")?.trim().to_string();
+    if name.is_empty() || name.chars().count() > 120 {
+        return Err(ApiError::InvalidRequest);
+    }
+    let q = routes::companies::ListQuery {
+        stage: None,
+        q: Some(name),
+        cursor: None,
+        limit: Some(MAX_COMPANIES),
+    };
+    let page =
+        json_of(routes::companies::list(State(state.clone()), me(p), Query(q)).await).await?;
+    let companies: Vec<Value> = page["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let stage = if c["client_since"].is_null() {
+                "prospect"
+            } else {
+                "client"
+            };
+            json!({ "id": c["id"], "name": c["name"], "stage": stage })
+        })
+        .collect();
+    let note = if companies.is_empty() {
+        "No company by that name: create_project makes a new client company."
+    } else {
+        "Use the id of the one the person means. A prospect becomes a client when its project is made."
+    };
+    Ok(json!({ "companies": companies, "note": note }))
+}
+
+/// The most people one answer lists.
+const MAX_PEOPLE: usize = 50;
+
+/// Who work can be given to, with their role and how busy they are: the project's own people
+/// picker (`GET /api/projects/{id}/assignable-people`) for a project that exists; for one this
+/// card creates, the same rows and busy days, read as the person. Staff only unless `name` is
+/// given (the owner's rule: freelancers only when the person names one).
+async fn assignable_people(
+    state: &AppState,
+    p: &Principal,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    let wanted = match args.get("name") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .ok_or(ApiError::InvalidRequest)?,
+        ),
+    };
+    let rows = match args.get("project_id").and_then(Value::as_str) {
+        Some(id) => {
+            json_of(
+                routes::milestones::assignable(State(state.clone()), me(p), Path(id.to_string()))
+                    .await,
+            )
+            .await?
+        }
+        // Offered only with the role's own `task.assign`; the card's lines are checked again.
+        None => Value::Array(studio_people(state, p).await?),
+    };
+    let freelancers: Vec<uuid::Uuid> =
+        db::tx::with_user_read_only(&state.db, p.user_id, async |c| {
+            sqlx::query_scalar("select user_id from app.studio_memberships where is_freelancer")
+                .fetch_all(c)
+                .await
+        })
+        .await?;
+    let mut people: Vec<Value> = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let id: uuid::Uuid = r["user_id"].as_str()?.parse().ok()?;
+            let freelancer = freelancers.contains(&id);
+            let name = r["name"].as_str().unwrap_or_default();
+            let named = wanted
+                .as_deref()
+                .is_some_and(|w| name.to_lowercase().contains(w));
+            if wanted.is_some() && !named {
+                return None;
+            }
+            // Staff only, unless the person named someone.
+            if freelancer && wanted.is_none() {
+                return None;
+            }
+            let mut out = json!({
+                "user_id": id,
+                "name": name,
+                "role": r["role_name"],
+                "freelancer": freelancer,
+            });
+            for key in ["access_ends_on", "busy_days", "free_from"] {
+                if !r[key].is_null() {
+                    out[key] = r[key].clone();
+                }
+            }
+            Some(out)
+        })
+        .collect();
+    // Staff first; then the least busy.
+    people.sort_by_key(|x| {
+        (
+            x["freelancer"].as_bool().unwrap_or(false),
+            x["busy_days"].as_u64().unwrap_or(0),
+        )
+    });
+    people.truncate(MAX_PEOPLE);
+    let note = if wanted.is_none() {
+        "Staff only. Freelancers are listed when the person names one."
+    } else {
+        "Everyone matching the name, freelancers included."
+    };
+    Ok(json!({ "people": people, "note": note }))
+}
+
+/// The people picker's rows for a project that does not exist yet: everyone work can be given to
+/// (`db::tasks::assignable_people`) and how busy each is over the next working days, the same
+/// count the picker shows (`db::hand_over::colleagues`, which reads the studio's bookings through
+/// any project the person sees). Read as the person.
+async fn studio_people(state: &AppState, p: &Principal) -> Result<Vec<Value>, ApiError> {
+    let today = domain::planning::today_ist(state.clock.now());
+    let rows = db::tx::with_user_read_only(&state.db, p.user_id, async |c| {
+        let people = db::tasks::assignable_people(c, today).await?;
+        let anchor: Option<uuid::Uuid> = sqlx::query_scalar(
+            "select id from app.projects where archived_at is null order by created_at desc, id limit 1",
+        )
+        .fetch_optional(&mut *c)
+        .await?;
+        let busy = match anchor {
+            Some(id) => db::hand_over::colleagues(c, ProjectId(id), today).await?,
+            None => Vec::new(),
+        };
+        Ok::<_, ApiError>((people, busy))
+    })
+    .await?;
+    let (people, busy) = rows;
+    Ok(people
+        .into_iter()
+        .map(|(user_id, name, role_name, access_ends_on)| {
+            let b = busy.iter().find(|c| c.user_id.as_uuid() == user_id);
+            json!({
+                "user_id": user_id,
+                "name": name,
+                "role_name": role_name,
+                "access_ends_on": access_ends_on,
+                "busy_days": b.map(|c| c.busy_days),
+                "free_from": b.and_then(|c| c.free_from),
+            })
+        })
+        .collect())
+}
+
+/// The client roles, with what each may do in words.
+async fn client_roles(state: &AppState, p: &Principal) -> Result<Value, ApiError> {
+    let rows = db::tx::with_user_read_only(&state.db, p.user_id, async |c| {
+        db::project_people::client_roles(c).await
+    })
+    .await?;
+    let roles: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, caps)| {
+            let can: Vec<&str> = caps
+                .iter()
+                .filter_map(|k| Cap::from_key(k).map(|c| c.meta().label))
+                .collect();
+            json!({ "id": id.as_uuid(), "name": name, "can": can })
+        })
+        .collect();
+    Ok(json!({ "roles": roles }))
 }
 
 #[cfg(test)]

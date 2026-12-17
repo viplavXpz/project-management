@@ -160,7 +160,7 @@ fn decode_cursor(s: &str) -> Option<(String, Uuid)> {
     params(ListQuery),
     responses((status = 200, body = CompaniesPage), (status = 400), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Query(q): Query<ListQuery>,

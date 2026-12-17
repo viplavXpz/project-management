@@ -74,7 +74,7 @@
 					<p class="result {words.kind}" data-testid="card-result">
 						{#if words.kind === 'done'}<Icon path={CHECK} />{:else if words.kind === 'failed'}<Icon path={CLOSE} />{/if}
 						<span>{words.text}</span>
-						{#if words.href}<a href={words.href} class="link">Open the record form</a>{/if}
+						{#if words.href}<a href={words.href} class="link">{words.link ?? 'Open the page'}</a>{/if}
 					</p>
 				{/if}
 				{#if editing && line.edit_href}

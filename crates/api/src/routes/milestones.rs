@@ -304,7 +304,7 @@ pub(crate) async fn list(
     params(("id" = uuid::Uuid, Path, description = "Project id")),
     responses((status = 200, body = Vec<AssignablePerson>), (status = 404))
 )]
-async fn assignable(
+pub(crate) async fn assignable(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
