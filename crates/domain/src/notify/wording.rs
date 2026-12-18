@@ -1529,7 +1529,8 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             moves,
         } => (
             format!("{} is back on", project.name),
-            if *moved {
+            // Only dates the client reads are theirs to hear of.
+            if *moved && !moves.is_empty() {
                 format!(
                     "We've picked {} up again today. It was on hold for {}, so the dates have moved by the same.{}",
                     project.name,
@@ -2603,6 +2604,17 @@ mod tests {
         });
         assert_eq!(c.title, "Lumen film is back on");
         assert!(c.body.contains("on hold for 10 working days"), "{}", c.body);
+        let c = compose_client(&EventFacts::ProjectResumed {
+            project: lumen(),
+            days: 10,
+            moved: true,
+            moves: vec![],
+        });
+        assert!(
+            c.body.ends_with("Your dates stay as they were."),
+            "{}",
+            c.body
+        );
         // The studio is late: one tactful message for the whole ask.
         let c = compose_client(&EventFacts::DateChangeRequested {
             project: lumen(),

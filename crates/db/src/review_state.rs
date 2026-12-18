@@ -63,6 +63,9 @@ pub struct MilestoneReview {
     pub reopened: bool,
     /// The project is on hold (0126): the client still holds the review, and no day counts.
     pub on_hold: bool,
+    /// Working days of the client's lateness on this version somebody already moved or kept the
+    /// dates for (0127). Studio only: 0 for a client.
+    pub decided_days: u32,
 }
 
 impl MilestoneReview {
@@ -123,6 +126,9 @@ pub async fn for_projects(
                 m.review_reopened_at, m.review_reopen_reason, p.archived_at is not null as archived, \
                 exists (select 1 from app.project_pauses pp where pp.project_id = p.id \
                           and pp.resumed_at is null) as on_hold, \
+                (select coalesce(sum(ds.days), 0) from app.date_shifts ds \
+                 where ds.project_id = p.id and ds.subject_id = v.id \
+                   and ds.cause = 'client_late') as decided_days, \
                 v.id as version_id, v.client_number, coalesce(v.review_opened_at, v.shared_at) as opened, \
                 v.feedback_due_on, \
                 (select count(*) from app.version_items where version_id = v.id) as items_total, \
@@ -212,6 +218,7 @@ pub async fn for_projects(
             },
             reopened,
             on_hold: row.try_get("on_hold")?,
+            decided_days: u32::try_from(row.try_get::<i64, _>("decided_days")?).unwrap_or(u32::MAX),
         };
         if let Some(version) = row.try_get::<Option<Uuid>, _>("version_id")? {
             r.current_version = Some(VersionId(version));

@@ -14,11 +14,15 @@
 //!   accepts: the delay is the client's), and the client reads it in their history and is
 //!   emailed. Days already moved for the same review, and the paused days, do not count again.
 //! - **The studio is late** (a client-facing step not done past its due day): the person picks
-//!   the day it now comes. Steps without an agreed date move at once; the agreed ones go to the
-//!   client as one grouped request (owner answer 2), which they approve with one press; a Lead may
-//!   record an answer given on a call instead.
+//!   the day it now comes. When nobody agreed a date in range, the steps move at once; else the
+//!   agreed ones go to the client as one grouped request (owner answer 2), which they approve with
+//!   one press (a Lead may record an answer given on a call instead), and every step moves then:
+//!   until the client says yes, nothing moves.
 //! - **Pause**: the client is always told (owner answer 3). On resume the open dates, agreed ones
 //!   and open feedback days included, may move by the working days it was paused.
+//! - What the client is told of a move is what they see move (`Ground::client_moves`): while a plan
+//!   is being changed after it was sent they read the plan they were last sent (review P-14), so
+//!   steps, names and dates they were never sent stay out of their history and email.
 //! - Refusals: `plan_sent` (the client is confirming a snapshot), `date_change_pending` (a step in
 //!   range waits for the client's answer already), `paused`, `not_late` / `too_many_days` /
 //!   `not_suggested` (what was asked is not what the portal suggests), and `plan_shift`'s own.
@@ -30,19 +34,22 @@ use domain::delays::{
     Cause, Outcome, PauseSpan, Scope, Step, StepMove, late_days, paused_days, plan_shift,
     shift_working, studio_late, working_days_after,
 };
-use domain::ids::{MilestoneId, ProjectId, UserId};
+use domain::ids::{DateChangeId, MilestoneId, ProjectId, UserId};
 use domain::on_behalf::Agreement;
 use domain::planning::{PlanStatus, ProjectFacts, Stage, WorkStatus, stage, today_ist};
 use domain::principal::Side;
 use domain::review::ReviewState;
-use domain::schedule::Calendar as DayCalendar;
+use domain::schedule::{Calendar as DayCalendar, Span};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
 use crate::history::{HistoryKind, NewHistory};
-use crate::milestones::{MilestoneRow, allowing_agreed_change, list_studio, lock_project};
+use crate::milestones::{
+    MilestoneClientRow, MilestoneRow, allowing_agreed_change, list_client, list_studio,
+    lock_project,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Reading
@@ -287,6 +294,8 @@ struct Ground {
     ever_sent: bool,
     ever_confirmed: bool,
     milestones: Vec<MilestoneRow>,
+    /// The steps as the client reads them now.
+    client: Vec<MilestoneClientRow>,
     days: Days,
     pauses: Vec<PauseRow>,
     decided: Vec<(String, Uuid, NaiveDate, i32)>,
@@ -334,6 +343,7 @@ async fn ground(
         ever_sent,
         ever_confirmed,
         milestones: list_studio(conn, project).await?,
+        client: list_client(conn, project).await?,
         days: days_of(conn).await?,
         pauses: pauses(conn, project).await?,
         decided: decided(conn, project).await?,
@@ -363,6 +373,32 @@ impl Ground {
             })
             .map(|(.., days)| u32::try_from(*days).unwrap_or(0))
             .sum()
+    }
+
+    /// The step as the client reads it, when they were sent it.
+    fn client_step(&self, id: Uuid) -> Option<&MilestoneClientRow> {
+        self.client.iter().find(|r| r.id.as_uuid() == id)
+    }
+
+    /// The client-safe lines of a move: the steps whose day moves in what the client reads, under
+    /// the names they read. While a sent plan is being changed (Draft) only agreed dates are live
+    /// for them: the others stay the snapshot's, and new steps are not there at all.
+    fn client_moves(&self, moves: &[StepMove]) -> Vec<Value> {
+        moves
+            .iter()
+            .filter_map(|m| {
+                let r = self
+                    .client_step(m.milestone_id)
+                    .filter(|r| r.kind.client_facing())?;
+                let live = m.agreed_from.is_some() || self.plan != PlanStatus::Draft;
+                let (from, to) = (r.due_date.filter(|_| live)?, m.due_to());
+                (from != to).then(|| {
+                    json!({
+                        "milestone_name": r.name, "kind": r.kind, "from": from, "to": to,
+                    })
+                })
+            })
+            .collect()
     }
 
     fn blocked(&self, moves: &[StepMove]) -> Option<&'static str> {
@@ -402,7 +438,7 @@ impl Ground {
                 && moves
                     .iter()
                     .any(|s| s.kind.client_facing() && s.agreed_from.is_some()),
-            tells_client: self.ever_sent && moves.iter().any(|s| s.kind.client_facing()),
+            tells_client: !self.client_moves(&moves).is_empty(),
             moves,
             before_delivery,
         })
@@ -546,30 +582,16 @@ fn move_json(m: &StepMove) -> Value {
     serde_json::to_value(m).unwrap_or(Value::Null)
 }
 
-/// The client-safe lines of a move: the client-facing steps by name, from and to.
-fn client_lines(moves: &[StepMove], names: &HashMap<Uuid, String>) -> Vec<Value> {
-    moves
-        .iter()
-        .filter(|m| m.kind.client_facing())
-        .map(|m| {
-            json!({
-                "milestone_name": names.get(&m.milestone_id).cloned().unwrap_or_default(),
-                "kind": m.kind,
-                "from": m.due_from(),
-                "to": m.due_to(),
-            })
-        })
-        .collect()
-}
-
 /// Shift the tasks of `milestone` that are not done by `days` working days (a task that has
 /// started keeps its start), auditing each as a schedule change would.
+#[allow(clippy::too_many_arguments)]
 async fn shift_tasks(
     conn: &mut PgConnection,
     project: ProjectId,
     milestone: Uuid,
     days: u32,
     cal: &DayCalendar<'_>,
+    source: &'static str,
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
@@ -603,7 +625,7 @@ async fn shift_tasks(
                 target_id: Some(id),
                 data: json!({
                     "project": project,
-                    "source": "delay",
+                    "source": source,
                     "before": { "start": start, "end": end, "assignee": assignee },
                     "after": { "start": new_start, "end": new_end, "assignee": assignee },
                 }),
@@ -632,49 +654,211 @@ async fn apply_moves(
     allowing_agreed_change(conn, async |c| {
         // Latest first: an agreed date never passes the one after it while others still wait.
         for m in moves.iter().rev() {
-            sqlx::query(
-                "update app.milestones set planned_start = $2, planned_end = $3, \
-                        agreed_date = $4, dates_placeholder = false where id = $1",
-            )
-            .bind(m.milestone_id)
-            .bind(m.start_to)
-            .bind(m.end_to)
-            .bind(m.agreed_to)
-            .execute(&mut *c)
-            .await?;
-            shift_tasks(c, project, m.milestone_id, days, cal, by, now).await?;
-            let Some(row) = rows.iter().find(|r| r.id.as_uuid() == m.milestone_id) else {
-                continue;
-            };
-            record(
-                c,
-                AuditEntry {
-                    actor: Some(by),
-                    preview_of: None,
-                    action: "milestone.updated",
-                    target_type: "milestone",
-                    target_id: Some(m.milestone_id),
-                    data: json!({
-                        "project": project,
-                        "source": "delay",
-                        "before": {
-                            "name": row.name, "kind": row.kind,
-                            "planned_start": m.start_from, "planned_end": m.end_from,
-                            "agreed_date": m.agreed_from,
-                        },
-                        "after": {
-                            "name": row.name, "kind": row.kind,
-                            "planned_start": m.start_to, "planned_end": m.end_to,
-                            "agreed_date": m.agreed_to,
-                        },
-                    }),
-                    at: now,
-                },
-            )
-            .await?;
+            if let Some(row) = rows.iter().find(|r| r.id.as_uuid() == m.milestone_id) {
+                write_move(c, project, m, row, days, cal, ("delay", None), by, now).await?;
+            }
         }
         Ok(())
     })
+    .await
+}
+
+/// Write one step's move with its tasks, and audit it from `(source, request)`. Whether its dates
+/// are a template's nobody set yet stays as it was: a shift sets no date. The change window is
+/// open.
+#[allow(clippy::too_many_arguments)]
+async fn write_move(
+    c: &mut PgConnection,
+    project: ProjectId,
+    m: &StepMove,
+    row: &MilestoneRow,
+    days: u32,
+    cal: &DayCalendar<'_>,
+    (source, request): (&'static str, Option<DateChangeId>),
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.milestones set planned_start = $2, planned_end = $3, agreed_date = $4 \
+         where id = $1",
+    )
+    .bind(m.milestone_id)
+    .bind(m.start_to)
+    .bind(m.end_to)
+    .bind(m.agreed_to)
+    .execute(&mut *c)
+    .await?;
+    shift_tasks(c, project, m.milestone_id, days, cal, source, by, now).await?;
+    let mut data = json!({
+        "project": project,
+        "source": source,
+        "before": {
+            "name": row.name, "kind": row.kind,
+            "planned_start": m.start_from, "planned_end": m.end_from,
+            "agreed_date": m.agreed_from,
+        },
+        "after": {
+            "name": row.name, "kind": row.kind,
+            "planned_start": m.start_to, "planned_end": m.end_to,
+            "agreed_date": m.agreed_to,
+        },
+    });
+    if let Some(request) = request {
+        data["extended_by_approval"] = json!(request);
+    }
+    record(
+        c,
+        AuditEntry {
+            actor: Some(by),
+            preview_of: None,
+            action: "milestone.updated",
+            target_type: "milestone",
+            target_id: Some(m.milestone_id),
+            data,
+            at: now,
+        },
+    )
+    .await
+}
+
+/// What an ask planned: its working days and every step's move. The client's own decision reads
+/// it too, inside the change window (0127).
+async fn asked_moves(
+    c: &mut PgConnection,
+    project: ProjectId,
+    group: Uuid,
+) -> Result<(u32, Vec<StepMove>), sqlx::Error> {
+    let row: Option<(i32, Value)> = sqlx::query_as(
+        "select days, moves from app.date_shifts where project_id = $1 and group_id = $2",
+    )
+    .bind(project.as_uuid())
+    .bind(group)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map_or_else(
+        || (0, Vec::new()),
+        |(days, moves)| {
+            (
+                u32::try_from(days).unwrap_or(0),
+                serde_json::from_value(moves).unwrap_or_default(),
+            )
+        },
+    ))
+}
+
+/// Land one step where the ask planned it, when it still stands where the ask found it: its own
+/// dates, and its tasks by the ask's working days. `None` (somebody changed it since, or finished
+/// it) writes nothing. The change window is open.
+#[allow(clippy::too_many_arguments)]
+async fn land_step(
+    c: &mut PgConnection,
+    project: ProjectId,
+    m: &StepMove,
+    days: u32,
+    request: Option<DateChangeId>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Option<Span>, sqlx::Error> {
+    let Some(row) = crate::milestones::get(c, MilestoneId(m.milestone_id))
+        .await?
+        .filter(|r| {
+            r.project_id == project
+                && r.status != WorkStatus::Done
+                && (r.planned_start, r.planned_end) == (m.start_from, m.end_from)
+        })
+    else {
+        return Ok(None);
+    };
+    let studio: Uuid = sqlx::query_scalar("select studio_id from app.projects where id = $1")
+        .bind(project.as_uuid())
+        .fetch_one(&mut *c)
+        .await?;
+    // Through the function a client may call: they are the one who approves.
+    let (weekdays, holidays) = crate::calendar::working_days(c, studio).await?;
+    let cal = DayCalendar {
+        weekdays: &weekdays,
+        holidays: &holidays,
+    };
+    let m = StepMove {
+        // Work that began since the ask keeps its start.
+        start_to: if row.status == WorkStatus::InProgress {
+            row.planned_start
+        } else {
+            m.start_to
+        },
+        agreed_from: row.agreed_date,
+        agreed_to: row.agreed_date,
+        ..*m
+    };
+    let source = (crate::schedule_change::APPROVAL_SOURCE, request);
+    write_move(c, project, &m, &row, days, &cal, source, by, now).await?;
+    Ok(Span::new(m.start_to, m.end_to))
+}
+
+/// The steps of an ask the client has no date on (internal ones, ones nobody agreed): they move
+/// when the whole ask is approved, not before, so a "no" leaves every step where it was.
+async fn land_rest(
+    c: &mut PgConnection,
+    project: ProjectId,
+    group: Uuid,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let (days, moves) = asked_moves(c, project, group).await?;
+    let asked: Vec<Uuid> = sqlx::query_scalar(
+        "select milestone_id from app.date_change_requests \
+         where group_id = $1 and milestone_id is not null",
+    )
+    .bind(group)
+    .fetch_all(&mut *c)
+    .await?;
+    for m in moves
+        .iter()
+        .rev()
+        .filter(|m| !asked.contains(&m.milestone_id))
+    {
+        land_step(c, project, m, days, None, by, now).await?;
+    }
+    Ok(())
+}
+
+/// An approved request of an ask: its step lands where the ask planned it, tasks by the same
+/// working days. The last approval of the ask moves the rest too (when its requests are answered
+/// one by one; [`decide_group`] moved it already). `None`: the step changed since the ask. The
+/// change window is open.
+pub(crate) async fn land_asked(
+    c: &mut PgConnection,
+    project: ProjectId,
+    group: Uuid,
+    milestone: Uuid,
+    request: DateChangeId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Option<Span>, sqlx::Error> {
+    let (days, moves) = asked_moves(c, project, group).await?;
+    let landed = match moves.iter().find(|m| m.milestone_id == milestone) {
+        Some(m) => land_step(c, project, m, days, Some(request), by, now).await?,
+        None => None,
+    };
+    if group_is(c, group, &["approved"]).await? {
+        land_rest(c, project, group, by, now).await?;
+    }
+    Ok(landed)
+}
+
+/// Whether every request of the ask has one of these statuses.
+async fn group_is(
+    c: &mut PgConnection,
+    group: Uuid,
+    statuses: &[&str],
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select not exists (select 1 from app.date_change_requests \
+                            where group_id = $1 and status <> all($2))",
+    )
+    .bind(group)
+    .bind(statuses)
+    .fetch_one(c)
     .await
 }
 
@@ -699,7 +883,7 @@ pub enum MoveOutcome {
         shift: Uuid,
         moves: Vec<StepMove>,
     },
-    /// The client was asked to approve the agreed dates (studio late); the rest moved.
+    /// The client was asked to approve the agreed dates (studio late); `moves` happen when they do.
     Asked {
         shift: Uuid,
         group: Uuid,
@@ -804,14 +988,12 @@ pub async fn move_dates(
     if input.cause == Cause::ClientLate && days == s.days {
         settle_flag(conn, input.subject, by, now).await?;
     }
-    let names: HashMap<Uuid, String> = g
-        .milestones
-        .iter()
-        .map(|m| (m.id.as_uuid(), m.name.clone()))
-        .collect();
-    let lines = client_lines(&moves, &names);
-    // The client hears of it when they ever saw dates and one of theirs moved.
-    if g.ever_sent && !lines.is_empty() {
+    // The client hears of it when a day they read moved, under the names they read.
+    let lines = g.client_moves(&moves);
+    if !lines.is_empty() {
+        let name = g
+            .client_step(s.milestone.as_uuid())
+            .map_or(&s.milestone_name, |r| &r.name);
         crate::history::append(
             conn,
             project,
@@ -825,7 +1007,7 @@ pub async fn move_dates(
                 facts: json!({
                     "cause": input.cause,
                     "days": days,
-                    "milestone_name": s.milestone_name,
+                    "milestone_name": name,
                     "due_on": s.due_on,
                     "arrived_on": s.arrived_on,
                     "moves": lines,
@@ -1027,9 +1209,10 @@ pub async fn keep_dates(
     Ok(MoveOutcome::Kept { shift })
 }
 
-/// The studio is late on dates the client agreed (owner answer 2): the steps nobody agreed move
-/// now, and the agreed ones go to the client as one grouped request with `reason`. With `agreed`
-/// (the client already said yes on a call), the requests are recorded as approved at once.
+/// The studio is late on dates the client agreed (owner answer 2): the agreed steps go to the
+/// client as one grouped request with `reason`, and every step, internal ones too, moves once it is
+/// approved ([`decide_group`]). With `agreed` (the client already said yes on a call), the requests
+/// are recorded as approved at once.
 pub async fn ask_client(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1084,29 +1267,9 @@ pub async fn ask_client(
     if let Some(code) = g.blocked(&moves) {
         return Ok(MoveOutcome::Refused(code));
     }
-    let (asked, rest): (Vec<StepMove>, Vec<StepMove>) = moves
+    let asked: Vec<&StepMove> = moves
         .iter()
-        .partition(|m| m.kind.client_facing() && m.agreed_from.is_some());
-    // What nobody agreed moves now, but a client-facing step only after the last agreed one: one
-    // before it could otherwise land after it should the client say no (the client order).
-    let last_asked = asked
-        .iter()
-        .filter_map(|m| {
-            g.milestones
-                .iter()
-                .find(|r| r.id.as_uuid() == m.milestone_id)
-                .map(|r| r.position)
-        })
-        .max();
-    let now_moves: Vec<StepMove> = rest
-        .into_iter()
-        .filter(|m| {
-            !m.kind.client_facing()
-                || g.milestones
-                    .iter()
-                    .find(|r| r.id.as_uuid() == m.milestone_id)
-                    .is_some_and(|r| last_asked.is_none_or(|l| r.position > l))
-        })
+        .filter(|m| m.kind.client_facing() && m.agreed_from.is_some())
         .collect();
     if asked.is_empty() {
         return Ok(MoveOutcome::Refused("nothing_to_ask"));
@@ -1115,17 +1278,6 @@ pub async fn ask_client(
     if reason.is_empty() || reason.chars().count() > 500 {
         return Ok(MoveOutcome::Refused("reason_required"));
     }
-    apply_moves(
-        conn,
-        project,
-        &now_moves,
-        &g.milestones,
-        days,
-        &cal,
-        by,
-        now,
-    )
-    .await?;
     let group = Uuid::now_v7();
     let mut ids = Vec::with_capacity(asked.len());
     for m in &asked {
@@ -1139,6 +1291,8 @@ pub async fn ask_client(
         let (Some(from), Some(to)) = (m.agreed_from, m.agreed_to) else {
             continue;
         };
+        // The name the client reads: a rename they were not sent yet stays the studio's.
+        let name = g.client_step(m.milestone_id).map_or(&row.name, |r| &r.name);
         let id = Uuid::now_v7();
         sqlx::query(
             "insert into app.date_change_requests \
@@ -1150,7 +1304,7 @@ pub async fn ask_client(
         .bind(id)
         .bind(project.as_uuid())
         .bind(m.milestone_id)
-        .bind(&row.name)
+        .bind(name)
         .bind(from)
         .bind(to)
         .bind(reason)
@@ -1172,7 +1326,7 @@ pub async fn ask_client(
                 data: json!({
                     "project": project,
                     "milestone": m.milestone_id,
-                    "milestone_name": row.name,
+                    "milestone_name": name,
                     "kind": "move",
                     "from": from,
                     "to": to,
@@ -1250,7 +1404,7 @@ pub enum GroupOutcome {
 /// Approve or decline every pending request of one ask (the client's one press, or the studio
 /// recording the client's answer with `agreed`). Approvals go latest step first, so each agreed
 /// date stays in order while the others wait; each approved move then lands its step where the
-/// ask planned it. Any refusal is answered before anything else is decided: the caller rolls the
+/// ask planned it, and the steps nobody agreed move with them. Declined, nothing moves. Any refusal is answered before anything else is decided: the caller rolls the
 /// transaction back on `Refused`.
 #[allow(clippy::too_many_arguments)]
 pub async fn decide_group(
@@ -1275,6 +1429,14 @@ pub async fn decide_group(
     .await?;
     if requests.is_empty() {
         return Ok(GroupOutcome::NotFound);
+    }
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(GroupOutcome::NotFound);
+    }
+    let now = crate::history::after_lock(conn, project, now).await?;
+    // The steps nobody agreed first, so that the agreed ones stay in order with them.
+    if approve && group_is(conn, group, &["pending", "approved"]).await? {
+        allowing_agreed_change(conn, async |c| land_rest(c, project, group, by, now).await).await?;
     }
     use crate::date_changes::DecideOutcome as D;
     for id in &requests {
@@ -1562,13 +1724,9 @@ pub async fn resume(
     .bind(moved)
     .execute(&mut *conn)
     .await?;
-    let names: HashMap<Uuid, String> = g
-        .milestones
-        .iter()
-        .map(|m| (m.id.as_uuid(), m.name.clone()))
-        .collect();
+    // Only what moves in what the client reads; none of it, and their line says no dates moved.
     let lines = if moved {
-        client_lines(&plan.moves, &names)
+        g.client_moves(&plan.moves)
     } else {
         Vec::new()
     };
@@ -1586,8 +1744,7 @@ pub async fn resume(
                 "paused_on": plan.pause.paused_on,
                 "days": plan.days,
                 "moved": moved,
-                // The client reads only dates they were shown before.
-                "moves": if g.ever_sent { Value::Array(lines) } else { Value::Array(vec![]) },
+                "moves": lines,
             }),
         },
         now,

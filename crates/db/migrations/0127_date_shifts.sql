@@ -50,6 +50,10 @@ create policy app_studio_visible on app.date_shifts as permissive for all to xp_
            and project_id in (select app.visible_project_ids()))
     with check ((select app.current_side()) = 'studio'
                 and project_id in (select app.visible_project_ids()));
+-- The client's approval of an ask moves the steps and tasks the ask planned: their own transaction
+-- reads the ask, only while the server has the change window open (as for tasks, 0025).
+create policy app_client_window_select on app.date_shifts as permissive for select to xp_app
+    using ((select app.change_window_open()) and project_id in (select app.visible_project_ids()));
 grant select, insert on app.date_shifts to xp_app;
 -- The notifier's daily warnings leave alone what somebody already decided.
 create policy notifier_select on app.date_shifts as permissive for select to xp_notifier

@@ -322,3 +322,15 @@ describe('history_lines_review_kinds', () => {
 		}
 	});
 });
+
+describe('a project picked up again (0128)', () => {
+	const resumed = { kind: 'project_resumed' as const, facts: { paused_on: '2026-12-01', days: 3, moved: true, moves: [] } };
+	it('tells the client of their own dates only', () => {
+		expect(line(client(resumed), 'client').text).toBe('Back on, dates kept');
+		expect(line(studio({ ...resumed, actor_side: 'studio', by: lena }), 'studio').text).toBe('Back on, dates moved by 3 working days · by Lena Ortiz');
+		const moves = [{ milestone_name: 'Look review', kind: 'review', from: '2026-12-04', to: '2026-12-09' }];
+		const told = line(client({ ...resumed, facts: { ...resumed.facts, moves } as HistoryEntryClient['facts'] }), 'client');
+		expect(told.text).toBe('Back on, dates moved by 3 working days');
+		expect(told.detail).toContain('Look review: ');
+	});
+});
