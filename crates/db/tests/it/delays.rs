@@ -159,7 +159,7 @@ impl W {
         sqlx::query(
             "insert into app.client_delay_flags (studio_id, project_id, milestone_id, expected_on, \
                  arrived_on, note, source, created_at, version_id) \
-             values ($1, $2, $3, $4, $5, '', 'auto', now(), $6)",
+             values ($1, $2, $3, $4, $5, '', 'auto', $7, $6)",
         )
         .bind(self.s.id.as_uuid())
         .bind(self.p.as_uuid())
@@ -167,6 +167,7 @@ impl W {
         .bind(d(1, 4))
         .bind(arrived)
         .bind(version)
+        .bind(arrived.and_hms_opt(8, 0, 0).unwrap().and_utc())
         .execute(&self.db.admin)
         .await
         .unwrap();
@@ -666,7 +667,7 @@ impl W {
     }
 
     /// The Lead changes the plan and does not send it: "Hero film review" is renamed and the
-    /// review "Extra cut" added.
+    /// review "Extra cut" added (before Delivery, which stays last).
     async fn change_the_plan(&self) {
         with_user(&self.db.app, self.lead, async |c| {
             let o = db::milestones::update(
@@ -690,8 +691,8 @@ impl W {
                 &db::milestones::MilestoneInput {
                     name: "Extra cut",
                     kind: MilestoneKind::Review,
-                    planned_start: d(1, 25),
-                    planned_end: d(1, 26),
+                    planned_start: d(1, 18),
+                    planned_end: d(1, 19),
                 },
                 t(12, 3),
             )
@@ -715,7 +716,7 @@ impl W {
         .unwrap()
         .into_iter()
         .find(|s| s.cause == Cause::ClientLate)
-        .expect("suggested");
+        .expect("the late answer is suggested");
         let input = MoveInput {
             cause: Cause::ClientLate,
             subject: s.subject,
