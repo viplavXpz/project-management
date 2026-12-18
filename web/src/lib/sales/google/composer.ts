@@ -1,6 +1,7 @@
 /**
  * The email composer's rules (the Email tab). Kept free of Svelte so the unit tests run them.
  */
+import { emailTokens } from './template-codes';
 import type { TemplateFile } from './types';
 
 /** A template as `GET /api/sales/email/{person_id}` gives it: already filled for the person. */
@@ -10,6 +11,8 @@ export type TemplateChoice = {
 	subject: string;
 	body: string;
 	unknown_tokens: string[];
+	/** Codes with no value for this person and no fallback (left as written in the text). */
+	empty_tokens?: string[];
 	/** The template an Email next action opens with (CRM feedback, 14 Dec). */
 	for_follow_ups?: boolean;
 	/** Its files: they go with the email unless the rep takes one off (17 Dec). */
@@ -59,15 +62,42 @@ export function sendRequest(d: { subject: string; body: string; templateId: stri
 	};
 }
 
-/** Why Send is disabled, or null when it can go. */
+/** A code that has no value for this person (or for the rep), with the sentence that says so. */
+export type EmptyField = { code: string; label: string; message: string };
+
+/** What the draft cannot go out with: the first code in it that has no value for this person and
+ *  no fallback, as the server's sentence. `null` when every code has a value or a fallback.
+ *  Reads the codes as the server does, so a code typed by hand counts too. */
+export function emptyFieldBlock(empty: EmptyField[], draft: { subject: string; body: string }): string | null {
+	if (empty.length === 0) return null;
+	const used = [...emailTokens(draft.subject), ...emailTokens(draft.body)];
+	for (const e of empty) {
+		if (used.some((u) => u.code === e.code && u.fallback === undefined)) return e.message;
+	}
+	return null;
+}
+
+/** Said when the page does not know which codes are empty: it fails closed, nothing is sent. */
+export const FIELDS_UNCHECKED = 'We could not check the merge fields of this email. Reload the page and try again.';
+
+/** The sentence for a send the server refused with `empty_merge_field`: its own words when it
+ *  gave them. */
+export function emptyFieldRefusal(body: { message?: string; label?: string } | null): string {
+	if (body?.message) return body.message;
+	return body?.label ? `${body.label} is empty for this lead. Fill it in or add a fallback.` : FIELDS_UNCHECKED;
+}
+
+/** Why Send is disabled, or null when it can go. A code with no value and no fallback stops it,
+ *  and so does a page that does not know (`empty_fields` missing): it fails closed. */
 export function sendBlock(
-	view: { can_send: boolean; why_not?: string | null },
+	view: { can_send: boolean; why_not?: string | null; empty_fields?: EmptyField[] },
 	draft: { subject: string; body: string }
 ): string | null {
 	if (!view.can_send) return WHY_NOT[view.why_not ?? ''] ?? 'Email cannot be sent to this person.';
 	if (draft.subject.trim() === '') return 'Add a subject.';
 	if (draft.body.trim() === '') return 'Write a message.';
-	return null;
+	if (!Array.isArray(view.empty_fields)) return FIELDS_UNCHECKED;
+	return emptyFieldBlock(view.empty_fields, draft);
 }
 
 /** A template would replace words the rep typed (anything but what the last template put there,

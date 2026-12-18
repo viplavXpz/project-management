@@ -5,31 +5,61 @@
  * of the braces. The old WhatsApp form `{first_name}` is still read and written back the new way.
  * Mirrors the server (`domain::sales::google::templates` fills email; `domain::sales::chat::
  * templates` reads both forms for WhatsApp): an empty value takes the fallback, an unknown code
- * stays as written. Pure, so the unit tests run it.
+ * stays as written. An email code with no value and no fallback stops the send (the composer says
+ * which; the server refuses too). Email has fifteen codes (`FIELDS`), WhatsApp the first three
+ * only (`CODES`). Pure, so the unit tests run it.
  */
 
-/** The codes, in the order the insert chips show them. */
+/** Every email code: its name, its short plain name, whose value it is, and the fallback the
+ *  "add a fallback" hint suggests. Mirrors `FIELDS` of `domain::sales::google::templates` (a Rust
+ *  test reads this file to keep the two in step). */
+export const FIELDS = [
+	{ code: 'first_name', label: 'First name', whose: 'lead', example: 'there' },
+	{ code: 'last_name', label: 'Last name', whose: 'lead', example: '' },
+	{ code: 'full_name', label: 'Full name', whose: 'lead', example: 'there' },
+	{ code: 'designation', label: 'Job title', whose: 'lead', example: 'your role' },
+	{ code: 'company', label: 'Company', whose: 'lead', example: 'your company' },
+	{ code: 'company_website', label: 'Website', whose: 'lead', example: 'your website' },
+	{ code: 'location', label: 'Location', whose: 'lead', example: 'your city' },
+	{ code: 'status', label: 'Status', whose: 'lead', example: 'in progress' },
+	{ code: 'follow_up_date', label: 'Follow-up date', whose: 'lead', example: 'soon' },
+	{ code: 'meeting_date', label: 'Meeting date', whose: 'lead', example: 'our meeting' },
+	{ code: 'meeting_time', label: 'Meeting time', whose: 'lead', example: 'the agreed time' },
+	{ code: 'rep_name', label: 'My name', whose: 'rep', example: 'the team' },
+	{ code: 'rep_job_title', label: 'My job title', whose: 'rep', example: '' },
+	{ code: 'rep_email', label: 'My email', whose: 'rep', example: 'our team email' },
+	{ code: 'rep_phone', label: 'My phone', whose: 'rep', example: 'our office line' }
+] as const;
+
+export type Code = (typeof FIELDS)[number]['code'];
+
+/** The codes an email template has, in the order the insert chips show them. */
+export const EMAIL_CODES: readonly { code: Code; label: string }[] = FIELDS;
+
+/** The three codes a WhatsApp template has (the server fills no more there). */
 export const CODES = [
 	{ code: 'first_name', label: 'First name' },
 	{ code: 'company', label: 'Company' },
 	{ code: 'rep_name', label: 'My name' }
 ] as const;
 
-export type Code = (typeof CODES)[number]['code'];
-
 /** A code's plain name ("My name" for `rep_name`). */
-export const CODE_LABEL: Record<Code, string> = { first_name: 'First name', company: 'Company', rep_name: 'My name' };
+export const CODE_LABEL = Object.fromEntries(FIELDS.map((f) => [f.code, f.label])) as Record<Code, string>;
 
-export function isCode(s: string): s is Code {
-	return s === 'first_name' || s === 'company' || s === 'rep_name';
+/** The codes of an email, as names. */
+export const EMAIL_CODE_NAMES: readonly string[] = FIELDS.map((f) => f.code);
+/** The codes of a WhatsApp template, as names. */
+export const WHATSAPP_CODE_NAMES: readonly string[] = CODES.map((c) => c.code);
+
+export function isCode(s: string, known: readonly string[] = EMAIL_CODE_NAMES): s is Code {
+	return known.includes(s);
 }
 
-/** What an email or brochure insert chip writes: the first name falls back to "there". */
-export const INSERTS = [
-	{ label: 'First name', code: '{{first_name|there}}' },
-	{ label: 'Company', code: '{{company}}' },
-	{ label: 'My name', code: '{{rep_name}}' }
-] as const;
+/** What an email or brochure insert chip writes: the names fall back to "there". */
+export const INSERTS: readonly { label: string; code: string }[] = FIELDS.map((f) => ({
+	label: f.label,
+	code: f.code === 'first_name' || f.code === 'full_name' ? `{{${f.code}|there}}` : `{{${f.code}}}`
+}));
 
 /** A code as it is stored. */
 export function codeText(code: string, fallback?: string): string {
@@ -41,7 +71,7 @@ export type Piece = { text: string } | { code: Code; fallback?: string };
 
 /** The text cut into words and known codes (`{{code}}`, `{{code|fallback}}`, old `{code}`). An
  *  unknown code stays in the words, as written. */
-export function pieces(text: string): Piece[] {
+export function pieces(text: string, known: readonly string[] = EMAIL_CODE_NAMES): Piece[] {
 	const out: Piece[] = [];
 	const re = /\{\{([^{}]*)\}\}|\{([a-z_]+)\}/g;
 	let last = 0;
@@ -63,7 +93,7 @@ export function pieces(text: string): Piece[] {
 			code = m[2];
 		}
 		words(text.slice(last, m.index));
-		if (isCode(code)) out.push(fallback === undefined ? { code } : { code, fallback });
+		if (isCode(code, known)) out.push(fallback === undefined ? { code } : { code, fallback });
 		else words(m[0]);
 		last = m.index + m[0].length;
 	}
@@ -72,8 +102,8 @@ export function pieces(text: string): Piece[] {
 }
 
 /** The text with every known code written the one way (`{{code}}`); old `{code}` included. */
-export function normalizeCodes(text: string): string {
-	return pieces(text)
+export function normalizeCodes(text: string, known: readonly string[] = EMAIL_CODE_NAMES): string {
+	return pieces(text, known)
 		.map((p) => ('text' in p ? p.text : codeText(p.code, p.fallback)))
 		.join('');
 }
@@ -86,11 +116,27 @@ export function insertCode(text: string, start: number | null, end: number | nul
 	return { text: text.slice(0, from) + code + text.slice(to), caret: from + code.length };
 }
 
-export type Sample = { first_name: string; company: string; rep_name: string };
+export type Sample = Record<Code, string>;
 
 /** The sample person the preview shows: "Anita at Brightleaf Appliances", from the signed-in person. */
 export function SAMPLE(repName: string): Sample {
-	return { first_name: 'Anita', company: 'Brightleaf Appliances', rep_name: repName };
+	return {
+		first_name: 'Anita',
+		last_name: 'Rao',
+		full_name: 'Anita Rao',
+		designation: 'Head of Marketing',
+		company: 'Brightleaf Appliances',
+		company_website: 'brightleaf.example',
+		location: 'Pune',
+		status: 'Call back',
+		follow_up_date: 'Fri 18 Dec',
+		meeting_date: 'Mon 21 Dec',
+		meeting_time: '3:00 pm',
+		rep_name: repName,
+		rep_job_title: 'Sales lead',
+		rep_email: 'you@example.com',
+		rep_phone: '+91 98765 43210'
+	};
 }
 
 /** The template as the sample person would get it. */
@@ -102,4 +148,35 @@ export function fillSample(text: string, vars: Sample): string {
 			return value !== '' ? value : (p.fallback ?? '');
 		})
 		.join('');
+}
+
+/** The codes of an email written `{{code}}` or `{{code|fallback}}`, read exactly as the server
+ *  reads them (`{{`, then the first `}}`; the old single-brace form is WhatsApp's and not read).
+ *  A code with `fallback: undefined` has none; an empty fallback (`{{last_name|}}`) is one. */
+export function emailTokens(text: string): { code: string; fallback?: string }[] {
+	const out: { code: string; fallback?: string }[] = [];
+	let rest = text;
+	for (;;) {
+		const start = rest.indexOf('{{');
+		if (start < 0) return out;
+		const after = rest.slice(start + 2);
+		const end = after.indexOf('}}');
+		if (end < 0) return out;
+		const inner = after.slice(0, end);
+		const bar = inner.indexOf('|');
+		out.push(bar < 0 ? { code: inner.trim() } : { code: inner.slice(0, bar).trim(), fallback: inner.slice(bar + 1).trim() });
+		rest = after.slice(end + 2);
+	}
+}
+
+/** The known codes a template uses without a fallback: a lead who has no value for one cannot be
+ *  emailed with it. Plain names, each once, in the order they appear. */
+export function codesWithoutFallback(...texts: string[]): { code: Code; label: string }[] {
+	const seen: { code: Code; label: string }[] = [];
+	for (const t of texts) {
+		for (const tok of emailTokens(t)) {
+			if (tok.fallback === undefined && isCode(tok.code) && !seen.some((s) => s.code === tok.code)) seen.push({ code: tok.code, label: CODE_LABEL[tok.code] });
+		}
+	}
+	return seen;
 }

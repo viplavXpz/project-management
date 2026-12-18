@@ -20,7 +20,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { tick, untrack } from 'svelte';
-	import { applyTemplate, overwritesDraft, sendBlock, sendRequest, WHY_NOT } from './composer';
+	import { applyTemplate, emptyFieldRefusal, overwritesDraft, sendBlock, sendRequest, WHY_NOT } from './composer';
 	import { clearRequest, requestedTemplate } from './compose-request.svelte';
 	import { fileHref, fileLabel } from './files';
 	import FilesFollowUp from './FilesFollowUp.svelte';
@@ -134,6 +134,7 @@
 				messages: {
 					...WHY_NOT,
 					request_in_progress: 'This email is already being sent.',
+					empty_merge_field: 'A merge field in this email is empty. Fill it in or add a fallback.',
 					unknown_attachment: 'A file of this template was removed meanwhile. Choose the template again.',
 					files_too_large: 'The files are more than Gmail sends in one email. Take one off.'
 				},
@@ -151,6 +152,16 @@
 			}
 		);
 		message = messageOf(result);
+		// A code with nothing to fill it, caught by the server after all: its own sentence names it.
+		if (result.status === 'error' && result.code === 'empty_merge_field') {
+			let said: { message?: string; label?: string } | null = null;
+			try {
+				said = (await result.res?.clone().json()) ?? null;
+			} catch {
+				said = null;
+			}
+			message = emptyFieldRefusal(said);
+		}
 	}
 </script>
 
