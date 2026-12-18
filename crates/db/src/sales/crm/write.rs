@@ -193,7 +193,8 @@ pub async fn create_person(
     let own: Option<Uuid> = sqlx::query_scalar(
         "select p.id from app.sales_people p \
          where p.studio_id = $1 \
-           and (($2::text is not null and p.email = $2::public.citext) \
+           and (($2::text is not null and p.id in (select k from app.sales_people_by_keys( \
+                     array[app.sales_email_key($2::text)], '{}'::text[], '{}'::text[]) k)) \
                 or exists (select 1 from app.sales_phones ph \
                            where ph.person_id = p.id and ph.valid and ph.e164 = any($3))) \
          order by p.id limit 1",
@@ -851,6 +852,62 @@ pub async fn patch_person(
             .push_bind(new_action.map(|a| a.as_str()));
         q.push(", waiting_for = ").push_bind(new_waiting.clone());
     }
+    // What the rep changed by hand (migration 0123): an import never fills it back.
+    let mut edited: Vec<String> = Vec::new();
+    // A field counts when its value changes: an Edit form sends every field each time.
+    let changed = |new: &Option<Option<String>>, old: &Option<String>| {
+        new.as_ref().is_some_and(|v| {
+            v.as_deref().map(str::trim).filter(|t| !t.is_empty())
+                != old.as_deref().map(str::trim).filter(|t| !t.is_empty())
+        })
+    };
+    let email_changed = patch.email.as_ref().is_some_and(|v| {
+        v.as_deref().map(str::to_lowercase) != before.email.as_deref().map(str::to_lowercase)
+    });
+    for (field, touched) in [
+        (
+            "name",
+            patch.name.as_ref().is_some_and(|n| {
+                *n != before.name.split_whitespace().collect::<Vec<_>>().join(" ")
+            }),
+        ),
+        ("job_title", changed(&patch.job_title, &before.job_title)),
+        ("email", email_changed),
+        (
+            "linkedin_url",
+            changed(&patch.linkedin_url, &before.linkedin_url),
+        ),
+        ("location", changed(&patch.location, &before.location)),
+        ("country", changed(&patch.country, &before.country)),
+        ("time_zone", changed(&patch.time_zone, &before.time_zone)),
+        (
+            "lead_category",
+            changed(&patch.lead_category, &before.lead_category),
+        ),
+        (
+            "data_source",
+            changed(&patch.data_source, &before.data_source),
+        ),
+        (
+            "company",
+            new_company.is_some_and(|c| c != before.company_id),
+        ),
+        (
+            "do_not_contact",
+            patch
+                .do_not_contact
+                .is_some_and(|b| b != before.do_not_contact),
+        ),
+    ] {
+        if touched {
+            edited.push(field.to_string());
+        }
+    }
+    if !edited.is_empty() {
+        q.push(", hand_edited = array(select distinct f from unnest(hand_edited || ")
+            .push_bind(edited)
+            .push("::text[]) f order by f)");
+    }
     q.push(" where id = ").push_bind(person.as_uuid());
     q.push(" and updated_at = ").push_bind(expected);
     q.push(" returning studio_id, owner_id");
@@ -1260,6 +1317,31 @@ async fn demote_main(conn: &mut PgConnection, person: SalesPersonId) -> Result<(
     Ok(())
 }
 
+/// Note what a rep changed by hand (migration 0123): an import never fills these fields back,
+/// never adds a removed number back, and an Undo keeps the lead. `updated_at` is left alone (an
+/// open Edit form is not made stale by a number).
+pub async fn mark_hand_edited(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    fields: &[&str],
+    removed_number: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let fields: Vec<String> = fields.iter().map(|f| f.to_string()).collect();
+    sqlx::query(
+        "update app.sales_people set \
+           hand_edited = array(select distinct f from unnest(hand_edited || $2::text[]) f order by f), \
+           hand_removed_phones = case when $3::text is null or $3 = any(hand_removed_phones) \
+             then hand_removed_phones else hand_removed_phones || $3::text end \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(&fields)
+    .bind(removed_number)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Add a number. It becomes the main one when the person has none, or when `p.is_main`.
 pub async fn add_phone(
     conn: &mut PgConnection,
@@ -1300,6 +1382,7 @@ pub async fn add_phone(
     .bind(p.valid)
     .fetch_one(&mut *conn)
     .await?;
+    mark_hand_edited(conn, person, &["phones"], None).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(row)
 }
@@ -1345,6 +1428,9 @@ pub async fn update_phone(
             .bind(p.valid)
             .execute(&mut *conn)
             .await?;
+        // The number it was is one the rep took away.
+        let removed = (p.e164 != current.e164 && current.valid).then_some(current.e164.as_str());
+        mark_hand_edited(conn, person, &["phones"], removed).await?;
     }
     if make_main && !current.is_main {
         demote_main(conn, person).await?;
@@ -1370,16 +1456,18 @@ pub async fn delete_phone(
     phone: Uuid,
 ) -> Result<(), PhoneError> {
     let (studio, owner) = lock_person(conn, person).await?;
-    let was_main: Option<bool> = sqlx::query_scalar(
-        "delete from app.sales_phones where id = $1 and person_id = $2 returning is_main",
+    let gone: Option<(bool, String, bool)> = sqlx::query_as(
+        "delete from app.sales_phones where id = $1 and person_id = $2 \
+         returning is_main, e164, valid",
     )
     .bind(phone)
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(was_main) = was_main else {
+    let Some((was_main, e164, valid)) = gone else {
         return Err(PhoneError::NotFound);
     };
+    mark_hand_edited(conn, person, &["phones"], valid.then_some(e164.as_str())).await?;
     if was_main {
         sqlx::query(
             "update app.sales_phones set is_main = true where id = \

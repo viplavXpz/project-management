@@ -16,6 +16,8 @@ pub enum Decision {
     /// The row fits two people who are the same person: mark the newer one as a repeat entry
     /// and merge into the older.
     MarkRepeat,
+    /// The person moved: fill them as a merge does, and put them at the row's company.
+    MoveCompany,
 }
 
 impl Decision {
@@ -25,7 +27,20 @@ impl Decision {
             Decision::Create => "create",
             Decision::Skip => "skip",
             Decision::MarkRepeat => "mark_repeat",
+            Decision::MoveCompany => "move_company",
         }
+    }
+
+    pub fn parse(s: &str) -> Option<Decision> {
+        [
+            Decision::Merge,
+            Decision::Create,
+            Decision::Skip,
+            Decision::MarkRepeat,
+            Decision::MoveCompany,
+        ]
+        .into_iter()
+        .find(|d| d.as_str() == s)
     }
 }
 
@@ -38,4 +53,11 @@ pub struct PreviewCounts {
     pub review: i64,
     /// Rows with nothing in them.
     pub empty: i64,
+    /// Of `repeats`: rows that repeat an earlier row of this same file (counted once).
+    pub in_file: i64,
+    /// Of `repeats`: leads already here that the row adds nothing to.
+    pub nothing_new: i64,
+    /// Rows the sales lead decided in an earlier import, handled the same way again (not in
+    /// `review`; in `repeats` when they go to a lead, else left out).
+    pub remembered: i64,
 }

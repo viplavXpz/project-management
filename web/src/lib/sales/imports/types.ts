@@ -44,6 +44,12 @@ export interface Counts {
 	no_number: number;
 	review: number;
 	empty: number;
+	/** Of `repeats`: rows that repeat an earlier row of the same file. */
+	in_file?: number;
+	/** Of `repeats`: leads the file adds nothing to. */
+	nothing_new?: number;
+	/** Rows decided in an earlier import, handled the same way again. */
+	remembered?: number;
 }
 
 export interface ImportPreview {
@@ -51,6 +57,8 @@ export interface ImportPreview {
 	columns: ImportColumn[];
 	rows: number;
 	counts: Counts;
+	/** What the import would do, in plain sentences. */
+	summary?: string[];
 	problems: string[];
 	suggested_list_name: string;
 	file_name: string | null;
@@ -58,6 +66,7 @@ export interface ImportPreview {
 
 export interface ImportRecount {
 	counts: Counts;
+	summary?: string[];
 	problems: string[];
 }
 
@@ -85,6 +94,8 @@ export interface ImportView {
 	finished_at: string | null;
 	error: string | null;
 	undo: UndoPreview | null;
+	/** What the import did, in plain sentences (one import only). */
+	summary?: string[];
 }
 
 export interface ImportPersonLine {
@@ -98,7 +109,7 @@ export interface ImportPersonLine {
 	assigned: boolean;
 }
 
-export type Decision = 'merge' | 'create' | 'skip' | 'mark_repeat';
+export type Decision = 'merge' | 'create' | 'skip' | 'mark_repeat' | 'move_company';
 
 export interface ReviewPerson {
 	id: string;
@@ -116,6 +127,8 @@ export interface IncomingRow {
 	email: string | null;
 	phone: string | null;
 	raw_phone: string | null;
+	/** An email cell that is not an email, as written. */
+	raw_email?: string | null;
 	corporate_phone: string | null;
 	location: string | null;
 	status: string | null;

@@ -61,3 +61,34 @@ describe('an honest result and a reason for no undo (screen review 09, One impor
 		expect(undoLabel(1)).toBe('Undo this import: removes 1 person');
 	});
 });
+
+import { closeSafeText } from './counts';
+
+describe('Apollo de-duplication (18 Dec): close safe conflicts, undo a failed import', () => {
+	it('says_how_many_rows_close_and_what_happens_to_them', () => {
+		expect(closeSafeText(1)).toContain('Closes 1 row whose only doubt is a different status for one lead.');
+		expect(closeSafeText(1240)).toContain('Closes 1,240 rows');
+		expect(closeSafeText(3)).toContain('keeps its own status');
+		expect(closeSafeText(3)).toContain('Rows with any other doubt stay for you.');
+	});
+	it('a_failed_import_can_be_undone', () => {
+		const failed = { state: 'failed' as ImportView['state'], total: 10, created: 4, merged: 0, skipped_no_number: 0, skipped_other: 0 };
+		expect(undoWhy({ ...failed, undo: { removable: 4, kept: 0 } })).toBe('');
+		expect(undoWhy({ ...failed, undo: { removable: 0, kept: 4 } })).toContain('contacted');
+	});
+});
+
+import { decisionLabel } from './counts';
+
+describe('the review buttons (owner, 18 Dec: a person who moved company)', () => {
+	const moved = { reason: 'moved_company', incoming: { company_name: 'Beta' }, matches: [{ company_name: 'Acme' }] };
+	it('name_both_companies_for_a_moved_person', () => {
+		expect(decisionLabel('merge', moved)).toBe('Keep them at Acme');
+		expect(decisionLabel('move_company', moved)).toBe('Move them to Beta');
+		expect(decisionLabel('create', moved)).toBe('Add as a new lead');
+		expect(decisionLabel('skip', moved)).toBe('Leave this row out');
+	});
+	it('stay_as_they_were_for_every_other_doubt', () => {
+		expect(decisionLabel('merge', { ...moved, reason: 'matches_two_people' })).toBe('Merge into this lead');
+	});
+});

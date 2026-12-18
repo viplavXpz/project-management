@@ -405,7 +405,7 @@ pub struct Answer {
 }
 
 /// Write what a batch's answer brought (the batch was [`claim`]ed): an email fills an empty
-/// email (never replaces one); a lead that asked for a number and was matched goes on waiting
+/// email (never replaces one, and never one another lead already has); a lead that asked for a number and was matched goes on waiting
 /// for it, one not matched has none. `answers` lines up with `leads`; `asked_phone`: the call
 /// asked for numbers.
 pub async fn record_answer(
@@ -428,9 +428,15 @@ pub async fn record_answer(
                 .and_then(|a| a.email.as_deref())
                 .and_then(clean_email)
         {
+            // Never an email another lead of the studio already has (normalised, 0123): two
+            // leads with one email would make every later import of it a doubt.
             let owner: Option<Option<Uuid>> = sqlx::query_scalar(
-                "update app.sales_people set email = $2, updated_at = $3 \
-                 where id = $1 and email is null returning owner_id",
+                "update app.sales_people p set email = $2, updated_at = $3 \
+                 where p.id = $1 and p.email is null and not ('email' = any(p.hand_edited)) \
+                   and not exists (select 1 from app.sales_people_by_keys( \
+                                     array[app.sales_email_key($2)], '{}'::text[], '{}'::text[]) o \
+                                   where o <> p.id) \
+                 returning p.owner_id",
             )
             .bind(lead.person_id)
             .bind(&email)

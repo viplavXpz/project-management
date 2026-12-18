@@ -68,6 +68,9 @@ export const undoImport = (f: Fetch, id: string) =>
 export const decideRow = (f: Fetch, id: string, n: number, decision: Decision) =>
 	postJson(f, `/api/sales/imports/${id}/review/${n}`, { decision });
 
+export const closeSafe = (f: Fetch, id: string) =>
+	postJson(f, `/api/sales/imports/${id}/review/close-safe`, {});
+
 export const saveOrder = (f: Fetch, ids: string[]) =>
 	sendJson(f, 'PUT', '/api/sales/lists/order', { ids });
 

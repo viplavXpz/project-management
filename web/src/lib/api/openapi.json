@@ -13745,12 +13745,52 @@
         ]
       }
     },
+    "/api/sales/imports/{id}/review/close-safe": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "\"Close safe conflicts\": close every waiting row whose only doubt is that the file has another\nstatus for exactly one lead. Each is merged into that lead, which keeps its own status; only\nempty fields are filled, as for any repeat. Every other doubt still needs a person. The\nreview page's `safe_count` says beforehand how many this closes.",
+        "operationId": "review_close_safe",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Import id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedSafe"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/imports/{id}/review/{n}": {
       "post": {
         "tags": [
           "sales_imports"
         ],
-        "summary": "Decide one row: merge it into the person, create a new person, skip it, or (for a row that\nfits two people) mark the newer as a repeat entry and merge into the older.",
+        "summary": "Decide one row: merge it into the person, create a new person, skip it, or (for a row that\nfits two people) mark the newer as a repeat entry and merge into the older, or (for a person\nthe file has at another company) merge and move them there.",
         "operationId": "review_decide",
         "parameters": [
           {
@@ -13801,7 +13841,7 @@
             "description": "already_decided"
           },
           "422": {
-            "description": "not_allowed"
+            "description": "not_allowed | cannot_save"
           }
         },
         "security": [
@@ -13816,7 +13856,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "Remove the people this import made that nobody has contacted. People who were called,\nwritten to or noted stay; the answer says how many of each.",
+        "summary": "Remove the people this import made that nobody has contacted. People who were called,\nwritten to, noted or changed by hand stay; the answer says how many of each. A finished\nimport and one that failed half-way can be undone.",
         "operationId": "undo",
         "parameters": [
           {
@@ -21744,6 +21784,19 @@
           "not_changing"
         ]
       },
+      "ClosedSafe": {
+        "type": "object",
+        "required": [
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows closed."
+          }
+        }
+      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -28101,7 +28154,8 @@
           "merge",
           "create",
           "skip",
-          "mark_repeat"
+          "mark_repeat",
+          "move_company"
         ]
       },
       "ImportFetch": {
@@ -28216,6 +28270,7 @@
           "columns",
           "rows",
           "counts",
+          "summary",
           "problems",
           "suggested_list_name"
         ],
@@ -28249,6 +28304,13 @@
           "suggested_list_name": {
             "type": "string"
           },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the import would do, in plain sentences (new, matched and how, left out and why,\nwaiting for a decision)."
+          },
           "token": {
             "type": "string",
             "format": "uuid",
@@ -28260,6 +28322,7 @@
         "type": "object",
         "required": [
           "counts",
+          "summary",
           "problems"
         ],
         "properties": {
@@ -28271,6 +28334,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "As the preview's."
           }
         }
       },
@@ -28366,6 +28436,13 @@
             "type": "string",
             "description": "`running`, `done`, `failed` or `undone`."
           },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the import did, in plain sentences (one import only; empty in the list)."
+          },
           "total": {
             "type": "integer",
             "format": "int32"
@@ -28377,7 +28454,7 @@
               },
               {
                 "$ref": "#/components/schemas/UndoPreview",
-                "description": "What an undo would do now (a finished import only)."
+                "description": "What an undo would do now (a finished or failed import only)."
               }
             ]
           }
@@ -29535,6 +29612,13 @@
               "null"
             ],
             "description": "ISO country of the main number."
+          },
+          "raw_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The email cell as written when it is not an email (the row waits for a decision: the\nvalue is never dropped silently)."
           },
           "raw_phone": {
             "type": [
@@ -34415,13 +34499,21 @@
           "repeats",
           "no_number",
           "review",
-          "empty"
+          "empty",
+          "in_file",
+          "nothing_new",
+          "remembered"
         ],
         "properties": {
           "empty": {
             "type": "integer",
             "format": "int64",
             "description": "Rows with nothing in them."
+          },
+          "in_file": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `repeats`: rows that repeat an earlier row of this same file (counted once)."
           },
           "new": {
             "type": "integer",
@@ -34430,6 +34522,16 @@
           "no_number": {
             "type": "integer",
             "format": "int64"
+          },
+          "nothing_new": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `repeats`: leads already here that the row adds nothing to."
+          },
+          "remembered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows the sales lead decided in an earlier import, handled the same way again (not in\n`review`; in `repeats` when they go to a lead, else left out)."
           },
           "repeats": {
             "type": "integer",
@@ -36807,7 +36909,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`status_would_change`, `name_differs_on_phone_match`, `matches_two_people` or `bad_number`."
+            "description": "`status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,\n`bad_email`, `same_name_at_company`, `create_failed`, `moved_company` or `client_contact`."
           },
           "reason_words": {
             "type": "string",
@@ -36818,7 +36920,8 @@
       "ReviewPage": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "safe_count"
         ],
         "properties": {
           "items": {
@@ -36833,6 +36936,11 @@
               "null"
             ],
             "format": "int32"
+          },
+          "safe_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows \"Close safe conflicts\" would close now (see [`review_close_safe`])."
           }
         }
       },
@@ -41492,7 +41600,7 @@
           "kept": {
             "type": "integer",
             "format": "int64",
-            "description": "People the import made who have been called, written to or noted: they stay."
+            "description": "People the import made who have been called, written to, noted or changed by hand: they\nstay."
           },
           "removable": {
             "type": "integer",

@@ -30,6 +30,10 @@ pub struct MappedRow {
     /// The company's number, in international form.
     pub corporate_phone: Option<String>,
     pub email: Option<String>,
+    /// The email cell as written when it is not an email (the row waits for a decision: the
+    /// value is never dropped silently).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_email: Option<String>,
     pub linkedin_url: Option<String>,
     pub website: Option<String>,
     pub call_date: Option<NaiveDate>,
@@ -105,6 +109,7 @@ impl MappedRow {
             && self.phone.is_none()
             && self.corporate_phone.is_none()
             && self.raw_phone.is_none()
+            && self.raw_email.is_none()
             && self.apollo_id.is_none()
     }
 
@@ -214,7 +219,10 @@ pub fn map_row(cells: &[String], m: &Mapping, default_country: &str) -> MappedRo
     if let Some(raw) = get(Target::Email) {
         match clean_email(&raw) {
             Some(e) => row.email = Some(e),
-            None => row.issues.push("Invalid email".into()),
+            None => {
+                row.raw_email = Some(raw);
+                row.issues.push("Invalid email".into());
+            }
         }
     }
     if let Some(raw) = get(Target::Phone) {
@@ -600,6 +608,11 @@ mod tests {
             "IN",
         );
         assert_eq!(row.email, None);
+        assert_eq!(
+            row.raw_email.as_deref(),
+            Some("not-an-email"),
+            "kept as written"
+        );
         assert_eq!(row.lead_date, None);
         assert_eq!(row.status, None);
         assert_eq!(row.follow_up_date, None);

@@ -63,6 +63,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/imports/{id}/people", get(import_people))
         .route("/api/sales/imports/{id}/undo", post(undo))
         .route("/api/sales/imports/{id}/review", get(review_page))
+        .route(
+            "/api/sales/imports/{id}/review/close-safe",
+            post(review_close_safe),
+        )
         .route("/api/sales/imports/{id}/review/{n}", post(review_decide))
         .route("/api/sales/lists", get(lists))
         .route("/api/sales/lists/order", put(lists_order))
@@ -100,6 +104,9 @@ pub struct ImportPreview {
     pub columns: Vec<ImportColumn>,
     pub rows: i64,
     pub counts: PreviewCounts,
+    /// What the import would do, in plain sentences (new, matched and how, left out and why,
+    /// waiting for a decision).
+    pub summary: Vec<String>,
     /// Things worth a look before starting, in plain words.
     pub problems: Vec<String>,
     pub suggested_list_name: String,
@@ -116,6 +123,8 @@ pub struct RecountBody {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ImportRecount {
     pub counts: PreviewCounts,
+    /// As the preview's.
+    pub summary: Vec<String>,
     pub problems: Vec<String>,
 }
 
@@ -156,15 +165,19 @@ pub struct ImportView {
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
     pub error: Option<String>,
-    /// What an undo would do now (a finished import only).
+    /// What an undo would do now (a finished or failed import only).
     pub undo: Option<UndoPreview>,
+    /// What the import did, in plain sentences (one import only; empty in the list).
+    #[serde(default)]
+    pub summary: Vec<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct UndoPreview {
     /// People the import made that nobody has contacted: an undo removes them.
     pub removable: i64,
-    /// People the import made who have been called, written to or noted: they stay.
+    /// People the import made who have been called, written to, noted or changed by hand: they
+    /// stay.
     pub kept: i64,
 }
 
@@ -234,7 +247,8 @@ pub struct ReviewPerson {
 pub struct ReviewItemView {
     /// The row's number in the file.
     pub n: i32,
-    /// `status_would_change`, `name_differs_on_phone_match`, `matches_two_people` or `bad_number`.
+    /// `status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,
+    /// `bad_email`, `same_name_at_company`, `create_failed`, `moved_company` or `client_contact`.
     pub reason: String,
     /// The reason in plain words.
     pub reason_words: String,
@@ -248,6 +262,14 @@ pub struct ReviewItemView {
 pub struct ReviewPage {
     pub items: Vec<ReviewItemView>,
     pub next_cursor: Option<i32>,
+    /// Rows "Close safe conflicts" would close now (see [`review_close_safe`]).
+    pub safe_count: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ClosedSafe {
+    /// Rows closed.
+    pub closed: i64,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -327,6 +349,7 @@ fn view(job: &ImportJob, review_open: i64) -> ImportView {
         finished_at: job.finished_at,
         error: job.error.clone(),
         undo: None,
+        summary: vec![],
     }
 }
 
@@ -777,13 +800,14 @@ async fn preview_file(
         jobs::set_choice(c, job_id, Some(&mapping), &options).await
     })
     .await?;
-    let (counts, mut problems) = count_all(state, uid, job_id, &mapping, &options).await?;
+    let (counts, summary, mut problems) = count_all(state, uid, job_id, &mapping, &options).await?;
     problems.splice(0..0, mapping.problems());
     Ok(ImportPreview {
         token: job_id,
         columns,
         rows: total,
         counts,
+        summary,
         problems,
         suggested_list_name: import_list_name(false, None, None, Some(&file_stem(&file_name))),
         file_name: Some(file_name),
@@ -835,12 +859,13 @@ async fn preview_apollo(
     .await?;
     let mapping = Mapping::default();
     let options = Options::default();
-    let (counts, problems) = count_all(state, uid, job_id, &mapping, &options).await?;
+    let (counts, summary, problems) = count_all(state, uid, job_id, &mapping, &options).await?;
     Ok(ImportPreview {
         token: job_id,
         columns: vec![],
         rows: total,
         counts,
+        summary,
         problems,
         suggested_list_name: import_list_name(true, Some(&name), Some(&list_id), None),
         file_name: None,
@@ -895,7 +920,7 @@ async fn count_all(
     job_id: Uuid,
     mapping: &Mapping,
     options: &Options,
-) -> Result<(PreviewCounts, Vec<String>), ApiError> {
+) -> Result<(PreviewCounts, Vec<String>, Vec<String>), ApiError> {
     let job = with_user_read_only(&state.db, uid, async |c| jobs::get(c, job_id).await)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -916,6 +941,7 @@ async fn count_all(
             None => break,
         }
     }
+    let summary = db_write::preview_lines(&st);
     let mut issues: Vec<(String, i64)> = st.issues.into_iter().collect();
     issues.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let problems = issues
@@ -926,13 +952,13 @@ async fn count_all(
             problem_line(&issue, n, rows)
         })
         .collect();
-    Ok((st.counts, problems))
+    Ok((st.counts, summary, problems))
 }
 
 /// What happens to a row with this problem (the import never stops for one).
 fn consequence(issue: &str) -> &'static str {
     if issue == "Invalid email" {
-        "the email is left out; the person is still added"
+        "the row waits for your decision, with the email as written"
     } else if issue == "Not a phone number" {
         "the number is left out; a person with no other number follows the choice about people without a number"
     } else if issue == "Unknown status" {
@@ -1021,11 +1047,15 @@ async fn recount(
         jobs::set_choice(c, id, Some(&mapping), &options).await
     })
     .await?;
-    let (counts, mut problems) = count_all(&state, uid, id, &mapping, &options).await?;
+    let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping, &options).await?;
     if !job.is_apollo() {
         problems.splice(0..0, mapping.problems());
     }
-    Ok(Json(ImportRecount { counts, problems }))
+    Ok(Json(ImportRecount {
+        counts,
+        summary,
+        problems,
+    }))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1164,9 +1194,12 @@ async fn get_import(
         };
         let open = jobs::open_reviews(c, id).await?;
         let mut v = view(&job, open);
-        if job.state == "done" {
+        if job.state == "done" || job.state == "failed" {
             let (removable, kept) = db_undo::preview(c, &job).await?;
             v.undo = Some(UndoPreview { removable, kept });
+        }
+        if job.state != "staged" {
+            v.summary = db_write::result_lines(&db_write::outcome_groups(c, id).await?);
         }
         Ok(Some(v))
     })
@@ -1230,7 +1263,8 @@ async fn import_people(
 }
 
 /// Remove the people this import made that nobody has contacted. People who were called,
-/// written to or noted stay; the answer says how many of each.
+/// written to, noted or changed by hand stay; the answer says how many of each. A finished
+/// import and one that failed half-way can be undone.
 #[utoipa::path(
     post, path = "/api/sales/imports/{id}/undo", tag = "sales_imports", security(("session" = [])),
     params(("id" = String, Path, description = "Import id")),
@@ -1252,7 +1286,7 @@ async fn undo(
     let r = with_user(&state.db, uid, async |c| {
         let job = jobs::get(c, id).await?.ok_or(ApiError::NotFound)?;
         match job.state.as_str() {
-            "done" => {}
+            "done" | "failed" => {}
             "undone" => return Err(ApiError::Conflict("already_undone")),
             "staged" => return Err(ApiError::NotFound),
             _ => return Err(ApiError::Conflict("not_finished")),
@@ -1288,9 +1322,18 @@ async fn undo(
 fn choices(reason: &str, matches: usize) -> Vec<Decision> {
     use Decision::*;
     let reason = domain::sales::imports::ReviewReason::parse(reason);
+    // A row the database refused can only be left out (add the lead by hand).
+    if reason == Some(domain::sales::imports::ReviewReason::CreateFailed) {
+        return vec![Skip];
+    }
     let mut out = Vec::new();
-    if reason != Some(domain::sales::imports::ReviewReason::BadNumber) && matches > 0 {
+    // A client's contact who fits two leads is not merged into a guess.
+    let guess = reason == Some(domain::sales::imports::ReviewReason::ClientContact) && matches > 1;
+    if reason != Some(domain::sales::imports::ReviewReason::BadNumber) && matches > 0 && !guess {
         out.push(Merge);
+        if reason == Some(domain::sales::imports::ReviewReason::MovedCompany) {
+            out.push(MoveCompany);
+        }
     }
     out.push(Create);
     if reason == Some(domain::sales::imports::ReviewReason::MatchesTwoPeople) && matches >= 2 {
@@ -1322,11 +1365,12 @@ async fn review_page(
         Ok(Some((
             db_review::page(c, &job, q.cursor.unwrap_or(0), LIMIT).await?,
             db::sales::people::status_names(c).await?,
+            db_review::safe_count(c, &job).await?,
         )))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
-    let (items, names) = items;
+    let (items, names, safe_count) = items;
     let next_cursor = (items.len() as i64 == LIMIT)
         .then(|| items.last().map(|i| i.n))
         .flatten();
@@ -1336,7 +1380,7 @@ async fn review_page(
             .map(|i| ReviewItemView {
                 n: i.n,
                 choices: choices(&i.reason, i.matches.len()),
-                reason_words: db_write::reason_words(&i.reason).to_string(),
+                reason_words: db_write::review_words(&i.reason, &i.incoming, &i.matches),
                 reason: i.reason,
                 incoming: i.incoming,
                 matches: i
@@ -1356,11 +1400,62 @@ async fn review_page(
             })
             .collect(),
         next_cursor,
+        safe_count,
     }))
 }
 
+/// "Close safe conflicts": close every waiting row whose only doubt is that the file has another
+/// status for exactly one lead. Each is merged into that lead, which keeps its own status; only
+/// empty fields are filled, as for any repeat. Every other doubt still needs a person. The
+/// review page's `safe_count` says beforehand how many this closes.
+#[utoipa::path(
+    post, path = "/api/sales/imports/{id}/review/close-safe", tag = "sales_imports",
+    security(("session" = [])),
+    params(("id" = String, Path, description = "Import id")),
+    responses(
+        (status = 200, body = ClosedSafe),
+        (status = 404, description = "not_found")
+    )
+)]
+async fn review_close_safe(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<Json<ClosedSafe>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let now = state.clock.now();
+    let closed = with_user(&state.db, uid, async |c| {
+        let job = jobs::get(c, id).await?.ok_or(ApiError::NotFound)?;
+        if job.state == "staged" || job.list_id.is_none() {
+            return Err(ApiError::NotFound);
+        }
+        let closed = db_review::close_safe(c, &job, uid, now).await?;
+        if closed > 0 {
+            db::audit::record(
+                c,
+                db::audit::AuditEntry {
+                    actor: Some(uid),
+                    preview_of: user.0.preview_of,
+                    action: "sales.import_closed_safe",
+                    target_type: "sales_import",
+                    target_id: Some(id),
+                    data: json!({ "closed": closed }),
+                    at: now,
+                },
+            )
+            .await?;
+        }
+        Ok::<_, ApiError>(closed)
+    })
+    .await?;
+    Ok(Json(ClosedSafe { closed }))
+}
+
 /// Decide one row: merge it into the person, create a new person, skip it, or (for a row that
-/// fits two people) mark the newer as a repeat entry and merge into the older.
+/// fits two people) mark the newer as a repeat entry and merge into the older, or (for a person
+/// the file has at another company) merge and move them there.
 #[utoipa::path(
     post, path = "/api/sales/imports/{id}/review/{n}", tag = "sales_imports",
     security(("session" = [])),
@@ -1373,7 +1468,7 @@ async fn review_page(
         (status = 200, body = ReviewDone),
         (status = 404, description = "not_found"),
         (status = 409, description = "already_decided"),
-        (status = 422, description = "not_allowed")
+        (status = 422, description = "not_allowed | cannot_save")
     )
 )]
 async fn review_decide(
@@ -1398,6 +1493,7 @@ async fn review_decide(
                 db_review::ReviewError::NotFound => ApiError::NotFound,
                 db_review::ReviewError::AlreadyDecided => ApiError::Conflict("already_decided"),
                 db_review::ReviewError::NotAllowed => ApiError::Unprocessable("not_allowed"),
+                db_review::ReviewError::CannotSave => ApiError::Unprocessable("cannot_save"),
                 db_review::ReviewError::Db(e) => e.into(),
             })
     })
@@ -1545,6 +1641,7 @@ async fn list_rename(
         import_people,
         undo,
         review_page,
+        review_close_safe,
         review_decide,
         apollo_lists,
         lists,
@@ -1568,6 +1665,7 @@ async fn list_rename(
         ReviewPerson,
         ReviewItemView,
         ReviewPage,
+        ClosedSafe,
         ReviewBody,
         ReviewDone,
         ApolloListView,
