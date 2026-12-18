@@ -96,6 +96,7 @@ const PARTS: Record<string, string> = {
 	client_people: 'the people at the client',
 	job_type: 'the kind of project',
 	round_limit: 'the review rounds',
+	round_mode: 'how review rounds are counted',
 	feedback_send_mode: 'who sends feedback',
 	share_by: 'who shares with the client',
 	qc_required: 'QC'
