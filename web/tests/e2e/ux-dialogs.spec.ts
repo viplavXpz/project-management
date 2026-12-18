@@ -247,6 +247,8 @@ export interface DialogRow {
 	shell: 'sidebar' | 'top';
 	/** A side panel: beside the page (not modal) from 1024 px, a sheet below. */
 	panel?: boolean;
+	/** A side panel that opens over the page: the page keeps its shape and stays usable. */
+	over?: boolean;
 	/** The main button's name (for the reader; `main` finds it). */
 	mainName: string;
 	/** Sets up, signs in, opens; returns the control focus must return to (null: opened by its address). */
@@ -636,16 +638,14 @@ export const DIALOGS: DialogRow[] = [
 		key: 'reopen review',
 		file: 'lib/studio/ProjectPage.svelte',
 		who: 'the Lead of an approved review',
-		where: '/projects/{p}, "Show 1 finished", the review milestone\'s "…" > Reopen review',
+		where: '/projects/{p}, the review milestone\'s "…" > Reopen review',
 		shell: 'sidebar',
 		mainName: 'Reopen review',
 		open: async (c) => {
 			const f = await reviewIn(c.request, { state: 'approved' });
 			await signInAs(c.page, f.lead.email);
 			await go(c.page, `/projects/${f.project_id}`);
-			// An approved milestone waits under "Show 1 finished".
-			await c.page.getByRole('button', { name: /^Show \d+ finished$/ }).click();
-			const row = c.page.getByTestId('milestone').filter({ has: c.page.locator('.name').getByRole('button', { name: 'Review fixture', exact: true }) });
+			const row = c.page.locator('[data-testid="milestone"][data-name="Review fixture"]');
 			return fromMenu(c.page, row, 'Review fixture', 'Reopen review');
 		},
 		dialog: dialogNamed(/^Reopen the review of /),
@@ -656,15 +656,14 @@ export const DIALOGS: DialogRow[] = [
 		key: 'milestone panel',
 		file: 'lib/studio/ProjectPage.svelte (SidePanel)',
 		who: 'Lead Artist (Lena)',
-		where: "/projects/{SCH-A}, Modelling's name",
+		where: '/projects/{SCH-A}, Modelling\'s "Tasks and details" (over the page since 18 Dec)',
 		shell: 'sidebar',
-		panel: true,
+		over: true,
 		mainName: 'Add task',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.lead_artist.email);
 			await go(c.page, `/projects/${c.world.detail.project}`);
-			const row = c.page.getByTestId('milestone').filter({ has: c.page.locator('.name').getByRole('button', { name: 'Modelling', exact: true }) });
-			return press(row.locator('.name').getByRole('button', { name: 'Modelling', exact: true }));
+			return press(c.page.locator('[data-testid="milestone"][data-name="Modelling"]').getByTestId('open-milestone'));
 		},
 		dialog: sidePanel,
 		main: (d) => d.getByRole('button', { name: 'Add task' })
@@ -1223,7 +1222,7 @@ for (const row of DIALOGS) {
 				if (!(await page.getByRole('button', { name: 'Open the sidebar' }).isVisible())) findings.push('the sidebar is not folded while the panel is open');
 			}
 
-			const modal = !beside;
+			const modal = !beside && !(row.over && size.width >= 1024);
 			if (modal) {
 				const behind = await reachableBehind(page);
 				if (behind.length) findings.push(`the page behind is reachable (${behind.length}): ${behind.slice(0, 6).join('; ')}`);

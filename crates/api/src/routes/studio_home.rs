@@ -352,7 +352,7 @@ async fn overview(
                         version_id: r.current_version?.as_uuid(),
                         client_number: r.client_number,
                         with_client_since: r.with_client_since,
-                        feedback_due_on: r.feedback_due_on,
+                        feedback_due_on: r.due_shown(),
                         client_overdue_days: r.client_overdue_days(today),
                         last_round: r.last_round,
                         approved_on: r.approved_on,
@@ -362,9 +362,12 @@ async fn overview(
                 .client_reviews
                 .iter()
                 .any(|r| r.position == m.position);
-            let overdue_days = (m.status != WorkStatus::Done && !m.dates_placeholder && !held)
-                .then(|| (today - m.agreed_date.unwrap_or(m.planned_end)).num_days())
-                .filter(|d| *d > 0);
+            let overdue_days = (m.status != WorkStatus::Done
+                && !m.dates_placeholder
+                && !held
+                && facts.on_hold.is_none())
+            .then(|| (today - m.agreed_date.unwrap_or(m.planned_end)).num_days())
+            .filter(|d| *d > 0);
             OverviewMilestone {
                 id,
                 position: m.position,

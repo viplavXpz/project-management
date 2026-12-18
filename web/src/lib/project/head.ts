@@ -22,6 +22,11 @@ export interface StudioHead {
 	/** UX 10.9: who leads the project (the client's contact at the studio, else its maker). */
 	lead: { user_id: string; name: string } | null;
 	planStatus: StudioPlan['plan_status'];
+	/** The client has been sent a plan at least once: from then on there can be an answer to record. */
+	planEverSent: boolean;
+	milestoneCount: number;
+	/** The day the client got the final files, on a delivered project. */
+	deliveredOn: string | null;
 	/** A plan or a date change waits for the client's decision. */
 	decisionWaits: boolean;
 	/** Open comments by milestone (only those that have some), for the Versions page. */
@@ -47,6 +52,9 @@ export function studioHead(p: {
 		contact: p.contact,
 		lead: p.overview.lead ?? null,
 		planStatus: p.plan.plan_status,
+		planEverSent: p.plan.ever_sent,
+		milestoneCount: p.overview.milestones.length,
+		deliveredOn: p.overview.project.stage === 'delivered' ? (p.overview.milestones.find((m) => m.latest_version?.is_final)?.latest_version?.given_on ?? null) : null,
 		decisionWaits: p.plan.plan_status === 'sent' || p.dateChanges.some((c) => c.status === 'pending'),
 		openComments: Object.fromEntries(p.overview.milestones.filter((m) => (m.comments?.open ?? 0) > 0).map((m) => [m.id, m.comments!.open]))
 	};

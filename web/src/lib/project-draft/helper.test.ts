@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { filledByHelper, noteText, valueAt, type HelperFill } from './helper';
+import { filledByHelper, moveFill, noteText, valueAt, type HelperFill } from './helper';
 
 const fill: HelperFill = {
 	id: 'd1',
+	version: 1,
 	fields: ['company', 'name', 'delivery_date', 'milestones[0].people', 'client_people[0]'],
 	draft: {
 		company: { name: 'Kestrel' },
@@ -51,7 +52,46 @@ describe('the helper’s marks', () => {
 		expect(filledByHelper(fill, another, 'milestones[0].people')).toBe(false);
 	});
 
+	it('go with their row when rows are added, removed or moved', () => {
+		const own: HelperFill = {
+			...fill,
+			fields: ['name', 'milestones[0]', 'milestones[0].people', 'milestones[1]'],
+			draft: {
+				milestones: [
+					{ name: 'Modelling', kind: 'internal', people: ['u1'] },
+					{ name: 'Lighting', kind: 'internal' },
+					{ name: 'Final delivery', kind: 'delivery' }
+				]
+			}
+		};
+		// A new first row, and Lighting removed.
+		const moved = moveFill(own, [null, 0, 2])!;
+		expect(moved.fields).toEqual(['name', 'milestones[1]', 'milestones[1].people']);
+		const now = {
+			milestones: [
+				{ name: 'Brief', kind: 'internal' as const },
+				{ name: 'Modelling', kind: 'internal' as const, people: ['u1'] },
+				{ name: 'Final delivery', kind: 'delivery' as const }
+			]
+		};
+		expect(filledByHelper(moved, now, 'milestones[1]')).toBe(true);
+		expect(filledByHelper(moved, now, 'milestones[1].people')).toBe(true);
+		expect(filledByHelper(moved, now, 'milestones[0]')).toBe(false);
+		// Renamed by the person: the row is theirs, the people on it still the helper's.
+		const renamed = { milestones: now.milestones.map((m, i) => (i === 1 ? { ...m, name: 'Sculpt' } : m)) };
+		expect(filledByHelper(moved, renamed, 'milestones[1]')).toBe(false);
+		expect(filledByHelper(moved, renamed, 'milestones[1].people')).toBe(true);
+		expect(moveFill(null, [0])).toBeNull();
+	});
+
 	it('say in words what was not used', () => {
+		expect(noteText({ code: 'changed_meanwhile', field: 'delivery_date', given: 'delivery_date' })).toBe(
+			'You changed the delivery date while the helper was working: yours was kept.'
+		);
+		expect(noteText({ code: 'changed_meanwhile', field: 'Lighting', given: 'Lighting' })).toBe('You changed Lighting while the helper was working: yours was kept.');
+		expect(noteText({ code: 'people_left_out', field: 'milestones', given: 'Modelling', candidates: ['Asha Rao'] })).toBe(
+			'Asha Rao was on Modelling, which is not in the plan any more.'
+		);
 		expect(
 			noteText({
 				code: 'ambiguous_person',

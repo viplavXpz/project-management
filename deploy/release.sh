@@ -19,7 +19,8 @@
 #      for the new one), then record `action=release-started` (with the migration mode) in deploy/releases.log, then run
 #      the migrations; on failure NOTHING running is touched and the old
 #      notifier starts again;
-#   6. replace api, wait until healthy; then the notifier, web, the workers, render and watchdog;
+#   6. replace api, wait until healthy; put back the history rows a rollback over migration 0128 set
+#      aside (lib/delay-history.sh), if there are any; then the notifier, web, the workers, render and watchdog;
 #   7. check https://$APP_HOST/api/health/ready through Caddy;
 #   8. record `action=release` in deploy/releases.log and XP_IMAGE_TAG=<tag> in deploy/.env (the
 #      release this server runs: restore.sh, drill.sh and `xp up -d` use it);
@@ -34,6 +35,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 deploy="${XP_DEPLOY_DIR:-$here}"
 # shellcheck source=lib/release-common.sh
 . "$here/lib/release-common.sh"
+# shellcheck source=lib/delay-history.sh
+. "$here/lib/delay-history.sh"
 
 tag=""
 build=false
@@ -130,6 +133,18 @@ if [[ -n "$notifier_id" ]]; then "${compose[@]}" stop notifier; fi
 # The migrate service uses the new api image; --no-deps leaves the database container alone.
 "${compose[@]}" run --rm --no-deps migrate
 stage="after the migration"
+
+# A rollback over 0128 set history rows aside. This release knows them: a release without 0128
+# would have failed at the migrate step (sqlx refuses a database that is ahead of it). After the api,
+# which then can show them, and before the notifier, which then sends the emails that waited.
+after_api_roll() {
+	delay_history_is_held || return 0
+	say "putting back the history rows that the rollback set aside"
+	delay_history put-back || {
+		echo "WARNING: the history rows that the rollback set aside are not back yet. Clients do not see their pauses and moved dates." >&2
+		echo "         Nothing is lost (app.rollback_history_held). Run it by hand: deploy/backup/README.md, section 3." >&2
+	}
+}
 
 roll_services
 

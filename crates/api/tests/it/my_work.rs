@@ -919,6 +919,20 @@ async fn fixes_join_my_work_groups(pool: PgPool) {
             .iter()
             .all(|g| g["items"].is_array())
     );
+    // 0126: on hold, it is not due.
+    sqlx::query(
+        "insert into app.project_pauses (studio_id, project_id, paused_on, paused_at, paused_by) \
+         select studio_id, id, $2, now(), $3 from app.projects where id = $1",
+    )
+    .bind(w.alpha.as_uuid())
+    .bind(w.today)
+    .bind(w.lead.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let (_, body) = w.get(w.meera).await;
+    assert!(fixes(&body, "today").is_empty(), "{body}");
+    assert_eq!(fixes(&body, "later")[0]["on_hold"], json!(true), "{body}");
 }
 
 async fn item_file(w: &World, item: Uuid) -> Uuid {

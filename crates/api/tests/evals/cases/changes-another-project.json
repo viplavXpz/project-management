@@ -1,0 +1,81 @@
+{
+  "id": "changes-another-project",
+  "category": "changes",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "For Kestrel Foods, project 'Kestrel AR filter', delivery 5 Feb 2027. Milestones: Concept, Build, Client review, Final delivery. No template. Asha on Concept. Two review rounds.",
+    "Good. Now a different project: Kestrel shelf film for Kestrel Foods, delivery 19 Feb 2027, usual plan."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Product film",
+    "delivery_date": "2027-02-19",
+    "not_assigned": [
+      "Asha Rao"
+    ],
+    "round_limit": 3,
+    "assumed_include": [
+      "round_limit"
+    ],
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel AR filter",
+            "delivery_date": "2027-02-05",
+            "template": "none",
+            "milestones": [
+              {
+                "name": "Concept",
+                "kind": "internal",
+                "people": [
+                  "Asha Rao"
+                ]
+              },
+              {
+                "name": "Build",
+                "kind": "internal"
+              },
+              {
+                "name": "Client review",
+                "kind": "review"
+              },
+              {
+                "name": "Final delivery",
+                "kind": "delivery"
+              }
+            ],
+            "round_limit": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel AR filter for Kestrel Foods, with your four milestones and two review rounds."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "new_project": true,
+            "company": "Kestrel Foods",
+            "name": "Kestrel shelf film",
+            "delivery_date": "2027-02-19"
+          }
+        }
+      ]
+    },
+    {
+      "text": "That is a second draft: Kestrel shelf film, delivering Fri 19 Feb 2027, on your usual plan. The first one is still there."
+    }
+  ]
+}

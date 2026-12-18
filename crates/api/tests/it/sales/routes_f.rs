@@ -17,6 +17,7 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/imports/{id}/people", &["get"]),
     ("/api/sales/imports/{id}/undo", &["post"]),
     ("/api/sales/imports/{id}/review", &["get"]),
+    ("/api/sales/imports/{id}/review/close-safe", &["post"]),
     ("/api/sales/imports/{id}/review/{n}", &["post"]),
     ("/api/sales/lists", &["get"]),
     ("/api/sales/lists/order", &["put"]),

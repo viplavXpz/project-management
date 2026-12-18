@@ -1,11 +1,11 @@
 <script lang="ts">
 	/** A template's text to read, its codes as the same chips the editor shows ("First name"). */
-	import { CODE_LABEL, pieces } from './template-codes';
+	import { CODE_LABEL, EMAIL_CODE_NAMES, pieces } from './template-codes';
 
-	let { text }: { text: string } = $props();
+	let { text, codes = EMAIL_CODE_NAMES }: { text: string; codes?: readonly string[] } = $props();
 </script>
 
-{#each pieces(text) as p, i (i)}{#if 'text' in p}{p.text}{:else}<span class="code-chip">{CODE_LABEL[p.code]}</span>{/if}{/each}
+{#each pieces(text, codes) as p, i (i)}{#if 'text' in p}{p.text}{:else}<span class="code-chip">{CODE_LABEL[p.code]}</span>{/if}{/each}
 
 <style>
 	.code-chip {

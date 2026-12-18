@@ -7,6 +7,7 @@
 	 * (owner, 17 Dec); the others stay ready.
 	 */
 	import CodeText from '../google/CodeText.svelte';
+	import { WHATSAPP_CODE_NAMES } from '../google/template-codes';
 	import { templateButton } from './composer';
 	import { FIELD_LABEL } from './settings';
 	import type { WaTemplate } from './types';
@@ -36,7 +37,7 @@
 					{#if t.filled}
 						<p class="preview" data-testid="wa-template-filled">{t.filled}</p>
 					{:else}
-						{#if t.preview}<p class="preview"><CodeText text={t.preview} /></p>{/if}
+						{#if t.preview}<p class="preview"><CodeText text={t.preview} codes={WHATSAPP_CODE_NAMES} /></p>{/if}
 						{#if t.params.length}<p class="fills">Filled with: {t.params.map((p) => FIELD_LABEL[p] ?? p).join(', ')}</p>{/if}
 					{/if}
 				</div>

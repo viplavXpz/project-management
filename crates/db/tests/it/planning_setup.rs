@@ -60,6 +60,7 @@ fn new_project<'a>(w: &World, code: &'a str) -> NewProject<'a> {
         name: "Launch film",
         job_type: Some("3D video"),
         round_limit: 3,
+        round_mode: "project",
         feedback_send_mode: "any_member",
         now: t0(),
     }
@@ -163,6 +164,7 @@ async fn update_changes_only_given_fields(pool: PgPool) {
     let patch = ProjectPatch {
         name: Some("Renamed"),
         round_limit: Some(5),
+        round_mode: Some("milestone"),
         ..Default::default()
     };
     let changed = with_user(&w.db.app, w.lead, async |c| {
@@ -178,6 +180,8 @@ async fn update_changes_only_given_fields(pool: PgPool) {
     .unwrap()
     .unwrap();
     assert_eq!((row.name.as_str(), row.round_limit), ("Renamed", 5));
+    // 0125: the mode changes while the project has no round.
+    assert_eq!(row.round_mode, "milestone");
     assert_eq!(row.job_type.as_deref(), Some("3D video"), "untouched");
     // Clearing the job type.
     let clear = ProjectPatch {

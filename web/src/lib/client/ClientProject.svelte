@@ -54,6 +54,15 @@
 	const contact = $derived(progress.contact);
 	const email = $derived(mailTo(contact, `About ${project.name}`));
 	const finals = $derived(progress.files_ready);
+	/** The steps by the names the client reads, for rounds counted on each review step (0125). */
+	const stepNames = $derived(Object.fromEntries(milestones.map((m) => [m.id, m.name])));
+	/** The review step that waits on the client, for "Feedback rounds on Look: 1 of 2 used". */
+	const waitingStep = $derived.by(() => {
+		const n = progress.needs_you.find((x) => x.kind === 'review');
+		// By the version that waits, not by a name two steps may share.
+		const step = n && review?.milestones.find((x) => x.current_version === n.version_id);
+		return n && step ? { id: step.milestone_id, name: n.milestone_name ?? '' } : null;
+	});
 	/** An extra round waits for the studio's yes: who answers it. */
 	const asked = $derived(extraWaits(progress, review) ? askWhom(contact) : '');
 	const waiting = $derived(progress.needs_you.some((n) => n.can_act));
@@ -81,6 +90,11 @@
 	<PageHeader title={head.title} parent={head.parent} meta={head.meta} />
 	<ProjectTabs id={id} side="client" />
 
+	{#if project.on_hold}
+		<p class="late" data-testid="on-hold"><Status kind="at_risk" text="On hold since {rowDay(project.on_hold.since, today)}" />
+			{#if project.on_hold.reason}<span class="why" data-testid="on-hold-reason">“{project.on_hold.reason}”</span>{/if}
+			<span>We'll let you know when we pick it up again, and which dates change.</span></p>
+	{/if}
 	{#if project.late}
 		<p class="late" data-testid="late"><Status kind="at_risk" text="Running late" /> <span>{lateLine(project.late, today, project.delivery_date)}</span></p>
 	{/if}
@@ -91,7 +105,7 @@
 	{/if}
 
 	{#if waiting || !finals || progress.needs_you.length > 0}
-		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} {review} main readOnly={previewing} rounds={roundsNear(project)} />
+		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} {review} main readOnly={previewing} rounds={roundsNear(project, waitingStep)} />
 	{/if}
 	<!-- After what is asked of them: the picture never pushes their turn down the page. -->
 	{#if seen && !planning && !finals}
@@ -145,7 +159,7 @@
 				{#if fresh && wrong && can.includes('plan.confirm')}<a href={wrong}>Confirmed by mistake? Email {firstName(contact!.name)}</a>{/if}
 			</p>
 		{/if}
-		{#if !reviewWaits || asked}<p class="agreed" data-testid="rounds-used">{roundsLine(project, asked)}</p>{/if}
+		{#if !reviewWaits || asked}<p class="agreed" data-testid="rounds-used">{roundsLine(project, asked, stepNames)}</p>{/if}
 	</section>
 
 </div>

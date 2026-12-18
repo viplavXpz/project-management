@@ -21,14 +21,13 @@
 	 * Not for anything the client is told or that cannot be undone: that needs `confirmAction`.
 	 */
 	import { tick, untrack } from 'svelte';
-	import { Popover } from 'bits-ui';
 	import { rowDay } from '$lib/format';
 	import DatePicker from './DatePicker.svelte';
 	import DateRangePicker from './DateRangePicker.svelte';
 	import Dialog from './Dialog.svelte';
-	import Icon from './Icon.svelte';
+	import PickList from './PickList.svelte';
 	import Status from './Status.svelte';
-	import { CHECK, type StatusKind } from './icons';
+	import type { StatusKind } from './icons';
 	import { createMutator, messageOf } from './mutate.svelte';
 	import { createQueue } from './queue';
 	import { toast } from './toast.svelte';
@@ -79,8 +78,6 @@
 	let editing = $state(false);
 	let sheet = $state(false);
 	let typed = $state('');
-	let picked = $state<string[]>([]);
-	let listOpen = $state(false);
 	let rest = $state<HTMLButtonElement>();
 
 	const value = $derived<Value>(pending ? pending.value : props.value);
@@ -188,26 +185,11 @@
 	}
 
 	// ---- people ----
-	function listChanged(open: boolean) {
-		if (open) picked = [...(props.as === 'people' ? (value as string[]) : [value as string])].filter(Boolean);
-		else if (props.as === 'people') void commit($state.snapshot(picked));
-	}
-	function pick(v: string) {
-		if (props.as === 'people') {
-			picked = picked.includes(v) ? picked.filter((x) => x !== v) : [...picked, v];
-			return;
-		}
-		listOpen = false;
+	function picked(next: string[]) {
+		if (props.as === 'people') return void commit(next);
+		const v = next[0];
 		const clear = v === value && props.as === 'person' && props.required === false;
 		void commit(clear ? '' : v);
-	}
-	function listKey(event: KeyboardEvent) {
-		const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-		if (!step) return;
-		event.preventDefault();
-		const all = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button')];
-		const at = all.indexOf(document.activeElement as HTMLElement);
-		all[(at + step + all.length) % all.length]?.focus();
 	}
 
 	// ---- dates ---- (a local copy, so a half-chosen range is dropped when the picker closes)
@@ -309,29 +291,17 @@
 			onValueChange={(v) => void commit(v)}
 		/>
 	{:else}
-		<Popover.Root bind:open={listOpen} onOpenChange={listChanged}>
-			<Popover.Trigger
-				class="ui-inline {text ? '' : 'none'}"
-				aria-label="{text || props.placeholder || 'Nobody'}, change {props.label}"
-				aria-describedby={message ? `${uid}-m` : undefined}
-				bind:ref={() => rest ?? null, (el) => (rest = (el as HTMLButtonElement) ?? undefined)}
-			>
-				<span>{text || props.placeholder || 'Nobody'}</span>
-			</Popover.Trigger>
-			<Popover.Portal>
-				<Popover.Content class="ui-panel ui-list" role="dialog" aria-label={props.label} sideOffset={4} align="start" collisionPadding={8}>
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<div onkeydown={listKey}>
-						{#each options as o (o.value)}
-							<button type="button" class="ui-item pick" aria-pressed={picked.includes(o.value)} disabled={o.disabled} onclick={() => pick(o.value)}>
-								<span>{o.label}{#if o.hint}<span class="ui-item__hint">{o.hint}</span>{/if}</span>
-								{#if picked.includes(o.value)}<span class="ui-item__check"><Icon path={CHECK} size={18} /></span>{/if}
-							</button>
-						{/each}
-					</div>
-				</Popover.Content>
-			</Popover.Portal>
-		</Popover.Root>
+		<PickList
+			multiple={props.as === 'people'}
+			label={props.label}
+			{text}
+			placeholder={props.placeholder}
+			values={props.as === 'people' ? (value as string[]) : [value as string]}
+			{options}
+			describedBy={message ? `${uid}-m` : undefined}
+			bind:trigger={() => rest ?? null, (el) => (rest = (el as HTMLButtonElement) ?? undefined)}
+			onpick={picked}
+		/>
 	{/if}
 	{#if message && !(sheet && editing)}<p class="msg" id="{uid}-m" role="alert">{message}</p>{/if}
 </div>
@@ -371,17 +341,6 @@
 	.edit {
 		width: calc(100% + 2 * var(--space-3));
 		margin-inline: calc(-1 * var(--space-3));
-	}
-	.pick {
-		width: 100%;
-		border: 0;
-		background: none;
-		font: inherit;
-		text-align: start;
-	}
-	.pick:hover,
-	.pick:focus-visible {
-		background: var(--surface-3);
 	}
 	.msg {
 		margin: var(--space-1) 0 0;

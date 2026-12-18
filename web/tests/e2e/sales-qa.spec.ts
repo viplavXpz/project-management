@@ -605,7 +605,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await page.getByTestId('import-file').setInputFiles(SHEET);
 		await page.getByTestId('import-check').click();
 		await expect(page.getByTestId('import-check-step')).toBeVisible();
-		await expect.soft(page.getByTestId('preview-counts')).toContainText('26 new, 1 already here, 2 without a number, 1 to review');
+		await expect.soft(page.getByTestId('preview-counts')).toContainText('25 new, 1 already here, 2 without a number, 2 to review');
 		await rec.shot(page, 'import-check');
 		await rec.check(page, 'Imports, check step');
 		await page.getByTestId('import-list-name').fill('Autumn sheet');
@@ -619,8 +619,11 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 
 	await test.step('the review queue', async () => {
 		const queue = page.getByTestId('review-queue');
-		await expect(queue).toContainText('1 row needs a decision');
+		// The seed's Anita Rao at Brightleaf waits too (same name at the same company, 18 Dec).
+		await expect(queue).toContainText('2 rows need a decision');
 		await rec.shot(page, 'review-queue');
+		await page.getByTestId('review-skip').click();
+		await expect(queue).toContainText('1 row needs a decision');
 		await page.getByTestId('review-skip').click();
 		await expect(queue).toHaveCount(0);
 		await rec.shot(page, 'review-done');

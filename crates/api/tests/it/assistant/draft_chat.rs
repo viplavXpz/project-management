@@ -15,20 +15,20 @@ use uuid::Uuid;
 use super::kit::*;
 use crate::common::*;
 
-const DRAFTS: &str = "/api/projects/draft";
+pub(super) const DRAFTS: &str = "/api/projects/draft";
 
 /// A studio with a Product film template (Modelling, Layout review, Final delivery), a client
 /// (Kestrel Foods), people: Lena and Leo (Lead Artists), Asha Rao, Neha Kapoor and Neha Singh
 /// (artists), Fay (a freelancer), and the helper switched on.
-struct World {
-    h: Harness,
-    lena: String,
-    lena_id: UserId,
-    leo: String,
-    limited: String,
+pub(super) struct World {
+    pub h: Harness,
+    pub lena: String,
+    pub lena_id: UserId,
+    pub leo: String,
+    pub limited: String,
 }
 
-async fn world(pool: PgPool) -> World {
+pub(super) async fn world(pool: PgPool) -> World {
     world_with(pool, |_| {}).await
 }
 
@@ -80,12 +80,12 @@ async fn world_with(pool: PgPool, tweak: impl FnOnce(&mut api::Config)) -> World
     }
 }
 
-fn drafts(args: Value) -> ChatReply {
+pub(super) fn drafts(args: Value) -> ChatReply {
     calls("draft_project", args)
 }
 
 /// The Ask panel's message, with the conversation so far.
-fn asked(text: &str, history: Value) -> Value {
+pub(super) fn asked(text: &str, history: Value) -> Value {
     json!({ "context": context(), "history": history, "text": text })
 }
 
@@ -99,7 +99,7 @@ fn described(text: &str) -> Value {
     })
 }
 
-async fn get(w: &World, session: &str, uri: &str) -> (StatusCode, Value) {
+pub(super) async fn get(w: &World, session: &str, uri: &str) -> (StatusCode, Value) {
     let res = w.h.call(Method::GET, uri, Some(session), None).await;
     (res.status(), body_json(res).await)
 }
@@ -112,13 +112,13 @@ async fn projects(w: &World) -> i64 {
 }
 
 /// The one `draft_project` result the model was given in `req`.
-fn draft_result(req: &ChatRequest) -> Value {
+pub(super) fn draft_result(req: &ChatRequest) -> Value {
     let all = results(req, "draft_project");
     assert_eq!(all.len(), 1, "{all:?}");
     all[0].clone()
 }
 
-fn codes(v: &Value) -> Vec<String> {
+pub(super) fn codes(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap_or_else(|| panic!("not a list: {v}"))
         .iter()
@@ -126,10 +126,10 @@ fn codes(v: &Value) -> Vec<String> {
         .collect()
 }
 
-const KESTREL: &str = "Spring film for Kestrel Foods, deliver 26 Feb 2027, Asha on modelling. \
+pub(super) const KESTREL: &str = "Spring film for Kestrel Foods, deliver 26 Feb 2027, Asha on modelling. \
                        Riya Shah is the client lead, riya@kestrel.example.";
 
-fn kestrel_args() -> Value {
+pub(super) fn kestrel_args() -> Value {
     json!({
         "company": "Kestrel Foods",
         "name": "Spring film",
@@ -339,7 +339,7 @@ async fn the_missing_essentials_are_the_only_questions_and_the_answer_carries_th
         )
     );
     assert_eq!(second["draft"]["ready"], true, "{second}");
-    assert_ne!(second["draft"]["id"], first["draft"]["id"]);
+    assert_eq!(second["draft"]["id"], first["draft"]["id"], "one draft");
 
     // Once nothing is missing, the next message is the Ask panel again.
     let n = w.h.gemini.requests().len();
@@ -365,7 +365,7 @@ async fn the_create_screens_box_drafts_from_the_start_with_the_studio_up_front(p
         "Asha Rao: Artist, staff",
         "Neha Kapoor",
         "Working days:",
-        "Usual settings: 3 review rounds, feedback from anyone at the client, artists share review versions, no QC step.",
+        "Usual settings: 3 review rounds shared across the project, feedback from anyone at the client, artists share review versions, no QC step.",
     ] {
         assert!(system.contains(fact), "{fact} missing from:\n{system}");
     }

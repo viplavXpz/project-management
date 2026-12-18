@@ -28,6 +28,8 @@ mod google_connect;
 mod meetings;
 // Lane F
 mod apollo_fetch;
+// Apollo de-duplication (18 Dec 2026).
+mod import_dedup;
 mod import_review;
 mod imports;
 mod lists;

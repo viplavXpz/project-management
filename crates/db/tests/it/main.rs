@@ -10,6 +10,7 @@ mod client_progress;
 mod comments;
 mod commit_order;
 mod contact;
+mod delays;
 mod deliveries;
 mod finals_withdraw;
 mod gate3;
@@ -29,6 +30,7 @@ mod review_rls;
 mod review_status;
 mod review_worker;
 mod rls;
+mod rollback_delay_history;
 mod rolling_release;
 mod rounds;
 // Sales CRM
@@ -67,3 +69,5 @@ mod pool_release;
 mod write_policies_fx1;
 // UI redesign A2: Find and "New lead" (0091).
 mod find;
+// Apollo de-duplication (18 Dec 2026): the import keys in SQL and Rust agree.
+mod import_keys;

@@ -155,6 +155,56 @@ test('send an email from a template @integration', async ({ page, request }) => 
 	await expect(mails).toContainText('Here is our reel.');
 });
 
+test('a merge code with no value stops Send and names the field; a fallback lets it go @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await page.getByTestId('compose-email').click();
+	const tab = page.getByTestId('email-tab');
+	const send = tab.getByTestId('email-send');
+	const why = tab.getByTestId('email-send-why');
+	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
+	// The rep has no phone on their profile yet: "My phone" has no value.
+	await tab.getByTestId('email-body').fill('Hi Anita,\nCall me on {{rep_phone}}.');
+	await expect(send).toBeDisabled();
+	await expect(why).toContainText('My phone is empty.');
+	await expect(why).toContainText('{{rep_phone|our office line}}');
+	// A fallback is fine, and it is what goes out.
+	await tab.getByTestId('email-body').fill('Hi Anita,\nCall me on {{rep_phone|our office line}}.');
+	await expect(send).toBeEnabled();
+	await expect(why).toHaveCount(0);
+	await send.click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+	await expect(page.getByTestId('activity').locator('[data-kind="email"]')).toContainText('Call me on our office line.');
+});
+
+test('the rep adds a phone in Settings and {{rep_phone}} then goes out filled @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await page.goto('/settings/email');
+	await hydrated(page);
+	const box = page.getByTestId('sender-details');
+	await box.getByTestId('sender-job-title').fill('Sales lead');
+	await box.getByTestId('sender-phone').fill('12345');
+	await box.getByTestId('sender-save').click();
+	await expect(box).toContainText('That is not a valid phone number.');
+	await box.getByTestId('sender-phone').fill('98765 43210');
+	await box.getByTestId('sender-save').click();
+	await expect(page.getByText('Your email details are saved')).toBeVisible();
+	await expect(box.getByTestId('sender-phone')).toHaveValue('+91 98765 43210');
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('compose-email').click();
+	const tab = page.getByTestId('email-tab');
+	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
+	await tab.getByTestId('email-body').fill('Hi Anita,\n{{rep_job_title}}, {{rep_phone}}');
+	await expect(tab.getByTestId('email-send')).toBeEnabled();
+	await tab.getByTestId('email-send').click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+	await expect(page.getByTestId('activity').locator('[data-kind="email"]')).toContainText('Sales lead, +91 98765 43210');
+});
+
 test('a reply appears in the Inbox @integration', async ({ page, request }) => {
 	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);

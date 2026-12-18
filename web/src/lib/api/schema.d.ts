@@ -876,6 +876,22 @@ export interface paths {
         patch: operations["patch_sales"];
         trace?: never;
     };
+    "/api/date-changes/groups/{group}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/date-changes/{id}/decide": {
         parameters: {
             query?: never;
@@ -1472,6 +1488,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/draft/store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["project_draft_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/draft/{id}": {
         parameters: {
             query?: never;
@@ -1480,7 +1512,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["project_draft_helper"];
-        put?: never;
+        put: operations["project_draft_save"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1875,6 +1907,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["settle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/delays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/delays/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/delays/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["keep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/delays/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["move_dates"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2333,6 +2429,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/people": {
         parameters: {
             query?: never;
@@ -2551,6 +2663,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resume"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3549,6 +3677,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/email/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/sales/email/profile`: the signed-in rep's own job title and phone. */
+        get: operations["get_profile"];
+        /**
+         * `PUT /api/sales/email/profile`: set the signed-in rep's own job title and phone (never anyone
+         *     else's). `422`: `invalid_job_title` (one line, up to 100 characters), `invalid_phone` (not a
+         *     valid phone number).
+         */
+        put: operations["put_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/email/templates": {
         parameters: {
             query?: never;
@@ -3654,7 +3804,9 @@ export interface paths {
          *     once Gmail has it).
          *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
          *     `bounced`, `request_in_progress` (this key, or another send to the person, still going).
-         *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.
+         *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
+         *     `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
+         *     and `message` say which).
          */
         post: operations["send_email"];
         delete?: never;
@@ -3866,6 +4018,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/imports/{id}/review/close-safe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * "Close safe conflicts": close every waiting row whose only doubt is that the file has another
+         *     status for exactly one lead. Each is merged into that lead, which keeps its own status; only
+         *     empty fields are filled, as for any repeat. Every other doubt still needs a person. The
+         *     review page's `safe_count` says beforehand how many this closes.
+         */
+        post: operations["review_close_safe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/imports/{id}/review/{n}": {
         parameters: {
             query?: never;
@@ -3877,7 +4051,8 @@ export interface paths {
         put?: never;
         /**
          * Decide one row: merge it into the person, create a new person, skip it, or (for a row that
-         *     fits two people) mark the newer as a repeat entry and merge into the older.
+         *     fits two people) mark the newer as a repeat entry and merge into the older, or (for a person
+         *     the file has at another company) merge and move them there.
          */
         post: operations["review_decide"];
         delete?: never;
@@ -3897,7 +4072,8 @@ export interface paths {
         put?: never;
         /**
          * Remove the people this import made that nobody has contacted. People who were called,
-         *     written to or noted stay; the answer says how many of each.
+         *     written to, noted or changed by hand stay; the answer says how many of each. A finished
+         *     import and one that failed half-way can be undone.
          */
         post: operations["undo"];
         delete?: never;
@@ -5218,6 +5394,31 @@ export interface components {
         AskBody: {
             text: string;
         };
+        AskClientBody: {
+            agreed?: null | components["schemas"]["AgreementBody"];
+            /**
+             * Format: date
+             * @description The day it now comes.
+             */
+            expected_on: string;
+            /** @description For the client: why (1-500 characters). */
+            reason: string;
+            scope?: null | components["schemas"]["Scope"];
+            shown: components["schemas"]["ShownMove"][];
+            /**
+             * Format: uuid
+             * @description The milestone the studio is late on.
+             */
+            subject: string;
+        };
+        AskedAnswer: {
+            /** Format: uuid */
+            group_id: string;
+            moves: components["schemas"]["MoveView"][];
+            /** @description The client's answer was recorded with the ask. */
+            recorded: boolean;
+            requests: number;
+        };
         AskedQuestion: {
             /** Format: uuid */
             id: string;
@@ -5970,6 +6171,11 @@ export interface components {
             /** @description `client` or `studio`. */
             side: string;
         };
+        /**
+         * @description Why dates move: the client answered late, the studio is late, or the project was paused.
+         * @enum {string}
+         */
+        Cause: "client_late" | "studio_late" | "pause";
         /** @description Documentation-only: the body of `202` for `POST /api/auth/code/request`. */
         ChallengeResponse: {
             /** Format: uuid */
@@ -6225,6 +6431,13 @@ export interface components {
          * @enum {string}
          */
         ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
+        ClosedSafe: {
+            /**
+             * Format: int64
+             * @description Rows closed.
+             */
+            closed: number;
+        };
         CodeRequest: {
             channel?: null | components["schemas"]["ChannelIn"];
             /** @description An email address or a phone number, as typed. */
@@ -6906,6 +7119,7 @@ export interface components {
              * @description Default 3.
              */
             round_limit?: number | null;
+            round_mode?: null | components["schemas"]["RoundMode"];
             /**
              * Format: uuid
              * @description Start from a saved milestone list.
@@ -7055,6 +7269,11 @@ export interface components {
              * @description The agreed date when the request was made.
              */
             from_date: string;
+            /**
+             * Format: uuid
+             * @description The requests of one ask share it: "Approve all new dates" answers them together.
+             */
+            group_id?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `move`, `remove` or `make_internal`. */
@@ -7104,6 +7323,12 @@ export interface components {
              * @description The agreed date when the request was made.
              */
             from_date: string;
+            /**
+             * Format: uuid
+             * @description The requests of one ask share it (the studio is late on several agreed dates): they are
+             *     approved or declined together (`POST /api/date-changes/groups/{group}/decide`).
+             */
+            group_id?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `move`, `remove` or `make_internal`. */
@@ -7146,6 +7371,29 @@ export interface components {
         };
         /** @enum {string} */
         Decision: "approve" | "decline";
+        /** @description `dates_shifted`, `project_paused`, `project_resumed` (0128). */
+        DelayFacts: {
+            /** Format: date */
+            arrived_on?: string | null;
+            /** @description `client_late` (dates moved after a late answer). */
+            cause?: string | null;
+            /**
+             * Format: int32
+             * @description Working days the dates moved by, or the project was paused.
+             */
+            days?: number | null;
+            /** Format: date */
+            due_on?: string | null;
+            /** @description The step whose answer was late. */
+            milestone_name?: string | null;
+            /** @description Resumed: whether the dates moved by the paused days. */
+            moved?: boolean | null;
+            moves?: components["schemas"]["DelayMoveFacts"][];
+            /** Format: date */
+            paused_on?: string | null;
+            /** @description Why the project is on hold, in the studio's words. */
+            reason?: string | null;
+        };
         DelayFlagView: {
             /** Format: date */
             arrived_on: string;
@@ -7164,6 +7412,25 @@ export interface components {
             settled_at?: string | null;
             /** @description `manual` now; `auto` once reviews create flags themselves (Plan 4). */
             source: string;
+        };
+        /** @description One step whose date moved, as the client reads it (0128). */
+        DelayMoveFacts: {
+            /** Format: date */
+            from: string;
+            /** @description `review` or `delivery`. */
+            kind: string;
+            milestone_name: string;
+            /** Format: date */
+            to: string;
+        };
+        DelaysView: {
+            /** @description The caller may confirm suggestions (`date_change.request`). */
+            can_move: boolean;
+            /** @description The caller may pause and resume (`project.edit`). */
+            can_pause: boolean;
+            paused?: null | components["schemas"]["PausedView"];
+            resume?: null | components["schemas"]["ResumeView"];
+            suggestions: components["schemas"]["SuggestionView"][];
         };
         DeliveryClient: {
             finals: components["schemas"]["FinalVersionClient"][];
@@ -7354,6 +7621,7 @@ export interface components {
             /**
              * @description `required` (company, name, delivery_date), `unknown_company`, `company_needed`,
              *     `invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,
+             *     `invalid_round_mode`,
              *     `invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,
              *     `invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,
              *     `invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery
@@ -7460,6 +7728,7 @@ export interface components {
         DraftPreview: {
             /**
              * @description What the server filled in because the draft left it out: `template`, `round_limit`,
+             *     `round_mode`,
              *     `feedback_send_mode`, `share_by`, `qc_required`, `final_delivery` (a plan with no delivery
              *     milestone gets one), `creator_on_milestones` (an artist who makes a project is on every
              *     milestone).
@@ -7509,6 +7778,15 @@ export interface components {
             /** @description The blocking problems, each naming its part of the draft. */
             issues: components["schemas"]["DraftIssue"][];
         };
+        /** @description A draft as it is stored now. */
+        DraftSaved: {
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description The project's settings as Create would write them. */
         DraftSettings: {
             feedback_send_mode: string;
@@ -7516,6 +7794,8 @@ export interface components {
             qc_required: boolean;
             /** Format: int32 */
             round_limit: number;
+            /** @description `project` or `milestone`. */
+            round_mode: string;
             share_by: string;
         };
         /** @description Something the person may accept with one click. */
@@ -7592,6 +7872,16 @@ export interface components {
             reason?: string | null;
             since: string;
         };
+        /** @description The rep's own details for their emails (`{{rep_job_title}}`, `{{rep_phone}}`). */
+        EmailProfile: {
+            /** @description "Sales lead"; empty or absent clears it. */
+            job_title?: string | null;
+            /**
+             * @description Any valid number; a number without `+` is read as an Indian one. Answered as "+91 98765
+             *     43210". Empty or absent clears it.
+             */
+            phone?: string | null;
+        };
         EmailSendBody: {
             /**
              * @description Which of the template's files go (the rep took the others off for this email). Absent:
@@ -7661,6 +7951,11 @@ export interface components {
         EmailTemplateChoice: {
             body: string;
             /**
+             * @description Tokens of the template with no value for this person and no fallback (left as written, so
+             *     the rep sees them; the email cannot go until they are filled or given a fallback).
+             */
+            empty_tokens: string[];
+            /**
              * @description The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
              *     for one email.
              */
@@ -7729,6 +8024,11 @@ export interface components {
             /** @description The person's address. */
             address?: string | null;
             can_send: boolean;
+            /**
+             * @description Merge codes with no value for this person: a code in the email that is on this list and
+             *     has no fallback stops the send.
+             */
+            empty_fields: components["schemas"]["EmptyField"][];
             google: components["schemas"]["GoogleStatus"];
             /** @description The person's name. */
             name: string;
@@ -7736,6 +8036,15 @@ export interface components {
             threads: components["schemas"]["EmailThreadOut"][];
             /** @description `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`. */
             why_not?: string | null;
+        };
+        /** @description A merge code that has no value for this person (or for the rep), in the portal's words. */
+        EmptyField: {
+            /** @description The code, such as `company`. */
+            code: string;
+            /** @description Its short plain name ("Company"). */
+            label: string;
+            /** @description The sentence that says what is empty and how to go on. */
+            message: string;
         };
         /**
          * @description `PATCH /api/sales/timeline/{entry_id}`: edit your own entry (CRM feedback, 14 Dec). `text`
@@ -7758,7 +8067,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "sales_onboarded" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "dates_moved" | "project_paused" | "project_resumed" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "late_warning" | "digest" | "admin_alert" | "sales_onboarded" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -8229,9 +8538,9 @@ export interface components {
             expires_at: string;
             /**
              * @description The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,
-             *     `delivery_date`, `template_id`, `milestones`, `milestones[2].people`,
-             *     `client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the
-             *     studio's usual instead.
+             *     `delivery_date`, `template_id`, `milestones[2]` (its name, kind or dates),
+             *     `milestones[2].people`, `client_people[0]`, `round_limit`, ...). What the preview lists in
+             *     `assumed` is the studio's usual instead.
              */
             helper_fields: string[];
             /** Format: uuid */
@@ -8245,6 +8554,11 @@ export interface components {
              * @description The project the person already created from it.
              */
             project_id?: string | null;
+            /**
+             * Format: int32
+             * @description Goes up by one each time the draft is written (by the helper, or a save from the screen).
+             */
+            version: number;
         };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
@@ -8290,12 +8604,12 @@ export interface components {
             on_behalf?: null | components["schemas"]["OnBehalfStudio"];
         };
         /** @description The facts of one entry, by kind. Client-safe values only; the same for both audiences. */
-        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"] | components["schemas"]["ReviewEventFacts"];
+        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"] | components["schemas"]["ReviewEventFacts"] | components["schemas"]["DelayFacts"];
         /**
          * @description What happened.
          * @enum {string}
          */
-        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn" | "feedback_sent" | "items_approved" | "version_approved" | "extra_round_requested" | "extra_round_decided" | "review_reopened" | "changes_checked";
+        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn" | "feedback_sent" | "items_approved" | "version_approved" | "extra_round_requested" | "extra_round_decided" | "review_reopened" | "changes_checked" | "dates_shifted" | "project_paused" | "project_resumed";
         HolidayView: {
             /** Format: date */
             date: string;
@@ -8306,7 +8620,7 @@ export interface components {
          *     row's button.
          * @enum {string}
          */
-        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
+        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "move_dates" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
         /** @description One project card's server side: the progress line and the count of items waiting. */
         HomeProjectView: {
             /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
@@ -8355,7 +8669,7 @@ export interface components {
          * @description What the sales lead decides for a row that waited in the review queue.
          * @enum {string}
          */
-        ImportDecision: "merge" | "create" | "skip" | "mark_repeat";
+        ImportDecision: "merge" | "create" | "skip" | "mark_repeat" | "move_company";
         ImportFetch: {
             fetch?: null | components["schemas"]["FetchView"];
             /** @description `APOLLO_API_KEY` is set: false makes the button say "Apollo is not set up". */
@@ -8393,6 +8707,11 @@ export interface components {
             rows: number;
             suggested_list_name: string;
             /**
+             * @description What the import would do, in plain sentences (new, matched and how, left out and why,
+             *     waiting for a decision).
+             */
+            summary: string[];
+            /**
              * Format: uuid
              * @description Pass it to start the import.
              */
@@ -8401,6 +8720,8 @@ export interface components {
         ImportRecount: {
             counts: components["schemas"]["PreviewCounts"];
             problems: string[];
+            /** @description As the preview's. */
+            summary: string[];
         };
         ImportView: {
             /** Format: int32 */
@@ -8437,6 +8758,8 @@ export interface components {
             source: string;
             /** @description `running`, `done`, `failed` or `undone`. */
             state: string;
+            /** @description What the import did, in plain sentences (one import only; empty in the list). */
+            summary?: string[];
             /** Format: int32 */
             total: number;
             undo?: null | components["schemas"]["UndoPreview"];
@@ -8618,6 +8941,12 @@ export interface components {
             run_after: string;
             status: string;
             updated_at: string;
+        };
+        KeepBody: {
+            cause: components["schemas"]["Cause"];
+            note?: string | null;
+            /** Format: uuid */
+            subject: string;
         };
         /** @enum {string} */
         Lane: "working" | "meeting" | "closed";
@@ -8809,6 +9138,11 @@ export interface components {
             phone?: string | null;
             /** @description ISO country of the main number. */
             phone_country?: string | null;
+            /**
+             * @description The email cell as written when it is not an email (the row waits for a decision: the
+             *     value is never dropped silently).
+             */
+            raw_email?: string | null;
             /** @description The number as written, kept when it is not a number we can read (never lost silently). */
             raw_phone?: string | null;
             remarks?: string | null;
@@ -9231,6 +9565,49 @@ export interface components {
             /** @description `studio` | `softbox` | `daylight`. */
             lighting: components["schemas"]["Lighting"];
         };
+        MoveBody: {
+            cause: components["schemas"]["Cause"];
+            /**
+             * Format: int32
+             * @description Client late: the working days to move by (at most the suggested days).
+             */
+            days?: number | null;
+            /**
+             * Format: date
+             * @description Studio late: the day the step now comes.
+             */
+            expected_on?: string | null;
+            note?: string | null;
+            scope?: null | components["schemas"]["Scope"];
+            shown: components["schemas"]["ShownMove"][];
+            /** Format: uuid */
+            subject: string;
+        };
+        /** @description One step whose dates move. */
+        MoveView: {
+            /** @description The client agreed this date. */
+            agreed: boolean;
+            /** Format: date */
+            end_to: string;
+            /**
+             * Format: date
+             * @description The day it was due (agreed, else planned) and the day it will be.
+             */
+            from: string;
+            kind: components["schemas"]["MilestoneKind"];
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /** Format: date */
+            start_to: string;
+            /** Format: date */
+            to: string;
+        };
+        MovedAnswer: {
+            moves: components["schemas"]["MoveView"][];
+            /** Format: uuid */
+            shift_id: string;
+        };
         MovedFrom: {
             /** Format: date */
             end: string;
@@ -9318,6 +9695,8 @@ export interface components {
             key: string;
             kind: components["schemas"]["NeedKind"];
             milestone_name?: string | null;
+            /** @description The project is on hold: no due day, "no rush while it is on hold". */
+            on_hold?: boolean;
             /** @description The plan was confirmed before: this is an update to it. */
             plan_update?: boolean | null;
             /** Format: int32 */
@@ -9600,6 +9979,12 @@ export interface components {
         OnBody: {
             on: boolean;
         };
+        /** @description On hold since `since`, with the reason the client reads. */
+        OnHold: {
+            reason?: string | null;
+            /** Format: date */
+            since: string;
+        };
         OnboardRequest: {
             /** Format: uuid */
             company_id: string;
@@ -9747,6 +10132,12 @@ export interface components {
         };
         /** @description The page the person is on (the web's `PageContext`). */
         PageContext: {
+            /**
+             * Format: uuid
+             * @description The stored draft open on the Create screen, saved as the person sees it: `draft_project`
+             *     changes this one. Left out elsewhere.
+             */
+            draftId?: string | null;
             /** @description The walk-throughs the helper may offer. */
             guides?: components["schemas"]["PageGuide"][];
             /** Format: uuid */
@@ -9922,6 +10313,22 @@ export interface components {
              */
             team?: boolean | null;
             view?: null | components["schemas"]["ViewDoc"];
+        };
+        PauseBody: {
+            /** @description For the client (up to 200 characters). */
+            reason?: string | null;
+        };
+        PausedAnswer: {
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description The project is on hold. */
+        PausedView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            paused_on: string;
+            reason?: string | null;
         };
         /** @description The answer of a people change that has nothing else to say. */
         PeopleChangeResult: {
@@ -10364,10 +10771,26 @@ export interface components {
              * @description Rows with nothing in them.
              */
             empty: number;
+            /**
+             * Format: int64
+             * @description Of `repeats`: rows that repeat an earlier row of this same file (counted once).
+             */
+            in_file: number;
             /** Format: int64 */
             new: number;
             /** Format: int64 */
             no_number: number;
+            /**
+             * Format: int64
+             * @description Of `repeats`: leads already here that the row adds nothing to.
+             */
+            nothing_new: number;
+            /**
+             * Format: int64
+             * @description Rows the sales lead decided in an earlier import, handled the same way again (not in
+             *     `review`; in `repeats` when they go to a lead, else left out).
+             */
+            remembered: number;
             /** Format: int64 */
             repeats: number;
             /** Format: int64 */
@@ -10457,6 +10880,11 @@ export interface components {
             qc_required?: boolean | null;
             /** Format: int32 */
             round_limit?: number | null;
+            /**
+             * @description `project` (the rounds are shared across the project) or `milestone` (each review step
+             *     gets `round_limit` rounds).
+             */
+            round_mode?: string | null;
             /** @description `artist` or `lead`: who shares review versions with the client. */
             share_by?: string | null;
             /**
@@ -10580,16 +11008,21 @@ export interface components {
             id: string;
             late?: null | components["schemas"]["ClientLate"];
             name: string;
+            on_hold?: null | components["schemas"]["OnHold"];
             plan_status: components["schemas"]["PlanStatus"];
             plan_update?: null | components["schemas"]["PlanUpdate"];
             /** Format: int32 */
             round_limit: number;
+            /** @description How the rounds are counted (0125): shared across the project, or on each review step. */
+            round_mode: components["schemas"]["RoundMode"];
             /**
              * Format: int32
              * @description Counted rounds (D4).
              */
             rounds_used: number;
             stage: components["schemas"]["Stage"];
+            /** @description The same per step, for the steps with a round (step mode only; empty when shared). */
+            step_rounds?: components["schemas"]["StepRounds"][];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
             /**
@@ -10636,12 +11069,17 @@ export interface components {
             /** @description UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`. */
             milestone_order: string;
             name: string;
+            on_hold?: null | components["schemas"]["OnHold"];
             plan_status: components["schemas"]["PlanStatus"];
             plan_update?: null | components["schemas"]["PlanUpdate"];
             /** @description Sharing waits for a colleague's QC. */
             qc_required: boolean;
             /** Format: int32 */
             round_limit: number;
+            /** @description How the rounds are counted (0125): shared across the project, or on each review step. */
+            round_mode: components["schemas"]["RoundMode"];
+            /** @description The project has a round (counted or not), so `round_mode` can no longer change. */
+            round_mode_fixed: boolean;
             /**
              * Format: int32
              * @description Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
@@ -10650,6 +11088,8 @@ export interface components {
             /** @description Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`). */
             share_by: string;
             stage: components["schemas"]["Stage"];
+            /** @description The same per step, for the steps with a round (step mode only; empty when shared). */
+            step_rounds?: components["schemas"]["StepRounds"][];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
             /**
@@ -11083,13 +11523,42 @@ export interface components {
              *     `unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
              *     number the person never wrote: refused, the client person left out), `unknown_role`,
              *     `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
-             *     the rest left out).
+             *     the rest left out), `unknown_client_person`, `final_delivery_stays` (the final delivery is
+             *     not removed, moved or made another kind), `people_left_out` (the milestone they were on is
+             *     not in the plan any more), `changed_meanwhile` (the person changed this part on the screen
+             *     while the helper was working: theirs is kept, the helper's is not used).
              */
             code: string;
             /** @description Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ... */
             field: string;
             /** @description The name that was given. */
             given: string;
+        };
+        ResumeBody: {
+            /**
+             * Format: int32
+             * @description The working days the dialog showed.
+             */
+            days: number;
+            /** @description Move every open date by the working days paused. */
+            move_dates: boolean;
+        };
+        /** @description What resuming today would do. */
+        ResumeView: {
+            /** @description Why the dates cannot move now; "Resume, keep dates" still works. */
+            blocked?: string | null;
+            /**
+             * Format: int32
+             * @description Working days paused (the resume day not counted).
+             */
+            days: number;
+            moves: components["schemas"]["MoveView"][];
+        };
+        ResumedAnswer: {
+            /** Format: int32 */
+            days: number;
+            moved: boolean;
+            moves: components["schemas"]["MoveView"][];
         };
         /** @description The retry rule (design §9.1): how many tries, how far apart, alternating time of day. */
         RetryRule: {
@@ -11164,7 +11633,10 @@ export interface components {
              * @description The row's number in the file.
              */
             n: number;
-            /** @description `status_would_change`, `name_differs_on_phone_match`, `matches_two_people` or `bad_number`. */
+            /**
+             * @description `status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,
+             *     `bad_email`, `same_name_at_company`, `create_failed`, `moved_company` or `client_contact`.
+             */
             reason: string;
             /** @description The reason in plain words. */
             reason_words: string;
@@ -11173,6 +11645,11 @@ export interface components {
             items: components["schemas"]["ReviewItemView"][];
             /** Format: int32 */
             next_cursor?: number | null;
+            /**
+             * Format: int64
+             * @description Rows "Close safe conflicts" would close now (see [`review_close_safe`]).
+             */
+            safe_count: number;
         };
         ReviewPerson: {
             company_name?: string | null;
@@ -11317,6 +11794,13 @@ export interface components {
             /** Format: uuid */
             version_id: string;
         };
+        /**
+         * @description How a project counts its feedback rounds (0125; owner decision 18 Dec 2026): `project`, N
+         *     rounds shared across the whole project (every project before 0125); `milestone`, N rounds
+         *     on each review or delivery step, counted on that step.
+         * @enum {string}
+         */
+        RoundMode: "project" | "milestone";
         /** @description The next round as people read it before sending: "Round 2 of 3", or an extra round. */
         RoundNext: {
             /** @description The next send becomes an extra-round request (D6; every send with a limit of 0). */
@@ -11325,6 +11809,11 @@ export interface components {
             limit: number;
             /** Format: int32 */
             number: number;
+            /**
+             * @description The step the count is on, when each review step has its own rounds (0125): "round 2 of 2
+             *     on Look". `None` when the rounds are shared across the project.
+             */
+            step?: string | null;
         };
         /** @description The review action bar as a client reads it. */
         RoundPanelClient: {
@@ -11466,6 +11955,8 @@ export interface components {
             health_reason?: null | components["schemas"]["HealthReasonView"];
             name: string;
             next?: null | components["schemas"]["NextDate"];
+            /** @description The project is paused (0126): said instead of its health. */
+            on_hold: boolean;
             /** Format: uuid */
             project_id: string;
             stage: components["schemas"]["Stage"];
@@ -11596,6 +12087,20 @@ export interface components {
         };
         SalesTeamResponse: {
             people: components["schemas"]["SalesTeamMember"][];
+        };
+        /** @description The Create screen's draft, saved as the person edited it. */
+        SaveDraft: {
+            draft: components["schemas"]["ProjectDraft"];
+            /**
+             * @description The parts that still hold what the helper filled in, as `HelperDraft.helper_fields` names
+             *     them. The person's own are not among them.
+             */
+            helper_fields?: string[];
+            /**
+             * Format: int32
+             * @description The version the edits were made on. Not read when a draft is stored for the first time.
+             */
+            version?: number;
         };
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
@@ -11760,6 +12265,12 @@ export interface components {
             /** @enum {string} */
             type: "past_access_end";
         };
+        /**
+         * @description What moves: the step and every open step after it (`from_here`, delivery too), or only
+         *     the steps before the final delivery, which keeps its date (`before_delivery`).
+         * @enum {string}
+         */
+        Scope: "from_here" | "before_delivery";
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
         /** @description A client-facing milestone as the Lead saw it when recording, in plan order. */
@@ -11955,9 +12466,9 @@ export interface components {
             /**
              * Format: date
              * @description The day the client's feedback would be due if it were shared when the wait is over (a day kept
-             *     by an earlier share wins).
+             *     by an earlier share wins). None while the project is on hold: no day counts then.
              */
-            feedback_due_on: string;
+            feedback_due_on?: string | null;
             /**
              * Format: int64
              * @description How long a share waits before the client gets it.
@@ -12005,6 +12516,13 @@ export interface components {
             qc_required: boolean;
             /** @description `artist`: artists share their own review versions. `lead`: holders of `version.share` do. */
             share_by: string;
+        };
+        /** @description One step as the dialog showed it. */
+        ShownMove: {
+            /** Format: uuid */
+            milestone_id: string;
+            /** Format: date */
+            to: string;
         };
         /** @enum {string} */
         SideIn: "studio" | "client";
@@ -12153,6 +12671,23 @@ export interface components {
             statuses: components["schemas"]["StatusView"][];
             /** @description What a next action can be waiting for (CRM feedback, 14 Dec). */
             waiting_for: string[];
+        };
+        /** @description One step's rounds (0125): "Look: 1 of 2 feedback rounds used". */
+        StepRounds: {
+            /**
+             * Format: int32
+             * @description Approved extra rounds on the step.
+             */
+            extra_rounds: number;
+            /** Format: uuid */
+            milestone_id: string;
+            /** @description The step's name (studio only: a client reads the names their plan shows). */
+            milestone_name?: string | null;
+            /**
+             * Format: int32
+             * @description Counted rounds on the step, approved extra rounds included.
+             */
+            rounds_used: number;
         };
         /**
          * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
@@ -12337,6 +12872,53 @@ export interface components {
             role_name: string;
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description What the portal suggests. */
+        SuggestionView: {
+            /**
+             * Format: date
+             * @description Client late: the day the answer arrived; absent while it is still awaited.
+             */
+            arrived_on?: string | null;
+            /** @description The studio is late on dates the client agreed: they approve the move. */
+            asks_client: boolean;
+            /** @description "Move only steps before delivery", when it fits. */
+            before_delivery?: components["schemas"]["MoveView"][] | null;
+            /** @description Why "before delivery" is not offered (`past_delivery`, ...). */
+            before_delivery_refused?: string | null;
+            /** @description Why nothing can move now (`plan_sent`, `date_change_pending`). */
+            blocked?: string | null;
+            /** @description `client_late` or `studio_late`. */
+            cause: components["schemas"]["Cause"];
+            /**
+             * Format: int32
+             * @description "Version 2" of the late review.
+             */
+            client_number?: number | null;
+            /**
+             * Format: int32
+             * @description Working days to move by.
+             */
+            days: number;
+            /** Format: date */
+            due_on: string;
+            /**
+             * Format: date
+             * @description Studio late: the day the step is now expected (pre-filled from the studio note).
+             */
+            expected_on?: string | null;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /** @description "Move dates": this step and the open ones after it, delivery too. */
+            moves: components["schemas"]["MoveView"][];
+            /**
+             * Format: uuid
+             * @description The review version (client late) or the milestone (studio late): what a decision names.
+             */
+            subject: string;
+            /** @description The client is emailed the new dates (they were sent a plan before). */
+            tells_client: boolean;
         };
         Suppressed: {
             at: string;
@@ -12716,7 +13298,8 @@ export interface components {
         UndoPreview: {
             /**
              * Format: int64
-             * @description People the import made who have been called, written to or noted: they stay.
+             * @description People the import made who have been called, written to, noted or changed by hand: they
+             *     stay.
              */
             kept: number;
             /**
@@ -12787,6 +13370,8 @@ export interface components {
             planned_start?: string | null;
         };
         UpdateProject: {
+            /** @description A few words about the brief, for the studio only. An empty string clears it. */
+            brief_note?: string | null;
             /**
              * Format: uuid
              * @description Another client company, while nothing has reached a client (`422 company_fixed`).
@@ -12798,6 +13383,7 @@ export interface components {
             name?: string | null;
             /** Format: int32 */
             round_limit?: number | null;
+            round_mode?: null | components["schemas"]["RoundMode"];
         };
         UpdateTask: {
             /**
@@ -13329,6 +13915,8 @@ export interface components {
             no_text: boolean;
             /** Format: int32 */
             number?: number | null;
+            /** @description The project is on hold: "On hold", listed under Later, never Overdue. */
+            on_hold?: boolean;
             project: components["schemas"]["WorkProject"];
             recorded?: null | components["schemas"]["WorkFixRecorded"];
             status: components["schemas"]["CommentStatus"];
@@ -13394,6 +13982,8 @@ export interface components {
             milestone: components["schemas"]["WorkMilestone"];
             moved_from?: null | components["schemas"]["MovedFrom"];
             name: string;
+            /** @description The project is on hold: "On hold", listed under Later, never Overdue. */
+            on_hold?: boolean;
             project: components["schemas"]["WorkProject"];
             /** Format: date */
             start: string;
@@ -15686,6 +16276,48 @@ export interface operations {
             };
         };
     };
+    decide_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ask's group id */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     decide: {
         parameters: {
             query?: never;
@@ -16956,6 +17588,48 @@ export interface operations {
             };
         };
     };
+    project_draft_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDraft"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_too_big */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     project_draft_helper: {
         parameters: {
             query?: never;
@@ -16984,6 +17658,65 @@ export interface operations {
             };
             /** @description draft_expired */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_draft_save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stored draft's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDraft"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_changed, draft_used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_too_big */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18151,6 +18884,159 @@ export interface operations {
                 content?: never;
             };
             /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                expected_on: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelaysView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskClientBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskedAnswer"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    keep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    move_dates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovedAnswer"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19551,6 +20437,44 @@ export interface operations {
             };
         };
     };
+    pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PausedAnswer"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list: {
         parameters: {
             query?: never;
@@ -20095,6 +21019,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumedAnswer"];
+                };
             };
             404: {
                 headers: {
@@ -22833,6 +23801,66 @@ export interface operations {
             };
         };
     };
+    get_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailProfile"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailProfile"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailProfile"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_templates: {
         parameters: {
             query?: never;
@@ -23492,6 +24520,35 @@ export interface operations {
             };
         };
     };
+    review_close_safe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedSafe"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     review_decide: {
         parameters: {
             query?: never;
@@ -23532,7 +24589,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_allowed */
+            /** @description not_allowed | cannot_save */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -3,8 +3,10 @@
 	import { countsSentence } from './counts';
 	import type { Counts } from './types';
 
-	let { counts, problems = [], keepWithoutNumber = $bindable(false) }: {
+	let { counts, summary = [], problems = [], keepWithoutNumber = $bindable(false) }: {
 		counts: Counts;
+		/** What the import would do, in plain sentences (from the server). */
+		summary?: string[];
 		/** Drawn here when given; the import page draws them itself, below the columns. */
 		problems?: string[];
 		keepWithoutNumber: boolean;
@@ -13,6 +15,11 @@
 
 <div class="counts" data-testid="preview-counts">
 	<p class="sentence" aria-live="polite">{countsSentence(counts)}</p>
+	{#if summary.length}
+		<ul class="summary" data-testid="preview-summary">
+			{#each summary as line (line)}<li>{line}</li>{/each}
+		</ul>
+	{/if}
 	{#if counts.no_number > 0}
 		<label class="check">
 			<input type="checkbox" bind:checked={keepWithoutNumber} data-testid="keep-without-number" />
@@ -36,6 +43,7 @@
 		font: var(--t-head);
 		font-weight: 600;
 	}
+	.summary,
 	.problems {
 		margin: 0;
 		padding-left: var(--space-5);

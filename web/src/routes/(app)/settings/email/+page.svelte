@@ -1,5 +1,6 @@
 <script lang="ts">
 	import GoogleConnection from '$lib/sales/google/GoogleConnection.svelte';
+	import SenderDetails from '$lib/sales/google/SenderDetails.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 </script>
 
@@ -11,6 +12,8 @@
 	<PageHeader title="Email and calendar" meta="Needed for sales calls and meetings. Skip it if you do not work with leads." />
 
 	<GoogleConnection />
+
+	<SenderDetails />
 
 	<section class="allows" aria-labelledby="allows-h" data-testid="google-allows">
 		<h2 id="allows-h">What this allows</h2>

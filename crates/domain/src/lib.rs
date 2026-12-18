@@ -4,6 +4,7 @@ pub mod assistant;
 pub mod can;
 pub mod capability;
 pub mod clock;
+pub mod delays;
 // Plan 8: H3 decision-history export wording.
 pub mod history_text;
 pub mod identifier;

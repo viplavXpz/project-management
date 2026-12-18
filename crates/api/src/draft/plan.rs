@@ -69,6 +69,35 @@ pub fn date_rows(
     (dated, too_soon)
 }
 
+/// The person's own plan with a length for every milestone, when some have one (the template's) and
+/// some do not (those they added): a new milestone takes about as long as the others do, and the
+/// delivery a day. Otherwise one milestone added would share the time out equally and move every
+/// other one, the final delivery into weeks of its own.
+pub fn with_lengths(rows: &[RowDates]) -> Vec<RowDates> {
+    let known: Vec<i32> = rows
+        .iter()
+        .filter(|r| r.kind != MilestoneKind::Delivery)
+        .filter_map(|r| r.length_days.filter(|l| *l > 0))
+        .collect();
+    let Ok(n) = i32::try_from(known.len()) else {
+        return rows.to_vec();
+    };
+    if n == 0 {
+        return rows.to_vec();
+    }
+    let usual = ((known.iter().sum::<i32>() + n / 2) / n).max(1);
+    rows.iter()
+        .map(|r| RowDates {
+            length_days: r.length_days.or(Some(if r.kind == MilestoneKind::Delivery {
+                1
+            } else {
+                usual
+            })),
+            ..*r
+        })
+        .collect()
+}
+
 /// How many working days the plan needs up to its delivery: one per milestone, or the
 /// template's lengths added up when every one is known (`domain::spread`'s own rule).
 pub fn needed_days(rows: &[RowDates]) -> u64 {
@@ -235,6 +264,24 @@ mod tests {
                 worked_out: false
             }
         );
+    }
+
+    #[test]
+    fn a_milestone_added_to_a_templates_plan_takes_about_as_long_as_the_others() {
+        use MilestoneKind::{Delivery, Internal, Review};
+        let lengths = |rows: &[RowDates]| -> Vec<Option<i32>> {
+            with_lengths(rows).iter().map(|r| r.length_days).collect()
+        };
+        let rows = [
+            row(Internal, Some(8)),
+            row(Internal, None),
+            row(Review, Some(3)),
+            row(Delivery, None),
+        ];
+        assert_eq!(lengths(&rows), [Some(8), Some(6), Some(3), Some(1)]);
+        // Nobody gave any: the time is shared equally, as ever.
+        let rows = [row(Internal, None), row(Delivery, Some(1))];
+        assert_eq!(lengths(&rows), [None, Some(1)]);
     }
 
     #[test]

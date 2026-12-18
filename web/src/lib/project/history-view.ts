@@ -29,7 +29,10 @@ const GROUP: Record<HistoryKind, Exclude<HistoryFilter, 'all'>> = {
 	extra_round_decided: 'comments',
 	review_reopened: 'comments',
 	finals_released: 'delivery',
-	finals_withdrawn: 'delivery'
+	finals_withdrawn: 'delivery',
+	dates_shifted: 'dates',
+	project_paused: 'dates',
+	project_resumed: 'dates'
 };
 
 /** The small label on an entry: what kind of event it is. */
@@ -45,7 +48,10 @@ export const KIND_WORDS: Record<HistoryKind, string> = {
 	extra_round_decided: 'Extra round answered',
 	review_reopened: 'Review reopened',
 	finals_released: 'Delivered',
-	finals_withdrawn: 'Taken back'
+	finals_withdrawn: 'Taken back',
+	dates_shifted: 'Dates moved',
+	project_paused: 'On hold',
+	project_resumed: 'Back on'
 };
 
 /** Whether an entry of this kind shows under the filter. */

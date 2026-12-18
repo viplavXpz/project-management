@@ -212,7 +212,7 @@ fn need_text(i: &StudioItem, today: NaiveDate) -> String {
                     n.milestone_name,
                     day(n.agreed_date)
                 ),
-                None => what,
+                None => format!("{what}, move the dates or keep them"),
             };
         }
         StudioItemKind::PlanNotSent if i.plan_update == Some(true) => {
@@ -372,7 +372,8 @@ pub async fn sections_for(
             });
         }
         for m in &facts.milestones {
-            if m.status == WorkStatus::Done || m.dates_placeholder {
+            // On hold (0126): no day counts.
+            if m.status == WorkStatus::Done || m.dates_placeholder || f.on_hold {
                 continue;
             }
             let held = facts

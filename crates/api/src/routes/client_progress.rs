@@ -76,6 +76,9 @@ pub struct NeedItem {
     /// after it was sent).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_on: Option<NaiveDate>,
+    /// The project is on hold: no due day, "no rush while it is on hold".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub on_hold: bool,
     /// The bar: where `due_on` stands in working days. Present with `due_on`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub urgency: Option<Urgency>,
@@ -324,6 +327,7 @@ pub(crate) fn need_item(
         subject_id: n.subject,
         since_on: n.since_on,
         due_on: n.due_on,
+        on_hold: n.on_hold,
         urgency: n
             .due_on
             .map(|due| urgency(n.since_on, due, bar.today, bar.delivery, &bar.cal)),

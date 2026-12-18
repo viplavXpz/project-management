@@ -22,6 +22,7 @@ pub mod deliver;
 pub mod digest;
 pub mod facts;
 pub mod fanout;
+pub mod late;
 pub mod links;
 pub mod maintenance;
 pub mod outbox;

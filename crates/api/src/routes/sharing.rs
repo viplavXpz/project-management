@@ -139,9 +139,10 @@ pub struct ShareCheck {
     /// The other comments still to make. `ticked` ones are addressed by the share already.
     pub open_comments: Vec<AddressCandidate>,
     /// The day the client's feedback would be due if it were shared when the wait is over (a day kept
-    /// by an earlier share wins).
-    #[schema(value_type = String, format = Date)]
-    pub feedback_due_on: chrono::NaiveDate,
+    /// by an earlier share wins). None while the project is on hold: no day counts then.
+    #[schema(value_type = Option<String>, format = Date)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback_due_on: Option<chrono::NaiveDate>,
     /// How long a share waits before the client gets it.
     pub hold_seconds: i64,
 }
@@ -180,6 +181,9 @@ async fn share_check(
         let feedback_due_on = db::versions::feedback_due_if_shared(c, version, at)
             .await?
             .ok_or(ApiError::NotFound)?;
+        let on_hold = !db::delays::open_pauses(c, Some(&[project.as_uuid()]))
+            .await?
+            .is_empty();
         let becomes = match v.client_number {
             Some(n) => n,
             None => db::versions::next_client_number(c, v.milestone_id).await?,
@@ -196,7 +200,7 @@ async fn share_check(
         Ok::<_, ApiError>(ShareCheck {
             becomes,
             share_blocked,
-            feedback_due_on,
+            feedback_due_on: (!on_hold).then_some(feedback_due_on),
             hold_seconds: crate::share_runner::hold(&state).num_seconds(),
             items_total: u32::try_from(v.items.len()).unwrap_or(u32::MAX),
             compared_with: compared.as_ref().map(|x| x.client_number),

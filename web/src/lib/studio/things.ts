@@ -8,8 +8,18 @@ import { rowDay } from '$lib/format';
 import type { Subject } from '$lib/said/said';
 
 type S = components['schemas'];
-export type Thing = S['StudioItem'];
-export type HomeAction = S['HomeAction'];
+/** `set_date` is the project page's own: the dates of the milestone's row. */
+export type HomeAction = S['HomeAction'] | 'set_date';
+/** A row of the server, or one the project page makes from its milestones (`own`, see now.ts). */
+export type Thing = Omit<S['StudioItem'], 'actions'> & {
+	actions: HomeAction[];
+	own?: {
+		/** Late work: who is on it. */
+		who?: string[];
+		/** Nobody on several milestones: their names, on one line. */
+		names?: string[];
+	};
+};
 export type Running = S['RunningProject'];
 
 const DAY = 86_400_000;
@@ -63,7 +73,7 @@ export function thingSentence(t: Thing, today: string): string {
 		case 'client_late':
 			return `Feedback on ${what} came ${n(t.overdue_days ?? 0, 'day')} late`;
 		case 'nobody_on_it':
-			return `${what} has nobody on it`;
+			return t.own?.names ? `${t.own.names.length} milestones have nobody on them` : `${what} has nobody on it`;
 		case 'plan_not_sent':
 			return t.plan_update ? 'The plan changed and was not sent' : 'The plan was not sent yet';
 		case 'client_not_signed_in': {
@@ -95,6 +105,10 @@ export function thingFacts(t: Thing, today: string): string[] {
 	const due = t.urgency ? '' : dueText(t.due_on, today);
 	switch (t.kind) {
 		case 'late_work':
+			if (t.own) {
+				out.push(`due ${rowDay(t.due_on, today)}`, t.own.who?.length ? `${names(t.own.who)} ${t.own.who.length === 1 ? 'is' : 'are'} on it` : 'nobody is on it');
+				break;
+			}
 			out.push(`agreed for ${rowDay(t.due_on, today)}`, t.client_reason ? `the client reads: “${t.client_reason}”` : t.client_told ? 'the client was told why' : 'the client was not told why');
 			break;
 		case 'plan_question':
@@ -124,6 +138,7 @@ export function thingFacts(t: Thing, today: string): string[] {
 		case 'delivered_archive':
 			break;
 		case 'nobody_on_it':
+			if (t.own?.names) out.push(t.own.names.length <= 3 ? names(t.own.names) : `${t.own.names.slice(0, 3).join(', ')} and ${t.own.names.length - 3} more`);
 			if (t.due_on) out.push(t.due_on > today ? `starts ${rowDay(t.due_on, today)}` : t.due_on === today ? 'starts today' : `started ${rowDay(t.due_on, today)}`);
 			break;
 		case 'decide_date_change':
@@ -249,6 +264,8 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 			return t.dates_to_set ? 'Set the dates' : t.plan_update ? 'Send the new plan' : 'Send the plan';
 		case 'ask_new_date':
 			return 'Ask for a new date';
+		case 'move_dates':
+			return 'Move dates?';
 		case 'settle_delay':
 			return 'Keep the dates';
 		case 'copy_message':
@@ -264,6 +281,8 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 			return "Record the client's answer";
 		case 'assign_people':
 			return 'Assign';
+		case 'set_date':
+			return 'Set a new date';
 	}
 }
 

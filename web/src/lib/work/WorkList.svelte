@@ -118,6 +118,7 @@
 		milestone: string;
 		due: string;
 		placeholder: boolean;
+		onHold: boolean;
 		fromVersionId: string | null;
 		fixes: WorkFixData[];
 	}
@@ -135,6 +136,7 @@
 						milestone: f.milestone_name,
 						due: f.due,
 						placeholder: f.is_placeholder,
+						onHold: !!f.on_hold,
 						fromVersionId: versionOfLink(f.link),
 						fixes: []
 					};
@@ -303,7 +305,7 @@
 						<div class="gtext">
 							<h3>{g.projectName}, {g.milestone}</h3>
 							<p class="muted">
-								{toDo(g) ? nextVersionLabel(g.due, g.placeholder) + '.' : 'All in the draft'}
+								{toDo(g) ? nextVersionLabel(g.due, g.placeholder, g.onHold) + '.' : 'All in the draft'}
 								{#if straight(g)}<span data-testid="fix-straight">They came straight to you, because you made this film.</span>{/if}
 							</p>
 							{#if passable(g).length > 1}

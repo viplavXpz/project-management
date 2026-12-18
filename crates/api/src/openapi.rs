@@ -37,6 +37,7 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("date_changes", routes::date_changes::Doc::openapi()),
         ("history", routes::history::Doc::openapi()),
         ("delay_flags", routes::delay_flags::Doc::openapi()),
+        ("delays", routes::delays::Doc::openapi()),
         ("notes", routes::notes::Doc::openapi()),
         ("project_people", routes::project_people::Doc::openapi()),
         ("invitations", routes::invitations::Doc::openapi()),

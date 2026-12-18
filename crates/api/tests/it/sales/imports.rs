@@ -286,7 +286,8 @@ async fn preview_counts_new_repeats_and_no_number(pool: PgPool) {
     // have no number; one has a number that is no number.
     assert_eq!(
         p["counts"],
-        json!({ "new": 26, "repeats": 1, "no_number": 2, "review": 1, "empty": 0 })
+        json!({ "new": 26, "repeats": 1, "no_number": 2, "review": 1, "empty": 0,
+                "in_file": 1, "nothing_new": 0, "remembered": 0 })
     );
     // Someone already here by email turns a new row into a repeat.
     let mut c = l.h.db.admin.acquire().await.unwrap();
@@ -566,7 +567,7 @@ async fn a_run_creates_unassigned_people_with_the_list_and_a_timeline_entry(pool
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_repeat_fills_only_empty_fields_and_takes_the_new_list(pool: PgPool) {
+async fn a_repeat_fills_only_empty_fields_and_a_reps_lead_keeps_its_list(pool: PgPool) {
     let l = setup(pool).await;
     let mut c = l.h.db.admin.acquire().await.unwrap();
     let id = fx::person_alone(
@@ -616,17 +617,15 @@ async fn a_repeat_fills_only_empty_fields_and_takes_the_new_list(pool: PgPool) {
         Some(l.w.rep_a.to_string()),
         "the owner stays"
     );
-    let list: String = sqlx::query_scalar(
-        "select l.name from app.sales_people p join app.sales_lists l on l.id = p.list_id \
-         where p.id = $1",
-    )
-    .bind(id.as_uuid())
-    .fetch_one(&l.h.db.admin)
-    .await
-    .unwrap();
+    let list: Uuid = sqlx::query_scalar("select list_id from app.sales_people where id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap();
     assert_eq!(
-        list, "Autumn sheet",
-        "a repeat is stamped with the new list"
+        list,
+        l.w.list_cold.as_uuid(),
+        "a lead with a rep keeps its list (owner, 18 Dec)"
     );
     // The number it did not have is now its main number.
     assert_eq!(main_phone(&l, a).await, "+919876500101");
@@ -1126,6 +1125,11 @@ async fn a_rep_gets_404_everywhere(pool: PgPool) {
         (Method::GET, format!("/api/sales/imports/{id}/people"), None),
         (Method::POST, format!("/api/sales/imports/{id}/undo"), None),
         (Method::GET, format!("/api/sales/imports/{id}/review"), None),
+        (
+            Method::POST,
+            format!("/api/sales/imports/{id}/review/close-safe"),
+            None,
+        ),
         (
             Method::POST,
             format!("/api/sales/imports/{id}/review/27"),

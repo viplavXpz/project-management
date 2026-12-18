@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTemplate, overwritesDraft, sendBlock, sendRequest, unknownWarning, type TemplateChoice } from './composer';
+import { FIELDS_UNCHECKED, applyTemplate, emptyFieldBlock, emptyFieldRefusal, overwritesDraft, sendBlock, sendRequest, unknownWarning, type EmptyField, type TemplateChoice } from './composer';
 import { fileProblem, sizeText } from './files';
 
 const intro: TemplateChoice = {
@@ -43,9 +43,54 @@ describe('the email composer', () => {
 		expect(sendBlock({ can_send: false, why_not: 'needs_reconnect' }, draft)).toBe(
 			'Google stopped accepting the connection. Reconnect Google.'
 		);
-		expect(sendBlock({ can_send: true, why_not: null }, { subject: ' ', body: 'x' })).toBe('Add a subject.');
-		expect(sendBlock({ can_send: true, why_not: null }, { subject: 'x', body: '' })).toBe('Write a message.');
-		expect(sendBlock({ can_send: true, why_not: null }, draft)).toBeNull();
+		expect(sendBlock({ can_send: true, why_not: null, empty_fields: [] }, { subject: ' ', body: 'x' })).toBe('Add a subject.');
+		expect(sendBlock({ can_send: true, why_not: null, empty_fields: [] }, { subject: 'x', body: '' })).toBe('Write a message.');
+		expect(sendBlock({ can_send: true, why_not: null, empty_fields: [] }, draft)).toBeNull();
+	});
+});
+
+const company: EmptyField = {
+	code: 'company',
+	label: 'Company',
+	message: 'Company is empty for this lead. Fill it in or add a fallback like {{company|your company}}.'
+};
+const phone: EmptyField = { code: 'rep_phone', label: 'My phone', message: 'My phone is empty. Add it in Settings, You, Email and calendar, or add a fallback like {{rep_phone|our office line}}.' };
+
+describe('a code with nothing to fill it stops the send (18 Dec)', () => {
+	const ok = { can_send: true, why_not: null };
+
+	it('names_the_field_when_the_draft_still_has_the_code_with_no_fallback', () => {
+		expect(sendBlock({ ...ok, empty_fields: [company] }, { subject: 'Films for {{company}}', body: 'Hi' })).toBe(company.message);
+		expect(sendBlock({ ...ok, empty_fields: [company] }, { subject: 'Films', body: 'Hi,\nat {{ company }}.' })).toBe(company.message);
+		// The first field of the list that the draft uses.
+		expect(sendBlock({ ...ok, empty_fields: [company, phone] }, { subject: 'x', body: '{{rep_phone}} {{company}}' })).toBe(company.message);
+	});
+
+	it('lets_a_code_with_a_fallback_go_even_a_blank_one', () => {
+		expect(sendBlock({ ...ok, empty_fields: [company] }, { subject: 'Films for {{company|your company}}', body: 'Hi' })).toBeNull();
+		expect(sendBlock({ ...ok, empty_fields: [company] }, { subject: 'x', body: '{{company|}}' })).toBeNull();
+	});
+
+	it('lets_the_draft_go_when_it_does_not_use_the_empty_code', () => {
+		expect(sendBlock({ ...ok, empty_fields: [phone] }, { subject: 'x', body: 'Hi {{first_name}}, {{company}}' })).toBeNull();
+		// A code that is not empty for this lead is filled by the server, even typed by hand.
+		expect(emptyFieldBlock([], { subject: '{{company}}', body: '{{company}}' })).toBeNull();
+	});
+
+	it('does_not_read_the_old_single_brace_form_as_a_code_of_an_email', () => {
+		expect(emptyFieldBlock([company], { subject: 'x', body: 'Hi {company}' })).toBeNull();
+	});
+
+	it('fails_closed_when_the_page_does_not_know_which_codes_are_empty', () => {
+		expect(sendBlock(ok, { subject: 'x', body: 'y' })).toBe(FIELDS_UNCHECKED);
+		// The person's own reasons still come first.
+		expect(sendBlock({ can_send: false, why_not: 'bounced' }, { subject: 'x', body: 'y' })).toBe('Email to this address bounced.');
+	});
+
+	it('says_what_the_server_said_when_it_refuses_anyway', () => {
+		expect(emptyFieldRefusal({ message: company.message })).toBe(company.message);
+		expect(emptyFieldRefusal({ label: 'Website' })).toBe('Website is empty for this lead. Fill it in or add a fallback.');
+		expect(emptyFieldRefusal(null)).toBe(FIELDS_UNCHECKED);
 	});
 });
 

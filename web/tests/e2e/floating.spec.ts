@@ -208,24 +208,20 @@ test('R34: a phone sheet keeps Tab inside it (the bottom bar and More are not re
 	}
 });
 
-test('a side panel at 1366 folds the sidebar and narrows the page; closing it opens the sidebar again', async ({ page }) => {
+test("a milestone's panel opens over the project page: nothing moves, and closing it gives the focus back", async ({ page }) => {
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.lead_artist.email);
 	await open(page, `/projects/${world.detail.project}`);
 	await expect(page.getByRole('button', { name: 'Fold the sidebar' })).toBeVisible();
-	const name = page.getByTestId('milestone').locator('.name').getByRole('button', { name: 'Modelling', exact: true });
+	const name = page.locator('[data-testid="milestone"][data-name="Modelling"]').getByTestId('open-milestone');
+	const before = await box(main(page), 'main');
 	await name.click();
 	const panel = page.getByTestId('side-panel');
 	await expect(panel).toBeVisible();
-	await expect(page.locator('html')).toHaveAttribute('data-side-panel', /.*/);
-	await expect(page.getByRole('button', { name: 'Open the sidebar' })).toBeVisible();
-	await expect.poll(() => sidebarWidth(page)).toBeLessThan(70);
-	// The page narrows: nothing of it is under the panel.
-	const p = await box(panel, 'the panel');
-	await expect.poll(async () => {
-		const m = await box(main(page), 'main');
-		return m.x + m.width;
-	}, { message: "main's right edge is at the panel's left edge or before" }).toBeLessThanOrEqual(p.x + 1);
+	// The plan keeps its width under it (the rows are fields): the sidebar stays open too.
+	await expect(page.locator('html')).not.toHaveAttribute('data-side-panel', /.*/);
+	await expect(page.getByRole('button', { name: 'Fold the sidebar' })).toBeVisible();
+	expect(await box(main(page), 'main')).toEqual(before);
 	await page.keyboard.press('Escape');
 	await expect(panel).toHaveCount(0);
 	await expect(page.locator('html')).not.toHaveAttribute('data-side-panel', /.*/);
@@ -675,30 +671,6 @@ test('the call card on a laptop sits at the bottom right of the page area and le
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 	const last = page.getByTestId('today-list').locator('a[href], button').filter({ visible: true }).last();
 	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
-});
-
-test("the plan table's action bar sits on the phone's bottom bar, and a toast above both", async ({ page }) => {
-	await page.setViewportSize(PHONE);
-	await signInAs(page, world.people.lead_artist.email);
-	await open(page, `/projects/${world.detail.project}`);
-	await page.getByRole('button', { name: 'Edit the plan' }).click();
-	const save = page.getByRole('button', { name: /^(Save plan|Saving)$/ });
-	await expect(save).toBeAttached();
-	// A plan taller than the window, its top in view: its action bar sticks at the window's foot.
-	const form = save.locator('xpath=ancestor::form');
-	for (let i = 0; i < 8 && (await box(form, 'the plan')).height < PHONE.height + 200; i++) {
-		await page.getByRole('button', { name: 'Add milestone' }).click();
-	}
-	await form.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-	const bar = await box(bottomBar(page), 'the bottom bar');
-	const end = await box(save.locator('xpath=..'), "the plan table's action bar");
-	expect(Math.abs(end.y + end.height - bar.y), "the action bar's bottom edge is the bottom bar's top edge").toBeLessThanOrEqual(1);
-	expect(await reachable(save), 'Save plan').toBe(true);
-	expect(await reachable(page.getByRole('button', { name: 'Cancel', exact: true }).last()), 'Cancel').toBe(true);
-	expect(await reachable(moreButton(page)), 'More').toBe(true);
-	const toast = await box(await showToast(page, 'Toast over the plan'), 'the toast');
-	expect(toast.y + toast.height, 'the toast is above the action bar').toBeLessThanOrEqual(end.y);
-	expect(await reachable(save), 'Save plan, with the toast').toBe(true);
 });
 
 test("the loading bar runs across the top of the page area, from the sidebar's edge", async ({ page }) => {

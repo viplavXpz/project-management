@@ -774,6 +774,30 @@ async fn a_late_answer_stays_until_somebody_decides(pool: PgPool) {
         row[0]["new_date"]["suggested_date"], "2026-12-02",
         "25 Nov + 2 has passed"
     );
+    // 0127: on a review version the project page suggests the move: the row leads there.
+    let version: Uuid = sqlx::query_scalar(
+        "select id from app.versions where milestone_id = $1 and deleted_at is null limit 1",
+    )
+    .bind(look.as_uuid())
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    let on_version = async |v: Option<Uuid>| {
+        sqlx::query("update app.client_delay_flags set version_id = $2 where id = $1")
+            .bind(first)
+            .bind(v)
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+    };
+    on_version(Some(version)).await;
+    let row = w.needs("client_late").await;
+    assert_eq!(
+        row[0]["actions"],
+        json!(["move_dates", "settle_delay"]),
+        "{row:?}"
+    );
+    on_version(None).await;
     let uri = format!("/api/projects/{}/delay-flags", w.w.beta);
 
     // Who may not ask for a date may not settle either; a client never finds the route.
@@ -871,6 +895,31 @@ async fn a_silent_client_offers_the_record_and_a_new_date(pool: PgPool) {
     assert_eq!(actions[0], "record_answer");
     assert!(actions.contains(&json!("copy_message")));
     assert_eq!(home["waiting"][0]["project_name"], "Epsilon", "due first");
+    assert!(actions.contains(&json!("move_dates")), "{eps}");
+
+    // 0127: somebody kept the dates for those days: nothing is left to move, a reminder is.
+    sqlx::query(
+        "insert into app.date_shifts (studio_id, project_id, cause, subject_kind, subject_id, \
+             due_on, days, outcome, decided_by, decided_at) \
+         values ($1, $2, 'client_late', 'version', $3, $4, 4, 'kept', $5, now())",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.w.epsilon.as_uuid())
+    .bind(w.w.epsilon_version.as_uuid())
+    .bind(d(1) - Duration::days(4))
+    .bind(w.w.lena.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let home = w.home().await;
+    let eps = of_kind(&home["waiting"], "review")
+        .into_iter()
+        .find(|i| i["project_name"] == "Epsilon")
+        .unwrap();
+    assert_eq!(eps["overdue_days"], 4);
+    let actions = eps["actions"].as_array().unwrap();
+    assert!(!actions.contains(&json!("move_dates")), "{eps}");
+    assert!(actions.contains(&json!("copy_message")), "{eps}");
 }
 
 // ---------------------------------------------------------------------------------------------

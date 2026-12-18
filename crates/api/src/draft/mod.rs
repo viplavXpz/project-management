@@ -14,12 +14,15 @@
 //! writes only a draft with no blocking issue.
 //!
 //! - [`plan`]: the calendar work, without a database.
-//! - [`resolve`]: a draft given by **names** (as the helper's model writes it) turned into ids,
-//!   as the person, with what was unknown or ambiguous.
+//! - [`resolve`]: what the helper's model says of a draft, by **names**, turned into ids as the
+//!   person, with what was unknown or ambiguous.
+//! - [`change`]: that, made as a change on the open draft: what it leaves out stays.
+//! - [`helper`]: one `draft_project` call, and the stored draft.
 //! - [`model`]: the drafting turn's instructions and its one tool, `draft_project`.
 //!
 //! The evaluation set that measures the helper's drafts is in `crates/api/tests/evals/`.
 
+pub mod change;
 pub mod helper;
 pub mod model;
 pub mod plan;
@@ -33,6 +36,7 @@ use domain::capability::Cap;
 use domain::ids::{ProjectId, RoleId, UserId};
 use domain::planning::{MilestoneKind, WorkStatus, today_ist};
 use domain::principal::{Principal, ProjectScope, Side};
+use domain::review::RoundMode;
 use domain::schedule::{BookingSource, Calendar, counts_as_booking};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -93,6 +97,10 @@ pub struct ProjectDraft {
     pub client_people: Vec<DraftClientPerson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_limit: Option<i32>,
+    /// `project` (the rounds are shared across the project) or `milestone` (each review step
+    /// gets `round_limit` rounds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_mode: Option<String>,
     /// `any_member` or `client_lead_only`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback_send_mode: Option<String>,
@@ -179,6 +187,7 @@ pub struct DraftClientPerson {
 pub struct DraftIssue {
     /// `required` (company, name, delivery_date), `unknown_company`, `company_needed`,
     /// `invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,
+    /// `invalid_round_mode`,
     /// `invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,
     /// `invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,
     /// `invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery
@@ -269,6 +278,8 @@ pub struct DraftTemplateView {
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DraftSettings {
     pub round_limit: i32,
+    /// `project` or `milestone`.
+    pub round_mode: String,
     pub feedback_send_mode: String,
     pub share_by: String,
     pub qc_required: bool,
@@ -371,6 +382,7 @@ pub struct DraftPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_note: Option<String>,
     /// What the server filled in because the draft left it out: `template`, `round_limit`,
+    /// `round_mode`,
     /// `feedback_send_mode`, `share_by`, `qc_required`, `final_delivery` (a plan with no delivery
     /// milestone gets one), `creator_on_milestones` (an artist who makes a project is on every
     /// milestone).
@@ -507,15 +519,18 @@ pub(crate) async fn staff(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Usual {
     pub round_limit: i32,
+    /// `project` or `milestone` (0125).
+    pub round_mode: &'static str,
     pub feedback_send_mode: &'static str,
     pub share_by: &'static str,
     pub qc_required: bool,
 }
 
-/// The studio's usual settings for now: 3 review rounds, anyone at the client sends feedback,
-/// artists share, no QC step.
+/// The studio's usual settings for now: 3 review rounds shared across the project (owner answer,
+/// 18 Dec 2026), anyone at the client sends feedback, artists share, no QC step.
 pub const USUAL: Usual = Usual {
     round_limit: 3,
+    round_mode: "project",
     feedback_send_mode: "any_member",
     share_by: "artist",
     qc_required: false,
@@ -792,6 +807,19 @@ pub(crate) async fn evaluate(
             n
         }),
     };
+    let round_mode = match draft.round_mode.as_deref() {
+        None => {
+            assumed.push("round_mode".into());
+            USUAL.round_mode.to_string()
+        }
+        Some(m) => match RoundMode::parse(m) {
+            Some(m) => m.as_str().to_string(),
+            None => {
+                block(&mut issues, "invalid_round_mode", "round_mode");
+                m.to_string()
+            }
+        },
+    };
     let mode = match draft.feedback_send_mode.as_deref() {
         None => {
             assumed.push("feedback_send_mode".into());
@@ -1048,7 +1076,10 @@ pub(crate) async fn evaluate(
         weekdays: &calendar.weekdays,
         holidays: &holidays,
     };
-    let row_dates: Vec<RowDates> = rows.iter().map(|r| r.dates).collect();
+    let mut row_dates: Vec<RowDates> = rows.iter().map(|r| r.dates).collect();
+    if explicit_rows && template.is_none() {
+        row_dates = plan::with_lengths(&row_dates);
+    }
     let dated: Vec<Option<plan::Dated>> = match delivery {
         Some(d) if crate::scope::check_date(d).is_ok() => {
             let (dated, too_soon) = plan::date_rows(&row_dates, today, d, &cal);
@@ -1391,6 +1422,7 @@ pub(crate) async fn evaluate(
 
     let settings = DraftSettings {
         round_limit: rounds,
+        round_mode,
         feedback_send_mode: mode,
         share_by,
         qc_required,

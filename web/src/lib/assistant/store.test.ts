@@ -176,4 +176,34 @@ describe('a drafted project', () => {
 		const chats = sent.filter((s) => s.path.endsWith('/chat'));
 		expect(chats[1].body.history).toEqual([{ role: 'user', text: 'set up Spring film' }, { role: 'draft', id: 'd1' }]);
 	});
+
+	it('one changed again is handed over once, by the newest answer', async () => {
+		const draft = { id: 'd1', href: '/projects/new?draft=d1', ready: true, missing: [] };
+		const { store } = setup([
+			{ reply: 'Drafted.', draft, history: [] },
+			{ reply: 'Moved to 5 March.', draft, history: [] },
+			{ reply: 'Another one.', draft: { ...draft, id: 'd2', href: '/projects/new?draft=d2' }, history: [] }
+		]);
+		await store.refreshStatus();
+		for (const q of ['set up Spring film', 'deliver 5 March', 'another project']) await store.send(q);
+		const made = store.turns.filter((t) => t.draft);
+		expect(made.map((t) => store.changedSince(t))).toEqual([true, false, false]);
+	});
+
+	it('on the Create screen, the draft there is saved, named and shown in place', async () => {
+		const draft = { id: 'd1', href: '/projects/new?draft=d1', ready: true, missing: [] };
+		const { store, sent } = setup([{ reply: 'Moved.', draft, history: [] }, say('Elsewhere.', [])]);
+		await store.refreshStatus();
+		const drafted = vi.fn(async () => true);
+		const leave = store.onScreen({ ready: async () => 'd1', drafted });
+		await store.send('deliver 5 March');
+		const chat = () => sent.filter((s) => s.path.endsWith('/chat')).at(-1)!;
+		expect(chat().body.context).toMatchObject({ route: '/', draftId: 'd1' });
+		expect(drafted).toHaveBeenCalledWith(draft);
+		expect(store.turns.at(-1)?.onPage).toBe(true);
+		// Away from it, no draft is named.
+		leave();
+		await store.send('what is on my plate');
+		expect(chat().body.context.draftId).toBeUndefined();
+	});
 });

@@ -65,6 +65,35 @@ describe('Describe the project', () => {
 		expect(drafts.map((x) => x.id)).toEqual(['d1', 'd2']);
 	});
 
+	it('tells the helper which draft is on the page, saved first', async () => {
+		const sent: { context: { draftId?: string } }[] = [];
+		const order: string[] = [];
+		const d = new Describer(
+			async (body) => {
+				order.push('sent');
+				sent.push(body as { context: { draftId?: string } });
+				return json({ reply: 'Moved to 5 March.', draft: { id: 'd1', href: '/projects/new?draft=d1', ready: true, missing: [] }, history: [] });
+			},
+			() => {},
+			async () => {
+				order.push('saved');
+				return 'd1';
+			}
+		);
+		d.text = 'Move the delivery to 5 March';
+		expect(await d.send()).toBe(true);
+		expect(order).toEqual(['saved', 'sent']);
+		expect(sent[0].context.draftId).toBe('d1');
+		// A page that could not be saved stops nothing.
+		const offline = new Describer(
+			async () => json({ reply: 'Hello.', history: [] }),
+			() => {},
+			() => Promise.reject(new Error('offline'))
+		);
+		offline.text = 'x';
+		expect(await offline.send()).toBe(true);
+	});
+
 	it('keeps what was typed when the helper cannot answer', async () => {
 		const d = new Describer(
 			async () => json({ error: 'not_found' }, 404),

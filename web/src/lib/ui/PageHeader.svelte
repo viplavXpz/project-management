@@ -16,7 +16,7 @@
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { MenuEntry } from './types';
 
-	let { title, parent, exact = false, meta, menu, status, side }: {
+	let { title, parent, exact = false, meta, menu, menuGuide, status, side }: {
 		title: string;
 		/** The page this one belongs to; `label` is its name, as in "Back to People". */
 		parent?: { label: string; href: string };
@@ -26,6 +26,8 @@
 		meta?: string | Snippet;
 		/** The "..." items; the menu is named "More for {title}". */
 		menu?: MenuEntry[];
+		/** The `data-guide` mark of "...", when a walk-through's button is inside it. */
+		menuGuide?: string;
 		/** A `Status`. */
 		status?: Snippet;
 		/** Right side, before "...": the page's one button, or the people. */
@@ -46,7 +48,7 @@
 		{#if side || menu?.length}
 			<div class="side">
 				{@render side?.()}
-				{#if menu?.length}<OverflowMenu label="More for {title}" items={menu} />{/if}
+				{#if menu?.length}<span class="more" data-guide={menuGuide}><OverflowMenu label="More for {title}" items={menu} /></span>{/if}
 			</div>
 		{/if}
 	</div>
@@ -89,6 +91,9 @@
 		align-items: center;
 		gap: var(--space-2);
 		flex: none;
+	}
+	.more {
+		display: inline-flex;
 	}
 	.status {
 		min-width: 0;

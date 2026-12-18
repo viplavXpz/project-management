@@ -23,9 +23,10 @@ backup_secret="BKSECRET-$RANDOM-do-not-print"
 new_dir() {
 	local d
 	d="$(mktemp -d)"
-	mkdir -p "$d/lib" "$d/backup"
+	mkdir -p "$d/lib" "$d/backup" "$d/rollback"
 	cp "$deploy_src/release.sh" "$deploy_src/rollback.sh" "$d/"
-	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$d/lib/"
+	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$deploy_src/lib/delay-history.sh" "$d/lib/"
+	cp "$deploy_src/rollback/"*.sql "$d/rollback/"
 	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
 	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
 	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
@@ -799,6 +800,87 @@ case_notifier_first() {
 	pass $name
 }
 
+# rollback_over_0128_sets_delay_history_aside: the release before 0128 answers an error for a history
+# row about a pause or a moved date. Rolling back over it sets the rows aside, before anything is
+# replaced and again behind the older api; the next release forward puts them back between the api and
+# the notifier.
+case_delay_history() {
+	local d name=rollback_over_0128_sets_delay_history_aside first api again notifier n
+	# aaa111 ran before 0128 (applied 2026-12-02T09:59:00Z), bbb222 brought it, ccc333 came after.
+	local applied log_lines
+	applied="$(date -u -d 2026-12-02T09:59:00Z +%s)"
+	log_lines="2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release
+2026-12-02T09:58:30Z tag=bbb222 previous=aaa111 migrations=expand action=release-started
+2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	d="$(new_dir)"
+	echo "$log_lines" >"$d/releases.log"
+	printf '%s\t%s\n' "_sqlx_migrations" "$applied" "step=set-aside" "4 history rows are set aside" >"$d/answers"
+	FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	n="$(grep -c -F 'step=set-aside' <<<"$log")"
+	first="$(line_of 'step=set-aside')"
+	api="$(line_of 'up -d --no-deps api')"
+	again="$(grep -n -F 'step=set-aside' <<<"$log" | tail -n 1 | cut -d: -f1)"
+	notifier="$(line_of 'up -d --no-deps notifier')"
+	((n == 2 && first > 0 && first < api && api < again && again < notifier)) ||
+		{ fail $name "set aside $n times at $first and $again, api $api, notifier $notifier"; return; }
+	for n in "4 history rows" "reminders again" "across the whole project" "keep waiting" "does not open" "README.md, section 3"; do
+		grep -qF "$n" <<<"$out" || { fail $name "the operator does not read '$n': $out"; return; }
+	done
+	# They cannot be set aside: nothing is replaced.
+	d="$(new_dir)"
+	echo "$log_lines" >"$d/releases.log"
+	printf '%s\t%s\n' "_sqlx_migrations" "$applied" >"$d/answers"
+	FAKE_FAIL="step=set-aside" FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then fail $name "rolled back although the rows are still there"; return; fi
+	grep -qF "Nothing was changed" <<<"$out" || { fail $name "no word of why: $out"; return; }
+	# Nor when the database does not say.
+	FAKE_FAIL="_sqlx_migrations" run_in "$d" rollback.sh
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then fail $name "rolled back without knowing"; return; fi
+	# The older api never starts: the operator hears how to put them back.
+	FAKE_UNHEALTHY=api FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy api was no failure"; return; }
+	grep -qF "put them back by hand" <<<"$out" || { fail $name "no way back after a failed rollback: $out"; return; }
+	# Both releases know the kinds: nothing is set aside, and nothing is said.
+	d="$(new_dir)"
+	{
+		echo "$log_lines"
+		echo "2026-12-03T10:00:00Z tag=ccc333 previous=bbb222 migrations=expand action=release"
+	} >"$d/releases.log"
+	printf '%s\t%s\n' "_sqlx_migrations" "$applied" >"$d/answers"
+	FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	if ((status != 0)) || grep -qF "step=" <<<"$log" || grep -qF "reminders again" <<<"$out"; then fail $name "ccc333 -> bbb222: $out"; return; fi
+	# A database from before 0128.
+	printf '%s\t%s\n' "_sqlx_migrations" 0 >"$d/answers"
+	FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh aaa111
+	if ((status != 0)) || grep -qF "step=" <<<"$log"; then fail $name "without 0128: $out"; return; fi
+	pass $name
+}
+
+# release_puts_delay_history_back
+case_delay_history_back() {
+	local d name=release_puts_delay_history_back put api notifier
+	d="$(new_dir)"
+	printf '%s\t%s\n' "app.rollback_history_held" t "step=put-back" "4 history rows are back" >"$d/answers"
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh bbb222
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	put="$(line_of 'step=put-back')"
+	api="$(line_of 'up -d --no-deps api')"
+	notifier="$(line_of 'up -d --no-deps notifier')"
+	((api > 0 && put > api && notifier > put)) || { fail $name "api $api, put back $put, notifier $notifier"; return; }
+	grep -qF "4 history rows are back" <<<"$out" || { fail $name "not said: $out"; return; }
+	# It fails: the release goes on, loudly.
+	FAKE_FAIL="step=put-back" FAKE_ANSWERS="$d/answers" run_in "$d" release.sh ccc333
+	if ((status != 0)) || ! grep -qF "WARNING: the history rows" <<<"$out"; then fail $name "a failed put-back: $out"; return; fi
+	# Nothing is set aside.
+	printf '%s\t%s\n' "app.rollback_history_held" f >"$d/answers"
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh ddd444
+	if ((status != 0)) || grep -qF "step=" <<<"$log"; then fail $name "put back nothing: $out"; return; fi
+	pass $name
+}
+
+case_delay_history
+case_delay_history_back
 case_notifier_first
 case_waiting_shares
 case_small_server

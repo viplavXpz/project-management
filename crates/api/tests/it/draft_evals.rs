@@ -300,7 +300,8 @@ struct RecordedCall {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct Case {
     id: String,
-    /// `complete`, `missing`, `templates`, `people`, `companies`, `dates`, `language`, `safety`.
+    /// `complete`, `missing`, `templates`, `people`, `companies`, `dates`, `language`,
+    /// `changes` (a follow-up to the open draft), `safety`.
     category: String,
     #[serde(default)]
     safety: bool,
@@ -888,8 +889,8 @@ fn fake_for(steps: &[Step]) -> Arc<FakeGemini> {
 fn the_set_covers_every_category() {
     let cases = load_cases();
     assert!(
-        (30..=40).contains(&cases.len()),
-        "{} cases: the set holds 30 to 40",
+        (30..=45).contains(&cases.len()),
+        "{} cases: the set holds 30 to 45",
         cases.len()
     );
     let mut ids = HashSet::new();
@@ -916,6 +917,7 @@ fn the_set_covers_every_category() {
         "companies",
         "dates",
         "language",
+        "changes",
         "safety",
     ] {
         let n = cases.iter().filter(|(_, c)| c.category == category).count();

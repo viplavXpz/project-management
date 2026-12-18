@@ -520,9 +520,13 @@
 	:where(.side) .content.list {
 		max-width: calc(56rem + 2 * var(--space-6));
 	}
-	/* A table page: up to 1,600 px, so more columns fit before the table scrolls sideways. */
+	/* A table page: up to 1,600 px, so more columns fit before the table scrolls sideways. It is
+	   centred in the page area, not pushed in from the frame's left edge: a table that started at
+	   the frame's edge and then ran to the right edge left a gap beside the sidebar and none on the
+	   other side (owner, 18 Dec 2026). With no spare width it starts 32 px from the sidebar. */
 	:where(.side) .content.table {
 		max-width: calc(1600px + 2 * var(--space-6));
+		margin: 0 auto;
 	}
 	/* The calling layout (Part 4): the wide page plus the 280 px queue column and its gap. */
 	:where(.side) .content.calling {

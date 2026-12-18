@@ -80,4 +80,15 @@ describe('rounds_used_line', () => {
 			"Rounds used 0, every feedback round needs the studio's OK"
 		);
 	});
+	it('names each step when every review step has its rounds (0125)', () => {
+		const p = {
+			rounds_used: 3,
+			round_limit: 2,
+			extra_rounds: 1,
+			round_mode: 'milestone',
+			step_rounds: [{ milestone_id: 'm1', rounds_used: 3, extra_rounds: 1 }]
+		};
+		expect(roundsUsedLine(p, { m1: 'Look' })).toBe('Review rounds: 2 on each review step (Look 2 of 2 + 1 extra)');
+		expect(roundsUsedLine({ ...p, step_rounds: [] })).toBe('Review rounds: 2 on each review step');
+	});
 });

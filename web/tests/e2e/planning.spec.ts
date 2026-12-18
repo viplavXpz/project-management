@@ -1,6 +1,6 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
-import { addMilestone, chooseFrom, openInvite, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
+import { addMilestone, chooseFrom, newRow, openInvite, openMilestone, openPeople, openSettings, pickPeople, rowOf } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
 import { findButton, findDialog, goTo } from './nav';
 
@@ -179,11 +179,10 @@ test('lead builds a plan, assigns an artist and sends it @ci', async ({ page }) 
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByTestId('plan-status')).toContainText('Not sent to the client yet');
+	await expect(page.getByTestId('plan-status')).toContainText('Not sent Kestrel Films sees nothing until you send it');
 
 	await addMilestone(page, { name: 'Rigging', kind: 'internal', start: '2030-03-02', end: '2030-03-05' });
 	await expect(rowOf(page, 'Rigging')).toBeVisible();
-	await page.getByRole('button', { name: 'Close New milestone' }).click();
 
 	// In the row itself, with Undo.
 	await pickPeople(page, rowOf(page, 'Layout review'), 'Layout review', [/Arjun/]);
@@ -191,7 +190,7 @@ test('lead builds a plan, assigns an artist and sends it @ci', async ({ page }) 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(rowOf(page, 'Layout review')).toContainText('Arjun');
-	await expect(rowOf(page, 'Modelling')).toContainText('Not assigned · Assign');
+	await expect(rowOf(page, 'Modelling')).toContainText('Nobody on it yet');
 
 	// The confirmation lists the client-facing dates only, never internal work.
 	await page.getByRole('button', { name: 'Send plan', exact: true }).click();
@@ -294,7 +293,7 @@ test('the studio note saves and clears', async ({ page }) => {
 test('a client delay can be recorded and is listed', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await chooseFrom(page, 'Alpha', 'Client delays');
+	await page.getByTestId('project-settings').getByRole('button', { name: /^See or add one/ }).click();
 	await pickDate(page.getByLabel('Expected on'), '2030-03-04');
 	await pickDate(page.getByLabel('Arrived on'), '2030-03-06');
 	await page.getByLabel(/^Note/).fill('Feedback two days late');
@@ -307,7 +306,7 @@ test('an artist sees the project but cannot change the plan', async ({ page }) =
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
 	await expect(rowOf(page, 'Layout review')).toBeVisible();
-	await expect(page.getByRole('button', { name: /Send plan|Edit the plan|Add milestone|Record the client's answer/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Send plan|Give all to|Add milestone|Record the client's answer/ })).toHaveCount(0);
 	// Nothing in the row can be changed, and the panel is for reading.
 	await expect(rowOf(page, 'Layout review').getByRole('button', { name: /change/ })).toHaveCount(0);
 	const panel = await openMilestone(page, 'Layout review');
@@ -498,11 +497,12 @@ test('a lead takes a project with no template all the way to the client', async 
 	// The plan is its final delivery on that day; a second one is not offered.
 	await expect(rowOf(page, 'Final delivery')).toContainText('10 Apr 2030');
 	await page.getByRole('button', { name: 'Add milestone' }).click();
-	await panelOf(page).getByLabel('Kind').click();
+	await newRow(page).getByLabel(/^Kind of /).click();
 	await expect(page.getByRole('option', { name: 'Internal' })).toBeVisible();
 	await expect(page.getByRole('option', { name: 'Final delivery' })).toHaveCount(0);
 	await page.getByRole('option', { name: 'Review' }).click();
-	await page.getByRole('button', { name: 'Close New milestone' }).click();
+	await newRow(page).getByRole('button', { name: /^Cancel/ }).click();
+	await expect(newRow(page)).toHaveCount(0);
 
 	// No client login yet: the plan still goes (Plan 3B D8), and the page says the studio can
 	// record the client's confirmation when they agree.
@@ -605,14 +605,12 @@ test('the sign-in form checks the address before claiming a code was sent', asyn
 test('a lead edits project details, archives the project and brings it back', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await chooseFrom(page, 'Alpha', 'Project details');
-	const details = panelOf(page);
+	const details = await openSettings(page);
 	await details.getByLabel('Project name').fill('Alpha renamed');
 	await details.getByLabel('Review rounds included').fill('5');
-	await details.getByRole('button', { name: 'Save details' }).click();
+	await details.getByRole('button', { name: 'Save these settings' }).click();
 	await expect(page.getByRole('heading', { name: 'Alpha renamed' })).toBeVisible();
 	await expect(page.getByText('Rounds used 0 of 5')).toBeVisible();
-	await expect(details).toHaveCount(0);
 
 	await chooseFrom(page, 'Alpha renamed', 'Archive project');
 	await page.getByRole('dialog').getByRole('button', { name: 'Archive project' }).click();
@@ -640,7 +638,8 @@ test('adding a client milestone to a sent plan warns first that it withdraws the
 	await expect(rowOf(page, 'Colour review')).toHaveCount(0);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
-	await panelOf(page).getByRole('button', { name: 'Add milestone' }).click();
+	// What was typed is still there.
+	await newRow(page).getByRole('button', { name: 'Add it' }).click();
 	await dialog.getByRole('button', { name: 'Add and withdraw plan' }).click();
 	await expect(rowOf(page, 'Colour review')).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Changed after it was sent');
@@ -661,7 +660,7 @@ test('moving a client milestone in a sent plan warns first that it withdraws the
 	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Order saved' })).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Changed after it was sent');
-	await expect(page.getByTestId('milestone').first()).toContainText('Layout review');
+	await expect(page.getByTestId('milestone').first()).toHaveAttribute('data-name', 'Layout review');
 });
 
 /**
@@ -730,6 +729,7 @@ test('someone whose access ended stays visible on their work and can be taken of
 	// The task shows her too, instead of looking unassigned.
 	const layout = await openMilestone(page, 'Layout review');
 	await expect(layout.getByTestId('task')).toContainText(/Farah.*\(access ended\)/);
+	await page.getByRole('button', { name: 'Close Layout review' }).click();
 	// She is never offered for new work.
 	await rowOf(page, 'Final delivery').getByRole('button', { name: /change People on Final delivery/ }).click();
 	const offered = page.getByRole('dialog', { name: 'People on Final delivery' });

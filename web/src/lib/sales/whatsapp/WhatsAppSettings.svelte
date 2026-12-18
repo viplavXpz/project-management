@@ -27,7 +27,7 @@
 	import CodeEditor from '../google/CodeEditor.svelte';
 	import CodeInserts from '../google/CodeInserts.svelte';
 	import CodeText from '../google/CodeText.svelte';
-	import { CODES, codeText } from '../google/template-codes';
+	import { CODES, WHATSAPP_CODE_NAMES, codeText } from '../google/template-codes';
 	import { blankTemplate, FIELD_LABEL, FIELDS, firstLine, healthAdvice, healthLine, healthWarns, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
 
@@ -183,7 +183,7 @@
 					testid="wa-template-row"
 				>
 					{#snippet detail()}
-						<span class="two"><span>{rowDetail(t)}</span>{#if firstLine(t.preview)}<span class="says"><CodeText text={firstLine(t.preview)} /></span>{/if}</span>
+						<span class="two"><span>{rowDetail(t)}</span>{#if firstLine(t.preview)}<span class="says"><CodeText text={firstLine(t.preview)} codes={WHATSAPP_CODE_NAMES} /></span>{/if}</span>
 					{/snippet}
 					{#snippet status()}{#if t.active}<span class="yes">Yes</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
 				</ListRow>
@@ -205,7 +205,7 @@
 			{#snippet children(a)}<input class="input" bind:value={draft.label} {...a.input} data-testid="wa-label" />{/snippet}
 		</Field>
 		<Field label="What it says" hint="For the team's eyes: the wording WhatsApp approved. An empty first name is sent as “there”." width="full">
-			{#snippet children(a)}<CodeEditor bind:this={says} bind:value={draft.preview} label="What it says" rows={3} maxlength={1024} {...a.input} testid="wa-preview" />{/snippet}
+			{#snippet children(a)}<CodeEditor bind:this={says} bind:value={draft.preview} label="What it says" rows={3} maxlength={1024} codes={WHATSAPP_CODE_NAMES} {...a.input} testid="wa-preview" />{/snippet}
 		</Field>
 		<CodeInserts codes={WA_INSERTS} label="Insert into what it says" oninsert={(code) => says?.insert(code)} />
 		<fieldset class="fields">

@@ -8,10 +8,12 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
+use domain::sales::imports::company_moved;
 use domain::sales::imports::{
-    CompanyWrite, ExistingCompany, ExistingPerson, FieldWrite, LookupIndex, MappedRow, Mapping,
-    Plan, PreviewCounts, ReviewReason, SkipReason, company_key, company_matches, map_row,
-    merge_company_fields, merge_fields, name_key, plan,
+    By, CompanyWrite, Decision, ExistingCompany, ExistingPerson, FieldWrite, LookupIndex,
+    MappedRow, Mapping, Plan, PreviewCounts, Remembered, ReviewReason, SkipReason,
+    client_company_matches, company_domain, company_key, company_matches, email_key, linkedin_key,
+    map_row, merge_company_fields, merge_fields, name_key, person_name_key, plan, remembered_plan,
 };
 use domain::sales::live::SalesTopic;
 use domain::sales::phone::zone_for_country;
@@ -23,6 +25,7 @@ use uuid::Uuid;
 
 use super::BATCH_SIZE;
 use super::jobs::{ImportJob, Options};
+use super::review::PersonBrief;
 use super::stage::Staged;
 use crate::sales::{live, people, timeline};
 
@@ -129,7 +132,10 @@ struct IndexRow {
     status: String,
     owner_id: Option<Uuid>,
     company_id: Option<Uuid>,
+    company_name: Option<String>,
+    company_website: Option<String>,
     apollo_id: Option<String>,
+    apollo_person_id: Option<String>,
     job_title: Option<String>,
     linkedin_url: Option<String>,
     location: Option<String>,
@@ -141,6 +147,8 @@ struct IndexRow {
     list_id: Option<Uuid>,
     phones: Vec<String>,
     has_main: bool,
+    hand_edited: Vec<String>,
+    hand_removed_phones: Vec<String>,
 }
 
 impl From<IndexRow> for ExistingPerson {
@@ -152,7 +160,10 @@ impl From<IndexRow> for ExistingPerson {
             status: r.status,
             owner_id: r.owner_id,
             company_id: r.company_id,
+            company_name: r.company_name,
+            company_website: r.company_website,
             apollo_id: r.apollo_id,
+            apollo_person_id: r.apollo_person_id,
             job_title: r.job_title,
             linkedin_url: r.linkedin_url,
             location: r.location,
@@ -164,53 +175,177 @@ impl From<IndexRow> for ExistingPerson {
             list_id: r.list_id,
             phones: r.phones,
             has_main_phone: r.has_main,
+            hand_edited: r.hand_edited,
+            removed_phones: r.hand_removed_phones,
         }
     }
 }
 
 const INDEX_SELECT: &str = "select p.id, p.name, p.email::text as email, p.status, p.owner_id, \
-       p.company_id, p.apollo_id, p.job_title, p.linkedin_url, p.location, \
+       p.company_id, (select c.name from app.companies c where c.id = p.company_id) as company_name, \
+       (select c.website from app.companies c where c.id = p.company_id) as company_website, \
+       p.apollo_id, p.apollo_person_id, p.job_title, p.linkedin_url, p.location, \
        p.country::text as country, p.time_zone, p.lead_date, p.data_source, p.lead_category, \
        p.list_id, \
        coalesce((select array_agg(ph.e164 order by ph.is_main desc, ph.created_at) \
                  from app.sales_phones ph where ph.person_id = p.id and ph.valid), \
                 '{}'::text[]) as phones, \
-       exists (select 1 from app.sales_phones ph where ph.person_id = p.id and ph.is_main) as has_main \
+       exists (select 1 from app.sales_phones ph where ph.person_id = p.id and ph.is_main) as has_main, \
+       p.hand_edited, p.hand_removed_phones \
      from app.sales_people p";
 
-/// The people already here that any of `rows` could be: by email, by number, by Apollo id.
+/// The people already here that any of `rows` could be: by email, LinkedIn address, Apollo
+/// ids and number (each normalised, through the key indexes of migration 0123), and by name
+/// for the rows that might match a name at a company.
 pub async fn load_index(
     conn: &mut PgConnection,
     studio: StudioId,
     rows: &[MappedRow],
 ) -> Result<LookupIndex, sqlx::Error> {
-    let emails: Vec<String> = rows.iter().filter_map(|r| r.email.clone()).collect();
+    let emails: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r.email.as_deref().and_then(email_key))
+        .collect();
+    let linkedin: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r.linkedin_url.as_deref().and_then(linkedin_key))
+        .collect();
     let apollo: Vec<String> = rows.iter().filter_map(|r| r.apollo_id.clone()).collect();
+    let apollo_person: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r.apollo_person_id.clone())
+        .collect();
     let phones: Vec<String> = rows.iter().filter_map(|r| r.phone.clone()).collect();
+    // Names of rows that name a company: the people of that name, at any company (the index
+    // compares the company).
+    let names: Vec<String> = rows
+        .iter()
+        .filter(|r| r.company_name.is_some())
+        .filter_map(|r| r.name.as_deref())
+        .map(person_name_key)
+        .filter(|n| !n.is_empty())
+        .collect();
     let mut index = LookupIndex::new();
-    if emails.is_empty() && apollo.is_empty() && phones.is_empty() {
+    if emails.is_empty()
+        && linkedin.is_empty()
+        && apollo.is_empty()
+        && apollo_person.is_empty()
+        && phones.is_empty()
+        && names.is_empty()
+    {
         return Ok(index);
     }
-    // `in (select unnest …)`, not `= any($2)`: a bound array is searched line by line for every
-    // row (only a literal one is hashed), 200 case-blind comparisons a person (15 s a batch at
-    // 100,000 people); the subquery is hashed once.
+    // One indexed lookup per key, joined: each `= any($n)` reads its own index. The keys made
+    // by a function are found by the definer function of 0123 (under row security an index on
+    // a function is not used), the plain columns directly.
     let found: Vec<IndexRow> = sqlx::query_as(&format!(
-        "{INDEX_SELECT} where p.studio_id = $1 and ( \
-           p.email in (select unnest($2::text[])::public.citext) \
-           or p.apollo_id = any($3::text[]) \
-           or p.id in (select ph.person_id from app.sales_phones ph \
-                       where ph.studio_id = $1 and ph.e164 = any($4::text[])))"
+        "{INDEX_SELECT} where p.id in ( \
+           select k from app.sales_people_by_keys($2::text[], $3::text[], $7::text[]) k \
+           union select x.id from app.sales_people x where x.studio_id = $1 \
+             and x.apollo_id = any($4::text[]) \
+           union select x.id from app.sales_people x where x.studio_id = $1 \
+             and x.apollo_person_id = any($5::text[]) \
+           union select ph.person_id from app.sales_phones ph where ph.studio_id = $1 \
+             and ph.e164 = any($6::text[]))"
     ))
     .bind(studio.as_uuid())
     .bind(&emails)
+    .bind(&linkedin)
     .bind(&apollo)
+    .bind(&apollo_person)
     .bind(&phones)
-    .fetch_all(conn)
+    .bind(&names)
+    .fetch_all(&mut *conn)
     .await?;
     for r in found {
         index.add(r.into());
     }
+    // Which of these emails (the rows', and those of the leads found) are a client's contact:
+    // the definer function of 0131 answers the keys only, never whose they are.
+    let mut keys: Vec<String> = index.email_keys().cloned().collect();
+    keys.extend(emails);
+    if !keys.is_empty() {
+        let clients: Vec<String> =
+            sqlx::query_scalar("select k from app.sales_client_contact_keys($1::text[]) k")
+                .bind(&keys)
+                .fetch_all(&mut *conn)
+                .await?;
+        index.set_client_emails(clients);
+    }
     Ok(index)
+}
+
+/// Remembered review decisions (migration 0124) for these rows, by fingerprint.
+pub async fn load_memory(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rows: &[MappedRow],
+) -> Result<HashMap<String, Remembered>, sqlx::Error> {
+    let prints: Vec<String> = rows.iter().filter_map(MappedRow::fingerprint).collect();
+    if prints.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let found: Vec<(String, String, String, Option<Uuid>)> = sqlx::query_as(
+        "select fingerprint, reason, decision, person_id from app.sales_import_memory \
+         where studio_id = $1 and fingerprint = any($2::text[])",
+    )
+    .bind(studio.as_uuid())
+    .bind(&prints)
+    .fetch_all(conn)
+    .await?;
+    Ok(found
+        .into_iter()
+        .filter_map(|(fp, reason, decision, person)| {
+            let reason = ReviewReason::parse(&reason)?;
+            let decision = Decision::parse(&decision)?;
+            Some((
+                fp,
+                Remembered {
+                    decision,
+                    reason,
+                    person,
+                },
+            ))
+        })
+        .collect())
+}
+
+/// A row's plan, with what the sales lead decided about it before: a row that would wait for
+/// review again is handled as it was then (see [`remembered_plan`]).
+pub fn plan_with_memory(
+    row: &MappedRow,
+    index: &LookupIndex,
+    keep_without_number: bool,
+    memory: &HashMap<String, Remembered>,
+) -> Plan {
+    let p = plan(row, index, keep_without_number);
+    let Plan::Review(reason) = p else {
+        return p;
+    };
+    row.fingerprint()
+        .and_then(|fp| memory.get(&fp))
+        .and_then(|m| remembered_plan(m, reason, &index.review_matches(row)))
+        .unwrap_or(p)
+}
+
+/// Serialise the writers of a studio's imports: a batch, a review decision. Two imports of the
+/// same file at once then see each other's people instead of both making them (held until the
+/// transaction ends).
+pub async fn lock_imports(conn: &mut PgConnection, studio: StudioId) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("{studio}:sales-imports"))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// A failure that belongs to one row's values (a bad value, a broken rule of the table), not to
+/// the database: the row waits for review and the import goes on.
+pub fn row_failure(e: &sqlx::Error) -> bool {
+    // A bad value (22xxx), a missing value, a repeat of a unique value, a check. Not a foreign
+    // key (23503): a list or company gone half-way is the import's failure, not the row's.
+    matches!(e, sqlx::Error::Database(d)
+        if d.code().is_some_and(|c| c.starts_with("22") || matches!(c.as_ref(), "23502" | "23505" | "23514")))
 }
 
 /// One person as the index sees them.
@@ -232,6 +367,7 @@ pub async fn run_batch(
     job: &ImportJob,
     now: DateTime<Utc>,
 ) -> Result<BatchResult, sqlx::Error> {
+    lock_imports(&mut *conn, job.studio()).await?;
     let staged: Vec<(i32, serde_json::Value)> = sqlx::query_as(
         "select n, data from app.sales_import_rows where job_id = $1 and outcome is null \
          order by n limit $2 for update skip locked",
@@ -258,14 +394,15 @@ pub async fn run_batch(
         .collect();
     let mapped: Vec<MappedRow> = rows.iter().map(|(_, r)| r.clone()).collect();
     let mut index = load_index(conn, ctx.studio(), &mapped).await?;
+    let memory = load_memory(conn, ctx.studio(), &mapped).await?;
     let mut companies = CompanyCache::new();
     let mut outcomes: Vec<RowOutcome> = Vec::with_capacity(rows.len());
     let mut counts = Counts::default();
     let mut owners: HashSet<Uuid> = HashSet::new();
     let mut touched: Vec<(Uuid, bool)> = Vec::new();
     for (n, row) in &rows {
-        let p = plan(row, &index, keep);
-        let outcome = apply_plan(conn, &ctx, &mut index, &mut companies, *n, row, p).await?;
+        let p = plan_with_memory(row, &index, keep, &memory);
+        let outcome = apply_row(conn, &ctx, &mut index, &mut companies, *n, row, p).await?;
         if let Some(pid) = outcome.person_id {
             touched.push((pid, outcome.outcome == "created"));
             if let Some(owner) = index.person(pid).and_then(|e| e.owner_id) {
@@ -390,6 +527,41 @@ async fn save_touched(
     Ok(())
 }
 
+/// [`apply_plan`] in a savepoint: a row whose values the database refuses waits for review
+/// ([`ReviewReason::CreateFailed`]) with nothing of it written, and the import goes on.
+async fn apply_row(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    index: &mut LookupIndex,
+    companies: &mut CompanyCache,
+    n: i32,
+    row: &MappedRow,
+    p: Plan,
+) -> Result<RowOutcome, sqlx::Error> {
+    use sqlx::Connection as _;
+    let before = companies.clone();
+    let mut sp = conn.begin().await?;
+    match apply_plan(&mut sp, ctx, index, companies, n, row, p).await {
+        Ok(o) => {
+            sp.commit().await?;
+            Ok(o)
+        }
+        Err(e) if row_failure(&e) => {
+            sp.rollback().await?;
+            *companies = before;
+            tracing::warn!(job = %ctx.job.id, n, error = %e, "an import row could not be saved");
+            Ok(RowOutcome {
+                n,
+                outcome: "review",
+                person_id: None,
+                reason: Some(ReviewReason::CreateFailed.as_str().to_string()),
+                matches: vec![],
+            })
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Carry out what [`plan`] decided for one row.
 pub async fn apply_plan(
     conn: &mut PgConnection,
@@ -409,7 +581,7 @@ pub async fn apply_plan(
             matches: vec![],
         }),
         Plan::Review(reason) => {
-            let matches = index.candidates(row).iter().map(|(p, _)| p.id).collect();
+            let matches = index.review_matches(row);
             Ok(RowOutcome {
                 n,
                 outcome: "review",
@@ -428,16 +600,25 @@ pub async fn apply_plan(
                 matches: vec![],
             })
         }
-        Plan::Merge { person, .. } => {
-            merge_into(conn, ctx, index, companies, person, row).await?;
+        Plan::Merge { person, by } => {
+            let filled = merge_into(conn, ctx, index, companies, person, row).await?;
             Ok(RowOutcome {
                 n,
                 outcome: "merged",
                 person_id: Some(person),
-                reason: None,
+                reason: Some(merged_reason(by, filled.is_empty())),
                 matches: vec![],
             })
         }
+    }
+}
+
+/// How a merged row is stored: how it was found, and `:nothing_new` when it filled nothing.
+pub fn merged_reason(by: By, nothing_new: bool) -> String {
+    if nothing_new {
+        format!("{}:nothing_new", by.as_str())
+    } else {
+        by.as_str().to_string()
     }
 }
 
@@ -471,6 +652,7 @@ type CompanyCandidate = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 /// Find the company of a row or make it. A company that exists is only filled where empty.
@@ -493,27 +675,35 @@ pub async fn ensure_company(
         .as_ref()
         .and_then(|f| f.location.clone())
         .or_else(|| row.location.clone());
+    // Candidates: the same name once cleaned, or the same site of its own (the keys of 0123);
+    // a client only with both (0131), and first; then the same site. `company_matches` (for a
+    // client, `client_company_matches`) decides.
     let nk = name_key(name);
-    // Candidates share the start of the name; the key decides.
-    let prefix: String = nk
-        .split(' ')
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
+    let domain = row.website.as_deref().and_then(company_domain);
     let candidates: Vec<CompanyCandidate> = sqlx::query_as(
-        "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment \
+        "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment, \
+                c.client_since is not null \
          from app.companies c left join app.company_sales s on s.company_id = c.id \
-         where c.studio_id = $1 and lower(c.name) like $2 || '%' and c.client_since is null \
-         order by c.created_at, c.id limit 100",
+         where c.studio_id = $1 and c.id in (select k from app.sales_companies_by_keys($2, $3) k) \
+         order by (c.client_since is not null) desc, \
+                  (app.sales_site_domain(c.website) is not distinct from $3) desc, \
+                  c.created_at, c.id limit 100",
     )
     .bind(ctx.job.studio_id)
-    .bind(&prefix)
+    .bind(&nk)
+    .bind(&domain)
     .fetch_all(&mut *conn)
     .await?;
-    for (id, cname, website, location, segment, sub_segment) in candidates {
+    for (id, cname, website, location, segment, sub_segment, client) in candidates {
+        if client {
+            // The client's own record stays as the studio wrote it: the person joins it, the
+            // file fills nothing there.
+            if client_company_matches(&cname, website.as_deref(), name, row.website.as_deref()) {
+                companies.insert(key, id);
+                return Ok(Some(id));
+            }
+            continue;
+        }
         if !company_matches(&cname, website.as_deref(), name, row.website.as_deref()) {
             continue;
         }
@@ -550,7 +740,7 @@ pub async fn ensure_company(
         companies.insert(key, id);
         return Ok(Some(id));
     }
-    // A prospect, even when a client has the name: a person merges them, never the machine.
+    // A prospect, even when a client has the name alone: a person merges them.
     let id: Uuid =
         sqlx::query_scalar("select app.company_import_create($1, $2, $3, $4, $5, $6, $7)")
             .bind(name)
@@ -703,6 +893,16 @@ pub async fn create_person(
     .await?;
     add_remarks_note(conn, ctx, id, row).await?;
 
+    // The company they joined, as it is called here (not as the row writes it): a later row of
+    // the batch is compared with it.
+    let (company_name, company_website) = match company {
+        Some(c) => sqlx::query_as("select name, website from app.companies where id = $1")
+            .bind(c)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or((row.company_name.clone(), row.website.clone())),
+        None => (None, None),
+    };
     index.add(ExistingPerson {
         id,
         name,
@@ -710,7 +910,10 @@ pub async fn create_person(
         status: def.code,
         owner_id: owner,
         company_id: company,
+        company_name,
+        company_website,
         apollo_id: row.apollo_id.clone(),
+        apollo_person_id: row.apollo_person_id.clone(),
         job_title: row.job_title.clone(),
         linkedin_url: row.linkedin_url.clone(),
         location: row.location.clone(),
@@ -722,6 +925,8 @@ pub async fn create_person(
         list_id: Some(ctx.list_id),
         phones,
         has_main_phone: main.is_some() || row.raw_phone.is_some(),
+        hand_edited: vec![],
+        removed_phones: vec![],
     });
     Ok(id)
 }
@@ -788,7 +993,9 @@ async fn add_remarks_note(
     Ok(())
 }
 
-/// A repeat: fill what is empty (never overwrite), stamp the new list, remember the sighting.
+/// A repeat: fill what is empty (never overwrite), remember the sighting. The new list is
+/// stamped only on a lead with no rep that is still worked (not closed, not parked): a rep's
+/// lead keeps its list (owner, 18 Dec).
 /// Returns the names of the fields that were filled.
 pub async fn merge_into(
     conn: &mut PgConnection,
@@ -829,7 +1036,10 @@ pub async fn merge_into(
     }
     // A person with no company and no owner takes the row's company (their owner stays theirs).
     let mut company = None;
-    if existing.company_id.is_none() && existing.owner_id.is_none() {
+    if existing.company_id.is_none()
+        && existing.owner_id.is_none()
+        && !existing.hand_edited.iter().any(|f| f == "company")
+    {
         company = ensure_company(conn, ctx, companies, row).await?;
         if company.is_some() {
             filled.push("company".into());
@@ -839,11 +1049,13 @@ pub async fn merge_into(
     {
         // The person's own company is the row's (by name and site): it takes the row's facts
         // where it has none, so an Apollo list imported again fills the companies made before.
-        let known: Option<(String, Option<String>)> =
-            sqlx::query_as("select name, website from app.companies where id = $1")
-                .bind(have)
-                .fetch_optional(&mut *conn)
-                .await?;
+        // Never a client's: its record stays as the studio wrote it.
+        let known: Option<(String, Option<String>)> = sqlx::query_as(
+            "select name, website from app.companies where id = $1 and client_since is null",
+        )
+        .bind(have)
+        .fetch_optional(&mut *conn)
+        .await?;
         if let Some((cname, website)) = known
             && company_matches(&cname, website.as_deref(), name, row.website.as_deref())
         {
@@ -862,9 +1074,12 @@ pub async fn merge_into(
            data_source = coalesce(nullif(btrim(data_source), ''), $9, data_source), \
            lead_category = coalesce(nullif(btrim(lead_category), ''), $10, lead_category), \
            apollo_id = coalesce(apollo_id, $11), \
-           do_not_contact = do_not_contact or $12, \
+           do_not_contact = case when 'do_not_contact' = any(hand_edited) then do_not_contact \
+                                 else do_not_contact or $12 end, \
            company_id = coalesce(company_id, $13), \
-           list_id = $14, updated_at = $15, \
+           list_id = case when owner_id is null and lane <> 'closed' and parked_at is null \
+                          then $14 else list_id end, \
+           updated_at = $15, \
            headline = coalesce(nullif(btrim(headline), ''), $16, headline), \
            apollo_person_id = case \
              when apollo_person_id is null and coalesce(apollo_id, $11) = $18 then $17 \
@@ -948,12 +1163,17 @@ pub const ISSUE_ROWS_KEPT: usize = 5;
 /// What the preview counting needs to carry from chunk to chunk.
 #[derive(Debug, Default)]
 pub struct PreviewState {
-    /// What earlier chunks would have created, so a person twice in the file counts once as new.
-    pub seen: HashSet<String>,
+    /// What earlier rows would have created, so a person twice in the file counts once as new:
+    /// each key with the company (name, site) the file first had them at.
+    pub seen: HashMap<String, (Option<String>, Option<String>)>,
     pub issues: HashMap<String, i64>,
     /// The first few row numbers (in the file) behind each issue, so the page can name them.
     pub issue_rows: HashMap<String, Vec<i32>>,
     pub counts: PreviewCounts,
+    /// Repeats by how they were found ("by email").
+    pub matched_by: HashMap<&'static str, i64>,
+    /// Review rows by reason.
+    pub review_reasons: HashMap<&'static str, i64>,
 }
 
 /// Count one chunk of staged rows as an import would treat them, writing nothing.
@@ -971,6 +1191,7 @@ pub async fn count_chunk(
         .map(|(_, s)| map_staged(s, mapping, &names))
         .collect();
     let index = load_index(conn, job.studio(), &mapped).await?;
+    let memory = load_memory(conn, job.studio(), &mapped).await?;
     for (row, (n, _)) in mapped.iter().zip(rows) {
         for i in &row.issues {
             *state.issues.entry(i.clone()).or_default() += 1;
@@ -981,29 +1202,83 @@ pub async fn count_chunk(
         }
         let keys = keys_of(row);
         let c = &mut state.counts;
-        match plan(row, &index, options.keep_without_number) {
+        let plain = plan(row, &index, options.keep_without_number);
+        let p = plan_with_memory(row, &index, options.keep_without_number, &memory);
+        if p != plain {
+            c.remembered += 1;
+        }
+        match p {
             Plan::Skip(SkipReason::Empty) => c.empty += 1,
             Plan::Skip(SkipReason::NoNumber) => c.no_number += 1,
-            Plan::Review(_) => c.review += 1,
-            Plan::Merge { .. } => c.repeats += 1,
+            Plan::Skip(SkipReason::DecidedBefore) => {}
+            Plan::Review(r) => {
+                c.review += 1;
+                *state.review_reasons.entry(r.as_str()).or_default() += 1;
+            }
+            Plan::Merge { person, by } => {
+                c.repeats += 1;
+                *state.matched_by.entry(by.words()).or_default() += 1;
+                if index
+                    .person(person)
+                    .is_some_and(|e| merge_fields(e, row).is_empty())
+                {
+                    c.nothing_new += 1;
+                }
+            }
             Plan::Create { no_number: true } => c.no_number += 1,
             Plan::Create { no_number: false } => {
-                if keys.iter().any(|k| state.seen.contains(k)) {
+                // Twice in the file at two companies: the import asks, as for a known lead (a
+                // number alone does not say the person moved).
+                let moved = keys
+                    .iter()
+                    .filter(|k| !k.starts_with("phone:"))
+                    .find_map(|k| state.seen.get(k))
+                    .is_some_and(|(name, site)| {
+                        company_moved(
+                            name.as_deref(),
+                            site.as_deref(),
+                            row.company_name.as_deref(),
+                            row.website.as_deref(),
+                        )
+                    });
+                if moved {
+                    c.review += 1;
+                    *state
+                        .review_reasons
+                        .entry(ReviewReason::MovedCompany.as_str())
+                        .or_default() += 1;
+                } else if keys.iter().any(|k| state.seen.contains_key(k)) {
                     c.repeats += 1;
+                    c.in_file += 1;
                 } else {
                     c.new += 1;
                 }
             }
         }
-        state.seen.extend(keys);
+        for k in keys {
+            state
+                .seen
+                .entry(k)
+                .or_insert_with(|| (row.company_name.clone(), row.website.clone()));
+        }
     }
     Ok(())
 }
 
+/// The keys a row is known by in the preview's own memory of the file (normalised as the
+/// import compares them).
 fn keys_of(row: &MappedRow) -> Vec<String> {
     let mut keys = Vec::new();
-    if let Some(e) = &row.email {
-        keys.push(format!("email:{e}"));
+    if let Some(e) = row
+        .email
+        .as_deref()
+        .filter(|e| !domain::sales::imports::is_role_email(e))
+        && let Some(k) = email_key(e)
+    {
+        keys.push(format!("email:{k}"));
+    }
+    if let Some(l) = row.linkedin_url.as_deref().and_then(linkedin_key) {
+        keys.push(format!("linkedin:{l}"));
     }
     if let Some(p) = &row.phone {
         keys.push(format!("phone:{p}"));
@@ -1011,7 +1286,260 @@ fn keys_of(row: &MappedRow) -> Vec<String> {
     if let Some(a) = &row.apollo_id {
         keys.push(format!("apollo:{a}"));
     }
+    if let Some(a) = &row.apollo_person_id {
+        keys.push(format!("apollo_person:{a}"));
+    }
+    if !row.has_identity()
+        && let (Some(n), Some(c)) = (row.name.as_deref(), row.company_name.as_deref())
+    {
+        keys.push(format!("name:{}|{}", person_name_key(n), name_key(c)));
+    }
     keys
+}
+
+/// The preview in plain sentences: what is new, found, left out or waits, and why.
+pub fn preview_lines(state: &PreviewState) -> Vec<String> {
+    let c = &state.counts;
+    let mut out = Vec::new();
+    let rows = |k: i64| {
+        if k == 1 {
+            "1 row".to_string()
+        } else {
+            format!("{k} rows")
+        }
+    };
+    let are = |k: i64| if k == 1 { "is" } else { "are" };
+    if c.new > 0 {
+        out.push(format!(
+            "{} {} new and will be added.",
+            rows(c.new),
+            are(c.new)
+        ));
+    }
+    let found = c.repeats - c.in_file;
+    if found > 0 {
+        let mut by: Vec<(&&str, &i64)> = state.matched_by.iter().collect();
+        by.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let how = by
+            .iter()
+            .map(|(w, k)| format!("{k} {w}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let filled = found - c.nothing_new;
+        let what = match (filled, c.nothing_new) {
+            (_, 0) => "they get what they are missing".to_string(),
+            (0, _) => "the file adds nothing new to them".to_string(),
+            (f, s) => format!("{f} get what they are missing, {s} get nothing new"),
+        };
+        out.push(format!(
+            "{} {} leads you already have ({how}): {what}. Their status, owner and what a rep typed stay as they are.",
+            rows(found),
+            if found == 1 { "matches" } else { "match" }
+        ));
+    }
+    if c.in_file > 0 {
+        out.push(format!(
+            "{} {} someone earlier in this file and will be counted once.",
+            rows(c.in_file),
+            if c.in_file == 1 { "repeats" } else { "repeat" }
+        ));
+    }
+    if c.remembered > 0 {
+        out.push(format!(
+            "{} {} decided in an earlier import and will be handled the same way.",
+            rows(c.remembered),
+            if c.remembered == 1 { "was" } else { "were" }
+        ));
+    }
+    if c.no_number > 0 {
+        out.push(format!(
+            "{} {} no phone number: left out unless you bring them in as \u{201c}No number found\u{201d}.",
+            rows(c.no_number),
+            if c.no_number == 1 { "has" } else { "have" }
+        ));
+    }
+    if c.review > 0 {
+        let mut why: Vec<(&&str, &i64)> = state.review_reasons.iter().collect();
+        why.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let why = why
+            .iter()
+            .filter_map(|(r, k)| ReviewReason::parse(r).map(|r| format!("{k} {}", r.short())))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(format!(
+            "{} will wait for your decision after the import ({why}).",
+            rows(c.review)
+        ));
+    }
+    if c.empty > 0 {
+        out.push(format!(
+            "{} {} empty and will be left out.",
+            rows(c.empty),
+            are(c.empty)
+        ));
+    }
+    out
+}
+
+/// The rows of an import by what happened to them: (outcome, reason, decided by a person,
+/// repeats someone earlier in the same file, count).
+pub type OutcomeGroup = (String, Option<String>, bool, bool, i64);
+
+/// What happened to an import's rows, grouped for its summary.
+pub async fn outcome_groups(
+    conn: &mut PgConnection,
+    job: Uuid,
+) -> Result<Vec<OutcomeGroup>, sqlx::Error> {
+    sqlx::query_as(
+        "select r.outcome, r.reason, r.decision is not null as decided, \
+           (r.outcome = 'merged' and exists (select 1 from app.sales_people_imports pi \
+              where pi.job_id = r.job_id and pi.person_id = r.person_id and pi.created)) as in_file, \
+           count(*) \
+         from app.sales_import_rows r where r.job_id = $1 and r.outcome is not null \
+         group by 1, 2, 3, 4 order by 1, 2",
+    )
+    .bind(job)
+    .fetch_all(conn)
+    .await
+}
+
+/// An import's result in plain sentences: what was added, matched (and how), filled, left out
+/// and why, and what waits.
+pub fn result_lines(groups: &[OutcomeGroup]) -> Vec<String> {
+    let rows = |k: i64| {
+        if k == 1 {
+            "1 row".to_string()
+        } else {
+            format!("{k} rows")
+        }
+    };
+    let sum = |f: &dyn Fn(&OutcomeGroup) -> bool| -> i64 {
+        groups.iter().filter(|g| f(g)).map(|g| g.4).sum()
+    };
+    let mut out = Vec::new();
+    let created = sum(&|g| g.0 == "created" && !g.2);
+    let no_number = sum(&|g| g.0 == "created" && !g.2 && g.1.as_deref() == Some("no_number"));
+    if created > 0 {
+        let extra = if no_number > 0 {
+            format!(" ({no_number} without a number, as \u{201c}No number found\u{201d})")
+        } else {
+            String::new()
+        };
+        out.push(format!("{} added as new leads{extra}.", rows(created)));
+    }
+    let auto_merged: Vec<&OutcomeGroup> = groups
+        .iter()
+        .filter(|g| g.0 == "merged" && !g.2 && !g.3)
+        .collect();
+    let found: i64 = auto_merged.iter().map(|g| g.4).sum();
+    if found > 0 {
+        let mut by: HashMap<&str, i64> = HashMap::new();
+        let mut nothing_new = 0;
+        for g in &auto_merged {
+            let reason = g.1.as_deref().unwrap_or("");
+            let (key, same) = match reason.split_once(':') {
+                Some((k, _)) => (k, true),
+                None => (reason, false),
+            };
+            if same {
+                nothing_new += g.4;
+            }
+            let words = By::parse(key).map_or("by an earlier match", By::words);
+            *by.entry(words).or_default() += g.4;
+        }
+        let mut by: Vec<(&str, i64)> = by.into_iter().collect();
+        by.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let how = by
+            .iter()
+            .map(|(w, k)| format!("{k} {w}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let filled = found - nothing_new;
+        let what = match (filled, nothing_new) {
+            (_, 0) => "their empty fields were filled".to_string(),
+            (0, _) => "the file had nothing new for them".to_string(),
+            (f, s) => format!("{f} had empty fields filled, {s} had nothing new"),
+        };
+        out.push(format!(
+            "{} matched leads you already have ({how}): {what}. Status, owner and what a rep typed were left as they were.",
+            rows(found)
+        ));
+    }
+    let in_file = sum(&|g| g.0 == "merged" && !g.2 && g.3);
+    if in_file > 0 {
+        out.push(format!(
+            "{} repeated someone earlier in this file and {} counted once.",
+            rows(in_file),
+            if in_file == 1 { "was" } else { "were" }
+        ));
+    }
+    let remembered = sum(&|g| !g.2 && g.1.as_deref() == Some(SkipReason::DecidedBefore.as_str()));
+    if remembered > 0 {
+        out.push(format!(
+            "{} left out again, as you decided in an earlier import.",
+            rows(remembered)
+        ));
+    }
+    let skipped_no_number =
+        sum(&|g| g.0 == "skipped" && !g.2 && g.1.as_deref() == Some("no_number"));
+    if skipped_no_number > 0 {
+        out.push(format!(
+            "{} left out for having no phone number.",
+            rows(skipped_no_number)
+        ));
+    }
+    let empty = sum(&|g| g.0 == "skipped" && !g.2 && g.1.as_deref() == Some("empty"));
+    if empty > 0 {
+        out.push(format!("{} left out for being empty.", rows(empty)));
+    }
+    let decided = sum(&|g| g.2);
+    if decided > 0 {
+        out.push(format!("{} decided by you in the review.", rows(decided)));
+    }
+    let waiting: Vec<&OutcomeGroup> = groups.iter().filter(|g| g.0 == "review").collect();
+    let open: i64 = waiting.iter().map(|g| g.4).sum();
+    if open > 0 {
+        let why = waiting
+            .iter()
+            .filter_map(|g| {
+                g.1.as_deref()
+                    .and_then(ReviewReason::parse)
+                    .map(|r| format!("{} {}", g.4, r.short()))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(format!("{} waiting for your decision ({why}).", rows(open)));
+    }
+    out
+}
+
+/// A review row's reason as plain words, with both sides read: a moved person's line names the
+/// two companies.
+pub fn review_words(reason: &str, incoming: &MappedRow, matches: &[PersonBrief]) -> String {
+    if ReviewReason::parse(reason) != Some(ReviewReason::MovedCompany) {
+        return reason_words(reason).to_string();
+    }
+    let (Some(p), Some(to)) = (matches.first(), incoming.company_name.as_deref()) else {
+        return reason_words(reason).to_string();
+    };
+    let mut out = match p.company_name.as_deref() {
+        Some(from) if name_key(from) == name_key(to) => {
+            format!("This lead is at {from} now, as in the file.")
+        }
+        Some(from) => format!("Moved company: {from} \u{2192} {to}."),
+        None => format!("The file has this person at {to}."),
+    };
+    if incoming
+        .status
+        .as_deref()
+        .is_some_and(|s| s != p.status && !matches!(s, "RE" | "UNKNOWN"))
+    {
+        out.push_str(" The file also has a different status; the lead keeps its own.");
+    }
+    if incoming.raw_email.is_some() {
+        out.push_str(" The email in the file cannot be read and is left out.");
+    }
+    out
 }
 
 /// A row's review reason as plain words (for the queue).

@@ -118,6 +118,8 @@ roll_services() {
 	local svc
 	"${compose[@]}" up -d --no-deps api
 	wait_healthy api
+	# What has to happen between the new api and the new notifier (the caller's, when it has any).
+	if declare -F after_api_roll >/dev/null; then after_api_roll; fi
 	# On the very first deploy Caddy is not running yet: it starts at the end, and the final check
 	# below covers it.
 	if [[ -n "$("${compose[@]}" ps -q caddy 2>/dev/null)" ]]; then

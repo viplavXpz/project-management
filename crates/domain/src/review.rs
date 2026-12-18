@@ -430,6 +430,41 @@ text_enum!(
     SendKind { Included = "included", Extra = "extra" }
 );
 
+text_enum!(
+    /// How a project counts its feedback rounds (0125; owner decision 18 Dec 2026): `project`, N
+    /// rounds shared across the whole project (every project before 0125); `milestone`, N rounds
+    /// on each review or delivery step, counted on that step.
+    RoundMode { Project = "project", Milestone = "milestone" }
+);
+
+// The text_enum! macro takes no variant attributes, so `#[default]` cannot be used.
+#[allow(clippy::derivable_impls)]
+impl Default for RoundMode {
+    fn default() -> Self {
+        RoundMode::Project
+    }
+}
+
+impl RoundMode {
+    /// Whether a round on `round_step` counts against the limit of a send on `step`.
+    pub fn counts_on(self, round_step: MilestoneId, step: MilestoneId) -> bool {
+        match self {
+            RoundMode::Project => true,
+            RoundMode::Milestone => round_step == step,
+        }
+    }
+}
+
+/// Whether the rounds mode may still change: only while the project has no round at all (a
+/// round's `extra` mark was decided under the mode of its day). `round_mode_locked` otherwise.
+pub fn may_change_round_mode(rounds_on_project: u64) -> Result<(), &'static str> {
+    if rounds_on_project == 0 {
+        Ok(())
+    } else {
+        Err("round_mode_locked")
+    }
+}
+
 /// At or past the limit a send becomes an extra-round request; a limit of 0 makes every send
 /// one (D5).
 pub fn next_send(used: u32, limit: u32) -> SendKind {

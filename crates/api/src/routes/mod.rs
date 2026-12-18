@@ -18,6 +18,7 @@ pub mod conflicts;
 pub mod contact;
 pub mod date_changes;
 pub mod delay_flags;
+pub mod delays;
 pub mod downloads;
 pub mod feedback;
 pub mod finals;

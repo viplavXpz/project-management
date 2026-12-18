@@ -130,6 +130,9 @@ pub struct WorkItem {
     /// person's to finish now, and never Overdue.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub with_client_since: Option<NaiveDate>,
+    /// The project is on hold: "On hold", listed under Later, never Overdue.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub on_hold: bool,
     /// The dates moved in the last 3 days: where they were.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<MovedFrom>,
@@ -246,6 +249,9 @@ pub struct WorkFix {
     pub working_days_left: u32,
     /// The due day is a template's placeholder: listed under Later, never Overdue.
     pub is_placeholder: bool,
+    /// The project is on hold: "On hold", listed under Later, never Overdue.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub on_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded: Option<WorkFixRecorded>,
     /// `/projects/{p}/versions/{v}?item={file}&comment={id}`.
@@ -316,6 +322,7 @@ fn item(
     cal: &Calendar<'_>,
     today: NaiveDate,
     with_client_since: Option<NaiveDate>,
+    on_hold: bool,
     r: WorkRow,
 ) -> (WorkGroup, WorkItem) {
     let (kind, id) = match r.item {
@@ -345,7 +352,7 @@ fn item(
         group_of(
             r.span.end,
             today,
-            r.dates_placeholder || (with_client_since.is_some() && r.span.end < today),
+            r.dates_placeholder || on_hold || (with_client_since.is_some() && r.span.end < today),
         ),
         WorkItem {
             kind,
@@ -370,6 +377,7 @@ fn item(
             can_set_done: finishable,
             is_placeholder: r.dates_placeholder,
             with_client_since,
+            on_hold,
             moved_from: r.moved_from.map(|(start, end)| MovedFrom { start, end }),
             links,
         },
@@ -381,6 +389,7 @@ fn fix(
     cal: &Calendar<'_>,
     today: NaiveDate,
     due: NaiveDate,
+    on_hold: bool,
     r: db::assignments::FixRow,
 ) -> WorkFix {
     let left = if due < today {
@@ -428,6 +437,7 @@ fn fix(
         due,
         working_days_left: left,
         is_placeholder: r.due_is_placeholder,
+        on_hold,
         recorded: r.recorded.map(|x| WorkFixRecorded {
             via: x.via,
             agreed_on: x.agreed_on,
@@ -530,6 +540,7 @@ pub(crate) async fn load(
         .filter(|r| r.state == ReviewState::WithClient)
         .filter_map(|r| Some((r.milestone_id.as_uuid(), r.with_client_since?)))
         .collect();
+    let paused = db::delays::open_pauses(c, None).await?;
     let checks = db::qc::mine(c, p.user_id).await?;
     let drafts = db::qc::my_drafts(c, p.user_id).await?;
     let checkers: Vec<Uuid> = drafts.iter().map(|d| d.qc.checker.as_uuid()).collect();
@@ -554,6 +565,7 @@ pub(crate) async fn load(
             &cal,
             today,
             held.get(&row.milestone_id.as_uuid()).copied(),
+            paused.contains_key(&row.project_id.as_uuid()),
             row,
         );
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
@@ -561,9 +573,12 @@ pub(crate) async fn load(
     }
     for row in fix_rows {
         let due = row.due.unwrap_or(today);
-        let g = group_of(due, today, row.due_is_placeholder);
+        let on_hold = paused.contains_key(&row.project_id.as_uuid());
+        let g = group_of(due, today, row.due_is_placeholder || on_hold);
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
-        groups[at].fixes.push(fix(p, &cal, today, due, row));
+        groups[at]
+            .fixes
+            .push(fix(p, &cal, today, due, on_hold, row));
     }
     for g in &mut groups {
         g.fixes.sort_by_key(|f| (f.is_placeholder, f.due));

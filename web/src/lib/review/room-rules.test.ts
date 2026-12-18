@@ -205,6 +205,8 @@ describe('client bar by state', () => {
 			'Feedback due Fri 4 Dec'
 		]);
 		expect(roundCostSentence({ round_next: { number: 1, limit: 1, extra: false } })).toBe('Sending uses 1 of your 1 feedback round. None left after this.');
+		// 0125: on each review step, the step is named.
+		expect(roundCostSentence({ round_next: { number: 1, limit: 2, extra: false, step: 'Look' } })).toBe('Sending uses 1 of your 2 feedback rounds on Look. 1 left after this.');
 		expect(bar({ panel: panel({ ...one, extra_pending: true }) }).main).toBeUndefined();
 	});
 	it('an earlier version leads to the current one', () => {

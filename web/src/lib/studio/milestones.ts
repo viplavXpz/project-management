@@ -1,6 +1,7 @@
 /** What a milestone's row says (studio): its state in a word, when it is open, its version's line. */
 import type { components } from '$lib/api/schema';
-import { rowDay } from '$lib/format';
+import { instantDay, rowDay } from '$lib/format';
+import type { StudioMilestone } from '$lib/project/types';
 import type { StatusKind } from '$lib/ui/icons';
 import { ago, dueText } from './things';
 
@@ -9,32 +10,47 @@ export type Row = S['OverviewMilestone'];
 
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 
-/** The state in a shape and a word. A review milestone's follows its review. */
-export function stateOf(m: Row): { kind: StatusKind; text?: string } {
+/** The state in a shape and a word. A review milestone's follows its review. On hold, nothing is late. */
+export function stateOf(m: Row, held = false): { kind: StatusKind; text?: string } {
 	if (m.status === 'done') return { kind: 'done' };
 	const r = m.review;
 	if (r?.state === 'with_client') {
-		return r.client_overdue_days ? { kind: 'late', text: `Client ${days(r.client_overdue_days)} late` } : { kind: 'with_client' };
+		return r.client_overdue_days && !held ? { kind: 'late', text: `Client ${days(r.client_overdue_days)} late` } : { kind: 'with_client' };
 	}
 	if (r?.state === 'extra_pending') return { kind: 'at_risk', text: 'Extra round to answer' };
-	if (m.overdue_days) return { kind: 'late', text: `${days(m.overdue_days)} late` };
+	if (m.overdue_days && !held) return { kind: 'late', text: `${days(m.overdue_days)} late` };
 	if (r?.state === 'with_studio') return { kind: 'in_progress', text: 'Feedback is in' };
 	return { kind: m.status as StatusKind };
 }
 
-/** Open rows show their version and comments; the others are one line. */
+/** Nobody works on it yet: neither on the whole of it nor on a task. */
+export const nobodyOn = (m: Pick<StudioMilestone, 'assignees' | 'tasks'>): boolean =>
+	(m.assignees ?? []).length === 0 && !(m.tasks ?? []).some((t) => !!t.assignee);
+
+/** Under way, or with something to look at. */
 export function isOpen(m: Row): boolean {
 	if (m.status === 'done') return false;
 	return m.status === 'in_progress' || !!m.latest_version || (m.comments?.open ?? 0) > 0;
 }
 
 /**
- * Whether a milestone row has its second line (its files, and Add files). Someone who may add files
- * gets it on every milestone that is not done, started or not, so Add files is always where they
- * look; the final delivery has its own place (Files). Otherwise only open rows have it.
+ * The line under a milestone's fields: its newest version, or (under way, for someone who may add
+ * files) that there is none yet. A milestone that has not started has no line: "Add a version" is in
+ * its "…" (owner, 18 Dec 2026). The final delivery's files are under Files.
  */
-export function showsWork(m: Row, kind: string, canAdd: boolean): boolean {
-	return isOpen(m) || (canAdd && kind !== 'delivery' && m.status !== 'done');
+export function workLine(m: Row, mayAdd: boolean): 'version' | 'none_yet' | 'finals' | null {
+	if (m.status === 'done') return null;
+	if (m.kind === 'delivery') return isOpen(m) ? 'finals' : null;
+	if (m.latest_version) return 'version';
+	return mayAdd && m.status === 'in_progress' ? 'none_yet' : null;
+}
+
+/** The small line of a finished row: "Approved Tue 8 Dec" or "Done Wed 2 Dec". */
+export function finishedLine(m: Row, today: string): string {
+	if (m.status !== 'done') return '';
+	if (m.latest_version?.is_final && m.latest_version.given_on) return `Delivered ${rowDay(m.latest_version.given_on, today)}`;
+	if (m.review?.approved_on) return `Approved ${rowDay(m.review.approved_on, today)}`;
+	return m.completed_at ? `Done ${rowDay(instantDay(m.completed_at), today)}` : '';
 }
 
 /** "Version 1, shared yesterday" or "Draft 2, not shared". */
@@ -49,12 +65,13 @@ export function versionTitle(m: Row, today: string): string {
 }
 
 /** What the comments and the client's turn add to it. */
-export function reviewFacts(m: Row, today: string): string[] {
+export function reviewFacts(m: Row, today: string, held = false): string[] {
 	const out: string[] = [];
 	const r = m.review;
 	const c = m.comments;
 	if (r && m.latest_version && m.latest_version.id !== r.version_id) out.push(`the client has Version ${r.client_number ?? ''}`.trim());
-	if (r?.state === 'with_client') out.push(dueText(r.feedback_due_on, today) ? `feedback ${dueText(r.feedback_due_on, today)}` : r.feedback_due_on ? `feedback was due ${rowDay(r.feedback_due_on, today)}` : 'no feedback yet');
+	if (r?.state === 'with_client' && held) out.push('no due day while on hold');
+	else if (r?.state === 'with_client') out.push(dueText(r.feedback_due_on, today) ? `feedback ${dueText(r.feedback_due_on, today)}` : r.feedback_due_on ? `feedback was due ${rowDay(r.feedback_due_on, today)}` : 'no feedback yet');
 	if (r?.state === 'approved') out.push(r.approved_on ? `approved ${rowDay(r.approved_on, today)}` : 'approved');
 	if (c?.open) out.push(`${c.open} open ${c.open === 1 ? 'comment' : 'comments'}`);
 	if (c?.unassigned) out.push(`${c.unassigned} not assigned`);

@@ -11,6 +11,7 @@ import type { ClientProject, DateChange, OnBehalfClient } from '$lib/project/typ
 import type { StatusKind } from '$lib/ui/icons';
 import type { components } from '$lib/api/schema';
 import type { Urgency } from '$lib/urgency';
+import { stepCounts, type RoundCounts } from '$lib/review/round-lines';
 
 type S = components['schemas'];
 export type Timeline = ClientProgress['timeline'][number];
@@ -84,8 +85,12 @@ export function answerDay(due: string | null | undefined, today: string): string
 	return `Your answer ${due < today ? 'was due' : 'by'} ${rowDay(due, today)}, ${IST_DEADLINE}`;
 }
 
+/** Beside what waits while the project is on hold (0126): it stays, and nothing is due. */
+export const NO_RUSH = 'No rush while the project is on hold';
+
 /** The line under a review without a bar: by when it is answered. With one the bar carries it. */
 export function reviewDue(n: NeedItem, today: string): string {
+	if (n.on_hold) return NO_RUSH;
 	return n.urgency ? '' : answerDay(n.due_on, today);
 }
 
@@ -158,7 +163,7 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 	for (const n of home.needs_you) {
 		if (!n.can_act || !n.can_open) continue;
 		// With a bar the answer's date and time stand under it; without one the day stays in the line.
-		const by = n.urgency ? '' : byDay(n.due_on, today);
+		const by = n.on_hold ? 'no rush while it is on hold' : n.urgency ? '' : byDay(n.due_on, today);
 		const detail = by ? `${n.project_name}, ${by}` : n.project_name;
 		const due = n.urgency ? answerDay(n.due_on, today) : '';
 		if (n.kind === 'confirm_plan') {
@@ -311,8 +316,18 @@ export function approvalLine(how: ApprovalHow, approvedOn: string | null | undef
 	return how.by_you ? `Approved by you${day}` : `Approved by ${how.name || 'your team'}${day}`;
 }
 
-/** "1 of 3 rounds used", with the extra ones apart; one that waits (`asked`: who answers) is named. */
-export function roundsLine(p: { rounds_used: number; round_limit: number; extra_rounds: number }, asked = ''): string {
+/** No rounds are included on the steps: the studio answers each send. */
+const EVERY_SEND_ASKS = 'The studio says yes to each round of changes you send';
+
+/** "1 of 3 rounds used", with the extra ones apart; one that waits (`asked`: who answers) is named.
+ *  On each review step (0125): "You get 2 feedback rounds on each review step. Look: 1 of 2 used". */
+export function roundsLine(p: RoundCounts, asked = '', names: Record<string, string> = {}): string {
+	if (p.round_mode === 'milestone') {
+		if (p.round_limit === 0) return `${EVERY_SEND_ASKS}${asked ? `. ${extraAsked(asked)}` : ''}`;
+		const each = `You get ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'} on each review step`;
+		const steps = stepCounts(p, names).map((s) => `${s.name}: ${s.used} of ${p.round_limit} used${s.extra > 0 ? `, and ${s.extra} extra` : ''}`);
+		return `${each}${steps.length ? `. ${steps.join('; ')}` : ''}${asked ? `. ${extraAsked(asked)}` : ''}`;
+	}
 	// A round that waits for a yes is counted by the server: it is none of the agreed ones (S5).
 	const used = Math.min(p.round_limit, Math.max(0, p.rounds_used - p.extra_rounds));
 	const extra = p.extra_rounds > 0 ? `, and ${p.extra_rounds} extra` : '';
@@ -321,7 +336,15 @@ export function roundsLine(p: { rounds_used: number; round_limit: number; extra_
 
 /** "Feedback rounds: 1 of 3 used", for the line beside the Review button. Before the first one it
  *  says what a round is (UX review 11.5). */
-export function roundsNear(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
+export function roundsNear(p: RoundCounts, step?: { id: string; name: string } | null): string {
+	if (p.round_mode === 'milestone') {
+		if (p.round_limit === 0) return EVERY_SEND_ASKS;
+		const s = step ? stepCounts(p, { [step.id]: step.name })[0] : undefined;
+		const n = `${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'}`;
+		if (!step) return `You get ${n} on each review step: each time you send changes uses one.`;
+		if (!s || (s.used === 0 && s.extra === 0)) return `You get ${n} on ${step.name}: each time you send changes uses one. None used yet.`;
+		return `Feedback rounds on ${step.name}: ${s.used} of ${p.round_limit} used${s.extra > 0 ? `, and ${s.extra} extra` : ''}`;
+	}
 	const used = Math.min(p.round_limit, Math.max(0, p.rounds_used - p.extra_rounds));
 	if (used === 0 && p.extra_rounds === 0)
 		return `You get ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'}: each time you send changes uses one. None used yet.`;

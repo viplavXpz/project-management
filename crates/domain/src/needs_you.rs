@@ -121,6 +121,8 @@ pub struct NeedsFacts {
     /// Every capability some **active** client member of the project holds through their
     /// project role (gate P-2): whether anyone at the client can finish an item.
     pub member_caps: Vec<Cap>,
+    /// The project is paused (0126): what waits stays listed, and nothing of it is due.
+    pub on_hold: bool,
 }
 
 /// Whether the project's plan waits for the client: the project's plan is Sent and the newest
@@ -232,6 +234,8 @@ pub struct Need {
     /// Some active client member can finish it (P-2, [`required_caps`]); when not, the studio
     /// waits to hear from the client's team.
     pub client_lead_present: bool,
+    /// The project is on hold (0126): no due day, no rush.
+    pub on_hold: bool,
     pub detail: NeedDetail,
 }
 
@@ -270,6 +274,7 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             drafts: None,
             can_open: true,
             client_lead_present: present(NeedKind::ConfirmPlan),
+            on_hold: f.on_hold,
             detail: NeedDetail::Plan {
                 version: plan.version,
                 update: plan.update,
@@ -293,6 +298,7 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             drafts: None,
             can_open: true,
             client_lead_present: present(NeedKind::DecideDateChange),
+            on_hold: f.on_hold,
             detail: NeedDetail::Change {
                 milestone_name: c.milestone_name.clone(),
                 kind: c.kind,
@@ -331,12 +337,19 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             drafts: powers.send.then_some(r.drafts),
             can_open: powers.open_review,
             client_lead_present: present(NeedKind::Review),
+            on_hold: f.on_hold,
             detail: NeedDetail::Review {
                 milestone_name: r.milestone_name.clone(),
                 version: r.version,
                 client_number: r.client_number,
             },
         });
+    }
+    if f.on_hold {
+        // The clock stopped: nothing is due, and nothing is late.
+        for n in &mut out {
+            n.due_on = None;
+        }
     }
     out
 }
@@ -461,6 +474,7 @@ mod tests {
             changes: Vec::new(),
             reviews: Vec::new(),
             member_caps: Vec::new(),
+            on_hold: false,
         }
     }
 
@@ -473,6 +487,17 @@ mod tests {
             approve: true,
             open_review: true,
         }
+    }
+
+    #[test]
+    fn on_hold_everything_stays_listed_and_nothing_is_due() {
+        let mut f = facts("Lumen film");
+        f.plan = Some(plan());
+        assert!(needs(&f, all())[0].due_on.is_some());
+        f.on_hold = true;
+        let n = needs(&f, all());
+        assert_eq!(n.len(), 1);
+        assert!(n[0].on_hold && n[0].due_on.is_none());
     }
 
     fn plan() -> PlanWaiting {

@@ -734,9 +734,13 @@ fn every_recordable_kind_has_a_phrase() {
             | K::VersionApproved
             | K::ExtraRoundRequested
             | K::ChangesChecked => true,
-            K::FinalsReleased | K::FinalsWithdrawn | K::ExtraRoundDecided | K::ReviewReopened => {
-                false
-            }
+            K::FinalsReleased
+            | K::FinalsWithdrawn
+            | K::ExtraRoundDecided
+            | K::ReviewReopened
+            | K::DatesShifted
+            | K::ProjectPaused
+            | K::ProjectResumed => false,
         }
     }
     let all = [
@@ -752,6 +756,9 @@ fn every_recordable_kind_has_a_phrase() {
         K::ExtraRoundDecided,
         K::ReviewReopened,
         K::ChangesChecked,
+        K::DatesShifted,
+        K::ProjectPaused,
+        K::ProjectResumed,
     ];
     for k in all {
         assert_eq!(
@@ -1253,7 +1260,7 @@ async fn client_late_to_requesters(pool: PgPool) {
     assert_eq!(n.3, "Kestrel film: client feedback arrived 5 days late");
     assert_eq!(
         n.4,
-        "Feedback was due Fri 4 Dec and arrived Wed 9 Dec, 5 days late. Note: \"Client was travelling\""
+        "Feedback was due Fri 4 Dec and arrived Wed 9 Dec, 5 days late. Note: \"Client was travelling\"\nMove dates? The project page shows what would move."
     );
 }
 

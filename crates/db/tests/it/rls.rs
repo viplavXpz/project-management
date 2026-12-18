@@ -30,6 +30,8 @@ const ALL_TABLES: &[&str] = &[
     "comments",
     "conflict_flags",
     "date_change_requests",
+    // Delays (0127): the studio's decisions about a delay.
+    "date_shifts",
     "files",
     "gc_queue",
     "holidays",
@@ -57,6 +59,8 @@ const ALL_TABLES: &[&str] = &[
     "plan_snapshots",
     "project_history",
     "project_members",
+    // Pausing a project (0126).
+    "project_pauses",
     "projects",
     // The team runs itself (0049): QC by a colleague.
     "qc_requests",
@@ -256,7 +260,7 @@ async fn seed_planning(w: &World) {
         .await
         .unwrap();
     let studio = w.s.id.as_uuid();
-    let statements: [(&str, Vec<Uuid>); 7] = [
+    let statements: [(&str, Vec<Uuid>); 9] = [
         (
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
              values ($1, $2, $3, $4)",
@@ -292,6 +296,17 @@ async fn seed_planning(w: &World) {
         (
             "insert into app.holidays (studio_id, on_date, name) values ($1, '2026-12-25', 'Christmas')",
             vec![studio],
+        ),
+        (
+            "insert into app.project_pauses (studio_id, project_id, paused_on, paused_at, paused_by) \
+             values ($1, $2, '2026-12-02', now(), $3)",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
+        ),
+        (
+            "insert into app.date_shifts (studio_id, project_id, cause, subject_kind, subject_id, \
+                 due_on, days, outcome, decided_by, decided_at) \
+             values ($1, $2, 'client_late', 'version', $2, '2026-12-02', 1, 'kept', $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
         ),
     ];
     for (sql, binds) in statements {
@@ -1178,6 +1193,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_works_on_file",
         "current_user_works_on_milestone",
         "current_user_works_on_version",
+        // 0128: whether a delay history row names a real subject.
+        "delay_history_matches",
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
@@ -1197,6 +1214,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "guard_delivery_milestone_status",
         "guard_plan_confirmed",
         "guard_round_addition",
+        // 0125: the rounds mode is fixed once a round exists.
+        "guard_round_mode",
         // 0050: sharing with the 5 minutes.
         "guard_share_pending",
         "guard_version_item",
@@ -3009,8 +3028,9 @@ async fn assistant_cards_are_their_makers(pool: PgPool) {
 }
 
 /// AI helper, Phase 3 (0121): a stored project draft is its maker's alone. Nobody else in the
-/// studio reads it or marks it used, nobody stores one for someone else, and nobody deletes one
-/// or rewrites what it holds.
+/// studio reads it, changes it or marks it used, nobody stores one for someone else, and nobody
+/// deletes one. Its maker rewrites what it holds (0130) only over the version they read, and never
+/// once it has made a project.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn assistant_drafts_are_their_makers(pool: PgPool) {
     let w = world(pool).await;
@@ -3024,6 +3044,7 @@ async fn assistant_drafts_are_their_makers(pool: PgPool) {
         created_at: t0(),
         expires_at: t0() + Duration::days(1),
         project_id: None,
+        version: 1,
     };
     with_user(&w.db.app, w.artist, async |c| {
         db::assistant::insert_draft(c, studio, w.artist, &draft).await
@@ -3078,21 +3099,56 @@ async fn assistant_drafts_are_their_makers(pool: PgPool) {
     .await;
     assert!(forged.is_err());
 
-    // The maker marks it once; what it holds is never rewritten, and nobody deletes it.
-    with_user(&w.db.app, w.artist, async |c| {
-        db::assistant::set_draft_project(c, draft.id, project).await?;
-        db::assistant::set_draft_project(c, draft.id, Uuid::now_v7()).await
+    // Nobody else writes it, whatever version they name.
+    let write = async |user: UserId, version: i32, name: &str| {
+        let next = db::assistant::Draft {
+            draft: serde_json::json!({ "name": name }),
+            version,
+            ..draft.clone()
+        };
+        with_user(&w.db.app, user, async |c| {
+            db::assistant::update_draft(c, &next).await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(write(w.admin, 1, "Not theirs").await, None);
+    assert_eq!(write(w.riya, 1, "Not theirs").await, None);
+    let locked = with_user(&w.db.app, w.admin, async |c| {
+        db::assistant::lock_draft(c, draft.id).await
     })
     .await
     .unwrap();
-    assert_eq!(read(w.artist).await.unwrap().project_id, Some(project));
-    let rewritten = with_user(&w.db.app, w.artist, async |c| {
-        sqlx::query("update app.assistant_drafts set named = '{}'")
+    assert_eq!(locked, None, "an Admin of the same studio");
+    assert_eq!(read(w.artist).await, Some(draft.clone()));
+    // The maker does, over the version they read: the second writer of the same one is refused.
+    assert_eq!(write(w.artist, 1, "Autumn film").await, Some(2));
+    assert_eq!(write(w.artist, 1, "Too late").await, None);
+    let now = read(w.artist).await.unwrap();
+    assert_eq!(
+        (now.version, now.draft["name"].as_str()),
+        (2, Some("Autumn film"))
+    );
+    let moved = with_user(&w.db.app, w.artist, async |c| {
+        sqlx::query("update app.assistant_drafts set user_id = $1")
+            .bind(w.admin.as_uuid())
             .execute(c)
             .await
     })
     .await;
-    assert_permission_denied(rewritten, "the maker rewrites what it holds");
+    assert_permission_denied(moved, "the maker gives it away");
+
+    // The maker marks it once; from then on it is never rewritten, and nobody deletes it.
+    let marked = with_user(&w.db.app, w.artist, async |c| {
+        let first = db::assistant::set_draft_project(c, draft.id, project).await?;
+        let second = db::assistant::set_draft_project(c, draft.id, Uuid::now_v7()).await?;
+        Ok::<_, sqlx::Error>((first, second))
+    })
+    .await
+    .unwrap();
+    assert_eq!(marked, (true, false), "one draft, one project");
+    assert_eq!(read(w.artist).await.unwrap().project_id, Some(project));
+    assert_eq!(write(w.artist, 2, "After Create").await, None);
     let deleted = with_user(&w.db.app, w.artist, async |c| {
         sqlx::query("delete from app.assistant_drafts")
             .execute(c)

@@ -781,7 +781,7 @@ async fn second_send_on_same_version_is_next_round(pool: PgPool) {
         w.comment(late).await,
         ("open".into(), Some(2), Some(round.as_uuid()))
     );
-    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!(used, 2);
@@ -868,7 +868,7 @@ async fn extra_approved_counts_extra_declined_closes_comments(pool: PgPool) {
             Some("Extra round not accepted: Out of scope")
         )
     );
-    let (used, extra) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, extra) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!((used, extra), (1, 1));
@@ -931,7 +931,7 @@ async fn not_counted_is_one_way_and_audited(pool: PgPool) {
     assert_eq!(audits[0]["before"]["counted"], true);
     assert_eq!(audits[0]["after"]["counted"], false);
     assert_eq!(audits[0]["after"]["reason"], "Tiny fix");
-    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!(used, 0);
@@ -1387,7 +1387,7 @@ async fn recorded_round_counts_and_numbers(pool: PgPool) {
         (h_kind.as_str(), h_side.as_str(), h_record, h_day),
         ("feedback_sent", "studio", record, d(12, 1))
     );
-    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1).await)
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, None).await)
         .await
         .unwrap();
     assert_eq!(used, 1);
@@ -3187,4 +3187,109 @@ async fn auto_assign_is_no_way_around_the_rules(pool: PgPool) {
     .await
     .unwrap();
     assert!(!public);
+}
+
+/// 0125 (owner decision, 18 Dec 2026): on each review step, a step's own rounds decide whether a
+/// send is extra; the mode is fixed once a round exists.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn rounds_per_step_count_on_their_step_and_fix_the_mode(pool: PgPool) {
+    let w = w(pool).await;
+    w.set_limit(1, "any_member").await;
+    let look =
+        w.s.milestone(
+            w.p1,
+            2,
+            "Look review",
+            MilestoneKind::Review,
+            d(12, 7),
+            d(12, 9),
+        )
+        .await
+        .unwrap();
+    // No round yet: the mode changes freely.
+    let patch = db::projects::ProjectPatch {
+        round_mode: Some("milestone"),
+        ..Default::default()
+    };
+    assert!(
+        with_user(&w.db.app, w.lead, async |c| {
+            db::projects::update(c, w.p1, &patch, t(1)).await
+        })
+        .await
+        .unwrap()
+    );
+    w.draft(w.items[0], w.rv).await;
+    let (_, number, extra, _) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    assert_eq!((number, extra), (1, false));
+    let next = |step: Option<MilestoneId>| {
+        let w = &w;
+        async move {
+            with_user(&w.db.app, w.cl, async |c| {
+                db::rounds::next_round(c, w.p1, step).await
+            })
+            .await
+            .unwrap()
+        }
+    };
+    // The layout step used its one round; the look step has all of its own.
+    assert_eq!(next(Some(w.ms)).await.2, domain::review::SendKind::Extra);
+    assert_eq!(next(Some(look)).await.2, domain::review::SendKind::Included);
+    assert_eq!(next(Some(look)).await.0, 1);
+    let (used, _) = with_user(&w.db.app, w.cl, async |c| counts(c, w.p1, Some(look)).await)
+        .await
+        .unwrap();
+    assert_eq!(used, 0);
+    // Counting the whole project (as the shared mode does), the one round is used up.
+    assert_eq!(next(None).await.2, domain::review::SendKind::Extra);
+    let back = db::projects::ProjectPatch {
+        round_mode: Some("project"),
+        ..Default::default()
+    };
+    let err = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::update(c, w.p1, &back, t(2)).await
+    })
+    .await
+    .expect_err("the mode is fixed once a round exists");
+    assert!(err.to_string().contains("round_mode_locked"), "{err}");
+    // The number may still change.
+    let more = db::projects::ProjectPatch {
+        round_limit: Some(2),
+        ..Default::default()
+    };
+    assert!(
+        with_user(&w.db.app, w.lead, async |c| {
+            db::projects::update(c, w.p1, &more, t(2)).await
+        })
+        .await
+        .unwrap()
+    );
+    assert_eq!(next(Some(w.ms)).await.2, domain::review::SendKind::Included);
+}
+
+/// 0126: feedback that arrives while the project is on hold is never late.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn feedback_on_hold_is_never_late(pool: PgPool) {
+    let w = w(pool).await;
+    sqlx::query(
+        "update app.versions set review_opened_at = $2, feedback_due_on = $3 where id = $1",
+    )
+    .bind(w.v1.as_uuid())
+    .bind(t(1))
+    .bind(d(12, 3))
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    with_user(&w.db.app, w.lead, async |c| {
+        db::delays::pause(c, w.p1, None, w.lead, t(2)).await
+    })
+    .await
+    .unwrap();
+    w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(9)).await);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 0);
+    assert_eq!(
+        w.n("select count(*) from app.rounds where feedback_due_on is not null")
+            .await,
+        0
+    );
 }

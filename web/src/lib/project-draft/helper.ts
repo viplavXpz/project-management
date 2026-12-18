@@ -4,16 +4,26 @@
  * filled in are marked until the person changes them. Pure, so the unit tests run it in Node.
  */
 import type { components } from '$lib/api/schema';
-import type { ProjectDraft } from './draft';
+import type { PlanEdit, ProjectDraft } from './draft';
 
 type S = components['schemas'];
 export type HelperDraft = S['HelperDraft'];
 export type ResolveNote = S['ResolveNote'];
 export type DraftRef = S['DraftRef'];
 
+/** The Create screen, as the helper's boxes (Describe, and the Ask panel) reach it. */
+export interface DraftScreen {
+	/** Before a message goes: what is on the screen is saved; its stored draft's id, if there is one. */
+	ready(): Promise<string | null>;
+	/** The helper made or changed a draft: true when it is the one on the screen, which now shows it. */
+	drafted(draft: DraftRef): Promise<boolean>;
+}
+
 /** What the screen keeps of a helper's draft: the parts it filled in, as it filled them. */
 export interface HelperFill {
 	id: string;
+	/** The stored draft's version as it was read. */
+	version: number;
 	fields: string[];
 	/** The draft as the helper left it: a part stays marked while it still holds this value. */
 	draft: ProjectDraft;
@@ -21,7 +31,7 @@ export interface HelperFill {
 }
 
 export function fillOf(h: HelperDraft): HelperFill {
-	return { id: h.id, fields: h.helper_fields, draft: h.draft, notes: h.notes };
+	return { id: h.id, version: h.version, fields: h.helper_fields, draft: h.draft, notes: h.notes };
 }
 
 /** The people on one row of the plan: its own, and those put on it by its place. */
@@ -35,6 +45,11 @@ function peopleAt(d: ProjectDraft, row: number): string[] {
 export function valueAt(d: ProjectDraft, field: string): unknown {
 	const people = /^milestones\[(\d+)\]\.people$/.exec(field);
 	if (people) return peopleAt(d, Number(people[1]));
+	const row = /^milestones\[(\d+)\]$/.exec(field);
+	if (row) {
+		const m = d.milestones?.[Number(row[1])];
+		return m ? { name: m.name.trim(), kind: m.kind, start: m.start ?? null, end: m.end ?? null } : undefined;
+	}
 	const client = /^client_people\[(\d+)\]$/.exec(field);
 	if (client) {
 		const p = d.client_people?.[Number(client[1])];
@@ -49,6 +64,45 @@ export function filledByHelper(fill: HelperFill | null, current: ProjectDraft, f
 	if (!fill || !fill.fields.includes(field)) return false;
 	return JSON.stringify(valueAt(current, field)) === JSON.stringify(valueAt(fill.draft, field));
 }
+
+/** The marks after the plan's rows changed places: each goes with its row, a removed row's go. */
+export function moveFill(fill: HelperFill | null, order: PlanEdit['order']): HelperFill | null {
+	if (!fill) return null;
+	const was = fill.draft;
+	const people = order.flatMap((from, row) => (from === null || peopleAt(was, from).length === 0 ? [] : [{ row, people: peopleAt(was, from) }]));
+	const fields = fill.fields.flatMap((f) => {
+		const m = /^milestones\[(\d+)\](.*)$/.exec(f);
+		if (!m) return [f];
+		const row = order.indexOf(Number(m[1]));
+		return row < 0 ? [] : [`milestones[${row}]${m[2]}`];
+	});
+	const draft: ProjectDraft = { ...was, assignments: people };
+	if (was.milestones) {
+		draft.milestones = order.map((from) => {
+			const { people: _, ...rest } = (from === null ? undefined : was.milestones?.[from]) ?? { name: '', kind: 'internal' as const };
+			return rest;
+		});
+	}
+	return { ...fill, fields, draft };
+}
+
+const PARTS: Record<string, string> = {
+	company: 'the company',
+	name: 'the project name',
+	delivery_date: 'the delivery date',
+	template_id: 'the plan',
+	milestones: 'the plan',
+	brief_note: 'the brief note',
+	client_people: 'the people at the client',
+	job_type: 'the kind of project',
+	round_limit: 'the review rounds',
+	round_mode: 'how review rounds are counted',
+	feedback_send_mode: 'who sends feedback',
+	share_by: 'who shares with the client',
+	qc_required: 'QC'
+};
+/** A part of the draft in words ("the delivery date"). */
+export const partName = (field: string): string => PARTS[field] ?? (/^[a-z_]+$/.test(field) ? 'a setting' : field);
 
 /** What the helper was given and could not use, in words. */
 export function noteText(n: ResolveNote): string {
@@ -74,6 +128,14 @@ export function noteText(n: ResolveNote): string {
 			return `There is no client role called "${who}".`;
 		case 'invalid_date':
 			return `"${who}" is not a date.`;
+		case 'unknown_client_person':
+			return `There is nobody called "${who}" at the client in this draft.`;
+		case 'final_delivery_stays':
+			return 'The final delivery stays the last milestone. Change the delivery date to move it.';
+		case 'people_left_out':
+			return `${n.candidates?.join(', ') || 'Someone'} was on ${who}, which is not in the plan any more.`;
+		case 'changed_meanwhile':
+			return `You changed ${partName(who)} while the helper was working: yours was kept.`;
 		case 'too_many':
 			return 'Some of what was described did not fit in one project and was left out.';
 		default:

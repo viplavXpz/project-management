@@ -51,9 +51,12 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	await expect(selects).toHaveCount(23);
 	await expect(page.getByLabel('What column KDM Name holds')).toHaveText('Name');
 	await expect(page.getByLabel('What column Contact No holds')).toHaveText('Phone');
+	// The seed already has an Anita Rao at Brightleaf Appliances, with other details: her row
+	// waits for the lead (Apollo de-duplication, 18 Dec), beside the row with a bad number.
 	await expect(page.getByTestId('preview-counts')).toContainText(
-		'26 new, 1 already here, 2 without a number, 1 to review'
+		'25 new, 1 already here, 2 without a number, 2 to review'
 	);
+	await expect(page.getByTestId('preview-summary')).toContainText('1 same name at the same company');
 
 	await page.getByTestId('import-list-name').fill('Autumn sheet');
 	await page.getByTestId('import-start').click();
@@ -61,9 +64,10 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	// The progress page: it finishes, with its counts, and lists who was added.
 	await expect(page).toHaveURL(/\/sales\/imports\/[0-9a-f-]{36}$/);
 	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
-	await expect(page.getByTestId('import-results')).toContainText('26 added');
+	await expect(page.getByTestId('import-results')).toContainText('25 added');
 	await expect(page.getByTestId('import-results')).toContainText('2 left out for having no number');
-	await expect(page.getByTestId('import-results')).toContainText('1 waiting for you');
+	await expect(page.getByTestId('import-results')).toContainText('2 waiting for you');
+	await expect(page.getByTestId('import-summary')).toContainText('1 row repeated someone earlier in this file');
 	await expect(page.getByTestId('import-person').first()).toBeVisible();
 	await expect(page.getByTestId('see-people')).toBeVisible();
 });
@@ -96,6 +100,11 @@ test('a row that waits is decided, and the queue empties', async ({ page }) => {
 	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
 
 	const queue = page.getByTestId('review-queue');
+	await expect(queue).toContainText('2 rows need a decision');
+	// The seed's Anita Rao at the same company: the lead says she is the same person.
+	await expect(page.getByTestId('review-reason')).toContainText('Someone with this name at the same company');
+	await expect(page.getByTestId('review-incoming')).toContainText('Anita Rao');
+	await page.getByTestId('review-merge').click();
 	await expect(queue).toContainText('1 row needs a decision');
 	await expect(page.getByTestId('review-reason')).toContainText('cannot be read as a number');
 	await expect(page.getByTestId('review-incoming')).toContainText('Badnumber Person');
@@ -112,7 +121,7 @@ test('undo says what stays, and removes the people nobody has contacted', async 
 
 	await page.getByTestId('undo-import').click();
 	const dialog = page.getByRole('dialog', { name: 'Undo this import?' });
-	await expect(dialog).toContainText('Removes 26 people nobody has contacted.');
+	await expect(dialog).toContainText('Removes 25 people nobody has contacted.');
 	await dialog.getByRole('button', { name: 'Undo import' }).click();
 	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'undone');
 	await expect(page.getByText('This import was undone.')).toBeVisible();

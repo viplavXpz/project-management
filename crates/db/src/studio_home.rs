@@ -112,6 +112,8 @@ struct Delay {
     version: Option<Uuid>,
     expected_on: NaiveDate,
     arrived_on: NaiveDate,
+    /// Working days already moved or kept for that version (0127).
+    decided: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -359,7 +361,9 @@ fn one_project(
 
     // The milestone's day: when a row about it starts to cost.
     let milestone_due = |milestone: Uuid| {
+        // On hold no day counts: nothing about it is late.
         position_of(milestone)
+            .filter(|_| f.on_hold.is_none())
             .and_then(|p| f.milestones.iter().find(|m| m.position == p))
             .filter(|m| !m.dates_placeholder)
             .map(planning::due)
@@ -494,11 +498,28 @@ fn one_project(
             out.needs_you.push(row);
         }
     }
-    if may(Cap::DateChangeRequest) && !delivered {
+    if may(Cap::DateChangeRequest) && !delivered && f.on_hold.is_none() {
         for d in loaded.delays.iter().filter(|d| d.project_id == x.id) {
+            // 0127: the project page suggests the move for a review version; the row goes with
+            // the suggestion (nothing left to decide: the days were moved while it was awaited).
+            if d.version.is_some()
+                && domain::delays::late_days(
+                    d.expected_on,
+                    d.arrived_on,
+                    &f.pauses,
+                    u32::try_from(d.decided).unwrap_or(u32::MAX),
+                    &day.cal,
+                ) == 0
+            {
+                continue;
+            }
             let days = (d.arrived_on - d.expected_on).num_days();
-            let new_date = new_date(d.milestone, days);
-            let ask = new_date.is_some().then_some(HomeAction::AskNewDate);
+            let new_date = new_date(d.milestone, days).filter(|_| d.version.is_none());
+            let ask = if d.version.is_some() {
+                Some(HomeAction::MoveDates)
+            } else {
+                new_date.is_some().then_some(HomeAction::AskNewDate)
+            };
             out.needs_you.push(StudioItem {
                 milestone_id: d.milestone,
                 milestone_name: d.milestone_name.clone(),
@@ -660,17 +681,25 @@ fn one_project(
                 row.milestone_name = Some(milestone_name);
                 row.version_id = Some(version.as_uuid());
                 row.client_number = client_number;
-                row.new_date = row
-                    .overdue_days
-                    .and_then(|days| new_date(row.milestone_id, days));
             }
         }
         if may(Cap::ClientDecisionRecord) {
             row.actions.push(HomeAction::RecordAnswer);
         }
         row.actions.push(HomeAction::CopyMessage);
-        if row.new_date.is_some() {
-            row.actions.push(HomeAction::AskNewDate);
+        // The client is late: the project page suggests the move (0127), no request needed, while
+        // there are late days nobody moved or kept the dates for.
+        let undecided = row.kind == StudioItemKind::Review
+            && row.overdue_days.is_some()
+            && reviews
+                .iter()
+                .find(|r| r.current_version.map(|v| v.as_uuid()) == row.version_id)
+                .and_then(|r| Some((r.feedback_due_on?, r.decided_days)))
+                .is_some_and(|(due, decided)| {
+                    domain::delays::late_days(due, day.today, &f.pauses, decided, &day.cal) > 0
+                });
+        if undecided && may(Cap::DateChangeRequest) {
+            row.actions.push(HomeAction::MoveDates);
         }
         out.waiting.push(row);
     }
@@ -684,6 +713,7 @@ fn one_project(
         health_reason: f.health_reason(day.today),
         next: f.next_date(),
         delivery_date: planning::delivery_date(&plan),
+        on_hold: f.on_hold.is_some(),
     });
 }
 
@@ -797,14 +827,19 @@ async fn rows(
     .await?;
 
     // Late answers the portal noted by itself and nobody settled. Asking the client for another
-    // date afterwards settles them too; a flag a person wrote was their own decision.
+    // date afterwards, or sending the plan again, settles them too; a flag a person wrote was their own decision.
     let delays: Vec<Delay> = sqlx::query_as(
         "select f.project_id, f.id as flag, f.milestone_id as milestone, \
-                m.name as milestone_name, f.version_id as version, f.expected_on, f.arrived_on \
+                m.name as milestone_name, f.version_id as version, f.expected_on, f.arrived_on, \
+                (select coalesce(sum(s.days), 0) from app.date_shifts s \
+                 where s.project_id = f.project_id and s.cause = 'client_late' \
+                   and s.subject_id = f.version_id) as decided \
          from app.client_delay_flags f left join app.milestones m on m.id = f.milestone_id \
          where f.project_id = any($1) and f.source = 'auto' and f.settled_at is null \
            and not exists (select 1 from app.date_change_requests r \
-                           where r.project_id = f.project_id and r.requested_at >= f.created_at)",
+                           where r.project_id = f.project_id and r.requested_at >= f.created_at) \
+           and not exists (select 1 from app.plan_snapshots s \
+                           where s.project_id = f.project_id and s.sent_at >= f.created_at)",
     )
     .bind(ids)
     .fetch_all(&mut *conn)

@@ -1091,10 +1091,12 @@ const TOO_BIG: &str = "That needed more reading than one message allows. Please 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_repair_turn_over_the_reading_cap_still_returns_the_prepared_card(pool: PgPool) {
     let w = world(pool).await;
+    // Each list stays under one read's cap (`read_tools::MAX_RESULT_CHARS`) while eight of them
+    // pass the message's (0125 made every project row a little longer).
     sqlx::query(
         "insert into app.projects (studio_id, client_company_id, code, name) \
          select $1, client_company_id, 'BIG-' || g, 'A very long project name to fill the answer ' \
-         || repeat('x', 120) || g from app.projects, generate_series(1, 100) g where code = 'KES-1'",
+         || repeat('x', 60) || g from app.projects, generate_series(1, 100) g where code = 'KES-1'",
     )
     .bind(w.h.studio.id.as_uuid())
     .execute(&w.h.db.admin)

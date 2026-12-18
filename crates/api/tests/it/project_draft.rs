@@ -610,6 +610,7 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
             { "name": "Tom Roy", "contact": "+91 98765 43210" }
         ],
         "round_limit": 2,
+        "round_mode": "milestone",
         "share_by": "lead",
         "qc_required": true,
         "brief_note": "Launch film for the spring range."
@@ -638,6 +639,8 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
     };
     assert_eq!(status, StatusCode::OK);
     assert_eq!(p["round_limit"], 2);
+    // 0125: two rounds on each review step.
+    assert_eq!(p["round_mode"], "milestone");
     assert_eq!(p["share_by"], "lead");
     assert_eq!(p["qc_required"], true);
     assert_eq!(p["brief_note"], "Launch film for the spring range.");
@@ -1082,8 +1085,11 @@ async fn usual_settings_are_fixed_not_copied_from_the_newest_project(pool: PgPoo
     assert_eq!(p["settings"]["feedback_send_mode"], "any_member");
     assert_eq!(p["settings"]["share_by"], "artist");
     assert_eq!(p["settings"]["qc_required"], false);
+    // Owner answer, 18 Dec 2026: rounds shared across the project unless the person says.
+    assert_eq!(p["settings"]["round_mode"], "project");
     for a in [
         "round_limit",
+        "round_mode",
         "feedback_send_mode",
         "share_by",
         "qc_required",
@@ -1244,4 +1250,102 @@ async fn assignments_and_people_per_row_are_capped(pool: PgPool) {
         "{:?}",
         started.elapsed()
     );
+}
+
+/// 0125: a mode the draft does not know is a blocking issue at its field.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unknown_rounds_mode_is_named_at_its_field(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({ "company": { "id": w.kestrel.as_uuid() }, "name": "X", "delivery_date": "2027-02-26", "round_mode": "per_stage" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    let i = issue(&p, "invalid_round_mode");
+    assert_eq!(
+        (i["field"].as_str(), i["blocking"].as_bool()),
+        (Some("round_mode"), Some(true))
+    );
+    assert_eq!(p["ready"], false);
+}
+
+/// After a project is made from the Create screen, its plan is changed on the project page by a
+/// Lead, an Admin and the staff artist who runs it: one milestone renamed, the whole table saved
+/// with one added and one removed, and one removed on its own.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_projects_milestones_are_edited_after_create_by_those_who_run_it(pool: PgPool) {
+    let w = world(pool).await;
+    for (who, session) in [
+        ("a Lead", &w.lena),
+        ("an Admin", &w.omar),
+        ("an artist", &w.ari),
+    ] {
+        let (status, made) = send(
+            &w.h,
+            CREATE,
+            session,
+            json!({
+                "company": { "id": w.kestrel.as_uuid() },
+                "name": format!("Made by {who}"),
+                "delivery_date": "2027-02-26",
+                "template_id": w.product_film,
+                "milestones": [
+                    { "name": "Sculpt", "kind": "internal" },
+                    { "name": "Layout review", "kind": "review" },
+                    { "name": "Final delivery", "kind": "delivery" }
+                ]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{who}: {made}");
+        let base = format!("/api/projects/{}", made["id"].as_str().unwrap());
+        let call = async |method: Method, path: &str, body: Option<Value>| {
+            let uri = format!("{base}{path}");
+            let res = w.h.call(method, &uri, Some(session), body).await;
+            let status = res.status();
+            assert!(status.is_success(), "{who} {path}: {status}");
+            res
+        };
+        let plan = async || {
+            let res = call(Method::GET, "/milestones", None).await;
+            body_json(res).await
+        };
+        let ms = plan().await;
+        let id = |i: usize| ms[i]["id"].as_str().unwrap().to_string();
+        call(
+            Method::PATCH,
+            &format!("/milestones/{}", id(0)),
+            Some(json!({ "name": "Modelling", "kind": "review" })),
+        )
+        .await;
+        let end = ms[0]["planned_end"].clone();
+        call(
+            Method::PUT,
+            "/plan/table",
+            Some(json!({
+                "rows": [
+                    { "id": id(0) },
+                    { "name": "Lighting", "kind": "internal", "planned_start": end, "planned_end": end },
+                    { "id": id(2) }
+                ],
+                "remove": [id(1)]
+            })),
+        )
+        .await;
+        let now = plan().await;
+        let names: Vec<&str> = now
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Modelling", "Lighting", "Final delivery"], "{who}");
+        assert_eq!(now[0]["kind"], "review");
+        let lighting = format!("/milestones/{}", now[1]["id"].as_str().unwrap());
+        call(Method::DELETE, &lighting, None).await;
+        assert_eq!(plan().await.as_array().unwrap().len(), 2, "{who}");
+    }
 }

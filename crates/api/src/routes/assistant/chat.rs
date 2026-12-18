@@ -47,6 +47,12 @@
 //!    (`app.assistant_drafts`, theirs alone, a day) and the answer's `draft` links to the Create
 //!    screen with its id; the history keeps `{role: "draft", id}`, which the model reads back
 //!    as the server's record of it. Nothing is created until the person presses Create there.
+//!    **One project is one draft:** while a draft is open, `draft_project` changes it, under the
+//!    same id, and what the model leaves out stays (`crate::draft::change`). The open draft is
+//!    the one on the Create screen when the person is there (`context.draftId`), else the newest
+//!    in the conversation that has not made a project or expired. The model reads what it holds
+//!    now, the person's own edits included (never a contact typed on the screen), and says
+//!    `new_project` when the person wants another project.
 //!    **Time:** a draft must fit the request timeout like any message. The facts come up front
 //!    (no read rounds), and once a draft exists it is never lost to the clock: when too little
 //!    time is left for the model's words, or its words fail, the server answers in its own
@@ -71,7 +77,8 @@ use std::time::{Duration, Instant};
 use super::cards::{CardState, CardView, view};
 use crate::assistant::read_tools::{self, Guide};
 use crate::assistant::{cards, limits, prompt};
-use crate::draft::helper::{self as drafting, DraftRef, DraftTurn};
+use crate::draft::evaluate;
+use crate::draft::helper::{self as drafting, DraftRef, DraftTurn, Open};
 use crate::draft::model::{DRAFT_PROJECT, draft_prompt, draft_tool, studio_facts};
 use crate::{AppState, error::ApiError, extract::Authed};
 
@@ -173,6 +180,10 @@ pub struct PageContext {
     /// The walk-throughs the helper may offer.
     #[serde(default)]
     pub guides: Vec<PageGuide>,
+    /// The stored draft open on the Create screen, saved as the person sees it: `draft_project`
+    /// changes this one. Left out elsewhere.
+    #[serde(default, rename = "draftId")]
+    pub draft_id: Option<uuid::Uuid>,
 }
 
 /// One message of the conversation, as the panel keeps it.
@@ -346,14 +357,19 @@ fn said_by_person(past: &[Past], text: &str) -> String {
 }
 
 /// The conversation to send back: what came before, this message's text (`added`, its tool
-/// messages dropped), and the card or draft it made; the last 40.
+/// messages dropped), and the card or draft it made; the last 40. A draft changed again is kept
+/// once, where it was last changed.
 fn kept(
     before: &[ChatMessage],
     added: &[Message],
     card: Option<uuid::Uuid>,
     draft: Option<uuid::Uuid>,
 ) -> Vec<ChatMessage> {
-    let mut all: Vec<ChatMessage> = before.to_vec();
+    let mut all: Vec<ChatMessage> = before
+        .iter()
+        .filter(|m| !matches!(m, ChatMessage::Draft { id } if Some(*id) == draft))
+        .cloned()
+        .collect();
     all.extend(added.iter().filter_map(|m| match m {
         Message::User(t) => Some(ChatMessage::User { text: t.clone() }),
         Message::Model(t) => Some(ChatMessage::Model { text: t.clone() }),
@@ -447,30 +463,54 @@ fn card_memory(card: &db::assistant::Card, v: &CardView) -> Option<String> {
     Some(s)
 }
 
+/// The conversation as the server reads it back.
+struct Recalled {
+    /// For the model: the text, and the server's record of each card and draft in its place.
+    messages: Vec<Message>,
+    /// The draft `draft_project` changes.
+    open: Option<Open>,
+    /// The person is answering a draft's question.
+    answering: bool,
+}
+
 /// The history for the model: each card and draft read back as the server's record of it (the
 /// person's own only; one they cannot read is left out), the newest [`MAX_RECALLED_CARDS`] cards
-/// and [`MAX_RECALLED_DRAFTS`] drafts; and whether the person is answering a draft's question:
-/// the helper's last message ended with a draft (the history's last entry) that is not created,
-/// not expired and still missing an essential. One message that does not draft again ends it.
+/// and [`MAX_RECALLED_DRAFTS`] drafts; the open draft, with what it holds now: the one
+/// `on_screen`, else the newest of those that can still be changed; and whether the person is
+/// answering its question: the helper's last message ended with it (the history's last entry)
+/// and it is still missing an essential. One message that does not draft again ends it.
 async fn recalled(
     state: &AppState,
     p: &Principal,
     past: &[Past],
-) -> Result<(Vec<Message>, bool), ApiError> {
+    on_screen: Option<uuid::Uuid>,
+    may_draft: bool,
+) -> Result<Recalled, ApiError> {
     let newest = |want_card: bool, n: usize| -> Vec<uuid::Uuid> {
-        let all: Vec<uuid::Uuid> = past
-            .iter()
-            .filter_map(|x| match x {
-                Past::Card(id) if want_card => Some(*id),
-                Past::Draft(id) if !want_card => Some(*id),
-                _ => None,
-            })
-            .collect();
-        all[all.len().saturating_sub(n)..].to_vec()
+        let mut all: Vec<uuid::Uuid> = Vec::new();
+        for x in past.iter().rev() {
+            let id = match x {
+                Past::Card(id) if want_card => *id,
+                Past::Draft(id) if !want_card => *id,
+                _ => continue,
+            };
+            if all.len() < n && !all.contains(&id) {
+                all.push(id);
+            }
+        }
+        all
     };
     let keep_cards = newest(true, MAX_RECALLED_CARDS);
-    let keep_drafts = newest(false, MAX_RECALLED_DRAFTS);
-    let (rows, drafts) = with_user_read_only(&state.db, p.user_id, async |c| {
+    // Newest first, after the one on the screen.
+    let mut keep_drafts: Vec<uuid::Uuid> = on_screen.into_iter().collect();
+    keep_drafts.extend(
+        newest(false, MAX_RECALLED_DRAFTS)
+            .into_iter()
+            .filter(|id| Some(*id) != on_screen),
+    );
+    let now = state.clock.now();
+    let domain = state.config.google_workspace_domain.clone();
+    let (rows, drafts, open) = with_user_read_only(&state.db, p.user_id, async |c| {
         let mut rows = Vec::new();
         for id in &keep_cards {
             if let Some(card) = db::assistant::card(c, *id).await? {
@@ -483,34 +523,63 @@ async fn recalled(
                 drafts.push(d);
             }
         }
-        Ok::<_, ApiError>((rows, drafts))
+        let open = match drafts.iter().find(|d| drafting::is_open(d, now)) {
+            Some(row) if may_draft => {
+                let open = drafting::opened(row)?;
+                let preview = evaluate(c, p, &domain, &open.working.draft, now)
+                    .await?
+                    .preview;
+                let holds = drafting::holds(&open.working, &preview);
+                Some((open, holds))
+            }
+            _ => None,
+        };
+        Ok::<_, ApiError>((rows, drafts, open))
     })
     .await?;
-    let now = state.clock.now();
     let settle = crate::assistant::apply::settle(&state.config);
-    let drafting = match past.last() {
-        Some(Past::Draft(id)) => drafts
+    let record = |id: uuid::Uuid| {
+        let d = drafts.iter().find(|d| d.id == id)?;
+        let holds = open.as_ref().filter(|(o, _)| o.id == id).map(|(_, h)| h);
+        Some(Message::Model(drafting::memory(d, now, holds)))
+    };
+    let answering = match (past.last(), &open) {
+        (Some(Past::Draft(id)), Some((o, _))) if *id == o.id => drafts
             .iter()
             .find(|d| d.id == *id)
-            .is_some_and(|d| d.project_id.is_none() && d.expires_at > now && still_missing(d)),
+            .is_some_and(still_missing),
         _ => false,
     };
-    let messages = past
+    // A draft in the conversation more than once is read back once, where it was last changed.
+    let last_at = |id: &uuid::Uuid| {
+        past.iter()
+            .rposition(|x| matches!(x, Past::Draft(d) if d == id))
+    };
+    let mut messages: Vec<Message> = past
         .iter()
-        .filter_map(|x| match x {
+        .enumerate()
+        .filter_map(|(i, x)| match x {
             Past::Said(m) => Some(m.clone()),
             Past::Card(id) => {
                 let card = rows.iter().find(|c| c.id == *id)?;
                 let v = view(card, now, settle).ok()?;
                 card_memory(card, &v).map(Message::Model)
             }
-            Past::Draft(id) => {
-                let d = drafts.iter().find(|d| d.id == *id)?;
-                Some(Message::Model(drafting::memory(d, now)))
-            }
+            Past::Draft(id) if last_at(id) == Some(i) => record(*id),
+            Past::Draft(_) => None,
         })
         .collect();
-    Ok((messages, drafting))
+    // The draft on the screen, when this conversation did not make it.
+    if let Some((o, _)) = &open
+        && last_at(&o.id).is_none()
+    {
+        messages.extend(record(o.id));
+    }
+    Ok(Recalled {
+        messages,
+        open: open.map(|(o, _)| o),
+        answering,
+    })
 }
 
 /// A stored draft still lacks the company, the name or the delivery date.
@@ -637,7 +706,11 @@ async fn chat(
     if let Err(hit) = allowed {
         return Ok(answer(hit.sentence(&settings), None, before));
     }
-    let (earlier, answering_a_draft) = recalled(&state, &p, &past).await?;
+    let Recalled {
+        messages: earlier,
+        open: open_draft,
+        answering: answering_a_draft,
+    } = recalled(&state, &p, &past, body.context.draft_id, may_draft).await?;
     let said = said_by_person(&past, body.text.trim());
 
     let ctx = &body.context;
@@ -775,7 +848,17 @@ async fn chat(
                     draft_calls += 1;
                     let domain = state.config.google_workspace_domain.clone();
                     let ran = with_user_read_only(&state.db, p.user_id, async |c| {
-                        drafting::run(c, &p, &domain, args, &said, now).await
+                        drafting::run(
+                            c,
+                            &p,
+                            &domain,
+                            args,
+                            &said,
+                            now,
+                            open_draft.as_ref(),
+                            drafted.as_ref(),
+                        )
+                        .await
                     })
                     .await;
                     match ran {
@@ -998,8 +1081,9 @@ async fn chat(
     // A draft, once made, is kept and handed over whatever became of the model's words.
     let (outcome, draft) = match &drafted {
         Some(turn) => {
+            let domain = state.config.google_workspace_domain.clone();
             let stored = with_user(&state.db, p.user_id, async |c| {
-                drafting::store(c, &p, turn, state.clock.now()).await
+                drafting::store(c, &p, &domain, turn, &said, state.clock.now()).await
             })
             .await?;
             let text = match outcome {

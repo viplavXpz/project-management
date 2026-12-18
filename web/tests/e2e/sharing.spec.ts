@@ -174,16 +174,17 @@ test('needs_work_offers_share_anyway_where_qc_is_optional', async ({ page, brows
 	await expect(page.getByTestId('share-confirm')).toHaveText('Share anyway');
 });
 
-test('both_settings_are_chosen_in_the_project_menu_and_kept', async ({ page }) => {
+test('both_settings_are_chosen_in_the_projects_settings_and_kept', async ({ page }) => {
 	await signInAs(page, LEAD);
 	await page.goto(`/projects/${fx.project}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByRole('button', { name: /^More/ }).first().click();
-	await page.getByRole('menuitem', { name: 'Sharing and QC' }).click();
+	await page.getByTestId('project-settings').getByRole('button', { name: 'Change the settings' }).click();
 	await expect(page.getByTestId('sharing-settings')).toBeVisible();
 	await page.getByTestId('share-by-lead').check();
-	await expect(page.getByText('Saved')).toBeVisible();
+	await expect(page.getByTestId('toast').getByText('Saved', { exact: true })).toBeVisible();
 	await page.getByTestId('qc-needed').check();
+	// The lines above the fields say it at once.
+	await expect(page.getByTestId('project-settings').locator('[data-setting="qc_required"]')).toContainText(/QC (needed|required|by a colleague)/i);
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	const p = (await (await page.request.get(`/api/projects/${fx.project}`)).json()) as { share_by: string; qc_required: boolean };

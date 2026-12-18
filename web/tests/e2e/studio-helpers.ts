@@ -1,24 +1,31 @@
 /** The studio's project page in the browser specs: rows, the side panel, "Record the client's answer". */
 import { expect, type Locator, type Page } from '@playwright/test';
-import { pickDate, pickOption } from './controls';
+import { pickOption, showMonth } from './controls';
 
-/** A milestone's row (exact name). */
-export const rowOf = (page: Page, name: string): Locator =>
-	page.getByTestId('milestone').filter({ has: page.locator('.name').getByRole('button', { name, exact: true }) });
+/** A milestone's row (exact name). Its name is a field on a laptop, so the row carries it too. */
+export const rowOf = (page: Page, name: string): Locator => page.locator(`[data-testid="milestone"][data-name=${JSON.stringify(name)}]`);
 
 /** The open side panel. */
 export const panelOf = (page: Page): Locator => page.getByTestId('side-panel');
 
 /** Open a milestone's panel (nothing when it is open already). */
 export async function openMilestone(page: Page, name: string): Promise<Locator> {
-	const button = rowOf(page, name).locator('.name').getByRole('button', { name, exact: true });
+	const button = rowOf(page, name).getByTestId('open-milestone');
 	if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
 	const panel = panelOf(page);
 	await expect(panel.getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
 	return panel;
 }
 
-/** "…" of the project ("Project details") or of one of its things ("Remove" of "Modelling"). `where` narrows it when two have the same name. */
+/** The project's Settings, with its fields open (they were panels behind "…" until 18 Dec). */
+export async function openSettings(page: Page): Promise<Locator> {
+	const settings = page.getByTestId('project-settings');
+	const change = settings.getByRole('button', { name: /^(Change|Done) the settings$/ });
+	if ((await change.getAttribute('aria-expanded')) !== 'true') await change.click();
+	return settings;
+}
+
+/** "…" of the project ("Archive project") or of one of its things ("Remove" of "Modelling"). `where` narrows it when two have the same name. */
 export async function chooseFrom(where: Page | Locator, menu: string, item: string | RegExp) {
 	const page = 'page' in where ? where.page() : where;
 	await where.getByRole('button', { name: `More for ${menu}`, exact: true }).click();
@@ -49,11 +56,21 @@ export async function pickPeople(page: Page, where: Locator, label: string, name
 
 export const said = (page: Page): Locator => page.locator('[role="dialog"].said');
 
+/** Press "Record the client's answer": in the header once the plan was sent, in "…" before. */
+export async function pressSaid(page: Page) {
+	const name = "Record the client's answer";
+	const header = page.locator('header.ph');
+	const button = header.getByRole('button', { name });
+	const more = header.getByRole('button', { name: /^More for / });
+	await button.or(more).first().waitFor();
+	if (await button.isVisible()) return button.click();
+	await more.click();
+	await page.getByRole('menuitem', { name }).click();
+}
+
 /** Open "Record the client's answer" from the page's head and wait until it knows what is open. */
 export async function openSaid(page: Page): Promise<Locator> {
-	// The header offers it, except when a date request is the waiting item that puts the project at risk: then that row carries it.
-	const name = "Record the client's answer";
-	await page.locator('header').getByRole('button', { name }).or(page.getByRole('main').getByRole('button', { name })).first().click();
+	await pressSaid(page);
 	const dialog = said(page);
 	await expect(dialog.getByText('What did they say?')).toBeVisible();
 	return dialog;
@@ -68,15 +85,25 @@ export async function recordSaid(dialog: Locator, answers: (string | RegExp)[], 
 	await expect(dialog).toBeHidden();
 }
 
-/** A new milestone through the side panel. */
+/** The empty row that "Add milestone" opens. */
+export const newRow = (page: Page): Locator => page.getByTestId('new-milestone');
+
+/** Choose the first and last day in a date range field. */
+export async function pickRange(control: Locator, start: string, end: string) {
+	await control.click();
+	const calendar = control.page().locator('.ui-cal');
+	await showMonth(calendar, start);
+	await calendar.locator(`.ui-cal__day[data-value="${start}"]`).first().click();
+	await showMonth(calendar, end);
+	await calendar.locator(`.ui-cal__day[data-value="${end}"]`).first().click();
+}
+
+/** A new milestone in the plan's empty row. */
 export async function addMilestone(page: Page, m: { name: string; kind: 'review' | 'internal' | 'delivery'; start: string; end: string }) {
-	const panel = panelOf(page);
-	if (!(await panel.getByRole('heading', { name: 'New milestone' }).isVisible())) {
-		await page.getByRole('button', { name: 'Add milestone' }).first().click();
-	}
-	await panel.getByLabel('Name').fill(m.name);
-	await pickOption(panel.getByLabel('Kind'), { review: 'Review', internal: 'Internal', delivery: 'Final delivery' }[m.kind]);
-	await pickDate(panel.getByLabel('Starts'), m.start);
-	await pickDate(panel.getByLabel('Ends'), m.end);
-	await panel.getByRole('button', { name: 'Add milestone' }).click();
+	const row = newRow(page);
+	if ((await row.count()) === 0) await page.getByRole('region', { name: 'Plan' }).getByRole('button', { name: 'Add milestone' }).click();
+	await row.getByLabel(/^Name of /).fill(m.name);
+	await pickOption(row.getByLabel(/^Kind of /), { review: 'Review', internal: 'Internal', delivery: 'Final delivery' }[m.kind]);
+	await pickRange(row.getByRole('button', { name: /^Dates of / }), m.start, m.end);
+	await row.getByRole('button', { name: 'Add it' }).click();
 }

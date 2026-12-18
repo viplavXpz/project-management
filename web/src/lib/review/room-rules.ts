@@ -231,7 +231,10 @@ export function unsentBy(unsent: { name: string; mine: boolean; count: number }[
 		.join(', ');
 }
 
-type Cost = { joins_round?: number | null; round_next: { number: number; limit: number; extra: boolean } };
+type Cost = { joins_round?: number | null; round_next: { number: number; limit: number; extra: boolean; step?: string | null } };
+
+/** " on Look" when each review step has its own rounds (0125). */
+const onStep = (p: Cost): string => (p.round_next.step ? ` on ${p.round_next.step}` : '');
 
 /**
  * What a send costs, as a plain full-size sentence over the client's Send button (owner ruling 6).
@@ -243,7 +246,7 @@ export function roundCostSentence(p: Cost, studio = 'the studio'): string {
 	if (extra) return `This would be an extra feedback round, so ${studio} has to say yes first.`;
 	const left = Math.max(0, limit - number);
 	const rounds = `${limit} feedback ${limit === 1 ? 'round' : 'rounds'}`;
-	return `Sending uses 1 of your ${rounds}. ${left === 0 ? 'None left after this.' : `${left} left after this.`}`;
+	return `Sending uses 1 of your ${rounds}${onStep(p)}. ${left === 0 ? 'None left after this.' : `${left} left after this.`}`;
 }
 
 /** Said beside a client's bar while comments wait to be sent and approving is blocked. Kept for
@@ -264,7 +267,7 @@ export function sendForChanges(p: Cost): string {
 export function roundCost(p: Cost, studio = 'the studio'): string {
 	if (p.joins_round != null) return `Joins round ${p.joins_round}`;
 	if (p.round_next.extra) return `Extra round: ${studio} has to say yes first`;
-	return `Uses round ${p.round_next.number} of ${p.round_next.limit}`;
+	return `Uses round ${p.round_next.number} of ${p.round_next.limit}${onStep(p)}`;
 }
 
 const lowerFirst = (t: string) => (t ? t[0].toLowerCase() + t.slice(1) : t);

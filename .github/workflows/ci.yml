@@ -9,11 +9,21 @@ on:
         description: Run the whole browser suite in shards, as main does (a branch otherwise runs the @ci subset)
         type: boolean
         default: false
+      # Either of these runs those tests alone (try-e2e, try-rust) and skips every other job: a
+      # few minutes, to check one fix. Never proof that a branch is green: that is a full run.
+      e2e_only:
+        description: "Only these browser tests: spec names, optionally with a line (sales-imports planning.spec.ts:177)"
+        type: string
+        default: ""
+      rust_only:
+        description: "Only these Rust tests: the crate, then test name filters (api sales::import_dedup rounds::)"
+        type: string
+        default: ""
 
 # One run per ref; a newer push cancels the older run, except on main (every main commit is
 # built and may publish).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ (inputs.e2e_only || inputs.rust_only) && '-only' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -35,6 +45,7 @@ env:
 jobs:
   # Workflow syntax, shell scripts, and a credential-shaped-string scan of every tracked file.
   lint:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -66,6 +77,7 @@ jobs:
   # Formatting, lints, and the tests of every crate but api; the api crate's tests (about 1300,
   # nearly 16 minutes on one runner) run in rust-api, in two halves beside this job.
   rust:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     runs-on: ubuntu-24.04
     services:
       # The dev/test Postgres (same version as production, from Docker Hub's mirror on Google);
@@ -111,7 +123,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
       - name: Tests of every crate but api
-        run: cargo test --locked --workspace --exclude api
+        run: cargo test --locked --workspace --exclude api --no-fail-fast
         env:
           PG_DUMP: /usr/lib/postgresql/18/bin/pg_dump
 
@@ -120,6 +132,7 @@ jobs:
   # those filters as --skip. So every api test runs once, and a new test module lands in half 2
   # without any change here. The list only balances the halves (about 640 tests each).
   rust-api:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     name: rust-api (${{ matrix.half }}/2)
     runs-on: ubuntu-24.04
     strategy:
@@ -173,6 +186,7 @@ jobs:
   # Migrations applied on top of a database created and seeded by the PREVIOUS release, as a
   # deploy does (catches migrations that only work on an empty database).
   migrations-upgrade:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -227,6 +241,7 @@ jobs:
             --studio-name "CI studio" --admin-email admin@example.com --admin-name "CI Admin"
 
   web:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -322,7 +337,7 @@ jobs:
   # merges the shards' reports. Also on a dispatch with full_e2e, to try a branch the way main
   # runs it.
   web-e2e:
-    if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || inputs.full_e2e) }}
+    if: ${{ !inputs.e2e_only && !inputs.rust_only && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || inputs.full_e2e) }}
     name: web-e2e (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -404,7 +419,7 @@ jobs:
   # summary lists every failure; the HTML report is the artifact playwright-report). The shards
   # themselves are the gate; this job only reports.
   web-e2e-report:
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || inputs.full_e2e) }}
+    if: ${{ !cancelled() && !inputs.e2e_only && !inputs.rust_only && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || inputs.full_e2e) }}
     needs: web-e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -433,10 +448,119 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # A dispatch with e2e_only: those browser tests alone, on the same stack as a web-e2e shard.
+  try-e2e:
+    if: ${{ inputs.e2e_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        working-directory: .
+        run: bash scripts/ci-dockerhub-mirror.sh
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: e2e-full
+          save-if: false
+      - name: Create roles and database
+        working-directory: .
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Start and initialise Garage
+        working-directory: .
+        run: sh deploy/garage/init.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: The chosen browser tests (none matching is a failure)
+        env:
+          TESTS: ${{ inputs.e2e_only }}
+        run: |
+          read -ra only <<<"$TESTS"
+          npx playwright test "${only[@]}" --reporter=list
+      # No data-invariants check here: it reads what the last test left behind, and a few chosen
+      # tests can end on a fixture's shortcut (an approval with no record). A full run checks them.
+      - name: Keep the failure traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-results-only
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # A dispatch with rust_only: those Rust tests alone, set up as rust-api is.
+  try-rust:
+    if: ${{ inputs.rust_only }}
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-api
+          save-if: false
+      - name: Create roles and database
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Apply migrations with the embedded migrate binary
+        run: cargo run --locked -q -p api --bin migrate
+      - name: Start and initialise Garage
+        run: sh deploy/garage/init.sh
+      - name: PostgreSQL 18 client (pg_dump, for the db crate's upgrade-order test)
+        if: ${{ startsWith(inputs.rust_only, 'db') }}
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+      - name: The chosen Rust tests (none matching is a failure)
+        env:
+          TESTS: ${{ inputs.rust_only }}
+          PG_DUMP: /usr/lib/postgresql/18/bin/pg_dump
+        run: |
+          set -o pipefail
+          read -ra only <<<"$TESTS"
+          cargo test --locked -p "${only[0]}" -- "${only[@]:1}" | tee only.log
+          grep -Eq '^test result: ok\. [1-9]' only.log || { echo "No test matched: $TESTS"; exit 1; }
+
   # Worker tests that need the media tools (ffmpeg, vips, oiiotool, gltf-transform, KTX, the
   # validator and glb-clean), inside the worker's `test` image: exactly the tool versions
   # production runs. Against the job's Postgres on the host network.
   worker-media:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -486,6 +610,7 @@ jobs:
             xperienz-worker-test:ci cargo test --locked -p worker --features media-tools
 
   images:
+    if: ${{ !inputs.e2e_only && !inputs.rust_only }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

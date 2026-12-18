@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
-import { chooseFrom, openMilestone, openPeople, openSaid, recordSaid, rowOf, said } from './studio-helpers';
+import { chooseFrom, openMilestone, openPeople, openSaid, pressSaid, recordSaid, rowOf, said } from './studio-helpers';
 import { pickDate } from './controls';
 
 // Plan 3B Task 10: a Lead records the client's decisions made outside the portal (a call, a
@@ -93,7 +93,7 @@ test('lead_records_confirmation_on_a_project_without_client_login @ci', async ({
 	await expect(rowOf(page, 'Modelling')).not.toContainText('Agreed');
 	// Nothing left to record or send.
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
-	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
+	await pressSaid(page);
 	await expect(said(page)).toContainText('Nothing waits for an answer from Kestrel Films now.');
 });
 
@@ -107,7 +107,7 @@ test('send_without_a_client_confirmer_says_to_record_their_confirmation', async 
 	);
 
 	await page.getByTestId('project-tab-overview').click();
-	await planRegion(page).getByRole('button', { name: 'Send plan' }).click();
+	await page.getByTestId('before-sent').getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
 	await expect(
 		page.getByTestId('toast').filter({
@@ -233,8 +233,11 @@ test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 	await fixture(page, 'draft_no_client');
 	await open(page);
 
-	const trigger = page.locator('header').getByRole('button', { name: "Record the client's answer" });
+	// Before the plan is sent it is in the project's "…".
+	const trigger = page.locator('header').getByRole('button', { name: 'More for Alpha', exact: true });
 	await trigger.focus();
+	await page.keyboard.press('Enter');
+	await page.getByRole('menuitem', { name: "Record the client's answer" }).focus();
 	await page.keyboard.press('Enter');
 	const dialog = said(page);
 	// Focus starts on the first thing they can have said, and Escape gives it back.
@@ -245,6 +248,8 @@ test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 	await expect(trigger).toBeFocused();
 
 	// Again, keyboard only, to the end. How they told you is never preselected.
+	await page.keyboard.press('Enter');
+	await page.getByRole('menuitem', { name: "Record the client's answer" }).focus();
 	await page.keyboard.press('Enter');
 	await expect(plan).toBeFocused();
 	await page.keyboard.press('Space');

@@ -61,6 +61,11 @@ pub struct MilestoneReview {
     /// Reopened and not approved again yet (C-6, fix round A): the review takes comments again
     /// and does not read Approved.
     pub reopened: bool,
+    /// The project is on hold (0126): the client still holds the review, and no day counts.
+    pub on_hold: bool,
+    /// Working days of the client's lateness on this version somebody already moved or kept the
+    /// dates for (0127). Studio only: 0 for a client.
+    pub decided_days: u32,
 }
 
 impl MilestoneReview {
@@ -73,10 +78,16 @@ impl MilestoneReview {
 }
 
 impl MilestoneReview {
+    /// The feedback day as people read it: none while the project is on hold, when the client's
+    /// clock stands still (it moves by the paused days on resume).
+    pub fn due_shown(&self) -> Option<NaiveDate> {
+        self.feedback_due_on.filter(|_| !self.on_hold)
+    }
+
     /// How many days the client's feedback is overdue while they hold the review (studio only).
     pub fn client_overdue_days(&self, today: NaiveDate) -> Option<i64> {
         (self.state == ReviewState::WithClient)
-            .then_some(self.feedback_due_on)
+            .then_some(self.due_shown())
             .flatten()
             .map(|due| (today - due).num_days())
             .filter(|d| *d > 0)
@@ -113,6 +124,11 @@ pub async fn for_projects(
     let rows = sqlx::query(
         "select m.project_id, p.studio_id, m.id, m.name, m.kind, m.status, m.position, \
                 m.review_reopened_at, m.review_reopen_reason, p.archived_at is not null as archived, \
+                exists (select 1 from app.project_pauses pp where pp.project_id = p.id \
+                          and pp.resumed_at is null) as on_hold, \
+                (select coalesce(sum(ds.days), 0) from app.date_shifts ds \
+                 where ds.project_id = p.id and ds.subject_id = v.id \
+                   and ds.cause = 'client_late') as decided_days, \
                 v.id as version_id, v.client_number, coalesce(v.review_opened_at, v.shared_at) as opened, \
                 v.feedback_due_on, \
                 (select count(*) from app.version_items where version_id = v.id) as items_total, \
@@ -201,6 +217,8 @@ pub async fn for_projects(
                 None
             },
             reopened,
+            on_hold: row.try_get("on_hold")?,
+            decided_days: u32::try_from(row.try_get::<i64, _>("decided_days")?).unwrap_or(u32::MAX),
         };
         if let Some(version) = row.try_get::<Option<Uuid>, _>("version_id")? {
             r.current_version = Some(VersionId(version));
@@ -319,25 +337,30 @@ pub fn held_by_client(
     out
 }
 
-/// `(rounds used, approved extra rounds)` per project (D4), for every project the caller sees
-/// or only `projects`.
-pub async fn round_counts(
+/// `(milestone, rounds used, approved extra rounds)` per project and step, for every project the
+/// caller sees or only `projects` (D4; 0125: what each review step has used). Steps without a
+/// round are absent; a project's own count is the sum of its steps.
+pub async fn step_round_counts(
     conn: &mut PgConnection,
     projects: Option<&[Uuid]>,
-) -> Result<HashMap<Uuid, (u32, u32)>, sqlx::Error> {
-    let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-        "select r.project_id, count(*) filter (where r.counted), \
+) -> Result<HashMap<Uuid, Vec<(Uuid, u32, u32)>>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, i64, i64)> = sqlx::query_as(
+        "select r.project_id, r.milestone_id, count(*) filter (where r.counted), \
                 count(*) filter (where r.counted and r.extra and q.status = 'approved') \
          from app.rounds r left join app.approval_requests q on q.round_id = r.id \
-         where ($1::uuid[] is null or r.project_id = any($1)) group by r.project_id",
+         where ($1::uuid[] is null or r.project_id = any($1)) \
+         group by r.project_id, r.milestone_id order by r.project_id, r.milestone_id",
     )
     .bind(projects)
     .fetch_all(conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(p, used, extra)| (p, (count(used), count(extra))))
-        .collect())
+    let mut out: HashMap<Uuid, Vec<(Uuid, u32, u32)>> = HashMap::new();
+    for (p, m, used, extra) in rows {
+        out.entry(p)
+            .or_default()
+            .push((m, count(used), count(extra)));
+    }
+    Ok(out)
 }
 
 /// What the release dialog and the refusal name: the final review's milestone and version.

@@ -96,6 +96,12 @@ impl From<sqlx::Error> for ApiError {
             ApiError::Unprocessable("project_archived")
         } else if e
             .as_database_error()
+            .is_some_and(|d| d.message() == "round_mode_locked")
+        {
+            // A round arrived while the mode was being changed (0125's backstop).
+            ApiError::Unprocessable("round_mode_locked")
+        } else if e
+            .as_database_error()
             .is_some_and(|d| d.message() == "version_share_pending")
         {
             // A version whose share waits does not change, whichever writer tries (0050).

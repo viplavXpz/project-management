@@ -144,6 +144,8 @@ pub struct DateChangeRow<R = OnBehalfView> {
     pub decision_note: Option<String>,
     /// Set when the studio recorded the decision on the client's behalf.
     pub on_behalf: Option<R>,
+    /// The requests of one ask share it (0127): the client approves them with one press.
+    pub group_id: Option<Uuid>,
 }
 
 /// A request as client users get it: the record's how, when and note, never who recorded it.
@@ -167,6 +169,7 @@ impl<R> DateChangeRow<R> {
             decided_by: self.decided_by,
             decision_note: self.decision_note,
             on_behalf: None,
+            group_id: self.group_id,
         }
     }
 }
@@ -797,7 +800,7 @@ pub async fn list(
     let rows = sqlx::query(
         "select r.id, r.kind, r.milestone_id, coalesce(m.name, r.milestone_name) as milestone_name, \
                 r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at, \
-                r.decided_at, r.decided_by, r.decision_note, \
+                r.decided_at, r.decided_by, r.decision_note, r.group_id, \
                 o.via, o.agreed_on, o.note, o.recorded_by, o.recorded_at \
          from app.date_change_requests r \
          left join app.milestones m on m.id = r.milestone_id \
@@ -843,7 +846,7 @@ pub async fn list_client_many(
 ) -> Result<Vec<(Uuid, ClientDateChangeRow)>, sqlx::Error> {
     let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
     let rows = sqlx::query(
-        "select r.project_id, r.id, r.kind, r.milestone_id, r.milestone_name,                 r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at,                 r.decided_at, r.decided_by, r.decision_note,                 o.via, o.agreed_on, o.note          from app.date_change_requests r          left join app.on_behalf_records o on o.id = r.on_behalf_id          where r.project_id = any($1)          order by r.project_id, r.requested_at desc, r.id desc",
+        "select r.project_id, r.id, r.kind, r.milestone_id, r.milestone_name,                 r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at,                 r.decided_at, r.decided_by, r.decision_note, r.group_id,                 o.via, o.agreed_on, o.note          from app.date_change_requests r          left join app.on_behalf_records o on o.id = r.on_behalf_id          where r.project_id = any($1)          order by r.project_id, r.requested_at desc, r.id desc",
     )
     .bind(&ids)
     .fetch_all(conn)
@@ -878,6 +881,7 @@ fn from_row<R>(row: &PgRow, on_behalf: Option<R>) -> Result<DateChangeRow<R>, sq
         decided_at: row.try_get("decided_at")?,
         decided_by: row.try_get::<Option<Uuid>, _>("decided_by")?.map(UserId),
         decision_note: row.try_get("decision_note")?,
+        group_id: row.try_get("group_id")?,
         on_behalf,
     })
 }

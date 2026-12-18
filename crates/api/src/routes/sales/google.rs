@@ -33,7 +33,13 @@ use domain::sales::google::files::{
     content_type_of,
 };
 use domain::sales::google::meetings::{copy_text, when_label};
-use domain::sales::google::templates::{TemplateVars, first_name, render};
+use domain::sales::google::profile::{
+    RepProfile, RepProfileKey, clean_job_title, clean_phone, shown_phone,
+};
+use domain::sales::google::templates::{
+    TemplateVars, day_label, empty_message, field, first_name, full_name, last_name, meeting_parts,
+    render,
+};
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::inbox::Channel;
 use domain::sales::settings::RepDayKey;
@@ -70,6 +76,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/sales/email/templates/{id}/files/{file_id}",
             get(open_file).delete(remove_file),
+        )
+        .route(
+            "/api/sales/email/profile",
+            get(get_profile).put(put_profile),
         )
         .route("/api/sales/email/{person_id}", get(email_view))
         .route("/api/sales/email/{person_id}/send", post(send_email))
@@ -540,12 +550,75 @@ fn connection_block(state: &AppState, row: Option<&ConnectionRow>) -> Option<&'s
     }
 }
 
-fn vars_for(person: &PersonRow, company: Option<&CompanyRow>, rep_name: &str) -> TemplateVars {
+/// The rep's side of a merge: who sends, from which address, and their own job title and phone.
+struct Sender<'a> {
+    name: &'a str,
+    /// The connected Google address, else the portal address.
+    email: &'a str,
+    profile: &'a RepProfile,
+}
+
+/// What a template is filled with for `person`: their facts and the sender's. Dates read like
+/// "Fri 18 Dec" and times like "3:00 pm", in the rep's zone.
+fn vars_for(
+    person: &PersonRow,
+    company: Option<&CompanyRow>,
+    sender: &Sender<'_>,
+    status_label: &str,
+    zone: &str,
+) -> TemplateVars {
+    let meeting = person.meeting_at.map(|at| meeting_parts(at, zone));
+    let some = |s: &Option<String>| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
     TemplateVars {
         first_name: first_name(&person.name),
+        last_name: last_name(&person.name),
+        full_name: full_name(&person.name),
+        designation: some(&person.job_title),
         company: company.map(|c| c.name.clone()),
-        rep_name: Some(rep_name.to_string()),
+        company_website: company.and_then(|c| some(&c.website)),
+        // The person's own place, else their company's.
+        location: some(&person.location).or_else(|| company.and_then(|c| some(&c.location))),
+        status: Some(status_label.to_string()),
+        follow_up_date: person.follow_up_on.map(day_label),
+        meeting_date: meeting.as_ref().map(|m| m.0.clone()),
+        meeting_time: meeting.map(|m| m.1),
+        rep_name: Some(sender.name.to_string()),
+        rep_job_title: sender.profile.job_title.clone(),
+        rep_email: Some(sender.email.to_string()).filter(|e| !e.trim().is_empty()),
+        rep_phone: sender.profile.phone.as_deref().map(shown_phone),
     }
+}
+
+/// The merge values of `person` for the rep `me`: reads the status names, the rep's zone, their
+/// profile, their name and the address they send from.
+async fn merge_vars(
+    c: &mut sqlx::PgConnection,
+    me: UserId,
+    person: &PersonRow,
+    company: Option<&CompanyRow>,
+    google: Option<&ConnectionRow>,
+) -> Result<TemplateVars, ApiError> {
+    let (portal_email, my_name) = connections::me(c, me).await?;
+    let profile = db::sales::settings::rep_get::<RepProfileKey>(c, me).await?;
+    let zone = rep_zone(c, me).await?;
+    let status = people::status_names(c).await?.label(&person.status);
+    let email = google.map_or(portal_email, |g| g.email.clone());
+    Ok(vars_for(
+        person,
+        company,
+        &Sender {
+            name: &my_name,
+            email: &email,
+            profile: &profile,
+        },
+        &status,
+        &zone,
+    ))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -580,11 +653,25 @@ pub struct EmailTemplateChoice {
     pub body: String,
     /// Tokens the template uses that the tool does not know (left as written).
     pub unknown_tokens: Vec<String>,
+    /// Tokens of the template with no value for this person and no fallback (left as written, so
+    /// the rep sees them; the email cannot go until they are filled or given a fallback).
+    pub empty_tokens: Vec<String>,
     /// The template an Email next action opens with.
     pub for_follow_ups: bool,
     /// The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
     /// for one email.
     pub files: Vec<EmailTemplateFile>,
+}
+
+/// A merge code that has no value for this person (or for the rep), in the portal's words.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct EmptyField {
+    /// The code, such as `company`.
+    pub code: String,
+    /// Its short plain name ("Company").
+    pub label: String,
+    /// The sentence that says what is empty and how to go on.
+    pub message: String,
 }
 
 /// The Email tab of a person.
@@ -598,6 +685,9 @@ pub struct EmailView {
     /// The person's address.
     pub address: Option<String>,
     pub google: GoogleStatus,
+    /// Merge codes with no value for this person: a code in the email that is on this list and
+    /// has no fallback stops the send.
+    pub empty_fields: Vec<EmptyField>,
     pub threads: Vec<EmailThreadOut>,
     pub templates: Vec<EmailTemplateChoice>,
 }
@@ -627,14 +717,13 @@ async fn email_view(
             None => None,
         };
         let row = connections::get(c, me).await?;
-        let (_, my_name) = connections::me(c, me).await?;
         let threads = threads::threads_for(c, id, THREADS_SHOWN).await?;
         let ids: Vec<Uuid> = threads.iter().map(|t| t.id).collect();
         let mut messages = threads::messages_of(c, &ids, MESSAGES_PER_THREAD).await?;
         let templates = templates::list(c, true).await?;
         let ids: Vec<Uuid> = templates.iter().map(|t| t.id).collect();
         let mut files = templates::files_of(c, &ids).await?;
-        let vars = vars_for(&person, company.as_ref(), &my_name);
+        let vars = merge_vars(c, me, &person, company.as_ref(), row.as_ref()).await?;
         let why_not = person_block(&person).or_else(|| connection_block(&state, row.as_ref()));
         let google = GoogleStatus {
             state: match &row {
@@ -650,6 +739,15 @@ async fn email_view(
             name: person.name.clone(),
             address: person.email.clone(),
             google,
+            empty_fields: vars
+                .empty_codes()
+                .into_iter()
+                .map(|code| EmptyField {
+                    code: code.to_string(),
+                    label: field(code).map_or(code, |f| f.label).to_string(),
+                    message: empty_message(code),
+                })
+                .collect(),
             threads: threads
                 .into_iter()
                 .map(|t| EmailThreadOut {
@@ -682,6 +780,7 @@ async fn email_view(
                         subject: r.subject,
                         body: r.body,
                         unknown_tokens: r.unknown,
+                        empty_tokens: r.empty,
                         for_follow_ups: t.for_follow_ups,
                         files: files
                             .extract_if(.., |f| f.template_id == t.id)
@@ -694,6 +793,74 @@ async fn email_view(
     })
     .await?;
     Ok(Json(view))
+}
+
+/// The rep's own details for their emails (`{{rep_job_title}}`, `{{rep_phone}}`).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmailProfile {
+    /// "Sales lead"; empty or absent clears it.
+    #[serde(default)]
+    pub job_title: Option<String>,
+    /// Any valid number; a number without `+` is read as an Indian one. Answered as "+91 98765
+    /// 43210". Empty or absent clears it.
+    #[serde(default)]
+    pub phone: Option<String>,
+}
+
+fn profile_out(p: &RepProfile) -> EmailProfile {
+    EmailProfile {
+        job_title: p.job_title.clone(),
+        phone: p.phone.as_deref().map(shown_phone),
+    }
+}
+
+/// `GET /api/sales/email/profile`: the signed-in rep's own job title and phone.
+#[utoipa::path(
+    get, path = "/api/sales/email/profile", tag = "sales",
+    security(("session" = [])),
+    responses((status = 200, body = EmailProfile), (status = 404))
+)]
+async fn get_profile(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<EmailProfile>, ApiError> {
+    let me = user.0.user_id;
+    let p = with_user(&state.db, me, async |c| {
+        Ok::<_, ApiError>(db::sales::settings::rep_get::<RepProfileKey>(c, me).await?)
+    })
+    .await?;
+    Ok(Json(profile_out(&p)))
+}
+
+/// `PUT /api/sales/email/profile`: set the signed-in rep's own job title and phone (never anyone
+/// else's). `422`: `invalid_job_title` (one line, up to 100 characters), `invalid_phone` (not a
+/// valid phone number).
+#[utoipa::path(
+    put, path = "/api/sales/email/profile", tag = "sales",
+    security(("session" = [])),
+    request_body = EmailProfile,
+    responses((status = 200, body = EmailProfile), (status = 404), (status = 422))
+)]
+async fn put_profile(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<EmailProfile>, JsonRejection>,
+) -> Result<Json<EmailProfile>, ApiError> {
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let profile = RepProfile {
+        job_title: clean_job_title(body.job_title.as_deref())
+            .map_err(|e| ApiError::Unprocessable(e.code()))?,
+        phone: clean_phone(body.phone.as_deref()).map_err(|e| ApiError::Unprocessable(e.code()))?,
+    };
+    let me = user.0.user_id;
+    let studio = user.0.studio_id;
+    with_user(&state.db, me, async |c| {
+        db::sales::settings::rep_put::<RepProfileKey>(c, studio, me, &profile).await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(Json(profile_out(&profile)))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1171,13 +1338,64 @@ async fn note_not_sent(
     }
 }
 
+/// `422 {"error":"empty_merge_field","field":"company","label":"Company","message":…}`: a code of
+/// the email has no value for this person and no fallback. Names the first such code and lists
+/// them all in `fields`.
+fn empty_merge_field(codes: &[String]) -> Response {
+    let first = codes.first().map(String::as_str).unwrap_or("");
+    let label = field(first).map_or(first, |f| f.label);
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "error": "empty_merge_field",
+            "code": "empty_merge_field",
+            "field": first,
+            "fields": codes,
+            "label": label,
+            "message": empty_message(first),
+        })),
+    )
+        .into_response()
+}
+
+/// The subject and message filled for `person` as the rep `me` would send them, or the `422` that
+/// names the first code with nothing to fill it. A code the tool does not know stays as written
+/// (the composer warns about it); only a known code with no value and no fallback stops the send.
+async fn fill_for_send(
+    state: &AppState,
+    me: UserId,
+    person: SalesPersonId,
+    subject: &str,
+    body: &str,
+) -> Result<Result<(String, String), Response>, ApiError> {
+    let rendered = with_user(&state.db, me, async |c| {
+        let Some(p) = people::person(c, person).await? else {
+            return Err(ApiError::NotFound);
+        };
+        let company = match p.company_id {
+            Some(co) => people::company(c, SalesCompanyId(co)).await?,
+            None => None,
+        };
+        let row = connections::get(c, me).await?;
+        let vars = merge_vars(c, me, &p, company.as_ref(), row.as_ref()).await?;
+        Ok::<_, ApiError>(render(subject, body, &vars))
+    })
+    .await?;
+    if !rendered.empty.is_empty() {
+        return Ok(Err(empty_merge_field(&rendered.empty)));
+    }
+    Ok(Ok((rendered.subject.trim().to_string(), rendered.body)))
+}
+
 /// `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the
 /// files of the template it started from (all, or the `attachment_ids` kept). `202 {state:
 /// "sending"}` when Gmail is still taking it as the request's time runs out (it is recorded
 /// once Gmail has it).
 /// `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
 /// `bounced`, `request_in_progress` (this key, or another send to the person, still going).
-/// `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.
+/// `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
+/// `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
+/// and `message` say which).
 #[utoipa::path(
     post, path = "/api/sales/email/{person_id}/send", tag = "sales",
     security(("session" = [])),
@@ -1206,15 +1424,29 @@ async fn send_email(
     if body.body.trim().is_empty() || body.body.chars().count() > BODY_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_body"));
     }
+    // The codes are filled again for the person at the moment of sending, so a code typed by hand
+    // works, and a code with nothing to fill it (no value, no fallback) stops the send, whatever
+    // the screen said. Any failure of this check is a failure to send: nothing goes out.
+    let me = user.0.user_id;
+    let (subject, text) = match fill_for_send(&state, me, person, &subject, &body.body).await? {
+        Ok(filled) => filled,
+        Err(refusal) => return Ok(refusal),
+    };
+    if subject.is_empty() || subject.chars().count() > SUBJECT_MAX_CHARS {
+        return Err(ApiError::Unprocessable("invalid_subject"));
+    }
+    if text.trim().is_empty() || text.chars().count() > BODY_MAX_CHARS {
+        return Err(ApiError::Unprocessable("invalid_body"));
+    }
     let summary = format!("Email sent: {subject}");
     deliver(
         &state,
-        user.0.user_id,
+        me,
         person,
         key,
         Outgoing {
             subject,
-            body: body.body,
+            body: text,
             thread: body.thread_id,
             template: body.template_id,
             chosen: body.attachment_ids,
@@ -2214,6 +2446,8 @@ async fn cancel_meeting(
         callback,
         disconnect,
         email_view,
+        get_profile,
+        put_profile,
         send_email,
         list_templates,
         save_templates,
@@ -2228,6 +2462,8 @@ async fn cancel_meeting(
     components(schemas(
         GoogleStatus,
         EmailView,
+        EmptyField,
+        EmailProfile,
         EmailThreadOut,
         EmailMessageOut,
         EmailTemplateChoice,

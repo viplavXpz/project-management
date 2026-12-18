@@ -385,7 +385,8 @@ async fn record_parts(
                     number,
                     extra,
                     joined,
-                    rounds_used: db::rounds::counts(c, project).await?.0,
+                    rounds_used: crate::routes::rounds::rounds_used_on(c, project, input.version)
+                        .await?,
                     milestone_done,
                 },
                 SendOutcome::BatchChanged { drafts, verdicts } => {

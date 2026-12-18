@@ -167,13 +167,15 @@ impl World {
 
 /// What a client sees of a project (no delivery date or note before there is one). No health:
 /// clients read `late` with the missed agreed date, or nothing (owner answer 5).
-const CLIENT_PROJECT_KEYS: [&str; 9] = [
+const CLIENT_PROJECT_KEYS: [&str; 10] = [
     "archived",
     "extra_rounds",
     "id",
     "name",
     "plan_status",
     "round_limit",
+    // 0125: how the rounds are counted.
+    "round_mode",
     "rounds_used",
     "stage",
     "turn",
@@ -435,6 +437,8 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "client_company_id": w.company.to_string(),
             "client_company_name": "Kestrel Films",
             "round_limit": 3,
+            "round_mode": "project",
+            "round_mode_fixed": false,
             "rounds_used": 0,
             "extra_rounds": 0,
             "feedback_send_mode": "any_member",
@@ -489,6 +493,8 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
             "plan_status",
             "qc_required",
             "round_limit",
+            "round_mode",
+            "round_mode_fixed",
             "rounds_used",
             "share_by",
             "stage",

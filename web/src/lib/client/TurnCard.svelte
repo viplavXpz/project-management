@@ -14,9 +14,10 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
 	import DateAnswer from './DateAnswer.svelte';
+	import GroupAnswer from './GroupAnswer.svelte';
 	import PlanAnswer from './PlanAnswer.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { answerDay, askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
+	import { NO_RUSH, answerDay, askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
 
 	let { id, userId, progress, plan, milestones, dateChanges, questions, review, main, readOnly = false, rounds = '' }: {
 		id: string;
@@ -61,8 +62,18 @@
 					})
 			: []
 	);
+	/** The requests of one ask (0127: the studio is late on several agreed dates), earliest first. */
+	const groupOf = (c: DateChange | undefined): DateChange[] =>
+		c?.group_id
+			? dateChanges.filter((x) => x.group_id === c.group_id && x.status === 'pending').sort((a, b) => a.from_date.localeCompare(b.from_date))
+			: [];
+	/** One ask is answered as one: only its first request stands in the list. */
+	const grouped = (n: NeedItem) => {
+		const g = n.kind === 'decide_date_change' ? groupOf(changeOf(n)) : [];
+		return g.length > 1 && g[0].id !== n.subject_id;
+	};
 	const items = $derived(
-		progress.needs_you.filter((n) => n.can_act && !folded.some((f) => f.need.key === n.key))
+		progress.needs_you.filter((n) => n.can_act && !folded.some((f) => f.need.key === n.key) && !grouped(n))
 	);
 	const placed = $derived(items.some((n) => n.key === about));
 	const waits = $derived(progress.needs_you.filter((n) => !n.can_act));
@@ -166,6 +177,21 @@
 					: `${change.milestone_name} stays on ${rowDay(change.from_date, today)}.`;
 	}
 
+	async function decideGroup(changes: DateChange[], approve: boolean, note = '') {
+		if (m.busy || !changes[0]?.group_id) return;
+		message = '';
+		said = '';
+		working = changes[0].id;
+		about = items.find((n) => n.subject_id === changes[0].id)?.key ?? '';
+		const r = await m.run(
+			() => sendJson(fetch, 'POST', `/api/date-changes/groups/${changes[0].group_id}/decide`, { approve, note: note || undefined }),
+			{ messages: DECIDE, fallback: () => heading }
+		);
+		working = '';
+		if (r.status !== 'ok') return refused(r, 'Your answer was not saved.');
+		said = approve ? 'The new dates are agreed.' : 'The dates stay as they were.';
+	}
+
 	async function question(text: string): Promise<boolean> {
 		message = '';
 		working = 'question';
@@ -203,6 +229,7 @@
 			{#if i === 0}<h2 tabindex="-1" bind:this={heading}>{turnSentence(n, today)}</h2>
 			{:else}<h3>{turnSentence(n, today).replace('Your turn: ', 'Then: ')}</h3>{/if}
 			{#if n.urgency}<div class="bar"><DayBar urgency={n.urgency} {today} due={answerDay(n.due_on, today)} /></div>{/if}
+			{#if n.on_hold && n.kind !== 'review'}<p data-testid="no-rush">{NO_RUSH}</p>{/if}
 			{#if n.kind === 'confirm_plan'}
 				{#if n.can_finish}
 					<PlanAnswer
@@ -223,6 +250,17 @@
 						onquestion={question}
 					/>
 				{/if}
+			{:else if c && groupOf(c).length > 1}
+				{@const g = groupOf(c)}
+				<div class="group" data-testid="date-change-group">
+					<p>{g[0].reason}</p>
+					<ul>
+						{#each g as x (x.id)}
+							<li>{x.milestone_name}: {x.to_date ? rowDay(x.to_date, today) : ''} <span class="was">(now {rowDay(x.from_date, today)})</span></li>
+						{/each}
+					</ul>
+					<GroupAnswer ready={ready && !readOnly} busy={m.busy} blocked={n.blocked_by_plan} canFinish={n.can_finish} onanswer={(yes, note) => decideGroup(g, yes, note)} />
+				</div>
 			{:else if c}
 				<DateAnswer
 					change={c}
@@ -290,6 +328,13 @@
 	}
 	.bar {
 		margin: var(--space-2) 0 var(--space-3);
+	}
+	.group ul {
+		margin: 0 0 var(--space-3);
+		padding-left: var(--space-5);
+	}
+	.group .was {
+		color: var(--text-2);
 	}
 	.item + .item {
 		margin-top: var(--space-3);

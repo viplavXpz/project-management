@@ -77,6 +77,7 @@ const project = (extra: Partial<ClientProject> = {}): ClientProject => ({
 	name: 'Alpha',
 	archived: false,
 	extra_rounds: 0,
+	round_mode: 'project',
 	plan_status: 'confirmed',
 	round_limit: 3,
 	rounds_used: 0,
@@ -226,6 +227,26 @@ describe('the project page', () => {
 		// S5: an extra round that waits is named, and never counted into the agreed ones.
 		expect(roundsLine({ rounds_used: 3, round_limit: 2, extra_rounds: 0 }, 'Lena')).toBe('2 of 2 feedback rounds used. Extra round asked, Lena will answer');
 		expect(roundsLine({ rounds_used: 3, round_limit: 2, extra_rounds: 0 })).toBe('2 of 2 feedback rounds used');
+	});
+
+	it('counts rounds on each review step (0125)', () => {
+		const p = {
+			rounds_used: 3,
+			round_limit: 2,
+			extra_rounds: 1,
+			round_mode: 'milestone',
+			step_rounds: [
+				{ milestone_id: 'm1', rounds_used: 3, extra_rounds: 1 },
+				{ milestone_id: 'm2', rounds_used: 0, extra_rounds: 0 }
+			]
+		};
+		const names = { m1: 'Look', m2: 'Hero film' };
+		expect(roundsLine(p, '', names)).toBe('You get 2 feedback rounds on each review step. Look: 2 of 2 used, and 1 extra; Hero film: 0 of 2 used');
+		expect(roundsLine({ ...p, step_rounds: [] })).toBe('You get 2 feedback rounds on each review step');
+		expect(roundsLine({ ...p, round_limit: 0 }, '', names)).toBe('The studio says yes to each round of changes you send');
+		expect(roundsNear(p, { id: 'm1', name: 'Look' })).toBe('Feedback rounds on Look: 2 of 2 used, and 1 extra');
+		expect(roundsNear(p, { id: 'm3', name: 'Delivery' })).toBe('You get 2 feedback rounds on Delivery: each time you send changes uses one. None used yet.');
+		expect(roundsNear(p)).toBe('You get 2 feedback rounds on each review step: each time you send changes uses one.');
 	});
 });
 

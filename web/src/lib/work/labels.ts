@@ -21,12 +21,12 @@ export const GROUP_KEYS = Object.keys(GROUP_LABEL) as GroupKey[];
  */
 export function groupOf(
 	server: string,
-	item: { start: string; is_placeholder: boolean; with_client_since?: string | null },
+	item: { start: string; is_placeholder: boolean; with_client_since?: string | null; on_hold?: boolean },
 	today: string
 ): GroupKey {
 	if (server === 'overdue') return 'late';
 	if (server === 'today') return 'today';
-	if (item.is_placeholder || item.with_client_since) return 'coming';
+	if (item.is_placeholder || item.with_client_since || item.on_hold) return 'coming';
 	return item.start <= today ? 'today' : 'coming';
 }
 
@@ -174,8 +174,9 @@ export function versionOfLink(link: string): string | null {
 	return m ? decodeURIComponent(m[1]) : null;
 }
 
-/** "Next version due Mon 7 Dec", or "Dates not set yet" for template dates. */
-export function nextVersionLabel(due: string | null, placeholder: boolean): string {
+/** "Next version due Mon 7 Dec", "On hold", or "Dates not set yet" for template dates. */
+export function nextVersionLabel(due: string | null, placeholder: boolean, onHold = false): string {
+	if (onHold) return 'On hold';
 	if (placeholder || !due) return 'Dates not set yet';
 	return `Next version due ${formatDayWithWeekday(due)}`;
 }

@@ -6,6 +6,7 @@ describe('statusTone', () => {
 		const expected: Record<StatusKind, string> = {
 			late: 'red',
 			at_risk: 'amber',
+			on_hold: 'amber',
 			with_client: 'blue',
 			done: 'green',
 			in_progress: 'blue',
