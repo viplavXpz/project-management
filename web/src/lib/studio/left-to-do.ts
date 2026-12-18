@@ -5,7 +5,7 @@
  */
 import { rowDay } from '$lib/format';
 import type { PeopleStudio, StudioMilestone } from '$lib/project/types';
-import { nobodyOn } from './people-on';
+import { nobodyOn } from './milestones';
 
 type M = Pick<StudioMilestone, 'id' | 'name' | 'kind' | 'status' | 'planned_start' | 'planned_end' | 'agreed_date' | 'dates_placeholder' | 'assignees' | 'tasks'>;
 

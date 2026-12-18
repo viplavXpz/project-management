@@ -361,7 +361,8 @@ pub fn week_of(today: NaiveDate) -> (NaiveDate, NaiveDate) {
 /// date falls in [`week_of`] `today`. One definition for the Projects home counter and the
 /// digest's "Due this week" section (SPEC-11).
 pub fn delivery_due_this_week(f: &ProjectFacts, today: NaiveDate) -> Option<NaiveDate> {
-    if stage(f) == Stage::Delivered {
+    // On hold (0126) nothing is due.
+    if stage(f) == Stage::Delivered || f.on_hold {
         return None;
     }
     let (monday, sunday) = week_of(today);

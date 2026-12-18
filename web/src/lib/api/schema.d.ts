@@ -13980,6 +13980,8 @@ export interface components {
             milestone: components["schemas"]["WorkMilestone"];
             moved_from?: null | components["schemas"]["MovedFrom"];
             name: string;
+            /** @description The project is on hold: "On hold", listed under Later, never Overdue. */
+            on_hold?: boolean;
             project: components["schemas"]["WorkProject"];
             /** Format: date */
             start: string;

@@ -3265,3 +3265,31 @@ async fn rounds_per_step_count_on_their_step_and_fix_the_mode(pool: PgPool) {
     );
     assert_eq!(next(Some(w.ms)).await.2, domain::review::SendKind::Included);
 }
+
+/// 0126: feedback that arrives while the project is on hold is never late.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn feedback_on_hold_is_never_late(pool: PgPool) {
+    let w = w(pool).await;
+    sqlx::query(
+        "update app.versions set review_opened_at = $2, feedback_due_on = $3 where id = $1",
+    )
+    .bind(w.v1.as_uuid())
+    .bind(t(1))
+    .bind(d(12, 3))
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    with_user(&w.db.app, w.lead, async |c| {
+        db::delays::pause(c, w.p1, None, w.lead, t(2)).await
+    })
+    .await
+    .unwrap();
+    w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(9)).await);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 0);
+    assert_eq!(
+        w.n("select count(*) from app.rounds where feedback_due_on is not null")
+            .await,
+        0
+    );
+}

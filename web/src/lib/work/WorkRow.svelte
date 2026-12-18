@@ -65,8 +65,8 @@
 	);
 	const why = $derived(item.can_set_status || done ? null : whyNotSettable(item.milestone.kind));
 	const later = $derived(laterStartLine(item.start, today, item.working_days_left));
-	const lateStart = $derived(lateStartLabel(item, status, today));
-	const tone = $derived(done || item.with_client_since ? 'plain' : urgency(item.end, today, item.working_days_left));
+	const lateStart = $derived(item.on_hold ? null : lateStartLabel(item, status, today));
+	const tone = $derived(done || item.with_client_since || item.on_hold ? 'plain' : urgency(item.end, today, item.working_days_left));
 	const pastAccess = $derived(pastAccessLine(item.end, accessEndsOn, done));
 </script>
 
@@ -85,7 +85,7 @@
 			{:else}
 				<p class="num">{formatRange(item.start, item.end)}</p>
 				<p class="due" class:overdue={tone === 'late' && !item.with_client_since} class:soon={tone === 'soon'}>
-					{#if done}Done{:else if item.with_client_since}<span data-testid="with-client">With the client since {formatDayWithWeekday(item.with_client_since)}</span>{:else if later}{later}{:else}{dueLabel(item.end, today, item.working_days_left)}{/if}
+					{#if done}Done{:else if item.with_client_since}<span data-testid="with-client">With the client since {formatDayWithWeekday(item.with_client_since)}</span>{:else if item.on_hold}<span data-testid="work-on-hold">On hold</span>{:else if later}{later}{:else}{dueLabel(item.end, today, item.working_days_left)}{/if}
 					{#if item.agreed_date}<span class="muted">{` · ${clientDateLabel(item.agreed_date)}`}</span>{/if}
 				</p>
 				{#if lateStart}<p class="soon-note" data-testid="late-start">{lateStart}</p>{/if}

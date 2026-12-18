@@ -124,6 +124,8 @@ describe('groupOf (late / today / coming up)', () => {
 		expect(groupOf('this_week', item('2026-12-14'), today)).toBe('coming');
 		expect(groupOf('later', item('2026-12-01', { is_placeholder: true }), today)).toBe('coming');
 		expect(groupOf('later', item('2026-12-01', { with_client_since: '2026-12-10' }), today)).toBe('coming');
+		// On hold: begun or past its day, it is not for today and never late.
+		expect(groupOf('later', item('2026-12-01', { on_hold: true }), today)).toBe('coming');
 	});
 });
 

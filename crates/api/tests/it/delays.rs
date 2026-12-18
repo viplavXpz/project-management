@@ -319,3 +319,89 @@ async fn the_brief_note_is_the_studios_to_read_and_the_editors_to_change(pool: P
         "{overview}"
     );
 }
+
+/// While a project is on hold nothing about it reads late, wherever the studio looks.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn on_hold_nothing_is_late_anywhere(pool: PgPool) {
+    let w = world(pool).await;
+    // Lena works on the step that was due Mon 4 Jan; a version of it waits with the client.
+    let (look, lena): (uuid::Uuid, uuid::Uuid) = sqlx::query_as(
+        "select m.id, u.id from app.milestones m, app.users u \
+         where m.name = 'Look review' and u.display_name = 'Lena Lead'",
+    )
+    .fetch_one(&w.h.studio.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.milestone_assignees (studio_id, project_id, milestone_id, user_id) \
+         values ($1, $2, $3, $4)",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.p.as_uuid())
+    .bind(look)
+    .bind(lena)
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    let get = async |path: &str| {
+        let res =
+            w.h.call(Method::GET, path, Some(w.lead.as_str()), None)
+                .await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        body_json(res).await
+    };
+    let overview = format!("/api/projects/{}/overview", w.p);
+    let group_of = |work: &Value| {
+        work["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| !g["items"].as_array().unwrap().is_empty())
+            .map(|g| (g["group"].clone(), g["items"][0]["on_hold"].clone()))
+            .unwrap()
+    };
+    // Late first, so that the hold is what changes it.
+    assert_eq!(get(&overview).await["milestones"][0]["overdue_days"], 7);
+    assert_eq!(group_of(&get("/api/me/work").await).0, "overdue");
+
+    let version =
+        w.h.studio
+            .version(db::testing::NewVersion {
+                shared_as: Some(1),
+                ..db::testing::NewVersion::internal(
+                    domain::ids::MilestoneId(look),
+                    1,
+                    domain::ids::UserId(lena),
+                )
+            })
+            .await
+            .unwrap();
+    w.h.studio.set_feedback_due(version, d(1, 6)).await.unwrap();
+    let review = get(&overview).await["milestones"][0]["review"].clone();
+    assert_eq!(review["client_overdue_days"], 5, "{review}");
+
+    let (status, v) = w
+        .call(Method::POST, "/pause", &w.lead, Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let m = get(&overview).await["milestones"][0].clone();
+    assert!(m.get("overdue_days").is_none(), "{m}");
+    assert!(m["review"].get("client_overdue_days").is_none(), "{m}");
+    assert!(m["review"].get("feedback_due_on").is_none(), "{m}");
+    assert_eq!(
+        group_of(&get("/api/me/work").await),
+        (json!("later"), json!(true))
+    );
+    let home = get("/api/home/studio").await;
+    assert_eq!(home["running"][0]["on_hold"], true);
+    assert_eq!(home["running"][0]["health"], "on_track");
+    for list in ["needs_you", "waiting"] {
+        for row in home[list].as_array().unwrap() {
+            assert!(row.get("overdue_days").is_none(), "{row}");
+            assert!(row.get("urgency").is_none(), "{row}");
+        }
+    }
+    let list = get("/api/projects").await;
+    assert_eq!(list[0]["health"], "on_track");
+    assert!(list[0].get("client_overdue_days").is_none(), "{list}");
+}

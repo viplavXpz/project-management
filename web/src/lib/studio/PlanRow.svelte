@@ -17,8 +17,8 @@
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import type { createQueue } from '$lib/ui/queue';
 	import type { DayRange, MenuEntry, Option } from '$lib/ui/types';
-	import { finishedLine, reviewFacts, versionTitle, workLine, type Row } from './milestones';
-	import { namesFromTasks, nobodyOn, peopleOptions, savePeople } from './people-on';
+	import { finishedLine, nobodyOn, reviewFacts, versionTitle, workLine, type Row } from './milestones';
+	import { namesFromTasks, peopleOptions, savePeople } from './people-on';
 	import { askPlanChange, changesPlan } from './plan-change';
 	import { createRowSave } from './row-save.svelte';
 	import StatusCell from './StatusCell.svelte';

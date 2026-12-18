@@ -20,9 +20,6 @@ export function peopleOptions(m: M, people: Person[]): Option[] {
 /** The people of a milestone's tasks, each once. */
 export const namesFromTasks = (m: M): string[] => [...new Set((m.tasks ?? []).map((t) => t.assignee?.name).filter((n): n is string => !!n))];
 
-/** Nobody works on it yet. */
-export const nobodyOn = (m: M): boolean => (m.assignees ?? []).length === 0 && !(m.tasks ?? []).some((t) => !!t.assignee);
-
 /** Someone losing the project with their last work here is named and asked about first; null: they said no. */
 export async function savePeople(projectId: string, milestoneId: string, user_ids: string[]): Promise<Response | null> {
 	const url = `/api/projects/${projectId}/milestones/${milestoneId}/assignees`;

@@ -200,6 +200,19 @@ async fn digest_sections_on_fixture(pool: PgPool) {
     assert_eq!(html.matches("<ul").count(), 6, "{html}");
     assert!(html.contains(&format!("<a href=\"{ORIGIN}/projects/{}\"", w.project)));
     assert!(!html.contains("(http"), "{html}");
+
+    // 0126: on hold, what waits is still listed and nothing is late or due.
+    db::tx::with_user(&w.db.app, w.lead, async |c| {
+        db::delays::pause(c, w.project, None, w.lead, ist(8, 9, 0)).await
+    })
+    .await
+    .unwrap();
+    let s = sections(&w, w.lead, d(12, 8)).await;
+    assert!(s.overdue.is_empty() && s.at_risk.is_empty() && s.due_this_week.is_empty());
+    assert_eq!(s.waiting.len(), 1);
+    let text = digest::render(&s, ORIGIN);
+    assert!(!text.to_lowercase().contains("late by"), "{text}");
+    assert!(!text.contains(", due "), "{text}");
 }
 
 /// UX redesign S2: the email and the studio home are one list. The notifier reads, for a person,

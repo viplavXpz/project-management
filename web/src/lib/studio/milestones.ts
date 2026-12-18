@@ -1,6 +1,7 @@
 /** What a milestone's row says (studio): its state in a word, when it is open, its version's line. */
 import type { components } from '$lib/api/schema';
 import { instantDay, rowDay } from '$lib/format';
+import type { StudioMilestone } from '$lib/project/types';
 import type { StatusKind } from '$lib/ui/icons';
 import { ago, dueText } from './things';
 
@@ -21,6 +22,10 @@ export function stateOf(m: Row, held = false): { kind: StatusKind; text?: string
 	if (r?.state === 'with_studio') return { kind: 'in_progress', text: 'Feedback is in' };
 	return { kind: m.status as StatusKind };
 }
+
+/** Nobody works on it yet: neither on the whole of it nor on a task. */
+export const nobodyOn = (m: Pick<StudioMilestone, 'assignees' | 'tasks'>): boolean =>
+	(m.assignees ?? []).length === 0 && !(m.tasks ?? []).some((t) => !!t.assignee);
 
 /** Under way, or with something to look at. */
 export function isOpen(m: Row): boolean {

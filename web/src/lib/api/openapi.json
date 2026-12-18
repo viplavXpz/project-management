@@ -43564,6 +43564,10 @@
           "name": {
             "type": "string"
           },
+          "on_hold": {
+            "type": "boolean",
+            "description": "The project is on hold: \"On hold\", listed under Later, never Overdue."
+          },
           "project": {
             "$ref": "#/components/schemas/WorkProject"
           },
