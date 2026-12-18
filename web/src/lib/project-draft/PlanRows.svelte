@@ -163,7 +163,7 @@
 							/>
 							{#if nameless}<p class="bad" id="plan-name-{r.key}">Give this milestone a name.</p>{/if}
 							{#if r.kind === 'delivery'}
-								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}</span>
+								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null}<span data-testid="row-rounds"> · {stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}</span>
 							{:else}
 								<div class="kind"><Select label="Kind of {nameOf(r)}" value={r.kind} options={kinds} disabled={!editable} onValueChange={(k) => setKind(r, k)} /></div>
 								{#if stepRounds !== null && r.kind !== 'internal'}<span class="quiet" data-testid="row-rounds">{stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}
