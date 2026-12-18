@@ -373,7 +373,7 @@ different while the older release runs:
   channel) keep waiting until the next release forward. Putting the rows back also clears the tries the
   older notifier counted on them, or they would be given up; run it even when no row was set aside.
 - New dates the client was asked to approve together are separate requests again, each with its own
-  Yes or No.
+  Yes or No; internal steps and tasks do not move along with them.
 - A new-project draft the AI helper made on the newer release does not open.
 - In a sales import, rows held for a newer reason (moved company, a client's contact, the same name at
   the company, a bad email, a failed save) are listed but cannot be decided.

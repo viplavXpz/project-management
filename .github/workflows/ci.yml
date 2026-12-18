@@ -494,19 +494,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: The chosen browser tests (none matching is a failure)
         env:
-          ONLY: ${{ inputs.e2e_only }}
+          TESTS: ${{ inputs.e2e_only }}
         run: |
-          read -ra only <<<"$ONLY"
+          read -ra only <<<"$TESTS"
           npx playwright test "${only[@]}" --reporter=list
-      # FX8 (DATA-9), as in web: this shard's databases must satisfy the data invariants.
-      - name: Data invariants on the browser-test databases
-        working-directory: .
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "5544"
-          PGUSER: postgres
-          PGPASSWORD: postgres_dev
-        run: bash scripts/check-invariants.sh
+      # No data-invariants check here: it reads what the last test left behind, and a few chosen
+      # tests can end on a fixture's shortcut (an approval with no record). A full run checks them.
       - name: Keep the failure traces
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -555,13 +548,13 @@ jobs:
           sudo apt-get install -y postgresql-client-18
       - name: The chosen Rust tests (none matching is a failure)
         env:
-          ONLY: ${{ inputs.rust_only }}
+          TESTS: ${{ inputs.rust_only }}
           PG_DUMP: /usr/lib/postgresql/18/bin/pg_dump
         run: |
           set -o pipefail
-          read -ra only <<<"$ONLY"
+          read -ra only <<<"$TESTS"
           cargo test --locked -p "${only[0]}" -- "${only[@]:1}" | tee only.log
-          grep -Eq '^test result: ok\. [1-9]' only.log || { echo "No test matched: $ONLY"; exit 1; }
+          grep -Eq '^test result: ok\. [1-9]' only.log || { echo "No test matched: $TESTS"; exit 1; }
 
   # Worker tests that need the media tools (ffmpeg, vips, oiiotool, gltf-transform, KTX, the
   # validator and glb-clean), inside the worker's `test` image: exactly the tool versions
