@@ -163,10 +163,18 @@ pub fn line(kind: &str, facts: &Value) -> String {
             ),
             f,
         ),
-        "project_resumed" if f.get("moved") == Some(&Value::Bool(true)) => format!(
-            "Back on, dates moved by {}",
-            plural(int(f, "days").unwrap_or(0), "working day", "working days")
-        ),
+        "project_resumed" if f.get("moved") == Some(&Value::Bool(true)) => {
+            let days = plural(int(f, "days").unwrap_or(0), "working day", "working days");
+            // Both sides read it: no "dates moved" when none the client reads did.
+            if f.get("moves")
+                .and_then(Value::as_array)
+                .is_some_and(|m| !m.is_empty())
+            {
+                format!("Back on, dates moved by {days}")
+            } else {
+                format!("Back on after {days}")
+            }
+        }
         "project_resumed" => "Back on, dates kept".to_string(),
         other => other.to_string(),
     }
@@ -319,8 +327,13 @@ mod tests {
             ),
             (
                 "project_resumed",
-                json!({ "days": 10, "moved": true }),
+                json!({ "days": 10, "moved": true, "moves": [{ "milestone_name": "Look" }] }),
                 "Back on, dates moved by 10 working days",
+            ),
+            (
+                "project_resumed",
+                json!({ "days": 10, "moved": true, "moves": [] }),
+                "Back on after 10 working days",
             ),
             (
                 "project_resumed",

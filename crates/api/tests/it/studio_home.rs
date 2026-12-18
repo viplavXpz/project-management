@@ -895,6 +895,31 @@ async fn a_silent_client_offers_the_record_and_a_new_date(pool: PgPool) {
     assert_eq!(actions[0], "record_answer");
     assert!(actions.contains(&json!("copy_message")));
     assert_eq!(home["waiting"][0]["project_name"], "Epsilon", "due first");
+    assert!(actions.contains(&json!("move_dates")), "{eps}");
+
+    // 0127: somebody kept the dates for those days: nothing is left to move, a reminder is.
+    sqlx::query(
+        "insert into app.date_shifts (studio_id, project_id, cause, subject_kind, subject_id, \
+             due_on, days, outcome, decided_by, decided_at) \
+         values ($1, $2, 'client_late', 'version', $3, $4, 4, 'kept', $5, now())",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.w.epsilon.as_uuid())
+    .bind(w.w.epsilon_version.as_uuid())
+    .bind(d(1) - Duration::days(4))
+    .bind(w.w.lena.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let home = w.home().await;
+    let eps = of_kind(&home["waiting"], "review")
+        .into_iter()
+        .find(|i| i["project_name"] == "Epsilon")
+        .unwrap();
+    assert_eq!(eps["overdue_days"], 4);
+    let actions = eps["actions"].as_array().unwrap();
+    assert!(!actions.contains(&json!("move_dates")), "{eps}");
+    assert!(actions.contains(&json!("copy_message")), "{eps}");
 }
 
 // ---------------------------------------------------------------------------------------------
