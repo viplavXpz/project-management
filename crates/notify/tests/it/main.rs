@@ -3,6 +3,7 @@
 mod alert_cli;
 mod catalogue;
 mod common;
+mod delays;
 mod deliver;
 mod digest;
 mod fanout;

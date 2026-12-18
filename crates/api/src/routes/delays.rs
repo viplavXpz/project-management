@@ -129,6 +129,8 @@ pub struct SuggestionView {
     pub blocked: Option<String>,
     /// The studio is late on dates the client agreed: they approve the move.
     pub asks_client: bool,
+    /// The client is emailed the new dates (they were sent a plan before).
+    pub tells_client: bool,
 }
 
 fn suggestion_view(s: &Suggestion, names: &HashMap<Uuid, String>) -> SuggestionView {
@@ -151,6 +153,7 @@ fn suggestion_view(s: &Suggestion, names: &HashMap<Uuid, String>) -> SuggestionV
         before_delivery_refused: refused,
         blocked: s.blocked.map(str::to_string),
         asks_client: s.asks_client,
+        tells_client: s.tells_client,
     }
 }
 

@@ -10926,6 +10926,8 @@ export interface components {
             round_limit: number;
             /** @description How the rounds are counted (0125): shared across the project, or on each review step. */
             round_mode: components["schemas"]["RoundMode"];
+            /** @description The project has a round (counted or not), so `round_mode` can no longer change. */
+            round_mode_fixed: boolean;
             /**
              * Format: int32
              * @description Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
@@ -12736,6 +12738,8 @@ export interface components {
              * @description The review version (client late) or the milestone (studio late): what a decision names.
              */
             subject: string;
+            /** @description The client is emailed the new dates (they were sent a plan before). */
+            tells_client: boolean;
         };
         Suppressed: {
             at: string;

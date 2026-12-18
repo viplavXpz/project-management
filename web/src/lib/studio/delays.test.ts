@@ -28,7 +28,8 @@ const late: Suggestion = {
 	arrived_on: '2027-01-07',
 	days: 3,
 	moves,
-	asks_client: false
+	asks_client: false,
+	tells_client: true
 };
 
 describe('delay words', () => {

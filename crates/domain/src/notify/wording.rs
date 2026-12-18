@@ -2098,7 +2098,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 project.name,
                 plural(*days, "day", "days")
             ),
-            evidence.clone(),
+            format!("{evidence}\nMove dates? The project page shows what would move."),
             None,
         ),
         F::RecordedByColleague {

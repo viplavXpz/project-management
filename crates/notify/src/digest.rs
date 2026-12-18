@@ -212,7 +212,7 @@ fn need_text(i: &StudioItem, today: NaiveDate) -> String {
                     n.milestone_name,
                     day(n.agreed_date)
                 ),
-                None => what,
+                None => format!("{what}, move the dates or keep them"),
             };
         }
         StudioItemKind::PlanNotSent if i.plan_update == Some(true) => {

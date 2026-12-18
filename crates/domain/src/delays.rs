@@ -98,6 +98,17 @@ pub fn paused_days(paused_on: NaiveDate, resumed_on: NaiveDate, cal: &Calendar<'
     working_days_after(before, last, cal)
 }
 
+/// The day a wait that began on `since` counts from: the day the project was last picked up again,
+/// when it was paused meanwhile ("reminders count again from the resume day"), else `since`.
+pub fn clock_from(since: NaiveDate, pauses: &[PauseSpan]) -> NaiveDate {
+    pauses
+        .iter()
+        .filter_map(|p| p.until)
+        .filter(|u| *u > since)
+        .max()
+        .unwrap_or(since)
+}
+
 /// How many working days late something due on `due` is on `until` (the day it arrived, or today
 /// while it is still awaited), leaving out the days the project was paused and the `moved` days
 /// a person already moved the dates by for it.
@@ -369,6 +380,22 @@ mod tests {
             until: None,
         };
         assert_eq!(late_days(d(1, 4), d(1, 8), &[open], 0, &c), 0);
+    }
+
+    #[test]
+    fn a_wait_counts_again_from_the_day_the_project_was_picked_up() {
+        let pause = PauseSpan {
+            from: d(1, 5),
+            until: Some(d(1, 12)),
+        };
+        assert_eq!(clock_from(d(1, 4), &[pause]), d(1, 12));
+        assert_eq!(clock_from(d(1, 13), &[pause]), d(1, 13), "asked after it");
+        assert_eq!(clock_from(d(1, 4), &[]), d(1, 4));
+        let open = PauseSpan {
+            from: d(1, 5),
+            until: None,
+        };
+        assert_eq!(clock_from(d(1, 4), &[open]), d(1, 4), "still on hold");
     }
 
     #[test]

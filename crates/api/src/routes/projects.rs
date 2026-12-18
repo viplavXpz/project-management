@@ -102,6 +102,8 @@ pub struct ProjectSummaryStudio {
     /// The same per step, for the steps with a round (step mode only; empty when shared).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub step_rounds: Vec<StepRounds>,
+    /// The project has a round (counted or not), so `round_mode` can no longer change.
+    pub round_mode_fixed: bool,
     pub feedback_send_mode: String,
     /// Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`).
     pub share_by: String,
@@ -318,6 +320,7 @@ pub(crate) fn studio_view(
         rounds_used: rounds(facts.rounds_used),
         extra_rounds: rounds(facts.extra_rounds),
         step_rounds: step_rounds(mode, facts, true),
+        round_mode_fixed: !facts.step_rounds.is_empty(),
         feedback_send_mode: row.feedback_send_mode,
         share_by: row.share_by,
         qc_required: row.qc_required,

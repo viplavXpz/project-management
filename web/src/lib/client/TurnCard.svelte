@@ -16,7 +16,7 @@
 	import DateAnswer from './DateAnswer.svelte';
 	import PlanAnswer from './PlanAnswer.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { answerDay, askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
+	import { NO_RUSH, answerDay, askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
 
 	let { id, userId, progress, plan, milestones, dateChanges, questions, review, main, readOnly = false, rounds = '' }: {
 		id: string;
@@ -228,6 +228,7 @@
 			{#if i === 0}<h2 tabindex="-1" bind:this={heading}>{turnSentence(n, today)}</h2>
 			{:else}<h3>{turnSentence(n, today).replace('Your turn: ', 'Then: ')}</h3>{/if}
 			{#if n.urgency}<div class="bar"><DayBar urgency={n.urgency} {today} due={answerDay(n.due_on, today)} /></div>{/if}
+			{#if n.on_hold && n.kind !== 'review'}<p data-testid="no-rush">{NO_RUSH}</p>{/if}
 			{#if n.kind === 'confirm_plan'}
 				{#if n.can_finish}
 					<PlanAnswer

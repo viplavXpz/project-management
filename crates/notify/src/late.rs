@@ -14,7 +14,7 @@
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::capability::Cap;
-use domain::ids::{ProjectId, StudioId};
+use domain::ids::{MilestoneId, ProjectId, StudioId};
 use domain::needs_you::{NeedKind, client_due_on};
 use domain::notify::wording::EventFacts;
 use domain::planning::{PlanStatus, WorkStatus, due, today_ist};
@@ -156,6 +156,14 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
     .await?;
     let facts = db::projects::facts_all(&mut conn).await?;
     let sent = plan_sent_on(&mut conn).await?;
+    // A late step somebody already decided about (moved, kept, or asked the client) is not news.
+    let decided: std::collections::HashSet<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select subject_id, due_on from app.date_shifts where cause = 'studio_late'",
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
     let mut written = 0;
     let mut calendars: std::collections::HashMap<Uuid, crate::waiting::StudioCalendar> =
         std::collections::HashMap::new();
@@ -177,6 +185,9 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .find(|(p, _)| *p == project)
             .map(|(_, at)| client_due_on(NeedKind::ConfirmPlan, today_ist(*at), None, &cal));
         for w in warnings(ProjectId(project), f, plan_due, today, tomorrow) {
+            if w.kind == "studio_late" && decided.contains(&(w.subject, w.due_on)) {
+                continue;
+            }
             let data = json!({
                 "event": "late_warning",
                 "kind": w.kind,
@@ -229,7 +240,14 @@ pub fn load(
             due_on: date(d, "due_on")?,
         },
         project: Some(p),
-        who: vec![Who::StudioHolders(Cap::DateChangeRequest)],
+        who: match (d.get("kind").and_then(Value::as_str), row.subject_id) {
+            // The day before, whoever works on the step hears it too.
+            (Some("due_tomorrow"), Some(m)) => vec![
+                Who::StudioHolders(Cap::DateChangeRequest),
+                Who::MilestonePeople(MilestoneId(m)),
+            ],
+            _ => vec![Who::StudioHolders(Cap::DateChangeRequest)],
+        },
         else_client_all: false,
         exclude: vec![],
         target: links::project_page(p),

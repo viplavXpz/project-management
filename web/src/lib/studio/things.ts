@@ -249,6 +249,8 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 			return t.dates_to_set ? 'Set the dates' : t.plan_update ? 'Send the new plan' : 'Send the plan';
 		case 'ask_new_date':
 			return 'Ask for a new date';
+		case 'move_dates':
+			return 'Move dates?';
 		case 'settle_delay':
 			return 'Keep the dates';
 		case 'copy_message':

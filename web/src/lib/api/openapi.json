@@ -34862,6 +34862,7 @@
           "round_mode",
           "rounds_used",
           "extra_rounds",
+          "round_mode_fixed",
           "feedback_send_mode",
           "share_by",
           "qc_required",
@@ -34989,6 +34990,10 @@
           "round_mode": {
             "$ref": "#/components/schemas/RoundMode",
             "description": "How the rounds are counted (0125): shared across the project, or on each review step."
+          },
+          "round_mode_fixed": {
+            "type": "boolean",
+            "description": "The project has a round (counted or not), so `round_mode` can no longer change."
           },
           "rounds_used": {
             "type": "integer",
@@ -40065,7 +40070,8 @@
           "due_on",
           "days",
           "moves",
-          "asks_client"
+          "asks_client",
+          "tells_client"
         ],
         "properties": {
           "arrived_on": {
@@ -40152,6 +40158,10 @@
             "type": "string",
             "format": "uuid",
             "description": "The review version (client late) or the milestone (studio late): what a decision names."
+          },
+          "tells_client": {
+            "type": "boolean",
+            "description": "The client is emailed the new dates (they were sent a plan before)."
           }
         }
       },

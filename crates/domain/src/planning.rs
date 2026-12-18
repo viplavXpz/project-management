@@ -136,7 +136,8 @@ pub fn turn_due(f: &ProjectFacts) -> Option<NaiveDate> {
 /// (`domain::needs_you::client_due_on`, the one rule Needs-you and the reminders use). The
 /// earliest, when it is the client's turn.
 pub fn turn_due_with(f: &ProjectFacts, waiting: &[NaiveDate]) -> Option<NaiveDate> {
-    if turn(f) != Turn::Client {
+    // On hold nothing is due: no rush.
+    if turn(f) != Turn::Client || f.on_hold {
         return None;
     }
     f.client_reviews

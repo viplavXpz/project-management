@@ -85,8 +85,12 @@ export function answerDay(due: string | null | undefined, today: string): string
 	return `Your answer ${due < today ? 'was due' : 'by'} ${rowDay(due, today)}, ${IST_DEADLINE}`;
 }
 
+/** Beside what waits while the project is on hold (0126): it stays, and nothing is due. */
+export const NO_RUSH = 'No rush while the project is on hold';
+
 /** The line under a review without a bar: by when it is answered. With one the bar carries it. */
 export function reviewDue(n: NeedItem, today: string): string {
+	if (n.on_hold) return NO_RUSH;
 	return n.urgency ? '' : answerDay(n.due_on, today);
 }
 
@@ -159,7 +163,7 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 	for (const n of home.needs_you) {
 		if (!n.can_act || !n.can_open) continue;
 		// With a bar the answer's date and time stand under it; without one the day stays in the line.
-		const by = n.urgency ? '' : byDay(n.due_on, today);
+		const by = n.on_hold ? 'no rush while it is on hold' : n.urgency ? '' : byDay(n.due_on, today);
 		const detail = by ? `${n.project_name}, ${by}` : n.project_name;
 		const due = n.urgency ? answerDay(n.due_on, today) : '';
 		if (n.kind === 'confirm_plan') {

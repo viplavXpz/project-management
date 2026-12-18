@@ -232,6 +232,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "qc_required",
             "round_limit",
             "round_mode",
+            "round_mode_fixed",
             "rounds_used",
             "share_by",
             "stage",

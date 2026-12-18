@@ -125,13 +125,15 @@
 		seesClientChase ? overview.waiting.map((t) => ({ ...t, actions: canRecord ? t.actions : t.actions.filter((a) => a !== 'record_answer') })) : []
 	);
 	const risky = $derived(project.health !== 'on_track' && project.health_reason?.code === 'date_change_waiting' ? waitingRows.find((t) => t.kind === 'decide_date_change') : undefined);
+	/** A late answer the delay banner already asks about (0127): not said twice on one page. */
+	const inBanner = (t: Thing) => t.kind === 'client_late' && !!data.delays?.suggestions.some((s) => s.cause === 'client_late' && s.subject === t.version_id);
 	const now = $derived<Thing[]>([
 		...(risky ? [risky] : []),
 		// Sending the plan is the button under the plan itself.
-		...overview.needs_you.filter((t) => t.kind !== 'plan_not_sent'),
+		...overview.needs_you.filter((t) => t.kind !== 'plan_not_sent' && !inBanner(t)),
 		...waitingRows.filter((t) => t !== risky)
 	]);
-	const toDo = $derived(overview.needs_you.filter((t) => t.kind !== 'plan_not_sent').length + (risky ? 1 : 0));
+	const toDo = $derived(overview.needs_you.filter((t) => t.kind !== 'plan_not_sent' && !inBanner(t)).length + (risky ? 1 : 0));
 	const nextDate = $derived(milestones.find((m) => m.status !== 'done'));
 
 	let said = $state(false);
@@ -174,9 +176,11 @@
 	afterNavigate((nav) => {
 		if (nav.type !== 'enter' && nav.to?.url.hash) void followHash();
 	});
-	// A refusal to send is about the plan as it was: any change to it clears the sentence.
+	// A refusal to send is about the plan as it was: any change to it clears the sentence. A live
+	// reload that brings the same plan again is no change.
+	const planAsItIs = $derived(JSON.stringify(data.milestones));
 	$effect(() => {
-		void data.milestones;
+		void planAsItIs;
 		planMessage = '';
 	});
 	async function send() {
