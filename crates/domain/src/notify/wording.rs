@@ -2619,7 +2619,10 @@ mod tests {
             1,
         );
         assert_eq!(c.title, "Lumen film: client feedback arrived 1 day late");
-        assert_eq!(c.body, "Due Mon 1 Dec.");
+        assert_eq!(
+            c.body,
+            "Due Mon 1 Dec.\nMove dates? The project page shows what would move."
+        );
         let c = compose_client(&EventFacts::FinalsWithdrawn {
             project: lumen(),
             label: "Final 1".into(),
