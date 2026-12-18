@@ -134,6 +134,12 @@ for (const [width, viewport] of [
 			await signInAs(page, lead_email);
 			await go(page, `/projects/${long_run}`);
 			const banner = page.locator('[data-testid="delay-suggestion"][data-cause="studio_late"]');
+			// What the row in "Now" offered about it is in the banner's "…": the client can be told why.
+			await banner.getByRole('button', { name: /^More for / }).click();
+			await page.getByRole('menuitem', { name: 'Tell the client why it is late' }).click();
+			await expect(page.getByRole('dialog', { name: /^(Why|Note|Reason)/ })).toBeVisible();
+			await page.keyboard.press('Escape');
+			await expect(page.getByRole('dialog')).toHaveCount(0);
 			await banner.getByRole('button', { name: /^Ask .+ to approve…$/ }).click();
 			const dialog = page.getByRole('dialog', { name: /^New date for / });
 			await dialog.getByLabel(/^Why, for /).fill('The render farm needs two more days.');

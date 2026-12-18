@@ -562,7 +562,7 @@
 	@container plan (max-width: 56rem) {
 		@media (min-width: 768px) {
 			.fields {
-				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto var(--hit-icon);
+				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10.5rem var(--hit-icon);
 			}
 			.fields > :global(.name) {
 				grid-column: 1 / 3;
@@ -580,7 +580,7 @@
 				grid-area: 2 / 2;
 			}
 			.line {
-				grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto var(--hit-icon);
+				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10.5rem var(--hit-icon);
 				grid-template-areas: 'name dates status menu' 'sub who status menu';
 			}
 		}

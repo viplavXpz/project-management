@@ -67,6 +67,13 @@ test('Brief: the note is shown to the studio, changed, and never reaches the cli
 	await brief.getByRole('button', { name: 'Save note' }).click();
 	await expect(brief.getByTestId('brief-note')).toContainText('Warm, slow, no voice-over.');
 	await expect(brief.getByTestId('brief-note')).toContainText('For the studio only.');
+	// A changed note is not lost without a question.
+	await brief.getByRole('button', { name: 'Change the note' }).click();
+	await brief.getByLabel(/Note about the brief/).fill('Half a thought');
+	await page.getByTestId('project-tab-files').click();
+	await expect(page.getByRole('dialog')).toContainText('Leave without saving?');
+	await page.getByRole('dialog').getByRole('button', { name: 'Leave without saving' }).click();
+	await expect(page).toHaveURL(/\/files$/);
 
 	const ctx = await browser.newContext({ baseURL: WEB });
 	const client = await ctx.newPage();
