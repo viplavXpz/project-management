@@ -4105,6 +4105,50 @@
         ]
       }
     },
+    "/api/projects/draft/store": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "project_draft_store",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "draft_too_big"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/draft/{id}": {
       "get": {
         "tags": [
@@ -4139,6 +4183,66 @@
           },
           "410": {
             "description": "draft_expired"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "project_draft_save",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The stored draft's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftSaved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "draft_changed, draft_used"
+          },
+          "410": {
+            "description": "draft_expired"
+          },
+          "422": {
+            "description": "draft_too_big"
           }
         },
         "security": [
@@ -24754,6 +24858,29 @@
           }
         }
       },
+      "DraftSaved": {
+        "type": "object",
+        "description": "A draft as it is stored now.",
+        "required": [
+          "id",
+          "version",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "DraftSettings": {
         "type": "object",
         "description": "The project's settings as Create would write them.",
@@ -26803,7 +26930,8 @@
           "notes",
           "preview",
           "created_at",
-          "expires_at"
+          "expires_at",
+          "version"
         ],
         "properties": {
           "created_at": {
@@ -26823,7 +26951,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,\n`delivery_date`, `template_id`, `milestones`, `milestones[2].people`,\n`client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the\nstudio's usual instead."
+            "description": "The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,\n`delivery_date`, `template_id`, `milestones[2]` (its name, kind or dates),\n`milestones[2].people`, `client_people[0]`, `round_limit`, ...). What the preview lists in\n`assumed` is the studio's usual instead."
           },
           "id": {
             "type": "string",
@@ -26847,6 +26975,11 @@
             ],
             "format": "uuid",
             "description": "The project the person already created from it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Goes up by one each time the draft is written (by the helper, or a save from the screen)."
           }
         }
       },
@@ -31282,6 +31415,14 @@
           "title"
         ],
         "properties": {
+          "draftId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The stored draft open on the Create screen, saved as the person sees it: `draft_project`\nchanges this one. Left out elsewhere."
+          },
           "guides": {
             "type": "array",
             "items": {
@@ -35378,7 +35519,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,\n`unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or\nnumber the person never wrote: refused, the client person left out), `unknown_role`,\n`unknown_field`, `too_many` (more milestones, people or client people than a draft holds:\nthe rest left out)."
+            "description": "`unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,\n`unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or\nnumber the person never wrote: refused, the client person left out), `unknown_role`,\n`unknown_field`, `too_many` (more milestones, people or client people than a draft holds:\nthe rest left out), `unknown_client_person`, `final_delivery_stays` (the final delivery is\nnot removed, moved or made another kind), `people_left_out` (the milestone they were on is\nnot in the plan any more), `changed_meanwhile` (the person changed this part on the screen\nwhile the helper was working: theirs is kept, the helper's is not used)."
           },
           "field": {
             "type": "string",
@@ -36903,6 +37044,31 @@
             }
           }
         }
+      },
+      "SaveDraft": {
+        "type": "object",
+        "description": "The Create screen's draft, saved as the person edited it.",
+        "required": [
+          "draft"
+        ],
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/ProjectDraft"
+          },
+          "helper_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parts that still hold what the helper filled in, as `HelperDraft.helper_fields` names\nthem. The person's own are not among them."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version the edits were made on. Not read when a draft is stored for the first time."
+          }
+        },
+        "additionalProperties": false
       },
       "ScheduleAgreedHow": {
         "type": "object",

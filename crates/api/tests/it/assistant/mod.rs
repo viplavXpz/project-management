@@ -5,6 +5,7 @@ mod apply;
 mod cards;
 mod chat;
 mod draft_chat;
+mod draft_updates;
 mod kit;
 mod limits;
 mod phase0;

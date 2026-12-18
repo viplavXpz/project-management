@@ -7,7 +7,7 @@
  * From web/:  npx playwright test create-project
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { pickDate } from './controls';
+import { pickDate, pickOption } from './controls';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -64,7 +64,15 @@ async function pickRange(control: Locator, start: string, end: string) {
 }
 
 const rows = (page: Page) => page.getByTestId('draft-row');
-const rowNamed = (page: Page, name: string) => rows(page).filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+const rowNamed = (page: Page, name: string) => page.locator(`[data-testid="draft-row"][data-name="${name}"]`);
+/** The plan's milestones as the screen shows them, in order. */
+const expectPlan = (page: Page, names: string[]) =>
+	expect.poll(() => rows(page).evaluateAll((all) => all.map((r) => (r as HTMLElement).dataset.name))).toEqual(names);
+/** Choose something in a milestone's "..." menu. */
+async function inMenu(page: Page, milestone: string, item: string) {
+	await page.getByRole('button', { name: `More for ${milestone}`, exact: true }).click();
+	await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
 const company = (page: Page) => page.getByRole('combobox', { name: 'Company', exact: true });
 
 /** The three things asked for. */
@@ -140,19 +148,19 @@ for (const [width, viewport] of [
 			await openNew(page);
 			const delivery = istDay(60);
 			await basics(page, 'Kestrel Films', 'Template swap', delivery);
-			await expect(rows(page).locator('strong')).toHaveText(['Layout review', 'Lighting', 'Final delivery']);
+			await expectPlan(page, ['Layout review', 'Lighting', 'Final delivery']);
 			const before = await rowNamed(page, 'Layout review').getByRole('button', { name: /^Dates of Layout review/ }).textContent();
 
 			await page.getByRole('button', { name: 'Short social' }).click();
 			await expect(page.getByRole('button', { name: 'Short social', pressed: true })).toBeVisible();
-			await expect(rows(page).locator('strong')).toHaveText(['Animation', 'Client review', 'Final delivery']);
+			await expectPlan(page, ['Animation', 'Client review', 'Final delivery']);
 			const first = rowNamed(page, 'Animation').getByRole('button', { name: /^Dates of Animation/ });
 			await expect(first).not.toHaveText(before ?? '');
 			// The usual template is not the one shown any more: no "usual" note.
 			await expect(page.getByTestId('usual-template')).toHaveCount(0);
 
 			await page.getByRole('button', { name: 'No plan template' }).click();
-			await expect(rows(page).locator('strong')).toHaveText(['Final delivery']);
+			await expectPlan(page, ['Final delivery']);
 			await expect(rowNamed(page, 'Final delivery')).toContainText('every plan ends with it');
 		});
 
@@ -176,6 +184,86 @@ for (const [width, viewport] of [
 			const lit = made.find((m) => m.name === 'Lighting')!;
 			expect([lit.planned_start, lit.planned_end]).toEqual(['2030-03-04', '2030-03-15']);
 			expect(made.find((m) => m.kind === 'delivery')?.planned_end).toBe('2030-03-29');
+		});
+
+		test('milestones are renamed, added, moved and removed before Create, each with its people @ci', async ({ page }) => {
+			await signInAs(page, seed.lead_email);
+			await openNew(page);
+			await basics(page, 'Kestrel Films', 'Own plan', '2030-03-29');
+			await expect(rowNamed(page, 'Lighting').getByRole('button', { name: /^Dates of Lighting/ })).toBeVisible();
+
+			// Someone on Lighting, then everything else moves around it.
+			const people = page.getByRole('combobox', { name: 'People on Lighting' });
+			await people.click();
+			await page.getByRole('option', { name: /^Arjun/ }).click();
+			await page.keyboard.press('Escape');
+
+			// Typing keeps its place while the preview answers.
+			const first = page.getByLabel('Name of Layout review');
+			await first.click();
+			await page.keyboard.press('End');
+			await page.keyboard.type(' one', { delay: 150 });
+			await expect(page.getByLabel('Name of Layout review one')).toBeFocused();
+			await expect(page.getByTestId('plan-changed')).toContainText('Changed from 3D product video');
+			await pickOption(rowNamed(page, 'Lighting').getByLabel('Kind of Lighting'), 'Review');
+
+			// A new one before the final delivery, named where the cursor lands; Enter does not create the project.
+			await page.getByRole('button', { name: 'Add a milestone' }).click();
+			await expect(page.getByLabel('Name of milestone 3')).toBeFocused();
+			await page.keyboard.type('Grade');
+			await page.keyboard.press('Enter');
+			await expect(page).toHaveURL(/\/projects\/new$/);
+			await expectPlan(page, ['Layout review one', 'Lighting', 'Grade', 'Final delivery']);
+			await expect(rowNamed(page, 'Grade').getByRole('button', { name: /^Dates of Grade/ })).toBeVisible();
+
+			await inMenu(page, 'Lighting', 'Move up');
+			await expectPlan(page, ['Lighting', 'Layout review one', 'Grade', 'Final delivery']);
+			await expect(rowNamed(page, 'Lighting')).toContainText('Arjun');
+			await expect(rowNamed(page, 'Layout review one')).not.toContainText('Arjun');
+			await inMenu(page, 'Layout review one', 'Remove');
+			await inMenu(page, 'Lighting', 'Add a milestone after it');
+			await expect(page.getByLabel('Name of milestone 2')).toBeFocused();
+			await page.keyboard.type('Look');
+			await expectPlan(page, ['Lighting', 'Look', 'Grade', 'Final delivery']);
+			// The final delivery stays last: it has no Remove, and nothing goes past it.
+			await page.getByRole('button', { name: 'More for Final delivery' }).click();
+			await expect(page.getByRole('menuitem')).toHaveText(['Add a milestone before it']);
+			await page.keyboard.press('Escape');
+			const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+			expect(fits, 'no sideways scrolling').toBe(true);
+
+			await page.getByRole('button', { name: 'Create project' }).click();
+			await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
+			const made = await milestonesOf(page, projectId(page));
+			expect(made.map((m) => [m.name, m.kind, (m.assignees ?? []).map((a) => a.name)])).toEqual([
+				['Lighting', 'review', ['Arjun']],
+				['Look', 'internal', []],
+				['Grade', 'internal', []],
+				['Final delivery', 'delivery', []]
+			]);
+			expect(made[3].planned_end).toBe('2030-03-29');
+		});
+
+		test('going back to the template asks first, and a milestone without a name is named before Create', async ({ page }) => {
+			await signInAs(page, seed.lead_email);
+			await openNew(page);
+			await basics(page, 'Kestrel Films', 'Back again', '2030-03-29');
+			await page.getByRole('button', { name: 'Add a milestone' }).click();
+			await expect(page.getByLabel('Name of milestone 3')).toBeFocused();
+			await page.getByRole('button', { name: 'Create project' }).click();
+			await expect(page.getByText('Give this milestone a name.')).toBeVisible();
+			await expect(page.getByLabel('Name of milestone 3')).toBeFocused();
+			await expect(page).toHaveURL(/\/projects\/new$/);
+
+			const back = page.getByTestId('plan-changed').getByRole('button', { name: 'Go back to 3D product video' });
+			await back.click();
+			await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+			await expect(rows(page)).toHaveCount(4);
+			await back.click();
+			await page.getByRole('alertdialog').getByRole('button', { name: 'Use 3D product video' }).click();
+			await expectPlan(page, ['Layout review', 'Lighting', 'Final delivery']);
+			await expect(page.getByTestId('plan-changed')).toHaveCount(0);
+			await expect(page.getByRole('button', { name: '3D product video', pressed: true })).toBeVisible();
 		});
 
 		test('a prospect becomes a client on Create', async ({ page }) => {
@@ -242,6 +330,29 @@ for (const [width, viewport] of [
 		});
 	});
 }
+
+test('after Create, the milestones are edited on the project page by a Lead, an Admin and the artist who runs it', async ({ page, playwright }) => {
+	const admin = await playwright.request.newContext({ baseURL: WEB });
+	expect((await admin.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
+	const roles = (await (await admin.get('/api/admin/roles')).json()) as { id: string; name: string }[];
+	expect((await admin.patch(`/api/admin/users/${seed.artist_user_id}`, { data: { role_id: roles.find((r) => r.name === 'Artist')!.id } })).ok()).toBeTruthy();
+	await admin.dispose();
+	for (const email of [seed.lead_email, seed.admin_email, seed.artist_email]) {
+		await signInAs(page, email);
+		await openNew(page);
+		await basics(page, 'Kestrel Films', `Edited by ${email}`, '2030-03-29');
+		await page.getByLabel('Name of Lighting').fill('Light');
+		await page.getByRole('button', { name: 'Create project' }).click();
+		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
+		await page.locator('html[data-hydrated]').waitFor();
+		await page.getByRole('button', { name: 'Edit the plan' }).click();
+		const table = page.getByTestId('plan-table');
+		await table.getByLabel('Name of Light', { exact: true }).fill('Lighting and look');
+		await table.getByRole('button', { name: 'Save plan' }).click();
+		await expect(table).toHaveCount(0);
+		expect((await milestonesOf(page, projectId(page))).map((m) => m.name), email).toEqual(['Layout review', 'Lighting and look', 'Final delivery']);
+	}
+});
 
 test('a client person is invited with the project, and a bad contact is named in place', async ({ page }) => {
 	await signInAs(page, seed.lead_email);

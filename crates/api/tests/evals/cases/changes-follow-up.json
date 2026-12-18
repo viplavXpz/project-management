@@ -1,0 +1,103 @@
+{
+  "id": "changes-follow-up",
+  "category": "changes",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "For Kestrel Foods, project 'Kestrel AR filter', delivery 5 Feb 2027. Milestones: Concept, Build, Client review, Final delivery. No template. Asha on Concept. Two review rounds.",
+    "Deliver it on 12 Feb instead, rename Concept to Storyboard and add a Lighting step after Build with Dev on it."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "none",
+    "delivery_date": "2027-02-12",
+    "milestone_names": [
+      "Storyboard",
+      "Build",
+      "Lighting",
+      "Client review",
+      "Final delivery"
+    ],
+    "people": {
+      "Storyboard": [
+        "Asha Rao"
+      ],
+      "Build": [],
+      "Lighting": [
+        "Dev Mehta"
+      ]
+    },
+    "round_limit": 2,
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel AR filter",
+            "delivery_date": "2027-02-05",
+            "template": "none",
+            "milestones": [
+              {
+                "name": "Concept",
+                "kind": "internal",
+                "people": [
+                  "Asha Rao"
+                ]
+              },
+              {
+                "name": "Build",
+                "kind": "internal"
+              },
+              {
+                "name": "Client review",
+                "kind": "review"
+              },
+              {
+                "name": "Final delivery",
+                "kind": "delivery"
+              }
+            ],
+            "round_limit": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel AR filter for Kestrel Foods, with your four milestones and two review rounds."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "delivery_date": "2027-02-12",
+            "milestone_changes": [
+              {
+                "action": "change",
+                "milestone": "Concept",
+                "new_name": "Storyboard"
+              },
+              {
+                "action": "add",
+                "milestone": "Lighting",
+                "after": "Build",
+                "add_people": [
+                  "Dev Mehta"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The draft now delivers on Fri 12 Feb 2027. Concept is called Storyboard, and Lighting follows Build with Dev on it."
+    }
+  ]
+}
