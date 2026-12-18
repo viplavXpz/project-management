@@ -81,6 +81,8 @@ pub enum HomeAction {
     SendPlan,
     /// A date-change request, prefilled from `new_date`.
     AskNewDate,
+    /// "Move dates?": the delay banner on the project page (0127), where one press moves them.
+    MoveDates,
     /// `POST …/delay-flags/{flag_id}/settle`: the dates stay as they are.
     SettleDelay,
     /// Copy a ready message; it sends nothing.
@@ -387,6 +389,8 @@ pub struct RunningProject {
     pub next: Option<NextDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery_date: Option<NaiveDate>,
+    /// The project is paused (0126): said instead of its health.
+    pub on_hold: bool,
 }
 
 /// How much a "needs you" row costs by waiting, on `today`: late first (the longest late first),

@@ -1511,7 +1511,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         } => (
             format!("{} is on hold", project.name),
             format!(
-                "We've put {} on hold from {}.{}\nWhile it's on hold you won't get reminders. When we pick it up again, we'll move the dates by the time it was paused and let you know.",
+                "We've put {} on hold from {}.{}\nWhile it's on hold you won't get reminders. We'll let you know when we pick it up again, and which dates change.",
                 project.name,
                 day(*paused_on),
                 reason
@@ -2098,7 +2098,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 project.name,
                 plural(*days, "day", "days")
             ),
-            evidence.clone(),
+            format!("{evidence}\nMove dates? The project page shows what would move."),
             None,
         ),
         F::RecordedByColleague {

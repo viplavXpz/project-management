@@ -37,6 +37,7 @@
 <PageHeader title={project.name} parent={back} {menu}>
 	{#snippet status()}
 		{#if project.archived}<Status kind="not_started" text="Archived" />
+		{:else if project.on_hold}<span data-testid="head-on-hold"><Status kind="at_risk" text="On hold" /></span>
 		{:else if project.health !== 'on_track'}<span data-testid="health"><Status kind={project.health} text={healthText(project.health, project.health_reason, today)} /></span>{/if}
 	{/snippet}
 	{#snippet meta()}

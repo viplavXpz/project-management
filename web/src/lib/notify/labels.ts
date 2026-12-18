@@ -36,8 +36,8 @@ export const CATEGORIES: Record<CategoryKey, { label: string; description: strin
 		side: 'studio'
 	},
 	client_delays: {
-		label: 'Late clients',
-		description: 'Something has waited for a client past its due day.',
+		label: 'Delays',
+		description: 'A client or a step is late, or a step is due tomorrow with nothing shared.',
 		side: 'studio'
 	},
 	clashes: { label: 'Double-booking', description: 'Someone is booked twice on the same days.', side: 'studio' },

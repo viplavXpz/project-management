@@ -83,6 +83,11 @@ pub(crate) async fn needs_facts_loaded(
         weekdays: &weekdays,
         holidays: &holidays,
     };
+    // 0126: what waits counts again from the day a paused project was picked up.
+    let pauses = crate::delays::pause_spans(conn, Some(&ids)).await?;
+    let counts_from = |project: Uuid, day: chrono::NaiveDate| {
+        domain::delays::clock_from(day, pauses.get(&project).map_or(&[], Vec::as_slice))
+    };
     let mut snapshots = plans::current_for_client_many(conn, &visible_ids).await?;
     let confirmed = plans::ever_confirmed_many(conn, &visible_ids).await?;
     let mut changes: HashMap<Uuid, Vec<ChangeWaiting>> = HashMap::new();
@@ -95,10 +100,10 @@ pub(crate) async fn needs_facts_loaded(
                 from: c.from_date,
                 to: c.to_date,
                 requested_at: c.requested_at,
-                requested_on: today_ist(c.requested_at),
+                requested_on: counts_from(project, today_ist(c.requested_at)),
                 due_on: client_due_on(
                     NeedKind::DecideDateChange,
-                    today_ist(c.requested_at),
+                    counts_from(project, today_ist(c.requested_at)),
                     None,
                     &cal,
                 ),
@@ -121,8 +126,13 @@ pub(crate) async fn needs_facts_loaded(
         let plan = match snapshots.remove(&key) {
             Some(s) if plan_waits(project_plan, &s.status) => Some(PlanWaiting {
                 version: s.version,
-                sent_on: today_ist(s.sent_at),
-                due_on: client_due_on(NeedKind::ConfirmPlan, today_ist(s.sent_at), None, &cal),
+                sent_on: counts_from(key, today_ist(s.sent_at)),
+                due_on: client_due_on(
+                    NeedKind::ConfirmPlan,
+                    counts_from(key, today_ist(s.sent_at)),
+                    None,
+                    &cal,
+                ),
                 update: confirmed.contains(&key),
             }),
             _ => None,
@@ -162,6 +172,9 @@ pub(crate) async fn needs_facts_loaded(
             changes: changes.remove(&key).unwrap_or_default(),
             reviews,
             member_caps: member_caps.remove(&key).unwrap_or_default(),
+            on_hold: pauses
+                .get(&key)
+                .is_some_and(|p| p.iter().any(|s| s.until.is_none())),
         });
     }
     Ok(out)

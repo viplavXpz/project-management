@@ -8,13 +8,14 @@
 //! - `client_late`: a review's feedback day passed and the client still holds it;
 //! - `plan_late`: a sent plan was not confirmed by its day.
 //!
-//! Each is said once: `late:{kind}:{subject}:{due}` (a new due day is new news). A paused project
+//! Only in the first two working days of it (older lateness is on the pages already), and each is
+//! said once: `late:{kind}:{subject}:{due}` (a new due day is new news). A paused project
 //! says nothing (its clock stopped), nor does an archived or delivered one. The project page's
 //! banner carries the suggestion itself; this only points at it.
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::capability::Cap;
-use domain::ids::{ProjectId, StudioId};
+use domain::ids::{MilestoneId, ProjectId, StudioId};
 use domain::needs_you::{NeedKind, client_due_on};
 use domain::notify::wording::EventFacts;
 use domain::planning::{PlanStatus, WorkStatus, due, today_ist};
@@ -35,6 +36,10 @@ pub const SCAN_AT_IST: NaiveTime = NaiveTime::from_hms_opt(9, 20, 0).unwrap();
 pub fn due_now(now: DateTime<Utc>) -> bool {
     now.with_timezone(&domain::clock::studio_tz()).time() >= SCAN_AT_IST
 }
+
+/// A thing is news for this many working days after its day: a scan that was missed is caught up,
+/// and nobody hears about what was late long before (the first scan after a release included).
+const NEWS_DAYS: u32 = 2;
 
 /// One warning to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +161,14 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
     .await?;
     let facts = db::projects::facts_all(&mut conn).await?;
     let sent = plan_sent_on(&mut conn).await?;
+    // A late step somebody already decided about (moved, kept, or asked the client) is not news.
+    let decided: std::collections::HashSet<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select subject_id, due_on from app.date_shifts where cause = 'studio_late'",
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
     let mut written = 0;
     let mut calendars: std::collections::HashMap<Uuid, crate::waiting::StudioCalendar> =
         std::collections::HashMap::new();
@@ -177,6 +190,10 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .find(|(p, _)| *p == project)
             .map(|(_, at)| client_due_on(NeedKind::ConfirmPlan, today_ist(*at), None, &cal));
         for w in warnings(ProjectId(project), f, plan_due, today, tomorrow) {
+            let old = domain::delays::working_days_after(w.due_on, today, &cal) > NEWS_DAYS;
+            if old || w.kind == "studio_late" && decided.contains(&(w.subject, w.due_on)) {
+                continue;
+            }
             let data = json!({
                 "event": "late_warning",
                 "kind": w.kind,
@@ -229,7 +246,14 @@ pub fn load(
             due_on: date(d, "due_on")?,
         },
         project: Some(p),
-        who: vec![Who::StudioHolders(Cap::DateChangeRequest)],
+        who: match (d.get("kind").and_then(Value::as_str), row.subject_id) {
+            // The day before, whoever works on the step hears it too.
+            (Some("due_tomorrow"), Some(m)) => vec![
+                Who::StudioHolders(Cap::DateChangeRequest),
+                Who::MilestonePeople(MilestoneId(m)),
+            ],
+            _ => vec![Who::StudioHolders(Cap::DateChangeRequest)],
+        },
         else_client_all: false,
         exclude: vec![],
         target: links::project_page(p),

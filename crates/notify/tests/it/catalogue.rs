@@ -1260,7 +1260,7 @@ async fn client_late_to_requesters(pool: PgPool) {
     assert_eq!(n.3, "Kestrel film: client feedback arrived 5 days late");
     assert_eq!(
         n.4,
-        "Feedback was due Fri 4 Dec and arrived Wed 9 Dec, 5 days late. Note: \"Client was travelling\""
+        "Feedback was due Fri 4 Dec and arrived Wed 9 Dec, 5 days late. Note: \"Client was travelling\"\nMove dates? The project page shows what would move."
     );
 }
 

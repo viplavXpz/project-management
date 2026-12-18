@@ -511,3 +511,115 @@ async fn a_pause_stops_the_clock_and_moves_the_dates_on_resume(pool: PgPool) {
     let late = all.iter().find(|s| s.cause == Cause::ClientLate).unwrap();
     assert_eq!(late.days, 3);
 }
+
+/// The client says no to the ask: the dates stand, and the studio is still late, so the portal
+/// suggests again (an ask by itself decides nothing).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_declined_ask_is_suggested_again(pool: PgPool) {
+    let w = w(pool).await;
+    sqlx::query(
+        "update app.milestones set status = 'done', completed_at = now() where id = any($1)",
+    )
+    .bind(vec![w.look.as_uuid(), w.grade.as_uuid()])
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let read = async || {
+        with_user(&w.db.app, w.lead, async |c| {
+            suggestions(c, w.p, d(1, 18)).await
+        })
+        .await
+        .unwrap()
+    };
+    let s = read().await.remove(0);
+    assert_eq!(s.cause, Cause::StudioLate);
+    let input = MoveInput {
+        cause: Cause::StudioLate,
+        subject: w.hero.as_uuid(),
+        days: 0,
+        scope: Scope::FromHere,
+        expected_on: s.expected_on,
+        shown: s
+            .moves
+            .iter()
+            .map(|m| (m.milestone_id, m.due_to()))
+            .collect(),
+        note: None,
+    };
+    let o = with_user(&w.db.app, w.lead, async |c| {
+        ask_client(
+            c,
+            w.p,
+            &input,
+            "A little more time, please.",
+            None,
+            w.lead,
+            t(1, 18),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let MoveOutcome::Asked { group, .. } = o else {
+        panic!("{o:?}");
+    };
+    assert!(read().await.is_empty(), "nothing more while it waits");
+    let o = with_user(&w.db.app, w.cl, async |c| {
+        decide_group(c, w.p, group, false, None, w.cl, None, t(1, 18)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(o, GroupOutcome::Decided { requests: 2 });
+    assert_eq!(w.dates(w.hero).await, (d(1, 15), Some(d(1, 15))));
+    assert_eq!(read().await.len(), 1, "still late: suggested again");
+}
+
+/// Dates kept on resume: the client's own feedback day still moves by the paused days, since
+/// their clock stood still.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_feedback_day_moves_with_the_pause_even_when_the_dates_are_kept(pool: PgPool) {
+    let w = w(pool).await;
+    let version =
+        w.s.version(NewVersion::internal(w.look, 1, w.lead))
+            .await
+            .unwrap();
+    let due = async |on: NaiveDate| {
+        sqlx::query("update app.versions set feedback_due_on = $2 where id = $1")
+            .bind(version)
+            .bind(on)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    };
+    let now_due = async || -> NaiveDate {
+        sqlx::query_scalar("select feedback_due_on from app.versions where id = $1")
+            .bind(version)
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap()
+    };
+    let hold = async |from: u32, to: u32, days: u32| {
+        with_user(&w.db.app, w.lead, async |c| {
+            pause(c, w.p, None, w.lead, t(1, from)).await
+        })
+        .await
+        .unwrap();
+        let o = with_user(&w.db.app, w.lead, async |c| {
+            resume(c, w.p, false, days, w.lead, t(1, to)).await
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(o, ResumeOutcome::Resumed { moved: false, .. }),
+            "{o:?}"
+        );
+    };
+    due(d(1, 13)).await;
+    hold(11, 14, 3).await;
+    assert_eq!(now_due().await, d(1, 18));
+    assert_eq!(w.dates(w.delivery).await, (d(1, 22), Some(d(1, 22))));
+    // Passed before the pause: it was late already, and stays so.
+    due(d(1, 14)).await;
+    hold(18, 20, 2).await;
+    assert_eq!(now_due().await, d(1, 14));
+}

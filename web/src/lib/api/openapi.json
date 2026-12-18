@@ -28039,6 +28039,7 @@
           "decide_extra_round",
           "send_plan",
           "ask_new_date",
+          "move_dates",
           "settle_delay",
           "copy_message",
           "resend_invitation",
@@ -31229,6 +31230,10 @@
               "string",
               "null"
             ]
+          },
+          "on_hold": {
+            "type": "boolean",
+            "description": "The project is on hold: no due day, \"no rush while it is on hold\"."
           },
           "plan_update": {
             "type": [
@@ -35234,6 +35239,7 @@
           "round_mode",
           "rounds_used",
           "extra_rounds",
+          "round_mode_fixed",
           "feedback_send_mode",
           "share_by",
           "qc_required",
@@ -35361,6 +35367,10 @@
           "round_mode": {
             "$ref": "#/components/schemas/RoundMode",
             "description": "How the rounds are counted (0125): shared across the project, or on each review step."
+          },
+          "round_mode_fixed": {
+            "type": "boolean",
+            "description": "The project has a round (counted or not), so `round_mode` can no longer change."
           },
           "rounds_used": {
             "type": "integer",
@@ -37850,7 +37860,8 @@
           "name",
           "client_company_name",
           "stage",
-          "health"
+          "health",
+          "on_hold"
         ],
         "properties": {
           "client_company_name": {
@@ -37889,6 +37900,10 @@
                 "$ref": "#/components/schemas/NextDate"
               }
             ]
+          },
+          "on_hold": {
+            "type": "boolean",
+            "description": "The project is paused (0126): said instead of its health."
           },
           "project_id": {
             "type": "string",
@@ -40468,7 +40483,8 @@
           "due_on",
           "days",
           "moves",
-          "asks_client"
+          "asks_client",
+          "tells_client"
         ],
         "properties": {
           "arrived_on": {
@@ -40555,6 +40571,10 @@
             "type": "string",
             "format": "uuid",
             "description": "The review version (client late) or the milestone (studio late): what a decision names."
+          },
+          "tells_client": {
+            "type": "boolean",
+            "description": "The client is emailed the new dates (they were sent a plan before)."
           }
         }
       },

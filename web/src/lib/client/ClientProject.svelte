@@ -58,9 +58,10 @@
 	const stepNames = $derived(Object.fromEntries(milestones.map((m) => [m.id, m.name])));
 	/** The review step that waits on the client, for "Feedback rounds on Look: 1 of 2 used". */
 	const waitingStep = $derived.by(() => {
-		const name = progress.needs_you.find((n) => n.kind === 'review')?.milestone_name;
-		const m = name ? milestones.find((x) => x.name === name) : undefined;
-		return m ? { id: m.id, name: m.name } : null;
+		const n = progress.needs_you.find((x) => x.kind === 'review');
+		// By the version that waits, not by a name two steps may share.
+		const step = n && review?.milestones.find((x) => x.current_version === n.version_id);
+		return n && step ? { id: step.milestone_id, name: n.milestone_name ?? '' } : null;
 	});
 	/** An extra round waits for the studio's yes: who answers it. */
 	const asked = $derived(extraWaits(progress, review) ? askWhom(contact) : '');
@@ -91,7 +92,7 @@
 
 	{#if project.on_hold}
 		<p class="late" data-testid="on-hold"><Status kind="at_risk" text="On hold since {rowDay(project.on_hold.since, today)}" />
-			<span>{project.on_hold.reason ? `${project.on_hold.reason} ` : ''}We'll let you know when we pick it up again and move the dates by the time it was paused.</span></p>
+			<span>{project.on_hold.reason ? `${project.on_hold.reason} ` : ''}We'll let you know when we pick it up again, and which dates change.</span></p>
 	{/if}
 	{#if project.late}
 		<p class="late" data-testid="late"><Status kind="at_risk" text="Running late" /> <span>{lateLine(project.late, today, project.delivery_date)}</span></p>

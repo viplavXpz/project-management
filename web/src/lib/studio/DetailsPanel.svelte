@@ -26,7 +26,7 @@
 		{ value: 'milestone', label: 'On each review step', hint: 'Every review step gets the same number' }
 	];
 	/** 0125: the way rounds are counted is fixed once the client has sent one. */
-	const modeFixed = $derived(project.rounds_used > 0);
+	const modeFixed = $derived(!!project.round_mode_fixed);
 
 	const SEND_MODES = [
 		{ value: 'any_member', label: 'Anyone at the client (default)' },

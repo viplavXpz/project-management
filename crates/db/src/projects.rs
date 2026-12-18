@@ -694,6 +694,7 @@ async fn waiting_due(
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
+    let pauses = crate::delays::pause_spans(&mut *conn, only).await?;
     let mut calendars: HashMap<Uuid, (Vec<chrono::Weekday>, Vec<NaiveDate>)> = HashMap::new();
     for (project, studio, kind, at) in rows {
         if let std::collections::hash_map::Entry::Vacant(slot) = calendars.entry(studio) {
@@ -710,9 +711,13 @@ async fn waiting_due(
         } else {
             NeedKind::DecideDateChange
         };
+        let since = domain::delays::clock_from(
+            today_ist(at),
+            pauses.get(&project).map_or(&[], Vec::as_slice),
+        );
         facts
             .waiting_due
-            .push(client_due_on(kind, today_ist(at), None, &cal));
+            .push(client_due_on(kind, since, None, &cal));
     }
     Ok(())
 }

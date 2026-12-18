@@ -114,23 +114,56 @@ for (const [width, viewport] of [
 			await go(page, `/projects/${f.project_id}`);
 			const banner = page.getByTestId('delay-suggestion').filter({ has: page.getByRole('heading', { name: /feedback on .+ late$/ }) });
 			await expect(banner).toBeVisible();
+			await banner.getByText(/^See the/).click();
 			await expect(banner.getByTestId('delay-moves')).toBeVisible();
 			await fitsTheScreen(page);
-			await banner.getByRole('button', { name: 'Move dates' }).click();
+			await banner.getByRole('button', { name: 'Move dates now' }).click();
 			await expect(page.getByText(/Dates moved\./).first()).toBeVisible();
 			await expect(page.getByTestId('delay-suggestion').filter({ has: page.getByRole('heading', { name: /feedback on .+ late$/ }) })).toHaveCount(0);
 		});
+
+		test('the studio is late: the client approves the new dates with one press', async ({ page }) => {
+			// The fixture is built on the seed's studio and Lead.
+			const seed = await page.request.post(`${API}/api/test/seed`);
+			expect(seed.ok()).toBeTruthy();
+			const { lead_email } = (await seed.json()) as { lead_email: string };
+			const made = await page.request.post(`${API}/api/test/client-home-fixture`, { data: { size: 'big' } });
+			expect(made.ok()).toBeTruthy();
+			const { long_run, client_lead_email } = (await made.json()) as { long_run: string; client_lead_email: string };
+			await signInAs(page, lead_email);
+			await go(page, `/projects/${long_run}`);
+			const banner = page.locator('[data-testid="delay-suggestion"][data-cause="studio_late"]');
+			await banner.getByRole('button', { name: /^Ask .+ to approve…$/ }).click();
+			const dialog = page.getByRole('dialog', { name: /^New date for / });
+			await dialog.getByLabel(/^Why, for /).fill('The render farm needs two more days.');
+			await fitsTheScreen(page);
+			await dialog.getByRole('button', { name: /^Ask .+ to approve$/ }).click();
+			await expect(dialog).toHaveCount(0);
+			await expect(page.getByText(/^Asked .+ to approve the new dates\./).first()).toBeVisible();
+			// Asked: not suggested again while it waits.
+			await expect(banner).toHaveCount(0);
+
+			await signInAs(page, client_lead_email);
+			await go(page, `/projects/${long_run}`);
+			const group = page.getByTestId('date-change-group');
+			await expect(group).toHaveCount(1);
+			await expect(group).toContainText('The render farm needs two more days.');
+			await fitsTheScreen(page);
+			await group.getByRole('button', { name: 'Approve the new dates' }).click();
+			await expect(group).toHaveCount(0);
+		});
+
+		test('Create offers rounds on each review step, and the plan rows say them', async ({ page, request }) => {
+			const seed = await request.post(`${API}/api/test/seed`);
+			expect(seed.ok()).toBeTruthy();
+			const { lead_email } = (await seed.json()) as { lead_email: string };
+			await signInAs(page, lead_email);
+			await go(page, '/projects/new');
+			await page.getByTestId('draft-settings').getByRole('button', { name: /^Change/ }).click();
+			await pickOption(page.getByLabel('How review rounds are counted'), 'On each review step');
+			await expect(page.getByTestId('draft-settings')).toContainText('3 review rounds on each review step');
+			await expect(page.getByTestId('row-rounds').first()).toContainText('3 review rounds');
+			await fitsTheScreen(page);
+		});
 	});
 }
-
-test('Create offers rounds on each review step, and the plan rows say them', async ({ page, request }) => {
-	const seed = await request.post(`${API}/api/test/seed`);
-	expect(seed.ok()).toBeTruthy();
-	const { lead_email } = (await seed.json()) as { lead_email: string };
-	await signInAs(page, lead_email);
-	await go(page, '/projects/new');
-	await page.getByTestId('draft-settings').getByRole('button', { name: /^Change/ }).click();
-	await pickOption(page.getByLabel('How review rounds are counted'), 'On each review step');
-	await expect(page.getByTestId('draft-settings')).toContainText('3 review rounds on each review step');
-	await expect(page.getByTestId('row-rounds').first()).toContainText('3 review rounds');
-});

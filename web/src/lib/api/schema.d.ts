@@ -8620,7 +8620,7 @@ export interface components {
          *     row's button.
          * @enum {string}
          */
-        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
+        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "move_dates" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
         /** @description One project card's server side: the progress line and the count of items waiting. */
         HomeProjectView: {
             /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
@@ -9695,6 +9695,8 @@ export interface components {
             key: string;
             kind: components["schemas"]["NeedKind"];
             milestone_name?: string | null;
+            /** @description The project is on hold: no due day, "no rush while it is on hold". */
+            on_hold?: boolean;
             /** @description The plan was confirmed before: this is an update to it. */
             plan_update?: boolean | null;
             /** Format: int32 */
@@ -11076,6 +11078,8 @@ export interface components {
             round_limit: number;
             /** @description How the rounds are counted (0125): shared across the project, or on each review step. */
             round_mode: components["schemas"]["RoundMode"];
+            /** @description The project has a round (counted or not), so `round_mode` can no longer change. */
+            round_mode_fixed: boolean;
             /**
              * Format: int32
              * @description Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
@@ -11951,6 +11955,8 @@ export interface components {
             health_reason?: null | components["schemas"]["HealthReasonView"];
             name: string;
             next?: null | components["schemas"]["NextDate"];
+            /** @description The project is paused (0126): said instead of its health. */
+            on_hold: boolean;
             /** Format: uuid */
             project_id: string;
             stage: components["schemas"]["Stage"];
@@ -12911,6 +12917,8 @@ export interface components {
              * @description The review version (client late) or the milestone (studio late): what a decision names.
              */
             subject: string;
+            /** @description The client is emailed the new dates (they were sent a plan before). */
+            tells_client: boolean;
         };
         Suppressed: {
             at: string;

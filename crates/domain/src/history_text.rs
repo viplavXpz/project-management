@@ -148,11 +148,9 @@ pub fn line(kind: &str, facts: &Value) -> String {
         }
         "review_reopened" => with_reason(format!("Review of {} reopened", milestone(f)), f),
         // 0128: the studio's delay rows.
-        "dates_shifted" if text(f, "cause") == Some("studio_late") => format!(
-            "Dates moved by {} from {}",
-            plural(int(f, "days").unwrap_or(0), "working day", "working days"),
-            milestone(f)
-        ),
+        "dates_shifted" if text(f, "cause") == Some("studio_late") => {
+            format!("Dates updated from {}", milestone(f))
+        }
         "dates_shifted" => format!(
             "Dates moved by {} after the feedback on {}",
             plural(int(f, "days").unwrap_or(0), "working day", "working days"),

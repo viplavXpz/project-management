@@ -126,6 +126,14 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/home/studio", &["get"]),
         ("/api/projects/{id}/overview", &["get"]),
         ("/api/projects/{id}/delay-flags/{fid}/settle", &["post"]),
+        // 0125-0128: delays and pauses.
+        ("/api/projects/{id}/delays", &["get"]),
+        ("/api/projects/{id}/delays/move", &["post"]),
+        ("/api/projects/{id}/delays/keep", &["post"]),
+        ("/api/projects/{id}/delays/ask", &["post"]),
+        ("/api/projects/{id}/pause", &["post"]),
+        ("/api/projects/{id}/resume", &["post"]),
+        ("/api/date-changes/groups/{group}/decide", &["post"]),
         // AI helper.
         ("/api/assistant/chat", &["post"]),
         ("/api/assistant/status", &["get"]),
@@ -234,6 +242,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "qc_required",
             "round_limit",
             "round_mode",
+            "round_mode_fixed",
             "rounds_used",
             "share_by",
             "stage",

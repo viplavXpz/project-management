@@ -149,6 +149,45 @@ pub async fn open_pauses(
     Ok(rows.into_iter().map(|(p, on, r)| (p, (on, r))).collect())
 }
 
+/// The pauses of each project the caller sees (or of `only`), for what counts days.
+pub async fn pause_spans(
+    conn: &mut PgConnection,
+    only: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, Vec<PauseSpan>>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate, Option<NaiveDate>)> = sqlx::query_as(
+        "select project_id, paused_on, resumed_on from app.project_pauses \
+         where $1::uuid[] is null or project_id = any($1) order by project_id, paused_on",
+    )
+    .bind(only)
+    .fetch_all(conn)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<PauseSpan>> = HashMap::new();
+    for (project, from, until) in rows {
+        out.entry(project)
+            .or_default()
+            .push(PauseSpan { from, until });
+    }
+    Ok(out)
+}
+
+/// The working days already moved or kept for each late review version of `projects` (studio).
+pub async fn decided_for_versions(
+    conn: &mut PgConnection,
+    projects: &[Uuid],
+) -> Result<HashMap<Uuid, u32>, sqlx::Error> {
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "select subject_id, sum(days) from app.date_shifts \
+         where project_id = any($1) and cause = 'client_late' group by subject_id",
+    )
+    .bind(projects)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(v, days)| (v, u32::try_from(days).unwrap_or(u32::MAX)))
+        .collect())
+}
+
 fn spans(pauses: &[PauseRow]) -> Vec<PauseSpan> {
     pauses
         .iter()
@@ -187,6 +226,8 @@ pub struct Suggestion {
     pub blocked: Option<&'static str>,
     /// Studio late on agreed dates: the client approves the move (owner answer 2).
     pub asks_client: bool,
+    /// The client was sent a plan, so they are told when one of their dates moves.
+    pub tells_client: bool,
 }
 
 /// Days decided for one subject so far: `(moved or kept, by due day)`.
@@ -195,7 +236,10 @@ async fn decided(
     project: ProjectId,
 ) -> Result<Vec<(String, Uuid, NaiveDate, i32)>, sqlx::Error> {
     sqlx::query_as(
-        "select cause, subject_id, due_on, days from app.date_shifts where project_id = $1",
+        // An ask decides nothing by itself: while it waits the pending request holds the
+        // suggestion back, and when the client says no the studio is still late.
+        "select cause, subject_id, due_on, days from app.date_shifts \
+         where project_id = $1 and outcome <> 'asked'",
     )
     .bind(project.as_uuid())
     .fetch_all(conn)
@@ -234,6 +278,10 @@ async fn late_arrivals(
                 f.expected_on as expected, f.arrived_on as arrived \
          from app.client_delay_flags f join app.versions v on v.id = f.version_id \
          where f.project_id = $1 and f.source = 'auto' and f.settled_at is null \
+           and not exists (select 1 from app.date_change_requests r \
+                           where r.project_id = f.project_id and r.requested_at >= f.created_at) \
+           and not exists (select 1 from app.plan_snapshots s \
+                           where s.project_id = f.project_id and s.sent_at >= f.created_at) \
          order by f.arrived_on, f.id",
     )
     .bind(project.as_uuid())
@@ -362,6 +410,7 @@ impl Ground {
                 && moves
                     .iter()
                     .any(|s| s.kind.client_facing() && s.agreed_from.is_some()),
+            tells_client: self.ever_sent && moves.iter().any(|s| s.kind.client_facing()),
             moves,
             before_delivery,
         })
@@ -445,27 +494,26 @@ impl Ground {
             ever_confirmed: self.ever_confirmed,
             on_hold: false,
         };
-        let late = studio_late(&pf, today);
-        if let Some(m) = late
-            .first()
-            .and_then(|pos| self.milestones.iter().find(|m| m.position == *pos))
-        {
+        // One already decided about (kept) or asked about does not hide the next.
+        let undecided = studio_late(&pf, today)
+            .into_iter()
+            .filter_map(|pos| self.milestones.iter().find(|m| m.position == pos))
+            .find(|m| {
+                let due = m.agreed_date.unwrap_or(m.planned_end);
+                !self.pending.contains(&m.id.as_uuid())
+                    && self.covered(Cause::StudioLate, m.id.as_uuid(), Some(due)) == 0
+            });
+        if let Some(m) = undecided {
             let due = m.agreed_date.unwrap_or(m.planned_end);
-            let asked = self.pending.contains(&m.id.as_uuid());
-            let covered = self.covered(Cause::StudioLate, m.id.as_uuid(), Some(due));
-            if !asked && covered == 0 {
-                let soonest = shift_working(today, 1, &cal);
-                let expected = self
-                    .expected
-                    .filter(|e| *e > due && *e >= today)
-                    .unwrap_or(soonest);
-                let days = working_days_after(due, expected, &cal);
-                if let Some(mut s) =
-                    self.suggestion(Cause::StudioLate, m.id.as_uuid(), m, due, days)
-                {
-                    s.expected_on = Some(expected);
-                    out.push(s);
-                }
+            let soonest = shift_working(today, 1, &cal);
+            let expected = self
+                .expected
+                .filter(|e| *e > due && *e >= today)
+                .unwrap_or(soonest);
+            let days = working_days_after(due, expected, &cal);
+            if let Some(mut s) = self.suggestion(Cause::StudioLate, m.id.as_uuid(), m, due, days) {
+                s.expected_on = Some(expected);
+                out.push(s);
             }
         }
         out
@@ -760,7 +808,8 @@ pub async fn move_dates(
         now,
     )
     .await?;
-    if input.cause == Cause::ClientLate {
+    // Fewer days than suggested leave the rest to decide.
+    if input.cause == Cause::ClientLate && days == s.days {
         settle_flag(conn, input.subject, by, now).await?;
     }
     let names: HashMap<Uuid, String> = g
@@ -1442,10 +1491,11 @@ pub async fn resume(
     if plan.days != shown_days {
         return Ok(ResumeOutcome::Changed { days: plan.days });
     }
-    let moved = move_dates && !plan.moves.is_empty();
-    if moved && let Some(code) = plan.blocked {
+    // Never "resumed" without the move the person asked for.
+    if move_dates && let Some(code) = plan.blocked {
         return Ok(ResumeOutcome::Refused(code));
     }
+    let moved = move_dates && !plan.moves.is_empty();
     let Some(g) = ground(conn, project, today).await? else {
         return Ok(ResumeOutcome::NotFound);
     };
@@ -1463,26 +1513,6 @@ pub async fn resume(
             now,
         )
         .await?;
-        // Open feedback days move with the plan (nothing counted against the client meanwhile).
-        let open: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
-            "select v.id, v.feedback_due_on from app.versions v \
-             join app.milestones m on m.id = v.milestone_id \
-             where v.project_id = $1 and v.feedback_due_on is not null and m.status <> 'done' \
-               and v.deleted_at is null",
-        )
-        .bind(project.as_uuid())
-        .fetch_all(&mut *conn)
-        .await?;
-        for (v, due) in open {
-            if due < plan.pause.paused_on {
-                continue;
-            }
-            sqlx::query("update app.versions set feedback_due_on = $2 where id = $1")
-                .bind(v)
-                .bind(shift_working(due, plan.days, &cal))
-                .execute(&mut *conn)
-                .await?;
-        }
         shift = Some(
             insert_shift(
                 conn,
@@ -1504,6 +1534,29 @@ pub async fn resume(
             )
             .await?,
         );
+    }
+    if plan.days > 0 {
+        // The client's clock stood still: a feedback day that had not passed yet moves by the paused
+        // days, whether or not the plan's dates do.
+        let open: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+            "select v.id, v.feedback_due_on from app.versions v \
+             join app.milestones m on m.id = v.milestone_id \
+             where v.project_id = $1 and v.feedback_due_on is not null and m.status <> 'done' \
+               and v.deleted_at is null",
+        )
+        .bind(project.as_uuid())
+        .fetch_all(&mut *conn)
+        .await?;
+        for (v, due) in open {
+            if due < plan.pause.paused_on {
+                continue;
+            }
+            sqlx::query("update app.versions set feedback_due_on = $2 where id = $1")
+                .bind(v)
+                .bind(shift_working(due, plan.days, &cal))
+                .execute(&mut *conn)
+                .await?;
+        }
     }
     sqlx::query(
         "update app.project_pauses set resumed_on = $2, resumed_at = $3, resumed_by = $4, \

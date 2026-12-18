@@ -774,6 +774,30 @@ async fn a_late_answer_stays_until_somebody_decides(pool: PgPool) {
         row[0]["new_date"]["suggested_date"], "2026-12-02",
         "25 Nov + 2 has passed"
     );
+    // 0127: on a review version the project page suggests the move: the row leads there.
+    let version: Uuid = sqlx::query_scalar(
+        "select id from app.versions where milestone_id = $1 and deleted_at is null limit 1",
+    )
+    .bind(look.as_uuid())
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    let on_version = async |v: Option<Uuid>| {
+        sqlx::query("update app.client_delay_flags set version_id = $2 where id = $1")
+            .bind(first)
+            .bind(v)
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+    };
+    on_version(Some(version)).await;
+    let row = w.needs("client_late").await;
+    assert_eq!(
+        row[0]["actions"],
+        json!(["move_dates", "settle_delay"]),
+        "{row:?}"
+    );
+    on_version(None).await;
     let uri = format!("/api/projects/{}/delay-flags", w.w.beta);
 
     // Who may not ask for a date may not settle either; a client never finds the route.
