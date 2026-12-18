@@ -1403,11 +1403,21 @@ async fn a_rep_sets_only_their_own_job_title_and_phone(pool: PgPool) {
         let s = s.to_string();
         let g = &g;
         async move {
-            g.req(Method::PUT, "/api/sales/email/profile", &s, None, Some(body))
-                .await
+            g.req(
+                Method::PUT,
+                "/api/sales/email/profile",
+                &s,
+                None,
+                Some(body),
+            )
+            .await
         }
     };
-    let res = put(&a, json!({ "job_title": " Sales   lead ", "phone": "+44 20 7946 0958" })).await;
+    let res = put(
+        &a,
+        json!({ "job_title": " Sales   lead ", "phone": "+44 20 7946 0958" }),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::OK);
     let out = body_json(res).await;
     assert_eq!(out["job_title"], "Sales lead");
@@ -1424,7 +1434,10 @@ async fn a_rep_sets_only_their_own_job_title_and_phone(pool: PgPool) {
     let res = g
         .req(Method::GET, "/api/sales/email/profile", &b, None, None)
         .await;
-    assert_eq!(body_json(res).await, json!({ "job_title": null, "phone": null }));
+    assert_eq!(
+        body_json(res).await,
+        json!({ "job_title": null, "phone": null })
+    );
     // Bad input is refused with the field, and nothing is changed.
     let res = put(&a, json!({ "job_title": "Sales lead", "phone": "12345" })).await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -1439,5 +1452,8 @@ async fn a_rep_sets_only_their_own_job_title_and_phone(pool: PgPool) {
     // Empty clears both.
     let res = put(&a, json!({})).await;
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(body_json(res).await, json!({ "job_title": null, "phone": null }));
+    assert_eq!(
+        body_json(res).await,
+        json!({ "job_title": null, "phone": null })
+    );
 }
