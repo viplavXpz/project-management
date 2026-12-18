@@ -667,7 +667,7 @@ impl W {
     }
 
     /// The Lead changes the plan and does not send it: "Hero film review" is renamed and the
-    /// review "Extra cut" added.
+    /// review "Extra cut" added (before Delivery, which stays last).
     async fn change_the_plan(&self) {
         with_user(&self.db.app, self.lead, async |c| {
             let o = db::milestones::update(
@@ -691,8 +691,8 @@ impl W {
                 &db::milestones::MilestoneInput {
                     name: "Extra cut",
                     kind: MilestoneKind::Review,
-                    planned_start: d(1, 25),
-                    planned_end: d(1, 26),
+                    planned_start: d(1, 18),
+                    planned_end: d(1, 19),
                 },
                 t(12, 3),
             )
@@ -709,23 +709,14 @@ impl W {
 
     /// "Move dates" on the client's late answer; what the screen said of the client's email.
     async fn move_for_the_late_answer(&self) -> bool {
-        let all = with_user(&self.db.app, self.lead, async |c| {
+        let s = with_user(&self.db.app, self.lead, async |c| {
             suggestions(c, self.p, d(1, 7)).await
         })
         .await
-        .unwrap();
-        let Some(s) = all.iter().find(|s| s.cause == Cause::ClientLate) else {
-            let facts: serde_json::Value = sqlx::query_scalar(
-                "select jsonb_build_object( \
-                     'flags', (select jsonb_agg(to_jsonb(f)) from app.client_delay_flags f), \
-                     'sent', (select jsonb_agg(s.sent_at) from app.plan_snapshots s), \
-                     'steps', (select jsonb_agg(to_jsonb(m)) from app.milestones m))",
-            )
-            .fetch_one(&self.db.admin)
-            .await
-            .unwrap();
-            panic!("the late answer is suggested: {all:?} {facts}");
-        };
+        .unwrap()
+        .into_iter()
+        .find(|s| s.cause == Cause::ClientLate)
+        .expect("the late answer is suggested");
         let input = MoveInput {
             cause: Cause::ClientLate,
             subject: s.subject,
