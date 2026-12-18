@@ -195,6 +195,7 @@ for (const [width, viewport] of [
 			// Someone on Lighting, then everything else moves around it.
 			const people = page.getByRole('combobox', { name: 'People on Lighting' });
 			await people.click();
+			await people.pressSequentially('Arj');
 			await page.getByRole('option', { name: /^Arjun/ }).click();
 			await page.keyboard.press('Escape');
 

@@ -241,6 +241,10 @@ impl Plan {
                     draft.delivery_date = d.end;
                     marks.insert("delivery_date".into());
                 }
+                // Said as one day, it stays one day wherever it moves.
+                if d.start.is_some() && d.start == d.end {
+                    d.length_days = Some(1);
+                }
                 (d.start, d.end) = (None, None);
                 self.rows.push(d);
             }
