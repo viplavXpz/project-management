@@ -4,7 +4,7 @@
  * part. Where both changed the same part, what is on the screen stays and the part is named, so
  * the page can say so: nothing goes in silence. Pure, so the unit tests run it in Node.
  */
-import { isBlankPerson, peopleOn, requestOf, type DraftClientPerson, type DraftMilestone, type DraftPlanRow, type ProjectDraft } from './draft';
+import { alignDelivery, isBlankPerson, peopleOn, requestOf, type DraftClientPerson, type DraftMilestone, type DraftPlanRow, type ProjectDraft } from './draft';
 
 /** A draft as it is stored: what Create would send, without the stored draft's own id. */
 export function storable(d: ProjectDraft): ProjectDraft {
@@ -68,7 +68,7 @@ export function mergeDrafts(base: ProjectDraft, mine: ProjectDraft, theirs: Proj
 	if (people.clash) kept.push('client_people');
 	const plan = mergePlan(base, mine, theirs, templateRows);
 	Object.assign(out, plan.draft);
-	return { draft: out as ProjectDraft, kept: [...kept, ...plan.kept] };
+	return { draft: alignDelivery(out as ProjectDraft), kept: [...kept, ...plan.kept] };
 }
 
 /** Both sides' people at the client: the screen's, and those the other side added. */

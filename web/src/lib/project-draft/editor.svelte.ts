@@ -17,7 +17,7 @@
  * **The plan's rows** have a key each (`rows`), which goes with a row when it is renamed or moved:
  * a field being typed in stays the same field when an answer comes.
  */
-import { about, onRows, onScreen, planMatches, requestOf, type DraftIssue, type DraftPlanRow, type DraftPreview, type DraftSuggestion, type PlanEdit, type ProjectDraft } from './draft';
+import { about, alignDelivery, onRows, onScreen, planMatches, requestOf, type DraftIssue, type DraftPlanRow, type DraftPreview, type DraftSuggestion, type PlanEdit, type ProjectDraft } from './draft';
 import { filledByHelper, fillOf, moveFill, partName, type HelperDraft, type HelperFill } from './helper';
 import { mergeDrafts, same, storable, type TemplateRows } from './merge';
 
@@ -280,7 +280,7 @@ export class DraftEditor {
 	}
 
 	#changed(next: ProjectDraft, { typing = false }: { typing?: boolean }): void {
-		this.draft = next;
+		this.draft = alignDelivery(next);
 		this.refused = [];
 		this.#saveSoon();
 		this.#cancelTimer();

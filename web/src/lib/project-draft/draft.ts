@@ -85,6 +85,23 @@ export function rowOf(field: string): number | null {
 
 // ---- edits -------------------------------------------------------------------------------------
 
+/**
+ * The final delivery's own dates, when it has any (a plan described with them), follow the delivery
+ * date: one date, never two. One day stays one day.
+ */
+export function alignDelivery(d: ProjectDraft): ProjectDraft {
+	const day = d.delivery_date;
+	if (!day || !d.milestones?.some((m) => m.kind === 'delivery' && (m.start || m.end) && m.end !== day)) return d;
+	return {
+		...d,
+		milestones: d.milestones.map((m) => {
+			if (m.kind !== 'delivery' || !(m.start || m.end)) return m;
+			const start = m.start === m.end ? day : m.start && m.start <= day ? m.start : null;
+			return { ...m, start, end: day };
+		})
+	};
+}
+
 /** Another plan template (`null`: none): the plan is the template's again, its people too. */
 export function setTemplate(d: ProjectDraft, id: string | null): ProjectDraft {
 	const next: ProjectDraft = { ...d, template_id: id };

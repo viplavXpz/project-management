@@ -668,9 +668,17 @@ async fn a_listed_plan_has_one_final_delivery_on_the_delivery_date(pool: PgPool)
     assert_eq!(kinds, ["internal", "internal", "delivery"]);
     assert_eq!(now["draft"]["delivery_date"], "2027-02-26");
     assert_eq!(now["preview"]["ready"], true, "{now}");
-    // The delivery date moves it: the row holds no day of its own.
-    save(&w, &id, |d| d["delivery_date"] = json!("2027-03-05")).await;
-    assert_eq!(opened(&w, &id).await["preview"]["ready"], true);
+    // The delivery date moves it.
+    follow_up(
+        &w,
+        &body,
+        "deliver 5 March",
+        json!({ "delivery_date": "2027-03-05" }),
+    )
+    .await;
+    let now = opened(&w, &id).await;
+    assert_eq!(now["preview"]["ready"], true, "{now}");
+    assert_eq!(now["preview"]["plan"][2]["end"], "2027-03-05");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

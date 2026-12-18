@@ -1051,7 +1051,10 @@ pub(crate) async fn evaluate(
         weekdays: &calendar.weekdays,
         holidays: &holidays,
     };
-    let row_dates: Vec<RowDates> = rows.iter().map(|r| r.dates).collect();
+    let mut row_dates: Vec<RowDates> = rows.iter().map(|r| r.dates).collect();
+    if explicit_rows && template.is_none() {
+        row_dates = plan::with_lengths(&row_dates);
+    }
     let dated: Vec<Option<plan::Dated>> = match delivery {
         Some(d) if crate::scope::check_date(d).is_ok() => {
             let (dated, too_soon) = plan::date_rows(&row_dates, today, d, &cal);
