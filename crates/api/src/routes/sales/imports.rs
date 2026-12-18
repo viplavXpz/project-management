@@ -1327,7 +1327,9 @@ fn choices(reason: &str, matches: usize) -> Vec<Decision> {
         return vec![Skip];
     }
     let mut out = Vec::new();
-    if reason != Some(domain::sales::imports::ReviewReason::BadNumber) && matches > 0 {
+    // A client's contact who fits two leads is not merged into a guess.
+    let guess = reason == Some(domain::sales::imports::ReviewReason::ClientContact) && matches > 1;
+    if reason != Some(domain::sales::imports::ReviewReason::BadNumber) && matches > 0 && !guess {
         out.push(Merge);
         if reason == Some(domain::sales::imports::ReviewReason::MovedCompany) {
             out.push(MoveCompany);

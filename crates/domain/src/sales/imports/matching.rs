@@ -280,6 +280,7 @@ impl MappedRow {
 #[derive(Debug, Clone, Default)]
 pub struct LookupIndex {
     people: Vec<ExistingPerson>,
+    by_id: HashMap<Uuid, usize>,
     by_email: HashMap<String, Vec<usize>>,
     by_phone: HashMap<String, Vec<usize>>,
     by_apollo: HashMap<String, Vec<usize>>,
@@ -324,12 +325,13 @@ impl LookupIndex {
 
     /// Add a person (or replace the one with the same id).
     pub fn add(&mut self, person: ExistingPerson) {
-        if let Some(i) = self.people.iter().position(|p| p.id == person.id) {
+        if let Some(i) = self.by_id.get(&person.id).copied() {
             self.people[i] = person;
             self.reindex();
             return;
         }
         let i = self.people.len();
+        self.by_id.insert(person.id, i);
         self.index_one(i, &person);
         self.people.push(person);
     }
@@ -370,7 +372,7 @@ impl LookupIndex {
     }
 
     pub fn person(&self, id: Uuid) -> Option<&ExistingPerson> {
-        self.people.iter().find(|p| p.id == id)
+        self.by_id.get(&id).map(|&i| &self.people[i])
     }
 
     pub fn len(&self) -> usize {

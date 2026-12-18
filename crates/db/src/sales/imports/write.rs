@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
+use domain::sales::imports::company_moved;
 use domain::sales::imports::{
     By, CompanyWrite, Decision, ExistingCompany, ExistingPerson, FieldWrite, LookupIndex,
     MappedRow, Mapping, Plan, PreviewCounts, Remembered, ReviewReason, SkipReason,
@@ -892,6 +893,16 @@ pub async fn create_person(
     .await?;
     add_remarks_note(conn, ctx, id, row).await?;
 
+    // The company they joined, as it is called here (not as the row writes it): a later row of
+    // the batch is compared with it.
+    let (company_name, company_website) = match company {
+        Some(c) => sqlx::query_as("select name, website from app.companies where id = $1")
+            .bind(c)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or((row.company_name.clone(), row.website.clone())),
+        None => (None, None),
+    };
     index.add(ExistingPerson {
         id,
         name,
@@ -899,16 +910,8 @@ pub async fn create_person(
         status: def.code,
         owner_id: owner,
         company_id: company,
-        company_name: if company.is_some() {
-            row.company_name.clone()
-        } else {
-            None
-        },
-        company_website: if company.is_some() {
-            row.website.clone()
-        } else {
-            None
-        },
+        company_name,
+        company_website,
         apollo_id: row.apollo_id.clone(),
         apollo_person_id: row.apollo_person_id.clone(),
         job_title: row.job_title.clone(),
@@ -1046,11 +1049,13 @@ pub async fn merge_into(
     {
         // The person's own company is the row's (by name and site): it takes the row's facts
         // where it has none, so an Apollo list imported again fills the companies made before.
-        let known: Option<(String, Option<String>)> =
-            sqlx::query_as("select name, website from app.companies where id = $1")
-                .bind(have)
-                .fetch_optional(&mut *conn)
-                .await?;
+        // Never a client's: its record stays as the studio wrote it.
+        let known: Option<(String, Option<String>)> = sqlx::query_as(
+            "select name, website from app.companies where id = $1 and client_since is null",
+        )
+        .bind(have)
+        .fetch_optional(&mut *conn)
+        .await?;
         if let Some((cname, website)) = known
             && company_matches(&cname, website.as_deref(), name, row.website.as_deref())
         {
@@ -1158,8 +1163,9 @@ pub const ISSUE_ROWS_KEPT: usize = 5;
 /// What the preview counting needs to carry from chunk to chunk.
 #[derive(Debug, Default)]
 pub struct PreviewState {
-    /// What earlier chunks would have created, so a person twice in the file counts once as new.
-    pub seen: HashSet<String>,
+    /// What earlier rows would have created, so a person twice in the file counts once as new:
+    /// each key with the company (name, site) the file first had them at.
+    pub seen: HashMap<String, (Option<String>, Option<String>)>,
     pub issues: HashMap<String, i64>,
     /// The first few row numbers (in the file) behind each issue, so the page can name them.
     pub issue_rows: HashMap<String, Vec<i32>>,
@@ -1221,7 +1227,27 @@ pub async fn count_chunk(
             }
             Plan::Create { no_number: true } => c.no_number += 1,
             Plan::Create { no_number: false } => {
-                if keys.iter().any(|k| state.seen.contains(k)) {
+                // Twice in the file at two companies: the import asks, as for a known lead (a
+                // number alone does not say the person moved).
+                let moved = keys
+                    .iter()
+                    .filter(|k| !k.starts_with("phone:"))
+                    .find_map(|k| state.seen.get(k))
+                    .is_some_and(|(name, site)| {
+                        company_moved(
+                            name.as_deref(),
+                            site.as_deref(),
+                            row.company_name.as_deref(),
+                            row.website.as_deref(),
+                        )
+                    });
+                if moved {
+                    c.review += 1;
+                    *state
+                        .review_reasons
+                        .entry(ReviewReason::MovedCompany.as_str())
+                        .or_default() += 1;
+                } else if keys.iter().any(|k| state.seen.contains_key(k)) {
                     c.repeats += 1;
                     c.in_file += 1;
                 } else {
@@ -1229,7 +1255,12 @@ pub async fn count_chunk(
                 }
             }
         }
-        state.seen.extend(keys);
+        for k in keys {
+            state
+                .seen
+                .entry(k)
+                .or_insert_with(|| (row.company_name.clone(), row.website.clone()));
+        }
     }
     Ok(())
 }
@@ -1504,6 +1535,9 @@ pub fn review_words(reason: &str, incoming: &MappedRow, matches: &[PersonBrief])
         .is_some_and(|s| s != p.status && !matches!(s, "RE" | "UNKNOWN"))
     {
         out.push_str(" The file also has a different status; the lead keeps its own.");
+    }
+    if incoming.raw_email.is_some() {
+        out.push_str(" The email in the file cannot be read and is left out.");
     }
     out
 }

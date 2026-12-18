@@ -1127,6 +1127,11 @@ async fn a_rep_gets_404_everywhere(pool: PgPool) {
         (Method::GET, format!("/api/sales/imports/{id}/review"), None),
         (
             Method::POST,
+            format!("/api/sales/imports/{id}/review/close-safe"),
+            None,
+        ),
+        (
+            Method::POST,
             format!("/api/sales/imports/{id}/review/27"),
             Some(json!({ "decision": "skip" })),
         ),

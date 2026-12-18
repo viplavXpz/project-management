@@ -161,6 +161,8 @@ pub async fn decide(
         Decision::Skip => true,
         // A row the database refused cannot be saved from here either.
         Decision::Create => reason != ReviewReason::CreateFailed,
+        // A client's contact who fits two leads is not merged into a guess.
+        Decision::Merge if reason == ReviewReason::ClientContact => people_ids.len() == 1,
         Decision::Merge => reason != ReviewReason::BadNumber && !people_ids.is_empty(),
         Decision::MarkRepeat => reason == ReviewReason::MatchesTwoPeople && people_ids.len() >= 2,
         Decision::MoveCompany => reason == ReviewReason::MovedCompany && !people_ids.is_empty(),
@@ -412,6 +414,9 @@ struct Waiting {
     people: Vec<Uuid>,
 }
 
+/// How many waiting rows are looked at again per read.
+const SAFE_CHUNK: usize = 1000;
+
 /// The waiting rows that [`safe_to_close`] lets close without a person looking. `lock`: take
 /// them for update (to close them); the count reads without locking, so it works in a
 /// read-only transaction.
@@ -445,24 +450,28 @@ async fn safe_rows(
         .collect();
     // Looked at again as things are now: a row that has waited (or was raised before a doubt
     // existed) may be a moved person, a client's contact or fit two leads today.
-    let index = load_index(conn, job.studio(), &mapped).await?;
     let mut out = Vec::new();
-    for ((n, _, reason, matches), row) in rows.into_iter().zip(mapped) {
+    let mut index = LookupIndex::new();
+    for (i, ((n, _, reason, matches), row)) in rows.into_iter().zip(&mapped).enumerate() {
+        if i % SAFE_CHUNK == 0 {
+            let chunk = &mapped[i..mapped.len().min(i + SAFE_CHUNK)];
+            index = load_index(conn, job.studio(), chunk).await?;
+        }
         let Some(reason) = reason.as_deref().and_then(ReviewReason::parse) else {
             continue;
         };
-        let people = index.review_matches(&row);
+        let people = index.review_matches(row);
         let still_safe = people == matches
-            && match plan(&row, &index, true) {
+            && match plan(row, &index, true) {
                 Plan::Review(r) => r == ReviewReason::StatusWouldChange,
                 Plan::Merge { person, .. } => people == [person],
                 _ => false,
             };
-        if still_safe && safe_to_close(reason, people.len(), &row) {
+        if still_safe && safe_to_close(reason, people.len(), row) {
             out.push(Waiting {
                 n,
                 reason,
-                row,
+                row: row.clone(),
                 people,
             });
         }

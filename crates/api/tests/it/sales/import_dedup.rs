@@ -1002,3 +1002,149 @@ async fn a_clients_company_is_joined_by_name_and_site_together(pool: PgPool) {
         3
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_company_is_not_filled_by_an_apollo_list_imported_twice(pool: PgPool) {
+    let contact = json!({
+        "id": "c-1", "first_name": "Asha", "last_name": "One", "email": "asha@one.example",
+        "mobile_phone": "+91 98765 00651",
+        "organization": { "name": "Brightleaf Appliances", "website_url": "https://brightleaf.example",
+            "city": "Pune", "country": "India", "founded_year": 2004, "naics_codes": ["33522"] }
+    });
+    let fake = FakeApollo::new().with_list("l1", "Clients", vec![contact]);
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake)));
+    let client =
+        l.h.studio
+            .client_company("Brightleaf Appliances")
+            .await
+            .unwrap();
+    sqlx::query("update app.companies set website = 'brightleaf.example' where id = $1")
+        .bind(client.as_uuid())
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    for (name, created) in [("One", 1), ("Two", 0)] {
+        let (_, p) = l.preview_apollo(&l.lead, "l1").await;
+        let v = l.import_staged(&p, name).await;
+        assert_eq!(
+            (v["created"].as_i64(), v["review"].as_i64()),
+            (Some(created), Some(0)),
+            "{v}"
+        );
+    }
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.companies c join app.sales_people p on p.company_id = c.id \
+             where c.id = '{}' and c.location is null and c.country is null and c.founded_year is null \
+               and c.naics_code is null",
+            client.as_uuid()
+        ))
+        .await,
+        1
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_person_at_two_companies_in_one_file_waits_and_undo_takes_them_back(pool: PgPool) {
+    let l = setup(pool).await;
+    let (_, p) = l
+        .upload(
+            &l.lead,
+            "two.csv",
+            csv(&[
+                "Anita Rao,98765 00661,anita@two.example,Acme,,,,,",
+                "Anita Rao,98765 00661,anita@two.example,Beta Works,,,,,",
+            ]),
+        )
+        .await;
+    assert_eq!(
+        (
+            p["counts"]["new"].as_i64(),
+            p["counts"]["review"].as_i64(),
+            p["counts"]["in_file"].as_i64()
+        ),
+        (Some(1), Some(1), Some(0)),
+        "{p}"
+    );
+    let v = l.import_staged(&p, "Two").await;
+    assert_eq!(
+        (v["created"].as_i64(), v["review"].as_i64()),
+        (Some(1), Some(1)),
+        "{v}"
+    );
+    let token = v["id"].as_str().unwrap();
+    let (st, d) = decide(&l, token, 3, "move_company").await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    assert_eq!(company_of(&l, "Anita Rao").await, ["Beta Works"]);
+    let (st, r) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/undo"),
+            &l.lead,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        (r["removed"].as_i64(), r["kept"].as_i64()),
+        (Some(1), Some(0)),
+        "{r}"
+    );
+    assert_eq!(l.count("select count(*) from app.companies").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn close_safe_looks_again_at_rows_that_have_waited(pool: PgPool) {
+    let l = setup(pool).await;
+    let moved = existing(&l, "Moved Since", "CB", Some("moved@wait.example"), None).await;
+    existing(&l, "Client Since", "CB", Some("client@wait.example"), None).await;
+    existing(&l, "Still Safe", "CB", Some("safe@wait.example"), None).await;
+    let v = l
+        .import(
+            "wait.csv",
+            csv(&[
+                "Moved Since,,moved@wait.example,Acme,,,,,Not interested",
+                "Client Since,,client@wait.example,Acme,,,,,Not interested",
+                "Still Safe,,safe@wait.example,Acme,,,,,Not interested",
+            ]),
+            "Wait",
+            false,
+        )
+        .await;
+    let token = v["id"].as_str().unwrap();
+    assert_eq!(review_page(&l, token).await["safe_count"], 3);
+    // While they wait, one gets another company and one becomes a client's contact.
+    sqlx::query(
+        "with c as (insert into app.companies (studio_id, name) values ($1, 'Beta Works') returning id) \
+         update app.sales_people set company_id = (select id from c) where id = $2",
+    )
+    .bind(l.w.studio.as_uuid())
+    .bind(moved)
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let client = l.h.studio.client_company("Some Client").await.unwrap();
+    l.h.studio
+        .client(client, "Client Since", "client@wait.example")
+        .await
+        .unwrap();
+    assert_eq!(review_page(&l, token).await["safe_count"], 1);
+    let (_, r) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/review/close-safe"),
+            &l.lead,
+            None,
+        )
+        .await;
+    assert_eq!(r["closed"], 1, "{r}");
+    assert_eq!(
+        review_page(&l, token).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
