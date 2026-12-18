@@ -9,7 +9,7 @@
  */
 import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
-import { addMilestone, chooseFrom, openMilestone, openPeople, openSaid, panelOf, recordSaid, rowOf, said } from './studio-helpers';
+import { addMilestone, chooseFrom, newRow, openMilestone, openPeople, openSaid, pressSaid, recordSaid, rowOf, said } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
 
 test.use({ baseURL: WEB });
@@ -154,16 +154,15 @@ test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ p
 	await open(page, `/projects/${id}`);
 	// Nothing to send or to record yet.
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
-	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
+	await pressSaid(page);
 	await expect(said(page)).toContainText('Nothing waits for an answer');
 	await page.keyboard.press('Escape');
 
 	await addMilestone(page, { name: 'Storyboard', kind: 'review', start: '2030-04-01', end: '2030-04-05' });
 	await expect(rowOf(page, 'Storyboard')).toBeVisible();
-	await page.getByRole('button', { name: 'Close New milestone' }).click();
 	await page.getByRole('button', { name: 'Send plan' }).click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(planRegion(page)).toContainText('The plan needs its final delivery milestone first.');
+	await expect(page.getByTestId('before-sent')).toContainText('The plan needs its final delivery milestone first.');
 	// Recording says the same beside the answer and sends nothing.
 	const dialog = await openSaid(page);
 	await dialog.getByRole('radio', { name: PLAN }).check();
@@ -179,7 +178,7 @@ test('recording_from_draft_needs_the_right_to_send_too', async ({ page, playwrig
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
 	// A Draft: nothing to send (no right) and nothing to record (needs the right to send as well).
-	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
+	await pressSaid(page);
 	await expect(said(page)).toContainText('Nothing waits for an answer');
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
@@ -199,11 +198,12 @@ test('a_project_nobody_can_sign_in_to_nudges_to_record_and_defaults_to_record', 
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	await expect(planRegion(page).getByTestId('record-nudge')).toContainText('Nobody at Kestrel Films can sign in to confirm.');
+	await expect(page.getByTestId('before-sent')).toContainText('Nobody at Kestrel Films can sign in to confirm');
 
 	// Record the confirmation; then the question about a date starts on "They already agreed".
 	await recordSaid(await openSaid(page), [PLAN], 'Call');
-	await expect(planRegion(page).getByTestId('record-nudge')).toHaveCount(0);
+	await expect(page.getByTestId('before-sent')).toHaveCount(0);
+	await expect(page.getByTestId('record-nudge')).toHaveCount(0);
 
 	await chooseFrom(page, 'Final delivery', 'Ask for a new date');
 	const dialog = page.getByRole('dialog', { name: 'New date for Final delivery' });
@@ -219,7 +219,7 @@ test('with_a_client_who_can_confirm_the_form_still_starts_on_ask', async ({ page
 	await fixture(page, 'request_pending');
 	await open(page);
 	// Riya can confirm, so nothing nudges and the form asks in the portal.
-	await expect(planRegion(page).getByTestId('record-nudge')).toHaveCount(0);
+	await expect(page.getByTestId('record-nudge')).toHaveCount(0);
 	await chooseFrom(page, 'Final delivery', 'Withdraw request');
 	await page.getByRole('dialog').getByRole('button', { name: 'Withdraw request' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Request withdrawn' })).toBeVisible();
@@ -238,14 +238,14 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 		'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
 	);
 	await page.getByTestId('project-tab-overview').click();
-	await planRegion(page).getByRole('button', { name: 'Send plan' }).click();
+	await page.getByTestId('before-sent').getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
 	await expect(
 		page.getByTestId('toast').filter({
 			hasText: 'Nobody at the client can confirm in the portal. A studio lead can record their confirmation when they agree.'
 		})
 	).toBeVisible();
-	await expect(planRegion(page).getByTestId('record-nudge')).toHaveCount(0);
+	await expect(page.getByTestId('record-nudge')).toHaveCount(0);
 });
 
 test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ page, browser }) => {
@@ -314,9 +314,9 @@ test('the_internal_kind_says_clients_see_its_name_and_status', async ({ page }) 
 	await fixture(page, 'draft_no_client');
 	await open(page);
 	await page.getByRole('button', { name: 'Add milestone' }).click();
-	const add = panelOf(page);
+	const add = newRow(page);
 	await expect(add).not.toContainText('Clients see this name and its status');
-	await pickOption(add.getByLabel('Kind'), 'Internal');
+	await pickOption(add.getByLabel(/^Kind of /), 'Internal');
 	await expect(add).toContainText('Clients see this name and its status');
 	// The panel of an internal milestone says it too; a client one does not.
 	await expect(await openMilestone(page, 'Modelling')).toContainText('Clients see this name and its status');

@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
-import { chooseFrom, panelOf } from './studio-helpers';
+import { panelOf } from './studio-helpers';
 import { pickOption } from './controls';
 
 // Plan 4 Slice E (E3), redesign W1: what the studio's feedback board did, in the review room (the old
@@ -151,7 +151,7 @@ test('mark_round_not_counted_updates_counts_everywhere', async ({ page }) => {
 	// The project page shows the same history line.
 	await page.goto(`/projects/${f.project_id}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await chooseFrom(page.locator('header'), 'Review fixture', 'Review rounds');
+	await page.getByTestId('project-settings').getByRole('button', { name: 'See the rounds' }).click();
 	await expect(panelOf(page)).toContainText('not counted');
 });
 

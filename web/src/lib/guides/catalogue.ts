@@ -40,7 +40,7 @@ export const GUIDES: GuideDef[] = [
 		when: 'Use when someone wants the client to see and confirm the project plan (its milestones and dates).',
 		needs: 'plan.send',
 		steps: [
-			{ page: PROJECT, target: 'send-plan', text: 'When the milestones and dates are right, press Send plan. The client is asked to confirm it.' }
+			{ page: PROJECT, target: 'send-plan', text: 'This list says what the plan still lacks. When it is right, press Send plan: the client is asked to confirm it.' }
 		]
 	},
 	{
@@ -62,7 +62,7 @@ export const GUIDES: GuideDef[] = [
 			{
 				page: PROJECT,
 				target: 'assign',
-				text: 'Press the people on a milestone (it says "Not assigned · Assign" when it has none) and tick the artists who work on it. It saves as you pick.'
+				text: 'Press the people of a milestone and tick the artists who work on it. It saves when you close the list. On a phone, press the milestone first.'
 			}
 		]
 	},
@@ -72,7 +72,7 @@ export const GUIDES: GuideDef[] = [
 		when: 'Use when the client agreed, asked for a change or gave feedback by phone or message, and the studio needs it in the portal.',
 		needs: 'client_decision.record',
 		steps: [
-			{ page: PROJECT, target: 'record-decision', text: "Press Record the client's answer to record what the client told you.", waitFor: 'click' },
+			{ page: PROJECT, target: 'record-decision', text: "Press Record the client's answer to record what the client told you. Before the plan is sent it is under “…” here.", waitFor: 'click' },
 			{ page: PROJECT, target: 'said-record', text: 'Choose what they said, then press the button at the bottom to record it. It stays in the history.' }
 		]
 	},
@@ -82,7 +82,7 @@ export const GUIDES: GuideDef[] = [
 		when: 'Use when a milestone needs a new start or end day.',
 		needs: 'milestone.edit',
 		steps: [
-			{ page: PROJECT, target: 'milestone-dates', text: 'Press the dates of the milestone and choose the new first and last day.' }
+			{ page: PROJECT, target: 'milestone-dates', text: 'Press the dates of the milestone and choose the new first and last day. On a phone, press the milestone first.' }
 		]
 	},
 	{

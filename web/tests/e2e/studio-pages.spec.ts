@@ -6,7 +6,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { reviewFixture, seed as reseed, signInAs } from './review-helpers';
-import { chooseFrom, openMilestone, openSaid, recordSaid, rowOf, said } from './studio-helpers';
+import { chooseFrom, openMilestone, openSaid, pickRange, recordSaid, rowOf, said } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
 
 test.use({ baseURL: WEB });
@@ -178,47 +178,50 @@ test('new_project_to_plan_sent_takes_four_presses', async ({ page }) => {
 	expect(`${mail.subject} ${mail.text}`).toContain('Bottle film');
 });
 
-test('the_plan_table_saves_several_rows_at_once_and_names_a_refused_one', async ({ page }) => {
+test('rows_save_one_by_one_a_refused_one_says_why_and_give_all_names_one_person', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Edit the plan' }).click();
-	const table = page.getByTestId('plan-table');
-	await table.getByLabel('Name of Modelling').fill('Model');
-	await pickDate(table.getByLabel('Layout review ends'), '2030-03-08');
-	await table.getByRole('button', { name: 'Save plan' }).click();
-	// The start lies after the end: the row is named and nothing is saved.
-	await expect(table.getByRole('alert')).toContainText('Layout review:');
-	expect((await (await page.request.get(`/api/projects/${seed.project_visible}/milestones`)).json())[0].name).toBe('Modelling');
+	const names = async () => ((await (await page.request.get(`/api/projects/${seed.project_visible}/milestones`)).json()) as { name: string }[]).map((m) => m.name);
+	// Leaving the field saves the name, with Undo.
+	await rowOf(page, 'Modelling').getByLabel('Name of Modelling').fill('Model');
+	await page.keyboard.press('Tab');
+	await expect(toast(page, 'Renamed to Model')).toBeVisible();
+	expect((await names())[0]).toBe('Model');
+	// A refusal: the old name again, and why, under its own row only.
+	await page.route('**/api/projects/*/milestones/*', (route) =>
+		route.request().method() === 'PATCH' ? route.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"milestone_done"}' }) : route.continue()
+	);
+	const layout = rowOf(page, 'Layout review');
+	await layout.getByLabel('Name of Layout review').fill('Layout');
+	await page.keyboard.press('Enter');
+	await expect(layout.getByRole('alert')).toContainText('“Layout” was not saved.');
+	await expect(layout.getByLabel('Name of Layout review')).toHaveValue('Layout review');
+	await expect(rowOf(page, 'Model').getByRole('alert')).toHaveCount(0);
+	await page.unroute('**/api/projects/*/milestones/*');
 
-	await pickDate(table.getByLabel('Layout review ends'), '2030-03-13');
-	await pickOption(table.getByLabel('Give all to'), 'Arjun');
-	await table.getByRole('button', { name: 'Add milestone' }).click();
-	await page.keyboard.type('Colour');
+	// "Give all to…" is one save for the open milestones, and can be undone.
+	await page.getByRole('button', { name: /^Give all to…/ }).click();
+	await page.getByRole('dialog', { name: 'Give all to' }).getByRole('button', { name: /^Arjun/ }).click();
 	const [put] = await Promise.all([
 		page.waitForRequest((r) => r.url().endsWith('/plan/table')),
-		table.getByRole('button', { name: 'Save plan' }).click()
+		page.getByRole('button', { name: 'Give all to Arjun', exact: true }).click()
 	]);
 	expect(put.method()).toBe('PUT');
-	await expect(toast(page, 'Plan saved.')).toBeVisible();
-	await expect(page.getByTestId('milestone')).toHaveCount(4);
-	await expect(page.getByTestId('milestone').nth(2)).toContainText('Colour');
 	await expect(rowOf(page, 'Model')).toContainText('Arjun');
-	await expect(rowOf(page, 'Layout review')).toContainText('13 Mar 2030');
+	await expect(rowOf(page, 'Final delivery')).toContainText('Arjun');
+	await toast(page, 'All open milestones are Arjun’s.').getByRole('button', { name: 'Undo' }).click();
+	await expect(rowOf(page, 'Model')).toContainText('Nobody on it yet');
 
-	// Leaving with changes asks; a sent plan warns before it goes back to draft.
+	// A sent plan asks before the one change that takes it back; "no" changes nothing.
 	expect((await page.request.post(`/api/projects/${seed.project_visible}/plan/send`)).ok()).toBeTruthy();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await page.getByRole('button', { name: 'Edit the plan' }).click();
-	await table.getByLabel('Name of Layout review').fill('Layout');
-	await page.getByRole('link', { name: 'History' }).click();
-	await page.getByRole('button', { name: 'Keep editing' }).click();
-	await table.getByRole('button', { name: 'Save plan' }).click();
+	await layout.getByLabel('Name of Layout review').fill('Layout');
+	await page.keyboard.press('Enter');
 	await expect(page.getByRole('dialog')).toContainText('Change the plan sent to the client?');
 	await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-	await table.getByRole('button', { name: 'Cancel' }).click();
-	await page.getByRole('button', { name: 'Close without saving' }).click();
-	await expect(rowOf(page, 'Layout review')).toBeVisible();
+	await expect(layout.getByLabel('Name of Layout review')).toHaveValue('Layout review');
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+	expect(await names()).toContain('Layout review');
 });
 
 test('the_project_head_stays_put_on_every_tab_and_people_opens_in_place', async ({ page }) => {
@@ -245,33 +248,36 @@ test('the_project_head_stays_put_on_every_tab_and_people_opens_in_place', async 
 	await open(page, `${base}?open=people`);
 	await expect(page).toHaveURL(new RegExp(`${base}/people$`));
 	await open(page, `${base}/history`);
-	// "Client said…" opens here too; the rare things in "..." open on the overview.
+	// "Client said…" opens here too, and "..." is the overview's: putting it on hold opens there.
 	await expect(await openSaid(page)).toContainText('Alpha');
 	await page.keyboard.press('Escape');
-	await chooseFrom(page, 'Alpha', 'Project details');
-	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'Project details', exact: true })).toBeVisible();
+	await chooseFrom(page, 'Alpha', 'Put the project on hold');
+	await expect(page.getByRole('dialog', { name: 'Put the project on hold?' })).toBeVisible();
 	expect(new URL(page.url()).pathname).toBe(base);
 });
 
-test('a_later_end_in_the_plan_table_asks_the_client_like_the_row_does', async ({ page }) => {
+test('a_later_end_in_the_row_asks_the_client_and_an_earlier_one_saves', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	// The plan is confirmed: Layout review is agreed for 14 Mar 2030.
 	expect((await page.request.post(`${API}/api/test/decisions-fixture`, { data: { project_id: seed.project_visible, state: 'sent' } })).ok()).toBeTruthy();
 	await open(page, `/projects/${seed.project_visible}`);
 	await recordSaid(await openSaid(page), [/^Yes to the plan/], 'Call');
-	await page.getByRole('button', { name: 'Edit the plan' }).click();
-	const table = page.getByTestId('plan-table');
+	const row = rowOf(page, 'Layout review');
+	await expect(row).toContainText('Agreed with the client');
+	const dates = row.getByRole('button', { name: /^Dates of Layout review/ });
+	const start = ((await (await page.request.get(`/api/projects/${seed.project_visible}/milestones`)).json()) as { name: string; planned_start: string }[]).find((m) => m.name === 'Layout review')!.planned_start;
 	// A day after the agreed one can be chosen: it becomes the question to the client, and the
 	// row keeps its date until they answer.
-	await pickDate(table.getByLabel('Layout review ends'), '2030-03-18');
+	await pickRange(dates, start, '2030-03-18');
 	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
 	await expect(ask).toContainText('Agreed now: Thu 14 Mar 2030');
 	await expect(ask).toContainText('18 Mar 2030');
 	await ask.getByRole('button', { name: 'Cancel' }).click();
-	await expect(table.getByLabel('Layout review ends')).toContainText('14 Mar 2030');
+	await expect(dates).toContainText('14 Mar 2030');
 	// An earlier day is the studio's own to change.
-	await pickDate(table.getByLabel('Layout review ends'), '2030-03-12');
-	await expect(table.getByLabel('Layout review ends')).toContainText('12 Mar 2030');
+	await pickRange(dates, start, '2030-03-12');
+	await expect(dates).toContainText('12 Mar 2030');
+	await expect(toast(page, 'Dates saved')).toBeVisible();
 });
 
 test('old_addresses_open_the_right_thing', async ({ page }) => {
@@ -361,9 +367,9 @@ test('undo_takes_back_a_date_changed_in_the_row', async ({ page }) => {
 	await toast(page, 'Dates saved').getByRole('button', { name: 'Undo' }).click();
 	await expect(dates).toContainText('Fri 1 Mar 2030 to Fri 8 Mar 2030');
 	await chooseFrom(page, 'Modelling', 'Move down');
-	await expect(page.getByTestId('milestone').first()).toContainText('Layout review');
+	await expect(page.getByTestId('milestone').first()).toHaveAttribute('data-name', 'Layout review');
 	await toast(page, 'Order saved.').getByRole('button', { name: 'Undo' }).click();
-	await expect(page.getByTestId('milestone').first()).toContainText('Modelling');
+	await expect(page.getByTestId('milestone').first()).toHaveAttribute('data-name', 'Modelling');
 });
 
 test('fix_wave_projects_count_note_beside_plan_and_no_sideways_scroll_on_a_phone', async ({ page }) => {
@@ -381,7 +387,8 @@ test('fix_wave_projects_count_note_beside_plan_and_no_sideways_scroll_on_a_phone
 	const note = (await page.getByTestId('client-note').boundingBox())!;
 	expect(note.y, 'the note is under the plan line').toBeGreaterThan(status.y);
 	expect(note.y - (status.y + status.height), 'close under it').toBeLessThan(30);
-	expect(Math.abs(note.x - status.x), 'lined up').toBeLessThan(2);
+	const heading = (await page.locator('#plan h2').boundingBox())!;
+	expect(Math.abs(note.x - heading.x), 'lined up').toBeLessThan(2);
 	// A phone: the note goes under the plan line, and no project tab scrolls the page sideways.
 	await page.setViewportSize({ width: 390, height: 800 });
 	for (const tab of ['', '/versions', '/files', '/history']) {

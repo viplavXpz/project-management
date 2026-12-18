@@ -16,7 +16,8 @@ Live at studio.xperie.nz, used by real clients and sales reps.
 | Gmail, WhatsApp, Gemini and so on, each with a fake | `crates/providers/src/` |
 | New-project draft: preview, create, the helper's drafts | `crates/api/src/draft/`, `routes/project_draft.rs`, `web/src/lib/project-draft/` |
 | AI helper: chat, tools, cards | `crates/api/src/assistant/`, `routes/assistant/`, `crates/domain/src/assistant/`, `web/src/lib/assistant/` |
-| Project page, studio side / client side | `web/src/lib/studio/ProjectPage.svelte` / `web/src/lib/client/` |
+| Project page, studio side / client side | `web/src/lib/studio/ProjectPage.svelte` (the plan: `PlanPart`, `PlanRow`; "…": `project-menu.svelte.ts`) / `web/src/lib/client/` |
+| A milestone's fields, shared by Create and the project page | `web/src/lib/plan/MilestoneFields.svelte` |
 | Sales: lead page, Today, imports, email, calls | `web/src/lib/sales/{people,day,imports,google,calls}/` |
 | Page widths, sidebar | `web/src/routes/(app)/+layout.svelte` |
 | Kit, tokens, the words we use | `web/src/lib/ui/`, `web/src/lib/theme/tokens.css`, `docs/ui-components.md`, `docs/glossary.md` |

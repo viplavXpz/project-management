@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
-import { chooseFrom, openMilestone, panelOf, recordSaid, rowOf, said } from './studio-helpers';
+import { chooseFrom, openMilestone, openSettings, recordSaid, rowOf, said } from './studio-helpers';
 
 // Plan 4 Slice D (SD3): review milestones follow the review (share, approval, Lead reopen), the
 // project's turn and rounds on every surface, and final masters released only after approval of
@@ -61,7 +61,7 @@ test('approve_completes_review_and_project_shows_done @ci', async ({ page }) => 
 	expect(res.ok()).toBeTruthy();
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	await chooseFrom(page.locator('header'), 'Review fixture', 'Review rounds');
+	await page.getByTestId('project-settings').getByRole('button', { name: 'See the rounds' }).click();
 	await expect(summary(page).getByTestId('review-summary-row')).toContainText(/Approved \d+ \w+/);
 	// Finished milestones fold away.
 	await page.getByRole('button', { name: 'Show 1 finished' }).click();
@@ -107,12 +107,12 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared', round_limit: 0 });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	await chooseFrom(page.locator('header'), 'Review fixture', 'Project details');
+	const settings = await openSettings(page);
 	await expect(page.getByLabel('Who can send feedback')).toContainText('Anyone at the client (default)');
 	await page.getByLabel('Who can send feedback').click();
 	await expect(page.getByRole('option', { name: 'Only client leads' })).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(panelOf(page)).toContainText('Every review round needs your OK');
+	await expect(settings).toContainText('Every review round needs your OK');
 	await open(page, '/projects/new');
 	await page.getByRole('button', { name: 'Change the settings' }).click();
 	await page.getByLabel('Review rounds included').fill('0');

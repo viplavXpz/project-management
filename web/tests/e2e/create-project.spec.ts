@@ -6,6 +6,7 @@
  *
  * From web/:  npx playwright test create-project
  */
+import { rowOf } from './studio-helpers';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pickDate, pickOption } from './controls';
 import { API, WEB } from './stack';
@@ -129,7 +130,10 @@ for (const [width, viewport] of [
 			expect(made.map((m) => m.name)).toEqual(['Layout review', 'Lighting', 'Final delivery']);
 			expect(made[2].planned_end).toBe('2030-03-29');
 			// The project page says what is left: nobody on the work, nobody at the client, the plan.
-			await expect(page.getByTestId('left-to-do')).toHaveText('Left to do: nobody on 2 milestones, no client person, plan not sent.');
+			const before = page.getByTestId('before-sent');
+			await expect(before.getByTestId('before-item').filter({ hasText: 'Nobody is on 2 milestones' })).toContainText('Layout review and Lighting');
+			await expect(before.getByTestId('before-item').filter({ hasText: 'Nobody at Kestrel Films can sign in to confirm' }).getByRole('button', { name: 'Add a person' })).toBeVisible();
+			await expect(before.getByRole('button', { name: 'Send plan' })).toBeVisible();
 		});
 
 		test('changing the plan template redraws the dates', async ({ page }) => {
@@ -346,11 +350,10 @@ test('after Create, the milestones are edited on the project page by a Lead, an 
 		await page.getByRole('button', { name: 'Create project' }).click();
 		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
 		await page.locator('html[data-hydrated]').waitFor();
-		await page.getByRole('button', { name: 'Edit the plan' }).click();
-		const table = page.getByTestId('plan-table');
-		await table.getByLabel('Name of Light', { exact: true }).fill('Lighting and look');
-		await table.getByRole('button', { name: 'Save plan' }).click();
-		await expect(table).toHaveCount(0);
+		// The same field as on Create, saved on leaving it.
+		await page.getByLabel('Name of Light', { exact: true }).fill('Lighting and look');
+		await page.keyboard.press('Tab');
+		await expect(rowOf(page, 'Lighting and look')).toBeVisible();
 		expect((await milestonesOf(page, projectId(page))).map((m) => m.name), email).toEqual(['Layout review', 'Lighting and look', 'Final delivery']);
 	}
 });
@@ -369,7 +372,7 @@ test('a client person is invited with the project, and a bad contact is named in
 	await expect(person.getByRole('alert')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Create project' }).click();
 	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
-	await expect(page.getByTestId('left-to-do')).not.toContainText('no client person');
+	await expect(page.getByTestId('before-sent')).toContainText('Maya Shah is added');
 });
 
 test('each client person has fields named by their place', async ({ page }) => {

@@ -10,6 +10,7 @@
 	import MilestoneFields from '$lib/plan/MilestoneFields.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import type { DayRange, Option } from '$lib/ui/types';
+	import { KIND_HINT } from './milestones';
 	import { askPlanChange } from './plan-change';
 
 	let { projectId, planStatus, today, hasDelivery, first, dirty = $bindable(false), onclose }: {
@@ -119,12 +120,13 @@
 		}}
 		onpeople={() => {}}
 	>
+		{#snippet underName()}<span>{KIND_HINT[kind]}</span>{/snippet}
 		{#snippet peopleNote()}<span class="dim">Once it is added</span>{/snippet}
 		{#snippet underDates()}{#if name.trim() && !dates.start}<span class="dim">It is added when it has dates</span>{/if}{/snippet}
 	</MilestoneFields>
 	<div class="acts">
 		{#if held}<button type="button" class="btn quiet small" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined} onclick={save}>Add it</button>{/if}
-		<button type="button" class="btn quiet small" onclick={onclose}>Cancel<span class="sr-only"> the new milestone</span></button>
+		<button type="button" class="btn quiet small" onmousedown={(e) => e.preventDefault()} onclick={onclose}>Cancel<span class="sr-only"> the new milestone</span></button>
 	</div>
 	{#if message}<p class="msg" role="alert">{message}</p>{/if}
 </li>

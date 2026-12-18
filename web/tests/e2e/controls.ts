@@ -44,19 +44,23 @@ export async function pickDate(control: Locator, ymd: string): Promise<void> {
 		await control.fill(ymd);
 		return;
 	}
-	const [year, month] = ymd.split('-').map(Number);
 	await control.click();
-	const page = control.page();
-	const calendar = page.locator('.ui-cal');
+	const calendar = control.page().locator('.ui-cal');
+	await showMonth(calendar, ymd);
+	await calendar.locator(`.ui-cal__day[data-value="${ymd}"]`).click();
+}
+
+/** Turn an open calendar to the month of a day. */
+export async function showMonth(calendar: Locator, ymd: string): Promise<void> {
+	const [year, month] = ymd.split('-').map(Number);
 	const heading = calendar.locator('.ui-cal__heading');
 	await heading.waitFor();
 	for (let step = 0; step < 240; step++) {
 		const [name, y] = ((await heading.textContent()) ?? '').trim().split(/\s+/);
-		if (!MONTHS.includes(name)) throw new Error(`pickDate: cannot read the calendar heading "${name} ${y}"`);
+		if (!MONTHS.includes(name)) throw new Error(`showMonth: cannot read the calendar heading "${name} ${y}"`);
 		const shown = Number(y) * 12 + MONTHS.indexOf(name);
 		const wanted = year * 12 + (month - 1);
 		if (shown === wanted) break;
 		await calendar.locator('.ui-cal__nav').nth(shown < wanted ? 1 : 0).click();
 	}
-	await calendar.locator(`.ui-cal__day[data-value="${ymd}"]`).click();
 }

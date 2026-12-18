@@ -48,14 +48,14 @@ test('Settings: the old addresses scroll to Settings and open it', async ({ page
 	}
 });
 
-test('Settings: someone without the right sees the line and no way to change it', async ({ page }) => {
+test('Settings: not there for someone who may change none of them; the rounds stay in "…"', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const settings = page.getByTestId('project-settings');
-	await expect(settings.getByRole('list', { name: 'Settings' })).toBeVisible();
-	await settings.getByRole('button', { name: /^Change/ }).click();
-	// An artist on their own project may share, but not rename it or switch the watermark.
-	await expect(settings.getByTestId('project-watermark')).toHaveCount(0);
+	await expect(page.getByTestId('project-brief')).toBeVisible();
+	await expect(page.getByTestId('project-settings')).toHaveCount(0);
+	await page.locator('header.ph').getByRole('button', { name: /^More for / }).click();
+	await page.getByRole('menuitem', { name: 'Review rounds' }).click();
+	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'Review rounds' })).toBeVisible();
 });
 
 test('Brief: the note is shown to the studio, changed, and never reaches the client', async ({ page, browser }) => {

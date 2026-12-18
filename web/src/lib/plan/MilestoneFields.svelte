@@ -20,6 +20,7 @@
 		invalid = false,
 		disabled = false,
 		quietKind = false,
+		guides = false,
 		kind,
 		kinds,
 		kindNote,
@@ -50,6 +51,8 @@
 		disabled?: boolean;
 		/** The kind as small text beside what follows it, instead of a field of its own. */
 		quietKind?: boolean;
+		/** The walk-throughs point at these dates and people (the project page). */
+		guides?: boolean;
 		kind: string;
 		/** The kinds to choose from; null: it cannot change, and `kindNote` says what it is. */
 		kinds: Option[] | null;
@@ -112,7 +115,7 @@
 		{@render underName?.()}
 	{/if}
 </div>
-<div class="dates">
+<div class="dates" data-guide={guides ? 'milestone-dates' : undefined}>
 	{#if dates}
 		<DateRangePicker
 			{disabled}
@@ -126,7 +129,7 @@
 	{:else}{@render datesNote?.()}{/if}
 	{@render underDates?.()}
 </div>
-<div class="who">
+<div class="who" data-guide={guides ? 'assign' : undefined}>
 	{#if people}
 		{#if pick === 'list'}
 			<PickList multiple look="field" label="People on {label}" text={peopleText} placeholder="Choose people" values={people} {options} {disabled} onpick={onpeople} />

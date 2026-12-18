@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
-import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
+import { addMilestone, chooseFrom, newRow, openMilestone, openPeople, openSettings, panelOf, pickPeople, rowOf } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
@@ -78,7 +78,7 @@ test('a second click while a save runs sends nothing more and is not reported as
 		await held;
 		await route.continue();
 	});
-	await chooseFrom(page, 'Alpha', 'Client delays');
+	await page.getByTestId('project-settings').getByRole('button', { name: /^See or add one/ }).click();
 	await pickDate(page.getByLabel('Expected on'), '2030-03-04');
 	await pickDate(page.getByLabel('Arrived on'), '2030-03-06');
 	const record = panelOf(page).locator('button[type="submit"]');
@@ -251,9 +251,8 @@ test('the new-milestone kind the person chose survives a reload of the page data
 	await addMilestone(page, { name: 'Storyboard', kind: 'review', start: '2030-03-02', end: '2030-03-05' });
 	await expect(rowOf(page, 'Storyboard')).toBeVisible();
 	// With no final delivery yet a new form offers one by default…
-	await page.getByRole('button', { name: 'Close New milestone' }).click();
 	await page.getByRole('button', { name: 'Add milestone' }).click();
-	const kind = panelOf(page).getByLabel('Kind');
+	const kind = newRow(page).getByLabel(/^Kind of /);
 	await expect(kind).toContainText('Final delivery');
 	// …but once the person picks a kind, reloads (any save, anyone's) never change it back.
 	await pickOption(kind, 'Review');
@@ -440,12 +439,10 @@ test('after adding a task, focus is where the next one is typed', async ({ page 
 test('after saving project details, focus is not at the top of the page', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await chooseFrom(page, 'Alpha', 'Project details');
-	const details = panelOf(page);
+	const details = await openSettings(page);
 	await details.getByLabel('Project name').fill('Alpha renamed');
 	await page.keyboard.press('Enter');
 	await expect(toast(page, 'Project details saved')).toBeVisible();
-	await expect(details).toHaveCount(0);
 	await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(false);
 });
 
@@ -475,7 +472,7 @@ test('closing a panel with typed text asks first, and two fast edits of one row 
 	await page.getByRole('button', { name: 'Keep editing' }).click();
 	await expect(panel.getByLabel('Name')).toHaveValue('Modelling, long name typed');
 	// Another row asks too.
-	await rowOf(page, 'Layout review').locator('.name button').click();
+	await rowOf(page, 'Layout review').getByTestId('open-milestone').click();
 	await page.getByRole('button', { name: 'Close without saving' }).click();
 	await expect(panel.getByRole('heading', { name: 'Layout review' })).toBeVisible();
 

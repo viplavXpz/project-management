@@ -6,7 +6,7 @@
 
 <article class="doc" data-testid="help-sharing">
 	<PageHeader title="Sharing and QC" parent={{ label: 'Help', href: '/help' }} />
-	<p>Two choices per project, set by the Lead Artist or an Admin under "Sharing and QC" in the project's menu.</p>
+	<p>Two choices per project, set by the Lead Artist or an Admin under Settings on the project's page (press Change).</p>
 
 	<h2>Who shares with the client</h2>
 	<ul>

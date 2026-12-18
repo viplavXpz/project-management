@@ -174,12 +174,11 @@ test('needs_work_offers_share_anyway_where_qc_is_optional', async ({ page, brows
 	await expect(page.getByTestId('share-confirm')).toHaveText('Share anyway');
 });
 
-test('both_settings_are_chosen_in_the_project_menu_and_kept', async ({ page }) => {
+test('both_settings_are_chosen_in_the_projects_settings_and_kept', async ({ page }) => {
 	await signInAs(page, LEAD);
 	await page.goto(`/projects/${fx.project}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByRole('button', { name: /^More/ }).first().click();
-	await page.getByRole('menuitem', { name: 'Sharing and QC' }).click();
+	await page.getByTestId('project-settings').getByRole('button', { name: 'Change the settings' }).click();
 	await expect(page.getByTestId('sharing-settings')).toBeVisible();
 	await page.getByTestId('share-by-lead').check();
 	await expect(page.getByText('Saved')).toBeVisible();

@@ -217,6 +217,7 @@
 				kind={saver.now<string>('kind', m.kind)}
 				kinds={delivery || !!m.agreed_date || !can.edit ? null : KINDS}
 				quietKind
+				guides
 				disabled={!can.edit}
 				dates={can.edit ? dates : null}
 				{datesText}
@@ -263,8 +264,8 @@
 					>
 				{/if}
 			</div>
-			<div class="who"><span class="kind">{kindWord}{readNames || nobody ? ' · ' : ''}</span>{#if readNames}<span>{readNames}</span>{:else if nobody}<span class="warn">Nobody on it yet</span>{/if}</div>
-			<div class="dates"><span>{datesText}</span>{@render underDates()}</div>
+			<div class="who" data-guide={fields && phone ? 'assign' : undefined}><span class="kind">{kindWord}{readNames || nobody ? ' · ' : ''}</span>{#if readNames}<span>{readNames}</span>{:else if nobody}<span class="warn">Nobody on it yet</span>{/if}</div>
+			<div class="dates" data-guide={fields && phone ? 'milestone-dates' : undefined}><span>{datesText}</span>{@render underDates()}</div>
 			<div class="status">
 				<StatusCell milestone={m} {row} {projectId} canEdit={can.status && phone === false} {held} />
 				{#if finishedLine(row, today)}<span class="dim">{finishedLine(row, today)}</span>{/if}

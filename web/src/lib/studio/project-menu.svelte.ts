@@ -17,7 +17,7 @@ import { sendPlan } from './send-plan';
 export const seesSettings = (can: (cap: string) => boolean): boolean => ['project.edit', 'version.share', 'watermark.manage'].some(can);
 
 /** "Record the client's answer" stands in the header once the client was sent a plan; before, in "…". */
-export const recordsInHeader = (head: Pick<StudioHead, 'planEverSent'>): boolean => head.planEverSent;
+export const recordsInHeader = (head: Pick<StudioHead, 'planEverSent' | 'planStatus'>): boolean => head.planEverSent || head.planStatus !== 'draft';
 
 export function createProjectMenu(p: {
 	id: () => string;
