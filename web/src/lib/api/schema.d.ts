@@ -1488,6 +1488,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/draft/store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["project_draft_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/draft/{id}": {
         parameters: {
             query?: never;
@@ -1496,7 +1512,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["project_draft_helper"];
-        put?: never;
+        put: operations["project_draft_save"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7707,6 +7723,15 @@ export interface components {
             /** @description The blocking problems, each naming its part of the draft. */
             issues: components["schemas"]["DraftIssue"][];
         };
+        /** @description A draft as it is stored now. */
+        DraftSaved: {
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description The project's settings as Create would write them. */
         DraftSettings: {
             feedback_send_mode: string;
@@ -8429,9 +8454,9 @@ export interface components {
             expires_at: string;
             /**
              * @description The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,
-             *     `delivery_date`, `template_id`, `milestones`, `milestones[2].people`,
-             *     `client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the
-             *     studio's usual instead.
+             *     `delivery_date`, `template_id`, `milestones[2]` (its name, kind or dates),
+             *     `milestones[2].people`, `client_people[0]`, `round_limit`, ...). What the preview lists in
+             *     `assumed` is the studio's usual instead.
              */
             helper_fields: string[];
             /** Format: uuid */
@@ -8445,6 +8470,11 @@ export interface components {
              * @description The project the person already created from it.
              */
             project_id?: string | null;
+            /**
+             * Format: int32
+             * @description Goes up by one each time the draft is written (by the helper, or a save from the screen).
+             */
+            version: number;
         };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
@@ -10002,6 +10032,12 @@ export interface components {
         };
         /** @description The page the person is on (the web's `PageContext`). */
         PageContext: {
+            /**
+             * Format: uuid
+             * @description The stored draft open on the Create screen, saved as the person sees it: `draft_project`
+             *     changes this one. Left out elsewhere.
+             */
+            draftId?: string | null;
             /** @description The walk-throughs the helper may offer. */
             guides?: components["schemas"]["PageGuide"][];
             /** Format: uuid */
@@ -11369,7 +11405,10 @@ export interface components {
              *     `unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
              *     number the person never wrote: refused, the client person left out), `unknown_role`,
              *     `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
-             *     the rest left out).
+             *     the rest left out), `unknown_client_person`, `final_delivery_stays` (the final delivery is
+             *     not removed, moved or made another kind), `people_left_out` (the milestone they were on is
+             *     not in the plan any more), `changed_meanwhile` (the person changed this part on the screen
+             *     while the helper was working: theirs is kept, the helper's is not used).
              */
             code: string;
             /** @description Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ... */
@@ -11920,6 +11959,20 @@ export interface components {
         };
         SalesTeamResponse: {
             people: components["schemas"]["SalesTeamMember"][];
+        };
+        /** @description The Create screen's draft, saved as the person edited it. */
+        SaveDraft: {
+            draft: components["schemas"]["ProjectDraft"];
+            /**
+             * @description The parts that still hold what the helper filled in, as `HelperDraft.helper_fields` names
+             *     them. The person's own are not among them.
+             */
+            helper_fields?: string[];
+            /**
+             * Format: int32
+             * @description The version the edits were made on. Not read when a draft is stored for the first time.
+             */
+            version?: number;
         };
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
@@ -17398,6 +17451,48 @@ export interface operations {
             };
         };
     };
+    project_draft_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDraft"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_too_big */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     project_draft_helper: {
         parameters: {
             query?: never;
@@ -17426,6 +17521,65 @@ export interface operations {
             };
             /** @description draft_expired */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_draft_save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stored draft's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDraft"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSaved"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_changed, draft_used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description draft_too_big */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

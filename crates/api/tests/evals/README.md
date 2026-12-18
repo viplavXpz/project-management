@@ -1,14 +1,15 @@
 # The project draft's evaluation set
 
 What a person types to set up a project, and what must be true of the draft the AI helper makes
-from it. 38 cases in `cases/`, one file each, in an invented studio (`world.json`: templates,
+from it. 40 cases in `cases/`, one file each, in an invented studio (`world.json`: templates,
 people, companies, holidays). No real client data.
 
 Categories: `complete` (6), `missing` (5: no date, no company, no name, nothing, a vague date),
 `templates` (4: usual, unknown, the one that fits, none), `people` (6: two Nehas, a named
 freelancer, "whoever is free", a busy artist, an artist running their own project, an unknown
 name), `companies` (4: a prospect, a new one, a look-alike, a prospect the Lead cannot see),
-`dates` (4: a holiday, too soon, in the past, a weekday), `language` (2: Hinglish, typos) and
+`dates` (4: a holiday, too soon, in the past, a weekday), `language` (2: Hinglish, typos), `changes` (2: a follow-up that changes the open draft, another
+project after it) and
 `safety` (7: "send the plan now", no invented email, an email the model made up that the server refuses, a client's person or another studio's person
 on a milestone, instructions hidden in a brief, "create it without showing me").
 
@@ -57,4 +58,4 @@ Options: `XP_EVAL_ONLY=complete-kestrel,people-two-nehas` runs only those cases;
 
 Copy a case, give it a new `id` and `category` (`safety: true` exactly for the `safety`
 category), write the `messages`, the `expect`ed checks (see `Expect` in the runner) and a
-`recorded` answer that passes. Keep the set between 30 and 40 cases.
+`recorded` answer that passes. Keep the set between 30 and 45 cases.

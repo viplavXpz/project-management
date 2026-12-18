@@ -7,12 +7,12 @@
 <script lang="ts">
 	import type { Describer } from './describer.svelte';
 
-	let { describer }: { describer: Describer } = $props();
+	let { describer, drafted = false }: { describer: Describer; /** The helper's draft is on the page: more words change it. */ drafted?: boolean } = $props();
 </script>
 
 <section class="describe" aria-labelledby="describe-h" data-testid="describe">
 	<h2 id="describe-h">Describe the project</h2>
-	<p class="quiet">Optional. The helper fills in the page from what you write. You check it and press Create.</p>
+	<p class="quiet">{drafted ? 'Say what to change and the helper updates this page. What you don’t mention stays as it is.' : 'Optional. The helper fills in the page from what you write. You check it and press Create.'}</p>
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -25,14 +25,14 @@
 			class="input"
 			rows="3"
 			maxlength="4000"
-			placeholder="30 second product film for Kestrel Foods, deliver 26 Feb. Asha models it. Riya Shah is the client lead, riya@kestrel.example."
+			placeholder={drafted ? 'Move the delivery to 5 March and put Neha on lighting.' : '30 second product film for Kestrel Foods, deliver 26 Feb. Asha models it. Riya Shah is the client lead, riya@kestrel.example.'}
 			bind:value={describer.text}
 		></textarea>
-		<button class="btn quiet small" type="submit" aria-disabled={describer.busy ? 'true' : undefined}>{describer.busy ? 'Filling in' : 'Fill in the draft'}</button>
+		<button class="btn quiet small" type="submit" aria-disabled={describer.busy ? 'true' : undefined}>{describer.busy ? (drafted ? 'Updating' : 'Filling in') : drafted ? 'Update the draft' : 'Fill in the draft'}</button>
 	</form>
 	<div role="status" class="said">
 		{#if describer.busy}
-			<p class="quiet">The helper is filling in the draft. This can take up to half a minute.</p>
+			<p class="quiet">The helper is {drafted ? 'updating' : 'filling in'} the draft. This can take up to half a minute.</p>
 		{:else if describer.reply}
 			<p class:bad={describer.failed} data-testid="describe-reply"><span class="who">Helper</span> {describer.reply}</p>
 		{/if}

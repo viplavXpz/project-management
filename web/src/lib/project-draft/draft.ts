@@ -61,6 +61,17 @@ export function onScreen<T extends { field: string }>(list: T[], clientRows: num
 	});
 }
 
+/** The same with the plan's rows: `place(k)` is the screen's row of the preview's k-th one. Those about
+ *  a row that is not there any more are left out. */
+export function onRows<T extends { field: string }>(list: T[], place: (row: number) => number | null): T[] {
+	return list.flatMap((x) => {
+		const m = /^milestones\[(\d+)\](.*)$/.exec(x.field);
+		if (!m) return [x];
+		const row = place(Number(m[1]));
+		return row === null ? [] : [{ ...x, field: `milestones[${row}]${m[2]}` }];
+	});
+}
+
 /** Those about `field` itself or a part of it (`milestones[2]` holds `milestones[2].people[0]`). */
 export function about<T extends { field: string }>(list: readonly T[], field: string): T[] {
 	return list.filter((x) => x.field === field || x.field.startsWith(`${field}.`) || x.field.startsWith(`${field}[`));
@@ -104,7 +115,8 @@ export function pinPlan(d: ProjectDraft, preview: DraftPreview): ProjectDraft {
  * (one date, never two).
  */
 export function setRowDates(d: ProjectDraft, preview: DraftPreview, row: number, range: { start: string; end: string }): ProjectDraft {
-	const r = preview.plan[row];
+	// The draft's own rows by their place in it: the preview may be a moment behind.
+	const r = d.milestones?.[row] ?? preview.plan[row];
 	if (!r) return d;
 	if (r.kind === 'delivery') return range.end ? { ...d, delivery_date: range.end } : d;
 	const next = pinPlan(d, preview);
@@ -162,27 +174,136 @@ export function peopleOn(d: ProjectDraft, row: number): string[] {
 	return [...new Set([...own, ...given])];
 }
 
-/** The people on a row, replaced. */
-export function setPeople(d: ProjectDraft, row: number, ids: string[]): ProjectDraft {
+/**
+ * The people on a row, replaced. People on a template's plan are kept by their row's place, so the
+ * template is named with them (`preview` says which one): the studio's usual template may be
+ * another one tomorrow, and their places other milestones.
+ */
+export function setPeople(d: ProjectDraft, row: number, ids: string[], preview: DraftPreview | null = null): ProjectDraft {
 	const assignments = (d.assignments ?? []).filter((a) => a.row !== row);
 	const people = [...new Set(ids)];
 	if (people.length > 0) assignments.push({ row, people });
 	assignments.sort((a, b) => a.row - b.row);
 	const next: ProjectDraft = { ...d, assignments };
+	if (!d.milestones && d.template_id === undefined && assignments.length > 0 && preview?.template) next.template_id = preview.template.id;
 	if (d.milestones?.[row]?.people?.length) {
 		next.milestones = d.milestones.map((m, i) => (i === row ? { ...m, people: [] } : m));
 	}
 	return next;
 }
 
+// ---- the person's own plan: rows renamed, added, removed and moved
+
+/** The kinds a milestone may be made; the final delivery is there already, once. */
+export const ROW_KINDS = ['review', 'internal'] as const;
+/** The most milestones a plan holds (the server's limit). */
+export const MAX_ROWS = 60;
+
+/**
+ * What changing the plan's rows makes: the draft, and for each row of it the row it was before
+ * (`null`: a new one), so what the screen keeps beside the rows goes where they go.
+ */
+export interface PlanEdit {
+	draft: ProjectDraft;
+	order: (number | null)[];
+}
+
+/**
+ * The plan as the draft's own rows, each holding its people, so nobody is left on another row when
+ * one is added, removed or moved. The final delivery the server adds becomes a row too.
+ */
+export function ownPlan(d: ProjectDraft, preview: DraftPreview | null): ProjectDraft {
+	const pinned = d.milestones ? d : preview ? pinPlan(d, preview) : { ...d, milestones: [] };
+	const rows = [...(pinned.milestones ?? [])];
+	if (!rows.some((m) => m.kind === 'delivery')) {
+		const last = preview?.plan.find((r) => r.added);
+		if (last || (pinned.assignments ?? []).some((a) => a.row === rows.length)) rows.push({ name: last?.name ?? 'Final delivery', kind: 'delivery' });
+	}
+	const next: ProjectDraft = {
+		...pinned,
+		milestones: rows.map((m, i) => {
+			const { people: _, ...rest } = m;
+			const people = peopleOn(pinned, i);
+			return people.length > 0 ? { ...rest, people } : rest;
+		})
+	};
+	delete next.assignments;
+	return next;
+}
+
+const inOrder = (d: ProjectDraft): (number | null)[] => (d.milestones ?? []).map((_, i) => i);
+
+/** A row of the plan renamed, or its kind changed (never to or from the final delivery). */
+export function changeRow(d: ProjectDraft, preview: DraftPreview | null, row: number, part: { name?: string; kind?: DraftMilestone['kind'] }): PlanEdit {
+	const own = ownPlan(d, preview);
+	const milestones = (own.milestones ?? []).map((m, i) => {
+		if (i !== row) return m;
+		const kind = part.kind === undefined || m.kind === 'delivery' || part.kind === 'delivery' ? m.kind : part.kind;
+		return { ...m, name: part.name ?? m.name, kind };
+	});
+	return { draft: { ...own, milestones }, order: inOrder(own) };
+}
+
+/** Where the plan ends for other milestones: the final delivery's place. */
+const lastPlace = (rows: DraftMilestone[]) => {
+	const at = rows.findIndex((m) => m.kind === 'delivery');
+	return at < 0 ? rows.length : at;
+};
+
+/** A new milestone at `at` (the end, before the final delivery, when left out). Its dates are worked out like the others. */
+export function addRow(d: ProjectDraft, preview: DraftPreview | null, at?: number): PlanEdit & { row: number } {
+	const own = ownPlan(d, preview);
+	const milestones = [...(own.milestones ?? [])];
+	const order = inOrder(own);
+	const last = lastPlace(milestones);
+	const row = Math.max(0, Math.min(at ?? last, last));
+	milestones.splice(row, 0, { name: '', kind: 'internal' });
+	order.splice(row, 0, null);
+	return { draft: { ...own, milestones }, order, row };
+}
+
+/** A milestone taken out, with its people and dates. The final delivery stays. */
+export function removeRow(d: ProjectDraft, preview: DraftPreview | null, row: number): PlanEdit {
+	const own = ownPlan(d, preview);
+	const stays = (_: unknown, i: number) => i !== row || own.milestones?.[row]?.kind === 'delivery';
+	return { draft: { ...own, milestones: (own.milestones ?? []).filter(stays) }, order: inOrder(own).filter(stays) };
+}
+
+/** A milestone one place up or down, never past the final delivery. */
+export function moveRow(d: ProjectDraft, preview: DraftPreview | null, row: number, by: -1 | 1): PlanEdit {
+	const own = ownPlan(d, preview);
+	const milestones = [...(own.milestones ?? [])];
+	const order = inOrder(own);
+	const to = row + by;
+	if (row >= 0 && row < lastPlace(milestones) && to >= 0 && to < lastPlace(milestones)) {
+		for (const list of [milestones, order] as unknown[][]) [list[row], list[to]] = [list[to], list[row]];
+	}
+	return { draft: { ...own, milestones }, order };
+}
+
+/** The plan came from a template and its milestones are not the template's any more: the template's id. */
+export function changedFrom(d: ProjectDraft, preview: DraftPreview | null): string | null {
+	return d.milestones && d.template_id && preview && !preview.template ? d.template_id : null;
+}
+
+/** The plan holds something picking a template would clear: milestones, dates or people of the person's own. */
+export function planEdited(d: ProjectDraft, preview: DraftPreview | null): boolean {
+	const ms = d.milestones ?? [];
+	if ((d.assignments ?? []).some((a) => a.people.length > 0) || ms.some((m) => m.start || m.end || (m.people?.length ?? 0) > 0)) return true;
+	// A row just renamed or added counts before the preview says so.
+	if (!d.milestones || (preview?.template && planMatches(d, preview))) return false;
+	// Not a template's rows: their own, unless all there is is the final delivery every plan ends with.
+	return !!d.template_id || ms.some((m) => m.kind !== 'delivery' || m.name.trim() !== 'Final delivery');
+}
+
 /** A suggestion taken: the draft it makes. */
-export function accept(d: ProjectDraft, s: DraftSuggestion): ProjectDraft {
+export function accept(d: ProjectDraft, s: DraftSuggestion, preview: DraftPreview | null = null): ProjectDraft {
 	switch (s.code) {
 		case 'use_template':
 			return s.template_id ? setTemplate(d, s.template_id) : d;
 		case 'assign': {
 			const row = rowOf(s.field);
-			return row === null || !s.user_id ? d : setPeople(d, row, [...peopleOn(d, row), s.user_id]);
+			return row === null || !s.user_id ? d : setPeople(d, row, [...peopleOn(d, row), s.user_id], preview);
 		}
 		case 'later_delivery':
 		case 'working_delivery':
@@ -378,6 +499,7 @@ export function stillNeeded(d: ProjectDraft): string[] {
 	return [
 		!d.company || (!d.company.id && blank(d.company.name)) ? 'a client' : '',
 		blank(d.name) ? 'a project name' : '',
-		d.delivery_date ? '' : 'a delivery date'
+		d.delivery_date ? '' : 'a delivery date',
+		d.milestones?.some((m) => blank(m.name)) ? 'a name for each milestone' : ''
 	].filter(Boolean);
 }

@@ -1,9 +1,10 @@
 /**
  * "Describe the project" on the Create screen (AI helper plan, Phase 3): what the person types
  * goes to the helper as a drafting message (`POST /api/assistant/chat`, `flow: "draft"`), the
- * conversation carried on (the helper's question, the person's answer), and every draft the
- * helper makes is handed to the screen by its id. The helper never creates anything: the person
- * checks the draft and presses Create.
+ * conversation carried on (the helper's question, the person's answer, more changes), and every
+ * draft the helper makes or changes is handed to the screen by its id. What is on the screen is
+ * saved first (`ready`), so the helper changes that. The helper never creates anything: the
+ * person checks the draft and presses Create.
  *
  * No `$app/*` here, so the unit tests run it in Node.
  */
@@ -31,12 +32,22 @@ export class Describer {
 
 	#call: ChatCall;
 	#onDraft: (d: DraftRef) => void | Promise<void>;
+	#ready: () => Promise<string | null>;
 	/** The conversation as the API last sent it back, sent again with the next message. */
 	#wire: unknown[] = [];
 
-	constructor(call: ChatCall, onDraft: (d: DraftRef) => void | Promise<void>) {
+	/** `ready`: saves what is on the screen and gives its stored draft's id, if there is one. */
+	constructor(call: ChatCall, onDraft: (d: DraftRef) => void | Promise<void>, ready: () => Promise<string | null> = async () => null) {
 		this.#call = call;
 		this.#onDraft = onDraft;
+		this.#ready = ready;
+	}
+
+	/** Another project on the page: the conversation about the last one is over. */
+	reset(): void {
+		this.#wire = [];
+		this.reply = '';
+		this.failed = false;
 	}
 
 	/** Send what is typed. True when the helper answered. */
@@ -46,8 +57,9 @@ export class Describer {
 		this.busy = true;
 		this.failed = false;
 		try {
+			const open = await this.#ready().catch(() => null);
 			const res = await this.#call({
-				context: CREATE_PAGE,
+				context: open ? { ...CREATE_PAGE, draftId: open } : CREATE_PAGE,
 				flow: 'draft',
 				history: this.#wire,
 				text

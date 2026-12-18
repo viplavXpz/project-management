@@ -7,4 +7,6 @@ export interface PageContext {
 	title: string;
 	/** The walk-throughs the helper may offer. */
 	guides: { id: string; title: string; when: string }[];
+	/** The stored project draft open on the Create screen: the helper changes this one. */
+	draftId?: string;
 }

@@ -124,7 +124,11 @@
 						</button>
 					{/if}
 					{#if turn.card}<Card run={turn.card} />{/if}
-					{#if turn.draft}
+					{#if turn.draft && assistant.changedSince(turn)}
+						<!-- One project, one draft: the newest answer about it hands it over. -->
+						<p class="since" data-testid="ask-draft-since">Updated below.</p>
+					{:else if turn.draft}
+						{#if turn.onPage}<p class="since" data-testid="ask-draft-on-page">The page shows it now.</p>{/if}
 						<!-- The hand-over: the Create screen opens the draft by its id. Nothing is made before Create there. -->
 						<a class="btn small" href={turn.draft.href} data-testid="ask-draft" onclick={() => assistant.close()}>
 							{turn.draft.missing.length > 0 ? 'Open the draft' : 'Review and create'}
@@ -228,6 +232,11 @@
 	.turn p {
 		margin: 0;
 		white-space: pre-wrap;
+	}
+	.turn .since {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.turn.user {
 		align-self: flex-end;
