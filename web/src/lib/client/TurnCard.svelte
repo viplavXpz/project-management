@@ -14,6 +14,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
 	import DateAnswer from './DateAnswer.svelte';
+	import GroupAnswer from './GroupAnswer.svelte';
 	import PlanAnswer from './PlanAnswer.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
 	import { NO_RUSH, answerDay, askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
@@ -176,14 +177,14 @@
 					: `${change.milestone_name} stays on ${rowDay(change.from_date, today)}.`;
 	}
 
-	async function decideGroup(changes: DateChange[], approve: boolean) {
+	async function decideGroup(changes: DateChange[], approve: boolean, note = '') {
 		if (m.busy || !changes[0]?.group_id) return;
 		message = '';
 		said = '';
 		working = changes[0].id;
 		about = items.find((n) => n.subject_id === changes[0].id)?.key ?? '';
 		const r = await m.run(
-			() => sendJson(fetch, 'POST', `/api/date-changes/groups/${changes[0].group_id}/decide`, { approve }),
+			() => sendJson(fetch, 'POST', `/api/date-changes/groups/${changes[0].group_id}/decide`, { approve, note: note || undefined }),
 			{ messages: DECIDE, fallback: () => heading }
 		);
 		working = '';
@@ -258,10 +259,7 @@
 							<li>{x.milestone_name}: {x.to_date ? rowDay(x.to_date, today) : ''} <span class="was">(now {rowDay(x.from_date, today)})</span></li>
 						{/each}
 					</ul>
-					<div class="answers">
-						<button type="button" class="btn" disabled={!ready || readOnly} aria-disabled={m.busy} onclick={() => decideGroup(g, true)}>Approve the new dates</button>
-						<button type="button" class="btn" disabled={!ready || readOnly} aria-disabled={m.busy} onclick={() => decideGroup(g, false)}>Keep the dates</button>
-					</div>
+					<GroupAnswer ready={ready && !readOnly} busy={m.busy} blocked={n.blocked_by_plan} canFinish={n.can_finish} onanswer={(yes, note) => decideGroup(g, yes, note)} />
 				</div>
 			{:else if c}
 				<DateAnswer
@@ -337,11 +335,6 @@
 	}
 	.group .was {
 		color: var(--text-2);
-	}
-	.group .answers {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
 	}
 	.item + .item {
 		margin-top: var(--space-3);

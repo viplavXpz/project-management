@@ -80,6 +80,14 @@
 		return [can.length ? `${join(can)} can confirm and approve` : '', look.length ? `${join(look)} can only look` : ''].filter(Boolean).join('; ');
 	});
 
+	// Closed with text typed in it (Cancel, Escape, outside): nothing is left to save.
+	$effect(() => {
+		if (!inviting) {
+			name = '';
+			reach = '';
+			message = '';
+		}
+	});
 	$effect(() => {
 		dirty = name.trim() !== '' || reach.trim() !== '';
 	});

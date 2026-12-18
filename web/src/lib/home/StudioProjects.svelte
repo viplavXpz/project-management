@@ -81,6 +81,7 @@
 			{#snippet status()}
 				{#if p.archived}<Status kind="neutral" text="Archived" />
 				{:else if p.stage === 'delivered'}<Status kind="done" text="Delivered" />
+				{:else if p.on_hold}<Status kind="on_hold" text="On hold" />
 				{:else if p.health !== 'on_track'}<Status kind={p.health} text={p.health === 'late' ? 'Late' : 'At risk'} />{/if}
 			{/snippet}
 		</ListRow>

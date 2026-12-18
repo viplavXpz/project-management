@@ -92,7 +92,8 @@
 
 	{#if project.on_hold}
 		<p class="late" data-testid="on-hold"><Status kind="at_risk" text="On hold since {rowDay(project.on_hold.since, today)}" />
-			<span>{project.on_hold.reason ? `${project.on_hold.reason} ` : ''}We'll let you know when we pick it up again, and which dates change.</span></p>
+			{#if project.on_hold.reason}<span class="why" data-testid="on-hold-reason">“{project.on_hold.reason}”</span>{/if}
+			<span>We'll let you know when we pick it up again, and which dates change.</span></p>
 	{/if}
 	{#if project.late}
 		<p class="late" data-testid="late"><Status kind="at_risk" text="Running late" /> <span>{lateLine(project.late, today, project.delivery_date)}</span></p>

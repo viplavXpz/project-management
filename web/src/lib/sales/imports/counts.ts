@@ -106,3 +106,12 @@ export function decisionLabel(
 export function undoLabel(removable: number): string {
 	return `Undo this import: removes ${removable === 1 ? '1 person' : `${n(removable)} people`}`;
 }
+
+/**
+ * The one orange button of a review: merging, or adding as new when nothing can be merged. A
+ * client's contact who matches nobody or two leads is not a plain add, so no choice is orange.
+ */
+export function isMainChoice(d: Decision, item: { reason: string; choices: Decision[] }): boolean {
+	if (d === 'merge') return true;
+	return d === 'create' && !item.choices.includes('merge') && item.reason !== 'client_contact';
+}
