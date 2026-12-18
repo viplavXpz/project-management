@@ -27724,6 +27724,7 @@
           "decide_extra_round",
           "send_plan",
           "ask_new_date",
+          "move_dates",
           "settle_delay",
           "copy_message",
           "resend_invitation",
@@ -30883,6 +30884,10 @@
               "string",
               "null"
             ]
+          },
+          "on_hold": {
+            "type": "boolean",
+            "description": "The project is on hold: no due day, \"no rush while it is on hold\"."
           },
           "plan_update": {
             "type": [
@@ -37477,7 +37482,8 @@
           "name",
           "client_company_name",
           "stage",
-          "health"
+          "health",
+          "on_hold"
         ],
         "properties": {
           "client_company_name": {
@@ -37516,6 +37522,10 @@
                 "$ref": "#/components/schemas/NextDate"
               }
             ]
+          },
+          "on_hold": {
+            "type": "boolean",
+            "description": "The project is paused (0126): said instead of its health."
           },
           "project_id": {
             "type": "string",

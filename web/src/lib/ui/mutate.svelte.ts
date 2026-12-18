@@ -43,6 +43,14 @@ const STALE_422 = new Set([
 	'delivery_exists',
 	'plan_not_confirmed',
 	'plan_changed',
+	// 0125-0128: a delay was decided, the project paused or resumed, or a round sent meanwhile.
+	'not_suggested',
+	'date_change_pending',
+	'needs_client',
+	'paused',
+	'already_paused',
+	'not_paused',
+	'round_mode_locked',
 	// Plan 4 review: the state moved under the page (a colleague sent, approved or shared).
 	'batch_changed',
 	'not_current_review',

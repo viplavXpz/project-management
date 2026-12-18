@@ -8506,7 +8506,7 @@ export interface components {
          *     row's button.
          * @enum {string}
          */
-        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
+        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "move_dates" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
         /** @description One project card's server side: the progress line and the count of items waiting. */
         HomeProjectView: {
             /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
@@ -9567,6 +9567,8 @@ export interface components {
             key: string;
             kind: components["schemas"]["NeedKind"];
             milestone_name?: string | null;
+            /** @description The project is on hold: no due day, "no rush while it is on hold". */
+            on_hold?: boolean;
             /** @description The plan was confirmed before: this is an update to it. */
             plan_update?: boolean | null;
             /** Format: int32 */
@@ -11792,6 +11794,8 @@ export interface components {
             health_reason?: null | components["schemas"]["HealthReasonView"];
             name: string;
             next?: null | components["schemas"]["NextDate"];
+            /** @description The project is paused (0126): said instead of its health. */
+            on_hold: boolean;
             /** Format: uuid */
             project_id: string;
             stage: components["schemas"]["Stage"];

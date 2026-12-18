@@ -819,14 +819,16 @@ async fn rows(
     .await?;
 
     // Late answers the portal noted by itself and nobody settled. Asking the client for another
-    // date afterwards settles them too; a flag a person wrote was their own decision.
+    // date afterwards, or sending the plan again, settles them too; a flag a person wrote was their own decision.
     let delays: Vec<Delay> = sqlx::query_as(
         "select f.project_id, f.id as flag, f.milestone_id as milestone, \
                 m.name as milestone_name, f.version_id as version, f.expected_on, f.arrived_on \
          from app.client_delay_flags f left join app.milestones m on m.id = f.milestone_id \
          where f.project_id = any($1) and f.source = 'auto' and f.settled_at is null \
            and not exists (select 1 from app.date_change_requests r \
-                           where r.project_id = f.project_id and r.requested_at >= f.created_at)",
+                           where r.project_id = f.project_id and r.requested_at >= f.created_at) \
+           and not exists (select 1 from app.plan_snapshots s \
+                           where s.project_id = f.project_id and s.sent_at >= f.created_at)",
     )
     .bind(ids)
     .fetch_all(&mut *conn)

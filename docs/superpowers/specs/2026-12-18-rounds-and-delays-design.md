@@ -392,7 +392,16 @@ Built on `claude/rounds-delays` as designed, with these differences:
 - A client reads the pause's day and reason; who paused is not granted to the application role.
 - In the extra-round email of a project with rounds on each step, the round is the step's own
   ordinal ("round 3 of 2" never appears).
-- Not built in this release: the studio home's "Move dates?" item, the digest's "Dates to move"
-  count, the client's "no rush while on hold" line on *Needs you*, and the day-before warning to
-  the step's own people (it goes to whoever may move the dates). The banner on the project page
-  carries every suggestion.
+- A declined ask is suggested again: the studio is still late. An ask by itself decides nothing.
+- "They agreed already" asks for the day and the words; the client reads both.
+- On resume an open feedback day always moves by the paused days, also when the dates are kept: the
+  client's clock stood still. A waiting plan or date question counts again from the resume day.
+- The "on hold" email and line no longer promise that the dates will move: the studio may resume and
+  keep them. They say "We'll let you know when we pick it up again, and which dates change."
+- The studio home already had a row for a late answer, with its own "ask for a new date". It now
+  reads "Move dates?" and leads to the suggestion, so there is one way to act. Late work of the
+  studio keeps its row. The daily summary names each such row instead of adding a count.
+- Warnings are written only in the first two working days after something went late, so the first
+  scan after the release does not announce old lateness.
+- Not built: the rounds mode on the helper's new-project card (that card is no longer offered; the
+  draft carries the mode), and a fresh suggestion inside the 409 (the page reads it again).

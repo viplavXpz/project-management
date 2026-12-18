@@ -158,6 +158,9 @@
 	// ---- pause and resume
 	let pauseReason = $state('');
 	let pauseMessage = $state('');
+	$effect(() => {
+		if (pausing) pauseMessage = '';
+	});
 	let resuming = $state(false);
 	let resumeMessage = $state('');
 
@@ -195,9 +198,9 @@
 		{ value: 'other', label: 'Some other way' }
 	];
 
+	/** Nothing typed for one ask is there for the next: an agreement is never carried over. */
 	function closeDating() {
-		delete expected[datingOn];
-		delete preview[datingOn];
+		for (const kept of [expected, preview, reason, agreedVia, agreedOn, agreedNote]) delete kept[datingOn];
 		datingOn = '';
 		message = '';
 	}
@@ -277,7 +280,7 @@
 {#if dating}
 	{@const s0 = dating}
 	{@const s = shownSuggestion(s0)}
-	<Dialog open={true} onOpenChange={(o) => { if (!o) closeDating(); }} title="New date for {s.milestone_name}">
+	<Dialog open={true} onOpenChange={(o) => { if (!o) closeDating(); }} title="New date for {s.milestone_name}" dirty={!!(reason[s.subject]?.trim() || agreedNote[s.subject]?.trim())}>
 		<div class="fields">
 			<Field label="We now expect it" width="date">
 				{#snippet children(a)}<DatePicker value={expected[s.subject] ?? s.expected_on ?? ''} min={today} label="We now expect it" onValueChange={(v) => pickDay(s0, v ?? '')} {...a.kit} />{/snippet}
@@ -312,7 +315,7 @@
 {/if}
 
 <Dialog bind:open={pausing} title="Put the project on hold?" dirty={!!pauseReason.trim()}>
-	<p>Reminders to {client} stop and nothing counts as late. Work and reviews can go on as normal. When you resume, the open dates can move by the time it was on hold.</p>
+	<p>Reminders to {client} stop and nothing counts as late. Work and reviews can go on as normal. When you resume, you choose whether the open dates move by the time it was on hold.</p>
 	<Field label="Reason, {client} reads it" optional width="full">
 		{#snippet children(a)}<textarea class="input" maxlength="200" rows="3" bind:value={pauseReason} {...a.input}></textarea>{/snippet}
 	</Field>
@@ -326,7 +329,7 @@
 
 {#if delays?.resume && delays.paused}
 	<Dialog bind:open={resuming} title="Pick the project up again">
-		<p data-testid="resume-line">{resumeLine(delays.paused.paused_on, delays.resume.days, today)}</p>
+		<p data-testid="resume-line">{resumeLine(delays.paused.paused_on, delays.resume.days, today, delays.resume.moves.length > 0 && !delays.resume.blocked)}</p>
 		{#if delays.resume.moves.length > 0}
 			{@render table(delays.resume.moves)}
 			<p class="quiet">{deliveryMove(delays.resume.moves, today)}. {client} gets an email.</p>

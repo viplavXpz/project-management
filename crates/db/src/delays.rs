@@ -278,6 +278,10 @@ async fn late_arrivals(
                 f.expected_on as expected, f.arrived_on as arrived \
          from app.client_delay_flags f join app.versions v on v.id = f.version_id \
          where f.project_id = $1 and f.source = 'auto' and f.settled_at is null \
+           and not exists (select 1 from app.date_change_requests r \
+                           where r.project_id = f.project_id and r.requested_at >= f.created_at) \
+           and not exists (select 1 from app.plan_snapshots s \
+                           where s.project_id = f.project_id and s.sent_at >= f.created_at) \
          order by f.arrived_on, f.id",
     )
     .bind(project.as_uuid())
@@ -490,27 +494,26 @@ impl Ground {
             ever_confirmed: self.ever_confirmed,
             on_hold: false,
         };
-        let late = studio_late(&pf, today);
-        if let Some(m) = late
-            .first()
-            .and_then(|pos| self.milestones.iter().find(|m| m.position == *pos))
-        {
+        // One already decided about (kept) or asked about does not hide the next.
+        let undecided = studio_late(&pf, today)
+            .into_iter()
+            .filter_map(|pos| self.milestones.iter().find(|m| m.position == pos))
+            .find(|m| {
+                let due = m.agreed_date.unwrap_or(m.planned_end);
+                !self.pending.contains(&m.id.as_uuid())
+                    && self.covered(Cause::StudioLate, m.id.as_uuid(), Some(due)) == 0
+            });
+        if let Some(m) = undecided {
             let due = m.agreed_date.unwrap_or(m.planned_end);
-            let asked = self.pending.contains(&m.id.as_uuid());
-            let covered = self.covered(Cause::StudioLate, m.id.as_uuid(), Some(due));
-            if !asked && covered == 0 {
-                let soonest = shift_working(today, 1, &cal);
-                let expected = self
-                    .expected
-                    .filter(|e| *e > due && *e >= today)
-                    .unwrap_or(soonest);
-                let days = working_days_after(due, expected, &cal);
-                if let Some(mut s) =
-                    self.suggestion(Cause::StudioLate, m.id.as_uuid(), m, due, days)
-                {
-                    s.expected_on = Some(expected);
-                    out.push(s);
-                }
+            let soonest = shift_working(today, 1, &cal);
+            let expected = self
+                .expected
+                .filter(|e| *e > due && *e >= today)
+                .unwrap_or(soonest);
+            let days = working_days_after(due, expected, &cal);
+            if let Some(mut s) = self.suggestion(Cause::StudioLate, m.id.as_uuid(), m, due, days) {
+                s.expected_on = Some(expected);
+                out.push(s);
             }
         }
         out
@@ -805,7 +808,8 @@ pub async fn move_dates(
         now,
     )
     .await?;
-    if input.cause == Cause::ClientLate {
+    // Fewer days than suggested leave the rest to decide.
+    if input.cause == Cause::ClientLate && days == s.days {
         settle_flag(conn, input.subject, by, now).await?;
     }
     let names: HashMap<Uuid, String> = g
@@ -1487,10 +1491,11 @@ pub async fn resume(
     if plan.days != shown_days {
         return Ok(ResumeOutcome::Changed { days: plan.days });
     }
-    let moved = move_dates && !plan.moves.is_empty();
-    if moved && let Some(code) = plan.blocked {
+    // Never "resumed" without the move the person asked for.
+    if move_dates && let Some(code) = plan.blocked {
         return Ok(ResumeOutcome::Refused(code));
     }
+    let moved = move_dates && !plan.moves.is_empty();
     let Some(g) = ground(conn, project, today).await? else {
         return Ok(ResumeOutcome::NotFound);
     };

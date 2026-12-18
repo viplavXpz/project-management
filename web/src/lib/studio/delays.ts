@@ -61,8 +61,9 @@ export function refusedText(code: string | null | undefined, client: string): st
 export const onHoldLine = (since: string, today: string): string => `On hold since ${rowDay(since, today)}`;
 
 /** The resume dialog's question. */
-export function resumeLine(since: string, days: number, today: string): string {
+export function resumeLine(since: string, days: number, today: string, moves = true): string {
 	if (days === 0) return `On hold since ${rowDay(since, today)}: not a full working day, so no date moves.`;
+	if (!moves) return `On hold from ${rowDay(since, today)} to today: ${workingDays(days)}. The dates stay as they are.`;
 	return `On hold from ${rowDay(since, today)} to today: ${workingDays(days)}. Move every open step by ${workingDays(days)}?`;
 }
 

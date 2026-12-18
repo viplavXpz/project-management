@@ -8,7 +8,8 @@
 //! - `client_late`: a review's feedback day passed and the client still holds it;
 //! - `plan_late`: a sent plan was not confirmed by its day.
 //!
-//! Each is said once: `late:{kind}:{subject}:{due}` (a new due day is new news). A paused project
+//! Only in the first two working days of it (older lateness is on the pages already), and each is
+//! said once: `late:{kind}:{subject}:{due}` (a new due day is new news). A paused project
 //! says nothing (its clock stopped), nor does an archived or delivered one. The project page's
 //! banner carries the suggestion itself; this only points at it.
 
@@ -35,6 +36,10 @@ pub const SCAN_AT_IST: NaiveTime = NaiveTime::from_hms_opt(9, 20, 0).unwrap();
 pub fn due_now(now: DateTime<Utc>) -> bool {
     now.with_timezone(&domain::clock::studio_tz()).time() >= SCAN_AT_IST
 }
+
+/// A thing is news for this many working days after its day: a scan that was missed is caught up,
+/// and nobody hears about what was late long before (the first scan after a release included).
+const NEWS_DAYS: u32 = 2;
 
 /// One warning to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,7 +190,8 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .find(|(p, _)| *p == project)
             .map(|(_, at)| client_due_on(NeedKind::ConfirmPlan, today_ist(*at), None, &cal));
         for w in warnings(ProjectId(project), f, plan_due, today, tomorrow) {
-            if w.kind == "studio_late" && decided.contains(&(w.subject, w.due_on)) {
+            let old = domain::delays::working_days_after(w.due_on, today, &cal) > NEWS_DAYS;
+            if old || w.kind == "studio_late" && decided.contains(&(w.subject, w.due_on)) {
                 continue;
             }
             let data = json!({

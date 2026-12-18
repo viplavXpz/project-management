@@ -59,6 +59,7 @@ describe('delay words', () => {
 	it('words_the_pause_and_the_resume', () => {
 		expect(onHoldLine('2027-01-11', '2027-01-25')).toBe('On hold since Mon 11 Jan');
 		expect(resumeLine('2027-01-11', 10, '2027-01-25')).toBe('On hold from Mon 11 Jan to today: 10 working days. Move every open step by 10 working days?');
+		expect(resumeLine('2027-01-11', 10, '2027-01-25', false)).toBe('On hold from Mon 11 Jan to today: 10 working days. The dates stay as they are.');
 		expect(resumeLine('2027-01-25', 0, '2027-01-25')).toContain('no date moves');
 		expect(workingDays(1)).toBe('1 working day');
 	});

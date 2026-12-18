@@ -316,10 +316,14 @@ export function approvalLine(how: ApprovalHow, approvedOn: string | null | undef
 	return how.by_you ? `Approved by you${day}` : `Approved by ${how.name || 'your team'}${day}`;
 }
 
+/** No rounds are included on the steps: the studio answers each send. */
+const EVERY_SEND_ASKS = 'The studio says yes to each round of changes you send';
+
 /** "1 of 3 rounds used", with the extra ones apart; one that waits (`asked`: who answers) is named.
  *  On each review step (0125): "You get 2 feedback rounds on each review step. Look: 1 of 2 used". */
 export function roundsLine(p: RoundCounts, asked = '', names: Record<string, string> = {}): string {
 	if (p.round_mode === 'milestone') {
+		if (p.round_limit === 0) return `${EVERY_SEND_ASKS}${asked ? `. ${extraAsked(asked)}` : ''}`;
 		const each = `You get ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'} on each review step`;
 		const steps = stepCounts(p, names).map((s) => `${s.name}: ${s.used} of ${p.round_limit} used${s.extra > 0 ? `, and ${s.extra} extra` : ''}`);
 		return `${each}${steps.length ? `. ${steps.join('; ')}` : ''}${asked ? `. ${extraAsked(asked)}` : ''}`;
@@ -334,6 +338,7 @@ export function roundsLine(p: RoundCounts, asked = '', names: Record<string, str
  *  says what a round is (UX review 11.5). */
 export function roundsNear(p: RoundCounts, step?: { id: string; name: string } | null): string {
 	if (p.round_mode === 'milestone') {
+		if (p.round_limit === 0) return EVERY_SEND_ASKS;
 		const s = step ? stepCounts(p, { [step.id]: step.name })[0] : undefined;
 		const n = `${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'}`;
 		if (!step) return `You get ${n} on each review step: each time you send changes uses one.`;
