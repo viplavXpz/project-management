@@ -623,3 +623,366 @@ async fn a_feedback_day_moves_with_the_pause_even_when_the_dates_are_kept(pool: 
     hold(18, 20, 2).await;
     assert_eq!(now_due().await, d(1, 14));
 }
+
+impl W {
+    /// The plan is sent to the client as it stands, and confirmed by them when `confirmed`.
+    async fn send_plan(&self, confirmed: bool) {
+        let mut tx = self.db.admin.begin().await.unwrap();
+        sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("update app.milestones set agreed_date = null where project_id = $1")
+            .bind(self.p.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
+            .bind(self.p.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let sent = with_user(&self.db.app, self.lead, async |c| {
+            db::plans::send(c, self.p, self.lead, t(12, 1)).await
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(sent, db::plans::SendOutcome::Sent { version: 1, .. }),
+            "{sent:?}"
+        );
+        if confirmed {
+            let o = with_user(&self.db.app, self.cl, async |c| {
+                db::plans::confirm(c, self.p, 1, self.cl, t(12, 2)).await
+            })
+            .await
+            .unwrap();
+            assert!(
+                matches!(o, db::plans::ConfirmOutcome::Confirmed { .. }),
+                "{o:?}"
+            );
+        }
+    }
+
+    /// The Lead changes the plan and does not send it: "Hero film review" is renamed and the
+    /// review "Extra cut" added.
+    async fn change_the_plan(&self) {
+        with_user(&self.db.app, self.lead, async |c| {
+            let o = db::milestones::update(
+                c,
+                self.hero,
+                &db::milestones::MilestonePatch {
+                    name: Some("Hero film, longer cut"),
+                    ..Default::default()
+                },
+                t(12, 3),
+            )
+            .await?;
+            assert!(
+                matches!(o, db::milestones::EditOutcome::Applied { .. }),
+                "{o:?}"
+            );
+            let o = db::milestones::create(
+                c,
+                self.p,
+                MilestoneId(Uuid::now_v7()),
+                &db::milestones::MilestoneInput {
+                    name: "Extra cut",
+                    kind: MilestoneKind::Review,
+                    planned_start: d(1, 25),
+                    planned_end: d(1, 26),
+                },
+                t(12, 3),
+            )
+            .await?;
+            assert!(
+                matches!(o, db::milestones::EditOutcome::Applied { .. }),
+                "{o:?}"
+            );
+            Ok::<_, sqlx::Error>(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// "Move dates" on the client's late answer; what the screen said of the client's email.
+    async fn move_for_the_late_answer(&self) -> bool {
+        let s = with_user(&self.db.app, self.lead, async |c| {
+            suggestions(c, self.p, d(1, 7)).await
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.cause == Cause::ClientLate)
+        .expect("suggested");
+        let input = MoveInput {
+            cause: Cause::ClientLate,
+            subject: s.subject,
+            days: s.days,
+            scope: Scope::FromHere,
+            expected_on: None,
+            shown: s
+                .moves
+                .iter()
+                .map(|m| (m.milestone_id, m.due_to()))
+                .collect(),
+            note: None,
+        };
+        let o = with_user(&self.db.app, self.lead, async |c| {
+            move_dates(c, self.p, &input, self.lead, t(1, 7)).await
+        })
+        .await
+        .unwrap();
+        assert!(matches!(o, MoveOutcome::Moved { .. }), "{o:?}");
+        s.tells_client
+    }
+
+    /// Paused Mon 11 Jan, resumed Thu 14 Jan with the dates moved (3 working days).
+    async fn hold(&self) {
+        with_user(&self.db.app, self.lead, async |c| {
+            pause(c, self.p, None, self.lead, t(1, 11)).await
+        })
+        .await
+        .unwrap();
+        let o = with_user(&self.db.app, self.lead, async |c| {
+            resume(c, self.p, true, 3, self.lead, t(1, 14)).await
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(o, ResumeOutcome::Resumed { moved: true, .. }),
+            "{o:?}"
+        );
+    }
+
+    /// What the client reads of a move: `(step, from, to)` in the history row's facts, from which
+    /// their email is written too.
+    async fn told(&self, kind: &str) -> Vec<Vec<(String, NaiveDate, NaiveDate)>> {
+        let rows: Vec<serde_json::Value> = with_user(&self.db.app, self.cl, async |c| {
+            sqlx::query_scalar("select facts from app.project_history where kind = $1")
+                .bind(kind)
+                .fetch_all(c)
+                .await
+        })
+        .await
+        .unwrap();
+        let day = |v: &serde_json::Value| v.as_str().unwrap().parse().unwrap();
+        rows.iter()
+            .map(|f| {
+                assert!(!f.to_string().contains("Extra cut"), "{f}");
+                assert!(!f.to_string().contains("longer cut"), "{f}");
+                f["moves"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| {
+                        let name = m["milestone_name"].as_str().unwrap().to_string();
+                        (name, day(&m["from"]), day(&m["to"]))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The step's start and end.
+    async fn span(&self, m: MilestoneId) -> (NaiveDate, NaiveDate) {
+        sqlx::query_as("select planned_start, planned_end from app.milestones where id = $1")
+            .bind(m.as_uuid())
+            .fetch_one(&self.db.admin)
+            .await
+            .unwrap()
+    }
+
+    /// Wed 6 Jan: Look (agreed for Mon 4) comes on Thu 7, 3 working days on; the client is asked.
+    async fn ask_for_look(&self) -> Uuid {
+        let s = with_user(&self.db.app, self.lead, async |c| {
+            db::delays::suggestions_for(c, self.p, d(1, 6), Some(d(1, 7))).await
+        })
+        .await
+        .unwrap()
+        .remove(0);
+        assert_eq!(
+            (s.cause, s.milestone, s.days),
+            (Cause::StudioLate, self.look, 3)
+        );
+        let input = MoveInput {
+            cause: Cause::StudioLate,
+            subject: self.look.as_uuid(),
+            days: 0,
+            scope: Scope::FromHere,
+            expected_on: Some(d(1, 7)),
+            shown: s
+                .moves
+                .iter()
+                .map(|m| (m.milestone_id, m.due_to()))
+                .collect(),
+            note: None,
+        };
+        let o = with_user(&self.db.app, self.lead, async |c| {
+            ask_client(c, self.p, &input, "More time.", None, self.lead, t(1, 6)).await
+        })
+        .await
+        .unwrap();
+        let MoveOutcome::Asked {
+            group, requests, ..
+        } = o
+        else {
+            panic!("{o:?}");
+        };
+        assert_eq!(requests, 3, "Look, Hero film and Delivery");
+        group
+    }
+}
+
+/// The plan the client confirmed is being changed and was not sent again: they hear of the days
+/// that moved under the names they know, never of the rename or the new review (review P-14).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_reads_only_the_moves_of_the_plan_they_were_sent(pool: PgPool) {
+    let w = w(pool).await;
+    w.send_plan(true).await;
+    w.change_the_plan().await;
+    w.late_answer(d(1, 7)).await;
+    assert!(w.move_for_the_late_answer().await, "agreed dates move");
+    let line = |n: &str, from, to| (n.to_string(), from, to);
+    assert_eq!(
+        w.told("dates_shifted").await,
+        vec![vec![
+            line("Look review", d(1, 4), d(1, 7)),
+            line("Hero film review", d(1, 15), d(1, 20)),
+            line("Delivery", d(1, 22), d(1, 27)),
+        ]]
+    );
+    w.hold().await;
+    assert_eq!(
+        w.told("project_resumed").await,
+        vec![vec![
+            line("Look review", d(1, 7), d(1, 12)),
+            line("Hero film review", d(1, 20), d(1, 25)),
+            line("Delivery", d(1, 27), d(2, 1)),
+        ]]
+    );
+}
+
+/// Sent, taken back by an edit and never confirmed: the client still reads the plan as sent, so no
+/// day of theirs moves and no email says one did.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_hears_nothing_of_moves_they_cannot_see(pool: PgPool) {
+    let w = w(pool).await;
+    w.send_plan(false).await;
+    w.change_the_plan().await;
+    w.late_answer(d(1, 7)).await;
+    assert!(
+        !w.move_for_the_late_answer().await,
+        "the screen promises no email"
+    );
+    assert_eq!(w.dates(w.delivery).await, (d(1, 27), None), "it moved");
+    assert!(w.told("dates_shifted").await.is_empty());
+    w.hold().await;
+    assert_eq!(
+        w.told("project_resumed").await,
+        vec![vec![]],
+        "back on, without a date"
+    );
+}
+
+/// Until the client says yes nothing moves, internal steps included; a "no" and a second ask do
+/// not move them twice. Approved, each step and its tasks move by the working days asked for, over
+/// a weekend too.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_ask_moves_every_step_once_when_it_is_approved(pool: PgPool) {
+    let w = w(pool).await;
+    let task =
+        w.s.task(w.delivery, 1, "Masters", d(1, 18), d(1, 20), None)
+            .await
+            .unwrap();
+    let grade = (d(1, 5), d(1, 12));
+    let decide = async |group: Uuid, approve: bool| {
+        let o = with_user(&w.db.app, w.cl, async |c| {
+            decide_group(c, w.p, group, approve, None, w.cl, None, t(1, 6)).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(o, GroupOutcome::Decided { requests: 3 });
+    };
+    let first = w.ask_for_look().await;
+    assert_eq!(w.span(w.grade).await, grade, "asked, not moved");
+    decide(first, false).await;
+    assert_eq!(w.span(w.grade).await, grade);
+    let second = w.ask_for_look().await;
+    decide(second, true).await;
+    assert_eq!(w.dates(w.look).await, (d(1, 7), Some(d(1, 7))));
+    assert_eq!(w.span(w.grade).await, (d(1, 8), d(1, 15)), "moved once");
+    // Mon 18 - Fri 22 Jan becomes Thu 21 - Wed 27: two calendar days longer.
+    assert_eq!(w.span(w.delivery).await, (d(1, 21), d(1, 27)));
+    let task: (NaiveDate, NaiveDate) =
+        sqlx::query_as("select planned_start, planned_end from app.tasks where id = $1")
+            .bind(task.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(task, (d(1, 21), d(1, 25)));
+}
+
+/// The requests of an ask answered one by one (the studio recording each): the steps nobody agreed
+/// move with the last yes.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_ask_answered_one_by_one_moves_the_rest_with_the_last_yes(pool: PgPool) {
+    let w = w(pool).await;
+    let group = w.ask_for_look().await;
+    let requests: Vec<Uuid> = sqlx::query_scalar(
+        "select r.id from app.date_change_requests r join app.milestones m on m.id = r.milestone_id \
+         where r.group_id = $1 order by m.position desc",
+    )
+    .bind(group)
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    for id in requests {
+        assert_eq!(w.span(w.grade).await, (d(1, 5), d(1, 12)));
+        let id = domain::ids::DateChangeId(id);
+        with_user(&w.db.app, w.cl, async |c| {
+            let o = db::date_changes::decide(c, id, true, None, w.cl, t(1, 6)).await?;
+            assert_eq!(o, db::date_changes::DecideOutcome::Approved);
+            db::schedule_change::extend_after_approval(c, id, w.cl, t(1, 6)).await
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(w.span(w.grade).await, (d(1, 8), d(1, 15)));
+    assert_eq!(w.span(w.delivery).await, (d(1, 21), d(1, 27)));
+}
+
+/// Template dates nobody set move with the rest and stay template dates: the plan still cannot go
+/// to the client on them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_resume_does_not_set_template_dates(pool: PgPool) {
+    let w = w(pool).await;
+    let mut tx = w.db.admin.begin().await.unwrap();
+    sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.milestones set agreed_date = null, dates_placeholder = true \
+         where project_id = $1",
+    )
+    .bind(w.p.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
+        .bind(w.p.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    w.hold().await;
+    assert_eq!(w.dates(w.delivery).await.0, d(1, 27));
+    let sent = with_user(&w.db.app, w.lead, async |c| {
+        db::plans::send(c, w.p, w.lead, t(1, 14)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(sent, db::plans::SendOutcome::Refused("dates_not_set"));
+}

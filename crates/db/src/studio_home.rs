@@ -687,11 +687,18 @@ fn one_project(
             row.actions.push(HomeAction::RecordAnswer);
         }
         row.actions.push(HomeAction::CopyMessage);
-        // The client is late: the project page suggests the move (0127), no request needed.
-        if row.kind == StudioItemKind::Review
+        // The client is late: the project page suggests the move (0127), no request needed, while
+        // there are late days nobody moved or kept the dates for.
+        let undecided = row.kind == StudioItemKind::Review
             && row.overdue_days.is_some()
-            && may(Cap::DateChangeRequest)
-        {
+            && reviews
+                .iter()
+                .find(|r| r.current_version.map(|v| v.as_uuid()) == row.version_id)
+                .and_then(|r| Some((r.feedback_due_on?, r.decided_days)))
+                .is_some_and(|(due, decided)| {
+                    domain::delays::late_days(due, day.today, &f.pauses, decided, &day.cal) > 0
+                });
+        if undecided && may(Cap::DateChangeRequest) {
             row.actions.push(HomeAction::MoveDates);
         }
         out.waiting.push(row);

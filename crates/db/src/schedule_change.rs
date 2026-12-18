@@ -1142,7 +1142,7 @@ async fn change_task(
 }
 
 /// A decided request: status, kind, milestone, from and to dates, and what a schedule drag
-/// wanted (migration 0025: its span and task).
+/// wanted (migration 0025: its span and task), and the ask it belongs to (0127).
 type ApprovedRow = (
     String,
     String,
@@ -1152,10 +1152,11 @@ type ApprovedRow = (
     Option<NaiveDate>,
     Option<NaiveDate>,
     Option<Uuid>,
+    Option<Uuid>,
 );
 
 /// The audit source of a change the client's approval made (gates P-9, S-2).
-const APPROVAL_SOURCE: &str = "client_approval";
+pub(crate) const APPROVAL_SOURCE: &str = "client_approval";
 
 /// When the client approves a move (in the portal, or recorded for them), the bar follows by
 /// itself (owner answer 3), in the decide route's transaction, right after the `Approved`
@@ -1166,6 +1167,8 @@ const APPROVAL_SOURCE: &str = "client_approval";
 ///   stretches its milestone to cover it. The change is planned again against what is stored
 ///   now; when it no longer fits (the milestone was resized meanwhile, the task is gone or
 ///   finished), the milestone's end is extended instead, as below.
+/// - A move asked because **the studio is late** (a request of a group, 0127) lands its step and
+///   tasks where the ask planned them (`delays::land_asked`).
 /// - A move asked on the **project page** extends the milestone's end out to the new client
 ///   date; its start and tasks stay (`domain::schedule::extension_after_approval`).
 ///
@@ -1188,12 +1191,13 @@ pub async fn extend_after_approval(
         let now = crate::history::after_lock(c, project, now).await?;
         let row: Option<ApprovedRow> = sqlx::query_as(concat!(
             "select status, kind, milestone_id, from_date, to_date, wanted_start, wanted_end, ",
-            "task_id from app.date_change_requests where id = $1",
+            "task_id, group_id from app.date_change_requests where id = $1",
         ))
         .bind(request.as_uuid())
         .fetch_optional(&mut *c)
         .await?;
-        let Some((status, kind, Some(milestone), from, Some(to), w_start, w_end, task)) = row
+        let Some((status, kind, Some(milestone), from, Some(to), w_start, w_end, task, group)) =
+            row
         else {
             return Ok(None);
         };
@@ -1206,6 +1210,14 @@ pub async fn extend_after_approval(
         else {
             return Ok(None);
         };
+        // One of an ask (0127): the step and its tasks move by the ask's working days.
+        if let Some(group) = group {
+            let landed =
+                crate::delays::land_asked(c, project, group, milestone, request, by, now).await?;
+            if landed.is_some() {
+                return Ok(landed);
+            }
+        }
         if let Some(wanted) = w_start.zip(w_end).and_then(|(a, b)| Span::new(a, b)) {
             let landed = match task {
                 Some(t) => {

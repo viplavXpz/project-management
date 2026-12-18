@@ -140,7 +140,7 @@ function reviewLine(
 }
 
 /** 0128: the studio moved the dates, or the project went on hold and came back (both audiences). */
-function delayLine(kind: string, f: DelayFacts, today: string): HistoryLine | null {
+function delayLine(kind: string, f: DelayFacts, today: string, client = false): HistoryLine | null {
 	const days = (n: number | null | undefined) => `${n ?? 0} working ${n === 1 ? 'day' : 'days'}`;
 	const moves = (f.moves ?? []).map((m) => `${m.milestone_name}: ${dayText(m.to, today)}`).join(', ');
 	switch (kind) {
@@ -151,7 +151,8 @@ function delayLine(kind: string, f: DelayFacts, today: string): HistoryLine | nu
 		case 'project_paused':
 			return line(`On hold from ${f.paused_on ? dayText(f.paused_on, today) : 'today'}`, quoted(f.reason));
 		case 'project_resumed':
-			return line(f.moved ? `Back on, dates moved by ${days(f.days)}` : 'Back on, dates kept', moves || undefined);
+			// The client reads of their own dates only; none of them moved, so they were kept.
+			return line(f.moved && (moves || !client) ? `Back on, dates moved by ${days(f.days)}` : 'Back on, dates kept', moves || undefined);
 		default:
 			return null;
 	}
@@ -239,7 +240,7 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 		case 'dates_shifted':
 		case 'project_paused':
 		case 'project_resumed':
-			return delayLine(e.kind, e.facts as DelayFacts, today) ?? line('');
+			return delayLine(e.kind, e.facts as DelayFacts, today, true) ?? line('');
 		default:
 			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, 'the studio', note) ?? line('');
 	}

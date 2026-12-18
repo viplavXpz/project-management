@@ -220,7 +220,7 @@ it is always current. Nothing is stored until somebody decides.
   `date_change_request` per agreed step in range, tied together by a `group_id`. The client gets
   one email and approves or declines them all with one press. Plan 3B's "record the client's
   answer" works on the group too, for "they agreed on the call". Steps that only have planned
-  dates move at once.
+  dates move when the client approves.
 - If the plan was never sent, the client has seen no dates. Steps move directly, and no email
   goes.
 
@@ -387,7 +387,12 @@ Built on `claude/rounds-delays` as designed, with these differences:
   `dates.asked`, `project.paused` and `project.resumed` are recorded as designed.
 - The studio is late on dates nobody agreed yet: those steps move at once, worded for the client
   as "We have updated the plan", never as their late feedback. When agreed dates are asked for,
-  only internal steps and client steps after the last agreed one move before the client answers.
+  nothing moves until the client approves; then every step, internal ones included, moves with its
+  tasks by the same working days. Declined, every step stays where it was.
+- The client is told only of days that move in what they read, under the names they read: while a
+  sent plan is being changed, steps, names and dates they were not sent yet stay out of the email
+  and their history.
+- A shift does not set template dates nobody chose: "Send plan" still asks for them.
 - The new date the studio picks may not be in the past (`expected_on_past`).
 - A client reads the pause's day and reason; who paused is not granted to the application role.
 - In the extra-round email of a project with rounds on each step, the round is the step's own
