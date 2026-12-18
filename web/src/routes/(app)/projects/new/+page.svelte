@@ -65,7 +65,8 @@
 		if (address === shown) return;
 		shown = address;
 		// The draft that is on the screen already: only the address is new.
-		if (next.helper && next.helper.id === untrack(() => editor.storedId)) return;
+		const id = page.url.searchParams.get('draft');
+		if (id && id === untrack(() => editor.storedId)) return;
 		untrack(() => {
 			editor.load(next.draft, next.preview, next.helper);
 			if (!next.helper) describer.reset();

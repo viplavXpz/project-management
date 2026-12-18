@@ -195,6 +195,7 @@ for (const [width, viewport] of [
 			// Someone on Lighting, then everything else moves around it.
 			const people = page.getByRole('combobox', { name: 'People on Lighting' });
 			await people.click();
+			await people.pressSequentially('Arj');
 			await page.getByRole('option', { name: /^Arjun/ }).click();
 			await page.keyboard.press('Escape');
 
@@ -218,8 +219,8 @@ for (const [width, viewport] of [
 
 			await inMenu(page, 'Lighting', 'Move up');
 			await expectPlan(page, ['Lighting', 'Layout review one', 'Grade', 'Final delivery']);
-			await expect(rowNamed(page, 'Lighting')).toContainText('Arjun');
-			await expect(rowNamed(page, 'Layout review one')).not.toContainText('Arjun');
+			await expect(rowNamed(page, 'Lighting').getByRole('list', { name: 'Chosen' })).toContainText('Arjun');
+			await expect(rowNamed(page, 'Layout review one').getByRole('list', { name: 'Chosen' })).toHaveCount(0);
 			await inMenu(page, 'Layout review one', 'Remove');
 			await inMenu(page, 'Lighting', 'Add a milestone after it');
 			await expect(page.getByLabel('Name of milestone 2')).toBeFocused();

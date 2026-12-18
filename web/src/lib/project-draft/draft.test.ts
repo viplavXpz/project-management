@@ -3,6 +3,7 @@ import {
 	accept,
 	about,
 	addRow,
+	alignDelivery,
 	candidateHint,
 	changeRow,
 	changedFrom,
@@ -138,6 +139,14 @@ describe('editing the plan', () => {
 		d = setPeople(d, 2, ['u4']);
 		d = setPeople(d, 0, []);
 		expect(d.assignments).toEqual([{ row: 2, people: ['u4'] }]);
+	});
+
+	it('a_final_delivery_with_dates_of_its_own_follows_the_delivery_date', () => {
+		const at = (start: string | null, end: string | null, day: string) => alignDelivery({ delivery_date: day, milestones: [{ name: 'Final delivery', kind: 'delivery', start, end }] }).milestones?.[0];
+		expect(at('2027-01-29', '2027-01-29', '2027-02-05')).toMatchObject({ start: '2027-02-05', end: '2027-02-05' });
+		expect(at('2027-01-25', '2027-01-29', '2027-02-05')).toMatchObject({ start: '2027-01-25', end: '2027-02-05' });
+		expect(at('2027-01-25', '2027-01-29', '2027-01-20')).toMatchObject({ start: null, end: '2027-01-20' });
+		expect(at(null, null, '2027-02-05')).toMatchObject({ start: null, end: null });
 	});
 
 	it('people_on_a_templates_plan_name_the_template', () => {

@@ -39,14 +39,14 @@ describe('two writers of one draft', () => {
 
 	it('puts rows together when the milestones are the same', () => {
 		const rows = [
-			{ name: 'Modelling', kind: 'internal' as const },
-			{ name: 'Lighting', kind: 'internal' as const },
-			{ name: 'Final delivery', kind: 'delivery' as const }
+			{ name: 'Modelling', kind: 'internal' as const, length_days: 8 },
+			{ name: 'Lighting', kind: 'internal' as const, length_days: 5 },
+			{ name: 'Final delivery', kind: 'delivery' as const, length_days: 1 }
 		];
 		// I set Modelling's dates on the template's plan; they put Neha on Lighting.
 		const mine: ProjectDraft = { ...base, template_id: 't1', milestones: rows.map((r, i) => (i === 0 ? { ...r, start: '2027-01-04', end: '2027-01-08' } : r)) };
 		const theirs: ProjectDraft = { ...base, assignments: [...base.assignments!, { row: 1, people: ['neha'] }] };
-		const m = mergeDrafts(base, mine, theirs, () => rows);
+		const m = mergeDrafts(base, mine, theirs, () => ({ id: 't1', rows }));
 		expect(m.kept).toEqual([]);
 		expect(m.draft.milestones).toEqual([
 			{ ...rows[0], start: '2027-01-04', end: '2027-01-08', people: ['asha'] },
@@ -54,7 +54,7 @@ describe('two writers of one draft', () => {
 			rows[2]
 		]);
 		// Other milestones on each side: mine stay, and it is said.
-		const other = mergeDrafts(base, { ...mine, milestones: rows.slice(1) }, { ...theirs, template_id: 't1', milestones: rows.slice(0, 2) }, () => rows);
+		const other = mergeDrafts(base, { ...mine, milestones: rows.slice(1) }, { ...theirs, template_id: 't1', milestones: rows.slice(0, 2) }, () => ({ id: 't1', rows }));
 		expect(other.draft.milestones).toEqual(rows.slice(1));
 		expect(other.kept).toEqual(['milestones']);
 	});
@@ -71,10 +71,10 @@ describe('two writers of one draft', () => {
 		const changed: ProjectDraft = { name: 'A', template_id: 't1', milestones: [template[0], { name: 'Retopo', kind: 'internal' }, template[1], template[2]] };
 		const who = (d: ProjectDraft) => d.milestones?.map((m) => `${m.name}:${(m.people ?? []).join()}`);
 		const want = ['Modelling:', 'Retopo:', 'Lighting:neha', 'Final delivery:'];
-		const here = mergeDrafts(from, picked, changed, () => template);
+		const here = mergeDrafts(from, picked, changed, () => ({ id: 't1', rows: template }));
 		expect(who(here.draft)).toEqual(want);
 		expect(here.kept).toEqual([]);
-		const there = mergeDrafts(from, changed, picked, () => template);
+		const there = mergeDrafts(from, changed, picked, () => ({ id: 't1', rows: template }));
 		expect(who(there.draft)).toEqual(want);
 		expect(there.kept).toEqual([]);
 		// Not knowing the template's milestones, nothing is guessed: what is here stays, and it is said.
@@ -83,11 +83,28 @@ describe('two writers of one draft', () => {
 		expect(unknown.kept).toEqual(['milestones']);
 		// Someone put on a milestone the other side took out.
 		const without: ProjectDraft = { name: 'A', template_id: 't1', milestones: [template[0], template[2]] };
-		expect(mergeDrafts(from, picked, without, () => template)).toEqual({ draft: picked, kept: ['milestones'] });
-		expect(mergeDrafts(from, without, picked, () => template).kept).toEqual(['milestones']);
+		expect(mergeDrafts(from, picked, without, () => ({ id: 't1', rows: template }))).toEqual({ draft: picked, kept: ['milestones'] });
+		expect(mergeDrafts(from, without, picked, () => ({ id: 't1', rows: template })).kept).toEqual(['milestones']);
 		// Moved there, someone else put on here.
 		const moved: ProjectDraft = { name: 'A', template_id: 't1', milestones: [template[1], { ...template[0], people: ['asha'] }, template[2]] };
-		expect(who(mergeDrafts(from, picked, moved, () => template).draft)).toEqual(['Lighting:neha', 'Modelling:asha', 'Final delivery:']);
+		expect(who(mergeDrafts(from, picked, moved, () => ({ id: 't1', rows: template })).draft)).toEqual(['Lighting:neha', 'Modelling:asha', 'Final delivery:']);
+	});
+
+	it('names the template its rows came from, not the other side’s', () => {
+		// They went back to the usual plan (Short social now); here someone was put on Product film's final delivery.
+		const film = { id: 'film', rows: ['Modelling', 'Layout', 'Lighting', 'Final delivery'].map((name, i) => ({ name, kind: i === 3 ? ('delivery' as const) : ('internal' as const) })) };
+		const social = { id: 'social', rows: [{ name: 'Animation', kind: 'internal' as const }, { name: 'Final delivery', kind: 'delivery' as const }] };
+		const of = (d: ProjectDraft) => (d.template_id === 'film' ? film : social);
+		const m = mergeDrafts({ template_id: 'film' }, { template_id: 'film', assignments: [{ row: 3, people: ['neha'] }] }, {}, of);
+		expect(m).toEqual({ draft: { template_id: 'social', assignments: [{ row: 1, people: ['neha'] }] }, kept: [] });
+	});
+
+	it('a milestone added on both sides keeps who is on it here, and says so', () => {
+		const added = (who: string): ProjectDraft => ({ template_id: null, milestones: [{ name: 'Grade', kind: 'internal', people: [who] }, { name: 'Final delivery', kind: 'delivery' }] });
+		const none = () => ({ id: null, rows: [{ name: 'Final delivery', kind: 'delivery' as const }] });
+		const m = mergeDrafts({ template_id: null }, added('asha'), added('neha'), none);
+		expect(m.draft.milestones?.[0].people).toEqual(['asha']);
+		expect(m.kept).toEqual(['milestones']);
 	});
 
 	it('says so when both changed the same person at the client', () => {

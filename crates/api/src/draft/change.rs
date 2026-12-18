@@ -236,12 +236,19 @@ impl Plan {
             let at = self.before_delivery();
             if at < self.rows.len() {
                 let mut d = self.rows.remove(at);
-                // Its day is the draft's delivery date, said once: so moving that moves it.
+                // Its day is the draft's delivery date: moving that moves it, and one day stays one.
                 if draft.delivery_date.is_none() && d.end.is_some() {
                     draft.delivery_date = d.end;
                     marks.insert("delivery_date".into());
                 }
-                (d.start, d.end) = (None, None);
+                if let Some(day) = draft.delivery_date.filter(|_| d.start.or(d.end).is_some()) {
+                    d.start = if d.start == d.end {
+                        Some(day)
+                    } else {
+                        d.start.filter(|s| *s <= day)
+                    };
+                    d.end = Some(day);
+                }
                 self.rows.push(d);
             }
         }
@@ -627,15 +634,6 @@ impl Changing<'_> {
                 }
             })
         };
-
-        // The delivery moved: a day of its own on the delivery row would contradict it.
-        if self.draft.delivery_date != self.base.draft.delivery_date {
-            for r in &mut plan.rows {
-                if r.kind == MilestoneKind::Delivery {
-                    (r.start, r.end) = (None, None);
-                }
-            }
-        }
 
         // The template. Naming the one the plan already comes from changes nothing: the person's
         // own rows stay (`clear: milestones` goes back to the template's).
