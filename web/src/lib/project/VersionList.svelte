@@ -7,6 +7,7 @@
 	order. Versions that were never shared can be filled and deleted; shared ones are frozen.
 -->
 <script lang="ts">
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import type { ItemStudio, SlotView, VersionStudio } from '$lib/media/types';
 	import type { StudioMilestone } from '$lib/project/types';
@@ -220,7 +221,7 @@
 	<section class="milestone empties" aria-labelledby="no-versions-h" data-testid="no-versions">
 		<div class="ms-head">
 			<h2 id="no-versions-h">No versions yet</h2>
-			{#if canCreate}
+			{#if canCreate && !page.data.me?.preview_of}
 				<!-- One button for all of them; each milestone keeps its own (hidden) chooser, so an upload survives. -->
 				{#if empty.length === 1}
 					<button type="button" class="btn quiet small" data-testid="add-version-to" data-guide="add-files" onclick={() => adders[empty[0].milestone.id]?.choose(null)}>Add a version to {empty[0].milestone.name}</button>

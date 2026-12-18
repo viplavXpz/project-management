@@ -178,7 +178,7 @@
 							onpeople={(v) => editor.change(setPeople(editor.draft, i, v, preview))}
 						>
 							{#snippet kindNote()}
-								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {@render rounds()}</span>{/if}</span>
+								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null}<span data-testid="row-rounds"> · {@render rounds()}</span>{/if}</span>
 							{/snippet}
 							{#snippet underName()}
 								{#if r.kind !== 'delivery' && stepRounds !== null && r.kind !== 'internal'}<span class="quiet" data-testid="row-rounds">{@render rounds()}</span>{/if}
