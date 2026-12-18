@@ -74,6 +74,7 @@ pub(crate) const CODE_MAX_CHARS: usize = 40;
 pub(crate) const NAME_MAX_CHARS: usize = 120;
 const JOB_TYPE_MAX_CHARS: usize = 60;
 const ROUND_LIMIT_MAX: i32 = 20;
+const BRIEF_NOTE_MAX_CHARS: usize = 2000;
 
 /// A studio note and when it was posted.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1201,6 +1202,9 @@ pub struct UpdateProject {
     /// Another client company, while nothing has reached a client (`422 company_fixed`).
     #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub company_id: Option<Uuid>,
+    /// A few words about the brief, for the studio only. An empty string clears it.
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
+    pub brief_note: Option<String>,
 }
 
 #[utoipa::path(
@@ -1231,9 +1235,22 @@ async fn update(
         .as_deref()
         .map(send_mode)
         .transpose()?;
+    let brief_note = body
+        .brief_note
+        .as_deref()
+        .map(|n| {
+            let n = n.trim();
+            if n.chars().count() > BRIEF_NOTE_MAX_CHARS {
+                Err(ApiError::Unprocessable("invalid_brief_note"))
+            } else {
+                Ok((!n.is_empty()).then(|| n.to_owned()))
+            }
+        })
+        .transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         let patch = ProjectPatch {
+            brief_note: brief_note.as_ref().map(|n| n.as_deref()),
             name: name.as_deref(),
             job_type: job.as_ref().map(|j| j.as_deref()),
             round_limit: rounds,
@@ -1282,7 +1299,7 @@ async fn update(
                 action: "project.updated",
                 target_type: "project",
                 target_id: Some(id.as_uuid()),
-                data: json!({ "round_limit": rounds, "round_mode": mode_change, "feedback_send_mode": mode, "renamed": name.is_some(), "company": company_change }),
+                data: json!({ "round_limit": rounds, "round_mode": mode_change, "feedback_send_mode": mode, "renamed": name.is_some(), "company": company_change, "brief_note": brief_note.is_some() }),
                 at: now,
             },
         )

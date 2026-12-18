@@ -5,17 +5,25 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, NETWORK_ERROR, useMutator } from '$lib/ui/mutate.svelte';
 
-	let { projectId, can }: { projectId: string; can: string[] } = $props();
+	let { projectId, can, initial = null, onsaved }: {
+		projectId: string;
+		can: string[];
+		/** Whether the watermark is on, when the page already loaded it: then nothing is asked again. */
+		initial?: boolean | null;
+		onsaved?: () => void;
+	} = $props();
 
 	interface MediaSettings {
 		watermark_enabled: boolean;
 	}
 
 	const mutator = useMutator();
-	let settings = $state<MediaSettings | null>(null);
+	// svelte-ignore state_referenced_locally
+	let settings = $state<MediaSettings | null>(initial === null ? null : { watermark_enabled: initial });
 	let message = $state('');
 
 	onMount(async () => {
+		if (settings) return;
 		try {
 			const res = await api(fetch, `/api/projects/${projectId}/media-settings`);
 			if (!res.ok) throw new Error();
@@ -30,6 +38,10 @@
 		const on = box.checked;
 		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/projects/${projectId}/${path}`, body), { done, trigger: box });
 		if (result.status !== 'ok') box.checked = !on;
+		else {
+			if (settings) settings = { watermark_enabled: on };
+			onsaved?.();
+		}
 		message = messageOf(result);
 	}
 </script>
