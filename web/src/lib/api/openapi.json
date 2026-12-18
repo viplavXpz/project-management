@@ -13249,7 +13249,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "Decide one row: merge it into the person, create a new person, skip it, or (for a row that\nfits two people) mark the newer as a repeat entry and merge into the older.",
+        "summary": "Decide one row: merge it into the person, create a new person, skip it, or (for a row that\nfits two people) mark the newer as a repeat entry and merge into the older, or (for a person\nthe file has at another company) merge and move them there.",
         "operationId": "review_decide",
         "parameters": [
           {
@@ -27251,7 +27251,8 @@
           "merge",
           "create",
           "skip",
-          "mark_repeat"
+          "mark_repeat",
+          "move_company"
         ]
       },
       "ImportFetch": {
@@ -35656,7 +35657,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,\n`bad_email`, `same_name_at_company` or `create_failed`."
+            "description": "`status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,\n`bad_email`, `same_name_at_company`, `create_failed`, `moved_company` or `client_contact`."
           },
           "reason_words": {
             "type": "string",

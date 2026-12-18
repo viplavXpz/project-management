@@ -3899,7 +3899,8 @@ export interface paths {
         put?: never;
         /**
          * Decide one row: merge it into the person, create a new person, skip it, or (for a row that
-         *     fits two people) mark the newer as a repeat entry and merge into the older.
+         *     fits two people) mark the newer as a repeat entry and merge into the older, or (for a person
+         *     the file has at another company) merge and move them there.
          */
         post: operations["review_decide"];
         delete?: never;
@@ -8385,7 +8386,7 @@ export interface components {
          * @description What the sales lead decides for a row that waited in the review queue.
          * @enum {string}
          */
-        ImportDecision: "merge" | "create" | "skip" | "mark_repeat";
+        ImportDecision: "merge" | "create" | "skip" | "mark_repeat" | "move_company";
         ImportFetch: {
             fetch?: null | components["schemas"]["FetchView"];
             /** @description `APOLLO_API_KEY` is set: false makes the button say "Apollo is not set up". */
@@ -11226,7 +11227,7 @@ export interface components {
             n: number;
             /**
              * @description `status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,
-             *     `bad_email`, `same_name_at_company` or `create_failed`.
+             *     `bad_email`, `same_name_at_company`, `create_failed`, `moved_company` or `client_contact`.
              */
             reason: string;
             /** @description The reason in plain words. */
