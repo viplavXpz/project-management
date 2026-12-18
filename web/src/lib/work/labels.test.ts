@@ -96,6 +96,7 @@ describe('fixes in My work', () => {
 		expect(inDraftLabel({ number: 3 })).toBe('In Draft 3, with the Lead Artist');
 		expect(versionOfLink('/projects/p1/versions/v9?item=i&comment=c')).toBe('v9');
 		expect(nextVersionLabel(null, true)).toBe('Dates not set yet');
+		expect(nextVersionLabel('2026-12-07', false, true)).toBe('On hold');
 	});
 });
 

@@ -330,30 +330,9 @@ pub fn held_by_client(
     out
 }
 
-/// `(rounds used, approved extra rounds)` per project (D4), for every project the caller sees
-/// or only `projects`.
-pub async fn round_counts(
-    conn: &mut PgConnection,
-    projects: Option<&[Uuid]>,
-) -> Result<HashMap<Uuid, (u32, u32)>, sqlx::Error> {
-    let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-        "select r.project_id, count(*) filter (where r.counted), \
-                count(*) filter (where r.counted and r.extra and q.status = 'approved') \
-         from app.rounds r left join app.approval_requests q on q.round_id = r.id \
-         where ($1::uuid[] is null or r.project_id = any($1)) group by r.project_id",
-    )
-    .bind(projects)
-    .fetch_all(conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(p, used, extra)| (p, (count(used), count(extra))))
-        .collect())
-}
-
 /// `(milestone, rounds used, approved extra rounds)` per project and step, for every project the
-/// caller sees or only `projects` (0125: what each review step has used). Steps without a round
-/// are absent.
+/// caller sees or only `projects` (D4; 0125: what each review step has used). Steps without a
+/// round are absent; a project's own count is the sum of its steps.
 pub async fn step_round_counts(
     conn: &mut PgConnection,
     projects: Option<&[Uuid]>,

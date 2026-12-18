@@ -395,6 +395,8 @@ pub struct PlanFacts {
     pub pending_change: Option<PendingChangeFact>,
     /// On hold since that day (0126), with the reason the client reads.
     pub on_hold: Option<(NaiveDate, Option<String>)>,
+    /// Every pause, the open one too, oldest first: what counts days leaves them out.
+    pub pauses: Vec<domain::delays::PauseSpan>,
 }
 
 /// What a pending date-change request asks.
@@ -423,6 +425,7 @@ impl PlanFacts {
             milestone_names: HashMap::new(),
             pending_change: None,
             on_hold: None,
+            pauses: Vec::new(),
         }
     }
 
@@ -649,20 +652,19 @@ async fn load_facts(
             facts.client_reviews = reviews;
         }
     }
-    for (project, (used, extra)) in crate::review_state::round_counts(&mut *conn, only).await? {
-        if let Some(facts) = out.get_mut(&project) {
-            facts.rounds_used = used;
-            facts.extra_rounds = extra;
-        }
-    }
     for (project, steps) in crate::review_state::step_round_counts(&mut *conn, only).await? {
         if let Some(facts) = out.get_mut(&project) {
+            facts.rounds_used = steps.iter().map(|s| s.1).sum();
+            facts.extra_rounds = steps.iter().map(|s| s.2).sum();
             facts.step_rounds = steps;
         }
     }
-    for (project, hold) in crate::delays::open_pauses(&mut *conn, only).await? {
+    for (project, span, reason) in crate::delays::all_pauses(&mut *conn, only).await? {
         if let Some(facts) = out.get_mut(&project) {
-            facts.on_hold = Some(hold);
+            if span.until.is_none() {
+                facts.on_hold = Some((span.from, reason));
+            }
+            facts.pauses.push(span);
         }
     }
     waiting_due(conn, only, &mut out).await?;
@@ -694,7 +696,6 @@ async fn waiting_due(
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
-    let pauses = crate::delays::pause_spans(&mut *conn, only).await?;
     let mut calendars: HashMap<Uuid, (Vec<chrono::Weekday>, Vec<NaiveDate>)> = HashMap::new();
     for (project, studio, kind, at) in rows {
         if let std::collections::hash_map::Entry::Vacant(slot) = calendars.entry(studio) {
@@ -711,10 +712,7 @@ async fn waiting_due(
         } else {
             NeedKind::DecideDateChange
         };
-        let since = domain::delays::clock_from(
-            today_ist(at),
-            pauses.get(&project).map_or(&[], Vec::as_slice),
-        );
+        let since = domain::delays::clock_from(today_ist(at), &facts.pauses);
         facts
             .waiting_due
             .push(client_due_on(kind, since, None, &cal));
