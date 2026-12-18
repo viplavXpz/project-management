@@ -78,7 +78,7 @@ describe('Apollo de-duplication (18 Dec): close safe conflicts, undo a failed im
 	});
 });
 
-import { decisionLabel } from './counts';
+import { decisionLabel, isMainChoice } from './counts';
 
 describe('the review buttons (owner, 18 Dec: a person who moved company)', () => {
 	const moved = { reason: 'moved_company', incoming: { company_name: 'Beta' }, matches: [{ company_name: 'Acme' }] };
@@ -90,5 +90,17 @@ describe('the review buttons (owner, 18 Dec: a person who moved company)', () =>
 	});
 	it('stay_as_they_were_for_every_other_doubt', () => {
 		expect(decisionLabel('merge', { ...moved, reason: 'matches_two_people' })).toBe('Merge into this lead');
+	});
+});
+
+describe('the one orange button of a review', () => {
+	it('is_merge_or_a_plain_add', () => {
+		expect(isMainChoice('merge', { reason: 'matches_two_people', choices: ['merge', 'create', 'skip'] })).toBe(true);
+		expect(isMainChoice('create', { reason: 'bad_email', choices: ['create', 'skip'] })).toBe(true);
+		expect(isMainChoice('create', { reason: 'matches_two_people', choices: ['merge', 'create', 'skip'] })).toBe(false);
+	});
+	it('is_none_for_a_clients_contact_with_no_match_or_several', () => {
+		expect(isMainChoice('create', { reason: 'client_contact', choices: ['create', 'skip'] })).toBe(false);
+		expect(isMainChoice('skip', { reason: 'client_contact', choices: ['create', 'skip'] })).toBe(false);
 	});
 });

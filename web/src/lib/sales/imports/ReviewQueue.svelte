@@ -8,7 +8,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { closeSafe, decideRow, refusal } from './api';
-	import { closeSafeText, decisionLabel, n } from './counts';
+	import { closeSafeText, decisionLabel, isMainChoice, n } from './counts';
 	import type { Decision, ReviewItem } from './types';
 
 	let { importId, items, open, safeCount = 0 }: {
@@ -130,7 +130,7 @@
 			{#each item.choices as d (d)}
 				<button
 					type="button"
-					class={d === 'merge' || (d === 'create' && !item.choices.includes('merge')) ? 'btn' : 'btn quiet'}
+					class={isMainChoice(d, item) ? 'btn' : 'btn quiet'}
 					aria-disabled={busy ? 'true' : undefined}
 					onclick={() => decide(d)}
 					data-testid={`review-${d}`}>{decisionLabel(d, item)}</button

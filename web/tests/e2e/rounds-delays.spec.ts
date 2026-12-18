@@ -149,6 +149,11 @@ for (const [width, viewport] of [
 			await expect(group).toHaveCount(1);
 			await expect(group).toContainText('The render farm needs two more days.');
 			await fitsTheScreen(page);
+			// Yes and No weigh the same (neither is orange); No can say why.
+			await expect(group.getByRole('button', { name: 'Approve the new dates' })).toHaveClass(/quiet/);
+			await group.getByRole('button', { name: 'Keep the dates' }).click();
+			await expect(group.getByLabel('Tell the studio why (optional)')).toBeVisible();
+			await group.getByRole('button', { name: 'Back' }).click();
 			await group.getByRole('button', { name: 'Approve the new dates' }).click();
 			await expect(group).toHaveCount(0);
 		});
