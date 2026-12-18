@@ -28,7 +28,7 @@
 	import { noteText } from './helper';
 	import PlanRows from './PlanRows.svelte';
 	import SettingsPart from './SettingsPart.svelte';
-	import { accept, issueText, requestOf, setTemplate, stillNeeded, suggestionLabel, type DraftCreated, type DraftIssue, type DraftSuggestion } from './draft';
+	import { accept, changedFrom, issueText, planEdited, requestOf, setTemplate, stillNeeded, suggestionLabel, type DraftCreated, type DraftIssue, type DraftSuggestion } from './draft';
 	import type { DraftEditor } from './editor.svelte';
 
 	interface Template {
@@ -88,6 +88,18 @@
 			files = [];
 		});
 	});
+	// The helper changed this draft in place: the field follows its company, and what is typed stays typed.
+	let adopted = untrack(() => editor.adopted);
+	$effect(() => {
+		if (editor.adopted === adopted) return;
+		adopted = editor.adopted;
+		untrack(() => {
+			const c = editor.draft.company;
+			const name = c?.id ? nameOfCompany(c.id) || (c.name ?? '') : (c?.name ?? '');
+			if (name.trim().toLowerCase() !== companyText.trim().toLowerCase()) companyText = synced = name;
+			message = '';
+		});
+	});
 	$effect(() => {
 		const text = companyText;
 		if (text === synced) return;
@@ -141,17 +153,18 @@
 
 	// ---- the template
 	// Nothing is shown chosen before the server has said which plan this is.
-	const chosenTemplate = $derived(draft.template_id !== undefined ? draft.template_id : preview ? (preview.template?.id ?? null) : undefined);
-	/** Another template: the plan starts again from it, so dates set and people chosen here go. */
+	// The plan's milestones are not the template's any more: no template is the chosen one.
+	const changedId = $derived(changedFrom(draft, preview));
+	const changedName = $derived(changedId ? templates.find((t) => t.id === changedId)?.name : undefined);
+	const chosenTemplate = $derived(changedId ? undefined : draft.template_id !== undefined ? draft.template_id : preview ? (preview.template?.id ?? null) : undefined);
+	/** Another template, or the same one again: the plan starts again from it, so what was changed here goes. */
 	async function pickTemplate(id: string | null, name: string) {
 		if (id === chosenTemplate) return;
-		const made =
-			(editor.draft.milestones?.some((m) => m.start || m.end || (m.people?.length ?? 0) > 0) ?? false) || (editor.draft.assignments ?? []).length > 0;
 		if (
-			made &&
+			planEdited(editor.draft, preview) &&
 			!(await confirmAction({
 				title: id === null ? 'Start the plan without a template?' : `Use ${name}?`,
-				body: 'The plan starts again: the dates you set and the people you chose are cleared.',
+				body: 'The plan starts again: the milestones you changed, the dates you set and the people you chose are cleared.',
 				confirmLabel: id === null ? 'Start without one' : `Use ${name}`
 			}))
 		)
@@ -207,6 +220,8 @@
 			done: createdText,
 			onOk: async (d) => {
 				if (!d) return;
+				// The draft has made its project: nothing more is saved to it.
+				editor.detach();
 				keepBrief(d.id, files);
 				// Every list the new project is in reads again; this page's own draft is not asked for again.
 				await goto(`/projects/${d.id}`, { invalidateAll: true });
@@ -230,6 +245,7 @@
 		<div class="helped" data-testid="helper-note">
 			<p>The helper filled in the parts marked <span class="pill">Helper</span>. Check each one, then press Create: nothing is made before.</p>
 			{#each helperNotes as n (n)}<p class="warn">{n}</p>{/each}
+			{#if editor.kept}<p class="warn" role="status" data-testid="draft-kept">{editor.kept}</p>{/if}
 		</div>
 	{/if}
 	<div class="basics">
@@ -282,13 +298,19 @@
 			<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === null} onclick={() => void pickTemplate(null, '')}>No plan template</button>
 			<HelperMark {editor} field="template_id" />
 		</div>
+		{#if changedId && changedName}
+			<p class="quiet changed" data-testid="plan-changed">
+				<span>Changed from {changedName}: this plan is the project’s own.</span>
+				<button type="button" class="btn quiet small" onclick={() => void pickTemplate(changedId, changedName)}>Go back to {changedName}</button>
+			</p>
+		{/if}
 		{#if usualTemplate}<p class="quiet" data-testid="usual-template">{usualTemplate} is the usual plan template.</p>{/if}
 		{#each [...templateIssues, ...planIssues] as x (`${x.code}-${x.field}`)}
 			<p class:warn={!x.blocking} class:bad={x.blocking}>{issueText(x, today)}</p>
 		{/each}
 		{@render offers(editor.suggestionsAt('template_id'))}
 		{#if creatorOnAll}<p class="quiet" data-testid="creator-note">You are on every milestone, as you run this project.</p>{/if}
-		<PlanRows {editor} {today} canEditPlan={can.editPlan} canAssign={can.assign} />
+		<PlanRows {editor} {today} {tried} canEditPlan={can.editPlan} canAssign={can.assign} />
 	</section>
 
 	{#if can.invite}
@@ -357,6 +379,7 @@
 				onclick={() => {
 					const own = { ...editor.draft };
 					delete own.helper_draft_id;
+					editor.detach();
 					editor.change(own);
 				}}>Make it my own</button
 			>
@@ -455,6 +478,12 @@
 	}
 	.warn {
 		color: var(--warning);
+	}
+	.changed {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
 	}
 	.bad {
 		color: var(--danger);

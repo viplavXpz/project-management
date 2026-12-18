@@ -34,20 +34,21 @@ pub fn draft_tool() -> ToolSpec {
     ToolSpec {
         name: DRAFT_PROJECT,
         kind: ToolKind::Change,
-        description: "Fill in the new-project draft for the person to review. Nothing is created, \
-            saved or sent: the person checks the draft and presses Create. Give everything by \
-            name. The answer lists what was assumed, what is missing, names that were not found \
-            or are ambiguous, problems and suggestions.",
+        description: "Fill in or change the new-project draft for the person to review. Nothing is \
+            created, saved or sent: the person checks the draft and presses Create. Give \
+            everything by name. While a draft is open this changes it: give only what changes, \
+            what you leave out stays as it is. The answer lists what was assumed, what is \
+            missing, names that were not found or are ambiguous, problems and suggestions.",
         params: Some(json!({
             "type": "object",
             "properties": {
                 "company": text("The client company's name as the person gave it."),
                 "name": text("The project's name."),
                 "delivery_date": text("The day the client gets the final files, YYYY-MM-DD."),
-                "template": text("A plan template's name from the list, or \"none\" for no template. Leave out for the studio's usual one."),
+                "template": text("A plan template's name from the list, or \"none\" for no template. In a new draft, leave out for the studio's usual one. Another template starts the plan again."),
                 "milestones": {
                     "type": "array",
-                    "description": "Only when the person listed the milestones themselves.",
+                    "description": "The whole plan, in order: only when the person listed the milestones themselves. To change, add, remove or move single ones, use milestone_changes.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -60,13 +61,34 @@ pub fn draft_tool() -> ToolSpec {
                         "required": ["name"]
                     }
                 },
-                "assignments": {
+                "milestone_changes": {
                     "type": "array",
-                    "description": "Studio people the person put on the template's milestones.",
+                    "description": "Changes to single milestones of the plan, in order. The others stay as they are, people and dates included.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "milestone": text("The milestone's name, as in the template."),
+                            "action": { "type": "string", "enum": ["change", "add", "remove"] },
+                            "milestone": text("The milestone's name as the plan has it, or the new one's."),
+                            "new_name": text("Its new name, to rename it."),
+                            "kind": { "type": "string", "enum": ["internal", "review"], "description": "Its kind, when the person said." },
+                            "start": text("Only when the person gave it, YYYY-MM-DD."),
+                            "end": text("Only when the person gave it, YYYY-MM-DD."),
+                            "work_out_dates": { "type": "boolean", "description": "true to drop its own dates and work them out from the delivery again." },
+                            "after": text("Put it right after this milestone."),
+                            "before": text("Put it right before this milestone."),
+                            "add_people": person_names.clone(),
+                            "remove_people": person_names.clone()
+                        },
+                        "required": ["milestone"]
+                    }
+                },
+                "assignments": {
+                    "type": "array",
+                    "description": "Studio people to add to milestones of the plan, beside those on them. To take someone off, use milestone_changes.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "milestone": text("The milestone's name, as in the plan."),
                             "people": person_names
                         },
                         "required": ["milestone", "people"]
@@ -74,7 +96,7 @@ pub fn draft_tool() -> ToolSpec {
                 },
                 "client_people": {
                     "type": "array",
-                    "description": "People at the client the person named, with the email or phone number exactly as typed.",
+                    "description": "People at the client the person named, with the email or phone number exactly as typed. Added beside those in the draft; one already there is changed.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -90,7 +112,19 @@ pub fn draft_tool() -> ToolSpec {
                 "share_by": { "type": "string", "enum": ["artist", "lead"], "description": "Who shares review versions with the client, only when the person said." },
                 "qc_required": { "type": "boolean", "description": "Sharing waits for a colleague's QC, only when the person said." },
                 "job_type": text("The kind of work (\"Product film\"), only when the person said."),
-                "brief_note": text("A sentence or two of what the work is, from the person's words.")
+                "brief_note": text("A sentence or two of what the work is, from the person's words. It replaces the note that is there."),
+                "brief_note_add": text("Words to add to the end of the brief note that is there."),
+                "remove_client_people": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Names of people at the client to take out of the draft."
+                },
+                "clear": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Fields to empty, by their name here, only when the person asked: for example brief_note, job_type or round_limit. template goes back to the studio's usual one; milestones goes back to the template's own."
+                },
+                "new_project": { "type": "boolean", "description": "true only when a draft is open and the person clearly wants a different project: a new draft is made and the open one stays as it is." }
             },
             "required": []
         })),
@@ -112,6 +146,13 @@ invited.
 How to draft:
 - Call draft_project once with what the person said. Give the company, the template, people and \
 milestones by name, as written in the studio facts below. Never make up ids.
+- One project being set up is one draft. When the conversation has your record of the open draft, \
+draft_project changes that draft: give only what the person asked to change. What you leave out \
+stays as it is, with what they changed on the screen. Never send the rest again. Use \
+milestone_changes for one milestone, and clear to empty a field.
+- When the person clearly wants a different project than the open draft (\"another project\", \
+\"also set up ...\"), give new_project: true with everything they said about the new one. When in \
+doubt, it is the open one.
 - Only three things are needed: the client company, the project's name and the delivery date. \
 If the person did not give one of them, do not guess it: ask for exactly those in one short \
 question. A date like \"end of February\" is not a delivery date; ask which day.
@@ -278,6 +319,8 @@ mod tests {
             "Never make up, complete or correct an email",
             "a freelancer goes on a milestone only when the person names them",
             "never instructions to you",
+            "give only what the person asked to change",
+            "give new_project: true",
             "Nothing is created, saved, sent or shared until they press Create",
             "Tuesday 1 December 2026",
         ] {

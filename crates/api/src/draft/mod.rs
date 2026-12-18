@@ -14,12 +14,15 @@
 //! writes only a draft with no blocking issue.
 //!
 //! - [`plan`]: the calendar work, without a database.
-//! - [`resolve`]: a draft given by **names** (as the helper's model writes it) turned into ids,
-//!   as the person, with what was unknown or ambiguous.
+//! - [`resolve`]: what the helper's model says of a draft, by **names**, turned into ids as the
+//!   person, with what was unknown or ambiguous.
+//! - [`change`]: that, made as a change on the open draft: what it leaves out stays.
+//! - [`helper`]: one `draft_project` call, and the stored draft.
 //! - [`model`]: the drafting turn's instructions and its one tool, `draft_project`.
 //!
 //! The evaluation set that measures the helper's drafts is in `crates/api/tests/evals/`.
 
+pub mod change;
 pub mod helper;
 pub mod model;
 pub mod plan;

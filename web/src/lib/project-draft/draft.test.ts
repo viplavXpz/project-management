@@ -2,12 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
 	accept,
 	about,
+	addRow,
 	candidateHint,
+	changeRow,
+	changedFrom,
 	issueText,
+	moveRow,
+	onRows,
 	onScreen,
+	ownPlan,
 	peopleOn,
 	pinPlan,
+	planEdited,
 	planMatches,
+	removeRow,
 	requestOf,
 	rowDates,
 	rowPinned,
@@ -140,6 +148,102 @@ describe('editing the plan', () => {
 		expect(accept(d, { code: 'use_template', field: 'template_id', template_id: 't1' }).template_id).toBe('t1');
 		expect(accept({ company: { name: 'Kestrel' } }, { code: 'use_company', field: 'company', company_id: 'c1' }).company).toEqual({ id: 'c1' });
 		expect(accept(d, { code: 'unknown', field: 'x' })).toBe(d);
+	});
+});
+
+describe('the person’s own milestones', () => {
+	/** Asha models, Neha reviews, Dev delivers; the review's dates were set. */
+	const draft: ProjectDraft = {
+		name: 'A',
+		template_id: 't-film',
+		milestones: [
+			{ name: 'Modelling', kind: 'internal', length_days: 8, people: ['asha'] },
+			{ name: 'Layout review', kind: 'review', start: '2027-01-19', end: '2027-01-29' },
+			{ name: 'Final delivery', kind: 'delivery' }
+		],
+		assignments: [
+			{ row: 1, people: ['neha'] },
+			{ row: 2, people: ['dev'] }
+		]
+	};
+	const who = (d: ProjectDraft) => Object.fromEntries((d.milestones ?? []).map((m, i) => [m.name, peopleOn(d, i)]));
+	const names = (d: ProjectDraft) => (d.milestones ?? []).map((m) => m.name);
+
+	it('people_and_dates_follow_their_milestone_through_add_remove_and_move', () => {
+		const added = addRow(draft, preview(), 0);
+		expect(names(added.draft)).toEqual(['', 'Modelling', 'Layout review', 'Final delivery']);
+		expect(added.order).toEqual([null, 0, 1, 2]);
+		expect(who(added.draft)).toEqual({ '': [], Modelling: ['asha'], 'Layout review': ['neha'], 'Final delivery': ['dev'] });
+		expect(added.draft.milestones?.[2]).toMatchObject({ start: '2027-01-19', end: '2027-01-29' });
+
+		const moved = moveRow(added.draft, preview(), 2, -1);
+		expect(names(moved.draft)).toEqual(['', 'Layout review', 'Modelling', 'Final delivery']);
+		expect(moved.order).toEqual([0, 2, 1, 3]);
+		expect(who(moved.draft)).toEqual({ '': [], 'Layout review': ['neha'], Modelling: ['asha'], 'Final delivery': ['dev'] });
+		expect(moved.draft.milestones?.[1]).toMatchObject({ start: '2027-01-19' });
+		expect(moved.draft.milestones?.[2]).toMatchObject({ length_days: 8 });
+
+		const removed = removeRow(moved.draft, preview(), 0);
+		expect(removed.order).toEqual([1, 2, 3]);
+		expect(who(removed.draft)).toEqual({ 'Layout review': ['neha'], Modelling: ['asha'], 'Final delivery': ['dev'] });
+		const gone = removeRow(removed.draft, preview(), 0);
+		expect(who(gone.draft)).toEqual({ Modelling: ['asha'], 'Final delivery': ['dev'] });
+		// People chosen after all that, then another change: still on their own row.
+		const put = setPeople(gone.draft, 0, ['asha', 'kim']);
+		expect(who(addRow(put, preview(), 0).draft)).toEqual({ '': [], Modelling: ['asha', 'kim'], 'Final delivery': ['dev'] });
+	});
+
+	it('people_put_on_a_templates_rows_follow_them_too', () => {
+		const d: ProjectDraft = { assignments: [{ row: 0, people: ['asha'] }, { row: 1, people: ['neha'] }] };
+		const next = moveRow(d, preview(), 0, 1).draft;
+		expect(next.template_id).toBe('t-film');
+		expect(who(next)).toEqual({ 'Layout review': ['neha'], Modelling: ['asha'], 'Final delivery': [] });
+		expect(next.assignments).toBeUndefined();
+	});
+
+	it('renames_and_changes_a_kind_in_place', () => {
+		expect(changeRow(draft, preview(), 0, { name: 'Sculpt ' }).draft.milestones?.[0]).toEqual({ name: 'Sculpt ', kind: 'internal', length_days: 8, people: ['asha'] });
+		expect(changeRow(draft, preview(), 0, { kind: 'review' }).draft.milestones?.[0].kind).toBe('review');
+	});
+
+	it('the_final_delivery_is_there_once_and_last', () => {
+		expect(names(removeRow(draft, preview(), 2).draft)).toEqual(names(draft));
+		expect(names(moveRow(draft, preview(), 2, -1).draft)).toEqual(names(draft));
+		expect(names(moveRow(draft, preview(), 1, 1).draft)).toEqual(names(draft));
+		expect(addRow(draft, preview(), 9).row).toBe(2);
+		expect(addRow(draft, preview()).row).toBe(2);
+		// Its kind stays, nothing else becomes it, and its name may change.
+		expect(changeRow(draft, preview(), 2, { kind: 'internal' }).draft.milestones?.[2].kind).toBe('delivery');
+		expect(changeRow(draft, preview(), 0, { kind: 'delivery' }).draft.milestones?.[0].kind).toBe('internal');
+		expect(changeRow(draft, preview(), 2, { name: 'Masters' }).draft.milestones?.[2]).toMatchObject({ name: 'Masters', kind: 'delivery' });
+	});
+
+	it('the_final_delivery_the_server_added_becomes_a_row_with_its_people', () => {
+		const p = preview({ template: undefined, plan: [{ name: 'Final delivery', kind: 'delivery', dates_worked_out: true, added: true, people: [] }] });
+		const d: ProjectDraft = { template_id: null, assignments: [{ row: 0, people: ['dev'] }] };
+		expect(ownPlan(d, p).milestones).toEqual([{ name: 'Final delivery', kind: 'delivery', people: ['dev'] }]);
+		expect(who(addRow(d, p).draft)).toEqual({ '': [], 'Final delivery': ['dev'] });
+		const listed: ProjectDraft = { milestones: [{ name: 'X', kind: 'internal' }], assignments: [{ row: 1, people: ['dev'] }] };
+		expect(who(addRow(listed, p, 0).draft)).toEqual({ '': [], X: [], 'Final delivery': ['dev'] });
+	});
+
+	it('says_when_the_plan_is_not_the_templates_any_more_and_what_going_back_would_clear', () => {
+		const own = changeRow({}, preview(), 0, { name: 'Sculpt' }).draft;
+		expect(changedFrom(own, preview({ template: undefined }))).toBe('t-film');
+		expect(changedFrom(own, preview())).toBeNull();
+		expect(changedFrom({ template_id: 't-film' }, preview({ template: undefined }))).toBeNull();
+		expect(planEdited({}, preview())).toBe(false);
+		expect(planEdited(pinPlan({}, preview()), preview())).toBe(false);
+		expect(planEdited(own, preview({ template: undefined }))).toBe(true);
+		expect(planEdited({ assignments: [{ row: 0, people: ['u'] }] }, preview())).toBe(true);
+		expect(planEdited({ template_id: null, milestones: [{ name: 'Final delivery', kind: 'delivery' }] }, preview({ template: undefined }))).toBe(false);
+		expect(planEdited({ template_id: null, milestones: [{ name: 'X', kind: 'internal' }] }, preview({ template: undefined }))).toBe(true);
+	});
+
+	it('a_milestone_without_a_name_is_asked_for_and_its_problems_stay_on_its_row', () => {
+		expect(stillNeeded({ company: { id: 'c' }, name: 'A', delivery_date: '2027-01-01', milestones: [{ name: ' ', kind: 'internal' }] })).toEqual(['a name for each milestone']);
+		const list = [{ field: 'milestones[0].people' }, { field: 'milestones[1]' }, { field: 'name' }];
+		expect(onRows(list, (row) => (row === 0 ? 2 : null)).map((x) => x.field)).toEqual(['milestones[2].people', 'name']);
 	});
 });
 

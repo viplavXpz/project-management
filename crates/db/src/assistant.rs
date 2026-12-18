@@ -248,11 +248,12 @@ pub async fn cancel_open_cards(c: &mut PgConnection) -> Result<(), sqlx::Error> 
     Ok(())
 }
 
-/// A stored project draft the helper filled in (migration 0121), as its maker reads it.
+/// A stored project draft (migrations 0121, 0130), as its maker reads it: what the helper filled
+/// in and what the person changed on the Create screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
     pub id: uuid::Uuid,
-    /// The draft as the model gave it, by names (`api::draft::resolve::NamedDraft`).
+    /// The change the model last gave, by names (`api::draft::resolve::NamedDraft`).
     pub named: serde_json::Value,
     /// The draft resolved to ids (`api::draft::ProjectDraft`).
     pub draft: serde_json::Value,
@@ -264,6 +265,8 @@ pub struct Draft {
     pub expires_at: DateTime<Utc>,
     /// The project the person created from it.
     pub project_id: Option<uuid::Uuid>,
+    /// Goes up by one each time the draft is written; 1 when it is stored.
+    pub version: i32,
 }
 
 /// Store a new draft for `draft.id`'s maker, the caller (`user`, in `studio`).
@@ -301,38 +304,86 @@ type DraftRow = (
     DateTime<Utc>,
     DateTime<Utc>,
     Option<uuid::Uuid>,
+    i32,
 );
+
+const DRAFT_COLUMNS: &str =
+    "id, named, draft, notes, helper_fields, created_at, expires_at, project_id, version";
+
+fn draft_of(row: DraftRow) -> Draft {
+    let (id, named, draft, notes, helper_fields, created_at, expires_at, project_id, version) = row;
+    Draft {
+        id,
+        named,
+        draft,
+        notes,
+        helper_fields,
+        created_at,
+        expires_at,
+        project_id,
+        version,
+    }
+}
 
 /// The caller's draft `id`; `None` for one that is not theirs (row-level security) or not there.
 pub async fn draft(c: &mut PgConnection, id: uuid::Uuid) -> Result<Option<Draft>, sqlx::Error> {
-    let row: Option<DraftRow> = sqlx::query_as(
-        "select id, named, draft, notes, helper_fields, created_at, expires_at, project_id \
-         from app.assistant_drafts where id = $1 and user_id = app.current_user_id()",
-    )
+    let row: Option<DraftRow> = sqlx::query_as(&format!(
+        "select {DRAFT_COLUMNS} from app.assistant_drafts \
+         where id = $1 and user_id = app.current_user_id()"
+    ))
     .bind(id)
     .fetch_optional(c)
     .await?;
-    Ok(row.map(
-        |(id, named, draft, notes, helper_fields, created_at, expires_at, project_id)| Draft {
-            id,
-            named,
-            draft,
-            notes,
-            helper_fields,
-            created_at,
-            expires_at,
-            project_id,
-        },
-    ))
+    Ok(row.map(draft_of))
 }
 
-/// Remember that the caller created `project` from their draft `id` (the first project only).
+/// The caller's draft `id`, locked until the transaction ends, so the version just read is the
+/// one written over.
+pub async fn lock_draft(
+    c: &mut PgConnection,
+    id: uuid::Uuid,
+) -> Result<Option<Draft>, sqlx::Error> {
+    let row: Option<DraftRow> = sqlx::query_as(&format!(
+        "select {DRAFT_COLUMNS} from app.assistant_drafts \
+         where id = $1 and user_id = app.current_user_id() for update"
+    ))
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(draft_of))
+}
+
+/// Write what `draft` holds over the caller's stored draft of the same id, as its next version.
+/// Only while the stored one is still at `draft.version`, and has not made a project: `None`
+/// otherwise, and nothing was written. (Whether it has expired is the caller's to check.)
+pub async fn update_draft(c: &mut PgConnection, draft: &Draft) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar(
+        "update app.assistant_drafts \
+         set named = $3, draft = $4, notes = $5, helper_fields = $6, expires_at = $7, \
+             version = version + 1 \
+         where id = $1 and user_id = app.current_user_id() and version = $2 \
+           and project_id is null \
+         returning version",
+    )
+    .bind(draft.id)
+    .bind(draft.version)
+    .bind(&draft.named)
+    .bind(&draft.draft)
+    .bind(&draft.notes)
+    .bind(&draft.helper_fields)
+    .bind(draft.expires_at)
+    .fetch_optional(c)
+    .await
+}
+
+/// Remember that the caller created `project` from their draft `id`. `false`: it has made a
+/// project already (two tabs pressed Create at once), and this one must not stand.
 pub async fn set_draft_project(
     c: &mut PgConnection,
     id: uuid::Uuid,
     project: uuid::Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
         "update app.assistant_drafts set project_id = $2 \
          where id = $1 and user_id = app.current_user_id() and project_id is null",
     )
@@ -340,5 +391,5 @@ pub async fn set_draft_project(
     .bind(project)
     .execute(c)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() == 1)
 }

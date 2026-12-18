@@ -179,7 +179,10 @@ pub fn system(person: &Person, tools: &[ToolSpec], today: NaiveDate) -> String {
              where the person checks every value and presses Create. It creates nothing itself, \
              and it is the only way to set up a new project: never propose one on a card. Its \
              answer says what is missing, which names it could not use and why; then fix the \
-             draft or ask the person.\n",
+             draft or ask the person.\n\
+             - One project being set up is one draft. While there is an open draft, draft_project \
+             changes it: give only what the person asked to change, and the rest stays, their own \
+             edits included. Give new_project: true only when they clearly want another project.\n",
         );
     }
     if has(domain::assistant::tools::ASSIGNABLE_PEOPLE) {
@@ -192,8 +195,8 @@ pub fn system(person: &Person, tools: &[ToolSpec], today: NaiveDate) -> String {
         "- A message starting \"[A change card I proposed earlier\" is the server's record of a \
          card you proposed: its steps, whether the person confirmed it and what each step did \
          (a new project's id included). Use it to carry on; do not propose again what is done. \
-         One starting \"[A project draft I made earlier\" is its record of a project draft: to \
-         change that draft, call draft_project again with all of it, changed.\n\
+         One starting \"[A project draft I made earlier\" is its record of a project draft: what \
+         became of it, and for the open one what it holds now.\n\
          - Use only the tools listed above, and only what they return. If a tool answers \
          not_found, the project is not one they can see: say you can't find it, nothing more.\n\
          - When a walk-through fits the question, call pick_guide with its id, then answer in one \
@@ -269,6 +272,7 @@ mod tests {
             "add a milestone",
             "draft a whole new project",
             "it is the only way to set up a new project: never propose one on a card",
+            "give only what the person asked to change, and the rest stays",
             "a freelancer only when the person names one",
             "Use only an email address or phone number the person typed",
             "\"$N.milestone_id\"",

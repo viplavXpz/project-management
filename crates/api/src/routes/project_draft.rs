@@ -21,6 +21,17 @@
 //!   draft_expired` past its day. Its `draft.helper_draft_id` is its own id: a Create with it
 //!   marks every audit entry "via the helper" and remembers the project on the stored draft
 //!   (an id that is not one of the person's own drafts is the blocking `unknown_helper_draft`).
+//! - `PUT /api/projects/draft/{id}` (`project.create`, [`SaveDraft`]): the Create screen saves the
+//!   person's own edits back to the stored draft, so the helper's next change is made on them.
+//!   `version` is the one the screen last read or wrote: `409 draft_changed` when the draft was
+//!   written since (by the helper, or another tab), and nothing is saved: the screen reads it
+//!   again and puts both together. `200` [`DraftSaved`] with the next version; the day it lasts
+//!   starts again. `404` for anyone else's, `409 draft_used` once it made a project, `410
+//!   draft_expired` past its day, `422 draft_too_big`. Only the person's own draft is written:
+//!   no project, nothing sent.
+//! - `POST /api/projects/draft/store` (`project.create`): `201` [`DraftSaved`]: what is on the
+//!   Create screen becomes a stored draft, when the person asks the helper to go on from a page
+//!   they began by hand.
 //!
 //! `POST /api/projects` keeps its short body exactly as it was (`routes::projects`).
 
@@ -32,7 +43,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
 use db::milestones::{AssignOutcome, EditOutcome, MilestoneInput};
 use db::projects::NewProject;
@@ -50,7 +61,8 @@ use uuid::Uuid;
 use crate::{
     AppState,
     draft::{
-        CompanyPick, DraftIssue, DraftPreview, ProjectDraft, Ready, code_of, evaluate, studio_side,
+        CompanyPick, DraftIssue, DraftPreview, ProjectDraft, Ready, code_of, evaluate,
+        helper::LIFETIME_HOURS, studio_side,
     },
     error::ApiError,
     extract::Authed,
@@ -61,8 +73,14 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/draft/preview", post(preview))
         .route("/api/projects/draft", post(create))
-        .route("/api/projects/draft/{id}", get(helper_draft))
+        .route("/api/projects/draft/store", post(store))
+        .route("/api/projects/draft/{id}", get(helper_draft).put(save))
 }
+
+/// The largest draft kept, as JSON: far more than a plan of 60 milestones needs.
+const MAX_STORED_BYTES: usize = 128 * 1024;
+/// The most marks kept on a draft.
+const MAX_MARKS: usize = 200;
 
 /// A draft the helper filled in, as the Create screen opens it.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -71,9 +89,9 @@ pub struct HelperDraft {
     /// The draft, ready to edit and send to preview and Create (`helper_draft_id` is this id).
     pub draft: ProjectDraft,
     /// The parts of `draft` the helper filled in, to mark on the screen (`company`, `name`,
-    /// `delivery_date`, `template_id`, `milestones`, `milestones[2].people`,
-    /// `client_people[0]`, `round_limit`, ...). What the preview lists in `assumed` is the
-    /// studio's usual instead.
+    /// `delivery_date`, `template_id`, `milestones[2]` (its name, kind or dates),
+    /// `milestones[2].people`, `client_people[0]`, `round_limit`, ...). What the preview lists in
+    /// `assumed` is the studio's usual instead.
     pub helper_fields: Vec<String>,
     /// What the helper was given that it could not use, and why.
     pub notes: Vec<crate::draft::resolve::ResolveNote>,
@@ -84,6 +102,30 @@ pub struct HelperDraft {
     /// The project the person already created from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Uuid>,
+    /// Goes up by one each time the draft is written (by the helper, or a save from the screen).
+    pub version: i32,
+}
+
+/// The Create screen's draft, saved as the person edited it.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraft {
+    /// The version the edits were made on. Not read when a draft is stored for the first time.
+    #[serde(default)]
+    pub version: i32,
+    pub draft: ProjectDraft,
+    /// The parts that still hold what the helper filled in, as `HelperDraft.helper_fields` names
+    /// them. The person's own are not among them.
+    #[serde(default)]
+    pub helper_fields: Vec<String>,
+}
+
+/// A draft as it is stored now.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DraftSaved {
+    pub id: Uuid,
+    pub version: i32,
+    pub expires_at: DateTime<Utc>,
 }
 
 #[utoipa::path(
@@ -122,9 +164,143 @@ async fn helper_draft(
             created_at: row.created_at,
             expires_at: row.expires_at,
             project_id: row.project_id,
+            version: row.version,
         }))
     })
     .await
+}
+
+/// The draft as it is stored: without the id it carries on the screen, and of a size to keep.
+fn to_store(mut draft: ProjectDraft) -> Result<serde_json::Value, ApiError> {
+    draft.helper_draft_id = None;
+    let value = serde_json::to_value(&draft).map_err(|_| ApiError::Internal("draft json"))?;
+    if value.to_string().len() > MAX_STORED_BYTES {
+        return Err(ApiError::Unprocessable("draft_too_big"));
+    }
+    Ok(value)
+}
+
+/// The marks the screen sends back, against the draft they were on (`was`): one on a plain field
+/// stays only while the field holds what the helper put there. One on a row of the plan or a
+/// person at the client goes where the screen moved it.
+fn marks_kept(
+    sent: Vec<String>,
+    had: &[String],
+    was: &serde_json::Value,
+    now: &serde_json::Value,
+) -> Vec<String> {
+    let row = |m: &str| {
+        let rest = m
+            .strip_prefix("milestones[")
+            .map(|r| r.strip_suffix(".people").unwrap_or(r))
+            .or_else(|| m.strip_prefix("client_people["));
+        rest.and_then(|r| r.strip_suffix(']'))
+            .is_some_and(|n| n.len() <= 3 && n.parse::<usize>().is_ok())
+    };
+    let mut out: Vec<String> = Vec::new();
+    for m in sent.into_iter().take(MAX_MARKS) {
+        let stays = row(&m) || (had.contains(&m) && was.get(&m) == now.get(&m));
+        if stays && !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+#[utoipa::path(
+    put, path = "/api/projects/draft/{id}", tag = "projects", operation_id = "project_draft_save",
+    security(("session" = [])),
+    params(("id" = Uuid, Path, description = "The stored draft's id")),
+    request_body = SaveDraft,
+    responses((status = 200, body = DraftSaved), (status = 400), (status = 404),
+              (status = 409, description = "draft_changed, draft_used"),
+              (status = 410, description = "draft_expired"),
+              (status = 422, description = "draft_too_big"))
+)]
+async fn save(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<SaveDraft>, JsonRejection>,
+) -> Result<Json<DraftSaved>, ApiError> {
+    studio_side(&p)?;
+    require(&p, Cap::ProjectCreate)?;
+    let id: Uuid = raw.parse().map_err(|_| ApiError::NotFound)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let draft = to_store(body.draft)?;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let row = db::assistant::lock_draft(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if row.project_id.is_some() {
+            return Err(ApiError::Conflict("draft_used"));
+        }
+        if row.expires_at <= now {
+            return Err(ApiError::Gone("draft_expired"));
+        }
+        if row.version != body.version {
+            return Err(ApiError::Conflict("draft_changed"));
+        }
+        let had: Vec<String> =
+            serde_json::from_value(row.helper_fields.clone()).unwrap_or_default();
+        let marks = marks_kept(body.helper_fields, &had, &row.draft, &draft);
+        let next = db::assistant::Draft {
+            helper_fields: serde_json::json!(marks),
+            draft,
+            expires_at: now + Duration::hours(LIFETIME_HOURS),
+            ..row
+        };
+        let version = db::assistant::update_draft(c, &next)
+            .await?
+            .ok_or(ApiError::Conflict("draft_changed"))?;
+        Ok(Json(DraftSaved {
+            id,
+            version,
+            expires_at: next.expires_at,
+        }))
+    })
+    .await
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/draft/store", tag = "projects", operation_id = "project_draft_store",
+    security(("session" = [])),
+    request_body = SaveDraft,
+    responses((status = 201, body = DraftSaved), (status = 400), (status = 404),
+              (status = 422, description = "draft_too_big"))
+)]
+async fn store(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    body: Result<Json<SaveDraft>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    studio_side(&p)?;
+    require(&p, Cap::ProjectCreate)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let now = state.clock.now();
+    let row = db::assistant::Draft {
+        id: Uuid::now_v7(),
+        named: json!({}),
+        draft: to_store(body.draft)?,
+        notes: json!([]),
+        // Typed by the person: the helper filled in none of it.
+        helper_fields: json!([]),
+        created_at: now,
+        expires_at: now + Duration::hours(LIFETIME_HOURS),
+        project_id: None,
+        version: 1,
+    };
+    with_user(&state.db, p.user_id, async |c| {
+        db::assistant::insert_draft(c, p.studio_id, p.user_id, &row).await
+    })
+    .await?;
+    let saved = DraftSaved {
+        id: row.id,
+        version: row.version,
+        expires_at: row.expires_at,
+    };
+    Ok((StatusCode::CREATED, Json(saved)).into_response())
 }
 
 /// `422`: the draft cannot be created; nothing was written.
@@ -233,8 +409,12 @@ async fn create(
             return Err(ApiError::Draft(blocking));
         };
         let made = write(c, &p, ready, warnings, today_ist(now), now).await?;
-        if let Some(helper) = from_helper {
-            db::assistant::set_draft_project(c, helper, made.id).await?;
+        // Two tabs pressing Create at once: the draft makes one project, the other is refused.
+        if let Some(helper) = from_helper
+            && !db::assistant::set_draft_project(c, helper, made.id).await?
+        {
+            let used = DraftIssue::new("draft_used", "helper_draft_id", true);
+            return Err(ApiError::Draft(vec![used]));
         }
         Ok(made)
     });
@@ -520,10 +700,12 @@ async fn write(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(preview, create, helper_draft),
+    paths(preview, create, helper_draft, save, store),
     components(schemas(
         ProjectDraft,
         HelperDraft,
+        SaveDraft,
+        DraftSaved,
         crate::draft::resolve::ResolveNote,
         crate::draft::DraftCompany,
         crate::draft::DraftMilestone,

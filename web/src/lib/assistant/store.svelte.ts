@@ -6,6 +6,7 @@
  * No `$app/*` here, so the unit tests run it in Node; `instance.ts` wires the real one.
  */
 import { CardRun, type CardView } from './cardrun.svelte';
+import type { DraftScreen } from '$lib/project-draft/helper';
 import type { PageContext } from './types';
 
 export interface Turn {
@@ -18,6 +19,8 @@ export interface Turn {
 	card?: CardRun;
 	/** A new project the helper drafted: the Create screen opens it (`href` holds its id only). */
 	draft?: { id: string; href: string; ready: boolean; missing: string[] };
+	/** The draft is the one on the Create screen, which shows the change already. */
+	onPage?: boolean;
 	/** The question could not be answered (not sent to the model next time). */
 	failed?: boolean;
 }
@@ -45,6 +48,8 @@ export class Assistant {
 	busy = $state(false);
 
 	#deps: AssistantDeps;
+	/** The Create screen, while the person is on it. */
+	#screen: DraftScreen | null = null;
 	/** The conversation as the API last sent it back (text only), sent again with the next question. */
 	#wire: unknown[] = [];
 	#next = 1;
@@ -58,6 +63,19 @@ export class Assistant {
 	/** Swap what the store reads (the layout sets the page's context once it is mounted). */
 	bind(deps: Partial<AssistantDeps>): void {
 		this.#deps = { ...this.#deps, ...deps };
+	}
+
+	/** The Create screen is open (the draft on it is the one the helper changes) until the answer is called. */
+	onScreen(screen: DraftScreen): () => void {
+		this.#screen = screen;
+		return () => {
+			if (this.#screen === screen) this.#screen = null;
+		};
+	}
+
+	/** The same draft was changed again further down the conversation: only the last hands it over. */
+	changedSince(turn: Turn): boolean {
+		return !!turn.draft && this.turns.some((t) => t.id > turn.id && t.draft?.id === turn.draft?.id);
 	}
 
 	/** Open the panel. Does nothing while the helper is not available. */
@@ -96,8 +114,10 @@ export class Assistant {
 		this.turns.push({ id: this.#next++, role: 'user', text: question });
 		this.busy = true;
 		try {
+			const context = this.#deps.context();
+			const open = this.#screen ? await this.#screen.ready().catch(() => null) : null;
 			const res = await this.#deps.call('POST', '/api/assistant/chat', {
-				context: this.#deps.context(),
+				context: open ? { ...context, draftId: open } : context,
 				history: this.#wire,
 				text: question
 			});
@@ -115,6 +135,8 @@ export class Assistant {
 			};
 			if (epoch !== this.#epoch) return false;
 			this.#wire = answer.history ?? [];
+			const onPage = answer.draft ? ((await this.#screen?.drafted(answer.draft).catch(() => false)) ?? false) : false;
+			if (epoch !== this.#epoch) return false;
 			const made = answer.card ? new CardRun(answer.card, this.#deps.call) : null;
 			// A newer card replaces an earlier open one (the server cancels it); one that asked a
 			// question stays, and can still be answered.
@@ -125,7 +147,8 @@ export class Assistant {
 				text: answer.reply,
 				...(answer.guide ? { guide: answer.guide } : {}),
 				...(made ? { card: made } : {}),
-				...(answer.draft ? { draft: answer.draft } : {})
+				...(answer.draft ? { draft: answer.draft } : {}),
+				...(onPage ? { onPage } : {})
 			});
 			return true;
 		} catch {

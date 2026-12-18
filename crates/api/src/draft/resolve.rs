@@ -1,5 +1,6 @@
-//! A draft given by names, as the helper's model writes it, turned into a [`ProjectDraft`] with
-//! ids: as the person (RLS), so only the templates, studio people and roles they see can match.
+//! What the helper's model says of a draft, by names, turned into the parts of a [`ProjectDraft`]
+//! with ids: as the person (RLS), so only the templates, studio people and roles they see can
+//! match. What it says is a change to the draft that is open (`super::change` applies it).
 //! Whatever is unknown or ambiguous is left out of the draft and said in a [`ResolveNote`], for
 //! the model to ask about or fix. A client's person, another studio's person or someone made up
 //! never matches: only active studio people the person may give work to are looked at.
@@ -13,14 +14,12 @@ use chrono::NaiveDate;
 use domain::planning::MilestoneKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{
-    DraftAssignment, DraftClientPerson, DraftCompany, DraftMilestone, ProjectDraft, Staff, staff,
-};
+use super::{DraftCompany, DraftMilestone, ProjectDraft, Staff};
 
-/// The draft as the model gives it: everything by name, every field optional.
+/// What the model says of the draft: everything by name, every field optional. A field left out
+/// stays as the open draft has it (or, in a new draft, is the studio's usual).
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct NamedDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30,13 +29,14 @@ pub struct NamedDraft {
     /// `YYYY-MM-DD`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_date: Option<String>,
-    /// A template's name; `none` for no template; left out for the studio's usual one.
+    /// A template's name; `none` for no template; `usual` for the studio's usual one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
-    /// The person's own milestones, when they listed them.
+    /// The whole plan, when the person listed it: it replaces the draft's, and a milestone kept by
+    /// name keeps its people and dates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestones: Option<Vec<NamedMilestone>>,
-    /// People on the template's (or the listed) milestones, by milestone name.
+    /// People added to milestones, by milestone name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assignments: Vec<NamedAssignment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -53,6 +53,22 @@ pub struct NamedDraft {
     pub job_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_note: Option<String>,
+    /// Added to the end of the brief note that is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_note_add: Option<String>,
+    /// One milestone changed, added or removed each, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub milestone_changes: Vec<NamedMilestoneChange>,
+    /// People at the client taken out of the draft, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_client_people: Vec<String>,
+    /// Parts emptied, by their field's name (`template` goes back to the usual one, `milestones`
+    /// back to the template's).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<String>,
+    /// The person wants another project, not a change to the one that is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_project: Option<bool>,
     /// Anything else the model sent: said back as `unknown_field`, never used.
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
@@ -72,6 +88,36 @@ pub struct NamedMilestone {
     pub length_days: Option<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<String>,
+}
+
+/// A change to one milestone of the plan.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub struct NamedMilestoneChange {
+    /// `change` (when left out), `add` or `remove`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// The milestone's name as the plan has it, or the new one's.
+    pub milestone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    /// Its dates are worked out from the delivery again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_out_dates: Option<bool>,
+    /// Where it goes: right after, or right before, this milestone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_people: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_people: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
@@ -98,7 +144,10 @@ pub struct ResolveNote {
     /// `unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
     /// number the person never wrote: refused, the client person left out), `unknown_role`,
     /// `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
-    /// the rest left out).
+    /// the rest left out), `unknown_client_person`, `final_delivery_stays` (the final delivery is
+    /// not removed, moved or made another kind), `people_left_out` (the milestone they were on is
+    /// not in the plan any more), `changed_meanwhile` (the person changed this part on the screen
+    /// while the helper was working: theirs is kept, the helper's is not used).
     pub code: String,
     /// Where in the named draft: `milestones[1].people[0]`, `assignments[0].milestone`, ...
     pub field: String,
@@ -109,14 +158,12 @@ pub struct ResolveNote {
     pub candidates: Vec<String>,
 }
 
-/// The draft with ids, and what could not be used.
-#[derive(Debug, Clone, Serialize)]
-pub struct Resolved {
-    pub draft: ProjectDraft,
-    pub notes: Vec<ResolveNote>,
-}
-
-fn note(code: &str, field: impl Into<String>, given: &str, candidates: Vec<String>) -> ResolveNote {
+pub(super) fn note(
+    code: &str,
+    field: impl Into<String>,
+    given: &str,
+    candidates: Vec<String>,
+) -> ResolveNote {
     ResolveNote {
         code: code.into(),
         field: field.into(),
@@ -135,7 +182,10 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 
 /// The one studio person `given` names: the whole name (any case), else everyone whose name
 /// holds every word given ("Asha" is Asha Rao). `Err` with the candidates when more than one.
-fn person<'a>(people: &'a [Staff], given: &str) -> Result<Option<&'a Staff>, Vec<String>> {
+pub(super) fn person<'a>(
+    people: &'a [Staff],
+    given: &str,
+) -> Result<Option<&'a Staff>, Vec<String>> {
     let want = words(given);
     if want.is_empty() {
         return Ok(None);
@@ -158,7 +208,7 @@ fn person<'a>(people: &'a [Staff], given: &str) -> Result<Option<&'a Staff>, Vec
     }
 }
 
-fn kind_of(kind: Option<&str>, name: &str) -> MilestoneKind {
+pub(super) fn kind_of(kind: Option<&str>, name: &str) -> MilestoneKind {
     if let Some(k) = kind.and_then(|k| MilestoneKind::parse(&k.trim().to_lowercase())) {
         return k;
     }
@@ -173,7 +223,11 @@ fn kind_of(kind: Option<&str>, name: &str) -> MilestoneKind {
     }
 }
 
-fn day(raw: Option<&str>, field: String, notes: &mut Vec<ResolveNote>) -> Option<NaiveDate> {
+pub(super) fn day(
+    raw: Option<&str>,
+    field: String,
+    notes: &mut Vec<ResolveNote>,
+) -> Option<NaiveDate> {
     let raw = raw?.trim();
     if raw.is_empty() {
         return None;
@@ -249,32 +303,49 @@ fn numbers_in(text: &str) -> Vec<String> {
     out
 }
 
-/// Turn `named` into a draft with ids, as the person on `today` sees the studio. `said` is the
-/// person's own words in the conversation: a client person's contact that is not in them was
-/// made up, and is refused.
-pub async fn resolve(
-    c: &mut PgConnection,
+/// Whether `given` asks for the studio's usual template by a word for it.
+pub(super) fn says_usual(given: &str) -> bool {
+    ["usual", "default", "the usual", "usual template"]
+        .contains(&given.trim().to_lowercase().as_str())
+}
+
+/// The studio person `given` names; one who is unknown, or could be several, is said in `notes`.
+pub(super) fn find_person(
+    people: &[Staff],
+    given: &str,
+    field: String,
+    notes: &mut Vec<ResolveNote>,
+) -> Option<Uuid> {
+    match person(people, given) {
+        Ok(Some(s)) => Some(s.id),
+        Ok(None) => {
+            notes.push(note("unknown_person", field, given, vec![]));
+            None
+        }
+        Err(candidates) => {
+            notes.push(note("ambiguous_person", field, given, candidates));
+            None
+        }
+    }
+}
+
+/// What `named` sets outright, with ids: the fields it gives, its template, and the plan when it
+/// lists one. The changes to what is there (people put on milestones, single milestones, people
+/// at the client, parts cleared) are `super::change`'s.
+pub(super) fn resolve(
     named: &NamedDraft,
-    today: NaiveDate,
-    said: &str,
-) -> Result<Resolved, sqlx::Error> {
-    let mut notes = Vec::new();
+    people: &[Staff],
+    templates: &[db::templates::Template],
+    notes: &mut Vec<ResolveNote>,
+) -> ProjectDraft {
     for key in named.other.keys() {
         notes.push(note("unknown_field", key.clone(), key, vec![]));
     }
-    let people = staff(c, today).await?;
-    let templates = db::templates::list(c).await?;
 
     // The template.
-    let mut template_items = None;
     let template_id = match named.template.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(t)
-            if ["usual", "default", "the usual", "usual template"]
-                .contains(&t.to_lowercase().as_str()) =>
-        {
-            None
-        }
+        Some(t) if says_usual(t) => None,
         Some(t)
             if ["none", "no template", "empty", "start empty"]
                 .contains(&t.to_lowercase().as_str()) =>
@@ -299,10 +370,7 @@ pub async fn resolve(
                 exact
             };
             match near.as_slice() {
-                [one] => {
-                    template_items = Some(one.items.clone());
-                    Some(Some(one.id.as_uuid()))
-                }
+                [one] => Some(Some(one.id.as_uuid())),
                 [] => {
                     notes.push(note("unknown_template", "template", t, vec![]));
                     None
@@ -320,20 +388,6 @@ pub async fn resolve(
         }
     };
 
-    let find = |given: &str, field: String, notes: &mut Vec<ResolveNote>| -> Option<Uuid> {
-        match person(&people, given) {
-            Ok(Some(s)) => Some(s.id),
-            Ok(None) => {
-                notes.push(note("unknown_person", field, given, vec![]));
-                None
-            }
-            Err(candidates) => {
-                notes.push(note("ambiguous_person", field, given, candidates));
-                None
-            }
-        }
-    };
-
     // Bounded before anything is looked up: the rest is left out, and said.
     let max_people = crate::routes::milestones::MAX_ASSIGNEES;
     let too_many = |len: usize, max: usize, field: &str, notes: &mut Vec<ResolveNote>| {
@@ -342,56 +396,27 @@ pub async fn resolve(
         }
     };
     if let Some(ms) = &named.milestones {
-        too_many(ms.len(), super::MAX_MILESTONES, "milestones", &mut notes);
+        too_many(ms.len(), super::MAX_MILESTONES, "milestones", notes);
         for (i, m) in ms.iter().take(super::MAX_MILESTONES).enumerate() {
             too_many(
                 m.people.len(),
                 max_people,
                 &format!("milestones[{i}].people"),
-                &mut notes,
+                notes,
             );
         }
     }
-    too_many(
-        named.assignments.len(),
-        super::MAX_MILESTONES,
-        "assignments",
-        &mut notes,
-    );
-    for (a, x) in named
-        .assignments
-        .iter()
-        .take(super::MAX_MILESTONES)
-        .enumerate()
-    {
-        too_many(
-            x.people.len(),
-            max_people,
-            &format!("assignments[{a}].people"),
-            &mut notes,
-        );
-    }
-    too_many(
-        named.client_people.len(),
-        super::MAX_CLIENT_PEOPLE,
-        "client_people",
-        &mut notes,
-    );
 
     // The person's own milestones, when they listed them.
-    let mut milestones: Option<Vec<DraftMilestone>> = named.milestones.as_ref().map(|ms| {
+    let milestones: Option<Vec<DraftMilestone>> = named.milestones.as_ref().map(|ms| {
         ms.iter()
             .take(super::MAX_MILESTONES)
             .enumerate()
             .map(|(i, m)| DraftMilestone {
                 name: m.name.trim().to_string(),
                 kind: kind_of(m.kind.as_deref(), &m.name),
-                start: day(
-                    m.start.as_deref(),
-                    format!("milestones[{i}].start"),
-                    &mut notes,
-                ),
-                end: day(m.end.as_deref(), format!("milestones[{i}].end"), &mut notes),
+                start: day(m.start.as_deref(), format!("milestones[{i}].start"), notes),
+                end: day(m.end.as_deref(), format!("milestones[{i}].end"), notes),
                 length_days: m.length_days,
                 people: m
                     .people
@@ -399,176 +424,22 @@ pub async fn resolve(
                     .take(max_people)
                     .enumerate()
                     .filter_map(|(j, p)| {
-                        find(p, format!("milestones[{i}].people[{j}]"), &mut notes)
+                        find_person(people, p, format!("milestones[{i}].people[{j}]"), notes)
                     })
                     .collect(),
             })
             .collect()
     });
-    // People named for milestones: on the person's own rows, else on the template's rows by their
-    // place (the template stays the template, and stays "assumed" when it was not named).
     let delivery_date = day(
         named.delivery_date.as_deref(),
         "delivery_date".into(),
-        &mut notes,
+        notes,
     );
-    let template_rows: Vec<(String, MilestoneKind)> =
-        match (&milestones, &template_items, template_id) {
-            (Some(ms), _, _) => ms.iter().map(|m| (m.name.clone(), m.kind)).collect(),
-            (None, Some(items), _) => items.iter().map(|i| (i.name.clone(), i.kind)).collect(),
-            (None, None, Some(_)) => Vec::new(),
-            // The usual template, as the evaluation chooses it.
-            (None, None, None) => super::usual_of(&templates)
-                .map(|t| t.items.iter().map(|i| (i.name.clone(), i.kind)).collect())
-                .unwrap_or_default(),
-        };
-    // The plan's rows as the evaluation makes them (a Final delivery added when none is there),
-    // so a person can be put on any of them by name.
-    let rows: Vec<String> = if milestones.is_some() {
-        template_rows.into_iter().map(|(n, _)| n).collect()
-    } else {
-        super::plan_of(template_rows, delivery_date)
-            .into_iter()
-            .map(|(n, _, _)| n)
-            .collect()
-    };
-    let mut assignments: Vec<DraftAssignment> = Vec::new();
-    for (a, assignment) in named
-        .assignments
-        .iter()
-        .take(super::MAX_MILESTONES)
-        .enumerate()
-    {
-        let want = assignment.milestone.trim().to_lowercase();
-        let exact: Vec<usize> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.to_lowercase() == want)
-            .map(|(i, _)| i)
-            .collect();
-        if exact.len() > 1 {
-            // Two rows of the plan share the name: which one is meant is a question.
-            notes.push(note(
-                "ambiguous_milestone",
-                format!("assignments[{a}].milestone"),
-                &assignment.milestone,
-                exact
-                    .iter()
-                    .map(|i| format!("{} (row {})", rows[*i], i + 1))
-                    .collect(),
-            ));
-            continue;
-        }
-        let target = exact.first().copied().or_else(|| {
-            let near: Vec<usize> = rows
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| {
-                    let have = m.to_lowercase();
-                    have.contains(&want) || want.contains(&have)
-                })
-                .map(|(i, _)| i)
-                .collect();
-            (near.len() == 1).then(|| near[0])
-        });
-        let Some(i) = target else {
-            notes.push(note(
-                "unknown_milestone",
-                format!("assignments[{a}].milestone"),
-                &assignment.milestone,
-                rows.clone(),
-            ));
-            continue;
-        };
-        let ids: Vec<Uuid> = assignment
-            .people
-            .iter()
-            .take(max_people)
-            .enumerate()
-            .filter_map(|(j, p)| find(p, format!("assignments[{a}].people[{j}]"), &mut notes))
-            .collect();
-        match milestones.as_mut() {
-            Some(ms) => {
-                for id in ids {
-                    if !ms[i].people.contains(&id) {
-                        ms[i].people.push(id);
-                    }
-                }
-            }
-            None => match assignments.iter_mut().find(|x| x.row == i) {
-                Some(x) => {
-                    for id in ids {
-                        if !x.people.contains(&id) {
-                            x.people.push(id);
-                        }
-                    }
-                }
-                None => assignments.push(DraftAssignment {
-                    row: i,
-                    people: ids,
-                }),
-            },
-        }
-    }
+    // Changes to what is there: `super::change` makes them.
+    let assignments = Vec::new();
+    let client_people = Vec::new();
 
-    // Client people: only those with a contact the person typed.
-    let roles: Vec<(Uuid, String)> =
-        sqlx::query_as("select id, name from app.roles where side = 'client' order by name, id")
-            .fetch_all(&mut *c)
-            .await?;
-    let mut client_people = Vec::new();
-    for (i, cp) in named
-        .client_people
-        .iter()
-        .take(super::MAX_CLIENT_PEOPLE)
-        .enumerate()
-    {
-        let Some(contact) = cp
-            .contact
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-        else {
-            notes.push(note(
-                "contact_missing",
-                format!("client_people[{i}].contact"),
-                &cp.name,
-                vec![],
-            ));
-            continue;
-        };
-        if !typed(contact, said) {
-            notes.push(note(
-                "contact_not_typed",
-                format!("client_people[{i}].contact"),
-                &cp.name,
-                vec![],
-            ));
-            continue;
-        }
-        let role_id = match cp.role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-            None => None,
-            Some(r) => {
-                let found = roles.iter().find(|(_, n)| n.eq_ignore_ascii_case(r));
-                if found.is_none() {
-                    notes.push(note(
-                        "unknown_role",
-                        format!("client_people[{i}].role"),
-                        r,
-                        roles.iter().map(|(_, n)| n.clone()).collect(),
-                    ));
-                }
-                found.map(|(id, _)| *id)
-            }
-        };
-        client_people.push(DraftClientPerson {
-            name: cp.name.trim().to_string(),
-            contact: contact.to_string(),
-            role_id,
-        });
-    }
-
-    let draft = ProjectDraft {
+    ProjectDraft {
         company: named
             .company
             .as_deref()
@@ -592,8 +463,7 @@ pub async fn resolve(
         qc_required: named.qc_required,
         brief_note: named.brief_note.clone(),
         helper_draft_id: None,
-    };
-    Ok(Resolved { draft, notes })
+    }
 }
 
 #[cfg(test)]
