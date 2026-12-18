@@ -11,11 +11,10 @@
 	import { tick } from 'svelte';
 	import HelperMark from './HelperMark.svelte';
 	import { KIND_LABEL, rowDay } from '$lib/format';
+	import MilestoneFields from '$lib/plan/MilestoneFields.svelte';
 	import Combobox from '$lib/ui/Combobox.svelte';
-	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
-	import Select from '$lib/ui/Select.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { PLUS } from '$lib/ui/icons';
 	import { moveEntries } from '$lib/ui/menu-order';
@@ -140,80 +139,86 @@
 				{@const others = (r.seen?.people ?? []).filter((p) => !named(i).includes(p.user_id))}
 				{@const nameless = blank && (tried || left[r.key])}
 				{@const bad = issues.some((x) => x.blocking) || nameless}
+				{@const fixed = r.kind === 'delivery' || !canEditPlan}
+				{@const dated = !!r.seen?.start && !!r.seen.end}
 				<li data-testid="draft-row" data-row={i} data-name={r.name}>
+					{#snippet rounds()}{stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}{/snippet}
+					{#snippet datesNote()}
+						{#if !dated}
+							<span class="quiet">{preview?.delivery_date ? 'Working it out' : 'Follows the delivery date'}</span>
+						{:else}
+							<span class="num" data-testid="row-dates">{rowDates(r.seen!, today)}</span>
+						{/if}
+					{/snippet}
 					{#if canEditPlan}
-						<div class="name" role="group" aria-label={nameOf(r)}>
-							<input
-								class="input"
-								type="text"
-								maxlength="120"
-								autocomplete="off"
-								placeholder="Milestone name"
-								aria-label="Name of {nameOf(r)}"
-								aria-invalid={bad ? 'true' : undefined}
-								aria-describedby={nameless ? `plan-name-${r.key}` : undefined}
-								disabled={!editable}
-								value={r.name}
-								oninput={(e) => rename(r, e.currentTarget.value)}
-								onblur={() => (left = { ...left, [r.key]: true })}
-								onkeydown={(e) => {
-									// Enter names the milestone; it does not create the project.
-									if (e.key === 'Enter') e.preventDefault();
-								}}
-							/>
-							{#if nameless}<p class="bad" id="plan-name-{r.key}">Give this milestone a name.</p>{/if}
-							{#if r.kind === 'delivery'}
-								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}</span>
-							{:else}
-								<div class="kind"><Select label="Kind of {nameOf(r)}" value={r.kind} options={kinds} disabled={!editable} onValueChange={(k) => setKind(r, k)} /></div>
-								{#if stepRounds !== null && r.kind !== 'internal'}<span class="quiet" data-testid="row-rounds">{stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}
-							{/if}
-							{@render marks(i)}
-						</div>
+						<MilestoneFields
+							label={nameOf(r)}
+							name={r.name}
+							nameError={nameless ? 'Give this milestone a name.' : ''}
+							nameErrorId="plan-name-{r.key}"
+							invalid={bad}
+							disabled={!editable}
+							kind={r.kind}
+							kinds={r.kind === 'delivery' ? null : kinds}
+							dates={fixed || !dated ? null : { start: r.seen!.start!, end: r.seen!.end! }}
+							datesText={dated ? rowDates(r.seen!, today) : undefined}
+							{datesNote}
+							people={canAssign && people.length > 0 ? named(i) : null}
+							options={optionsFor(r)}
+							onname={(text) => rename(r, text)}
+							onnamedone={() => (left = { ...left, [r.key]: true })}
+							onnamekey={(e) => {
+								// Enter names the milestone; it does not create the project.
+								if (e.key === 'Enter') e.preventDefault();
+							}}
+							onkind={(k) => setKind(r, k)}
+							ondates={(v) => {
+								if (preview) editor.change(setRowDates(editor.draft, preview, i, v));
+							}}
+							onpeople={(v) => editor.change(setPeople(editor.draft, i, v, preview))}
+						>
+							{#snippet kindNote()}
+								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {@render rounds()}</span>{/if}</span>
+							{/snippet}
+							{#snippet underName()}
+								{#if r.kind !== 'delivery' && stepRounds !== null && r.kind !== 'internal'}<span class="quiet" data-testid="row-rounds">{@render rounds()}</span>{/if}
+								{@render marks(i)}
+							{/snippet}
+							{#snippet underDates()}
+								{#if dated && !fixed && pinned}
+									<button type="button" class="btn text small" aria-label="Work out the dates of {nameOf(r)} again" onclick={() => editor.change(unpinRow(editor.draft, i))}>Work out again</button>
+								{/if}
+							{/snippet}
+							{#snippet peopleNote()}<span>{(r.seen?.people ?? []).map((p) => p.name).join(', ') || '—'}</span>{/snippet}
+							{#snippet underPeople()}
+								{#if canAssign && people.length > 0 && others.length > 0}<span class="quiet" data-testid="row-also">Also on it: {others.map((p) => p.name).join(', ')}</span>{/if}
+							{/snippet}
+						</MilestoneFields>
 					{:else}
 						<!-- svelte-ignore a11y_role_supports_aria_props -->
 						<!-- A focusable stop so a refused Create can land on this row (DraftForm focuses the first aria-invalid). -->
 						<div class="name" role="group" aria-label={r.name} tabindex="-1" aria-invalid={bad ? 'true' : undefined}>
 							<strong>{r.name}</strong>{@render marks(i)}
-							<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {stepRounds} {stepRounds === 1 ? 'review round' : 'review rounds'}</span>{/if}</span>
+							<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {@render rounds()}</span>{/if}</span>
+						</div>
+						<div class="dates">{@render datesNote()}</div>
+						<div class="who">
+							{#if canAssign && people.length > 0}
+								<Combobox
+									disabled={!editable}
+									multiple
+									label="People on {nameOf(r)}"
+									placeholder={named(i).length > 0 ? 'Add someone' : 'Choose people'}
+									values={named(i)}
+									options={optionsFor(r)}
+									onValueChange={(v) => editor.change(setPeople(editor.draft, i, v as string[], preview))}
+								/>
+								{#if others.length > 0}<span class="quiet" data-testid="row-also">Also on it: {others.map((p) => p.name).join(', ')}</span>{/if}
+							{:else}
+								<span>{(r.seen?.people ?? []).map((p) => p.name).join(', ') || '—'}</span>
+							{/if}
 						</div>
 					{/if}
-					<div class="dates">
-						{#if !r.seen?.start || !r.seen.end}
-							<span class="quiet">{preview?.delivery_date ? 'Working it out' : 'Follows the delivery date'}</span>
-						{:else if r.kind === 'delivery' || !canEditPlan}
-							<span class="num" data-testid="row-dates">{rowDates(r.seen, today)}</span>
-						{:else}
-							<DateRangePicker
-								disabled={!editable}
-								label="Dates of {nameOf(r)}"
-								value={{ start: r.seen.start, end: r.seen.end }}
-								text={rowDates(r.seen, today)}
-								onValueChange={(v) => {
-									if (v.start && v.end && preview) editor.change(setRowDates(editor.draft, preview, i, v));
-								}}
-							/>
-							{#if pinned}
-								<button type="button" class="btn text small" aria-label="Work out the dates of {nameOf(r)} again" onclick={() => editor.change(unpinRow(editor.draft, i))}>Work out again</button>
-							{/if}
-						{/if}
-					</div>
-					<div class="who">
-						{#if canAssign && people.length > 0}
-							<Combobox
-								disabled={!editable}
-								multiple
-								label="People on {nameOf(r)}"
-								placeholder={named(i).length > 0 ? 'Add someone' : 'Choose people'}
-								values={named(i)}
-								options={optionsFor(r)}
-								onValueChange={(v) => editor.change(setPeople(editor.draft, i, v as string[], preview))}
-							/>
-							{#if others.length > 0}<span class="quiet" data-testid="row-also">Also on it: {others.map((p) => p.name).join(', ')}</span>{/if}
-						{:else}
-							<span>{(r.seen?.people ?? []).map((p) => p.name).join(', ') || '—'}</span>
-						{/if}
-					</div>
 					{#if canEditPlan}
 						<div class="more">{#if editable}<OverflowMenu label="More for {nameOf(r)}" items={actions(r)} />{/if}</div>
 					{/if}
@@ -290,19 +295,6 @@
 		min-width: 0;
 		padding-top: var(--space-1);
 	}
-	.edit .name {
-		gap: var(--space-2);
-		padding-top: 0;
-	}
-	.kind {
-		max-width: 10rem;
-	}
-	.bad {
-		margin: 0;
-		font: var(--t-label);
-		font-weight: 400;
-		color: var(--danger);
-	}
 	.more {
 		justify-self: end;
 	}
@@ -371,23 +363,23 @@
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 			padding: var(--space-4) 0;
 		}
-		.name {
+		li > :global(.name) {
 			grid-column: 1 / -1;
 		}
 		.edit li {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--hit-icon);
 		}
-		.edit .name {
+		.edit li > :global(.name) {
 			grid-column: 1 / 3;
 		}
 		.more {
 			grid-column: 3;
 			grid-row: 1;
 		}
-		.edit .dates {
+		.edit li > :global(.dates) {
 			grid-column: 1;
 		}
-		.edit .who {
+		.edit li > :global(.who) {
 			grid-column: 2 / 4;
 		}
 	}
@@ -398,14 +390,14 @@
 		.edit li {
 			grid-template-columns: minmax(0, 1fr) var(--hit-icon);
 		}
-		.edit .name {
+		.edit li > :global(.name) {
 			grid-column: 1;
 		}
 		.more {
 			grid-column: 2;
 		}
-		.edit .dates,
-		.edit .who {
+		.edit li > :global(.dates),
+		.edit li > :global(.who) {
 			grid-column: 1 / -1;
 		}
 	}
