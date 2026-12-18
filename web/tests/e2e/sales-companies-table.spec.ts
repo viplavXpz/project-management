@@ -45,9 +45,9 @@ test.describe('the sales lead, at a desk', () => {
 	});
 
 	test('the page asks for the wide layout', async ({ page }) => {
-		// At 1440 px the open sidebar and the page's padding leave about 1,125 px. UX 3.1: every page
-		// starts at the same left edge, and a table runs on to the right as far as the area allows
-		// (up to 1,600 px): at 1920 that is wider than the 1,120 px frame, not centred on its own.
+		// At 1440 px the open sidebar and the page's padding leave about 1,125 px. A table page
+		// is centred in the area (18 Dec) and runs as wide as the area allows
+		// (up to 1,600 px): at 1920 that is wider than the 1,120 px frame.
 		await page.setViewportSize({ width: 1920, height: 1000 });
 		await open(page, f.lead.email);
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);

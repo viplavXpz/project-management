@@ -153,14 +153,14 @@ test('Parked: the two controls do not move when the first lead is ticked', async
 	await expect(page.getByText('Select leads to bring them back or close them.')).toBeVisible();
 });
 
-test('a wide window: every page starts at the same left edge, with spare width on the right', async ({ page }) => {
+test('a wide window: pages start at the same left edge, with spare width on the right; a table page is centred', async ({ page }) => {
 	await page.setViewportSize({ width: 1920, height: 1080 });
 	await signInAs(page, world.people.admin.email);
-	// UX 3.1: two widths only (full for data tables, a reading width for the rest), and both start
-	// at the same left edge, so the title never jumps between neighbouring pages (it was each page
-	// centred on its own).
+	// UX 3.1: the pages that are not tables start at the same left edge, so the title never jumps
+	// between neighbouring pages (it was each page centred on its own). A table page (18 Dec) is
+	// centred in the area instead, so it has no gap beside the sidebar and none on the other side.
 	const lefts: Record<string, number> = {};
-	for (const path of ['/', '/projects', '/settings/notifications', '/sales/people']) {
+	for (const path of ['/', '/projects', '/settings/notifications']) {
 		await open(page, path);
 		const title = (await page.locator('#main h1').first().boundingBox())!;
 		lefts[path] = Math.round(title.x);
@@ -170,9 +170,25 @@ test('a wide window: every page starts at the same left edge, with spare width o
 			return { left: Math.round(main.left - area.left), right: Math.round(area.right - main.right) };
 		});
 		// Narrow pages leave the spare width on the right, not on both sides.
-		if (path !== '/sales/people') expect(gaps.right, `${path}: spare width on the right ${JSON.stringify(gaps)}`).toBeGreaterThan(50);
+		expect(gaps.right, `${path}: spare width on the right ${JSON.stringify(gaps)}`).toBeGreaterThan(50);
 	}
 	for (const [path, x] of Object.entries(lefts)) expect(Math.abs(x - lefts['/']), `${path}: ${JSON.stringify(lefts)}`).toBeLessThanOrEqual(2);
+	// A table page on an ultra-wide window: the spare width is shared, not all on one side.
+	const gapsOf = () =>
+		page.evaluate(() => {
+			const main = document.getElementById('main')!.getBoundingClientRect();
+			const area = document.getElementById('main')!.parentElement!.getBoundingClientRect();
+			return { left: Math.round(main.left - area.left), right: Math.round(area.right - main.right) };
+		});
+	await page.setViewportSize({ width: 2560, height: 1080 });
+	await open(page, '/sales/people');
+	const ultra = await gapsOf();
+	expect(ultra.left, `People at 2560: ${JSON.stringify(ultra)}`).toBeGreaterThan(50);
+	expect(Math.abs(ultra.left - ultra.right), `People at 2560: ${JSON.stringify(ultra)}`).toBeLessThanOrEqual(2);
+	// At 1920 the table has no gap beside the sidebar worth the name.
+	await page.setViewportSize({ width: 1920, height: 1080 });
+	await open(page, '/sales/people');
+	expect((await gapsOf()).left, 'People at 1920: no gap beside the sidebar').toBeLessThanOrEqual(40);
 	// With no spare width the page starts beside the sidebar, as before.
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await open(page, '/');
