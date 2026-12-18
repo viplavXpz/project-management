@@ -203,12 +203,23 @@ pub(crate) async fn lock_target(
     } else {
         None
     };
+    // An answer on a project on hold is never late: the day had not passed when the clock stopped
+    // (one that had was late already).
+    let due = shown.or(stamped);
+    let on_hold: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.project_pauses \
+                        where project_id = $1 and resumed_at is null and paused_on <= $2)",
+    )
+    .bind(project.as_uuid())
+    .bind(due)
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(Some(Target {
         studio: locked.studio,
         milestone: MilestoneId(m),
         milestone_name: name,
         client_number,
-        feedback_due_on: shown.or(stamped),
+        feedback_due_on: due.filter(|_| !on_hold),
     }))
 }
 

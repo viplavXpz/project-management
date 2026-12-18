@@ -443,7 +443,7 @@ pub async fn load(
                     r.state == ReviewState::WithClient
                         && r.current_version == Some(domain::ids::VersionId(version))
                 })
-                .and_then(|r| r.feedback_due_on);
+                .and_then(|r| r.due_shown());
             Some(Loaded {
                 else_client_all: true,
                 dedupe_by_subject: true,

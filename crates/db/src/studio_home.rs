@@ -362,7 +362,9 @@ fn one_project(
 
     // The milestone's day: when a row about it starts to cost.
     let milestone_due = |milestone: Uuid| {
+        // On hold no day counts: nothing about it is late.
         position_of(milestone)
+            .filter(|_| f.on_hold.is_none())
             .and_then(|p| f.milestones.iter().find(|m| m.position == p))
             .filter(|m| !m.dates_placeholder)
             .map(planning::due)

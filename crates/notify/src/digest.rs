@@ -372,7 +372,8 @@ pub async fn sections_for(
             });
         }
         for m in &facts.milestones {
-            if m.status == WorkStatus::Done || m.dates_placeholder {
+            // On hold (0126): no day counts.
+            if m.status == WorkStatus::Done || m.dates_placeholder || f.on_hold {
                 continue;
             }
             let held = facts

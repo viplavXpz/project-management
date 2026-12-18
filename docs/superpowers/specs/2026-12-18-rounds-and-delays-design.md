@@ -405,3 +405,6 @@ Built on `claude/rounds-delays` as designed, with these differences:
   scan after the release does not announce old lateness.
 - Not built: the rounds mode on the helper's new-project card (that card is no longer offered; the
   draft carries the mode), and a fresh suggestion inside the 409 (the page reads it again).
+- On hold, nothing reads late anywhere: milestone rows, the review room, Home, the project list, the
+  schedule's health, My work ("On hold", under Coming up) and emails. The client's answer while on
+  hold is never recorded as late.

@@ -61,6 +61,8 @@ pub struct MilestoneReview {
     /// Reopened and not approved again yet (C-6, fix round A): the review takes comments again
     /// and does not read Approved.
     pub reopened: bool,
+    /// The project is on hold (0126): the client still holds the review, and no day counts.
+    pub on_hold: bool,
 }
 
 impl MilestoneReview {
@@ -73,10 +75,16 @@ impl MilestoneReview {
 }
 
 impl MilestoneReview {
+    /// The feedback day as people read it: none while the project is on hold, when the client's
+    /// clock stands still (it moves by the paused days on resume).
+    pub fn due_shown(&self) -> Option<NaiveDate> {
+        self.feedback_due_on.filter(|_| !self.on_hold)
+    }
+
     /// How many days the client's feedback is overdue while they hold the review (studio only).
     pub fn client_overdue_days(&self, today: NaiveDate) -> Option<i64> {
         (self.state == ReviewState::WithClient)
-            .then_some(self.feedback_due_on)
+            .then_some(self.due_shown())
             .flatten()
             .map(|due| (today - due).num_days())
             .filter(|d| *d > 0)
@@ -113,6 +121,8 @@ pub async fn for_projects(
     let rows = sqlx::query(
         "select m.project_id, p.studio_id, m.id, m.name, m.kind, m.status, m.position, \
                 m.review_reopened_at, m.review_reopen_reason, p.archived_at is not null as archived, \
+                exists (select 1 from app.project_pauses pp where pp.project_id = p.id \
+                          and pp.resumed_at is null) as on_hold, \
                 v.id as version_id, v.client_number, coalesce(v.review_opened_at, v.shared_at) as opened, \
                 v.feedback_due_on, \
                 (select count(*) from app.version_items where version_id = v.id) as items_total, \
@@ -201,6 +211,7 @@ pub async fn for_projects(
                 None
             },
             reopened,
+            on_hold: row.try_get("on_hold")?,
         };
         if let Some(version) = row.try_get::<Option<Uuid>, _>("version_id")? {
             r.current_version = Some(VersionId(version));

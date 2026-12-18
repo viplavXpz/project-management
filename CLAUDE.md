@@ -64,6 +64,6 @@ Quick check of the web ones, a few seconds:
    is what says the work is green.
 7. While something runs, do other work. Don't sleep and poll.
 
-Known to fail now and then for no reason of yours; re-run once: `decision-fixes.spec.ts:147`,
-`media-review.spec.ts:352`, and sales specs when Today's top-up lands mid-test (answer
-`/api/sales/today/top-up` with `{queued: false}`). The Security audit job is red on main.
+Known to fail now and then for no reason of yours; re-run once: `media-review.spec.ts:352`, and
+sales specs when Today's top-up lands mid-test (answer `/api/sales/today/top-up` with
+`{queued: false}`). The Security audit job is red on main.

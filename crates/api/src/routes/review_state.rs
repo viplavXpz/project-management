@@ -254,7 +254,7 @@ fn studio_entry(
     extra_request_id: Option<Uuid>,
     today: NaiveDate,
 ) -> MilestoneReviewStudio {
-    let overdue = r.client_overdue_days(today);
+    let (overdue, due) = (r.client_overdue_days(today), r.due_shown());
     MilestoneReviewStudio {
         milestone_id: r.milestone_id.as_uuid(),
         milestone_name: r.milestone_name,
@@ -264,7 +264,7 @@ fn studio_entry(
         client_number: r.client_number,
         state: r.state,
         with_client_since: r.with_client_since,
-        feedback_due_on: r.feedback_due_on,
+        feedback_due_on: due,
         client_overdue_days: overdue,
         items_total: r.items_total,
         items_approved: r.items_approved,
@@ -289,6 +289,7 @@ fn client_entry(
     how: Option<ApprovalHow>,
     preview: bool,
 ) -> MilestoneReviewClient {
+    let due = r.due_shown();
     MilestoneReviewClient {
         milestone_id: r.milestone_id.as_uuid(),
         milestone_name: r.milestone_name,
@@ -298,7 +299,7 @@ fn client_entry(
         client_number: r.client_number,
         state: r.state,
         with_client_since: r.with_client_since,
-        feedback_due_on: r.feedback_due_on,
+        feedback_due_on: due,
         items_total: r.items_total,
         items_approved: r.items_approved,
         addressed_total: r.addressed_total,
