@@ -239,7 +239,7 @@ async fn the_brief_note_is_the_studios_to_read_and_the_editors_to_change(pool: P
             .freelancer(
                 "Fay Freelance",
                 "fay@example.com",
-                w.h.roles.lead,
+                w.h.roles.freelancer,
                 NaiveDate::from_ymd_opt(2027, 3, 31).unwrap(),
             )
             .await
