@@ -3,7 +3,9 @@
 //! One day-bound scan (at or after 09:30 IST, working days only) walks everything that waits on
 //! the client ([`crate::waiting::client_waiting`]) and writes one outbox row per due step with
 //! `dedupe_key = "reminder:{key}:{step}"`, so scanning twice, or from two notifiers, changes
-//! nothing. The ordinary fan-out then makes the notices and sends (quiet hours hold them for
+//! nothing. On a project that was paused and picked up again, the key also names the due day: the
+//! feedback day moved, so the steps count again for the new one ([`insert_row`] keeps any step from
+//! being said twice for one due day, or twice in one day). The ordinary fan-out then makes the notices and sends (quiet hours hold them for
 //! recipients elsewhere), and relevance re-checks at send time that the item still waits.
 //!
 //! - **One message a day** (owner ruling at the gate): each person's reminders of a day gather
@@ -173,6 +175,16 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
         let deliveries = agreed_deliveries(&mut conn, studio).await?;
         let waiting = client_waiting(&mut conn, studio, &cal, now).await?;
+        // Read after what waits: a project that is live there has its resume in here.
+        let resumed: std::collections::HashSet<Uuid> = sqlx::query_scalar(
+            "select distinct project_id from app.project_pauses \
+             where studio_id = $1 and resumed_at is not null",
+        )
+        .bind(studio.as_uuid())
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .collect();
         for w in waiting {
             // Nobody at the client can sign in to the project: nobody to remind.
             if w.to.is_empty() {
@@ -185,28 +197,14 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             else {
                 continue;
             };
-            let n = sqlx::query(
-                "insert into app.notify_outbox \
-                   (studio_id, source, action, project_id, subject_type, subject_id, data, at, dedupe_key) \
-                 values ($1, 'scan', 'reminder', $2, $3, $4, $5, $6, $7) \
-                 on conflict (studio_id, dedupe_key) do nothing",
-            )
-            .bind(studio.as_uuid())
-            .bind(w.project.as_uuid())
-            .bind(kind_text(w.kind))
-            .bind(w.subject)
-            .bind(row_data(
+            let data = row_data(
                 &w,
                 step,
                 &cal,
                 deliveries.get(&w.project.as_uuid()).copied(),
-            ))
-            .bind(now)
-            .bind(format!("reminder:{}:{}", w.key(), step.as_str()))
-            .execute(&mut *conn)
-            .await?
-            .rows_affected();
-            written += u32::try_from(n).unwrap_or(0);
+            );
+            let again = resumed.contains(&w.project.as_uuid());
+            written += insert_row(&mut conn, studio, &w, step, &cal, data, again, now).await?;
         }
         // The scan ran today (a marker the fan-out finishes without a message).
         sqlx::query(
@@ -221,6 +219,64 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         .await?;
     }
     Ok(written)
+}
+
+/// Write one reminder row (0 when it was written before). `again`: the project was paused and picked
+/// up again, so the same step may come round for a new due day. Then the key names the due day, and
+/// nothing is written when this item already had a reminder today, or had this step for this due
+/// day under the plain key. Every other project keeps the plain key, so nothing sent before 0126
+/// can repeat.
+#[allow(clippy::too_many_arguments)]
+async fn insert_row(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    w: &Waiting,
+    step: Step,
+    cal: &Calendar<'_>,
+    data: Value,
+    again: bool,
+    now: DateTime<Utc>,
+) -> Result<u32, sqlx::Error> {
+    let due = effective_due(w.due, cal);
+    let mut key = format!("reminder:{}:{}", w.key(), step.as_str());
+    if again {
+        let said: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.notify_outbox \
+               where studio_id = $1 and source = 'scan' and action = 'reminder' \
+                 and subject_id = $2 and data ->> 'key' = $3 \
+                 and ((at at time zone 'Asia/Kolkata')::date = $4 \
+                      or (data ->> 'step' = $5 and data ->> 'due_on' = $6)))",
+        )
+        .bind(studio.as_uuid())
+        .bind(w.subject)
+        .bind(w.key())
+        .bind(today_ist(now))
+        .bind(step.as_str())
+        .bind(due.to_string())
+        .fetch_one(&mut *conn)
+        .await?;
+        if said {
+            return Ok(0);
+        }
+        key = format!("{key}:{due}");
+    }
+    let n = sqlx::query(
+        "insert into app.notify_outbox \
+           (studio_id, source, action, project_id, subject_type, subject_id, data, at, dedupe_key) \
+         values ($1, 'scan', 'reminder', $2, $3, $4, $5, $6, $7) \
+         on conflict (studio_id, dedupe_key) do nothing",
+    )
+    .bind(studio.as_uuid())
+    .bind(w.project.as_uuid())
+    .bind(kind_text(w.kind))
+    .bind(w.subject)
+    .bind(data)
+    .bind(now)
+    .bind(key)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(u32::try_from(n).unwrap_or(0))
 }
 
 /// The first word of a name ("Lena Fischer" is "Lena").

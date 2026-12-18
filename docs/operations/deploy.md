@@ -406,6 +406,11 @@ know the new events (`comments.handed_over`, `round_assigned`, `qc.requested`, `
 `qc.reset`, `qc.withdrawn`, `version.share_failed`), and what it takes from the outbox without knowing
 it is said to nobody. What waits in the outbox is not lost.
 
+**Pauses and moved dates (migration 0128).** `rollback.sh` to a release from before it sets the history
+rows that release cannot read aside, and the next `release.sh` forward puts them back. What else changes
+meanwhile (reminders on projects that are on hold start again, for one): `deploy/backup/README.md`,
+section 3.
+
 **Shares that wait for their 5 minutes** (`app.pending_shares`): `rollback.sh` and `restore.sh` end them
 and print the versions; somebody shares those again. The api itself refuses a share that is more than
 60 minutes overdue ("It was not sent in time. Share it again."), for example after a long outage.

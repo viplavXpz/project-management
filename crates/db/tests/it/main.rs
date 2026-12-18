@@ -30,6 +30,7 @@ mod review_rls;
 mod review_status;
 mod review_worker;
 mod rls;
+mod rollback_delay_history;
 mod rolling_release;
 mod rounds;
 // Sales CRM

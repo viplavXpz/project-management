@@ -109,8 +109,11 @@ pub enum EventFacts {
     },
     RoundNotCounted {
         project: ProjectLabel,
+        /// The project's count, or the step's own count when rounds are counted per step (0125).
         round: i32,
         limit: i32,
+        /// The step the limit belongs to, when rounds are counted per step.
+        step: Option<String>,
         /// Only when the client's round history already shows it.
         reason: Option<String>,
     },
@@ -140,8 +143,13 @@ pub enum EventFacts {
     ProjectResumed {
         project: ProjectLabel,
         days: i64,
-        moved: bool,
+        /// The days that moved in what the client reads. Empty: their plan stays as it was.
         moves: Vec<(String, NaiveDate, NaiveDate)>,
+        /// The client was sent a plan before: only then are its dates worth a word.
+        has_plan: bool,
+        /// With no move: the reviews still with the client, whose feedback day moved all the same
+        /// (the client's clock stood still): step, the day now.
+        feedback: Vec<(String, NaiveDate)>,
     },
     FinalsReleased {
         project: ProjectLabel,
@@ -247,6 +255,9 @@ pub enum EventFacts {
         approved: bool,
         /// The client's note with the answer (QA-10).
         note: Option<String>,
+        /// Every step of an ask answered with one press (0127): name, before, asked. Empty for
+        /// one request.
+        steps: Vec<(String, NaiveDate, NaiveDate)>,
     },
     AssignedToYou {
         project: ProjectLabel,
@@ -882,6 +893,33 @@ pub fn decision_phrase(
     })
 }
 
+/// "Hero film to Tue 19 Jan and Delivery to Wed 27 Jan".
+fn moving(steps: &[(String, NaiveDate, NaiveDate)]) -> String {
+    let each: Vec<String> = steps
+        .iter()
+        .map(|(name, _, to)| format!("{name} to {}", day(*to)))
+        .collect();
+    match each.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// [`decision_phrase`] for several dates answered with one press (0127): one phrase names them
+/// all.
+pub fn group_decision_phrase(
+    approved: bool,
+    project: &str,
+    steps: &[(String, NaiveDate, NaiveDate)],
+) -> String {
+    format!(
+        "{} of moving {} in {project}",
+        if approved { "approval" } else { "decline" },
+        moving(steps)
+    )
+}
+
 /// HTML-escape a fact for the email body.
 pub fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -1452,13 +1490,21 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             project,
             round,
             limit,
+            step,
             reason,
         } => (
-            format!(
-                "{}: round {round} won't count toward your {}",
-                project.name,
-                plural(i64::from(*limit), "round", "rounds")
-            ),
+            match step {
+                None => format!(
+                    "{}: round {round} won't count toward your {}",
+                    project.name,
+                    plural(i64::from(*limit), "round", "rounds")
+                ),
+                Some(step) => format!(
+                    "{}: round {round} on {step} won't count toward your {} for this step",
+                    project.name,
+                    plural(i64::from(*limit), "round", "rounds")
+                ),
+            },
             reason
                 .as_ref()
                 .map_or_else(String::new, |r| format!("Reason: \"{}\".", sentence(r))),
@@ -1525,23 +1571,37 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         F::ProjectResumed {
             project,
             days,
-            moved,
             moves,
+            has_plan,
+            feedback,
         } => (
             format!("{} is back on", project.name),
-            // Only dates the client reads are theirs to hear of.
-            if *moved && !moves.is_empty() {
-                format!(
-                    "We've picked {} up again today. It was on hold for {}, so the dates have moved by the same.{}",
-                    project.name,
-                    working_days(*days),
-                    moved_lines(moves)
-                )
-            } else {
-                format!(
-                    "We've picked {} up again today. Your dates stay as they were.",
-                    project.name
-                )
+            {
+                // No "today": quiet hours or a long outage may hold the message overnight.
+                let mut body = format!("We've picked {} up again.", project.name);
+                if *days > 0 {
+                    body.push_str(&format!(" It was on hold for {}", working_days(*days)));
+                    if !moves.is_empty() {
+                        body.push_str(&format!(
+                            ", so the dates have moved by the same.{}",
+                            moved_lines(moves)
+                        ));
+                    } else {
+                        body.push('.');
+                    }
+                }
+                if moves.is_empty() {
+                    if *has_plan {
+                        body.push_str(" The dates in your plan stay as they were.");
+                    }
+                    for (step, due) in feedback {
+                        body.push_str(&format!(
+                            "\nYour feedback on {step} is now due {}.",
+                            day(*due)
+                        ));
+                    }
+                }
+                body
             },
             None,
         ),
@@ -1860,29 +1920,54 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             to: date,
             approved,
             note,
+            steps,
         } => {
             let verb = if *approved { "approved" } else { "declined" };
+            let note = note
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map_or_else(String::new, |n| format!("Note: \"{n}\""));
+            let mut lines: Vec<String> = steps
+                .iter()
+                .map(|(name, from, to)| {
+                    if *approved {
+                        format!("{name}: {} (was {})", day(*to), day(*from))
+                    } else {
+                        format!("{name} stays on {} (asked: {})", day(*from), day(*to))
+                    }
+                })
+                .collect();
+            if !note.is_empty() {
+                lines.push(note);
+            }
+            // "agreed to move {Hero film to Tue 19 Jan and Delivery} to {Wed 27 Jan}".
+            let (what, until) = match steps.last() {
+                Some((_, _, last)) => {
+                    let until = day(*last);
+                    let all = moving(steps);
+                    let what = all
+                        .strip_suffix(&format!(" to {until}"))
+                        .unwrap_or(&all)
+                        .to_string();
+                    (what, until)
+                }
+                None => (milestone.clone(), day(*date)),
+            };
             (
-                format!(
-                    "{}: the client {verb} moving {milestone} to {}",
-                    project.name,
-                    day(*date)
-                ),
-                note.as_deref()
-                    .map(str::trim)
-                    .filter(|n| !n.is_empty())
-                    .map_or_else(String::new, |n| format!("Note: \"{n}\"")),
+                if steps.is_empty() {
+                    format!("{}: the client {verb} moving {what} to {until}", project.name)
+                } else {
+                    format!("{}: the client {verb} the new dates", project.name)
+                },
+                lines.join("\n"),
                 wa(
                     if *approved {
                         "xp_date_change_approved"
                     } else {
                         "xp_date_change_declined"
                     },
-                    vec![
-                        project.name.clone(),
-                        milestone.clone(),
-                        day(*date),
-                    ],
+                    vec![project.name.clone(), what, until],
                 ),
             )
         }
@@ -2503,6 +2588,7 @@ mod tests {
             project: lumen(),
             round: 2,
             limit: 1,
+            step: None,
             reason: Some("Typo fixes.".into()),
         });
         assert_eq!(
@@ -2510,6 +2596,18 @@ mod tests {
             "Lumen film: round 2 won't count toward your 1 round"
         );
         assert_eq!(c.body, "Reason: \"Typo fixes\".");
+        // Rounds counted on each step: the step's own count, its limit and its name.
+        let c = compose_client(&EventFacts::RoundNotCounted {
+            project: lumen(),
+            round: 2,
+            limit: 2,
+            step: Some("Hero film".into()),
+            reason: None,
+        });
+        assert_eq!(
+            c.title,
+            "Lumen film: round 2 on Hero film won't count toward your 2 rounds for this step"
+        );
         let c = compose(
             &EventFacts::ClientLate {
                 project: lumen(),
@@ -2599,21 +2697,72 @@ mod tests {
         let c = compose_client(&EventFacts::ProjectResumed {
             project: lumen(),
             days: 10,
-            moved: true,
-            moves,
+            moves: moves.clone(),
+            has_plan: true,
+            feedback: vec![],
         });
         assert_eq!(c.title, "Lumen film is back on");
-        assert!(c.body.contains("on hold for 10 working days"), "{}", c.body);
-        let c = compose_client(&EventFacts::ProjectResumed {
-            project: lumen(),
-            days: 10,
-            moved: true,
-            moves: vec![],
-        });
-        assert!(
-            c.body.ends_with("Your dates stay as they were."),
-            "{}",
-            c.body
+        assert_eq!(
+            c.body,
+            "We've picked Lumen film up again. It was on hold for 10 working days, so the dates have moved by the same.\nHero film: Wed 20 Jan (was Fri 15 Jan)\nDelivery: Wed 27 Jan (was Fri 22 Jan)"
+        );
+        // Dates kept: the plan stays, and a feedback day that moved says so.
+        let kept = |days, has_plan, feedback| {
+            compose_client(&EventFacts::ProjectResumed {
+                project: lumen(),
+                days,
+                moves: vec![],
+                has_plan,
+                feedback,
+            })
+            .body
+        };
+        assert_eq!(
+            kept(10, true, vec![("Look".into(), j(20))]),
+            "We've picked Lumen film up again. It was on hold for 10 working days. The dates in your plan stay as they were.\nYour feedback on Look is now due Wed 20 Jan."
+        );
+        assert_eq!(
+            kept(0, true, vec![]),
+            "We've picked Lumen film up again. The dates in your plan stay as they were."
+        );
+        assert_eq!(kept(0, false, vec![]), "We've picked Lumen film up again.");
+        // One answer for several dates is one message, for the client and for the studio.
+        assert_eq!(
+            group_decision_phrase(true, "Lumen film", &moves),
+            "approval of moving Hero film to Wed 20 Jan and Delivery to Wed 27 Jan in Lumen film"
+        );
+        let answered = |approved, note: Option<&str>| {
+            compose(
+                &EventFacts::DateChangeAnswered {
+                    project: lumen(),
+                    milestone: "Hero film".into(),
+                    to: j(20),
+                    approved,
+                    note: note.map(str::to_string),
+                    steps: moves.clone(),
+                },
+                Side::Studio,
+                "Lena",
+                1,
+            )
+        };
+        let a = answered(true, Some("Fine by us"));
+        assert_eq!(a.title, "Lumen film: the client approved the new dates");
+        assert_eq!(
+            a.body,
+            "Hero film: Wed 20 Jan (was Fri 15 Jan)\nDelivery: Wed 27 Jan (was Fri 22 Jan)\nNote: \"Fine by us\""
+        );
+        assert_eq!(
+            a.whatsapp.unwrap().params,
+            vec![
+                "Lumen film",
+                "Hero film to Wed 20 Jan and Delivery",
+                "Wed 27 Jan"
+            ]
+        );
+        assert_eq!(
+            answered(false, None).body,
+            "Hero film stays on Fri 15 Jan (asked: Wed 20 Jan)\nDelivery stays on Fri 22 Jan (asked: Wed 27 Jan)"
         );
         // The studio is late: one tactful message for the whole ask.
         let c = compose_client(&EventFacts::DateChangeRequested {
@@ -3060,6 +3209,7 @@ mod tests {
                     to: d(12, 15),
                     approved,
                     note: None,
+                    steps: vec![],
                 },
                 Side::Studio,
                 "Lena",

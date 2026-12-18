@@ -13,7 +13,8 @@ use domain::ids::{HistoryEntryId, MilestoneId, ProjectId, UserId};
 use domain::notify::catalogue::EventKey;
 use domain::notify::undo;
 use domain::notify::wording::{
-    EventFacts, ProjectLabel, QcEnd, RECORDABLE_KINDS, decision_phrase, passed_on,
+    EventFacts, ProjectLabel, QcEnd, RECORDABLE_KINDS, decision_phrase, group_decision_phrase,
+    passed_on,
 };
 use domain::on_behalf::Channel as Via;
 use domain::principal::Side;
@@ -234,6 +235,51 @@ async fn agreement(
     }))
 }
 
+/// What an answer to a date request covers (0127).
+enum Answered {
+    /// One request, as it always was.
+    One,
+    /// The first step of an ask answered with one press: it speaks for all of them (name, before,
+    /// asked), in plan order.
+    All(Vec<(String, NaiveDate, NaiveDate)>),
+    /// Another step of that ask: the first one has said it.
+    SaidAlready,
+}
+
+/// One press answers every request of an ask, and each request writes its own row (RACE-1). The
+/// rows of one press share a transaction, so they share `created_at`: the step first in the plan
+/// speaks for them all. A request of the ask answered on its own has no such company and speaks
+/// for itself.
+async fn answered_together(
+    conn: &mut PgConnection,
+    row: &OutboxRow,
+    request: Uuid,
+) -> Result<Answered, sqlx::Error> {
+    let mut all: Vec<(Uuid, String, NaiveDate, NaiveDate)> = sqlx::query_as(
+        "select d.id, coalesce(m.name, d.milestone_name), d.from_date, d.to_date \
+         from app.notify_outbox me \
+         join app.date_change_requests mine on mine.id = $2 and mine.group_id is not null \
+         join app.notify_outbox o on o.created_at = me.created_at and o.studio_id = me.studio_id \
+              and o.source = me.source and o.action = me.action \
+         join app.date_change_requests d on d.id = o.subject_id and d.group_id = mine.group_id \
+         left join app.milestones m on m.id = d.milestone_id \
+         where me.id = $1 and d.to_date is not null \
+         order by m.position, d.id",
+    )
+    .bind(row.id)
+    .bind(request)
+    .fetch_all(conn)
+    .await?;
+    all.dedup_by_key(|s| s.0);
+    Ok(match all.first() {
+        Some((first, ..)) if *first != request => Answered::SaidAlready,
+        Some(_) if all.len() > 1 => {
+            Answered::All(all.into_iter().map(|(_, n, f, t)| (n, f, t)).collect())
+        }
+        _ => Answered::One,
+    })
+}
+
 /// "Feedback was due Tue 2 Dec and arrived Thu 4 Dec, 2 days late." (studio side), with the
 /// flag's note when it has one.
 fn late_sentence(expected: NaiveDate, arrived: NaiveDate, note: &str) -> (i64, String) {
@@ -253,6 +299,34 @@ fn late_sentence(expected: NaiveDate, arrived: NaiveDate, note: &str) -> (i64, S
         s.push_str(&format!(" Note: \"{}\"", note.trim()));
     }
     (days, s)
+}
+
+/// Picked up again with the plan as the client reads it unmoved: whether the client was ever sent a plan, and the feedback
+/// days that moved all the same. `db::delays::resume` moves a feedback day that had not passed when
+/// the pause began; the day said is the one every screen shows.
+async fn kept_dates(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    days: i64,
+    paused_on: NaiveDate,
+) -> Result<(bool, Vec<(String, NaiveDate)>), sqlx::Error> {
+    let has_plan: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.plan_snapshots where project_id = $1)",
+    )
+    .bind(project.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if days < 1 {
+        return Ok((has_plan, vec![]));
+    }
+    let feedback = db::review_state::for_project(conn, project, Side::Client)
+        .await?
+        .into_iter()
+        .filter(|r| r.state == ReviewState::WithClient)
+        .filter_map(|r| Some((r.milestone_name.clone(), r.due_shown()?)))
+        .filter(|(_, due)| *due >= paused_on)
+        .collect();
+    Ok((has_plan, feedback))
 }
 
 /// "change #4 on Lighting".
@@ -1299,17 +1373,25 @@ pub async fn load(
             let (Some(p), Some(label), Some(round)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
-            type R = (i32, Uuid, i32, Option<String>, bool);
+            type R = (i32, Uuid, i32, Option<String>, bool, Option<String>);
             let r: Option<R> = sqlx::query_as(
-                "select r.number, r.version_id, pr.round_limit, r.not_counted_reason, \
+                // 0125: on each review step, the step's own count goes with the step's limit, as
+                // in `ExtraRoundRequested`.
+                "select case when pr.round_mode = 'milestone' then \
+                            (select count(*)::int from app.rounds r2 \
+                             where r2.milestone_id = r.milestone_id and r2.number <= r.number) \
+                        else r.number end, \
+                        r.version_id, pr.round_limit, r.not_counted_reason, \
                         exists (select 1 from app.approval_requests q \
-                                where q.round_id = r.id and q.status = 'declined') \
-                 from app.rounds r join app.projects pr on pr.id = r.project_id where r.id = $1",
+                                where q.round_id = r.id and q.status = 'declined'), \
+                        case when pr.round_mode = 'milestone' then m.name end \
+                 from app.rounds r join app.projects pr on pr.id = r.project_id \
+                 join app.milestones m on m.id = r.milestone_id where r.id = $1",
             )
             .bind(round)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((number, version, limit, reason, declined)) = r else {
+            let Some((number, version, limit, reason, declined, step)) = r else {
                 return Ok(None);
             };
             Some(Loaded {
@@ -1319,6 +1401,7 @@ pub async fn load(
                         project: label,
                         round: number,
                         limit,
+                        step,
                         // The client's round history shows a reason only for a declined extra
                         // round; any other reason is the studio's own.
                         reason: reason.filter(|_| declined),
@@ -1437,8 +1520,23 @@ pub async fn load(
                 return Ok(None);
             };
             let to_client = event == EventKey::RecordedForYou;
-            let Some(decision) = decision_phrase(&row.action, &label.name, &row.data, to_client)
-            else {
+            // 0127: one answer to several dates is one message.
+            let together = match (row.action.as_str(), row.subject_id) {
+                ("date_change_approved" | "date_change_declined", Some(request)) => {
+                    answered_together(conn, row, request).await?
+                }
+                _ => Answered::One,
+            };
+            let decision = match together {
+                Answered::SaidAlready => return Ok(None),
+                Answered::All(steps) => Some(group_decision_phrase(
+                    row.action == "date_change_approved",
+                    &label.name,
+                    &steps,
+                )),
+                Answered::One => decision_phrase(&row.action, &label.name, &row.data, to_client),
+            };
+            let Some(decision) = decision else {
                 return Ok(None);
             };
             let target = links::history_entry(p, entry);
@@ -1614,6 +1712,11 @@ pub async fn load(
             let Some((milestone, to, requester, note)) = r else {
                 return Ok(None);
             };
+            let steps = match answered_together(conn, row, request).await? {
+                Answered::SaidAlready => return Ok(None),
+                Answered::All(steps) => steps,
+                Answered::One => vec![],
+            };
             Some(base(
                 EventFacts::DateChangeAnswered {
                     project: label,
@@ -1621,6 +1724,7 @@ pub async fn load(
                     to: date_at(&row.data, &["to"]).unwrap_or(to),
                     approved: row.action == "date_change.approved",
                     note,
+                    steps,
                 },
                 vec![
                     Who::User(UserId(requester)),
@@ -1705,12 +1809,20 @@ pub async fn load(
                     paused_on,
                     reason: str_at(d, &["reason"]),
                 },
-                _ => EventFacts::ProjectResumed {
-                    project: label,
-                    days,
-                    moved: at(d, &["moved"]).and_then(Value::as_bool).unwrap_or(false),
-                    moves,
-                },
+                _ => {
+                    let (has_plan, feedback) = if moves.is_empty() {
+                        kept_dates(conn, p, days, paused_on).await?
+                    } else {
+                        (true, vec![])
+                    };
+                    EventFacts::ProjectResumed {
+                        project: label,
+                        days,
+                        moves,
+                        has_plan,
+                        feedback,
+                    }
+                }
             };
             Some(Loaded {
                 else_client_all: true,

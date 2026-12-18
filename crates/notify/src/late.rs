@@ -185,10 +185,12 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             continue;
         };
         let tomorrow = domain::delays::shift_working(today, 1, &cal);
-        let plan_due = sent
-            .iter()
-            .find(|(p, _)| *p == project)
-            .map(|(_, at)| client_due_on(NeedKind::ConfirmPlan, today_ist(*at), None, &cal));
+        // The day every screen shows: a paused project's plan counts again from the day it was
+        // picked up (`db::client_progress`).
+        let plan_due = sent.iter().find(|(p, _)| *p == project).map(|(_, at)| {
+            let since = domain::delays::clock_from(today_ist(*at), &f.pauses);
+            client_due_on(NeedKind::ConfirmPlan, since, None, &cal)
+        });
         for w in warnings(ProjectId(project), f, plan_due, today, tomorrow) {
             let old = domain::delays::working_days_after(w.due_on, today, &cal) > NEWS_DAYS;
             if old || w.kind == "studio_late" && decided.contains(&(w.subject, w.due_on)) {

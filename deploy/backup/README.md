@@ -345,6 +345,41 @@ says "do not run restore.sh yet" and names the value to set. It also
 refuses a tag that was never released on this server. Release notes say when a release is a
 contract release.
 
+**Rolling back over the pauses and moved dates release (migration 0128, 18 Dec 2026).** Its history
+rows of kind `dates_shifted`, `project_paused` and `project_resumed` are unknown to the release before
+it, which answers an error instead of the client's home page and project page when it meets one.
+`rollback.sh` sees that it goes back over 0128 and sets those rows aside first
+(`app.rollback_history_held`, which the portal's own roles cannot read), then once more behind the older
+api. If it cannot, it stops and nothing is replaced. The next `release.sh` forward puts them back as
+they were, ids, times and order included, and emails nobody about them again. By hand, for example when
+one of the scripts says so, or after a restore that starts the older release on a newer database:
+
+```sh
+cd /opt/xperienz
+# going back: set them aside
+xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - \
+    < deploy/rollback/set-aside-delay-history.sql
+# going forward, once the newer api runs and before its notifier: put them back
+xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - \
+    < deploy/rollback/put-back-delay-history.sql
+```
+
+Each prints how many rows it moved, changes everything or nothing, and may be run twice. What else is
+different while the older release runs:
+
+- **Reminders to clients start again on projects that are on hold**, and nothing says "On hold".
+- Projects with rounds on each step count their rounds across the whole project.
+- Emails about pauses, moved dates and late steps that were waiting (quiet hours, a paused email
+  channel) keep waiting until the next release forward. Putting the rows back also clears the tries the
+  older notifier counted on them, or they would be given up; run it even when no row was set aside.
+- New dates the client was asked to approve together are separate requests again, each with its own
+  Yes or No; internal steps and tasks do not move along with them.
+- A new-project draft the AI helper made on the newer release does not open.
+- In a sales import, rows held for a newer reason (moved company, a client's contact, the same name at
+  the company, a bad email, a failed save) are listed but cannot be decided.
+- The bell may count a notice it does not list (pauses, moved dates, late steps), and the activity log
+  shows the newer actions by their raw names (`project.paused`). Neither breaks a page.
+
 The database image has its own tag (`XP_POSTGRES_TAG`): a normal release never restarts Postgres.
 Changing it (a new WAL-G or Postgres patch version) is a deliberate step in
 `docs/operations/deploy.md`.
