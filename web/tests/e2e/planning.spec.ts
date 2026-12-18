@@ -729,6 +729,7 @@ test('someone whose access ended stays visible on their work and can be taken of
 	// The task shows her too, instead of looking unassigned.
 	const layout = await openMilestone(page, 'Layout review');
 	await expect(layout.getByTestId('task')).toContainText(/Farah.*\(access ended\)/);
+	await page.getByRole('button', { name: 'Close Layout review' }).click();
 	// She is never offered for new work.
 	await rowOf(page, 'Final delivery').getByRole('button', { name: /change People on Final delivery/ }).click();
 	const offered = page.getByRole('dialog', { name: 'People on Final delivery' });

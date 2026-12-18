@@ -63,8 +63,8 @@ test('approve_completes_review_and_project_shows_done @ci', async ({ page }) => 
 	await open(page, `/projects/${f.project_id}`);
 	await page.getByTestId('project-settings').getByRole('button', { name: 'See the rounds' }).click();
 	await expect(summary(page).getByTestId('review-summary-row')).toContainText(/Approved \d+ \w+/);
-	// Finished milestones fold away.
-	await page.getByRole('button', { name: 'Show 1 finished' }).click();
+	// With nothing else left to do the finished ones are not folded away.
+	await page.getByRole('button', { name: 'Close Review rounds' }).click();
 	await openMilestone(page, 'Review fixture');
 	await expect(page.getByTestId('status-follows-review').first()).toContainText('Done. Follows the review');
 });
@@ -137,7 +137,6 @@ test('reopen_review_then_share_again', async ({ page }) => {
 	const f = await fixture(page, { state: 'approved' });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	await page.getByRole('button', { name: 'Show 1 finished' }).click();
 	await chooseFrom(rowOf(page, 'Review fixture'), 'Review fixture', 'Reopen review');
 	const dialog = page.getByRole('dialog', { name: /Reopen the review of/ });
 	await dialog.getByLabel(/Reason/).fill('The client wants one more pass on the logo.');

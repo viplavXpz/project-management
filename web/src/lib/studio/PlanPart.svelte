@@ -150,7 +150,8 @@
 			mutator.run(() => put(giveAllBody(before, userId), accept), {
 				done: `All open milestones are ${who.name}’s.`,
 				messages: { plan_changed: 'Someone else changed the plan meanwhile. Look at it, then try again.' },
-				undo: () => put(undoBody(before, userId))
+				// Back to exactly who was there: an access that began with this press ends with it, unasked.
+				undo: () => put(undoBody(before, userId), true)
 			});
 		actions.message = '';
 		let result = await run(false);

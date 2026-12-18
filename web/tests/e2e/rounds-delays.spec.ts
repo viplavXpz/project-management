@@ -114,7 +114,8 @@ for (const [width, viewport] of [
 			await go(page, `/projects/${f.project_id}`);
 			const banner = page.getByTestId('delay-suggestion').filter({ has: page.getByRole('heading', { name: /feedback on .+ late$/ }) });
 			await expect(banner).toBeVisible();
-			await banner.getByText(/^See the/).click();
+			// On a laptop the new dates stand beside the words; on a phone they unfold.
+			if (viewport.width < 768) await banner.getByText(/^See the/).click();
 			await expect(banner.getByTestId('delay-moves')).toBeVisible();
 			await fitsTheScreen(page);
 			await banner.getByRole('button', { name: 'Move dates now' }).click();

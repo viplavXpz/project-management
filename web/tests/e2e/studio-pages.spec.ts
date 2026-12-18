@@ -151,7 +151,7 @@ test('recording_an_approval_names_the_unsent_comments_of_the_client @ci', async 
 	expect(drafts.length).toBeGreaterThan(0);
 	for (const body of drafts) await expect(dialog).not.toContainText(body);
 	await recordSaid(dialog, [], 'Call');
-	await expect(page.getByRole('button', { name: 'Show 1 finished' })).toBeVisible();
+	await expect(page.getByTestId('milestone').first().locator('.status')).toContainText('Done');
 });
 
 test('new_project_to_plan_sent_takes_four_presses', async ({ page }) => {

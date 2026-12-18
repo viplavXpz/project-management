@@ -31,7 +31,7 @@ test('Settings: the lead changes the rounds from the page, and the words follow'
 	await open(page, `/projects/${seed.project_visible}`);
 	const settings = page.getByTestId('project-settings');
 	await settings.getByRole('button', { name: /^Change/ }).click();
-	await expect(settings.getByLabel('How review rounds are counted').or(settings.getByText('How review rounds are counted'))).toBeVisible();
+	await expect(settings.getByLabel('How review rounds are counted')).toBeVisible();
 	const rounds = settings.getByLabel(/^Review rounds/);
 	await rounds.fill('4');
 	await settings.getByRole('button', { name: 'Save these settings' }).click();

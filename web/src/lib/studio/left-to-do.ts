@@ -38,7 +38,7 @@ export function beforeSent({ milestones, client, clientPeople, today, can }: Bef
 	const out: BeforeItem[] = [];
 	const add = (label: string) => (can.edit ? { kind: 'add_milestone' as const, label } : undefined);
 	const delivery = milestones.find((m) => m.kind === 'delivery');
-	if (milestones.length === 0) out.push({ key: 'milestones', done: false, title: 'No milestones yet', fact: 'The last one is the final delivery', action: add('Add milestone') });
+	if (milestones.length === 0) out.push({ key: 'milestones', done: false, title: 'No milestones yet', fact: 'The last one is the final delivery', action: add('Add the first one') });
 	else if (!delivery) out.push({ key: 'delivery', done: false, title: 'The plan has no final delivery', fact: 'It needs one before it can be sent', action: add('Add it') });
 	else
 		out.push({

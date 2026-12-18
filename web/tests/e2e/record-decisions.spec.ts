@@ -249,6 +249,8 @@ test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 
 	// Again, keyboard only, to the end. How they told you is never preselected.
 	await page.keyboard.press('Enter');
+	await page.getByRole('menuitem', { name: "Record the client's answer" }).focus();
+	await page.keyboard.press('Enter');
 	await expect(plan).toBeFocused();
 	await page.keyboard.press('Space');
 	await expect(plan).toBeChecked();

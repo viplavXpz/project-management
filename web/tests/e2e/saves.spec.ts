@@ -475,6 +475,7 @@ test('closing a panel with typed text asks first, and two fast edits of one row 
 	await rowOf(page, 'Layout review').getByTestId('open-milestone').click();
 	await page.getByRole('button', { name: 'Close without saving' }).click();
 	await expect(panel.getByRole('heading', { name: 'Layout review' })).toBeVisible();
+	await page.getByRole('button', { name: 'Close Layout review' }).click();
 
 	await page.route('**/milestones/*/assignees', async (route) => {
 		await new Promise((r) => setTimeout(r, 600));

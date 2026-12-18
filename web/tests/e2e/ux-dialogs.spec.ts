@@ -638,15 +638,13 @@ export const DIALOGS: DialogRow[] = [
 		key: 'reopen review',
 		file: 'lib/studio/ProjectPage.svelte',
 		who: 'the Lead of an approved review',
-		where: '/projects/{p}, "Show 1 finished", the review milestone\'s "…" > Reopen review',
+		where: '/projects/{p}, the review milestone\'s "…" > Reopen review',
 		shell: 'sidebar',
 		mainName: 'Reopen review',
 		open: async (c) => {
 			const f = await reviewIn(c.request, { state: 'approved' });
 			await signInAs(c.page, f.lead.email);
 			await go(c.page, `/projects/${f.project_id}`);
-			// An approved milestone waits under "Show 1 finished".
-			await c.page.getByRole('button', { name: /^Show \d+ finished$/ }).click();
 			const row = c.page.locator('[data-testid="milestone"][data-name="Review fixture"]');
 			return fromMenu(c.page, row, 'Review fixture', 'Reopen review');
 		},

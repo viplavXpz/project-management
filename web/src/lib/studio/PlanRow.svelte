@@ -450,6 +450,7 @@
 		color: var(--text-2);
 	}
 	.sub a {
+		/* Over the row's own press area, whole. */
 		display: inline-flex;
 		align-items: center;
 	}

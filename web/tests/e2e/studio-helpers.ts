@@ -101,7 +101,7 @@ export async function pickRange(control: Locator, start: string, end: string) {
 /** A new milestone in the plan's empty row. */
 export async function addMilestone(page: Page, m: { name: string; kind: 'review' | 'internal' | 'delivery'; start: string; end: string }) {
 	const row = newRow(page);
-	if ((await row.count()) === 0) await page.getByRole('button', { name: 'Add milestone' }).click();
+	if ((await row.count()) === 0) await page.getByRole('region', { name: 'Plan' }).getByRole('button', { name: 'Add milestone' }).click();
 	await row.getByLabel(/^Name of /).fill(m.name);
 	await pickOption(row.getByLabel(/^Kind of /), { review: 'Review', internal: 'Internal', delivery: 'Final delivery' }[m.kind]);
 	await pickRange(row.getByRole('button', { name: /^Dates of / }), m.start, m.end);
