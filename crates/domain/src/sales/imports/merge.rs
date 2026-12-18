@@ -294,6 +294,52 @@ pub fn company_matches(
     !a.is_empty() && a == b
 }
 
+/// Is the row's company this *client* of the studio? Only when the cleaned names and the sites'
+/// own domains are both the same (owner, 18 Dec); the name alone makes a separate prospect.
+pub fn client_company_matches(
+    client_name: &str,
+    client_site: Option<&str>,
+    row_name: &str,
+    row_site: Option<&str>,
+) -> bool {
+    let name = name_key(client_name);
+    let site = client_site.and_then(company_domain);
+    !name.is_empty()
+        && name == name_key(row_name)
+        && site.is_some()
+        && site == row_site.and_then(company_domain)
+}
+
+/// Words a company column holds when there is no company.
+const NO_COMPANY: &[&str] = &[
+    "n a",
+    "na",
+    "none",
+    "nil",
+    "null",
+    "not available",
+    "unknown",
+];
+
+/// Does the row put the person at another company than the one they have? The names differ once
+/// cleaned and the sites do not say it is the same company. `false` when either has no company.
+pub fn company_moved(
+    have: Option<&str>,
+    have_site: Option<&str>,
+    row_name: Option<&str>,
+    row_site: Option<&str>,
+) -> bool {
+    let (Some(have), Some(row)) = (have, row_name) else {
+        return false;
+    };
+    let (a, b) = (name_key(have), name_key(row));
+    !a.is_empty()
+        && !b.is_empty()
+        && !NO_COMPANY.contains(&b.as_str())
+        && a != b
+        && !company_matches(have, have_site, row, row_site)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,6 +524,52 @@ mod tests {
             None,
             "Acme Tech Solutions Pvt. Ltd.",
             None
+        ));
+    }
+
+    #[test]
+    fn a_client_company_needs_the_name_and_the_site() {
+        let c = |site, row, row_site| client_company_matches("Acme Pvt Ltd", site, row, row_site);
+        assert!(c(
+            Some("https://www.acme.example"),
+            "ACME",
+            Some("acme.example/in")
+        ));
+        assert!(!c(Some("acme.example"), "Acme", None));
+        assert!(!c(None, "Acme", Some("acme.example")));
+        assert!(!c(None, "Acme", None));
+        assert!(!c(Some("acme.example"), "Acme", Some("acme.other")));
+        assert!(!c(Some("acme.example"), "Acme Labs", Some("acme.example")));
+        // A shared host is nobody's site.
+        assert!(!c(
+            Some("linkedin.com/company/acme"),
+            "Acme",
+            Some("linkedin.com/company/acme")
+        ));
+    }
+
+    #[test]
+    fn a_move_is_another_company_not_another_spelling() {
+        let m = |a: Option<&str>, b: Option<&str>| company_moved(a, None, b, None);
+        assert!(m(Some("Acme"), Some("Beta")));
+        assert!(!m(Some("Acme Pvt. Ltd."), Some("ACME")));
+        assert!(!m(None, Some("Beta")));
+        assert!(!m(Some("Acme"), None));
+        assert!(!m(Some("Acme"), Some("N/A")));
+        assert!(!m(Some("Acme"), Some("-")));
+        // The same site under a longer name is the same company.
+        assert!(!company_moved(
+            Some("Brightleaf"),
+            Some("brightleaf.example"),
+            Some("Brightleaf Appliances India"),
+            Some("www.brightleaf.example")
+        ));
+        // The same name on another site: not shown as a move from a name to itself.
+        assert!(!company_moved(
+            Some("Acme"),
+            Some("acme.example"),
+            Some("Acme"),
+            Some("acme.other")
         ));
     }
 

@@ -23,8 +23,8 @@ pub use matching::{
     plan, remembered_plan, safe_to_close,
 };
 pub use merge::{
-    CompanyWrite, ExistingCompany, FieldWrite, company_domain, company_key, company_matches,
-    merge_company_fields, merge_fields, name_key, site_domain,
+    CompanyWrite, ExistingCompany, FieldWrite, client_company_matches, company_domain, company_key,
+    company_matches, company_moved, merge_company_fields, merge_fields, name_key, site_domain,
 };
 pub use rows::{
     CompanyFacts, MappedRow, clean_list_name, country_from_location, import_list_name, map_row,

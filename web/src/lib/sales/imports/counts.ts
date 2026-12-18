@@ -1,4 +1,4 @@
-import type { Counts, ImportView } from './types';
+import type { Counts, Decision, ImportView, IncomingRow, ReviewPerson } from './types';
 
 const number = new Intl.NumberFormat('en-US');
 
@@ -79,6 +79,27 @@ export function closeSafeText(count: number): string {
 		'Each is merged into that lead, which keeps its own status; only empty fields are filled. ' +
 		'Rows with any other doubt stay for you.'
 	);
+}
+
+const DECISIONS: Record<Decision, string> = {
+	merge: 'Merge into this lead',
+	move_company: 'Move them to the new company',
+	create: 'Add as a new lead',
+	mark_repeat: 'They are the same: mark the newer as a repeat',
+	skip: 'Leave this row out'
+};
+
+/** A review button's words. For a person at another company in the file they name the company. */
+export function decisionLabel(
+	d: Decision,
+	item: { reason: string; incoming: Pick<IncomingRow, 'company_name'>; matches: Pick<ReviewPerson, 'company_name'>[] }
+): string {
+	if (item.reason !== 'moved_company') return DECISIONS[d];
+	const from = item.matches[0]?.company_name;
+	const to = item.incoming.company_name;
+	if (d === 'merge') return from ? `Keep them at ${from}` : 'Keep the company as it is';
+	if (d === 'move_company' && to) return `Move them to ${to}`;
+	return DECISIONS[d];
 }
 
 /** The Undo button's words, saying what it does. */

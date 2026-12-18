@@ -8,7 +8,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { closeSafe, decideRow, refusal } from './api';
-	import { closeSafeText, n } from './counts';
+	import { closeSafeText, decisionLabel, n } from './counts';
 	import type { Decision, ReviewItem } from './types';
 
 	let { importId, items, open, safeCount = 0 }: {
@@ -24,13 +24,6 @@
 	let busy = $state(false);
 	let message = $state('');
 	const item = $derived(items[0]);
-
-	const LABEL: Record<Decision, string> = {
-		merge: 'Merge into this lead',
-		create: 'Add as a new lead',
-		mark_repeat: 'They are the same: mark the newer as a repeat',
-		skip: 'Leave this row out'
-	};
 
 	async function decide(d: Decision) {
 		if (busy || !item) return;
@@ -140,7 +133,7 @@
 					class={d === 'merge' || (d === 'create' && !item.choices.includes('merge')) ? 'btn' : 'btn quiet'}
 					aria-disabled={busy ? 'true' : undefined}
 					onclick={() => decide(d)}
-					data-testid={`review-${d}`}>{LABEL[d]}</button
+					data-testid={`review-${d}`}>{decisionLabel(d, item)}</button
 				>
 			{/each}
 		</div>

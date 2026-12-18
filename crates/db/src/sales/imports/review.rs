@@ -4,15 +4,22 @@
 use chrono::{DateTime, Utc};
 use domain::ids::UserId;
 use domain::sales::ids::SalesPersonId;
-use domain::sales::imports::{Decision, LookupIndex, MappedRow, ReviewReason, safe_to_close};
+use domain::sales::imports::{
+    Decision, LookupIndex, MappedRow, Plan, ReviewReason, plan, safe_to_close,
+};
 use domain::sales::status::SetStatus;
+use domain::sales::timeline::{EntryKind, NewEntry};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::jobs::ImportJob;
 use super::stage::Staged;
-use super::write::{CompanyCache, Ctx, create_person, lock_imports, map_staged, merge_into};
-use crate::sales::people;
+use super::write::{
+    CompanyCache, Ctx, create_person, ensure_company, load_index, lock_imports, map_staged,
+    merge_into,
+};
+use crate::sales::{people, timeline};
 
 /// A person a doubtful row might be.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -156,6 +163,7 @@ pub async fn decide(
         Decision::Create => reason != ReviewReason::CreateFailed,
         Decision::Merge => reason != ReviewReason::BadNumber && !people_ids.is_empty(),
         Decision::MarkRepeat => reason == ReviewReason::MatchesTwoPeople && people_ids.len() >= 2,
+        Decision::MoveCompany => reason == ReviewReason::MovedCompany && !people_ids.is_empty(),
     };
     if !allowed {
         return Err(ReviewError::NotAllowed);
@@ -190,6 +198,12 @@ pub async fn decide(
             if reason == ReviewReason::StatusWouldChange {
                 take_status(conn, actor, target, &row, now).await?;
             }
+            ("merged", Some(target), false)
+        }
+        Decision::MoveCompany => {
+            let target = people_ids[0];
+            merge_into(conn, &ctx, &mut index, &mut companies, target, &row).await?;
+            move_company(conn, &ctx, &mut companies, target, &row).await?;
             ("merged", Some(target), false)
         }
         Decision::MarkRepeat => {
@@ -243,6 +257,65 @@ pub async fn decide(
         outcome: new_outcome,
         person_id: person,
     })
+}
+
+/// Put a lead at the row's company (found or made), as the company cell of a lead does: the
+/// rep, the status, the list and the filled fields stay. Written on the lead's history by the
+/// person who decided.
+async fn move_company(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    companies: &mut CompanyCache,
+    person: Uuid,
+    row: &MappedRow,
+) -> Result<(), sqlx::Error> {
+    let Some(to) = ensure_company(conn, ctx, companies, row).await? else {
+        return Ok(());
+    };
+    let (from, from_name): (Option<Uuid>, Option<String>) = sqlx::query_as(
+        "select p.company_id, c.name from app.sales_people p \
+         left join app.companies c on c.id = p.company_id where p.id = $1",
+    )
+    .bind(person)
+    .fetch_one(&mut *conn)
+    .await?;
+    if from == Some(to) {
+        return Ok(());
+    }
+    sqlx::query("update app.sales_people set company_id = $2, updated_at = $3 where id = $1")
+        .bind(person)
+        .bind(to)
+        .bind(ctx.now)
+        .execute(&mut *conn)
+        .await?;
+    let to_name: Option<String> =
+        sqlx::query_scalar("select name from app.companies where id = $1")
+            .bind(to)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let name = to_name
+        .or_else(|| row.company_name.clone())
+        .unwrap_or_default();
+    let summary = match &from_name {
+        Some(f) => format!("Company changed from {f} to {name}"),
+        None => format!("Company set to {name}"),
+    };
+    timeline::add(
+        conn,
+        ctx.job.studio(),
+        &NewEntry {
+            person: SalesPersonId(person),
+            at: ctx.now,
+            actor: ctx.actor,
+            kind: EntryKind::Change,
+            summary,
+            data: json!({ "field": "company", "from": { "id": from, "name": from_name },
+                          "to": { "id": to, "name": name } }),
+            ref_id: Some(ctx.job.id),
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 /// A decision to write down.
@@ -357,28 +430,35 @@ async fn safe_rows(
     .bind(ReviewReason::StatusWouldChange.as_str())
     .fetch_all(&mut *conn)
     .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
     let mapping = job.mapping();
     let names = people::status_names(conn).await?;
-    // Which of the matched leads the caller sees, in one read.
-    let all: Vec<Uuid> = rows.iter().flat_map(|r| r.3.iter().copied()).collect();
-    let seen: std::collections::HashSet<Uuid> =
-        sqlx::query_scalar("select id from app.sales_people where id = any($1)")
-            .bind(&all)
-            .fetch_all(&mut *conn)
-            .await?
-            .into_iter()
-            .collect();
+    let mapped: Vec<MappedRow> = rows
+        .iter()
+        .map(|(_, data, ..)| {
+            Staged::from_json(data)
+                .map(|s| map_staged(&s, &mapping, &names))
+                .unwrap_or_default()
+        })
+        .collect();
+    // Looked at again as things are now: a row that has waited (or was raised before a doubt
+    // existed) may be a moved person, a client's contact or fit two leads today.
+    let index = load_index(conn, job.studio(), &mapped).await?;
     let mut out = Vec::new();
-    for (n, data, reason, matches) in rows {
+    for ((n, _, reason, matches), row) in rows.into_iter().zip(mapped) {
         let Some(reason) = reason.as_deref().and_then(ReviewReason::parse) else {
             continue;
         };
-        let Some(staged) = Staged::from_json(&data) else {
-            continue;
-        };
-        let row = map_staged(&staged, &mapping, &names);
-        let people: Vec<Uuid> = matches.into_iter().filter(|m| seen.contains(m)).collect();
-        if safe_to_close(reason, people.len(), &row) {
+        let people = index.review_matches(&row);
+        let still_safe = people == matches
+            && match plan(&row, &index, true) {
+                Plan::Review(r) => r == ReviewReason::StatusWouldChange,
+                Plan::Merge { person, .. } => people == [person],
+                _ => false,
+            };
+        if still_safe && safe_to_close(reason, people.len(), &row) {
             out.push(Waiting {
                 n,
                 reason,

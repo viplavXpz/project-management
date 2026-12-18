@@ -10,9 +10,9 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
 use domain::sales::imports::{
     By, CompanyWrite, Decision, ExistingCompany, ExistingPerson, FieldWrite, LookupIndex,
-    MappedRow, Mapping, Plan, PreviewCounts, Remembered, ReviewReason, SkipReason, company_domain,
-    company_key, company_matches, email_key, linkedin_key, map_row, merge_company_fields,
-    merge_fields, name_key, person_name_key, plan, remembered_plan,
+    MappedRow, Mapping, Plan, PreviewCounts, Remembered, ReviewReason, SkipReason,
+    client_company_matches, company_domain, company_key, company_matches, email_key, linkedin_key,
+    map_row, merge_company_fields, merge_fields, name_key, person_name_key, plan, remembered_plan,
 };
 use domain::sales::live::SalesTopic;
 use domain::sales::phone::zone_for_country;
@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use super::BATCH_SIZE;
 use super::jobs::{ImportJob, Options};
+use super::review::PersonBrief;
 use super::stage::Staged;
 use crate::sales::{live, people, timeline};
 
@@ -131,6 +132,7 @@ struct IndexRow {
     owner_id: Option<Uuid>,
     company_id: Option<Uuid>,
     company_name: Option<String>,
+    company_website: Option<String>,
     apollo_id: Option<String>,
     apollo_person_id: Option<String>,
     job_title: Option<String>,
@@ -158,6 +160,7 @@ impl From<IndexRow> for ExistingPerson {
             owner_id: r.owner_id,
             company_id: r.company_id,
             company_name: r.company_name,
+            company_website: r.company_website,
             apollo_id: r.apollo_id,
             apollo_person_id: r.apollo_person_id,
             job_title: r.job_title,
@@ -179,6 +182,7 @@ impl From<IndexRow> for ExistingPerson {
 
 const INDEX_SELECT: &str = "select p.id, p.name, p.email::text as email, p.status, p.owner_id, \
        p.company_id, (select c.name from app.companies c where c.id = p.company_id) as company_name, \
+       (select c.website from app.companies c where c.id = p.company_id) as company_website, \
        p.apollo_id, p.apollo_person_id, p.job_title, p.linkedin_url, p.location, \
        p.country::text as country, p.time_zone, p.lead_date, p.data_source, p.lead_category, \
        p.list_id, \
@@ -250,10 +254,22 @@ pub async fn load_index(
     .bind(&apollo_person)
     .bind(&phones)
     .bind(&names)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
     for r in found {
         index.add(r.into());
+    }
+    // Which of these emails (the rows', and those of the leads found) are a client's contact:
+    // the definer function of 0131 answers the keys only, never whose they are.
+    let mut keys: Vec<String> = index.email_keys().cloned().collect();
+    keys.extend(emails);
+    if !keys.is_empty() {
+        let clients: Vec<String> =
+            sqlx::query_scalar("select k from app.sales_client_contact_keys($1::text[]) k")
+                .bind(&keys)
+                .fetch_all(&mut *conn)
+                .await?;
+        index.set_client_emails(clients);
     }
     Ok(index)
 }
@@ -280,13 +296,7 @@ pub async fn load_memory(
         .into_iter()
         .filter_map(|(fp, reason, decision, person)| {
             let reason = ReviewReason::parse(&reason)?;
-            let decision = match decision.as_str() {
-                "merge" => Decision::Merge,
-                "create" => Decision::Create,
-                "skip" => Decision::Skip,
-                "mark_repeat" => Decision::MarkRepeat,
-                _ => return None,
-            };
+            let decision = Decision::parse(&decision)?;
             Some((
                 fp,
                 Remembered {
@@ -641,6 +651,7 @@ type CompanyCandidate = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 /// Find the company of a row or make it. A company that exists is only filled where empty.
@@ -664,15 +675,17 @@ pub async fn ensure_company(
         .and_then(|f| f.location.clone())
         .or_else(|| row.location.clone());
     // Candidates: the same name once cleaned, or the same site of its own (the keys of 0123);
-    // the same site first. `company_matches` decides.
+    // a client only with both (0131), and first; then the same site. `company_matches` (for a
+    // client, `client_company_matches`) decides.
     let nk = name_key(name);
     let domain = row.website.as_deref().and_then(company_domain);
     let candidates: Vec<CompanyCandidate> = sqlx::query_as(
-        "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment \
+        "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment, \
+                c.client_since is not null \
          from app.companies c left join app.company_sales s on s.company_id = c.id \
-         where c.studio_id = $1 and c.client_since is null \
-           and c.id in (select k from app.sales_companies_by_keys($2, $3) k) \
-         order by (app.sales_site_domain(c.website) is not distinct from $3) desc, \
+         where c.studio_id = $1 and c.id in (select k from app.sales_companies_by_keys($2, $3) k) \
+         order by (c.client_since is not null) desc, \
+                  (app.sales_site_domain(c.website) is not distinct from $3) desc, \
                   c.created_at, c.id limit 100",
     )
     .bind(ctx.job.studio_id)
@@ -680,7 +693,16 @@ pub async fn ensure_company(
     .bind(&domain)
     .fetch_all(&mut *conn)
     .await?;
-    for (id, cname, website, location, segment, sub_segment) in candidates {
+    for (id, cname, website, location, segment, sub_segment, client) in candidates {
+        if client {
+            // The client's own record stays as the studio wrote it: the person joins it, the
+            // file fills nothing there.
+            if client_company_matches(&cname, website.as_deref(), name, row.website.as_deref()) {
+                companies.insert(key, id);
+                return Ok(Some(id));
+            }
+            continue;
+        }
         if !company_matches(&cname, website.as_deref(), name, row.website.as_deref()) {
             continue;
         }
@@ -717,7 +739,7 @@ pub async fn ensure_company(
         companies.insert(key, id);
         return Ok(Some(id));
     }
-    // A prospect, even when a client has the name: a person merges them, never the machine.
+    // A prospect, even when a client has the name alone: a person merges them.
     let id: Uuid =
         sqlx::query_scalar("select app.company_import_create($1, $2, $3, $4, $5, $6, $7)")
             .bind(name)
@@ -882,6 +904,11 @@ pub async fn create_person(
         } else {
             None
         },
+        company_website: if company.is_some() {
+            row.website.clone()
+        } else {
+            None
+        },
         apollo_id: row.apollo_id.clone(),
         apollo_person_id: row.apollo_person_id.clone(),
         job_title: row.job_title.clone(),
@@ -963,7 +990,9 @@ async fn add_remarks_note(
     Ok(())
 }
 
-/// A repeat: fill what is empty (never overwrite), stamp the new list, remember the sighting.
+/// A repeat: fill what is empty (never overwrite), remember the sighting. The new list is
+/// stamped only on a lead with no rep that is still worked (not closed, not parked): a rep's
+/// lead keeps its list (owner, 18 Dec).
 /// Returns the names of the fields that were filled.
 pub async fn merge_into(
     conn: &mut PgConnection,
@@ -1043,7 +1072,9 @@ pub async fn merge_into(
            do_not_contact = case when 'do_not_contact' = any(hand_edited) then do_not_contact \
                                  else do_not_contact or $12 end, \
            company_id = coalesce(company_id, $13), \
-           list_id = $14, updated_at = $15, \
+           list_id = case when owner_id is null and lane <> 'closed' and parked_at is null \
+                          then $14 else list_id end, \
+           updated_at = $15, \
            headline = coalesce(nullif(btrim(headline), ''), $16, headline), \
            apollo_person_id = case \
              when apollo_person_id is null and coalesce(apollo_id, $11) = $18 then $17 \
@@ -1447,6 +1478,32 @@ pub fn result_lines(groups: &[OutcomeGroup]) -> Vec<String> {
             .collect::<Vec<_>>()
             .join(", ");
         out.push(format!("{} waiting for your decision ({why}).", rows(open)));
+    }
+    out
+}
+
+/// A review row's reason as plain words, with both sides read: a moved person's line names the
+/// two companies.
+pub fn review_words(reason: &str, incoming: &MappedRow, matches: &[PersonBrief]) -> String {
+    if ReviewReason::parse(reason) != Some(ReviewReason::MovedCompany) {
+        return reason_words(reason).to_string();
+    }
+    let (Some(p), Some(to)) = (matches.first(), incoming.company_name.as_deref()) else {
+        return reason_words(reason).to_string();
+    };
+    let mut out = match p.company_name.as_deref() {
+        Some(from) if name_key(from) == name_key(to) => {
+            format!("This lead is at {from} now, as in the file.")
+        }
+        Some(from) => format!("Moved company: {from} \u{2192} {to}."),
+        None => format!("The file has this person at {to}."),
+    };
+    if incoming
+        .status
+        .as_deref()
+        .is_some_and(|s| s != p.status && !matches!(s, "RE" | "UNKNOWN"))
+    {
+        out.push_str(" The file also has a different status; the lead keeps its own.");
     }
     out
 }

@@ -248,7 +248,7 @@ pub struct ReviewItemView {
     /// The row's number in the file.
     pub n: i32,
     /// `status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,
-    /// `bad_email`, `same_name_at_company` or `create_failed`.
+    /// `bad_email`, `same_name_at_company`, `create_failed`, `moved_company` or `client_contact`.
     pub reason: String,
     /// The reason in plain words.
     pub reason_words: String,
@@ -1329,6 +1329,9 @@ fn choices(reason: &str, matches: usize) -> Vec<Decision> {
     let mut out = Vec::new();
     if reason != Some(domain::sales::imports::ReviewReason::BadNumber) && matches > 0 {
         out.push(Merge);
+        if reason == Some(domain::sales::imports::ReviewReason::MovedCompany) {
+            out.push(MoveCompany);
+        }
     }
     out.push(Create);
     if reason == Some(domain::sales::imports::ReviewReason::MatchesTwoPeople) && matches >= 2 {
@@ -1375,7 +1378,7 @@ async fn review_page(
             .map(|i| ReviewItemView {
                 n: i.n,
                 choices: choices(&i.reason, i.matches.len()),
-                reason_words: db_write::reason_words(&i.reason).to_string(),
+                reason_words: db_write::review_words(&i.reason, &i.incoming, &i.matches),
                 reason: i.reason,
                 incoming: i.incoming,
                 matches: i
@@ -1449,7 +1452,8 @@ async fn review_close_safe(
 }
 
 /// Decide one row: merge it into the person, create a new person, skip it, or (for a row that
-/// fits two people) mark the newer as a repeat entry and merge into the older.
+/// fits two people) mark the newer as a repeat entry and merge into the older, or (for a person
+/// the file has at another company) merge and move them there.
 #[utoipa::path(
     post, path = "/api/sales/imports/{id}/review/{n}", tag = "sales_imports",
     security(("session" = [])),

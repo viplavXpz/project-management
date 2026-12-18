@@ -6,13 +6,13 @@
 //! `anitarao@gmail.com`, `in.linkedin.com/in/anita-rao/` is `in/anita-rao`. A shared mailbox
 //! (`info@`) only counts when the names agree: two people can read one inbox.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::keys::{email_key, is_role_email, linkedin_key, person_name_key};
-use super::merge::name_key;
+use super::merge::{company_moved, name_key};
 use super::rows::MappedRow;
 use super::types::Decision;
 
@@ -90,10 +90,14 @@ pub enum ReviewReason {
     SameNameAtCompany,
     /// Saving the row failed (the row is kept; nothing of it was written).
     CreateFailed,
+    /// The person (found by their email, LinkedIn or Apollo id) is at another company in the file.
+    MovedCompany,
+    /// The person signs in to the portal for one of the studio's clients.
+    ClientContact,
 }
 
 impl ReviewReason {
-    pub const ALL: [ReviewReason; 7] = [
+    pub const ALL: [ReviewReason; 9] = [
         ReviewReason::StatusWouldChange,
         ReviewReason::NameDiffersOnPhoneMatch,
         ReviewReason::MatchesTwoPeople,
@@ -101,6 +105,8 @@ impl ReviewReason {
         ReviewReason::BadEmail,
         ReviewReason::SameNameAtCompany,
         ReviewReason::CreateFailed,
+        ReviewReason::MovedCompany,
+        ReviewReason::ClientContact,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -112,6 +118,8 @@ impl ReviewReason {
             ReviewReason::BadEmail => "bad_email",
             ReviewReason::SameNameAtCompany => "same_name_at_company",
             ReviewReason::CreateFailed => "create_failed",
+            ReviewReason::MovedCompany => "moved_company",
+            ReviewReason::ClientContact => "client_contact",
         }
     }
 
@@ -139,6 +147,8 @@ impl ReviewReason {
             ReviewReason::CreateFailed => {
                 "This row could not be saved. Nothing of it was written; add it by hand or leave it out."
             }
+            ReviewReason::MovedCompany => "The file has this person at another company.",
+            ReviewReason::ClientContact => "This person is a client's contact.",
         }
     }
 
@@ -152,6 +162,8 @@ impl ReviewReason {
             ReviewReason::BadEmail => "an email that is not an email",
             ReviewReason::SameNameAtCompany => "same name at the same company",
             ReviewReason::CreateFailed => "could not be saved",
+            ReviewReason::MovedCompany => "moved to another company",
+            ReviewReason::ClientContact => "a client's contact",
         }
     }
 }
@@ -174,6 +186,7 @@ pub struct ExistingPerson {
     pub company_id: Option<Uuid>,
     /// The company's name (for "the same name at the same company").
     pub company_name: Option<String>,
+    pub company_website: Option<String>,
     pub apollo_id: Option<String>,
     pub apollo_person_id: Option<String>,
     pub job_title: Option<String>,
@@ -273,11 +286,40 @@ pub struct LookupIndex {
     by_apollo_person: HashMap<String, Vec<usize>>,
     by_linkedin: HashMap<String, Vec<usize>>,
     by_name: HashMap<String, Vec<usize>>,
+    /// Email keys of the studio's client contacts, among those of the rows and people here.
+    client_emails: HashSet<String>,
 }
 
 impl LookupIndex {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The email keys that are a client's sign-in.
+    pub fn set_client_emails(&mut self, keys: impl IntoIterator<Item = String>) {
+        self.client_emails = keys.into_iter().collect();
+    }
+
+    /// Every email key of the people here.
+    pub fn email_keys(&self) -> impl Iterator<Item = &String> {
+        self.by_email.keys()
+    }
+
+    /// Is the row a client's contact: by its own email, or through the lead it is (found by
+    /// LinkedIn or an Apollo id, not by a number two people can share)?
+    pub fn is_client_contact(&self, row: &MappedRow) -> bool {
+        if self.client_emails.is_empty() {
+            return false;
+        }
+        let client = |e: Option<&str>| {
+            e.and_then(email_key)
+                .is_some_and(|k| self.client_emails.contains(&k))
+        };
+        client(row.email.as_deref())
+            || self
+                .candidates(row)
+                .iter()
+                .any(|(p, by)| *by != By::Phone && client(p.email.as_deref()))
     }
 
     /// Add a person (or replace the one with the same id).
@@ -415,9 +457,12 @@ impl LookupIndex {
 
 /// The match of a row. Order: email, LinkedIn, Apollo ids, phone; then a name at the company.
 ///
+/// - a client's contact, whoever else the row may be: [`ReviewReason::ClientContact`];
 /// - several people: [`ReviewReason::MatchesTwoPeople`];
 /// - one person found by phone alone, with another name or another email:
 ///   [`ReviewReason::NameDiffersOnPhoneMatch`];
+/// - one person, found by more than a number, whom the file has at another company:
+///   [`ReviewReason::MovedCompany`] (before a status doubt, which can be closed in bulk);
 /// - one person whose status the file would change: [`ReviewReason::StatusWouldChange`];
 /// - nobody by any key, and one person of the same name at the same company: a repeat when the
 ///   row has nothing else that says who it is, else [`ReviewReason::SameNameAtCompany`];
@@ -426,6 +471,9 @@ impl LookupIndex {
 ///   no email: [`ReviewReason::BadEmail`] (the value is never dropped silently);
 /// - otherwise a repeat of that one person, or new.
 pub fn decide(row: &MappedRow, index: &LookupIndex) -> Match {
+    if index.is_client_contact(row) {
+        return Match::Review(ReviewReason::ClientContact);
+    }
     let found = index.candidates(row);
     let m = match found.as_slice() {
         [] => match index.same_name_at_company(row).as_slice() {
@@ -454,6 +502,9 @@ pub fn decide(row: &MappedRow, index: &LookupIndex) -> Match {
         [(p, by)] => {
             if *by == By::Phone && identity_doubtful(row, p) {
                 return Match::Review(ReviewReason::NameDiffersOnPhoneMatch);
+            }
+            if *by != By::Phone && moved(row, p) {
+                return Match::Review(ReviewReason::MovedCompany);
             }
             if status_would_change(row, p) {
                 return Match::Review(ReviewReason::StatusWouldChange);
@@ -487,6 +538,15 @@ fn identity_doubtful(row: &MappedRow, p: &ExistingPerson) -> bool {
         .as_deref()
         .is_some_and(|n| !names_agree(n, &p.name));
     email_differs || name_differs
+}
+
+fn moved(row: &MappedRow, p: &ExistingPerson) -> bool {
+    company_moved(
+        p.company_name.as_deref(),
+        p.company_website.as_deref(),
+        row.company_name.as_deref(),
+        row.website.as_deref(),
+    )
 }
 
 fn status_would_change(row: &MappedRow, p: &ExistingPerson) -> bool {
@@ -586,11 +646,25 @@ pub struct Remembered {
 /// What a remembered decision makes of a row that would wait for review again, or `None` to ask
 /// again. A row left out is left out while its doubt is the same; a row that went to a lead goes
 /// to that lead again while the lead is still one of its matches, filling blanks only (the
-/// file's status is never taken from memory).
+/// file's status and company are never taken from memory).
+///
+/// A moved person and a client's contact are asked about unless that very doubt was decided: a
+/// decision about something else did not see it. A move that was made and has been undone by
+/// hand since is asked again.
 pub fn remembered_plan(r: &Remembered, now: ReviewReason, matches: &[Uuid]) -> Option<Plan> {
+    if matches!(
+        now,
+        ReviewReason::MovedCompany | ReviewReason::ClientContact
+    ) && r.reason != now
+    {
+        return None;
+    }
+    if r.decision == Decision::MoveCompany && now == ReviewReason::MovedCompany {
+        return None;
+    }
     match r.decision {
         Decision::Skip => (r.reason == now).then_some(Plan::Skip(SkipReason::DecidedBefore)),
-        Decision::Merge | Decision::Create | Decision::MarkRepeat => r
+        Decision::Merge | Decision::Create | Decision::MarkRepeat | Decision::MoveCompany => r
             .person
             .filter(|p| matches.contains(p))
             .map(|p| Plan::Merge {
@@ -604,7 +678,8 @@ pub fn remembered_plan(r: &Remembered, now: ReviewReason, matches: &[Uuid]) -> O
 /// person looking when closing it can lose nothing and overwrite nothing: its only doubt is that
 /// the file has another status for exactly one lead. It is merged into that lead, which keeps
 /// its own status; only empty fields are filled, as for any repeat. Every other doubt (two
-/// leads, another name on a number, a bad number or email, the same name at a company, a failed
+/// leads, another name on a number, a bad number or email, the same name at a company, a moved
+/// person, a client's contact, a failed
 /// save) needs a person.
 pub fn safe_to_close(reason: ReviewReason, matches: usize, row: &MappedRow) -> bool {
     reason == ReviewReason::StatusWouldChange && matches == 1 && row.raw_email.is_none()
@@ -955,6 +1030,96 @@ mod tests {
         let mut b = row("Ravi Iyer", None, Some("+919876500000"));
         b.raw_email = Some("ravi at x".into());
         assert_eq!(decide(&b, &i), Match::Review(ReviewReason::BadEmail));
+    }
+
+    #[test]
+    fn a_moved_person_waits_before_any_status_doubt() {
+        let mut a = person(
+            1,
+            "Anita Rao",
+            Some("a@x.example"),
+            Some("+919876501234"),
+            "CB",
+        );
+        a.linkedin_url = Some("linkedin.com/in/anita-rao".into());
+        a.company_name = Some("Acme Pvt Ltd".into());
+        let i = index(vec![a]);
+        let mut r = row("Anita Rao", Some("a@x.example"), None);
+        r.company_name = Some("Beta".into());
+        r.status = Some("NI".into());
+        assert_eq!(decide(&r, &i), Match::Review(ReviewReason::MovedCompany));
+        r.company_name = Some("ACME".into());
+        assert_eq!(
+            decide(&r, &i),
+            Match::Review(ReviewReason::StatusWouldChange)
+        );
+        let mut l = row("Anita Rao", None, None);
+        l.linkedin_url = Some("https://in.linkedin.com/in/anita-rao".into());
+        l.company_name = Some("Beta".into());
+        assert_eq!(decide(&l, &i), Match::Review(ReviewReason::MovedCompany));
+        // A number alone does not say the person moved.
+        let mut p = row("Anita Rao", None, Some("+919876501234"));
+        p.company_name = Some("Beta".into());
+        assert!(matches!(
+            decide(&p, &i),
+            Match::Repeat { by: By::Phone, .. }
+        ));
+    }
+
+    #[test]
+    fn a_clients_contact_waits_first() {
+        let mut lead = person(
+            1,
+            "Kavya S",
+            Some("kavya@gmail.com"),
+            Some("+919876501234"),
+            "CB",
+        );
+        lead.linkedin_url = Some("linkedin.com/in/kavya-s".into());
+        let mut i = index(vec![lead]);
+        i.set_client_emails(["kavya@gmail.com".to_string()]);
+        let held = Match::Review(ReviewReason::ClientContact);
+        assert_eq!(
+            decide(&row("K", Some("Kavya+x@googlemail.com"), None), &i),
+            held
+        );
+        let mut l = row("Kavya S", Some("k@new.example"), None);
+        l.linkedin_url = Some("linkedin.com/in/kavya-s/".into());
+        assert_eq!(decide(&l, &i), held);
+        assert_eq!(i.review_matches(&l), [Uuid::from_u128(1)]);
+        assert_eq!(
+            decide(
+                &row("Other", Some("o@new.example"), Some("+919876500009")),
+                &i
+            ),
+            Match::New
+        );
+    }
+
+    #[test]
+    fn a_move_or_a_clients_contact_is_remembered_only_for_itself() {
+        use ReviewReason::{ClientContact, MovedCompany, StatusWouldChange};
+        let p = Uuid::from_u128(7);
+        let r = |decision, reason| Remembered {
+            decision,
+            reason,
+            person: Some(p),
+        };
+        let merged = Some(Plan::Merge {
+            person: p,
+            by: By::Remembered,
+        });
+        for now in [MovedCompany, ClientContact] {
+            assert_eq!(remembered_plan(&r(Decision::Merge, now), now, &[p]), merged);
+            assert_eq!(
+                remembered_plan(&r(Decision::Merge, StatusWouldChange), now, &[p]),
+                None
+            );
+        }
+        // Moved, and moved back by hand since: asked again. Another doubt: the same lead.
+        let moved = r(Decision::MoveCompany, MovedCompany);
+        assert_eq!(remembered_plan(&moved, MovedCompany, &[p]), None);
+        assert_eq!(remembered_plan(&moved, StatusWouldChange, &[p]), merged);
     }
 
     #[test]

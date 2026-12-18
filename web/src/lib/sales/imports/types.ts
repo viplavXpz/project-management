@@ -109,7 +109,7 @@ export interface ImportPersonLine {
 	assigned: boolean;
 }
 
-export type Decision = 'merge' | 'create' | 'skip' | 'mark_repeat';
+export type Decision = 'merge' | 'create' | 'skip' | 'mark_repeat' | 'move_company';
 
 export interface ReviewPerson {
 	id: string;

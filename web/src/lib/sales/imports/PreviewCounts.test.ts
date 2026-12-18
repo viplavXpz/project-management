@@ -77,3 +77,18 @@ describe('Apollo de-duplication (18 Dec): close safe conflicts, undo a failed im
 		expect(undoWhy({ ...failed, undo: { removable: 0, kept: 4 } })).toContain('contacted');
 	});
 });
+
+import { decisionLabel } from './counts';
+
+describe('the review buttons (owner, 18 Dec: a person who moved company)', () => {
+	const moved = { reason: 'moved_company', incoming: { company_name: 'Beta' }, matches: [{ company_name: 'Acme' }] };
+	it('name_both_companies_for_a_moved_person', () => {
+		expect(decisionLabel('merge', moved)).toBe('Keep them at Acme');
+		expect(decisionLabel('move_company', moved)).toBe('Move them to Beta');
+		expect(decisionLabel('create', moved)).toBe('Add as a new lead');
+		expect(decisionLabel('skip', moved)).toBe('Leave this row out');
+	});
+	it('stay_as_they_were_for_every_other_doubt', () => {
+		expect(decisionLabel('merge', { ...moved, reason: 'matches_two_people' })).toBe('Merge into this lead');
+	});
+});
