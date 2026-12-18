@@ -100,8 +100,8 @@ test.describe('the sales lead, at a desk', () => {
 	});
 
 	test('the table runs on to the right, up to 1,600 px, on a wide screen', async ({ page }) => {
-		// UX 3.1: it starts at the left edge every page shares, so at 1920 it is wider than the
-		// 1,120 px frame but no longer centred to a full 1,600 px.
+		// A table page is centred in the area (18 Dec), so at 1920 it is wider than the
+		// 1,120 px frame and up to 1,600 px.
 		await page.setViewportSize({ width: 1920, height: 1000 });
 		await open(page, f.lead.email);
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);
