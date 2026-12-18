@@ -15,6 +15,7 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
+	import Menu from '$lib/ui/Menu.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
@@ -217,14 +218,31 @@
 
 {#if empty.length > 0}
 	<section class="milestone empties" aria-labelledby="no-versions-h" data-testid="no-versions">
-		<h2 id="no-versions-h">No versions yet</h2>
+		<div class="ms-head">
+			<h2 id="no-versions-h">No versions yet</h2>
+			{#if canCreate}
+				<!-- One button for all of them; each milestone keeps its own (hidden) chooser, so an upload survives. -->
+				{#if empty.length === 1}
+					<button type="button" class="btn quiet small" data-testid="add-version-to" data-guide="add-files" onclick={() => adders[empty[0].milestone.id]?.choose(null)}>Add a version to {empty[0].milestone.name}</button>
+				{:else}
+					<Menu
+						label="Add a version to"
+						items={empty.map((g) => ({ label: g.milestone.name, onselect: () => adders[g.milestone.id]?.choose(null) }))}
+					>
+						{#snippet trigger({ props })}
+							<button {...props} type="button" class="btn quiet small" data-testid="add-version-to" data-guide="add-files">Add a version to…</button>
+						{/snippet}
+					</Menu>
+				{/if}
+			{/if}
+		</div>
 		<ul>
 			{#each empty as g (g.milestone.id)}
 				{@const m = g.milestone}
 				<li data-testid="milestone-versions">
 					<span class="empty-name">{m.name}{#if m.kind === 'internal'}<span class="meta"> (internal)</span>{/if}</span>
 					{#if canCreate}
-						<AddFiles bind:this={adders[m.id]} project={projectId} milestoneId={m.id} milestoneName={m.name} label="Add a version" small />
+						<AddFiles bind:this={adders[m.id]} project={projectId} milestoneId={m.id} milestoneName={m.name} label="Add a version" bare />
 					{/if}
 				</li>
 			{/each}

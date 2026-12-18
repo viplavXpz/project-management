@@ -100,7 +100,7 @@
 		<div class="fields" id="settings-fields-{uid}">
 			{#if rights.project}
 				<DetailsPanel {project} {formId} {offerCompany} bind:dirty onsaved={done} />
-				<div><button type="submit" form={formId} class="btn small">Save these settings</button></div>
+				<div><button type="submit" form={formId} class="btn quiet small">Save these settings</button></div>
 			{/if}
 			{#if rights.sharing}
 				<SharingSettings projectId={project.id} shareBy={project.share_by} qcRequired={project.qc_required} archived={project.archived} onsaved={done} />

@@ -10,6 +10,7 @@
 	  canEdit     the reader may change the note: `can.includes('project.edit') && !previewing`
 	  archived    nothing changes on an archived project
 	  previewing  a preview: no upload, no change
+	  sending     bindable: the line for the top of the page while files are on their way
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
@@ -25,7 +26,8 @@
 		note,
 		canEdit,
 		archived = false,
-		previewing = false
+		previewing = false,
+		sending = $bindable('')
 	}: {
 		projectId: string;
 		files: BriefFileStudio[] | null;
@@ -33,6 +35,8 @@
 		canEdit: boolean;
 		archived?: boolean;
 		previewing?: boolean;
+		/** Bound: '' when nothing is on its way, else "Sending the brief: 2 of 3 files. Keep this page open." */
+		sending?: string;
 	} = $props();
 
 	const mutator = useMutator();
@@ -71,7 +75,7 @@
 		<h2 id="brief-h">Brief</h2>
 		<a class="btn quiet small" href="/projects/{encodeURIComponent(projectId)}/files#brief">Brief files</a>
 	</div>
-	{#if !previewing}<BriefUpload {projectId} />{/if}
+	{#if !previewing}<BriefUpload {projectId} bind:sending />{/if}
 	{#if names.length > 0}
 		<ul class="files" aria-label="Brief files" data-testid="brief-names">
 			{#each names as f (f.id)}<li>{f.name}</li>{/each}
@@ -87,7 +91,7 @@
 			</Field>
 			<FormMessage {message} />
 			<div class="actions">
-				<button type="submit" class="btn small" aria-disabled={mutator.busy ? 'true' : undefined}>Save note</button>
+				<button type="submit" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined}>Save note</button>
 				<button type="button" class="btn quiet small" onclick={() => (editing = false)}>Cancel</button>
 			</div>
 		</form>

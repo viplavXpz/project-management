@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { opensSettings, projectSettingLines, settingsRights } from './settings-part';
 
-const project = { round_limit: 3, round_mode: 'milestone', feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: '3D film' };
+const project = { round_limit: 3, round_mode: 'milestone' as const, feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: '3D film' };
 
 describe('who may change which line', () => {
 	it('each right opens only its own lines', () => {

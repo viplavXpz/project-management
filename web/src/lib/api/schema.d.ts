@@ -13370,6 +13370,8 @@ export interface components {
             planned_start?: string | null;
         };
         UpdateProject: {
+            /** @description A few words about the brief, for the studio only. An empty string clears it. */
+            brief_note?: string | null;
             /**
              * Format: uuid
              * @description Another client company, while nothing has reached a client (`422 company_fixed`).

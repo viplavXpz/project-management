@@ -41827,6 +41827,13 @@
       "UpdateProject": {
         "type": "object",
         "properties": {
+          "brief_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A few words about the brief, for the studio only. An empty string clears it."
+          },
           "company_id": {
             "type": [
               "string",
