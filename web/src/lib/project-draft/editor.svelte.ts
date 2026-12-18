@@ -85,7 +85,7 @@ export class DraftEditor {
 	#shown = $state<string[]>([]);
 	#nextKey = 1;
 	/** The template's milestones as last previewed for a plan that held none of its own, and the template. */
-	#templateRows: { id: string | null; usual: boolean; rows: TemplateRows } | null = null;
+	#templateRows: (TemplateRows & { usual: boolean }) | null = null;
 	#gone = false;
 	/** The stored draft open here, and what it held when last read or saved (one object per draft opened). */
 	#stored: { id: string; version: number; base: ProjectDraft } | null = null;
@@ -124,7 +124,18 @@ export class DraftEditor {
 		const before = this.#templateRows;
 		// The usual one stays known as that once the draft names it (people were put on it).
 		const usual = draft.template_id === undefined || (!!before?.usual && before.id === id);
-		this.#templateRows = { id, usual, rows: preview.plan.map(({ name, kind }) => ({ name, kind })) };
+		this.#templateRows = { id, usual, rows: preview.plan.map(({ name, kind, length_days }) => ({ name, kind, length_days })) };
+	}
+
+	/** The milestones of a plan that is its template's: the stored draft's as it was previewed, else those seen here. */
+	#planOfTemplate(h: HelperDraft, seen = this.#templateRows): (d: ProjectDraft) => TemplateRows | null {
+		const theirs = storable(h.draft);
+		const there: TemplateRows = { id: h.preview.template?.id ?? null, rows: h.preview.plan };
+		return (d) => {
+			if (same(d, theirs)) return there;
+			const known = seen && (d.template_id === undefined ? seen.usual || seen.id === there.id : d.template_id === seen.id);
+			return known ? { id: seen.id, rows: seen.rows } : null;
+		};
 	}
 
 	#openStored(helper: HelperFill | null): void {
@@ -209,12 +220,7 @@ export class DraftEditor {
 		const theirs = storable(h.draft);
 		const was = this.rows;
 		const mine = $state.snapshot(this.draft) as ProjectDraft;
-		const seen = this.#templateRows;
-		const { draft, kept } = mergeDrafts(this.#stored?.base ?? {}, storable(mine), theirs, (d) => {
-			if (same(d, theirs)) return h.preview.plan;
-			const usual = d.template_id === undefined;
-			return seen && (usual ? seen.usual || seen.id === (h.preview.template?.id ?? null) : d.template_id === seen.id) ? seen.rows : null;
-		});
+		const { draft, kept } = mergeDrafts(this.#stored?.base ?? {}, storable(mine), theirs, this.#planOfTemplate(h));
 		const screen = mine.client_people ?? [];
 		const people = draft.client_people ?? [];
 		// The empty row ready to fill stays, unless the helper's people took its place.
@@ -265,8 +271,9 @@ export class DraftEditor {
 	/** The draft after an edit. `typing`: wait for a pause before asking for the preview. */
 	change(next: ProjectDraft, how: { typing?: boolean } = {}): void {
 		const own = !!this.draft.milestones;
-		// Another plan: its rows are other rows.
-		if (!next.milestones && (own || next.template_id !== this.draft.template_id)) this.#keys = [];
+		// Another plan: its rows are other rows. (Naming the template the plan is already from is not one.)
+		const from = (d: ProjectDraft) => (d.template_id === undefined ? (this.preview?.template?.id ?? null) : d.template_id);
+		if (!next.milestones && (own || from(next) !== from(this.draft))) this.#keys = [];
 		// The template's rows written into the draft (one's dates set) are the rows shown.
 		else if (next.milestones && !own) this.#keys = this.rows.map((r) => r.key);
 		this.#changed(next, how);
@@ -385,17 +392,23 @@ export class DraftEditor {
 		const at = this.#stored;
 		const store = this.#store;
 		if (!at || !store || this.#gone || !this.#dirty()) return;
-		const last = this.#body();
 		const running = this.#saving;
+		let last = this.#body();
+		const seen = this.#templateRows;
 		void (async () => {
 			await running;
+			// Nothing else was opened: the save that ran has the rest, put together with any other writer's.
+			if (this.#stored === at) {
+				if (!this.#dirty()) return;
+				last = this.#body();
+			}
 			let res = await store.save(at.id, { ...last, version: at.version });
 			if (res.status !== 409) return;
 			// Written by someone else in between: both sides are put together, as `adopt` does.
 			const read = await store.read(at.id);
 			if (!read.ok) return;
 			const now = (await read.json()) as HelperDraft;
-			const { draft } = mergeDrafts(at.base, last.draft, storable(now.draft));
+			const { draft } = mergeDrafts(at.base, last.draft, storable(now.draft), this.#planOfTemplate(now, seen));
 			res = await store.save(at.id, { version: now.version, draft, helper_fields: now.helper_fields });
 		})().catch(() => null);
 	}

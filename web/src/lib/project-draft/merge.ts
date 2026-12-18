@@ -40,8 +40,12 @@ export interface Merged {
 const PLAN = ['template_id', 'milestones', 'assignments'] as const;
 const LISTS = new Set<string>([...PLAN, 'client_people', 'helper_draft_id']);
 
-/** The rows of a plan that is still its template's: its draft holds none, only people by their place. */
-export type TemplateRows = Pick<DraftPlanRow, 'name' | 'kind'>[];
+/** The plan of a draft that is still its template's: the draft holds no rows, only people by their place. */
+export interface TemplateRows {
+	/** The template (null: none, only the final delivery). */
+	id: string | null;
+	rows: Pick<DraftPlanRow, 'name' | 'kind' | 'length_days'>[];
+}
 
 /**
  * `mine` (the screen) and `theirs` (what is stored now), both made from `base`. `templateRows`
@@ -130,11 +134,11 @@ const keyOf = (r: { name: string; kind: string }) => JSON.stringify([r.name.trim
 
 /** A plan as milestones that hold their own people; null when its rows are a template's we do not know. */
 function rowsOf(d: ProjectDraft, templateRows: (d: ProjectDraft) => TemplateRows | null): Row[] | null {
-	const rows: (DraftMilestone | TemplateRows[number])[] | null = d.milestones ?? templateRows(d);
+	const rows: (DraftMilestone | TemplateRows['rows'][number])[] | undefined = d.milestones ?? templateRows(d)?.rows;
 	if (!rows) return null;
 	const own = rows.map((r, i): Row => {
 		const m = d.milestones ? (r as DraftMilestone) : null;
-		return { name: r.name, kind: r.kind, length_days: m?.length_days, dates: { start: m?.start, end: m?.end }, people: [...peopleOn(d, i)].sort() };
+		return { name: r.name, kind: r.kind, length_days: r.length_days, dates: { start: m?.start, end: m?.end }, people: [...peopleOn(d, i)].sort() };
 	});
 	// The final delivery the server adds has a place after the draft's own rows.
 	const last = peopleOn(d, rows.length);
@@ -171,18 +175,20 @@ function mergePlan(base: ProjectDraft, mine: ProjectDraft, theirs: ProjectDraft,
 		const before = aligned ? b[i] : one(b, keyOf(o));
 		const here = aligned ? rows[i] : one(other, keyOf(o)) && one(rows, keyOf(o));
 		for (const part of ['dates', 'people'] as const) {
-			if (before ? same(o[part], before[part]) : same(o[part], part === 'dates' ? {} : [])) continue;
+			const was = before ? before[part] : part === 'dates' ? {} : [];
+			if (same(o[part], was)) continue;
 			// Changed on a milestone the other side does not have: the screen's plan is kept whole.
 			if (!here) {
 				if (other === m) return conflict;
 				clash = true;
-			} else if (before && !same(here[part], before[part]) && !same(here[part], o[part])) {
+			} else if (!same(here[part], was) && !same(here[part], o[part])) {
 				clash = true;
 				if (other === m) Object.assign(here, { [part]: o[part] });
 			} else Object.assign(here, { [part]: o[part] });
 		}
 	}
-	const template = [sideOf, mine, theirs, base].map((d) => d.template_id).find((x) => x !== undefined);
+	// The template the rows came from, never the other side's: people are kept by their place in it.
+	const template = sideOf.template_id !== undefined || sideOf.milestones ? sideOf.template_id : templateRows(sideOf)?.id;
 	const kept = clash ? ['milestones'] : [];
 	const named = template !== undefined ? { template_id: template } : {};
 	if (!sideOf.milestones && !rows.some((r) => r.dates.start || r.dates.end)) {

@@ -152,6 +152,15 @@ describe('the plan’s rows', () => {
 		expect(editor.issuesAt('milestones[1]').map((i) => i.code)).toEqual(['nobody_on_milestone']);
 	});
 
+	it('picking_someone_keeps_the_rows_so_an_open_list_stays_open', async () => {
+		const editor = start();
+		const keys = editor.rows.map((r) => r.key);
+		editor.change(setPeople(editor.draft, 0, ['asha'], editor.preview));
+		expect(editor.draft.template_id).toBe('t1');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(editor.rows.map((r) => r.key)).toEqual(keys);
+	});
+
 	it('another_template_has_rows_of_its_own', async () => {
 		const editor = start();
 		const keys = editor.rows.map((r) => r.key);
@@ -271,6 +280,16 @@ describe('the stored draft', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(server.draft.name).toBe('Mine');
 		expect(editor.draft.name).toBe('Another');
+	});
+
+	it('leaving_while_a_save_runs_does_not_undo_what_someone_else_wrote', async () => {
+		const { editor, server, other } = stored();
+		other({ delivery_date: '2027-03-05', round_limit: 2 });
+		editor.change({ ...editor.draft, name: 'Mine' }, { typing: true });
+		void editor.flush();
+		editor.destroy();
+		await vi.advanceTimersByTimeAsync(SAVE_RETRY_MS);
+		expect(server.draft).toMatchObject({ name: 'Mine', delivery_date: '2027-03-05', round_limit: 2 });
 	});
 
 	it('someone_picked_here_stays_on_their_milestone_when_the_plan_changed_there', async () => {
