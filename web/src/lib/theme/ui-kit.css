@@ -590,11 +590,12 @@ input.ui-field {
 .ui-pill.green {
 	--tone: var(--success);
 }
-/* The same pill as a button: the box is 44 px tall (a touch target), the pill 22 px inside it. */
+/* The same pill as a button: the box is as tall as the other controls (36 px, 44 on touch), the pill
+   22 px inside it. The border follows the height, so the pill never squashes. */
 button.ui-pill {
 	box-sizing: border-box;
 	height: var(--hit);
-	border-block: 11px solid transparent;
+	border-block: calc((var(--hit) - 22px) / 2) solid transparent;
 	background-clip: padding-box;
 	cursor: pointer;
 }
