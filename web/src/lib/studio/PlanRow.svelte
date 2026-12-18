@@ -81,15 +81,13 @@
 	});
 	async function saveName() {
 		const next = typed.trim();
-		if (next === m.name || next === sending) {
-			if (next === m.name) typed = m.name;
-			return;
-		}
 		if (!next) {
 			typed = m.name;
 			saver.say('A milestone needs a name. The old one is kept.');
 			return;
 		}
+		if (next === m.name) typed = m.name;
+		if (next === m.name || next === sending) return;
 		typed = sending = next;
 		const change = { what: 'edit' as const, shown };
 		const out = await saver.save('name', next, m.name, {

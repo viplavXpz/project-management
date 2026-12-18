@@ -533,6 +533,8 @@
 	@media (max-width: 767px) {
 		.parts {
 			gap: var(--space-6);
+			/* The page's small buttons are what is pressed here: full touch size. */
+			--hit-s: var(--hit);
 		}
 		.acts > .btn {
 			flex: 1 1 100%;
