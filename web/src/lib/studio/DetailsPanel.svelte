@@ -56,10 +56,12 @@
 	const f = fields.draft;
 	let message = $state('');
 	let tried = $state(false);
-	/** Saved: the page's new data may arrive a moment later, and nothing is lost by closing. */
-	let done = $state(false);
+	/** What was saved last: the page's new data may arrive a moment later, and nothing is lost by
+	 *  closing. Anything typed after it counts as unsaved again. */
+	let savedAs = $state<string | null>(null);
+	const typed = $derived(JSON.stringify(f));
 	$effect(() => {
-		dirty = !done && fields.dirty;
+		dirty = fields.dirty && typed !== savedAs;
 	});
 	const roundsOk = $derived(f.rounds !== null && Number.isInteger(f.rounds) && f.rounds >= 0 && f.rounds <= 20);
 
@@ -78,6 +80,7 @@
 		if ('roundMode' in changed) body.round_mode = f.roundMode;
 		if ('mode' in changed) body.feedback_send_mode = f.mode;
 		if (Object.keys(body).length === 0) return onsaved();
+		const sent = typed;
 		const result = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/projects/${project.id}`, body), {
 			done: 'Project details saved.',
 			messages: {
@@ -88,8 +91,8 @@
 		});
 		message = messageOf(result);
 		if (result.status === 'ok') {
-			done = true;
-			dirty = false;
+			savedAs = sent;
+			dirty = typed !== sent;
 			onsaved();
 		}
 	}

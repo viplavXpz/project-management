@@ -6,10 +6,10 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { pickDate } from './controls';
+import { pickDate, pickOption } from './controls';
 import { seed as reseed, signInAs } from './review-helpers';
-import { WEB } from './stack';
-import { addMilestone, chooseFrom, openMilestone, pickPeople, pickRange, rowOf } from './studio-helpers';
+import { API, WEB } from './stack';
+import { addMilestone, chooseFrom, newRow, openMilestone, openSettings, pickPeople, pickRange, rowOf } from './studio-helpers';
 
 test.use({ baseURL: WEB });
 
@@ -168,4 +168,87 @@ test('the project menu is the same on every tab, and holding from another tab op
 	await chooseFrom(page.locator('header.ph'), 'Alpha', 'Order milestones by hand');
 	await expect(toast(page, 'You can now move milestones by hand.')).toBeVisible();
 	await expect(page).toHaveURL(/\/people$/);
+});
+
+test('a delivered project says so, and a plan changed after it can be sent again', async ({ page }, info) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await signInAs(page, seed.lead_email);
+	expect((await page.request.post(`${API}/api/test/decisions-fixture`, { data: { project_id: seed.project_visible, state: 'released_final' } })).ok()).toBeTruthy();
+	await open(page, `/projects/${seed.project_visible}`);
+	await expect(page.getByTestId('head-delivered')).toContainText('Delivered');
+	await expect(page.getByTestId('delivered').getByRole('button', { name: 'Archive project' })).toBeVisible();
+	await state(page, info, 'delivered, laptop');
+	// More work for the client reopens the plan they confirmed: it is said on top, with its button.
+	await addMilestone(page, { name: 'Cut-down', kind: 'review', start: '2030-04-01', end: '2030-04-05' });
+	await page.getByRole('button', { name: 'Add and reopen plan' }).click();
+	await expect(rowOf(page, 'Cut-down')).toBeVisible();
+	await expect(page.getByTestId('before-sent').getByRole('button', { name: 'Send the new plan' })).toBeVisible();
+});
+
+test('a new milestone waits until its row is left, and Cancel adds nothing', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	let posts = 0;
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && r.url().endsWith('/milestones')) posts += 1;
+	});
+	// Dates first, then the name, then on to its kind: nothing is saved between the fields.
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await pickRange(newRow(page).getByRole('button', { name: /^Dates of / }), '2030-03-02', '2030-03-05');
+	await newRow(page).getByLabel(/^Name of /).fill('Rigging');
+	await page.keyboard.press('Tab');
+	await expect(newRow(page).getByLabel(/^Kind of /)).toBeFocused();
+	await page.waitForTimeout(300);
+	expect(posts).toBe(0);
+	// Cancel by keyboard gives it up.
+	await newRow(page).getByRole('button', { name: /^Cancel/ }).focus();
+	await page.keyboard.press('Enter');
+	await expect(newRow(page)).toHaveCount(0);
+	await page.waitForTimeout(300);
+	expect(posts).toBe(0);
+	// Leaving the whole row saves it, as the kind it has by then.
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await newRow(page).getByLabel(/^Name of /).fill('Rigging');
+	await pickOption(newRow(page).getByLabel(/^Kind of /), 'Internal');
+	await pickRange(newRow(page).getByRole('button', { name: /^Dates of / }), '2030-03-02', '2030-03-05');
+	await page.locator('#plan h2').click();
+	await expect(rowOf(page, 'Rigging')).toBeVisible();
+	expect(posts).toBe(1);
+	await expect(rowOf(page, 'Rigging').getByLabel(/^Kind of /)).toContainText('Internal');
+});
+
+test('settings typed and not saved are asked about, also after a first save', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const settings = await openSettings(page);
+	const name = settings.getByLabel('Project name');
+	await name.fill('Alpha two');
+	await settings.getByRole('button', { name: 'Save these settings' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Alpha two' })).toBeVisible();
+	await name.fill('Alpha three');
+	await settings.getByRole('button', { name: 'Done the settings' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Keep editing' }).click();
+	await expect(name).toHaveValue('Alpha three');
+	// Leaving the page asks as well; with nothing typed, "Done" just closes.
+	await page.getByTestId('project-tab-files').click();
+	await expect(page.getByRole('dialog')).toContainText('Leave without saving?');
+	await page.getByRole('dialog').getByRole('button', { name: 'Keep editing' }).click();
+	await name.fill('Alpha two');
+	await settings.getByRole('button', { name: 'Done the settings' }).click();
+	await expect(name).toHaveCount(0);
+});
+
+test('the question before sending has the name that was just typed', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await page.route('**/api/projects/*/milestones/*', async (route) => {
+		if (route.request().method() === 'PATCH') await new Promise((r) => setTimeout(r, 800));
+		await route.continue();
+	});
+	await rowOf(page, 'Layout review').getByLabel('Name of Layout review').fill('Layout and look');
+	// Pressing the button leaves the field, which saves it.
+	await page.getByTestId('before-sent').getByRole('button', { name: 'Send plan' }).click();
+	await expect(page.getByRole('dialog')).toContainText('Layout and look:');
 });

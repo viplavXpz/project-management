@@ -34,18 +34,20 @@ const late: Suggestion = {
 
 describe('delay words', () => {
 	it('names_the_late_answer_and_what_moves', () => {
-		expect(suggestionTitle(late, 'Brightleaf')).toBe('Brightleaf’s feedback on Look review came 3 working days late');
-		expect(suggestionLine(late, today)).toBe('Due Mon 4 Jan, arrived Thu 7 Jan. Move Look review and the 3 steps after it by 3 working days?');
+		expect(suggestionTitle(late, 'Brightleaf', today)).toBe('Brightleaf’s feedback on Look review came 3 days late');
+		expect(suggestionLine(late, today)).toBe('Due Mon 4 Jan, arrived Thu 7 Jan. 3 working days still to move in the plan: move Look review and the 3 steps after it?');
 		expect(deliveryMove(moves, today)).toBe('Delivery Fri 22 Jan → Wed 27 Jan');
 		expect(deliveryMove(moves.slice(0, 2), today)).toBe('Delivery stays as it is');
 	});
 
 	it('says_a_late_answer_still_awaited_and_a_late_step_of_the_studio', () => {
+		// Two of the three days were moved already: the title keeps the whole count, as the row says it.
 		const waiting = { ...late, arrived_on: null, days: 1 };
-		expect(suggestionTitle(waiting, 'Brightleaf')).toBe('Brightleaf’s feedback on Look review is 1 working day late');
+		expect(suggestionTitle(waiting, 'Brightleaf', today)).toBe('Brightleaf’s feedback on Look review is 3 days late');
+		expect(suggestionLine(waiting, today)).toContain('1 working day still to move');
 		expect(suggestionLine(waiting, today)).toContain('Dates are suggested when it arrives');
 		const studio: Suggestion = { ...late, cause: 'studio_late', arrived_on: null, asks_client: true };
-		expect(suggestionTitle(studio, 'Brightleaf')).toBe('Look review is late');
+		expect(suggestionTitle(studio, 'Brightleaf', today)).toBe('Look review is late');
 		expect(suggestionLine(studio, today)).toBe('It was due Mon 4 Jan and is not done yet. When will it be?');
 	});
 

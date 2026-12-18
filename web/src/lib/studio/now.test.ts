@@ -57,6 +57,8 @@ describe('Now', () => {
 	it('a_reader_who_can_do_nothing_about_it_and_a_delivered_project_have_no_such_lines', () => {
 		expect(nowThings(input({ ...late, can: { edit: false, assign: false } })).rows).toEqual([]);
 		expect(nowThings(input({ ...late, delivered: true, needsYou: [thing('delivered_archive')] })).rows).toEqual([]);
+		// More work after the delivery (its plan is open again) is work like any other.
+		expect(nowThings(input({ ...late, delivered: true, before: true })).rows).toHaveLength(1);
 	});
 	it('the_waiting_row_that_puts_the_delivery_at_risk_comes_first_and_once', () => {
 		const risky = thing('decide_date_change', { request_id: 'r' });

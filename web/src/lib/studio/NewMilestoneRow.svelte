@@ -1,7 +1,8 @@
 <!--
-	"Add milestone": an empty row under the last one, with the same fields. It saves itself once it has
-	a name and dates, and then stands where its dates put it. A "no" to the question about the sent
-	plan, or a refusal, keeps the row and everything typed in it, with a button to try again.
+	"Add milestone": an empty row under the last one, with the same fields. Once it has a name and dates
+	it saves on "Add it", on Enter in the name, or when the whole row is left (never between two of its
+	fields: the client may see it, so its kind comes first), and then stands where its dates put it. A
+	"no" to the question about the sent plan, or a refusal, keeps the row and everything typed in it.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -33,8 +34,8 @@
 	let dates = $state<DayRange>({ start: '', end: '' });
 	let left = $state(false);
 	let message = $state('');
-	/** Held back once: from then on the person presses. */
-	let held = $state(false);
+	/** Held back once, or being given up: from then on only a press saves it. */
+	let held = false;
 
 	const kinds = $derived<Option[]>([
 		{ value: 'review', label: 'Review' },
@@ -66,18 +67,28 @@
 		);
 		if (result.status === 'ok') {
 			dirty = false;
+			held = true;
 			return onclose();
 		}
 		held = true;
 		message = messageOf(result, { confirmed: true });
 	}
-	/** By itself the first time; after a "no" or a refusal only when it is pressed. */
-	const maybe = () => {
-		if (!held) void save();
-	};
+	function cancel() {
+		held = true;
+		onclose();
+	}
+	/** The focus left the row itself: not for another of its fields, its calendar or list, or another window. */
+	function leftRow(e: FocusEvent) {
+		const inside = (el: Element | null) => !!el && (root?.contains(el) || !!el.closest('.ui-panel'));
+		if (held || !ready || inside(e.relatedTarget as Element | null)) return;
+		setTimeout(() => {
+			if (held || !root || !document.hasFocus() || inside(document.activeElement) || document.querySelector('.ui-panel[data-state="open"]')) return;
+			void save();
+		}, 0);
+	}
 </script>
 
-<li class="new" data-testid="new-milestone" bind:this={root}>
+<li class="new" data-testid="new-milestone" bind:this={root} onfocusout={leftRow}>
 	<MilestoneFields
 		label={name.trim() || 'the new milestone'}
 		{name}
@@ -102,13 +113,10 @@
 				else if (name.trim()) root?.querySelector<HTMLElement>('.dates button')?.focus();
 			} else if (e.key === 'Escape' && !name.trim()) {
 				e.stopPropagation();
-				onclose();
+				cancel();
 			}
 		}}
-		onnamedone={() => {
-			left = true;
-			maybe();
-		}}
+		onnamedone={() => (left = true)}
 		onkind={(k) => {
 			kind = k;
 			message = '';
@@ -116,7 +124,6 @@
 		ondates={(v) => {
 			dates = v;
 			message = '';
-			maybe();
 		}}
 		onpeople={() => {}}
 	>
@@ -125,8 +132,8 @@
 		{#snippet underDates()}{#if name.trim() && !dates.start}<span class="dim">It is added when it has dates</span>{/if}{/snippet}
 	</MilestoneFields>
 	<div class="acts">
-		{#if held}<button type="button" class="btn quiet small" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined} onclick={save}>Add it</button>{/if}
-		<button type="button" class="btn quiet small" onmousedown={(e) => e.preventDefault()} onclick={onclose}>Cancel<span class="sr-only"> the new milestone</span></button>
+		<button type="button" class="btn quiet small" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined} onclick={save}>Add it</button>
+		<button type="button" class="btn quiet small" onclick={cancel}>Cancel<span class="sr-only"> the new milestone</span></button>
 	</div>
 	{#if message}<p class="msg" role="alert">{message}</p>{/if}
 </li>

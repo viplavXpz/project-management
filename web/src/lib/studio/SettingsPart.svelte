@@ -26,6 +26,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { StudioProject } from '$lib/project/types';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import DetailsPanel from './DetailsPanel.svelte';
 	import MediaPanel from './MediaPanel.svelte';
 	import SharingSettings from './SharingSettings.svelte';
@@ -74,6 +75,22 @@
 	function done() {
 		onsaved?.();
 	}
+	/** "Done" closes the fields: what is typed and not saved is asked about first. */
+	async function toggle() {
+		if (
+			open &&
+			dirty &&
+			!(await confirmAction({
+				title: 'Close without saving?',
+				body: 'What you typed here is not saved yet.',
+				confirmLabel: 'Close without saving',
+				cancelLabel: 'Keep editing',
+				danger: true
+			}))
+		)
+			return;
+		open = !open;
+	}
 	$effect(() => {
 		if (!open) dirty = false;
 	});
@@ -83,7 +100,7 @@
 	<div class="part-head">
 		<h2 id="settings-h">Settings</h2>
 		{#if mayChange}
-			<button type="button" class="btn quiet small" aria-expanded={open} aria-controls="settings-fields-{uid}" onclick={() => (open = !open)}>
+			<button type="button" class="btn quiet small" aria-expanded={open} aria-controls="settings-fields-{uid}" onclick={() => void toggle()}>
 				{open ? 'Done' : 'Change'}<span class="sr-only">{' the settings'}</span>
 			</button>
 		{/if}

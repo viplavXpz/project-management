@@ -264,13 +264,20 @@
 	{@const s = shownSuggestion(s0)}
 	{@const look = main && i === 0 ? 'btn' : 'btn quiet'}
 	{@const others = [...more(s0), { label: 'Change dates by hand', href: '/schedule' }]}
-	<section class="banner" class:studio={s.cause === 'studio_late'} data-testid="delay-suggestion" data-cause={s.cause} aria-label={suggestionTitle(s, client)}>
+	<section class="banner" class:studio={s.cause === 'studio_late'} data-testid="delay-suggestion" data-cause={s.cause} aria-label={suggestionTitle(s, client, today)}>
 		<div class="say">
-		<h2>{@render shape(s.cause === 'studio_late' ? 'late' : 'at_risk')}{suggestionTitle(s, client)}</h2>
+		<h2>{@render shape(s.cause === 'studio_late' ? 'late' : 'at_risk')}{suggestionTitle(s, client, today)}</h2>
 		<p>{suggestionLine(s, today)}</p>
 		<p class="dim">{deliveryMove(s.moves, today)}</p>
 		{#if s.blocked}
 			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
+			{#if !readOnly && delays?.can_move}
+				<!-- The dates cannot move now; what is not about moving them still can be done. -->
+				<div class="actions">
+					<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
+					{#if more(s0).length > 0}<OverflowMenu label="More for {suggestionTitle(s, client, today)}" items={more(s0)} />{/if}
+				</div>
+			{/if}
 		{:else if !readOnly && delays?.can_move}
 			<div class="actions">
 				{#if s.cause === 'studio_late'}
@@ -282,7 +289,7 @@
 					<button type="button" class="btn quiet" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
 				{/if}
 				<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
-				<OverflowMenu label="More for {suggestionTitle(s, client)}" items={others} />
+				<OverflowMenu label="More for {suggestionTitle(s, client, today)}" items={others} />
 			</div>
 			{#if s.cause === 'client_late' && !s.before_delivery && s.before_delivery_refused}
 				<p class="why">{refusedText(s.before_delivery_refused, client)}</p>

@@ -5,6 +5,7 @@
  */
 import type { components } from '$lib/api/schema';
 import { rowDay } from '$lib/format';
+import { daysBetween } from './things';
 
 type S = components['schemas'];
 export type DelaysView = S['DelaysView'];
@@ -15,10 +16,14 @@ export type MoveView = S['MoveView'];
 export const workingDays = (n: number): string => `${n} working ${n === 1 ? 'day' : 'days'}`;
 
 /** The banner's title. */
-export function suggestionTitle(s: Suggestion, client: string): string {
+export function suggestionTitle(s: Suggestion, client: string, today: string): string {
 	if (s.cause === 'studio_late') return `${s.milestone_name} is late`;
 	const who = `${client}’s feedback on ${s.milestone_name}`;
-	return s.arrived_on ? `${who} came ${workingDays(s.days)} late` : `${who} is ${workingDays(s.days)} late`;
+	// The whole lateness in calendar days, as the milestone's row counts it. `s.days` is something
+	// else: the working days the plan still has to move, less after a first move.
+	const n = Math.max(1, daysBetween(s.due_on, s.arrived_on ?? today));
+	const late = `${n} ${n === 1 ? 'day' : 'days'} late`;
+	return s.arrived_on ? `${who} came ${late}` : `${who} is ${late}`;
 }
 
 /** The line under it: what happened and what the press does. */
@@ -27,8 +32,8 @@ export function suggestionLine(s: Suggestion, today: string): string {
 	const after = s.moves.length > 1 ? ` and the ${s.moves.length - 1 === 1 ? 'step' : `${s.moves.length - 1} steps`} after it` : '';
 	if (s.cause === 'studio_late') return `It was due ${due} and is not done yet. When will it be?`;
 	if (s.arrived_on)
-		return `Due ${due}, arrived ${rowDay(s.arrived_on, today)}. Move ${s.milestone_name}${after} by ${workingDays(s.days)}?`;
-	return `It was due ${due}. Dates are suggested when it arrives; you can move them now.`;
+		return `Due ${due}, arrived ${rowDay(s.arrived_on, today)}. ${workingDays(s.days)} still to move in the plan: move ${s.milestone_name}${after}?`;
+	return `It was due ${due}, ${workingDays(s.days)} still to move in the plan so far. Dates are suggested when it arrives; you can move them now.`;
 }
 
 /** "Delivery Fri 22 Jan → Thu 28 Jan", when the delivery moves. */

@@ -117,10 +117,11 @@
 </div>
 <div class="dates" data-guide={guides ? 'milestone-dates' : undefined}>
 	{#if dates}
+		<!-- What is chosen is told, not kept: a day that was refused is not there when it opens again. -->
 		<DateRangePicker
 			{disabled}
 			label="Dates of {label}"
-			value={dates}
+			bind:value={() => dates, () => {}}
 			text={datesText}
 			onValueChange={(v) => {
 				if (v.start && v.end) ondates(v);

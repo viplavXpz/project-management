@@ -27,6 +27,7 @@
 		canEdit,
 		archived = false,
 		previewing = false,
+		dirty = $bindable(false),
 		sending = $bindable('')
 	}: {
 		projectId: string;
@@ -35,6 +36,8 @@
 		canEdit: boolean;
 		archived?: boolean;
 		previewing?: boolean;
+		/** The note holds text that is not saved. */
+		dirty?: boolean;
 		/** Bound: '' when nothing is on its way, else "Sending the brief: 2 of 3 files. Keep this page open." */
 		sending?: string;
 	} = $props();
@@ -47,6 +50,9 @@
 
 	let editing = $state(false);
 	let text = $state('');
+	$effect(() => {
+		dirty = editing && text.trim() !== (note ?? '').trim();
+	});
 	let message = $state('');
 
 	function edit() {

@@ -51,7 +51,7 @@ export function nowThings(p: NowInput): { rows: Thing[]; toDo: number } {
 		({ actions: [], project_id: p.project.id, project_name: p.project.name, milestone_id: m.id, milestone_name: m.name, ...over }) as Thing;
 
 	const late: Thing[] =
-		p.onHold || !p.can.edit || p.delivered
+		p.onHold || !p.can.edit || (p.delivered && !p.before)
 			? []
 			: p.milestones.flatMap((m) => {
 					const days = p.rows.find((r) => r.id === m.id)?.overdue_days;

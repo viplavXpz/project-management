@@ -7,7 +7,7 @@
 	change of the row.
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import { KIND_LABEL, rowDay } from '$lib/format';
 	import MilestoneFields from '$lib/plan/MilestoneFields.svelte';
@@ -28,7 +28,7 @@
 		{ value: 'internal', label: 'Internal' }
 	];
 
-	let { milestone, row, projectId, client, people, today, planStatus, held, now, can, phone, pending, queue, selected, menu, onopen, onlater, onundo }: {
+	let { milestone, row, projectId, client, people, today, planStatus, held, now, can, phone, pending, queue, selected, menu, onopen, ontyped, onlater, onundo }: {
 		milestone: StudioMilestone;
 		row: Row;
 		projectId: string;
@@ -51,6 +51,8 @@
 		selected: boolean;
 		menu: (o: { open?: () => void; addVersion?: () => void }) => MenuEntry[];
 		onopen: () => void;
+		/** The name holds text that is not saved yet, or no longer. */
+		ontyped: (on: boolean) => void;
 		/** A new end after the agreed day: the question to the client. */
 		onlater: (to: string) => void;
 		onundo: (versionId: string) => void;
@@ -79,6 +81,12 @@
 			base = name;
 		});
 	});
+	const unsavedName = $derived(typed.trim() !== milestone.name);
+	$effect(() => {
+		const on = unsavedName;
+		untrack(() => ontyped(on));
+	});
+	onDestroy(() => ontyped(false));
 	async function saveName() {
 		const next = typed.trim();
 		if (!next) {
@@ -399,6 +407,7 @@
 		overflow-wrap: anywhere;
 	}
 	.line > .name button {
+		min-height: 24px;
 		padding: 0;
 		border: 0;
 		background: none;

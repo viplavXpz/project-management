@@ -35,7 +35,7 @@
 	import type { PlanActions } from './plan-actions.svelte';
 	import PlanRow from './PlanRow.svelte';
 
-	let { data, actions, ready, openId, dirty = $bindable(false), onopen, onnote }: {
+	let { data, actions, ready, openId, dirty = $bindable(false), typed = $bindable(false), onopen, onnote }: {
 		data: StudioProjectData;
 		actions: PlanActions;
 		/** The page runs: buttons work. */
@@ -44,6 +44,8 @@
 		openId: string | null;
 		/** A new milestone has something typed. */
 		dirty?: boolean;
+		/** A milestone's name holds text that is not saved yet. */
+		typed?: boolean;
 		onopen: (id: string) => void;
 		/** Opens the note to the client. */
 		onnote: () => void;
@@ -103,6 +105,11 @@
 		if (!typingOrder) return list;
 		const at = (m: StudioMilestone) => (typingOrder!.indexOf(m.id) + 1 || typingOrder!.length + 1) * 1000;
 		return [...list].sort((a, b) => at(a) - at(b) || list.indexOf(a) - list.indexOf(b));
+	});
+	/** The rows whose name holds unsaved text. */
+	let unsaved = $state<string[]>([]);
+	$effect(() => {
+		typed = unsaved.length > 0;
 	});
 	const isName = (e: FocusEvent) => (e.target as HTMLElement).matches?.('.name > input');
 
@@ -166,6 +173,8 @@
 	}
 	export const assign = (mid: string) => reach(mid, '.fields .who button');
 	export const setDates = (mid: string) => reach(mid, '.fields .dates button');
+	/** Every change of the rows has been answered. */
+	export const settled = () => queue(async () => {});
 	export async function startEditing() {
 		await tick();
 		document.getElementById('plan')?.scrollIntoView({ block: 'start' });
@@ -201,6 +210,7 @@
 			selected={openId === m.id}
 			menu={(o) => (data.previewing || project.archived ? [] : actions.menuOf(m, o))}
 			onopen={() => onopen(m.id)}
+			ontyped={(on) => (unsaved = on ? [...unsaved.filter((x) => x !== m.id), m.id] : unsaved.filter((x) => x !== m.id))}
 			onlater={(to) => actions.request(m, 'move', to)}
 			onundo={(vid) => void actions.undoShare(vid)}
 		/>

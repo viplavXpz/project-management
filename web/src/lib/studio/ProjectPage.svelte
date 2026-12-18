@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
 	import { rowDay } from '$lib/format';
@@ -94,6 +94,9 @@
 	let newDirty = $state(false);
 	let peopleDirty = $state(false);
 	let settingsDirty = $state(false);
+	let briefDirty = $state(false);
+	/** A milestone's name is being typed: leaving the field saves it, closing the tab would not. */
+	let nameTyped = $state(false);
 	/** The brief chosen on Create, still on its way. */
 	let sending = $state('');
 
@@ -117,6 +120,8 @@
 		said = true;
 	}
 	let note = $state<{ id: string; name: string } | null>(null);
+	/** The same note, as the reason a step is late, with the day it is now expected. */
+	let whyLate = $state<{ id: string; name: string } | null>(null);
 	let pausing = $state(false);
 	let resuming = $state(false);
 
@@ -148,7 +153,8 @@
 	});
 
 	// ---- before the plan goes out
-	const unsent = $derived(plan.plan_status === 'draft' && open && !delivered);
+	// A delivered project too: more work after the delivery reopens its plan.
+	const unsent = $derived(plan.plan_status === 'draft' && open);
 	const maySend = $derived(has('plan.send') && open);
 	const before = $derived(unsent && (canEdit || maySend));
 	const sendHere = $derived(before && maySend && milestones.length > 0);
@@ -176,6 +182,8 @@
 	});
 	async function send() {
 		planMessage = '';
+		// A name or date on its way is part of what the client is asked: it is saved first.
+		await planPart?.settled();
 		const out = await sendPlan({ projectId: id, mutator, milestones, canInvite: has('client.invite'), canRecord });
 		await tick();
 		planMessage = out.message;
@@ -210,7 +218,7 @@
 			can: { edit: canEdit, assign: has('task.assign') && open }
 		})
 	);
-	const mine = $derived(freelancer && open && !delivered ? nextWork(milestones, myId) : null);
+	const mine = $derived(freelancer && !project.archived ? nextWork(milestones, myId) : null);
 	const nextDate = $derived(freelancer ? undefined : milestones.find((m) => m.status !== 'done'));
 	const movesDates = $derived(open && !!data.delays?.can_move && !!data.delays.suggestions.some((s) => !s.blocked));
 
@@ -224,7 +232,10 @@
 		}
 	}
 	function moreFor(s: Suggestion): MenuEntry[] {
-		if (s.cause !== 'client_late') return [];
+		if (s.cause === 'studio_late') {
+			const row = overview.needs_you.find((t) => t.kind === 'late_work' && t.milestone_id === s.milestone_id);
+			return row?.actions.includes('write_reason') ? [{ label: 'Tell the client why it is late', onselect: () => (whyLate = { id, name: project.name }) }] : [];
+		}
 		const about = [...overview.needs_you, ...waitingRows].filter((t) => t.version_id === s.subject && (t.kind === 'client_late' || t.kind === 'review'));
 		const review = about.find((t) => t.kind === 'review');
 		const asks = about.find((t) => t.actions.includes('ask_new_date') && t.new_date);
@@ -232,7 +243,7 @@
 		return [
 			...(m ? [{ label: 'Ask for a new date', onselect: () => actions.request(m, 'move', asks!.new_date!.suggested_date) }] : []),
 			...(review?.actions.includes('record_answer') ? [{ label: "Record the client's answer", onselect: () => clientSaid(subjectOf(review)) }] : []),
-			...(review?.actions.includes('copy_message') ? [{ label: 'Copy message', onselect: () => void copyMessage(review) }] : [])
+			...(review?.actions.includes('copy_message') ? [{ label: 'Copy a reminder', onselect: () => void copyMessage(review) }] : [])
 		];
 	}
 
@@ -269,11 +280,12 @@
 	}
 
 	// ---- typed text is never lost without a question (the side panel asks for its own)
-	const typedHere = $derived(newDirty || peopleDirty || settingsDirty);
+	const typedHere = $derived(newDirty || peopleDirty || settingsDirty || briefDirty);
 	let leaving = false;
 	beforeNavigate((nav) => {
-		if (leaving || nav.shallow || !typedHere || panelDirty) return;
-		if (nav.willUnload || !nav.to) return nav.cancel();
+		if (leaving || nav.shallow) return;
+		if (nav.willUnload && (typedHere || nameTyped)) return nav.cancel();
+		if (!typedHere || panelDirty || !nav.to) return;
 		const to = nav.to.url;
 		nav.cancel();
 		void confirmAction({
@@ -285,7 +297,7 @@
 		}).then((ok) => {
 			if (!ok) return;
 			leaving = true;
-			void goto(to);
+			void goto(to).finally(() => (leaving = false));
 		});
 	});
 
@@ -362,7 +374,7 @@
 					/>
 				</List>
 			</section>
-		{:else if open && !before && !delivered}
+		{:else if !project.archived && !before && !delivered}
 			<EmptyState testid="now" line={`Nothing for you.${nextDate ? ` Next: ${nextDate.name}, ${rowDay(nextDate.agreed_date ?? nextDate.planned_end, today)}` : ''}`} />
 		{/if}
 
@@ -373,7 +385,7 @@
 		{/if}
 	</div>
 
-	<PlanPart bind:this={planPart} {data} {actions} {ready} openId={opened?.id ?? null} bind:dirty={newDirty} onopen={(mid) => panel.open(mid)} onnote={() => (note = { id, name: project.name })} />
+	<PlanPart bind:this={planPart} {data} {actions} {ready} openId={opened?.id ?? null} bind:dirty={newDirty} bind:typed={nameTyped} onopen={(mid) => panel.open(mid)} onnote={() => (note = { id, name: project.name })} />
 
 	{#if freelancer}
 		{#if overview.lead && overview.lead.user_id !== myId}
@@ -406,6 +418,7 @@
 				previewing={data.previewing}
 				offerCompany={!plan.ever_sent}
 				watermark={data.watermark}
+				onsaved={() => void invalidateAll()}
 				onrounds={() => panel.open('rounds')}
 				delays={has('delay_flag.view') ? data.flags.length : null}
 				ondelays={() => panel.open('delays')}
@@ -414,7 +427,7 @@
 		</div>
 	{/if}
 	<div class="part" data-testid="part-brief">
-		<BriefPart projectId={id} files={data.brief} note={freelancer ? null : project.brief_note} bind:sending canEdit={has('project.edit') && !data.previewing} archived={project.archived} previewing={data.previewing} />
+		<BriefPart projectId={id} files={data.brief} note={freelancer ? null : project.brief_note} bind:sending bind:dirty={briefDirty} canEdit={has('project.edit') && !data.previewing} archived={project.archived} previewing={data.previewing} />
 	</div>
 </div>
 
@@ -458,6 +471,7 @@
 <ClientSaid bind:open={said} projectId={id} subject={saidAbout} />
 <NewDateDialog request={actions.newDate} onclose={() => (actions.newDate = null)} />
 <NoteDialog project={note} onclose={() => (note = null)} />
+<NoteDialog project={whyLate} late onclose={() => (whyLate = null)} />
 <ReopenDialog projectId={id} milestone={actions.reopening} onclose={() => (actions.reopening = null)} />
 
 <style>
