@@ -174,13 +174,18 @@ export function peopleOn(d: ProjectDraft, row: number): string[] {
 	return [...new Set([...own, ...given])];
 }
 
-/** The people on a row, replaced. */
-export function setPeople(d: ProjectDraft, row: number, ids: string[]): ProjectDraft {
+/**
+ * The people on a row, replaced. People on a template's plan are kept by their row's place, so the
+ * template is named with them (`preview` says which one): the studio's usual template may be
+ * another one tomorrow, and their places other milestones.
+ */
+export function setPeople(d: ProjectDraft, row: number, ids: string[], preview: DraftPreview | null = null): ProjectDraft {
 	const assignments = (d.assignments ?? []).filter((a) => a.row !== row);
 	const people = [...new Set(ids)];
 	if (people.length > 0) assignments.push({ row, people });
 	assignments.sort((a, b) => a.row - b.row);
 	const next: ProjectDraft = { ...d, assignments };
+	if (!d.milestones && d.template_id === undefined && assignments.length > 0 && preview?.template) next.template_id = preview.template.id;
 	if (d.milestones?.[row]?.people?.length) {
 		next.milestones = d.milestones.map((m, i) => (i === row ? { ...m, people: [] } : m));
 	}
@@ -285,19 +290,20 @@ export function changedFrom(d: ProjectDraft, preview: DraftPreview | null): stri
 export function planEdited(d: ProjectDraft, preview: DraftPreview | null): boolean {
 	const ms = d.milestones ?? [];
 	if ((d.assignments ?? []).some((a) => a.people.length > 0) || ms.some((m) => m.start || m.end || (m.people?.length ?? 0) > 0)) return true;
-	if (!d.milestones || preview?.template) return false;
+	// A row just renamed or added counts before the preview says so.
+	if (!d.milestones || (preview?.template && planMatches(d, preview))) return false;
 	// Not a template's rows: their own, unless all there is is the final delivery every plan ends with.
 	return !!d.template_id || ms.some((m) => m.kind !== 'delivery' || m.name.trim() !== 'Final delivery');
 }
 
 /** A suggestion taken: the draft it makes. */
-export function accept(d: ProjectDraft, s: DraftSuggestion): ProjectDraft {
+export function accept(d: ProjectDraft, s: DraftSuggestion, preview: DraftPreview | null = null): ProjectDraft {
 	switch (s.code) {
 		case 'use_template':
 			return s.template_id ? setTemplate(d, s.template_id) : d;
 		case 'assign': {
 			const row = rowOf(s.field);
-			return row === null || !s.user_id ? d : setPeople(d, row, [...peopleOn(d, row), s.user_id]);
+			return row === null || !s.user_id ? d : setPeople(d, row, [...peopleOn(d, row), s.user_id], preview);
 		}
 		case 'later_delivery':
 		case 'working_delivery':

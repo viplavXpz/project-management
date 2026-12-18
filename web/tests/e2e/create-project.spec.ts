@@ -257,10 +257,10 @@ for (const [width, viewport] of [
 
 			const back = page.getByTestId('plan-changed').getByRole('button', { name: 'Go back to 3D product video' });
 			await back.click();
-			await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+			await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
 			await expect(rows(page)).toHaveCount(4);
 			await back.click();
-			await page.getByRole('alertdialog').getByRole('button', { name: 'Use 3D product video' }).click();
+			await page.getByRole('dialog').getByRole('button', { name: 'Use 3D product video' }).click();
 			await expectPlan(page, ['Layout review', 'Lighting', 'Final delivery']);
 			await expect(page.getByTestId('plan-changed')).toHaveCount(0);
 			await expect(page.getByRole('button', { name: '3D product video', pressed: true })).toBeVisible();

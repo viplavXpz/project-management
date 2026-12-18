@@ -124,7 +124,7 @@
 			// The field shows the company taken; the draft already names it by its id.
 			companyText = synced = nameOfCompany(s.company_id) || (s.name ?? companyText);
 		}
-		editor.change(accept(editor.draft, s));
+		editor.change(accept(editor.draft, s, preview));
 	}
 
 	// ---- what is wrong, where it is
@@ -135,7 +135,7 @@
 	const shown = (list: DraftIssue[]) => list.filter((x) => x.code !== 'required' && issueText(x, today) !== '');
 	const required = (field: string): DraftIssue | undefined => (tried ? { code: 'required', field, blocking: true } : undefined);
 	// What the helper could not use, in words (only those that say something to the person).
-	const helperNotes = $derived((editor.helper?.notes ?? []).map(noteText).filter(Boolean));
+	const helperNotes = $derived([...new Set((editor.helper?.notes ?? []).map(noteText).filter(Boolean))]);
 	const firstBlocking = (field: string) => {
 		const blank = field === 'company' ? missing.includes('a client') : field === 'name' ? missing.includes('a project name') : missing.includes('a delivery date');
 		return blank ? required(field) : shown(editor.issuesAt(field)).find((x) => x.blocking);

@@ -46,17 +46,61 @@ describe('two writers of one draft', () => {
 		// I set Modelling's dates on the template's plan; they put Neha on Lighting.
 		const mine: ProjectDraft = { ...base, template_id: 't1', milestones: rows.map((r, i) => (i === 0 ? { ...r, start: '2027-01-04', end: '2027-01-08' } : r)) };
 		const theirs: ProjectDraft = { ...base, assignments: [...base.assignments!, { row: 1, people: ['neha'] }] };
-		const m = mergeDrafts(base, mine, theirs);
+		const m = mergeDrafts(base, mine, theirs, () => rows);
 		expect(m.kept).toEqual([]);
-		expect(m.draft.milestones?.[0]).toMatchObject({ start: '2027-01-04', end: '2027-01-08' });
-		expect(m.draft.assignments).toEqual([
-			{ row: 0, people: ['asha'] },
-			{ row: 1, people: ['neha'] }
+		expect(m.draft.milestones).toEqual([
+			{ ...rows[0], start: '2027-01-04', end: '2027-01-08', people: ['asha'] },
+			{ ...rows[1], people: ['neha'] },
+			rows[2]
 		]);
 		// Other milestones on each side: mine stay, and it is said.
-		const other = mergeDrafts(base, { ...mine, milestones: rows.slice(1) }, { ...theirs, template_id: 't1', milestones: rows.slice(0, 2) });
+		const other = mergeDrafts(base, { ...mine, milestones: rows.slice(1) }, { ...theirs, template_id: 't1', milestones: rows.slice(0, 2) }, () => rows);
 		expect(other.draft.milestones).toEqual(rows.slice(1));
 		expect(other.kept).toEqual(['milestones']);
+	});
+
+	it('never puts anyone on another milestone when one side changed the plan', () => {
+		// Both open the template's plan. They add Retopo after Modelling; here Neha goes on Lighting.
+		const template = [
+			{ name: 'Modelling', kind: 'internal' as const },
+			{ name: 'Lighting', kind: 'internal' as const },
+			{ name: 'Final delivery', kind: 'delivery' as const }
+		];
+		const from: ProjectDraft = { name: 'A' };
+		const picked: ProjectDraft = { name: 'A', assignments: [{ row: 1, people: ['neha'] }] };
+		const changed: ProjectDraft = { name: 'A', template_id: 't1', milestones: [template[0], { name: 'Retopo', kind: 'internal' }, template[1], template[2]] };
+		const who = (d: ProjectDraft) => d.milestones?.map((m) => `${m.name}:${(m.people ?? []).join()}`);
+		const want = ['Modelling:', 'Retopo:', 'Lighting:neha', 'Final delivery:'];
+		const here = mergeDrafts(from, picked, changed, () => template);
+		expect(who(here.draft)).toEqual(want);
+		expect(here.kept).toEqual([]);
+		const there = mergeDrafts(from, changed, picked, () => template);
+		expect(who(there.draft)).toEqual(want);
+		expect(there.kept).toEqual([]);
+		// Not knowing the template's milestones, nothing is guessed: what is here stays, and it is said.
+		const unknown = mergeDrafts(from, picked, changed);
+		expect(unknown.draft).toEqual(picked);
+		expect(unknown.kept).toEqual(['milestones']);
+		// Someone put on a milestone the other side took out.
+		const without: ProjectDraft = { name: 'A', template_id: 't1', milestones: [template[0], template[2]] };
+		expect(mergeDrafts(from, picked, without, () => template)).toEqual({ draft: picked, kept: ['milestones'] });
+		expect(mergeDrafts(from, without, picked, () => template).kept).toEqual(['milestones']);
+		// Moved there, someone else put on here.
+		const moved: ProjectDraft = { name: 'A', template_id: 't1', milestones: [template[1], { ...template[0], people: ['asha'] }, template[2]] };
+		expect(who(mergeDrafts(from, picked, moved, () => template).draft)).toEqual(['Lighting:neha', 'Modelling:asha', 'Final delivery:']);
+	});
+
+	it('says so when both changed the same person at the client', () => {
+		const riya = (contact: string) => ({ ...base, client_people: [{ name: 'Riya', contact }] });
+		const m = mergeDrafts(base, riya('mine@x.example'), riya('theirs@x.example'));
+		expect(m.draft.client_people?.[0].contact).toBe('mine@x.example');
+		expect(m.kept).toEqual(['client_people']);
+		// Taken out here, corrected there.
+		expect(mergeDrafts(base, { ...base, client_people: [] }, riya('theirs@x.example')).kept).toEqual(['client_people']);
+	});
+
+	it('a space being typed is not taken away', () => {
+		expect(mergeDrafts(base, { ...base, name: 'Spring film ' }, { ...base, round_limit: 2 }).draft).toMatchObject({ name: 'Spring film ', round_limit: 2 });
 	});
 
 	it('no template is a choice, and nothing else empty is a difference', () => {

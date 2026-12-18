@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addRow, changeRow, moveRow, setPeople, type DraftPreview, type ProjectDraft } from './draft';
-import { DraftEditor, SAVE_PAUSE_MS, TYPING_PAUSE_MS, type StoredBody } from './editor.svelte';
+import { DraftEditor, SAVE_PAUSE_MS, SAVE_RETRY_MS, TYPING_PAUSE_MS, type StoredBody } from './editor.svelte';
 import { fillOf, type HelperDraft } from './helper';
 
 const base: DraftPreview = {
@@ -246,8 +246,9 @@ describe('the stored draft', () => {
 		await vi.advanceTimersByTimeAsync(SAVE_PAUSE_MS);
 		expect(editor.draft.name).toBe('Mine');
 		expect(editor.storedId).toBe('d1');
+		// It goes again on its own.
 		server.fail = 0;
-		expect(await editor.flush()).toBe(true);
+		await vi.advanceTimersByTimeAsync(SAVE_RETRY_MS);
 		expect(server.draft.name).toBe('Mine');
 		server.fail = 409;
 		editor.change({ ...editor.draft, name: 'After' }, { typing: true });
@@ -258,6 +259,40 @@ describe('the stored draft', () => {
 		await vi.advanceTimersByTimeAsync(SAVE_PAUSE_MS);
 		expect(store.save).toHaveBeenCalledTimes(calls);
 		expect(editor.draft.name).toBe('More');
+	});
+
+	it('leaving_saves_what_is_not_saved_yet_even_after_a_failed_save', async () => {
+		const { editor, server } = stored();
+		server.fail = 500;
+		editor.change({ ...editor.draft, name: 'Mine' }, { typing: true });
+		expect(await editor.flush()).toBe(false);
+		server.fail = 0;
+		editor.load({ name: 'Another' }, { ...base });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(server.draft.name).toBe('Mine');
+		expect(editor.draft.name).toBe('Another');
+	});
+
+	it('someone_picked_here_stays_on_their_milestone_when_the_plan_changed_there', async () => {
+		const { editor, server, other } = stored({ name: 'A' });
+		other({
+			template_id: 't1',
+			milestones: [
+				{ name: 'Modelling', kind: 'internal' },
+				{ name: 'Retopo', kind: 'internal' },
+				{ name: 'Lighting', kind: 'internal' },
+				{ name: 'Final delivery', kind: 'delivery' }
+			]
+		});
+		editor.change(setPeople(editor.draft, 1, ['neha'], editor.preview));
+		await vi.advanceTimersByTimeAsync(SAVE_PAUSE_MS);
+		expect(server.draft.milestones?.map((m) => [m.name, m.people ?? []])).toEqual([
+			['Modelling', []],
+			['Retopo', []],
+			['Lighting', ['neha']],
+			['Final delivery', []]
+		]);
+		expect(editor.kept).toBe('');
 	});
 
 	it('a_page_begun_by_hand_is_handed_to_the_helper_and_an_empty_one_is_not', async () => {

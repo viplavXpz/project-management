@@ -215,8 +215,21 @@ impl Plan {
     }
 
     /// Write the plan into `draft`, and its marks into `marks`.
-    fn store(mut self, draft: &mut ProjectDraft, marks: &mut BTreeSet<String>) {
+    fn store(
+        mut self,
+        draft: &mut ProjectDraft,
+        marks: &mut BTreeSet<String>,
+        templates: &[db::templates::Template],
+    ) {
         marks.retain(|m| !m.starts_with("milestones"));
+        // People are kept by their row's place, so the template is named with them: the studio's
+        // usual one may be another tomorrow, and their places other milestones.
+        if !self.own
+            && draft.template_id.is_none()
+            && self.rows.iter().any(|r| !r.people.is_empty())
+        {
+            draft.template_id = effective(None, templates).map(Some);
+        }
         if self.own {
             self.rows.retain(|r| !r.added || !r.people.is_empty());
             // The delivery is last.
@@ -224,10 +237,11 @@ impl Plan {
             if at < self.rows.len() {
                 let mut d = self.rows.remove(at);
                 // Its day is the draft's delivery date, said once: so moving that moves it.
-                if draft.delivery_date.is_some() {
-                    d.start = d.start.filter(|x| Some(*x) != draft.delivery_date);
-                    d.end = d.end.filter(|x| Some(*x) != draft.delivery_date);
+                if draft.delivery_date.is_none() && d.end.is_some() {
+                    draft.delivery_date = d.end;
+                    marks.insert("delivery_date".into());
                 }
+                (d.start, d.end) = (None, None);
                 self.rows.push(d);
             }
         }
@@ -662,6 +676,7 @@ impl Changing<'_> {
                     .collect();
                 let fresh = fields(&self.base.draft).is_empty();
                 let rows = listed_rows(&plan, &ms, &kinds, fresh);
+                let rows = self.one_delivery(rows, &kinds);
                 if fresh {
                     plan.rows = rows;
                 } else {
@@ -681,8 +696,21 @@ impl Changing<'_> {
 
         // People.
         if asked.nobody {
+            let mut others = false;
             for r in &mut plan.rows {
-                r.people.clear();
+                // Someone the person put on it while the helper worked stays.
+                match &saved {
+                    Some((was, ..)) => {
+                        let before = was.exactly(&r.name).map(|i| &was.rows[i].people);
+                        r.people
+                            .retain(|id| before.is_none_or(|people| !people.contains(id)));
+                        others |= !r.people.is_empty();
+                    }
+                    None => r.people.clear(),
+                }
+            }
+            if others {
+                self.notes.push(kept_theirs("milestones"));
             }
         }
         if named.assignments.len() > MAX_MILESTONES {
@@ -810,7 +838,45 @@ impl Changing<'_> {
                 plan.rows.insert(if to > i { to - 1 } else { to }, row);
             }
         }
-        plan.store(&mut self.draft, &mut self.marks);
+        plan.store(&mut self.draft, &mut self.marks, templates);
+    }
+
+    /// A listed plan has one final delivery: the last of those said to be one, else the last whose
+    /// name reads like one. The others are work like any other, and a date of its own that is not
+    /// the draft's delivery date is said back, not used.
+    fn one_delivery(&mut self, mut rows: Vec<Row>, kind_given: &[bool]) -> Vec<Row> {
+        let said = |i: usize| kind_given.get(i).copied().unwrap_or(false);
+        let found: Vec<usize> = (0..rows.len())
+            .filter(|i| rows[*i].kind == MilestoneKind::Delivery)
+            .collect();
+        let keep = found
+            .iter()
+            .copied()
+            .rfind(|i| said(*i))
+            .or(found.last().copied());
+        let Some(keep) = keep else { return rows };
+        for i in found {
+            if i != keep {
+                rows[i].kind = MilestoneKind::Internal;
+                if said(i) {
+                    let n = note("final_delivery_stays", "milestones", &rows[i].name, vec![]);
+                    self.notes.push(n);
+                }
+            }
+        }
+        let own = rows[keep]
+            .end
+            .filter(|_| self.draft.delivery_date.is_some());
+        if own.is_some() && own != self.draft.delivery_date {
+            let n = note(
+                "final_delivery_stays",
+                "milestones",
+                &rows[keep].name,
+                vec![],
+            );
+            self.notes.push(n);
+        }
+        rows
     }
 
     fn add_milestone(&mut self, plan: &mut Plan, x: &NamedMilestoneChange, at: &str) {
@@ -855,11 +921,28 @@ impl Changing<'_> {
                 .map(|(i, p)| (p, self.marks.contains(&format!("client_people[{i}]"))))
                 .collect();
         self.marks.retain(|m| !m.starts_with("client_people"));
+        // Whether the person added or changed this one while the helper worked: then they stay.
+        let meanwhile = self.meanwhile;
+        let theirs = |p: &DraftClientPerson| {
+            meanwhile.is_some_and(|m| {
+                let same = |x: &DraftClientPerson| {
+                    words(&x.name) == words(&p.name) && x.contact.trim() == p.contact.trim()
+                };
+                !m.was.client_people.iter().any(same)
+            })
+        };
         if nobody {
-            list.clear();
+            list.retain(|(p, _)| theirs(p));
+            if !list.is_empty() {
+                self.notes.push(kept_theirs("client_people"));
+            }
         }
         for (i, name) in self.named.remove_client_people.iter().enumerate() {
             match client_named(&list, name) {
+                Some(k) if theirs(&list[k].0) => {
+                    let n = kept_theirs(&list[k].0.name);
+                    self.notes.push(n);
+                }
                 Some(k) => {
                     list.remove(k);
                 }

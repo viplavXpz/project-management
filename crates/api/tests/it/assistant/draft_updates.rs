@@ -559,6 +559,144 @@ async fn a_save_while_the_helper_works_loses_neither_side(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn what_the_person_added_meanwhile_is_not_cleared(pool: PgPool) {
+    let w = world(pool).await;
+    let (first, id) = first_draft(&w).await;
+    let n = w.h.gemini.requests().len();
+    w.h.gemini
+        .push(drafts(json!({ "clear": ["client_people", "people"] })));
+    w.h.gemini
+        .push_slow(say("Cleared."), Duration::from_millis(1500));
+    let message = chat(
+        &w.h,
+        &w.lena,
+        asked("Take everyone off", first["history"].clone()),
+    );
+    let edit = async {
+        while w.h.gemini.requests().len() < n + 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        save(&w, &id, |d| {
+            let dev = json!({ "name": "Dev Shah", "contact": "+91 98765 43210" });
+            d["client_people"].as_array_mut().unwrap().push(dev);
+            let lena = json!({ "row": 1, "people": [w.lena_id.as_uuid()] });
+            d["assignments"].as_array_mut().unwrap().push(lena);
+        })
+        .await
+    };
+    let ((status, body), _) = tokio::join!(message, edit);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = opened(&w, &id).await;
+    let clients = now["draft"]["client_people"].as_array().unwrap();
+    assert_eq!(clients.len(), 1, "{now}");
+    assert_eq!(clients[0]["name"], "Dev Shah");
+    assert_eq!(names(&now)[0], row("Modelling", &[]));
+    assert_eq!(names(&now)[1], row("Layout review", &["Lena Fernandes"]));
+    assert_eq!(
+        codes(&now["notes"]),
+        ["changed_meanwhile", "changed_meanwhile"]
+    );
+}
+
+/// People are kept by their row's place, so a draft with people on it names its template: the
+/// studio's usual one changing does not move them to other milestones.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn people_stay_on_their_milestones_when_the_usual_template_changes(pool: PgPool) {
+    let w = world(pool).await;
+    let res =
+        w.h.call(
+            Method::POST,
+            "/api/templates",
+            Some(&w.lena),
+            Some(json!({ "name": "Short social", "items": [
+                { "name": "Animation", "kind": "internal", "length_days": 4 },
+                { "name": "Final delivery", "kind": "delivery", "length_days": 1 }
+            ]})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let used = async |name: &str| {
+        sqlx::query(
+            "update app.milestone_templates set last_used_at = clock_timestamp() where name = $1",
+        )
+        .bind(name)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    };
+    used("Product film").await;
+    let mut args = kestrel_args();
+    args.as_object_mut().unwrap().remove("template");
+    w.h.gemini.push(drafts(args));
+    w.h.gemini.push(say("Drafted."));
+    let (_, first) = chat(&w.h, &w.lena, asked(KESTREL, json!([]))).await;
+    let id = first["draft"]["id"].as_str().unwrap().to_string();
+    used("Short social").await;
+    follow_up(&w, &first, "two rounds", json!({ "round_limit": 2 })).await;
+    let now = opened(&w, &id).await;
+    assert_eq!(names(&now)[0], row("Modelling", &["Asha Rao"]), "{now}");
+    let marks = now["helper_fields"].as_array().unwrap();
+    assert!(!marks.contains(&json!("template_id")), "nobody named it");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_listed_plan_has_one_final_delivery_on_the_delivery_date(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.gemini.push(drafts(json!({
+        "company": "Kestrel Foods", "name": "Stills",
+        "milestones": [
+            { "name": "Modelling", "people": ["Asha"] },
+            { "name": "Delivery of stills" },
+            { "name": "Final delivery", "end": "2027-02-26" }
+        ]
+    })));
+    w.h.gemini.push(say("Drafted."));
+    let (_, body) = chat(
+        &w.h,
+        &w.lena,
+        asked("Stills for Kestrel, final delivery 26 Feb 2027", json!([])),
+    )
+    .await;
+    let id = body["draft"]["id"].as_str().unwrap().to_string();
+    let now = opened(&w, &id).await;
+    let kinds: Vec<&str> = now["draft"]["milestones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["internal", "internal", "delivery"]);
+    assert_eq!(now["draft"]["delivery_date"], "2027-02-26");
+    assert_eq!(now["preview"]["ready"], true, "{now}");
+    // The delivery date moves it: the row holds no day of its own.
+    save(&w, &id, |d| d["delivery_date"] = json!("2027-03-05")).await;
+    assert_eq!(opened(&w, &id).await["preview"]["ready"], true);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_projects_in_one_message_are_not_both_said_to_be_made(pool: PgPool) {
+    let w = world(pool).await;
+    let one = json!({ "company": "Kestrel Foods", "name": "Spring film" });
+    let two = json!({ "new_project": true, "company": "Kestrel Foods", "name": "Autumn film" });
+    w.h.gemini.push(drafts(one));
+    w.h.gemini.push(drafts(two));
+    w.h.gemini.push(say("Spring film is drafted. Autumn next?"));
+    let (_, body) = chat(
+        &w.h,
+        &w.lena,
+        asked(
+            "Set up Spring film and Autumn film for Kestrel Foods",
+            json!([]),
+        ),
+    )
+    .await;
+    let told = results(&w.h.gemini.requests()[2], "draft_project");
+    assert_eq!(told[1]["error"], "one_project_per_message");
+    let id = body["draft"]["id"].as_str().unwrap().to_string();
+    assert_eq!(opened(&w, &id).await["draft"]["name"], "Spring film");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_page_begun_by_hand_is_what_the_helper_goes_on_from(pool: PgPool) {
     let w = world(pool).await;
     let company: Uuid = sqlx::query_scalar("select id from app.companies where name = $1")

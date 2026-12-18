@@ -43,6 +43,13 @@ export class Describer {
 		this.#ready = ready;
 	}
 
+	/** Another project on the page: the conversation about the last one is over. */
+	reset(): void {
+		this.#wire = [];
+		this.reply = '';
+		this.failed = false;
+	}
+
 	/** Send what is typed. True when the helper answered. */
 	async send(): Promise<boolean> {
 		const text = this.text.trim();

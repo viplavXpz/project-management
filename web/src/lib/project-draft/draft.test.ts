@@ -140,6 +140,12 @@ describe('editing the plan', () => {
 		expect(d.assignments).toEqual([{ row: 2, people: ['u4'] }]);
 	});
 
+	it('people_on_a_templates_plan_name_the_template', () => {
+		expect(setPeople({}, 0, ['u1'], preview())).toEqual({ assignments: [{ row: 0, people: ['u1'] }], template_id: 't-film' });
+		expect(setPeople({}, 0, [], preview()).template_id).toBeUndefined();
+		expect(setPeople({ template_id: null }, 0, ['u1'], preview({ template: undefined })).template_id).toBeNull();
+	});
+
 	it('suggestions_are_taken_in_one_press', () => {
 		const d: ProjectDraft = { delivery_date: '2026-12-18', assignments: [{ row: 1, people: ['u1'] }] };
 		expect(accept(d, { code: 'later_delivery', field: 'delivery_date', date: '2027-01-08' }).delivery_date).toBe('2027-01-08');
@@ -235,6 +241,8 @@ describe('the person’s own milestones', () => {
 		expect(planEdited({}, preview())).toBe(false);
 		expect(planEdited(pinPlan({}, preview()), preview())).toBe(false);
 		expect(planEdited(own, preview({ template: undefined }))).toBe(true);
+		// Before its preview is back, too.
+		expect(planEdited(own, preview())).toBe(true);
 		expect(planEdited({ assignments: [{ row: 0, people: ['u'] }] }, preview())).toBe(true);
 		expect(planEdited({ template_id: null, milestones: [{ name: 'Final delivery', kind: 'delivery' }] }, preview({ template: undefined }))).toBe(false);
 		expect(planEdited({ template_id: null, milestones: [{ name: 'X', kind: 'internal' }] }, preview({ template: undefined }))).toBe(true);

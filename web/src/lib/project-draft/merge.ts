@@ -4,7 +4,7 @@
  * part. Where both changed the same part, what is on the screen stays and the part is named, so
  * the page can say so: nothing goes in silence. Pure, so the unit tests run it in Node.
  */
-import { isBlankPerson, peopleOn, requestOf, type DraftClientPerson, type DraftMilestone, type ProjectDraft } from './draft';
+import { isBlankPerson, peopleOn, requestOf, type DraftClientPerson, type DraftMilestone, type DraftPlanRow, type ProjectDraft } from './draft';
 
 /** A draft as it is stored: what Create would send, without the stored draft's own id. */
 export function storable(d: ProjectDraft): ProjectDraft {
@@ -40,39 +40,58 @@ export interface Merged {
 const PLAN = ['template_id', 'milestones', 'assignments'] as const;
 const LISTS = new Set<string>([...PLAN, 'client_people', 'helper_draft_id']);
 
-/** `mine` (the screen) and `theirs` (what is stored now), both made from `base`. */
-export function mergeDrafts(base: ProjectDraft, mine: ProjectDraft, theirs: ProjectDraft): Merged {
+/** The rows of a plan that is still its template's: its draft holds none, only people by their place. */
+export type TemplateRows = Pick<DraftPlanRow, 'name' | 'kind'>[];
+
+/**
+ * `mine` (the screen) and `theirs` (what is stored now), both made from `base`. `templateRows`
+ * gives the milestones of a side whose plan is its template's (null: not known).
+ */
+export function mergeDrafts(base: ProjectDraft, mine: ProjectDraft, theirs: ProjectDraft, templateRows: (d: ProjectDraft) => TemplateRows | null = () => null): Merged {
 	const [b, m, t] = [base, mine, theirs] as Record<string, unknown>[];
 	const out: Record<string, unknown> = {};
 	const kept: string[] = [];
 	for (const key of new Set([...Object.keys(b), ...Object.keys(m), ...Object.keys(t)])) {
 		if (LISTS.has(key)) continue;
-		const side = same(m[key], b[key], key) ? t : m;
-		if (side === m && !same(t[key], b[key], key) && !same(m[key], t[key], key)) kept.push(key);
+		// The same on both sides is the screen's as it is typed, its spaces too.
+		const alike = same(m[key], t[key], key);
+		const side = !alike && same(m[key], b[key], key) ? t : m;
+		if (side === m && !alike && !same(t[key], b[key], key)) kept.push(key);
 		if (side[key] !== undefined) out[key] = side[key];
 	}
 	const people = mergePeople(base.client_people ?? [], mine.client_people ?? [], theirs.client_people ?? []);
-	if (people.length > 0) out.client_people = people;
-	const plan = mergePlan(base, mine, theirs);
+	if (people.list.length > 0) out.client_people = people.list;
+	if (people.clash) kept.push('client_people');
+	const plan = mergePlan(base, mine, theirs, templateRows);
 	Object.assign(out, plan.draft);
 	return { draft: out as ProjectDraft, kept: [...kept, ...plan.kept] };
 }
 
 /** Both sides' people at the client: the screen's, and those the other side added. */
-function mergePeople(base: DraftClientPerson[], mine: DraftClientPerson[], theirs: DraftClientPerson[]): DraftClientPerson[] {
-	if (same(mine, base)) return theirs;
-	if (same(theirs, base) || same(mine, theirs)) return mine;
+function mergePeople(base: DraftClientPerson[], mine: DraftClientPerson[], theirs: DraftClientPerson[]): { list: DraftClientPerson[]; clash: boolean } {
+	if (same(mine, theirs)) return { list: mine, clash: false };
+	if (same(mine, base)) return { list: theirs, clash: false };
+	if (same(theirs, base)) return { list: mine, clash: false };
 	const who = (p: DraftClientPerson) => p.name.trim().toLowerCase();
 	const find = (list: DraftClientPerson[], p: DraftClientPerson) => list.find((x) => who(x) === who(p));
+	let clash = false;
 	// Each of mine, with the other side's change to them when I made none; one they removed goes.
-	const out = mine.flatMap((p) => {
+	const list = mine.flatMap((p) => {
 		const before = find(base, p);
 		const there = find(theirs, p);
-		if (!before || !same(p, before)) return [p];
-		return there ? [there] : [];
+		if (before && same(p, before)) return there ? [there] : [];
+		// Mine is new or changed: it stays, over another change to the same person.
+		if (before ? !same(there, before) && !same(there, p) : there && !same(there, p)) clash = true;
+		return [p];
 	});
-	for (const p of theirs) if (!isBlankPerson(p) && !find(base, p) && !find(out, p)) out.push(p);
-	return out;
+	for (const p of theirs) {
+		if (isBlankPerson(p) || find(list, p)) continue;
+		const before = find(base, p);
+		if (!before) list.push(p);
+		// Taken out (or renamed) here, changed there.
+		else if (!same(p, before) && !find(mine, p)) clash = true;
+	}
+	return { list, clash };
 }
 
 const planOf = (d: ProjectDraft): ProjectDraft => {
@@ -99,40 +118,86 @@ function peopleByRow(d: ProjectDraft): string[][] {
 	return rows;
 }
 
-function mergePlan(base: ProjectDraft, mine: ProjectDraft, theirs: ProjectDraft): Merged {
+/** A milestone with everything that is its own. */
+interface Row {
+	name: string;
+	kind: DraftMilestone['kind'];
+	length_days?: number | null;
+	dates: { start?: string | null; end?: string | null };
+	people: string[];
+}
+const keyOf = (r: { name: string; kind: string }) => JSON.stringify([r.name.trim().toLowerCase(), r.kind]);
+
+/** A plan as milestones that hold their own people; null when its rows are a template's we do not know. */
+function rowsOf(d: ProjectDraft, templateRows: (d: ProjectDraft) => TemplateRows | null): Row[] | null {
+	const rows: (DraftMilestone | TemplateRows[number])[] | null = d.milestones ?? templateRows(d);
+	if (!rows) return null;
+	const own = rows.map((r, i): Row => {
+		const m = d.milestones ? (r as DraftMilestone) : null;
+		return { name: r.name, kind: r.kind, length_days: m?.length_days, dates: { start: m?.start, end: m?.end }, people: [...peopleOn(d, i)].sort() };
+	});
+	// The final delivery the server adds has a place after the draft's own rows.
+	const last = peopleOn(d, rows.length);
+	if (d.milestones && last.length > 0 && !rows.some((r) => r.kind === 'delivery')) own.push({ name: 'Final delivery', kind: 'delivery', dates: {}, people: [...last].sort() });
+	return own;
+}
+
+/**
+ * Both plans changed. When at most one side changed which milestones there are (or their order),
+ * the other side's dates and people go to the same milestones there, found by name and never by
+ * place. Otherwise the screen's plan stays, and it is said.
+ */
+function mergePlan(base: ProjectDraft, mine: ProjectDraft, theirs: ProjectDraft, templateRows: (d: ProjectDraft) => TemplateRows | null): Merged {
 	if (samePlan(mine, base)) return { draft: planOf(theirs), kept: [] };
 	if (samePlan(theirs, base) || samePlan(mine, theirs)) return { draft: planOf(mine), kept: [] };
 	const conflict: Merged = { draft: planOf(mine), kept: ['milestones'] };
-	// The same milestones on both sides (a plan still the template's has no rows of its own): each
-	// row's dates and people are put together.
-	const shape = (d: ProjectDraft) => d.milestones && JSON.stringify(d.milestones.map((m) => [m.name.trim(), m.kind]));
-	const shapes = new Set([base, mine, theirs].map(shape).filter(Boolean));
-	const templates = new Set([base, mine, theirs].map((d) => d.template_id).filter((x) => x !== undefined));
-	if (shapes.size > 1 || templates.size > 1) return conflict;
+	const [b, m, t] = [base, mine, theirs].map((d) => rowsOf(d, templateRows));
+	if (!b || !m || !t) return conflict;
+	const shape = (rows: Row[]) => rows.map(keyOf).join();
+	const restructured = shape(t) !== shape(b);
+	if (restructured && shape(m) !== shape(b) && shape(m) !== shape(t)) return conflict;
+	// The side whose milestones stand, and the one whose dates and people go onto them.
+	const [stands, other] = shape(m) === shape(b) ? [t, m] : [m, t];
+	const sideOf = stands === t ? theirs : mine;
+	const one = (rows: Row[], key: string) => {
+		const found = rows.filter((r) => keyOf(r) === key);
+		return found.length === 1 ? found[0] : null;
+	};
 	let clash = false;
-	const pick = <T>(b: T, m: T, t: T): T => {
-		if (same(m, b)) return t;
-		if (!same(t, b) && !same(m, t)) clash = true;
-		return m;
-	};
-	const sides = [base, mine, theirs] as const;
-	const rows = (mine.milestones ?? theirs.milestones ?? base.milestones)?.map((row, i): DraftMilestone => {
-		const dates = sides.map((d) => ({ start: d.milestones?.[i]?.start, end: d.milestones?.[i]?.end }));
-		const { start, end } = pick(dates[0], dates[1], dates[2]);
-		return { name: row.name, kind: row.kind, ...(row.length_days != null ? { length_days: row.length_days } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}) };
-	});
-	const count = Math.max(rows?.length ?? 0, ...sides.map((d) => peopleByRow(d).length));
-	const assignments = Array.from({ length: count }, (_, i) => {
-		const [b, m, t] = sides.map((d) => [...peopleOn(d, i)].sort());
-		return { row: i, people: pick(b, m, t) };
-	}).filter((a) => a.people.length > 0);
-	const template = [mine, theirs, base].map((d) => d.template_id).find((x) => x !== undefined);
-	return {
-		draft: {
-			...(template !== undefined ? { template_id: template } : {}),
-			...(rows ? { milestones: rows } : {}),
-			...(assignments.length > 0 ? { assignments } : {})
-		},
-		kept: clash ? ['milestones'] : []
-	};
+	const rows = stands.map((r) => ({ ...r }));
+	for (const [i, o] of other.entries()) {
+		// The same milestones on every side are told apart by their place; else by a name only one has.
+		const aligned = shape(stands) === shape(other) && shape(b) === shape(other);
+		const before = aligned ? b[i] : one(b, keyOf(o));
+		const here = aligned ? rows[i] : one(other, keyOf(o)) && one(rows, keyOf(o));
+		for (const part of ['dates', 'people'] as const) {
+			if (before ? same(o[part], before[part]) : same(o[part], part === 'dates' ? {} : [])) continue;
+			// Changed on a milestone the other side does not have: the screen's plan is kept whole.
+			if (!here) {
+				if (other === m) return conflict;
+				clash = true;
+			} else if (before && !same(here[part], before[part]) && !same(here[part], o[part])) {
+				clash = true;
+				if (other === m) Object.assign(here, { [part]: o[part] });
+			} else Object.assign(here, { [part]: o[part] });
+		}
+	}
+	const template = [sideOf, mine, theirs, base].map((d) => d.template_id).find((x) => x !== undefined);
+	const kept = clash ? ['milestones'] : [];
+	const named = template !== undefined ? { template_id: template } : {};
+	if (!sideOf.milestones && !rows.some((r) => r.dates.start || r.dates.end)) {
+		const assignments = rows.flatMap((r, row) => (r.people.length > 0 ? [{ row, people: r.people }] : []));
+		return { draft: { ...named, ...(assignments.length > 0 ? { assignments } : {}) }, kept };
+	}
+	const milestones = rows.map(
+		(r): DraftMilestone => ({
+			name: r.name,
+			kind: r.kind,
+			...(r.length_days != null ? { length_days: r.length_days } : {}),
+			...(r.dates.start ? { start: r.dates.start } : {}),
+			...(r.dates.end ? { end: r.dates.end } : {}),
+			...(r.people.length > 0 ? { people: r.people } : {})
+		})
+	);
+	return { draft: { ...named, milestones }, kept };
 }

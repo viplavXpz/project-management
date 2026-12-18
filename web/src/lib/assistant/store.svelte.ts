@@ -115,7 +115,8 @@ export class Assistant {
 		this.busy = true;
 		try {
 			const context = this.#deps.context();
-			const open = this.#screen ? await this.#screen.ready().catch(() => null) : null;
+			const screen = this.#screen;
+			const open = screen ? await screen.ready().catch(() => null) : null;
 			const res = await this.#deps.call('POST', '/api/assistant/chat', {
 				context: open ? { ...context, draftId: open } : context,
 				history: this.#wire,
@@ -135,7 +136,8 @@ export class Assistant {
 			};
 			if (epoch !== this.#epoch) return false;
 			this.#wire = answer.history ?? [];
-			const onPage = answer.draft ? ((await this.#screen?.drafted(answer.draft).catch(() => false)) ?? false) : false;
+			// Only the screen this question went from: one opened meanwhile is about something else.
+			const onPage = answer.draft && screen && screen === this.#screen ? await screen.drafted(answer.draft).catch(() => false) : false;
 			if (epoch !== this.#epoch) return false;
 			const made = answer.card ? new CardRun(answer.card, this.#deps.call) : null;
 			// A newer card replaces an earlier open one (the server cancels it); one that asked a

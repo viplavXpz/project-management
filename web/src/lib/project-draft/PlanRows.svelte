@@ -202,7 +202,7 @@
 								placeholder={named(i).length > 0 ? 'Add someone' : 'Choose people'}
 								values={named(i)}
 								options={optionsFor(r)}
-								onValueChange={(v) => editor.change(setPeople(editor.draft, i, v as string[]))}
+								onValueChange={(v) => editor.change(setPeople(editor.draft, i, v as string[], preview))}
 							/>
 							{#if others.length > 0}<span class="quiet" data-testid="row-also">Also on it: {others.map((p) => p.name).join(', ')}</span>{/if}
 						{:else}
@@ -220,7 +220,7 @@
 							{#if offers.length > 0}
 								<p class="offers">
 									{#each offers as s, k (`${s.code}-${s.user_id ?? k}`)}
-										<button type="button" class="btn quiet small" disabled={!editable} onclick={() => editor.change(accept(editor.draft, s))}>
+										<button type="button" class="btn quiet small" disabled={!editable} onclick={() => editor.change(accept(editor.draft, s, preview))}>
 											<span>{suggestionLabel(s, today)}{#if suggestionNote(s)}<span class="note">{`, ${suggestionNote(s)}`}</span>{/if}</span>
 										</button>
 									{/each}

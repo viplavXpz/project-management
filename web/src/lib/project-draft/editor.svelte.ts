@@ -17,15 +17,17 @@
  * **The plan's rows** have a key each (`rows`), which goes with a row when it is renamed or moved:
  * a field being typed in stays the same field when an answer comes.
  */
-import { about, onRows, onScreen, requestOf, type DraftIssue, type DraftPlanRow, type DraftPreview, type DraftSuggestion, type PlanEdit, type ProjectDraft } from './draft';
+import { about, onRows, onScreen, planMatches, requestOf, type DraftIssue, type DraftPlanRow, type DraftPreview, type DraftSuggestion, type PlanEdit, type ProjectDraft } from './draft';
 import { filledByHelper, fillOf, moveFill, partName, type HelperDraft, type HelperFill } from './helper';
-import { mergeDrafts, same, storable } from './merge';
+import { mergeDrafts, same, storable, type TemplateRows } from './merge';
 
 /** How long typing pauses before the preview is asked, in ms. */
 export const TYPING_PAUSE_MS = 400;
 
 /** How long after the last edit the stored draft is saved, in ms. */
 export const SAVE_PAUSE_MS = 900;
+/** How long after a save that failed (offline, a server error) it is tried again, in ms. */
+export const SAVE_RETRY_MS = 5000;
 /** How often one save is tried again after someone else wrote the draft first. */
 const SAVE_TRIES = 4;
 
@@ -82,7 +84,10 @@ export class DraftEditor {
 	#keys = $state<string[]>([]);
 	#shown = $state<string[]>([]);
 	#nextKey = 1;
-	/** The stored draft open here, and what it held when last read or saved. */
+	/** The template's milestones as last previewed for a plan that held none of its own, and the template. */
+	#templateRows: { id: string | null; usual: boolean; rows: TemplateRows } | null = null;
+	#gone = false;
+	/** The stored draft open here, and what it held when last read or saved (one object per draft opened). */
 	#stored: { id: string; version: number; base: ProjectDraft } | null = null;
 	#store: DraftStore | null;
 	#saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -110,6 +115,16 @@ export class DraftEditor {
 		this.#openStored(this.helper);
 		this.#keys = this.#fresh(this.#planLength());
 		this.#shown = [...this.#keys];
+		this.#rememberTemplate(this.draft, this.preview);
+	}
+
+	#rememberTemplate(draft: ProjectDraft, preview: DraftPreview | null): void {
+		if (draft.milestones || !preview || !planMatches(draft, preview)) return;
+		const id = preview.template?.id ?? null;
+		const before = this.#templateRows;
+		// The usual one stays known as that once the draft names it (people were put on it).
+		const usual = draft.template_id === undefined || (!!before?.usual && before.id === id);
+		this.#templateRows = { id, usual, rows: preview.plan.map(({ name, kind }) => ({ name, kind })) };
 	}
 
 	#openStored(helper: HelperFill | null): void {
@@ -181,6 +196,7 @@ export class DraftEditor {
 		this.#openStored(helper);
 		this.#keys = this.#fresh(this.#planLength());
 		this.#shown = [...this.#keys];
+		this.#rememberTemplate(draft, preview);
 		if (preview) this.clientRows = requestOf(draft).clientRows;
 		else void this.refresh();
 	}
@@ -192,16 +208,33 @@ export class DraftEditor {
 	adopt(h: HelperDraft): void {
 		const theirs = storable(h.draft);
 		const was = this.rows;
-		const { draft, kept } = mergeDrafts(this.#stored?.base ?? {}, storable($state.snapshot(this.draft) as ProjectDraft), theirs);
-		const screen = this.draft.client_people ?? [];
+		const mine = $state.snapshot(this.draft) as ProjectDraft;
+		const seen = this.#templateRows;
+		const { draft, kept } = mergeDrafts(this.#stored?.base ?? {}, storable(mine), theirs, (d) => {
+			if (same(d, theirs)) return h.preview.plan;
+			const usual = d.template_id === undefined;
+			return seen && (usual ? seen.usual || seen.id === (h.preview.template?.id ?? null) : d.template_id === seen.id) ? seen.rows : null;
+		});
+		const screen = mine.client_people ?? [];
 		const people = draft.client_people ?? [];
 		// The empty row ready to fill stays, unless the helper's people took its place.
 		const empty = screen.filter((p) => !p.name.trim() && !p.contact.trim());
 		const keepEmpty = people.length === 0 || screen.length > empty.length;
-		this.draft = { ...draft, client_people: keepEmpty ? [...people, ...empty] : people, helper_draft_id: h.id };
-		const fill = fillOf(h);
-		this.helper = kept.includes('milestones') ? { ...fill, fields: fill.fields.filter((f) => !f.startsWith('milestones')) } : fill;
-		this.#stored = { id: h.id, version: h.version, base: theirs };
+		// Nobody changed them: the rows stay as they are on the screen, spaces being typed and all.
+		const untouched = same(people, storable(mine).client_people);
+		this.draft = { ...draft, client_people: untouched ? screen : keepEmpty ? [...people, ...empty] : people, helper_draft_id: h.id };
+		// The marks are by the stored rows' places: each goes to its milestone's place here.
+		const there = h.draft.milestones ?? h.preview.plan;
+		const place = (name: string) => {
+			const found = there.flatMap((r, i) => (r.name.trim() === name.trim() ? [i] : []));
+			return found.length === 1 ? found[0] : null;
+		};
+		const own = draft.milestones;
+		const order = own?.map((m) => place(m.name));
+		const moved = !!own && (own.length !== there.length || own.some((m, i) => m.name.trim() !== there[i].name.trim()));
+		this.helper = moved && order ? moveFill(fillOf(h), order) : fillOf(h);
+		if (this.#stored?.id === h.id) Object.assign(this.#stored, { version: h.version, base: theirs });
+		else this.#stored = { id: h.id, version: h.version, base: theirs };
 		const parts = [...new Set(kept.map(partName))];
 		this.kept = parts.length > 0 ? `This draft was changed somewhere else too. What you have here was kept: ${parts.join(', ')}.` : '';
 		this.refused = [];
@@ -222,6 +255,7 @@ export class DraftEditor {
 			this.clientRows = requestOf($state.snapshot(this.draft) as ProjectDraft).clientRows;
 			this.#keys = this.#grown(this.#keys, this.#planLength());
 			this.#shown = [...this.#keys];
+			this.#rememberTemplate(this.draft, this.preview);
 		} else {
 			void this.refresh();
 			this.#saveSoon();
@@ -267,10 +301,11 @@ export class DraftEditor {
 			if (asked !== this.#asked) return;
 			this.preview = preview;
 			this.clientRows = clientRows;
-			// Nothing was changed since it was asked (a change asks again, and this answer is dropped):
-			// its rows are the draft's, one key each, the added final delivery's last.
+			// The rows are still those asked about (adding, removing or moving one asks again at once,
+			// and this answer is dropped): one key each, the added final delivery's last.
 			this.#shown = this.#grown(keys, preview.plan.length);
 			this.#keys = [...this.#shown];
+			this.#rememberTemplate(body, preview);
 			this.stale = false;
 		} catch {
 			if (asked === this.#asked && !abort.signal.aborted) this.stale = true;
@@ -312,6 +347,7 @@ export class DraftEditor {
 
 	destroy(): void {
 		this.#saveNow();
+		this.#gone = true;
 		this.#cancel();
 	}
 
@@ -332,10 +368,10 @@ export class DraftEditor {
 		return !!this.#stored && !same(storable($state.snapshot(this.draft) as ProjectDraft), this.#stored.base);
 	}
 
-	#saveSoon(): void {
-		if (!this.#stored || !this.#store) return;
+	#saveSoon(pause = SAVE_PAUSE_MS): void {
+		if (!this.#stored || !this.#store || this.#gone) return;
 		this.#cancelSave();
-		this.#saveTimer = setTimeout(() => void this.flush(), SAVE_PAUSE_MS);
+		this.#saveTimer = setTimeout(() => void this.flush(), pause);
 	}
 
 	#cancelSave(): void {
@@ -343,12 +379,25 @@ export class DraftEditor {
 		this.#saveTimer = null;
 	}
 
-	/** Leaving: what is not saved yet goes now, and nobody waits for it. */
+	/** Leaving this draft: what is not saved yet goes now (after a save still running), and nobody waits for it. */
 	#saveNow(): void {
-		const waiting = this.#saveTimer !== null;
 		this.#cancelSave();
-		if (!waiting || !this.#dirty() || !this.#stored || !this.#store) return;
-		void this.#store.save(this.#stored.id, this.#body()).catch(() => null);
+		const at = this.#stored;
+		const store = this.#store;
+		if (!at || !store || this.#gone || !this.#dirty()) return;
+		const last = this.#body();
+		const running = this.#saving;
+		void (async () => {
+			await running;
+			let res = await store.save(at.id, { ...last, version: at.version });
+			if (res.status !== 409) return;
+			// Written by someone else in between: both sides are put together, as `adopt` does.
+			const read = await store.read(at.id);
+			if (!read.ok) return;
+			const now = (await read.json()) as HelperDraft;
+			const { draft } = mergeDrafts(at.base, last.draft, storable(now.draft));
+			res = await store.save(at.id, { version: now.version, draft, helper_fields: now.helper_fields });
+		})().catch(() => null);
 	}
 
 	#body(): StoredBody {
@@ -367,7 +416,10 @@ export class DraftEditor {
 		if (!this.#stored || !this.#store || !this.#dirty()) return true;
 		const run = this.#save(this.#store).finally(() => (this.#saving = null));
 		this.#saving = run;
-		return run;
+		const saved = await run;
+		// It could not go just now: again in a while, or with the next edit.
+		if (!saved && this.#saveTimer === null && this.#dirty()) this.#saveSoon(SAVE_RETRY_MS);
+		return saved;
 	}
 
 	async #save(store: DraftStore): Promise<boolean> {
@@ -377,14 +429,14 @@ export class DraftEditor {
 			if (!this.#dirty()) return true;
 			const body = this.#body();
 			const res = await store.save(at.id, body).catch(() => null);
-			// Another draft was opened here meanwhile.
-			if (this.#stored !== at) return false;
 			if (res?.ok) {
 				const saved = (await res.json().catch(() => null)) as { version?: number } | null;
-				if (this.#stored !== at || !saved?.version) return false;
-				this.#stored = { id: at.id, version: saved.version, base: body.draft };
-				continue;
+				if (!saved?.version) return false;
+				Object.assign(at, { version: saved.version, base: body.draft });
 			}
+			// Another draft was opened here meanwhile.
+			if (this.#stored !== at) return false;
+			if (res?.ok) continue;
 			const code = res?.status === 409 ? ((await res.json().catch(() => null)) as { error?: string } | null)?.error : undefined;
 			if (code === 'draft_changed') {
 				// Written since it was read here: both sides are put together, then saved.
@@ -431,7 +483,7 @@ export class DraftEditor {
 		const now = res?.ok ? ((await res.json().catch(() => null)) as HelperDraft | null) : null;
 		if (!now || (this.#stored && this.#stored.id !== id)) return false;
 		// A save that ended since took this in already.
-		if (!this.#stored || now.version >= this.#stored.version) this.adopt(now);
+		if (!this.#stored || now.version > this.#stored.version) this.adopt(now);
 		return true;
 	}
 

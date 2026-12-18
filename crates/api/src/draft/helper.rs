@@ -107,12 +107,21 @@ pub async fn run(
         }
     };
     let another = named.new_project == Some(true);
+    // A new draft said again, fixed, is the same project; another name is another one.
+    let name = |n: Option<&str>| n.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
+    let other_name = before.is_some_and(|t| {
+        let (made, asked) = (
+            name(t.working.draft.name.as_deref()),
+            name(named.name.as_deref()),
+        );
+        made.is_some() && asked.is_some() && made != asked
+    });
     let (open, base, mut changes) = match before {
-        // This message changed the open draft: another project would leave that change behind.
-        Some(t) if another && t.open.is_some() => {
+        // This message made or changed a draft: another project would leave that behind.
+        Some(t) if another && (t.open.is_some() || other_name) => {
             return Ok(Err(json!({
                 "error": "one_project_per_message",
-                "why": "This message changed the open draft. Tell the person what changed, and that you can set up the other project next.",
+                "why": "One message sets up one project, and this one has its draft. Tell the person about it, and that you can set up the other project next.",
             })));
         }
         Some(t) if !another => (t.open.clone(), t.working.clone(), t.changes.clone()),
