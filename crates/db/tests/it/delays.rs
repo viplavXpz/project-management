@@ -159,7 +159,7 @@ impl W {
         sqlx::query(
             "insert into app.client_delay_flags (studio_id, project_id, milestone_id, expected_on, \
                  arrived_on, note, source, created_at, version_id) \
-             values ($1, $2, $3, $4, $5, '', 'auto', now(), $6)",
+             values ($1, $2, $3, $4, $5, '', 'auto', $7, $6)",
         )
         .bind(self.s.id.as_uuid())
         .bind(self.p.as_uuid())
@@ -167,6 +167,7 @@ impl W {
         .bind(d(1, 4))
         .bind(arrived)
         .bind(version)
+        .bind(arrived.and_hms_opt(8, 0, 0).unwrap().and_utc())
         .execute(&self.db.admin)
         .await
         .unwrap();
@@ -708,14 +709,23 @@ impl W {
 
     /// "Move dates" on the client's late answer; what the screen said of the client's email.
     async fn move_for_the_late_answer(&self) -> bool {
-        let s = with_user(&self.db.app, self.lead, async |c| {
+        let all = with_user(&self.db.app, self.lead, async |c| {
             suggestions(c, self.p, d(1, 7)).await
         })
         .await
-        .unwrap()
-        .into_iter()
-        .find(|s| s.cause == Cause::ClientLate)
-        .expect("suggested");
+        .unwrap();
+        let Some(s) = all.iter().find(|s| s.cause == Cause::ClientLate) else {
+            let facts: serde_json::Value = sqlx::query_scalar(
+                "select jsonb_build_object( \
+                     'flags', (select jsonb_agg(to_jsonb(f)) from app.client_delay_flags f), \
+                     'sent', (select jsonb_agg(s.sent_at) from app.plan_snapshots s), \
+                     'steps', (select jsonb_agg(to_jsonb(m)) from app.milestones m))",
+            )
+            .fetch_one(&self.db.admin)
+            .await
+            .unwrap();
+            panic!("the late answer is suggested: {all:?} {facts}");
+        };
         let input = MoveInput {
             cause: Cause::ClientLate,
             subject: s.subject,

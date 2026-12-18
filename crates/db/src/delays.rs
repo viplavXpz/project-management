@@ -1430,13 +1430,21 @@ pub async fn decide_group(
     if requests.is_empty() {
         return Ok(GroupOutcome::NotFound);
     }
-    if lock_project(conn, project).await?.is_none() {
+    // The steps nobody agreed first, so that the agreed ones stay in order with them. A client may
+    // lock the project and move its steps only while the change window is open.
+    let locked = allowing_agreed_change(conn, async |c| {
+        if lock_project(c, project).await?.is_none() {
+            return Ok(false);
+        }
+        let now = crate::history::after_lock(c, project, now).await?;
+        if approve && group_is(c, group, &["pending", "approved"]).await? {
+            land_rest(c, project, group, by, now).await?;
+        }
+        Ok(true)
+    })
+    .await?;
+    if !locked {
         return Ok(GroupOutcome::NotFound);
-    }
-    let now = crate::history::after_lock(conn, project, now).await?;
-    // The steps nobody agreed first, so that the agreed ones stay in order with them.
-    if approve && group_is(conn, group, &["pending", "approved"]).await? {
-        allowing_agreed_change(conn, async |c| land_rest(c, project, group, by, now).await).await?;
     }
     use crate::date_changes::DecideOutcome as D;
     for id in &requests {
