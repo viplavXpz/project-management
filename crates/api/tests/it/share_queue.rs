@@ -1416,6 +1416,19 @@ async fn the_check_says_the_clients_day_and_the_wait(pool: PgPool) {
         .unwrap();
     let (_, check) = t.call(Method::GET, &uri, &t.w.lead_s, None).await;
     assert_eq!(check["feedback_due_on"], "2026-12-30");
+    // 0126: on hold, no day counts, so none is promised.
+    sqlx::query(
+        "insert into app.project_pauses (studio_id, project_id, paused_on, paused_at, paused_by) \
+         select studio_id, project_id, '2026-12-14', now(), created_by from app.versions \
+         where id = $1",
+    )
+    .bind(t.v)
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let (status, check) = t.call(Method::GET, &uri, &t.w.lead_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert!(check.get("feedback_due_on").is_none(), "{check}");
 }
 
 /// The Lead's ready row says where QC stands: who passed it, or that it was not checked.

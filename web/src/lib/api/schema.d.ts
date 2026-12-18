@@ -12466,9 +12466,9 @@ export interface components {
             /**
              * Format: date
              * @description The day the client's feedback would be due if it were shared when the wait is over (a day kept
-             *     by an earlier share wins).
+             *     by an earlier share wins). None while the project is on hold: no day counts then.
              */
-            feedback_due_on: string;
+            feedback_due_on?: string | null;
             /**
              * Format: int64
              * @description How long a share waits before the client gets it.
@@ -13915,6 +13915,8 @@ export interface components {
             no_text: boolean;
             /** Format: int32 */
             number?: number | null;
+            /** @description The project is on hold: "On hold", listed under Later, never Overdue. */
+            on_hold?: boolean;
             project: components["schemas"]["WorkProject"];
             recorded?: null | components["schemas"]["WorkFixRecorded"];
             status: components["schemas"]["CommentStatus"];

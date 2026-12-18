@@ -112,6 +112,8 @@ struct Delay {
     version: Option<Uuid>,
     expected_on: NaiveDate,
     arrived_on: NaiveDate,
+    /// Working days already moved or kept for that version (0127).
+    decided: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -143,9 +145,6 @@ struct Loaded {
     qc_passed: HashMap<Uuid, String>,
     extra: Vec<Extra>,
     delays: Vec<Delay>,
-    /// Working days already moved or kept for a late review version (0127).
-    decided: HashMap<Uuid, u32>,
-    pauses: HashMap<Uuid, Vec<domain::delays::PauseSpan>>,
     invited: Vec<Invited>,
     delivered_at: HashMap<Uuid, DateTime<Utc>>,
     /// The current studio note of each project (the notifier gets every studio's).
@@ -503,12 +502,12 @@ fn one_project(
         for d in loaded.delays.iter().filter(|d| d.project_id == x.id) {
             // 0127: the project page suggests the move for a review version; the row goes with
             // the suggestion (nothing left to decide: the days were moved while it was awaited).
-            if let Some(v) = d.version
+            if d.version.is_some()
                 && domain::delays::late_days(
                     d.expected_on,
                     d.arrived_on,
-                    loaded.pauses.get(&x.id).map_or(&[], Vec::as_slice),
-                    loaded.decided.get(&v).copied().unwrap_or(0),
+                    &f.pauses,
+                    u32::try_from(d.decided).unwrap_or(u32::MAX),
                     &day.cal,
                 ) == 0
             {
@@ -824,7 +823,10 @@ async fn rows(
     // date afterwards, or sending the plan again, settles them too; a flag a person wrote was their own decision.
     let delays: Vec<Delay> = sqlx::query_as(
         "select f.project_id, f.id as flag, f.milestone_id as milestone, \
-                m.name as milestone_name, f.version_id as version, f.expected_on, f.arrived_on \
+                m.name as milestone_name, f.version_id as version, f.expected_on, f.arrived_on, \
+                (select coalesce(sum(s.days), 0) from app.date_shifts s \
+                 where s.project_id = f.project_id and s.cause = 'client_late' \
+                   and s.subject_id = f.version_id) as decided \
          from app.client_delay_flags f left join app.milestones m on m.id = f.milestone_id \
          where f.project_id = any($1) and f.source = 'auto' and f.settled_at is null \
            and not exists (select 1 from app.date_change_requests r \
@@ -835,9 +837,6 @@ async fn rows(
     .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
-
-    let decided = crate::delays::decided_for_versions(&mut *conn, ids).await?;
-    let pauses = crate::delays::pause_spans(&mut *conn, Some(ids)).await?;
 
     // Invited client people with a live (not accepted, not withdrawn) invitation.
     let invited: Vec<Invited> = sqlx::query_as(
@@ -890,8 +889,6 @@ async fn rows(
         qc_passed: passed,
         extra,
         delays,
-        decided,
-        pauses,
         invited,
         delivered_at: delivered.into_iter().collect(),
         notes: crate::notes::current_all(conn).await?,

@@ -39300,7 +39300,6 @@
           "becomes",
           "done_comments",
           "open_comments",
-          "feedback_due_on",
           "hold_seconds"
         ],
         "properties": {
@@ -39325,9 +39324,12 @@
             "description": "Comments marked done and not ticked otherwise: pre-tick them, then `PUT` a tick for each\none kept before sharing."
           },
           "feedback_due_on": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date",
-            "description": "The day the client's feedback would be due if it were shared when the wait is over (a day kept\nby an earlier share wins)."
+            "description": "The day the client's feedback would be due if it were shared when the wait is over (a day kept\nby an earlier share wins). None while the project is on hold: no day counts then."
           },
           "hold_seconds": {
             "type": "integer",
@@ -43397,6 +43399,10 @@
               "null"
             ],
             "format": "int32"
+          },
+          "on_hold": {
+            "type": "boolean",
+            "description": "The project is on hold: \"On hold\", listed under Later, never Overdue."
           },
           "project": {
             "$ref": "#/components/schemas/WorkProject"

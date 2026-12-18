@@ -149,43 +149,35 @@ pub async fn open_pauses(
     Ok(rows.into_iter().map(|(p, on, r)| (p, (on, r))).collect())
 }
 
+/// Every pause of each project the caller sees (or of `only`), oldest first, with its reason.
+pub async fn all_pauses(
+    conn: &mut PgConnection,
+    only: Option<&[Uuid]>,
+) -> Result<Vec<(Uuid, PauseSpan, Option<String>)>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate, Option<NaiveDate>, Option<String>)> = sqlx::query_as(
+        "select project_id, paused_on, resumed_on, reason from app.project_pauses \
+         where $1::uuid[] is null or project_id = any($1) \
+         order by project_id, paused_on, paused_at, id",
+    )
+    .bind(only)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(project, from, until, reason)| (project, PauseSpan { from, until }, reason))
+        .collect())
+}
+
 /// The pauses of each project the caller sees (or of `only`), for what counts days.
 pub async fn pause_spans(
     conn: &mut PgConnection,
     only: Option<&[Uuid]>,
 ) -> Result<HashMap<Uuid, Vec<PauseSpan>>, sqlx::Error> {
-    let rows: Vec<(Uuid, NaiveDate, Option<NaiveDate>)> = sqlx::query_as(
-        "select project_id, paused_on, resumed_on from app.project_pauses \
-         where $1::uuid[] is null or project_id = any($1) order by project_id, paused_on",
-    )
-    .bind(only)
-    .fetch_all(conn)
-    .await?;
     let mut out: HashMap<Uuid, Vec<PauseSpan>> = HashMap::new();
-    for (project, from, until) in rows {
-        out.entry(project)
-            .or_default()
-            .push(PauseSpan { from, until });
+    for (project, span, _) in all_pauses(conn, only).await? {
+        out.entry(project).or_default().push(span);
     }
     Ok(out)
-}
-
-/// The working days already moved or kept for each late review version of `projects` (studio).
-pub async fn decided_for_versions(
-    conn: &mut PgConnection,
-    projects: &[Uuid],
-) -> Result<HashMap<Uuid, u32>, sqlx::Error> {
-    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
-        "select subject_id, sum(days) from app.date_shifts \
-         where project_id = any($1) and cause = 'client_late' group by subject_id",
-    )
-    .bind(projects)
-    .fetch_all(conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(v, days)| (v, u32::try_from(days).unwrap_or(u32::MAX)))
-        .collect())
 }
 
 fn spans(pauses: &[PauseRow]) -> Vec<PauseSpan> {

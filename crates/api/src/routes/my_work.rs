@@ -249,6 +249,9 @@ pub struct WorkFix {
     pub working_days_left: u32,
     /// The due day is a template's placeholder: listed under Later, never Overdue.
     pub is_placeholder: bool,
+    /// The project is on hold: "On hold", listed under Later, never Overdue.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub on_hold: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded: Option<WorkFixRecorded>,
     /// `/projects/{p}/versions/{v}?item={file}&comment={id}`.
@@ -386,6 +389,7 @@ fn fix(
     cal: &Calendar<'_>,
     today: NaiveDate,
     due: NaiveDate,
+    on_hold: bool,
     r: db::assignments::FixRow,
 ) -> WorkFix {
     let left = if due < today {
@@ -433,6 +437,7 @@ fn fix(
         due,
         working_days_left: left,
         is_placeholder: r.due_is_placeholder,
+        on_hold,
         recorded: r.recorded.map(|x| WorkFixRecorded {
             via: x.via,
             agreed_on: x.agreed_on,
@@ -571,7 +576,9 @@ pub(crate) async fn load(
         let on_hold = paused.contains_key(&row.project_id.as_uuid());
         let g = group_of(due, today, row.due_is_placeholder || on_hold);
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
-        groups[at].fixes.push(fix(p, &cal, today, due, row));
+        groups[at]
+            .fixes
+            .push(fix(p, &cal, today, due, on_hold, row));
     }
     for g in &mut groups {
         g.fixes.sort_by_key(|f| (f.is_placeholder, f.due));

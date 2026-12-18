@@ -174,8 +174,9 @@ export function versionOfLink(link: string): string | null {
 	return m ? decodeURIComponent(m[1]) : null;
 }
 
-/** "Next version due Mon 7 Dec", or "Dates not set yet" for template dates. */
-export function nextVersionLabel(due: string | null, placeholder: boolean): string {
+/** "Next version due Mon 7 Dec", "On hold", or "Dates not set yet" for template dates. */
+export function nextVersionLabel(due: string | null, placeholder: boolean, onHold = false): string {
+	if (onHold) return 'On hold';
 	if (placeholder || !due) return 'Dates not set yet';
 	return `Next version due ${formatDayWithWeekday(due)}`;
 }
