@@ -32,8 +32,10 @@
 	import CodeInserts from './CodeInserts.svelte';
 	import CodeText from './CodeText.svelte';
 	import { ACCEPT, UPLOAD_MESSAGES, fileHref, fileLabel, fileProblem } from './files';
-	import { INSERTS, SAMPLE, fillSample, normalizeCodes } from './template-codes';
+	import { INSERTS, SAMPLE, codesWithoutFallback, fillSample, normalizeCodes } from './template-codes';
 	import type { TemplateFile, TemplateRow } from './types';
+
+	const MESSAGE_HINT = 'A code with no value for a lead stops the email unless it has a fallback, like {{company|your company}}.';
 
 	let templates = $state<TemplateRow[]>([]);
 	let loaded = $state(false);
@@ -51,6 +53,9 @@
 	const dirty = $derived(open && JSON.stringify(editable(draft)) !== before);
 	const me = $derived(page.data.me?.display_name ?? 'you');
 	const sample = $derived(SAMPLE(me));
+	/** The codes of this template with no fallback (a cheap check: they are fine, but a lead with
+	 *  nothing for one cannot be emailed with it). */
+	const bare = $derived(codesWithoutFallback(draft.subject, draft.body));
 	const canEdit = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
 
 	// The insert chips write into the box the person was last in (the message unless it was the
@@ -283,10 +288,15 @@
 		<Field label="Subject" width="full">
 			{#snippet children(a)}<CodeEditor bind:this={subjectEd} bind:value={draft.subject} label="Subject" multiline={false} maxlength={300} onfocus={() => (last = 'subject')} {...a.input} testid="email-subject" />{/snippet}
 		</Field>
-		<Field label="Message" hint="An empty First name is sent as “there”." width="full">
+		<Field label="Message" hint={MESSAGE_HINT} width="full">
 			{#snippet children(a)}<CodeEditor bind:this={bodyEd} bind:value={draft.body} label="Message" rows={8} onfocus={() => (last = 'body')} {...a.input} testid="email-body" />{/snippet}
 		</Field>
 		<CodeInserts codes={INSERTS} label="Insert into the {last === 'subject' ? 'subject' : 'message'}" oninsert={(code) => (last === 'subject' ? subjectEd : bodyEd)?.insert(code)} />
+		{#if bare.length > 0}
+			<p class="muted" data-testid="email-no-fallback">
+				No fallback for {bare.map((b) => b.label).join(', ')}. An email to a lead with no value for {bare.length === 1 ? 'it' : 'one of them'} cannot be sent until it is filled in.
+			</p>
+		{/if}
 		<div class="preview" data-testid="email-preview">
 			<p class="lbl">Preview for Anita at Brightleaf Appliances, from {me}</p>
 			<p class="subject">{fillSample(draft.subject, sample) || 'No subject yet'}</p>

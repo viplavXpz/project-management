@@ -1,5 +1,5 @@
 /** Lane E's API shapes (the generated contract has them too; these keep the folder standalone). */
-import type { TemplateChoice } from './composer';
+import type { EmptyField, TemplateChoice } from './composer';
 
 export type GoogleState = 'not_set_up' | 'not_connected' | 'connected' | 'needs_reconnect';
 
@@ -24,6 +24,8 @@ export type EmailView = {
 	name: string;
 	address?: string | null;
 	google: GoogleStatus;
+	/** Codes with no value for this person: one in the email with no fallback stops Send. */
+	empty_fields?: EmptyField[];
 	threads: EmailThread[];
 	templates: TemplateChoice[];
 };

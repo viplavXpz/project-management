@@ -5,4 +5,5 @@
 pub mod files;
 pub mod mail;
 pub mod meetings;
+pub mod profile;
 pub mod templates;

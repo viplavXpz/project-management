@@ -273,3 +273,30 @@ test('Email templates: Insert writes the codes at the cursor and the preview is 
 	const saved = (await (await page.request.get('/api/sales/email/templates')).json()) as { name: string; subject: string; body: string }[];
 	expect(saved.find((t) => t.name === 'Hello film')).toMatchObject({ subject: 'Films for {{company}}', body: 'Hi {{first_name|there}},{{rep_name}}' });
 });
+
+test('Email templates: every code is a chip, and a code with no fallback is flagged', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await signInAs(page, f.lead.email);
+	await page.goto('/settings/sales/email');
+	await hydrated(page);
+	await page.getByTestId('email-add').click();
+	const panel = page.getByTestId('email-panel');
+	const body = panel.getByTestId('email-body');
+	await body.click();
+	for (const chip of ['insert-last-name', 'insert-job-title', 'insert-follow-up-date', 'insert-meeting-time', 'insert-my-job-title', 'insert-my-phone']) {
+		await panel.getByTestId(chip).click();
+	}
+	// Each shows by its plain name, not as braces.
+	for (const name of ['Last name', 'Job title', 'Follow-up date', 'Meeting time', 'My job title', 'My phone']) {
+		await expect(body.locator('.code-chip', { hasText: new RegExp(`^${name}$`) })).toHaveCount(1);
+	}
+	// None of them has a fallback: the editor says so, and the preview is filled for the sample person.
+	await expect(panel.getByTestId('email-no-fallback')).toContainText('No fallback for Last name, Job title, Follow-up date, Meeting time, My job title, My phone');
+	const preview = panel.getByTestId('email-preview');
+	await expect(preview).toContainText('Rao');
+	await expect(preview).toContainText('Fri 18 Dec');
+	await expect(preview).toContainText('3:00 pm');
+	await expect(preview).toContainText('+91 98765 43210');
+	// The fifteen chips are all there.
+	await expect(panel.getByRole('group', { name: /Insert into/ }).getByRole('button')).toHaveCount(15);
+});

@@ -3549,6 +3549,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/email/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/sales/email/profile`: the signed-in rep's own job title and phone. */
+        get: operations["get_profile"];
+        /**
+         * `PUT /api/sales/email/profile`: set the signed-in rep's own job title and phone (never anyone
+         *     else's). `422`: `invalid_job_title` (one line, up to 100 characters), `invalid_phone` (not a
+         *     valid phone number).
+         */
+        put: operations["put_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/email/templates": {
         parameters: {
             query?: never;
@@ -3654,7 +3676,9 @@ export interface paths {
          *     once Gmail has it).
          *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
          *     `bounced`, `request_in_progress` (this key, or another send to the person, still going).
-         *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.
+         *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
+         *     `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
+         *     and `message` say which).
          */
         post: operations["send_email"];
         delete?: never;
@@ -7592,6 +7616,16 @@ export interface components {
             reason?: string | null;
             since: string;
         };
+        /** @description The rep's own details for their emails (`{{rep_job_title}}`, `{{rep_phone}}`). */
+        EmailProfile: {
+            /** @description "Sales lead"; empty or absent clears it. */
+            job_title?: string | null;
+            /**
+             * @description Any valid number; a number without `+` is read as an Indian one. Answered as "+91 98765
+             *     43210". Empty or absent clears it.
+             */
+            phone?: string | null;
+        };
         EmailSendBody: {
             /**
              * @description Which of the template's files go (the rep took the others off for this email). Absent:
@@ -7661,6 +7695,11 @@ export interface components {
         EmailTemplateChoice: {
             body: string;
             /**
+             * @description Tokens of the template with no value for this person and no fallback (left as written, so
+             *     the rep sees them; the email cannot go until they are filled or given a fallback).
+             */
+            empty_tokens: string[];
+            /**
              * @description The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
              *     for one email.
              */
@@ -7729,6 +7768,11 @@ export interface components {
             /** @description The person's address. */
             address?: string | null;
             can_send: boolean;
+            /**
+             * @description Merge codes with no value for this person: a code in the email that is on this list and
+             *     has no fallback stops the send.
+             */
+            empty_fields: components["schemas"]["EmptyField"][];
             google: components["schemas"]["GoogleStatus"];
             /** @description The person's name. */
             name: string;
@@ -7736,6 +7780,15 @@ export interface components {
             threads: components["schemas"]["EmailThreadOut"][];
             /** @description `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`. */
             why_not?: string | null;
+        };
+        /** @description A merge code that has no value for this person (or for the rep), in the portal's words. */
+        EmptyField: {
+            /** @description The code, such as `company`. */
+            code: string;
+            /** @description Its short plain name ("Company"). */
+            label: string;
+            /** @description The sentence that says what is empty and how to go on. */
+            message: string;
         };
         /**
          * @description `PATCH /api/sales/timeline/{entry_id}`: edit your own entry (CRM feedback, 14 Dec). `text`
@@ -22826,6 +22879,66 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailProfile"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailProfile"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailProfile"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

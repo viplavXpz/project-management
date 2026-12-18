@@ -12307,6 +12307,75 @@
         ]
       }
     },
+    "/api/sales/email/profile": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/email/profile`: the signed-in rep's own job title and phone.",
+        "operationId": "get_profile",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailProfile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`PUT /api/sales/email/profile`: set the signed-in rep's own job title and phone (never anyone\nelse's). `422`: `invalid_job_title` (one line, up to 100 characters), `invalid_phone` (not a\nvalid phone number).",
+        "operationId": "put_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailProfile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/email/templates": {
       "get": {
         "tags": [
@@ -12588,7 +12657,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`.",
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,\n`empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`\nand `message` say which).",
         "operationId": "send_email",
         "parameters": [
           {
@@ -25025,6 +25094,27 @@
           }
         }
       },
+      "EmailProfile": {
+        "type": "object",
+        "description": "The rep's own details for their emails (`{{rep_job_title}}`, `{{rep_phone}}`).",
+        "properties": {
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "\"Sales lead\"; empty or absent clears it."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Any valid number; a number without `+` is read as an Indian one. Answered as \"+91 98765\n43210\". Empty or absent clears it."
+          }
+        },
+        "additionalProperties": false
+      },
       "EmailSendBody": {
         "type": "object",
         "required": [
@@ -25182,12 +25272,20 @@
           "subject",
           "body",
           "unknown_tokens",
+          "empty_tokens",
           "for_follow_ups",
           "files"
         ],
         "properties": {
           "body": {
             "type": "string"
+          },
+          "empty_tokens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tokens of the template with no value for this person and no fallback (left as written, so\nthe rep sees them; the email cannot go until they are filled or given a fallback)."
           },
           "files": {
             "type": "array",
@@ -25374,6 +25472,7 @@
           "can_send",
           "name",
           "google",
+          "empty_fields",
           "threads",
           "templates"
         ],
@@ -25387,6 +25486,13 @@
           },
           "can_send": {
             "type": "boolean"
+          },
+          "empty_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmptyField"
+            },
+            "description": "Merge codes with no value for this person: a code in the email that is on this list and\nhas no fallback stops the send."
           },
           "google": {
             "$ref": "#/components/schemas/GoogleStatus"
@@ -25413,6 +25519,29 @@
               "null"
             ],
             "description": "`not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`."
+          }
+        }
+      },
+      "EmptyField": {
+        "type": "object",
+        "description": "A merge code that has no value for this person (or for the rep), in the portal's words.",
+        "required": [
+          "code",
+          "label",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code, such as `company`."
+          },
+          "label": {
+            "type": "string",
+            "description": "Its short plain name (\"Company\")."
+          },
+          "message": {
+            "type": "string",
+            "description": "The sentence that says what is empty and how to go on."
           }
         }
       },

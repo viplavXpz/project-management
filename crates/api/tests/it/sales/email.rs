@@ -1225,3 +1225,219 @@ async fn a_second_follow_up_template_unticks_the_first(pool: PgPool) {
         .collect();
     assert_eq!(ticked, ["Follow-up two"]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Merge codes (18 Dec): fifteen codes, and a send stopped when one has nothing to fill it.
+// ---------------------------------------------------------------------------------------------
+
+/// The studio's templates, replaced by `templates` (as the sales lead does in settings).
+async fn put_templates(g: &G, templates: Value) {
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(json!({ "templates": templates })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+fn template_named(view: &Value, name: &str) -> Value {
+    view["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == name)
+        .unwrap()
+        .clone()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_merge_code_is_filled_and_an_empty_one_stops_the_send(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    // The rep's own details.
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/profile",
+            &s,
+            None,
+            Some(json!({ "job_title": "Sales lead", "phone": "98765 43210" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["phone"], "+91 98765 43210");
+    // The lead's: a job title, a place, a follow-up day and a meeting (09:30 UTC is 3:00 pm in India).
+    sqlx::query(
+        "update app.sales_people set job_title = 'Head of Marketing', location = 'Pune', \
+         status = 'CB', follow_up_on = '2026-12-18', meeting_at = '2026-12-21T09:30:00Z' \
+         where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.companies set website = 'brightleaf.example' \
+         where id = (select company_id from app.sales_people where id = $1)",
+    )
+    .bind(anita.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    put_templates(
+        &g,
+        json!([
+            { "name": "Everything",
+              "subject": "{{full_name}} at {{company}}",
+              "body": "{{first_name}}|{{last_name}}|{{designation}}|{{company_website}}|{{location}}|{{status}}|\
+                       {{follow_up_date}}|{{meeting_date}}|{{meeting_time}}|{{rep_name}}|{{rep_job_title}}|\
+                       {{rep_email}}|{{rep_phone}}" },
+            { "name": "Gaps",
+              "subject": "Hello",
+              "body": "Hi {{first_name}}, {{ company_website }} {{location|your city}}" }
+        ]),
+    )
+    .await;
+    let v = g.view(&s, anita).await;
+    let all = template_named(&v, "Everything");
+    assert_eq!(all["subject"], "Anita Rao at Anita Rao Co");
+    assert_eq!(
+        all["body"],
+        "Anita|Rao|Head of Marketing|brightleaf.example|Pune|Call back|Fri 18 Dec|Mon 21 Dec|\
+         3:00 pm|Ravi Rep|Sales lead|ravi@xperie.nz|+91 98765 43210"
+    );
+    assert_eq!(all["empty_tokens"], json!([]));
+    assert_eq!(v["empty_fields"], json!([]));
+    let (status, body) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": all["subject"], "body": all["body"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // Taking the website away: the page says so, and the server refuses a send that needs it.
+    sqlx::query("update app.companies set website = null")
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let v = g.view(&s, anita).await;
+    let codes: Vec<&str> = v["empty_fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, vec!["company_website"]);
+    assert_eq!(
+        v["empty_fields"][0]["message"],
+        "Website is empty for this lead. Fill it in or add a fallback like {{company_website|your website}}."
+    );
+    let gaps = template_named(&v, "Gaps");
+    assert_eq!(gaps["empty_tokens"], json!(["company_website"]));
+    assert_eq!(gaps["body"], "Hi Anita, {{ company_website }} Pune");
+    let sent_before = g.mail.sent().len();
+    let (status, body) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": gaps["subject"], "body": gaps["body"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "empty_merge_field");
+    assert_eq!(body["field"], "company_website");
+    assert_eq!(body["label"], "Website");
+    assert_eq!(g.mail.sent().len(), sent_before);
+    // A code typed by hand in the box counts too, in the subject as well.
+    let (status, body) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": "{{rep_job_title}} {{company_website}}", "body": "Hi" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["field"], "company_website");
+    // With a fallback (even a blank one) it goes, filled.
+    let (status, body) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": "Hello {{company_website|your website}}", "body": "Hi {{last_name}} {{company_website|}}!" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let sent = g.mail.sent();
+    let mail = &sent.last().unwrap().1;
+    assert_eq!(mail.subject, "Hello your website");
+    assert_eq!(mail.body_text, "Hi Rao !");
+    // A code the tool does not know is not this check's business: it goes as written.
+    let (status, _) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": "Deal", "body": "Size {{deal_size}}" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_sets_only_their_own_job_title_and_phone(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let a = g.h.session_for(g.w.rep_a).await;
+    let b = g.h.session_for(g.w.rep_b).await;
+    let put = |s: &str, body: Value| {
+        let s = s.to_string();
+        let g = &g;
+        async move {
+            g.req(Method::PUT, "/api/sales/email/profile", &s, None, Some(body))
+                .await
+        }
+    };
+    let res = put(&a, json!({ "job_title": " Sales   lead ", "phone": "+44 20 7946 0958" })).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let out = body_json(res).await;
+    assert_eq!(out["job_title"], "Sales lead");
+    assert_eq!(out["phone"], "+44 20 7946 0958");
+    let stored: Value = sqlx::query_scalar(
+        "select value from app.sales_rep_settings where user_id = $1 and key = 'email.profile'",
+    )
+    .bind(g.w.rep_a.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(stored["phone"], "+442079460958");
+    // Another rep's own profile is their own: nothing of A's shows for B.
+    let res = g
+        .req(Method::GET, "/api/sales/email/profile", &b, None, None)
+        .await;
+    assert_eq!(body_json(res).await, json!({ "job_title": null, "phone": null }));
+    // Bad input is refused with the field, and nothing is changed.
+    let res = put(&a, json!({ "job_title": "Sales lead", "phone": "12345" })).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "invalid_phone");
+    let res = put(&a, json!({ "job_title": "Sales\nlead" })).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "invalid_job_title");
+    let res = g
+        .req(Method::GET, "/api/sales/email/profile", &a, None, None)
+        .await;
+    assert_eq!(body_json(res).await["phone"], "+44 20 7946 0958");
+    // Empty clears both.
+    let res = put(&a, json!({})).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await, json!({ "job_title": null, "phone": null }));
+}

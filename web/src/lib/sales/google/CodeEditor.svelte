@@ -15,7 +15,7 @@
 	 * Svelte, and rebuilt only when `value` changes from outside. It always ends in one `<br>` so
 	 * a last empty line shows; that `<br>` is not part of the text.
 	 */
-	import { CODE_LABEL, codeText, isCode, pieces } from './template-codes';
+	import { CODE_LABEL, EMAIL_CODE_NAMES, codeText, isCode, pieces } from './template-codes';
 
 	let {
 		value = $bindable(''),
@@ -27,7 +27,8 @@
 		'aria-describedby': describedby,
 		'aria-invalid': invalid,
 		onfocus,
-		testid
+		testid,
+		codes = EMAIL_CODE_NAMES
 	}: {
 		value?: string;
 		/** The field's name for screen readers (a `<label for>` cannot name a contenteditable). */
@@ -43,6 +44,8 @@
 		'aria-invalid'?: 'true';
 		onfocus?: () => void;
 		testid?: string;
+		/** The codes that become chips (email's fifteen by default; WhatsApp passes its three). */
+		codes?: readonly string[];
 	} = $props();
 
 	let el = $state<HTMLDivElement>();
@@ -57,14 +60,14 @@
 		s.contentEditable = 'false';
 		s.dataset.code = code;
 		if (fallback !== undefined) s.dataset.fallback = fallback;
-		s.textContent = isCode(code) ? CODE_LABEL[code] : code;
+		s.textContent = isCode(code, codes) ? CODE_LABEL[code] : code;
 		if (fallback) s.title = `${s.textContent}, or “${fallback}” when we do not have it`;
 		return s;
 	}
 
 	/** Nodes for `text`: words as text, known codes as chips. */
 	function nodes(text: string): Node[] {
-		return pieces(text).map((p) => ('text' in p ? document.createTextNode(p.text) : chip(p.code, p.fallback)));
+		return pieces(text, codes).map((p) => ('text' in p ? document.createTextNode(p.text) : chip(p.code, p.fallback)));
 	}
 
 	function build() {

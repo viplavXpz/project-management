@@ -17,7 +17,7 @@
 	<span class="lbl" aria-hidden="true">Insert:</span>
 	{#each codes as c (c.code)}
 		<!-- mousedown keeps the caret in the editor, so the chip lands where it was. -->
-		<button type="button" class="btn quiet small" onmousedown={(e) => e.preventDefault()} onclick={() => oninsert(c.code)} data-testid="insert-{c.label.toLowerCase().replace(' ', '-')}"><span aria-hidden="true">+&nbsp;</span>{c.label}</button>
+		<button type="button" class="btn quiet small" onmousedown={(e) => e.preventDefault()} onclick={() => oninsert(c.code)} data-testid="insert-{c.label.toLowerCase().replace(/\s+/g, '-')}"><span aria-hidden="true">+&nbsp;</span>{c.label}</button>
 	{/each}
 </div>
 
