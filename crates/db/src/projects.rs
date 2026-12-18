@@ -260,6 +260,8 @@ pub struct ProjectPatch<'a> {
     pub feedback_send_mode: Option<&'a str>,
     /// `project` or `milestone`; refused by the database once the project has a round (0125).
     pub round_mode: Option<&'a str>,
+    /// `Some(None)` clears the note.
+    pub brief_note: Option<Option<&'a str>>,
 }
 
 /// `false` when the project is not visible to the caller.
@@ -273,9 +275,14 @@ pub async fn update(
         Some(value) => (true, value),
         None => (false, None),
     };
+    let (set_note, note) = match patch.brief_note {
+        Some(value) => (true, value),
+        None => (false, None),
+    };
     let rows = sqlx::query(
         "update app.projects set \
             name = coalesce($2, name), \
+            brief_note = case when $9 then $10 else brief_note end, \
             job_type = case when $3 then $4 else job_type end, \
             round_limit = coalesce($5, round_limit), \
             feedback_send_mode = coalesce($6, feedback_send_mode), \
@@ -291,6 +298,8 @@ pub async fn update(
     .bind(patch.feedback_send_mode)
     .bind(now)
     .bind(patch.round_mode)
+    .bind(set_note)
+    .bind(note)
     .execute(conn)
     .await?
     .rows_affected();

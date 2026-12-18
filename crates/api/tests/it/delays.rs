@@ -229,3 +229,93 @@ async fn the_rounds_mode_changes_until_a_round_exists(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_brief_note_is_the_studios_to_read_and_the_editors_to_change(pool: PgPool) {
+    let w = world(pool).await;
+    // A freelancer on the project, who may look but not edit it.
+    let fay =
+        w.h.studio
+            .freelancer(
+                "Fay Freelance",
+                "fay@example.com",
+                w.h.roles.lead,
+                NaiveDate::from_ymd_opt(2027, 3, 31).unwrap(),
+            )
+            .await
+            .unwrap();
+    w.h.studio.assign(w.p, fay).await.unwrap();
+    let fay = w.h.session_for(fay).await;
+
+    let (status, v) = w
+        .call(
+            Method::PATCH,
+            "",
+            &w.lead,
+            Some(json!({ "brief_note": "  Warm, slow, no voice-over.  " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    let (_, overview) = w.call(Method::GET, "/overview", &w.lead, None).await;
+    assert_eq!(
+        overview["project"]["brief_note"].as_str(),
+        Some("Warm, slow, no voice-over.")
+    );
+
+    // No client answer carries it: the project, the plan or the page's own data.
+    for path in ["", "/plan", "/milestones", "/history", "/overview"] {
+        let (_, v) = w.call(Method::GET, path, &w.client, None).await;
+        assert!(
+            !v.to_string().contains("voice-over") && !v.to_string().contains("brief_note"),
+            "{path}: {v}"
+        );
+    }
+    let res =
+        w.h.call(Method::GET, "/api/projects", Some(&w.client), None)
+            .await;
+    let list = body_json(res).await;
+    assert!(!list.to_string().contains("voice-over"), "{list}");
+
+    // Only someone who may edit the project changes it.
+    for who in [&w.client, &fay] {
+        let (status, _) = w
+            .call(
+                Method::PATCH,
+                "",
+                who,
+                Some(json!({ "brief_note": "Changed" })),
+            )
+            .await;
+        assert_ne!(status, StatusCode::NO_CONTENT);
+    }
+    let (_, overview) = w.call(Method::GET, "/overview", &w.lead, None).await;
+    assert_eq!(
+        overview["project"]["brief_note"].as_str(),
+        Some("Warm, slow, no voice-over.")
+    );
+
+    // Too long is refused; an empty one clears it.
+    let (status, _) = w
+        .call(
+            Method::PATCH,
+            "",
+            &w.lead,
+            Some(json!({ "brief_note": "x".repeat(2001) })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = w
+        .call(
+            Method::PATCH,
+            "",
+            &w.lead,
+            Some(json!({ "brief_note": " " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, overview) = w.call(Method::GET, "/overview", &w.lead, None).await;
+    assert!(
+        overview["project"].get("brief_note").is_none(),
+        "{overview}"
+    );
+}
