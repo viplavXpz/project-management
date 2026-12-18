@@ -564,3 +564,441 @@ async fn two_imports_of_one_file_at_once_make_each_person_once(pool: PgPool) {
         .await;
     assert_eq!(created, 450);
 }
+
+// ------------------------------------------------------------------------------------------
+// The owner's answers of 18 Dec: a moved person, the list stamp, client contacts, client
+// companies
+// ------------------------------------------------------------------------------------------
+
+async fn company_of(l: &Lane, name: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "select coalesce(c.name, '-') from app.sales_people p \
+         left join app.companies c on c.id = p.company_id where p.name = $1 order by p.created_at, p.id",
+    )
+    .bind(name)
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_person_at_another_company_in_the_file_waits_for_a_decision(pool: PgPool) {
+    let l = setup(pool).await;
+    l.import(
+        "before.csv",
+        csv(&[
+            "Anita Rao,98765 00601,anita@moved.example,Acme Pvt Ltd,,,,,",
+            "Ravi Iyer,98765 00602,ravi@moved.example,Acme Pvt Ltd,https://www.linkedin.com/in/ravi-iyer,,Buyer,,",
+            "Meera Nair,98765 00603,meera@moved.example,Acme Pvt Ltd,,,,,",
+            "Nisha Das,98765 00604,nisha@moved.example,Acme Pvt Ltd,,,,,",
+        ]),
+        "Before",
+        false,
+    )
+    .await;
+    let ravi = person_id(&l, "ravi@moved.example").await;
+    sqlx::query("update app.sales_people set owner_id = $2 where id = $1")
+        .bind(ravi)
+        .bind(l.w.rep_a.as_uuid())
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    let file = csv(&[
+        "Anita Rao,,anita@moved.example,Beta Works,,,CEO,,",
+        // Only LinkedIn knows him; the status differs too.
+        "Ravi Iyer,,ravi@beta.example,Beta Works,in.linkedin.com/in/ravi-iyer/,,CEO,,Not interested",
+        "Meera Nair,,meera@moved.example,Beta Works,,,,,",
+        // The same company written another way is no move.
+        "Nisha Das,,nisha@moved.example,ACME Private Limited,,,Head of Sales,,",
+    ]);
+    let (_, p) = l.upload(&l.lead, "after.csv", file.clone()).await;
+    assert_eq!(p["counts"]["review"], 3, "{p}");
+    assert!(lines(&p).contains("3 moved to another company"), "{p}");
+    let v = l.import_staged(&p, "After").await;
+    assert_eq!(
+        (
+            v["review"].as_i64(),
+            v["merged"].as_i64(),
+            v["created"].as_i64()
+        ),
+        (Some(3), Some(1), Some(0)),
+        "{v}"
+    );
+    let token = v["id"].as_str().unwrap();
+    let page = review_page(&l, token).await;
+    assert_eq!(page["safe_count"], 0, "a move is never closed in bulk");
+    let items = page["items"].as_array().unwrap();
+    for i in items {
+        assert_eq!(i["reason"], "moved_company", "{i}");
+        assert_eq!(
+            i["choices"],
+            json!(["merge", "move_company", "create", "skip"])
+        );
+        assert!(
+            i["reason_words"]
+                .as_str()
+                .unwrap()
+                .starts_with("Moved company: Acme Pvt Ltd → Beta Works."),
+            "{i}"
+        );
+    }
+    assert!(
+        items[1]["reason_words"]
+            .as_str()
+            .unwrap()
+            .contains("different status"),
+        "{}",
+        items[1]
+    );
+    // Nothing changed while they wait.
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_people p join app.companies c on c.id = p.company_id \
+             where c.name = 'Acme Pvt Ltd'"
+        )
+        .await,
+        4
+    );
+    assert_eq!(l.count("select count(*) from app.companies").await, 1);
+    assert_eq!(
+        person_text(&l, "anita@moved.example", "job_title").await,
+        None
+    );
+
+    // Keep the old company: only blanks are filled.
+    let (st, d) = decide(&l, token, 2, "merge").await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    assert_eq!(company_of(&l, "Anita Rao").await, ["Acme Pvt Ltd"]);
+    assert_eq!(
+        person_text(&l, "anita@moved.example", "job_title")
+            .await
+            .as_deref(),
+        Some("CEO")
+    );
+    // Move: the company changes, the rep, the status and the filled title do not.
+    let (st, d) = decide(&l, token, 3, "move_company").await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    assert_eq!(
+        (d["outcome"].as_str(), d["person_id"].as_str()),
+        (Some("merged"), Some(ravi.to_string().as_str()))
+    );
+    assert_eq!(company_of(&l, "Ravi Iyer").await, ["Beta Works"]);
+    let r = "ravi@moved.example";
+    assert_eq!(
+        person_text(&l, r, "owner_id").await,
+        Some(l.w.rep_a.to_string())
+    );
+    assert_eq!(
+        person_text(&l, r, "status").await.as_deref(),
+        Some("UNKNOWN")
+    );
+    assert_eq!(
+        person_text(&l, r, "job_title").await.as_deref(),
+        Some("Buyer")
+    );
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_timeline where kind = 'change' \
+             and summary = 'Company changed from Acme Pvt Ltd to Beta Works'"
+        )
+        .await,
+        1
+    );
+    // A new lead: both stay.
+    let (st, d) = decide(&l, token, 4, "create").await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    assert_eq!(
+        company_of(&l, "Meera Nair").await,
+        ["Acme Pvt Ltd", "Beta Works"]
+    );
+
+    // The same file again asks nothing and changes no company.
+    let again = l.import("after.csv", file, "Again", false).await;
+    assert_eq!(
+        (
+            again["review"].as_i64(),
+            again["created"].as_i64(),
+            again["merged"].as_i64()
+        ),
+        (Some(0), Some(0), Some(4)),
+        "{again}"
+    );
+    assert_eq!(company_of(&l, "Anita Rao").await, ["Acme Pvt Ltd"]);
+    assert_eq!(company_of(&l, "Ravi Iyer").await, ["Beta Works"]);
+
+    // Moved back by hand since: the remembered move is not repeated silently.
+    sqlx::query(
+        "update app.sales_people set company_id = (select id from app.companies where name = 'Acme Pvt Ltd') \
+         where id = $1",
+    )
+    .bind(ravi)
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let third = l
+        .import(
+            "ravi.csv",
+            csv(&["Ravi Iyer,,ravi@beta.example,Beta Works,in.linkedin.com/in/ravi-iyer/,,CEO,,Not interested"]),
+            "Third",
+            false,
+        )
+        .await;
+    assert_eq!(third["review"], 1, "{third}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn move_company_is_only_for_a_moved_person(pool: PgPool) {
+    let l = setup(pool).await;
+    existing(&l, "Dev Mehta", "UNKNOWN", None, Some("+919876500777")).await;
+    let v = l
+        .import(
+            "other.csv",
+            csv(&["Zed Quartz,98765 00777,,Beta Works,,,,,"]),
+            "Other",
+            false,
+        )
+        .await;
+    let (st, d) = decide(&l, v["id"].as_str().unwrap(), 2, "move_company").await;
+    assert_eq!(
+        (st, d["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("not_allowed"))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_a_lead_with_no_rep_still_worked_takes_the_new_list(pool: PgPool) {
+    let l = setup(pool).await;
+    let free = existing(&l, "Free Lead", "UNKNOWN", Some("free@list.example"), None).await;
+    let owned = existing(
+        &l,
+        "Owned Lead",
+        "UNKNOWN",
+        Some("owned@list.example"),
+        None,
+    )
+    .await;
+    let no_list = existing(
+        &l,
+        "Owned Nolist",
+        "UNKNOWN",
+        Some("nolist@list.example"),
+        None,
+    )
+    .await;
+    let closed = existing(&l, "Closed Lead", "NI", Some("closed@list.example"), None).await;
+    let parked = existing(
+        &l,
+        "Parked Lead",
+        "UNKNOWN",
+        Some("parked@list.example"),
+        None,
+    )
+    .await;
+    for sql in [
+        format!("update app.sales_people set list_id = '{}'", l.w.list_cold),
+        format!(
+            "update app.sales_people set owner_id = '{}' where id in ('{owned}', '{no_list}')",
+            l.w.rep_a
+        ),
+        format!("update app.sales_people set list_id = null where id = '{no_list}'"),
+        format!("update app.sales_people set lane = 'closed' where id = '{closed}'"),
+        format!("update app.sales_people set parked_at = now() where id = '{parked}'"),
+    ] {
+        sqlx::query(&sql).execute(&l.h.db.admin).await.unwrap();
+    }
+    let v = l
+        .import(
+            "stamp.csv",
+            csv(&[
+                "Free Lead,98765 00621,free@list.example,,,,,,",
+                "Owned Lead,98765 00622,owned@list.example,,,,,,",
+                "Owned Nolist,98765 00623,nolist@list.example,,,,,,",
+                "Closed Lead,98765 00624,closed@list.example,,,,,,",
+                "Parked Lead,98765 00625,parked@list.example,,,,,,",
+            ]),
+            "Stamp",
+            false,
+        )
+        .await;
+    assert_eq!(v["merged"], 5, "{v}");
+    let list = async |id: Uuid| -> Option<String> {
+        sqlx::query_scalar(
+            "select l.name from app.sales_people p left join app.sales_lists l on l.id = p.list_id \
+             where p.id = $1",
+        )
+        .bind(id)
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap()
+    };
+    let cold = list(closed).await;
+    assert!(
+        cold.is_some() && cold.as_deref() != Some("Stamp"),
+        "{cold:?}"
+    );
+    assert_eq!(list(free).await.as_deref(), Some("Stamp"));
+    assert_eq!(list(owned).await, cold, "a rep's lead keeps its list");
+    assert_eq!(list(no_list).await, None, "a rep's lead is put in no list");
+    assert_eq!(list(parked).await, cold);
+    // The reps keep their leads.
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_people where owner_id = '{}'",
+            l.w.rep_a
+        ))
+        .await,
+        2
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_clients_contact_waits_and_says_no_more_than_that(pool: PgPool) {
+    let l = setup(pool).await;
+    let client = l.h.studio.client_company("Secret Client Co").await.unwrap();
+    l.h.studio
+        .client(client, "Kavya Client", "kavya.s@gmail.com")
+        .await
+        .unwrap();
+    let gone =
+        l.h.studio
+            .client(client, "Gone Client", "gone@client.example")
+            .await
+            .unwrap();
+    l.h.studio
+        .set_user_status(gone, db::testing::UserStatus::Deactivated)
+        .await
+        .unwrap();
+    // The lead she was before: only LinkedIn ties the file's row to her.
+    let lead = existing(&l, "Kavya S", "UNKNOWN", Some("kavyas@gmail.com"), None).await;
+    sqlx::query("update app.sales_people set linkedin_url = 'https://www.linkedin.com/in/kavya-s' where id = $1")
+        .bind(lead)
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    let file = csv(&[
+        "Kavya Client,98765 00631,Kavya.S+work@googlemail.com,Elsewhere,,,,,",
+        "Kavya S,98765 00632,kavya@elsewhere.example,Elsewhere,linkedin.com/in/kavya-s,,,,",
+        "Gone Client,98765 00633,gone@client.example,Elsewhere,,,,,",
+        "Other Person,98765 00634,other@client.example,Elsewhere,,,,,",
+    ]);
+    let (_, p) = l.upload(&l.lead, "contacts.csv", file.clone()).await;
+    assert_eq!(
+        (p["counts"]["review"].as_i64(), p["counts"]["new"].as_i64()),
+        (Some(2), Some(2)),
+        "{p}"
+    );
+    assert!(lines(&p).contains("2 a client's contact"), "{p}");
+    let v = l.import_staged(&p, "Contacts").await;
+    assert_eq!(
+        (v["review"].as_i64(), v["created"].as_i64()),
+        (Some(2), Some(2)),
+        "{v}"
+    );
+    let token = v["id"].as_str().unwrap();
+    let page = review_page(&l, token).await;
+    for i in page["items"].as_array().unwrap() {
+        assert_eq!(i["reason"], "client_contact", "{i}");
+        assert_eq!(i["reason_words"], "This person is a client's contact.");
+    }
+    assert!(!page.to_string().contains("Secret Client"), "{page}");
+    for n in [2, 3] {
+        let (st, d) = decide(&l, token, n, "skip").await;
+        assert_eq!(st, StatusCode::OK, "{d}");
+    }
+    let again = l.import("contacts.csv", file, "Again", false).await;
+    assert_eq!(
+        (
+            again["review"].as_i64(),
+            again["created"].as_i64(),
+            again["merged"].as_i64()
+        ),
+        (Some(0), Some(0), Some(2)),
+        "{again}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_clients_company_is_joined_by_name_and_site_together(pool: PgPool) {
+    let l = setup(pool).await;
+    let mut ids = Vec::new();
+    for (name, site) in [
+        (
+            "Brightleaf Appliances",
+            Some("https://www.brightleaf.example"),
+        ),
+        ("Northwind Traders", Some("northwind.example")),
+        ("Harbor Lane", None),
+    ] {
+        let id = l.h.studio.client_company(name).await.unwrap();
+        sqlx::query("update app.companies set website = $2 where id = $1")
+            .bind(id.as_uuid())
+            .bind(site)
+            .execute(&l.h.db.admin)
+            .await
+            .unwrap();
+        ids.push(id.as_uuid());
+    }
+    // A prospect of the same name and site is already there: the client is still the one joined.
+    sqlx::query(
+        "insert into app.companies (studio_id, name, website) values ($1, 'Brightleaf Appliances', 'brightleaf.example')",
+    )
+    .bind(l.w.studio.as_uuid())
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let v = l
+        .import(
+            "clients.csv",
+            csv(&[
+                "Asha One,98765 00641,asha@one.example,Brightleaf Appliances Pvt. Ltd.,,brightleaf.example/in,,,",
+                // The same name on another site, or on no site: a prospect, as before.
+                "Bela Two,98765 00642,bela@two.example,Northwind Traders,,northwind-other.example,,,",
+                "Chitra Three,98765 00643,chitra@three.example,Northwind Traders,,,,,",
+                // The client has no site to agree with.
+                "Dina Four,98765 00644,dina@four.example,Harbor Lane,,harborlane.example,,,",
+                // The same site under another name: a prospect.
+                "Esha Five,98765 00645,esha@five.example,Northwind Logistics,,northwind.example,,,",
+            ]),
+            "Clients",
+            false,
+        )
+        .await;
+    assert_eq!(v["created"], 5, "{v}");
+    let at = async |name: &str| -> Uuid {
+        sqlx::query_scalar("select company_id from app.sales_people where name = $1")
+            .bind(name)
+            .fetch_one(&l.h.db.admin)
+            .await
+            .unwrap()
+    };
+    assert_eq!(at("Asha One").await, ids[0]);
+    for name in ["Bela Two", "Chitra Three", "Dina Four", "Esha Five"] {
+        assert!(!ids.contains(&at(name).await), "{name}");
+    }
+    // The client's own record is not touched by the file.
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.companies where id = '{}' and website = 'https://www.brightleaf.example' \
+             and location is null and country is null",
+            ids[0]
+        ))
+        .await,
+        1
+    );
+    // Undo leaves the client where it is.
+    let token = v["id"].as_str().unwrap();
+    let (st, r) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/undo"),
+            &l.lead,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        l.count("select count(*) from app.companies where client_since is not null")
+            .await,
+        3
+    );
+}
