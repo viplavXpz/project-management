@@ -207,26 +207,28 @@
 	{/each}
 {/snippet}
 
+{#snippet give()}
+	{#if toGive.length > 0}
+		<PickList
+			look="button"
+			label="Give all to"
+			name="Give all to… (every open milestone)"
+			text="Give all to…"
+			values={[]}
+			options={data.people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined }))}
+			disabled={!ready}
+			onpick={(v) => void giveAll(v[0])}
+		/>
+	{/if}
+{/snippet}
+
 <section id="plan" aria-label="Plan">
 	<div class="head">
 		<h2 tabindex="-1">Plan</h2>
 		<p class="state" data-testid="plan-status"><Status kind={stands.kind} text={stands.word} />{' '}<span>{stands.rest}</span></p>
-		{#if toGive.length > 0}
-			<div class="give">
-				<PickList
-					look="button"
-					label="Give all to"
-					name="Give all open milestones to someone"
-					text="Give all to…"
-					values={[]}
-					options={data.people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined }))}
-					disabled={!ready}
-					onpick={(v) => void giveAll(v[0])}
-				/>
-			</div>
-		{/if}
+		{#if !screen.phone}{@render give()}{/if}
 	</div>
-	<p class="quiet note" data-testid="client-note">
+	<p class="dim note" data-testid="client-note">
 		{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
 		{#if canNote}
 			<button type="button" class="btn text small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={onnote}
@@ -235,7 +237,7 @@
 		{/if}
 	</p>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
-		<p class="quiet" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
+		<p class="dim" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
 	{/if}
 	<FormMessage message={actions.message} />
 
@@ -273,16 +275,17 @@
 	{/if}
 
 	{#if canEdit}
-		<div>
+		<div class="foot">
 			<button type="button" class="btn quiet small" bind:this={addButton} disabled={!ready || adding} onclick={add}><Icon path={PLUS} size={18} />Add milestone</button>
+			{#if screen.phone}{@render give()}{/if}
 		</div>
 		{#if milestones.length > 0}
-			<p class="quiet" data-testid="plan-order">
+			<p class="dim" data-testid="plan-order">
 				{#if allDone}Every milestone is done. For more work, reopen a review from its “…”, or add a milestone.
 				{:else}{byDate ? 'Milestones follow their start dates, Final delivery last.' : 'In your own order: Move up and Move down are in each “…”.'}{screen.phone ? '' : ' Each change is saved as you make it, with Undo.'}{/if}
 			</p>
 		{/if}
-		{#if !hasDelivery && milestones.length > 0}<p class="quiet">The plan needs its final delivery before it can be sent.</p>{/if}
+		{#if !hasDelivery && milestones.length > 0}<p class="dim">The plan needs its final delivery before it can be sent.</p>{/if}
 	{/if}
 </section>
 
@@ -322,7 +325,7 @@
 		vertical-align: middle;
 		margin-right: var(--space-1);
 	}
-	.quiet {
+	.dim {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
@@ -355,6 +358,18 @@
 	.fold {
 		padding: var(--space-1) 0;
 		border-bottom: 1px solid var(--border);
+	}
+	/* Words in line with the words around them, not inset by the button's own padding. */
+	.fold .btn {
+		padding-inline: 0;
+	}
+	.note .btn {
+		padding-inline: 0;
+	}
+	.foot {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 	@container plan (max-width: 56rem) {
 		.columns {

@@ -80,9 +80,9 @@
 		<ul class="files" aria-label="Brief files" data-testid="brief-names">
 			{#each names as f (f.id)}<li>{f.name}</li>{/each}
 		</ul>
-		{#if more > 0}<p class="quiet">and {more} more</p>{/if}
+		{#if more > 0}<p class="dim">and {more} more</p>{/if}
 	{:else if files}
-		<p class="quiet">No brief files yet.</p>
+		<p class="dim">No brief files yet.</p>
 	{/if}
 	{#if editing}
 		<form class="ui-form" onsubmit={save} oninput={() => (message = '')} novalidate>
@@ -99,9 +99,9 @@
 		<div class="note" data-testid="brief-note">
 			{#if note}
 				<p>{note}</p>
-				<p class="quiet">For the studio only.</p>
+				<p class="dim">For the studio only.</p>
 			{:else if mayEdit}
-				<p class="quiet">No note about the brief.</p>
+				<p class="dim">No note about the brief.</p>
 			{/if}
 			{#if mayEdit}
 				<div><button type="button" class="btn quiet small" onclick={edit}>{note ? 'Change the note' : 'Add a note'}</button></div>
@@ -135,22 +135,26 @@
 		overflow-wrap: anywhere;
 		color: var(--text-strong);
 	}
-	.quiet {
+	.dim {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
 	}
+	/* One line of names; the Files tab has the files. */
 	.files {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--space-2);
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		max-width: 32rem;
 	}
 	.files li {
-		padding: var(--space-2) 0;
-		border-bottom: 1px solid var(--border);
 		overflow-wrap: anywhere;
 		color: var(--text-strong);
+	}
+	.files li:not(:last-child)::after {
+		content: ',';
 	}
 	.note {
 		display: grid;

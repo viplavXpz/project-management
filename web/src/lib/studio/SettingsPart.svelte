@@ -12,7 +12,8 @@
 	  offerCompany  the plan was never sent: the client company may still be changed (`!plan.ever_sent`)
 	  watermark     `data.watermark`: whether it is on; null when this reader may not change it
 	  onrounds      opens the Review rounds panel (button "See the rounds"); left out: no button
-	  ondelays      opens the Client delays panel (button "See or add one"); left out: no button
+	  delays        how many client delays are on record; null when this reader may not see them
+	  ondelays      opens the Client delays panel ("See or add one")
 	  onsaved       something was saved; the page's data reloads by itself
 	  dirty         bindable: a field has an unsaved change
 	Call `reveal()` (bind:this) to scroll to Settings and open it; `opensSettings(url.searchParams.get('open'))`
@@ -28,7 +29,7 @@
 	import DetailsPanel from './DetailsPanel.svelte';
 	import MediaPanel from './MediaPanel.svelte';
 	import SharingSettings from './SharingSettings.svelte';
-	import { projectSettingLines, settingsRights } from './settings-part';
+	import { projectSettingLines, settingLabel, settingsRights } from './settings-part';
 
 	let {
 		project,
@@ -37,6 +38,7 @@
 		offerCompany,
 		watermark,
 		onrounds,
+		delays = null,
 		ondelays,
 		onsaved,
 		dirty = $bindable(false)
@@ -47,6 +49,7 @@
 		offerCompany: boolean;
 		watermark: boolean | null;
 		onrounds?: () => void;
+		delays?: number | null;
 		ondelays?: () => void;
 		onsaved?: () => void;
 		dirty?: boolean;
@@ -85,17 +88,23 @@
 			</button>
 		{/if}
 	</div>
-	<ul aria-label="Settings">
+	<!-- svelte-ignore a11y_no_redundant_roles -->
+	<ul role="list" aria-label="Settings">
 		{#each lines as l (l.key)}
-			<li data-setting={l.key} data-editable={l.editable ? 'true' : 'false'}>{l.text}</li>
+			<li data-setting={l.key} data-editable={l.editable ? 'true' : 'false'}>
+				<span class="what">{settingLabel(l.key)}</span>
+				<span>{l.text}</span>
+				{#if l.key === 'round_limit' && onrounds}<button type="button" class="btn quiet small" onclick={onrounds}>See the rounds</button>{/if}
+			</li>
 		{/each}
+		{#if delays !== null && ondelays}
+			<li data-setting="delays">
+				<span class="what">Client delays</span>
+				<span>{delays === 0 ? 'None on record' : `${delays} on record`}</span>
+				<button type="button" class="btn quiet small" onclick={ondelays}>See or add one<span class="sr-only"> of the client delays</span></button>
+			</li>
+		{/if}
 	</ul>
-	{#if onrounds || ondelays}
-		<p class="links">
-			{#if onrounds}<button type="button" class="btn quiet small" onclick={onrounds}>See the rounds</button>{/if}
-			{#if ondelays}<button type="button" class="btn quiet small" onclick={ondelays}>Client delays: see or add one</button>{/if}
-		</p>
-	{/if}
 	{#if open && mayChange}
 		<div class="fields" id="settings-fields-{uid}">
 			{#if rights.project}
@@ -135,18 +144,36 @@
 		color: var(--text-strong);
 	}
 	ul {
-		display: grid;
-		gap: var(--space-1);
 		margin: 0;
 		padding: 0;
 		list-style: none;
+		border-top: 1px solid var(--border);
+	}
+	li {
+		display: grid;
+		grid-template-columns: 11rem minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0 var(--space-4);
+		min-height: var(--row-dense);
+		padding: var(--space-1) 0;
+		border-bottom: 1px solid var(--border);
 		color: var(--text-strong);
 	}
-	.links {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		margin: 0;
+	.what {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	@media (max-width: 767px) {
+		li {
+			grid-template-columns: minmax(0, 1fr) auto;
+			padding: var(--space-2) 0;
+		}
+		li > span {
+			grid-column: 1;
+		}
+		li > .btn {
+			grid-area: 1 / 2 / 3;
+		}
 	}
 	.fields {
 		display: grid;

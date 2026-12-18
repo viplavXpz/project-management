@@ -119,8 +119,8 @@
 		}}
 		onpeople={() => {}}
 	>
-		{#snippet peopleNote()}<span class="quiet">Once it is added</span>{/snippet}
-		{#snippet underDates()}{#if name.trim() && !dates.start}<span class="quiet">It is added when it has dates</span>{/if}{/snippet}
+		{#snippet peopleNote()}<span class="dim">Once it is added</span>{/snippet}
+		{#snippet underDates()}{#if name.trim() && !dates.start}<span class="dim">It is added when it has dates</span>{/if}{/snippet}
 	</MilestoneFields>
 	<div class="acts">
 		{#if held}<button type="button" class="btn quiet small" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined} onclick={save}>Add it</button>{/if}
@@ -146,7 +146,7 @@
 		grid-column: 4 / 6;
 		padding-top: calc((var(--hit) - var(--hit-s)) / 2);
 	}
-	.quiet,
+	.dim,
 	.msg {
 		font: var(--t-label);
 		font-weight: 400;

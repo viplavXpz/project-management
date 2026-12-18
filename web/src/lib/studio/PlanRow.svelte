@@ -197,7 +197,7 @@
 		>
 	{/if}
 	<!-- The same day as the end above it is not written out twice. -->
-	{#if m.agreed_date && !done}<span class="quiet">Agreed with the client <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
+	{#if m.agreed_date && !done}<span class="dim">Agreed with the client <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
 	{#if pending}
 		<span class="asked"
 			>{pending.kind === 'move'
@@ -243,13 +243,13 @@
 				{#snippet datesNote()}<span>{datesText}</span>{/snippet}
 				{#snippet peopleNote()}<span>{readNames || (tasks > 0 ? 'Not assigned' : '')}</span>{/snippet}
 				{#snippet underPeople()}
-					{#if tasks > 0}<span class="quiet">From its tasks</span>{/if}
+					{#if tasks > 0}<span class="dim">From its tasks</span>{/if}
 					{#if nobody}<span class="warn">Nobody on it yet</span>{/if}
 				{/snippet}
 			</MilestoneFields>
 			<div class="status">
 				<StatusCell milestone={m} {row} {projectId} canEdit={can.status} {held} />
-				{#if tasks > 0}<span class="quiet">Done when its tasks are</span>{/if}
+				{#if tasks > 0}<span class="dim">Done when its tasks are</span>{/if}
 			</div>
 			<div class="menu">{@render more()}</div>
 		</div>
@@ -258,18 +258,18 @@
 		<div class="cells line" class:until={fields && phone === null}>
 			<div class="name"><button type="button" aria-expanded={selected} data-testid="open-milestone" onclick={onopen}>{m.name}</button></div>
 			<div class="sub">
-				<span>{kindWord}</span>
+				<span class="kind">{kindWord}</span>
 				{#if done && can.view && v}
 					<a href={v.is_final ? `/projects/${projectId}/files#finals` : `/projects/${projectId}/versions/${v.id}`}
 						>{v.is_final ? 'Final files' : v.client_number ? `Version ${v.client_number}` : `Draft ${v.number}`}<span class="sr-only"> of {m.name}</span></a
 					>
 				{/if}
 			</div>
-			<div class="who">{#if readNames}<span>{readNames}</span>{:else if nobody}<span class="warn">Nobody on it yet</span>{/if}</div>
+			<div class="who"><span class="kind">{kindWord}{readNames || nobody ? ' · ' : ''}</span>{#if readNames}<span>{readNames}</span>{:else if nobody}<span class="warn">Nobody on it yet</span>{/if}</div>
 			<div class="dates"><span>{datesText}</span>{@render underDates()}</div>
 			<div class="status">
 				<StatusCell milestone={m} {row} {projectId} canEdit={can.status && phone === false} {held} />
-				{#if finishedLine(row, today)}<span class="quiet">{finishedLine(row, today)}</span>{/if}
+				{#if finishedLine(row, today)}<span class="dim">{finishedLine(row, today)}</span>{/if}
 			</div>
 			<div class="menu">{@render more()}</div>
 		</div>
@@ -333,7 +333,7 @@
 	.fields > .status {
 		padding-top: calc((var(--hit) - 22px) / 2);
 	}
-	.fields > .status :global(button.ui-pill) {
+	.status :global(button.ui-pill) {
 		margin-block: calc((22px - var(--hit)) / 2);
 	}
 	.status {
@@ -352,7 +352,7 @@
 		align-items: center;
 		min-height: var(--hit-s);
 	}
-	.quiet,
+	.dim,
 	.warn,
 	.asked,
 	.msg {
@@ -445,6 +445,10 @@
 		display: inline-flex;
 		align-items: center;
 	}
+	/* On a phone the kind stands with the people, one line less. */
+	.who > .kind {
+		display: none;
+	}
 	.line > .dates {
 		grid-area: dates;
 		display: grid;
@@ -519,6 +523,13 @@
 		.line > :is(.who, .dates) {
 			font: var(--t-label);
 			font-weight: 400;
+		}
+		.sub > .kind {
+			display: none;
+		}
+		.who > .kind {
+			display: inline;
+			color: var(--text-2);
 		}
 		.work > :global(.btn),
 		.work :global(.add-files:not(.busy)),

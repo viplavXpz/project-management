@@ -22,6 +22,17 @@ export function settingsRights(can: string[], previewing: boolean): Record<Setti
 	return { project: has('project.edit'), sharing: has('version.share'), watermark: has('watermark.manage') };
 }
 
+/** What each line is about, before its words. */
+const LABEL: Record<string, string> = {
+	round_limit: 'Review rounds',
+	feedback_send_mode: 'Feedback',
+	share_by: 'Sharing',
+	qc_required: 'QC',
+	job_type: 'Kind of project',
+	watermark: 'Watermark'
+};
+export const settingLabel = (key: string): string => LABEL[key] ?? 'Setting';
+
 export interface SettingLine {
 	key: string;
 	text: string;

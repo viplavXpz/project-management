@@ -94,6 +94,8 @@
 	let newDirty = $state(false);
 	let peopleDirty = $state(false);
 	let settingsDirty = $state(false);
+	/** The brief chosen on Create, still on its way. */
+	let sending = $state('');
 
 	// Old addresses: People is a page, and three panels are now Settings on this page.
 	$effect(() => {
@@ -302,6 +304,8 @@
 			</div>
 		{/if}
 
+		{#if sending}<p class="dim" role="status" data-testid="brief-sending-top">{sending}</p>{/if}
+
 		<DelaysBanner {id} {client} delays={data.delays} {today} readOnly={!open} main={movesDates && !sendHere} more={moreFor} bind:pausing bind:resuming />
 
 		{#if delivered && !project.archived}
@@ -363,7 +367,7 @@
 		{/if}
 
 		{#if nobodyAnswers}
-			<p class="quiet" data-testid="record-nudge">
+			<p class="dim" data-testid="record-nudge">
 				Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree{#if canInvite}, or <button type="button" class="link" disabled={!ready} onclick={addPerson}>add a person</button>{/if}.
 			</p>
 		{/if}
@@ -403,13 +407,14 @@
 				offerCompany={!plan.ever_sent}
 				watermark={data.watermark}
 				onrounds={() => panel.open('rounds')}
-				ondelays={has('delay_flag.view') ? () => panel.open('delays') : undefined}
+				delays={has('delay_flag.view') ? data.flags.length : null}
+				ondelays={() => panel.open('delays')}
 				bind:dirty={settingsDirty}
 			/>
 		</div>
 	{/if}
 	<div class="part" data-testid="part-brief">
-		<BriefPart projectId={id} files={data.brief} note={project.brief_note} canEdit={has('project.edit') && !data.previewing} archived={project.archived} previewing={data.previewing} />
+		<BriefPart projectId={id} files={data.brief} note={freelancer ? null : project.brief_note} bind:sending canEdit={has('project.edit') && !data.previewing} archived={project.archived} previewing={data.previewing} />
 	</div>
 </div>
 
@@ -509,7 +514,7 @@
 	.lead strong {
 		color: var(--text-strong);
 	}
-	.quiet {
+	.dim {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);

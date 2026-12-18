@@ -235,7 +235,7 @@
 			<thead><tr><th scope="col">Step</th><th scope="col">Now</th><th scope="col">New</th></tr></thead>
 			<tbody>
 				{#each moveRows(moves, today) as r (r.id)}
-					<tr><td>{r.name}{#if r.agreed}<span class="quiet"> · agreed</span>{/if}</td><td>{r.from}</td><td class="new">{r.to}</td></tr>
+					<tr><td>{r.name}{#if r.agreed}{' '}<span class="dim">· agreed</span>{/if}</td><td>{r.from}</td><td class="new">{r.to}</td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -251,8 +251,8 @@
 	<section class="hold" data-testid="on-hold" aria-label="On hold">
 		<div>
 			<h2>{@render shape('on_hold')}{onHoldLine(delays.paused.paused_on, today)}</h2>
-			{#if delays.paused.reason}<p class="quiet">“{delays.paused.reason}”</p>{/if}
-			<p class="quiet">No reminders go to {client}, and nothing counts as late while it is on hold.</p>
+			{#if delays.paused.reason}<p class="dim">“{delays.paused.reason}”</p>{/if}
+			<p class="dim">No reminders go to {client}, and nothing counts as late while it is on hold.</p>
 		</div>
 		{#if delays.can_pause && delays.resume && !readOnly}
 			<button type="button" class="btn quiet" onclick={() => (resuming = true)}>Resume…</button>
@@ -268,7 +268,7 @@
 		<div class="say">
 		<h2>{@render shape(s.cause === 'studio_late' ? 'late' : 'at_risk')}{suggestionTitle(s, client)}</h2>
 		<p>{suggestionLine(s, today)}</p>
-		<p class="quiet">{deliveryMove(s.moves, today)}</p>
+		<p class="dim">{deliveryMove(s.moves, today)}</p>
 		{#if s.blocked}
 			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
 		{:else if !readOnly && delays?.can_move}
@@ -281,7 +281,7 @@
 					<button type="button" class={look} aria-disabled={m.busy} onclick={() => act(s0, 'move')}>{s.arrived_on ? 'Move dates' : 'Move dates now'}</button>
 					<button type="button" class="btn quiet" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
 				{/if}
-				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
+				<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
 				<OverflowMenu label="More for {suggestionTitle(s, client)}" items={others} />
 			</div>
 			{#if s.cause === 'client_late' && !s.before_delivery && s.before_delivery_refused}
@@ -330,7 +330,7 @@
 			{/if}
 		</div>
 		{@render table(s.moves)}
-		{#if told(s)}<p class="quiet">{told(s)}</p>{/if}
+		{#if told(s)}<p class="dim">{told(s)}</p>{/if}
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={closeDating}>Cancel</button>
@@ -346,7 +346,7 @@
 	<Field label="Reason, {client} reads it" optional width="full">
 		{#snippet children(a)}<textarea class="input" maxlength="200" rows="3" bind:value={pauseReason} {...a.input}></textarea>{/snippet}
 	</Field>
-	<p class="quiet">{client} gets an email.</p>
+	<p class="dim">{client} gets an email.</p>
 	<FormMessage message={pauseMessage} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (pausing = false)}>Cancel</button>
@@ -359,7 +359,7 @@
 		<p data-testid="resume-line">{resumeLine(delays.paused.paused_on, delays.resume.days, today, delays.resume.moves.length > 0 && !delays.resume.blocked)}</p>
 		{#if delays.resume.moves.length > 0}
 			{@render table(delays.resume.moves)}
-			<p class="quiet">{deliveryMove(delays.resume.moves, today)}. {client} gets an email.</p>
+			<p class="dim">{deliveryMove(delays.resume.moves, today)}. {client} gets an email.</p>
 		{/if}
 		{#if delays.resume.blocked}<p class="why">{refusedText(delays.resume.blocked, client)}</p>{/if}
 		<FormMessage message={resumeMessage} />
@@ -382,7 +382,7 @@
 	}
 	/* Still there for a link to it, without a gap of its own. */
 	#delays.empty {
-		display: block;
+		margin-bottom: calc(-1 * var(--space-4));
 	}
 	.banner,
 	.hold {
@@ -422,8 +422,9 @@
 	p {
 		margin: 0 0 var(--space-2);
 	}
-	.quiet {
+	.dim {
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	h2 > svg {
@@ -495,6 +496,7 @@
 	}
 	.why {
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	textarea.input {
@@ -511,6 +513,10 @@
 		}
 		.actions > :global(.btn:not(.icon)) {
 			flex: 1 1 100%;
+		}
+		/* "…" beside it, not alone on a line. */
+		.actions > .btn.last {
+			flex: 1 1 60%;
 		}
 		summary {
 			display: flex;

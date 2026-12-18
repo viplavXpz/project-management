@@ -216,15 +216,15 @@
 			<p class="warn" data-testid="no-confirmer">{NO_CONFIRMER}</p>
 		{/if}
 		{#if people.people.length === 0}
-			<p class="small">No client person yet. Add a client lead so they can approve.</p>
+			<p class="dim">No client person yet. Add a client lead so they can approve.</p>
 		{:else}
 			<ul>
 				{#each people.people as p (p.user_id)}
 					<li data-testid="project-person">
 						<div class="who">
 							<strong>{p.name}</strong>
-							<span class="small">{p.email ?? p.phone ?? ''}</span>
-							<span class="small" class:alert={p.invitation_delivery_failed || p.status === 'expired'}>{stateText(p)}</span>
+							<span class="dim">{p.email ?? p.phone ?? ''}</span>
+							<span class="dim" class:alert={p.invitation_delivery_failed || p.status === 'expired'}>{stateText(p)}</span>
 						</div>
 						<div class="role">
 							{#if p.status !== 'withdrawn' && people.roles.length > 0}
@@ -269,8 +269,8 @@
 			<p data-testid="contact-readonly">{contact.contact ? contact.contact.name : 'No contact set.'}</p>
 		{/if}
 		<!-- UX 10.7: one line, the true one: the warning when there is no contact, else what the client sees. -->
-		{#if warning}<p class="small" data-testid="contact-warning">{warning}</p>
-		{:else}<p class="small">The client sees this person's name and an email button.</p>{/if}
+		{#if warning}<p class="dim" data-testid="contact-warning">{warning}</p>
+		{:else}<p class="dim">The client sees this person's name and an email button.</p>{/if}
 	</section>
 {/if}
 
@@ -293,7 +293,7 @@
 				<button type="button" class="btn quiet" onclick={() => (inviting = false)}>Cancel</button>
 				<button class="btn" type="submit" aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button>
 			</div>
-			<p class="small">We will send them a sign-in link, by email or WhatsApp. It lasts 7 days.</p>
+			<p class="dim">We will send them a sign-in link, by email or WhatsApp. It lasts 7 days.</p>
 		</form>
 	</Dialog>
 {/if}
@@ -333,10 +333,15 @@
 		padding: var(--space-2) 0;
 		border-bottom: 1px solid var(--border);
 	}
+	/* Name, how to reach them and where they stand, side by side where there is room. */
 	.who {
 		flex: 1;
 		min-width: 0;
 		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+		align-items: baseline;
+		gap: 0 var(--space-4);
+		overflow-wrap: anywhere;
 	}
 	strong {
 		font: var(--t-strong);
@@ -345,7 +350,7 @@
 	.role {
 		max-width: 8rem;
 	}
-	.small {
+	.dim {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
