@@ -43,6 +43,7 @@
 		planStatus,
 		today,
 		changes,
+		held = false,
 		dirty = $bindable(false),
 		formId,
 		onrequest,
@@ -61,6 +62,8 @@
 		today: string;
 		/** Every request about this milestone, newest first. */
 		changes: DateChange[];
+		/** The project is on hold: nothing is late. */
+		held?: boolean;
 		dirty?: boolean;
 		/** The form the panel's Save button belongs to. */
 		formId: string;
@@ -297,7 +300,7 @@
 		<div>
 			<dt>Status</dt>
 			<dd>
-				<StatusCell {milestone} {row} {projectId} canEdit={canTaskEdit} />
+				<StatusCell {milestone} {row} {projectId} canEdit={canTaskEdit} {held} />
 				{#if milestone.kind === 'review'}
 					<p class="small" data-testid="status-follows-review">{STATUS_LABEL[milestone.status]}. Follows the review</p>
 				{:else if isDelivery}
@@ -310,7 +313,7 @@
 				<dt>{row.latest_version.is_final ? 'Files' : 'Version'}</dt>
 				<dd>
 					<a href={row.latest_version.is_final ? `/projects/${projectId}/files#finals` : `/projects/${projectId}/versions/${row.latest_version.id}`}>{versionTitle(row, today)}</a>
-					{#if reviewFacts(row, today).length > 0}<p class="small">{reviewFacts(row, today).join(', ')}</p>{/if}
+					{#if reviewFacts(row, today, held).length > 0}<p class="small">{reviewFacts(row, today, held).join(', ')}</p>{/if}
 				</dd>
 			</div>
 		{/if}

@@ -1,6 +1,6 @@
 <!--
 	Rows of things to do, on the studio home and in a project's "Now": one sentence, one quiet line,
-	and the one button that does it here (assign, answer, ask for a date, record); the other actions
+	and the one button that does it here (assign, answer, ask for a date, remind); the other actions
 	of the row wait in its "⋯" menu (Copy message always there). Row buttons are never orange. Every
 	row keeps its own error beside it. Inside a `List` (`inList`) it draws only the rows.
 -->
@@ -26,7 +26,7 @@
 	import { sendPlan } from './send-plan';
 	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, withHeadings, groupByKind, type HomeAction, type Thing } from './things';
 
-	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, headings = false, waitingButton = 'reminder', testid }: {
+	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, headings = false, onassign, ondates, testid }: {
 		/** Names the list. */
 		label: string;
 		rows: Thing[];
@@ -47,8 +47,9 @@
 		lead?: boolean;
 		/** A short heading over each run of rows of one kind ("Plans to send"), when the list is long and mixed. */
 		headings?: boolean;
-		/** What a row that waits on the client offers as its button: a reminder to copy (the home), or recording their answer (the project). */
-		waitingButton?: 'reminder' | 'record';
+		/** On the project page: the milestone's people and dates are fields on the same page. */
+		onassign?: (t: Thing) => void;
+		ondates?: (t: Thing) => void;
 		testid?: string;
 	} = $props();
 
@@ -94,7 +95,7 @@
 		// 0127: the project page's delay banner works the move out.
 		if (a === 'move_dates') return `/projects/${t.project_id}#delays`;
 		// UX 10.5: the milestone's panel, where its people are chosen.
-		if (a === 'assign_people') return `/projects/${t.project_id}?open=${t.milestone_id}`;
+		if (a === 'assign_people' && !onassign) return `/projects/${t.project_id}?open=${t.milestone_id}`;
 		if (a === 'send_plan' && t.dates_to_set && showProject) return `/projects/${t.project_id}#plan`;
 		return undefined;
 	}
@@ -119,7 +120,6 @@
 	/** A waiting row's button when it has no work of its own: chase the client, or add the person who can answer. */
 	function waitingPrimary(t: Thing, split: { shown: HomeAction | null; more: HomeAction[] }): { label: string; action?: HomeAction; href?: string } | null {
 		if (readOnly || split.shown || !waitingKeys.has(t.key)) return null;
-		if (waitingButton === 'record') return t.actions.includes('record_answer') ? { label: actionLabel('record_answer', t), action: 'record_answer' } : null;
 		if (t.client_can_answer === false && t.project_id && has(t.project_id, 'client.invite')) return { label: 'Add a client contact', href: `/projects/${t.project_id}/people` };
 		return t.actions.includes('copy_message') ? { label: 'Copy a reminder', action: 'copy_message' } : null;
 	}
@@ -142,6 +142,10 @@
 				return;
 			case 'copy_message':
 				return copy(t);
+			case 'assign_people':
+				return onassign?.(t);
+			case 'set_date':
+				return ondates?.(t);
 			case 'ask_new_date': {
 				const d = t.new_date;
 				if (!d) return;

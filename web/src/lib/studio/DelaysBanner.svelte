@@ -4,15 +4,22 @@
 	keep them, or (the studio late on dates the client agreed) ask the client to approve; and the
 	project's pause: "On hold since …", Resume, and the Pause dialog the "..." menu opens. Dates
 	never move by themselves; the server works out every move.
+
+	The client's lateness is said here and nowhere else on the page: what "Now" would offer about it
+	(ask for a new date, record the answer, copy a message) is in the banner's "…" (`more`).
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
+	import { usePhone } from '$lib/ui/width.svelte';
+	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import { STATUS_SHAPE } from '$lib/ui/icons';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import {
 		deliveryMove,
@@ -28,18 +35,24 @@
 		type Suggestion
 	} from './delays';
 
-	let { id, client, delays, today, readOnly = false, pausing = $bindable(false) }: {
+	let { id, client, delays, today, readOnly = false, main = false, more = () => [], pausing = $bindable(false), resuming = $bindable(false) }: {
 		id: string;
 		/** The client company, as the sentences name it. */
 		client: string;
 		delays: DelaysView | null;
 		today: string;
 		readOnly?: boolean;
-		/** The Pause dialog (the "..." menu opens it). */
+		/** Moving the dates is what the page is about: its button is the main one. */
+		main?: boolean;
+		/** What else can be done about a suggestion, for its "…". */
+		more?: (s: Suggestion) => MenuEntry[];
+		/** The Pause and Resume dialogs (the "..." menu opens them). */
 		pausing?: boolean;
+		resuming?: boolean;
 	} = $props();
 
 	const m = useMutator();
+	const screen = usePhone();
 	const base = $derived(`/api/projects/${encodeURIComponent(id)}`);
 	let message = $state('');
 	let about = $state('');
@@ -161,8 +174,10 @@
 	$effect(() => {
 		if (pausing) pauseMessage = '';
 	});
-	let resuming = $state(false);
 	let resumeMessage = $state('');
+	$effect(() => {
+		if (resuming) resumeMessage = '';
+	});
 
 	async function pauseNow() {
 		if (m.busy) return;
@@ -227,44 +242,47 @@
 	</div>
 {/snippet}
 
-<div id="delays">
+{#snippet shape(kind: 'on_hold' | 'late' | 'at_risk')}
+	<svg class={kind} width="14" height="14" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d={STATUS_SHAPE[kind].fill} fill="currentColor" /></svg>
+{/snippet}
+
+<div id="delays" class:empty={!delays?.paused && !delays?.suggestions.length}>
 {#if delays?.paused}
 	<section class="hold" data-testid="on-hold" aria-label="On hold">
 		<div>
-			<p class="title"><span class="chip">{onHoldLine(delays.paused.paused_on, today)}</span></p>
+			<h2>{@render shape('on_hold')}{onHoldLine(delays.paused.paused_on, today)}</h2>
 			{#if delays.paused.reason}<p class="quiet">“{delays.paused.reason}”</p>{/if}
 			<p class="quiet">No reminders go to {client}, and nothing counts as late while it is on hold.</p>
 		</div>
 		{#if delays.can_pause && delays.resume && !readOnly}
-			<button type="button" class="btn quiet" onclick={() => ((resuming = true), (resumeMessage = ''))}>Resume…</button>
+			<button type="button" class="btn quiet" onclick={() => (resuming = true)}>Resume…</button>
 		{/if}
 	</section>
 {/if}
 
-{#each delays?.suggestions ?? [] as s0 (s0.cause + s0.subject)}
+{#each delays?.suggestions ?? [] as s0, i (s0.cause + s0.subject)}
 	{@const s = shownSuggestion(s0)}
+	{@const look = main && i === 0 ? 'btn' : 'btn quiet'}
+	{@const others = [...more(s0), { label: 'Change dates by hand', href: '/schedule' }]}
 	<section class="banner" class:studio={s.cause === 'studio_late'} data-testid="delay-suggestion" data-cause={s.cause} aria-label={suggestionTitle(s, client)}>
-		<h2>{suggestionTitle(s, client)}</h2>
-		<p class="quiet">{suggestionLine(s, today)}</p>
+		<div class="say">
+		<h2>{@render shape(s.cause === 'studio_late' ? 'late' : 'at_risk')}{suggestionTitle(s, client)}</h2>
+		<p>{suggestionLine(s, today)}</p>
 		<p class="quiet">{deliveryMove(s.moves, today)}</p>
-		<details>
-			<summary>See {s.moves.length === 1 ? 'the move' : `the ${s.moves.length} moves`}</summary>
-			{@render table(s.moves)}
-		</details>
 		{#if s.blocked}
 			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
 		{:else if !readOnly && delays?.can_move}
 			<div class="actions">
 				{#if s.cause === 'studio_late'}
-					<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => ((datingOn = s0.subject), (about = s0.subject), (message = ''))}>
+					<button type="button" class={look} aria-disabled={m.busy} onclick={() => ((datingOn = s0.subject), (about = s0.subject), (message = ''))}>
 						{s.asks_client ? `Ask ${client} to approve…` : 'Move dates…'}
 					</button>
 				{:else}
-					<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => act(s0, 'move')}>{s.arrived_on ? 'Move dates' : 'Move dates now'}</button>
+					<button type="button" class={look} aria-disabled={m.busy} onclick={() => act(s0, 'move')}>{s.arrived_on ? 'Move dates' : 'Move dates now'}</button>
 					<button type="button" class="btn quiet" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
 				{/if}
 				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
-				<a href="/schedule">Change by hand</a>
+				<OverflowMenu label="More for {suggestionTitle(s, client)}" items={others} />
 			</div>
 			{#if s.cause === 'client_late' && !s.before_delivery && s.before_delivery_refused}
 				<p class="why">{refusedText(s.before_delivery_refused, client)}</p>
@@ -272,6 +290,15 @@
 			{#if told(s)}<p class="why">{told(s)}</p>{/if}
 		{/if}
 		{#if about === s.subject && datingOn !== s.subject}<FormMessage {message} />{/if}
+		</div>
+		<!-- The new dates beside the words; folded on a phone. -->
+		{#if screen.phone !== true}<div class="moves-beside" class:until={screen.phone === null}>{@render table(s.moves)}</div>{/if}
+		{#if screen.phone !== false}
+			<details class:until={screen.phone === null}>
+				<summary>See {s.moves.length === 1 ? 'the move' : `the ${s.moves.length} moves`}</summary>
+				{@render table(s.moves)}
+			</details>
+		{/if}
 	</section>
 {/each}
 
@@ -348,15 +375,31 @@
 
 <style>
 	#delays {
+		display: grid;
+		gap: var(--space-4);
+		min-width: 0;
 		scroll-margin-top: calc(var(--top) + var(--space-4));
+	}
+	/* Still there for a link to it, without a gap of its own. */
+	#delays.empty {
+		display: block;
 	}
 	.banner,
 	.hold {
 		background: var(--surface-1);
-		border-radius: var(--radius-card);
+		border: 1px solid var(--border);
 		border-left: 4px solid var(--warning);
+		border-radius: var(--radius-card);
 		padding: var(--space-4) var(--space-5);
-		margin: 0 0 var(--space-4);
+	}
+	.banner {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: var(--space-2) var(--space-6);
+	}
+	.say {
+		min-width: 0;
 	}
 	.banner.studio {
 		border-left-color: var(--danger);
@@ -369,7 +412,10 @@
 		align-items: center;
 	}
 	h2 {
-		font: var(--t-strong);
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+		font: var(--t-head);
 		color: var(--text-strong);
 		margin: 0 0 var(--space-1);
 	}
@@ -380,12 +426,12 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
-	.chip {
-		font: var(--t-label);
+	h2 > svg {
+		flex: none;
 		color: var(--warning);
-		border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-		border-radius: var(--radius-round);
-		padding: 2px var(--space-3);
+	}
+	h2 > svg.late {
+		color: var(--danger);
 	}
 	.fields {
 		display: grid;
@@ -411,6 +457,9 @@
 	.fields :global(button) {
 		max-width: 100%;
 		box-sizing: border-box;
+	}
+	.moves-beside .moves {
+		margin: 0;
 	}
 	.moves {
 		border-collapse: collapse;
@@ -451,5 +500,27 @@
 	textarea.input {
 		width: 100%;
 		min-height: 72px;
+	}
+	@media (max-width: 767px) {
+		.banner {
+			grid-template-columns: minmax(0, 1fr);
+			padding: var(--space-4);
+		}
+		.moves-beside.until {
+			display: none;
+		}
+		.actions > :global(.btn:not(.icon)) {
+			flex: 1 1 100%;
+		}
+		summary {
+			display: flex;
+			align-items: center;
+			min-height: var(--hit);
+		}
+	}
+	@media (min-width: 768px) {
+		details.until {
+			display: none;
+		}
 	}
 </style>

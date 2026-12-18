@@ -25,7 +25,7 @@ export const ARROW_RIGHT = 'M4 12h15M13 6l6 6-6 6';
 export const INFO = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.01';
 
 /** The states a thing can be in. Each (but `neutral`, a plain grey label) has its own shape, so colour is never the only signal. */
-export type StatusKind = 'not_started' | 'in_progress' | 'with_client' | 'done' | 'at_risk' | 'late' | 'neutral';
+export type StatusKind = 'not_started' | 'in_progress' | 'with_client' | 'done' | 'at_risk' | 'late' | 'on_hold' | 'neutral';
 
 /** Solid shapes on a 12 x 12 grid: `line` is stroked, `fill` is filled. */
 export const STATUS_SHAPE: Record<StatusKind, { line?: string; fill?: string }> = {
@@ -35,6 +35,7 @@ export const STATUS_SHAPE: Record<StatusKind, { line?: string; fill?: string }> 
 	done: { line: 'M1.5 6.5l3 3 6-7' },
 	at_risk: { fill: 'M6 1l5.5 10H.5z' },
 	late: { fill: 'M1.5 1.5h9v9h-9z' },
+	on_hold: { fill: 'M2.5 1.5h2.4v9H2.5zM7.1 1.5h2.4v9H7.1z' },
 	neutral: {}
 };
 
@@ -45,6 +46,7 @@ export const STATUS_TEXT: Record<StatusKind, string> = {
 	done: 'Done',
 	at_risk: 'At risk',
 	late: 'Late',
+	on_hold: 'On hold',
 	neutral: ''
 };
 
@@ -56,6 +58,7 @@ export function statusTone(kind: StatusKind): StatusTone {
 		case 'late':
 			return 'red';
 		case 'at_risk':
+		case 'on_hold':
 			return 'amber';
 		case 'with_client':
 		case 'in_progress':

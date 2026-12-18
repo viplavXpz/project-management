@@ -1,43 +1,84 @@
 /**
- * The project page's "Left to do" line (AI helper plan, Phase 2): what a new project still lacks
- * before it runs by itself. Nobody on a milestone, nobody at the client, the plan never sent.
+ * "Before the client sees it": what a plan still lacks before it goes out, each with its own
+ * button, on the project page's top while the plan is not with the client. It also says what is
+ * there already, so a new project reads as a short list being ticked off.
  */
+import { rowDay } from '$lib/format';
+import type { PeopleStudio, StudioMilestone } from '$lib/project/types';
+import { nobodyOn } from './people-on';
 
-interface Milestone {
-	name: string;
-	kind: string;
-	status: string;
-	assignees?: { user_id: string }[] | null;
-	tasks?: { assignee?: { user_id: string } | null }[] | null;
+type M = Pick<StudioMilestone, 'id' | 'name' | 'kind' | 'status' | 'planned_start' | 'planned_end' | 'agreed_date' | 'dates_placeholder' | 'assignees' | 'tasks'>;
+
+export type BeforeAction = 'add_milestone' | 'set_dates' | 'add_person' | 'assign';
+
+export interface BeforeItem {
+	key: 'milestones' | 'delivery' | 'dates' | 'client' | 'people';
+	done: boolean;
+	title: string;
+	fact?: string;
+	action?: { kind: BeforeAction; label: string; milestoneId?: string };
 }
 
-export interface LeftToDoInput {
-	milestones: Milestone[];
-	/** People at the client on the project; null when this person may not see them. */
-	clientPeople: number | null;
-	/** The plan has gone to the client at least once. */
-	planEverSent: boolean;
+export interface BeforeInput {
+	milestones: M[];
+	client: string;
+	/** null when this person may not see the client's people. */
+	clientPeople: Pick<PeopleStudio, 'people' | 'has_confirmer'> | null;
+	today: string;
+	can: { edit: boolean; assign: boolean; invite: boolean; record: boolean };
 }
 
-const nobodyOn = (m: Milestone) =>
-	m.kind !== 'delivery' &&
-	m.status !== 'done' &&
-	(m.assignees ?? []).length === 0 &&
-	!(m.tasks ?? []).some((t) => !!t.assignee);
+/** Open work with nobody on it. The final delivery is the studio's own press, not someone's work. */
+export const unassigned = <T extends Pick<M, 'kind' | 'status' | 'assignees' | 'tasks'>>(milestones: T[]): T[] =>
+	milestones.filter((m) => m.kind !== 'delivery' && m.status !== 'done' && nobodyOn(m));
 
-/** The things left, in a few words each; empty when there are none. */
-export function leftToDo({ milestones, clientPeople, planEverSent }: LeftToDoInput): string[] {
-	const out: string[] = [];
-	const empty = milestones.filter(nobodyOn);
-	if (empty.length === 1) out.push(`nobody on ${empty[0].name}`);
-	else if (empty.length > 1) out.push(`nobody on ${empty.length} milestones`);
-	if (clientPeople === 0) out.push('no client person');
-	if (!planEverSent && milestones.length > 0) out.push('plan not sent');
+const named = (list: string[]): string => (list.length === 1 ? list[0] : list.length <= 3 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : `${list.slice(0, 3).join(', ')} and ${list.length - 3} more`);
+
+export function beforeSent({ milestones, client, clientPeople, today, can }: BeforeInput): BeforeItem[] {
+	const out: BeforeItem[] = [];
+	const add = (label: string) => (can.edit ? { kind: 'add_milestone' as const, label } : undefined);
+	const delivery = milestones.find((m) => m.kind === 'delivery');
+	if (milestones.length === 0) out.push({ key: 'milestones', done: false, title: 'No milestones yet', fact: 'The last one is the final delivery', action: add('Add milestone') });
+	else if (!delivery) out.push({ key: 'delivery', done: false, title: 'The plan has no final delivery', fact: 'It needs one before it can be sent', action: add('Add it') });
+	else
+		out.push({
+			key: 'milestones',
+			done: true,
+			title: `${milestones.length} ${milestones.length === 1 ? 'milestone' : 'milestones'}, delivery ${rowDay(delivery.agreed_date ?? delivery.planned_end, today)}`
+		});
+
+	const template = milestones.filter((m) => m.dates_placeholder && m.kind !== 'internal');
+	if (template.length > 0)
+		out.push({
+			key: 'dates',
+			done: false,
+			title: template.length === 1 ? `${template[0].name} still has template dates` : `${template.length} milestones still have template dates`,
+			fact: 'Set them, or keep them as they are, before sending',
+			action: can.edit ? { kind: 'set_dates', label: 'Set the dates', milestoneId: template[0].id } : undefined
+		});
+
+	if (clientPeople) {
+		const there = clientPeople.people.filter((p) => p.status !== 'withdrawn');
+		if (clientPeople.has_confirmer)
+			out.push({ key: 'client', done: true, title: there.length === 1 ? `${there[0].name} is added` : `${there.length} people at ${client} are added` });
+		else
+			out.push({
+				key: 'client',
+				done: false,
+				title: `Nobody at ${client} can sign in to confirm`,
+				fact: can.record ? 'Add someone, or record their answer here when they agree' : 'Add someone who can',
+				action: can.invite ? { kind: 'add_person', label: 'Add a person' } : undefined
+			});
+	}
+
+	const empty = unassigned(milestones);
+	if (empty.length > 0)
+		out.push({
+			key: 'people',
+			done: false,
+			title: empty.length === 1 ? `Nobody is on ${empty[0].name}` : `Nobody is on ${empty.length} milestones`,
+			fact: `${empty.length === 1 ? `Starts ${rowDay(empty[0].planned_start, today)}` : named(empty.map((m) => m.name))}. You can send the plan without it`,
+			action: can.assign ? { kind: 'assign', label: 'Assign', milestoneId: empty[0].id } : undefined
+		});
 	return out;
-}
-
-/** "Left to do: nobody on Lighting, no client person, plan not sent." or ''. */
-export function leftToDoLine(input: LeftToDoInput): string {
-	const items = leftToDo(input);
-	return items.length === 0 ? '' : `Left to do: ${items.join(', ')}.`;
 }

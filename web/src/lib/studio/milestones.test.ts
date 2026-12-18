@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initials, isOpen, showsWork, reviewFacts, stateOf, versionTitle, type Row } from './milestones';
+import { initials, isOpen, reviewFacts, stateOf, versionTitle, workLine, finishedLine, type Row } from './milestones';
 
 const today = '2026-12-02';
 const row = (over: object): Row => ({ id: 'm', name: 'Hero', kind: 'review', status: 'in_progress', position: 0, dates_placeholder: false, planned_start: today, planned_end: today, ...over }) as unknown as Row;
@@ -32,17 +32,31 @@ describe('a milestone row', () => {
 	});
 });
 
-describe('showsWork: the second line of a milestone with its files and Add files', () => {
-	it('shows on every review milestone for someone who may add files, started or not', () => {
-		expect(showsWork(row({ status: 'not_started' }), 'review', true)).toBe(true);
-		expect(showsWork(row({ status: 'not_started' }), 'internal', true)).toBe(true);
+describe('the line under a row', () => {
+	it('a_milestone_that_has_not_started_has_none_and_one_under_way_offers_a_version', () => {
+		expect(workLine(row({ status: 'not_started' }), true)).toBe(null);
+		expect(workLine(row({}), true)).toBe('none_yet');
+		expect(workLine(row({}), false)).toBe(null);
+		expect(workLine(row({ status: 'not_started', latest_version: { id: 'v' } }), false)).toBe('version');
 	});
-	it('stays as before for someone who may not add files', () => {
-		expect(showsWork(row({ status: 'not_started' }), 'review', false)).toBe(false);
-		expect(showsWork(row({}), 'review', false)).toBe(true);
+	it('a_done_milestone_stays_one_line_and_the_delivery_keeps_its_own_place', () => {
+		expect(workLine(row({ status: 'done', latest_version: {} }), true)).toBe(null);
+		expect(workLine(row({ kind: 'delivery', status: 'not_started' }), true)).toBe(null);
+		expect(workLine(row({ kind: 'delivery' }), true)).toBe('finals');
 	});
-	it('a done milestone stays one line, and the delivery keeps its own place', () => {
-		expect(showsWork(row({ status: 'done', latest_version: {} }), 'review', true)).toBe(false);
-		expect(showsWork(row({ status: 'not_started' }), 'delivery', true)).toBe(false);
+	it('a_finished_one_says_when', () => {
+		expect(finishedLine(row({}), today)).toBe('');
+		expect(finishedLine(row({ status: 'done', completed_at: '2026-12-01T06:00:00Z' }), today)).toBe('Done Tue 1 Dec');
+		expect(finishedLine(row({ status: 'done', review: { approved_on: '2026-11-30' } }), today)).toBe('Approved Mon 30 Nov');
+		expect(finishedLine(row({ status: 'done', latest_version: { is_final: true, given_on: '2026-12-01' } }), today)).toBe('Delivered Tue 1 Dec');
+	});
+});
+
+describe('on hold', () => {
+	it('nothing_is_late', () => {
+		expect(stateOf(row({ kind: 'internal', overdue_days: 3 }), true)).toEqual({ kind: 'in_progress' });
+		expect(stateOf(row({ review: { state: 'with_client', client_overdue_days: 2 } }), true)).toEqual({ kind: 'with_client' });
+		const held = reviewFacts(row({ latest_version: { id: 'a' }, review: { state: 'with_client', version_id: 'a', feedback_due_on: '2026-11-20' } }), today, true);
+		expect(held).toEqual(['no due day while on hold']);
 	});
 });
