@@ -89,8 +89,6 @@
 	}
 	h2 {
 		margin: 0 0 var(--space-3);
-		padding-bottom: var(--space-2);
-		border-bottom: 1px solid var(--border);
 		font: var(--t-head);
 		color: var(--text-strong);
 	}

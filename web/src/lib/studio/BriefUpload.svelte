@@ -5,9 +5,10 @@
 	import { createUploader } from '$lib/upload/client.svelte';
 	import { guardNavigation } from '$lib/upload/leave';
 	import UploadList from '$lib/upload/UploadList.svelte';
+	import { sendingLine } from './brief-sending';
 	import { takeBrief } from './pending-brief';
 
-	let { projectId }: { projectId: string } = $props();
+	let { projectId, sending = $bindable('') }: { projectId: string; sending?: string } = $props();
 
 	const uploader = untrack(() => createUploader({ project: projectId, purpose: 'brief' }));
 	onMount(() => {
@@ -16,6 +17,9 @@
 	});
 	onDestroy(() => uploader.destroy());
 	beforeNavigate((nav) => guardNavigation(nav, uploader.busy));
+	$effect(() => {
+		sending = sendingLine(uploader.items.map((i) => i.state));
+	});
 	$effect(() => {
 		if (!uploader.busy) return;
 		const warn = (e: BeforeUnloadEvent) => e.preventDefault();

@@ -509,12 +509,14 @@ test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, b
 test('versions_page_keyboard_only_journey', async ({ page }, info) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, versionsPage());
-	// Tab to "Add files" on Layout review: a real button that opens the chooser.
-	const add = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' }).getByTestId('add-files');
+	// Tab to "Add a version to…" (one button for the milestones without versions) and choose Layout review: the chooser opens.
+	const add = page.getByTestId('add-version-to');
 	for (let i = 0; i < 60 && !(await add.evaluate((el) => el === document.activeElement)); i++) {
 		await page.keyboard.press('Tab');
 	}
 	await expect(add).toBeFocused();
+	await page.keyboard.press('Enter');
+	await page.getByRole('menuitem', { name: 'Layout review' }).focus();
 	const chooser = page.waitForEvent('filechooser');
 	await page.keyboard.press('Enter');
 	await (await chooser).setFiles(mp4OnDisk(info, 'hero.mp4'));
