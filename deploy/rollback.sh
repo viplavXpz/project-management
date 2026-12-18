@@ -6,6 +6,9 @@
 #                                   in the registry)
 #
 # Shares that still wait for their 5 minutes are ended and listed (lib/shares.sh).
+# Over migration 0128 (pauses and moved dates) the history rows the older release cannot read are set
+# aside first, or every client on those projects would get an error; the next release forward puts
+# them back (lib/delay-history.sh; deploy/backup/README.md, section 3).
 # The same steps as release.sh without the migration: the old images run on the new schema
 # (migrations are expand-contract). It REFUSES when any release after the target is marked
 # `contract` in deploy/releases.log (a release-started line counts: the migration may have run
@@ -25,6 +28,8 @@ deploy="${XP_DEPLOY_DIR:-$here}"
 . "$here/lib/release-common.sh"
 # shellcheck source=lib/shares.sh
 . "$here/lib/shares.sh"
+# shellcheck source=lib/delay-history.sh
+. "$here/lib/delay-history.sh"
 
 want="${1:-}"
 case "$want" in
@@ -90,7 +95,37 @@ check_env
 export XP_IMAGE_TAG="$target"
 say "rolling back ${failed:-$current} -> $target"
 "${compose[@]}" pull api web worker-video worker-general render notifier watchdog || say "pull failed: using the images already on this server"
+
+over_delays="$(release_lacks_delay_history "$target")" || {
+	echo "rollback: the database did not say whether $target knows pauses and moved dates (migration 0128). Nothing was changed. Run this again." >&2
+	exit 1
+}
+if [[ "$over_delays" == yes ]]; then
+	say "$target is from before pauses and moved dates (migration 0128): setting their history rows aside"
+	if ! delay_history set-aside; then
+		echo "rollback: they could not be set aside, and with them in the history every client on those projects would get an error on $target." >&2
+		echo "          Nothing was changed. Run this again (deploy/backup/README.md, section 3)." >&2
+		exit 1
+	fi
+	rolled=false
+	on_exit() {
+		local status=$?
+		if ((status != 0)) && ! $rolled; then
+			echo "The history rows about pauses and moved dates are set aside. If you stay on ${failed:-$current}, put them back by hand:" >&2
+			echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
+		fi
+	}
+	trap on_exit EXIT
+	# Again once the older api serves: somebody may have paused a project in between.
+	after_api_roll() {
+		delay_history set-aside || {
+			echo "WARNING: history rows written in the last seconds may still be there, and a client on such a project gets an error page." >&2
+			echo "         Set them aside by hand now: deploy/backup/README.md, section 3." >&2
+		}
+	}
+fi
 roll_services
+rolled=true
 # The older release may not know the shares that wait. The rollback itself is done: say it loudly.
 end_waiting_shares ||
 	echo "WARNING: the shares that still wait could not be ended: look at app.pending_shares before anybody shares again" >&2
@@ -99,3 +134,18 @@ target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"
 persist_tag "$target"
 say "rollback to $target done"
+if [[ "$over_delays" == yes ]]; then
+	cat <<-NOTE
+
+		While $target runs (from before pauses, moved dates and rounds per step):
+		  - Pauses and moved dates are missing from the clients' history. The rows are safe in
+		    app.rollback_history_held; the next deploy/release.sh forward puts them back.
+		  - Clients get reminders again on projects that are on hold. Roll forward soon, or tell them.
+		  - Projects with rounds per step count their rounds across the whole project.
+		  - Emails about pauses, moved dates and late steps that were waiting keep waiting until the
+		    next release forward.
+		  - A new-project draft of the AI helper does not open if it was made on the newer release.
+		  - Import rows held for one of the newer reasons cannot be decided.
+		More: deploy/backup/README.md, section 3.
+	NOTE
+fi

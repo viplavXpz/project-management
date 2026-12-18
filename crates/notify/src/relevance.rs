@@ -17,7 +17,8 @@ use crate::deliver::SendRow;
 pub enum Relevance {
     True,
     /// `version_unshared | plan_answered | request_answered | no_longer_waiting |
-    /// note_replaced | access_changed | question_closed | no_longer_assigned | finals_withdrawn | recipient_gone | muted`.
+    /// note_replaced | access_changed | question_closed | no_longer_assigned | finals_withdrawn |
+    /// pause_ended | pause_not_told | on_hold_again | recipient_gone | muted`.
     Cancelled(&'static str),
 }
 
@@ -306,6 +307,54 @@ pub async fn still_true(
             .await?;
             if withdrawn {
                 Relevance::Cancelled("finals_withdrawn")
+            } else {
+                Relevance::True
+            }
+        }
+        // Picked up again before the message went (held for quiet hours): it is not on hold.
+        EventKey::ProjectPaused => {
+            let open: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.project_pauses \
+                   where id = $1 and resumed_at is null)",
+            )
+            .bind(subject_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if open {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("pause_ended")
+            }
+        }
+        // "Back on" answers "on hold". Somebody who never got that message, about a pause that
+        // cost no working day, has nothing to learn: no date moved, and "is back on" would be the
+        // first they hear of any hold. A pause that did cost days is told all the same: the dates
+        // or the feedback day are others now, and the words say how long it was on hold.
+        EventKey::ProjectResumed => {
+            let days = data.get("days").and_then(Value::as_i64).unwrap_or(0);
+            let moved = data
+                .get("moves")
+                .and_then(Value::as_array)
+                .is_some_and(|m| !m.is_empty());
+            let (told, again): (bool, bool) = sqlx::query_as(
+                "select exists (select 1 from app.notify_sends s \
+                           join app.notify_outbox o on o.id = s.outbox_id \
+                           where s.user_id = $1 and s.channel = $2 and s.event = 'project_paused' \
+                             and o.subject_id = $3 and s.sent_at is not null), \
+                        exists (select 1 from app.project_pauses \
+                           where project_id = $4 and resumed_at is null)",
+            )
+            .bind(send.user.as_uuid())
+            .bind(send.channel.as_str())
+            .bind(subject_id)
+            .bind(send.project.map(|p| p.as_uuid()))
+            .fetch_one(&mut *conn)
+            .await?;
+            if again && !moved {
+                // On hold again already: that message goes, and this one would deny it.
+                Relevance::Cancelled("on_hold_again")
+            } else if days < 1 && !told {
+                Relevance::Cancelled("pause_not_told")
             } else {
                 Relevance::True
             }
