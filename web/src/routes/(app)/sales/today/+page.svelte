@@ -1,11 +1,12 @@
 <script lang="ts">
 	// Owner: sales redesign, Part 3. Today as one work queue (design §7.1).
+	import { invalidate } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
-	import { firstPerson, isShort, newlyListed, shouldTopUp } from '$lib/sales/day/today';
+	import { atNow, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
@@ -15,7 +16,26 @@
 	let { data } = $props();
 
 	const today = $derived(data.today);
-	const first = $derived(firstPerson(today));
+	// Rows held for the lead's calling hours wake up when their `calls_from` passes: `woke` looks
+	// again then, and Today is read again (the server then lists them as callable).
+	let woke = $state(0);
+	const at = $derived.by(() => {
+		void woke;
+		return atNow(repZone.today());
+	});
+	const first = $derived(firstPerson(today, at));
+	const wake = $derived(nextWake(today.sections.flatMap((s) => s.items), at));
+	$effect(() => {
+		if (!wake) return;
+		const wait = Math.min(2 ** 31 - 1, Math.max(0, Date.parse(wake) - Date.now()) + 2_000);
+		const t = setTimeout(() => {
+			woke++;
+			void invalidate('app:sales_today');
+		}, wait);
+		return () => clearTimeout(t);
+	});
+	// Every row left is held: the header says until when, in place of "Open first lead".
+	const allHeld = $derived(!first && wake ? heldLine(wake, repZone.zone, new Date(at.now), true) : '');
 	const pending = $derived(wrapUp.pending);
 	// Still listed to call: every section's total (the people already called are not in them).
 	const waitingCount = $derived(today.sections.reduce((n, s) => n + s.total, 0));
@@ -64,6 +84,8 @@
 		{:else if !data.viewing && first}
 			<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
 			<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>
+		{:else if !data.viewing && allHeld}
+			<p class="all-held" role="status" data-testid="all-held">{allHeld}</p>
 		{/if}
 	{/snippet}
 </PageHeader>
@@ -90,6 +112,12 @@
 />
 
 <style>
+	.all-held {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+		max-width: 22rem;
+	}
 	.waiting {
 		margin: 0 0 var(--space-4);
 		padding: var(--space-3) var(--space-4);

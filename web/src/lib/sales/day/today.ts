@@ -1,6 +1,7 @@
 /** Words of the Today page (design §7.1). */
 import { dayAndClock } from '$lib/format';
 import { localTime } from '../people/local-time';
+import { zonedToday } from '../rep-zone';
 
 /** "18 of 50 called today"; at the target, "50 of 50 called today. Target reached." */
 export function headerLine(called: number, target: number): string {
@@ -14,17 +15,83 @@ export function viewingLine(name: string): string {
 	return `You are viewing ${first}'s day`;
 }
 
+/** What a row of Today says about its next step and its calling hours. */
+export interface RowAction {
+	follow_up_on?: string | null;
+	follow_up_action?: string | null;
+	replied_on?: string | null;
+	/** Outside the lead's calling hours: when they may next be called (an instant). */
+	calls_from?: string | null;
+}
+
+/** When a row is looked at: the rep's calendar day (for "is the next action due") and the instant. */
+export interface At {
+	day: string;
+	now: number;
+}
+
+/** Now, by the browser's clock (the rep's day when the caller knows it better). */
+export function atNow(day?: string, now: number = Date.now()): At {
+	return { day: day ?? new Date(now).toISOString().slice(0, 10), now };
+}
+
+/** A Today row's main button (CRM feedback, 14 Dec): a reply is answered where it came, a due
+ *  Email or WhatsApp next action is written, anything else is a Call. */
+export function actionLabel(row: RowAction, day: string): 'Call' | 'Email' | 'WhatsApp' {
+	if (row.replied_on === 'whatsapp') return 'WhatsApp';
+	if (row.replied_on === 'email') return 'Email';
+	const due = !!row.follow_up_on && row.follow_up_on <= day;
+	if (due && row.follow_up_action === 'email') return 'Email';
+	if (due && row.follow_up_action === 'whatsapp') return 'WhatsApp';
+	return 'Call';
+}
+
+/** Held back for the lead's calling hours: only a row whose action is a Call, and only until its
+ *  `calls_from` passes. A reply, an Email or a WhatsApp is never held. */
+export function isHeld(row: RowAction, at: At): boolean {
+	if (!row.calls_from) return false;
+	const from = Date.parse(row.calls_from);
+	if (!Number.isFinite(from) || from <= at.now) return false;
+	return actionLabel(row, at.day) === 'Call';
+}
+
+/** The first moment a held row wakes up (its `calls_from`), or null when none is held. */
+export function nextWake(rows: Iterable<RowAction & { done?: boolean }>, at: At): string | null {
+	let first: string | null = null;
+	for (const r of rows) {
+		if (r.done || !isHeld(r, at)) continue;
+		if (first === null || Date.parse(r.calls_from!) < Date.parse(first)) first = r.calls_from!;
+	}
+	return first;
+}
+
+/** When the calls that are held can start, in the rep's clock: "No one else can be called now.
+ *  Next calls from 14:30 your time." (`all`: nobody on the list can be called yet, "No one can be
+ *  called now."). "09:00 tomorrow" when it is the rep's next day. */
+export function heldLine(callsFrom: string, zone: string, now: Date = new Date(), all = false): string {
+	const at = new Date(callsFrom);
+	const time = localTime(zone, at);
+	let tomorrow = false;
+	try {
+		tomorrow = zonedToday(zone, at) > zonedToday(zone, now);
+	} catch {
+		tomorrow = false;
+	}
+	const when = time ? ` Next calls from ${time}${tomorrow ? ' tomorrow' : ''} your time.` : '';
+	return `${all ? 'No one can be called now.' : 'No one else can be called now.'}${when}`;
+}
+
 type Listed = {
-	sections: { total: number; items: { person_id: string; calls_from?: string | null }[] }[];
+	sections: { total: number; items: ({ person_id: string } & RowAction)[] }[];
 	target: number;
 	called_today?: number;
 };
 
 /** The first person to call ("Start calling"), or null when the day is empty. A row held back
  *  for the lead's calling hours is skipped. */
-export function firstPerson(today: Listed): string | null {
+export function firstPerson(today: Listed, at: At = atNow()): string | null {
 	for (const s of today.sections) {
-		const open = s.items.find((i) => !i.calls_from);
+		const open = s.items.find((i) => !isHeld(i, at));
 		if (open) return open.person_id;
 	}
 	return null;
@@ -158,8 +225,8 @@ export function doneLine(d: { status_label?: string | null; follow_up_on?: strin
 
 /** The first person in the queue other than `current`: where Save and next goes after an outcome
  *  logged by hand (the server only says "next" for the wrap-up of a call). */
-export function nextAfter(today: { sections: { items: { person_id: string; calls_from?: string | null }[] }[] }, current: string): string | null {
-	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current && !i.calls_from) return i.person_id;
+export function nextAfter(today: { sections: { items: ({ person_id: string } & RowAction)[] }[] }, current: string, at: At = atNow()): string | null {
+	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current && !isHeld(i, at)) return i.person_id;
 	return null;
 }
 

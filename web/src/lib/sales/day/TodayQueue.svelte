@@ -40,7 +40,7 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { rowDate, rowDetail } from './today';
+	import { atNow, isHeld, rowDate, rowDetail } from './today';
 	import { actionHref } from './calling-queue';
 	import { nextActionText, speaksForItself } from '../people/next-action';
 	import { todayColumns } from './table/columns';
@@ -200,7 +200,7 @@
 				break;
 			case 'owner':
 				// The row stays where it is (the cell has already shown the new owner), marked "updated".
-				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Change' }));
+				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Give it' }));
 				break;
 			case 'company': {
 				const v = value as CompanyValue;
@@ -238,8 +238,11 @@
 		}
 		return out;
 	});
+	// Held back for the lead's calling hours (a Call only, until its `calls_from` passes): muted,
+	// its reason says from when. Today is read again when the first one wakes up (the page).
+	const held = (r: TodayRow) => !r.done && isHeld(r, atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
-	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !r.calls_from)?.id ?? null));
+	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !held(r))?.id ?? null));
 	const waiting = $derived(wrapUp.pending);
 	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
 	// feedback, 14 Dec).
@@ -249,8 +252,6 @@
 			: '';
 	const detailOf = (r: TodayRow) =>
 		r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : [nextOf(r), rowDetail(r, zone)].filter(Boolean).join(' · ');
-	// Held back for the lead's calling hours: muted, its reason says from when.
-	const held = (r: TodayRow) => !r.done && !!r.calls_from;
 	const act = (r: TodayRow) => actionHref(r, repZone.today());
 </script>
 

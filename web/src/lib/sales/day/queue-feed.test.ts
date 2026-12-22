@@ -134,3 +134,43 @@ describe("the calling layout's queue feed", () => {
 	});
 });
 
+
+describe('leads held for their calling hours', () => {
+	it('are read again when the first one may be called, and not after the feed stops', async () => {
+		vi.useFakeTimers();
+		try {
+			const now = Date.parse('2026-12-23T06:00:00Z');
+			vi.setSystemTime(now);
+			const from = '2026-12-23T06:10:00Z';
+			const heldDay = { sections: [{ key: 'fresh', label: 'Fresh', total: 2, items: [item('a'), { ...item('b'), calls_from: from }] }], done_today: [] };
+			const { f, deps } = feed([heldDay as never, today(['a', 'b']), today(['a', 'b'])]);
+			const off = f.start();
+			await vi.waitFor(() => expect(f.ready).toBe(true));
+			expect(f.rows.find((r) => r.id === 'b')?.held).toBe(true);
+			expect(deps.read).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(10 * 60_000 + 3_000);
+			expect(deps.read).toHaveBeenCalledTimes(2);
+			expect(f.rows.find((r) => r.id === 'b')?.held).toBeFalsy();
+			off();
+			await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+			expect(deps.read).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('a preview sets no wake (it reads once)', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(Date.parse('2026-12-23T06:00:00Z'));
+			const heldDay = { sections: [{ key: 'fresh', label: 'Fresh', total: 1, items: [{ ...item('b'), calls_from: '2026-12-23T06:10:00Z' }] }], done_today: [] };
+			const { f, deps } = feed([heldDay as never]);
+			f.start({ preview: true });
+			await vi.waitFor(() => expect(f.ready).toBe(true));
+			await vi.advanceTimersByTimeAsync(3_600_000);
+			expect(deps.read).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
