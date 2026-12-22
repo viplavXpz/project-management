@@ -236,16 +236,16 @@ test('follow-up settings: the lead sets Later today and a closer after the meeti
 	// (a list page: its dialog's Save saves it at once).
 	await page.goto('/settings/sales/team');
 	await hydrated(page);
-	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: India nobody, International nobody.');
+	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: India: nobody · International: nobody');
 	await page.getByTestId('team-closer-change').click();
 	await expect(page.getByTestId('follow-up-closer')).toContainText('Nobody');
 	await pickOption(page.getByTestId('follow-up-closer'), 'Rina Rep');
 	await page.getByTestId('closer-save').click();
 	await expect(page.getByText('Closer saved')).toBeVisible();
-	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: India Rina Rep, International nobody.');
+	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: India: Rina Rep · International: nobody');
 	await page.reload();
 	await hydrated(page);
-	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: India Rina Rep, International nobody.');
+	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: India: Rina Rep · International: nobody');
 });
 
 for (const [name, size] of [

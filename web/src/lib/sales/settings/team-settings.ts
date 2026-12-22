@@ -29,5 +29,5 @@ export function takesLine(p: Who): string {
 
 /** The closer line under the team, one closer per market. */
 export function closerLine(india: string | null, international: string | null): string {
-	return `Closer after a meeting: India ${india ?? 'nobody'}, International ${international ?? 'nobody'}.`;
+	return `Closer after a meeting: India: ${india ?? 'nobody'} · International: ${international ?? 'nobody'}`;
 }

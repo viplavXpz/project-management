@@ -23,7 +23,7 @@ export function listDetail(l: {
 	called: number;
 	meetings: number;
 }): string {
-	const counts = `${n(l.people)} ${l.people === 1 ? 'person' : 'people'}, ${n(l.unassigned)} waiting for a rep, ${n(l.called)} called, ${n(l.meetings)} in meetings`;
+	const counts = `${n(l.people)} ${l.people === 1 ? 'person' : 'people'}, ${n(l.unassigned)} waiting for an SDR, ${n(l.called)} called, ${n(l.meetings)} in meetings`;
 	const other = l.other_market ? `, ${n(l.other_market)} of another market` : '';
 	return `${l.market ? `${marketLabel(l.market)} · ` : ''}${counts}${other}`;
 }

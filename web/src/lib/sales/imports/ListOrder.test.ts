@@ -15,7 +15,7 @@ describe('ordering lists', () => {
 describe('the lists and their markets', () => {
 	const list = { people: 3, unassigned: 1, called: 2, meetings: 0 };
 	it('says_each_lists_market_and_the_leads_of_another', () => {
-		expect(listDetail({ ...list, market: 'india', other_market: 0 })).toBe('India · 3 people, 1 waiting for a rep, 2 called, 0 in meetings');
+		expect(listDetail({ ...list, market: 'india', other_market: 0 })).toBe('India · 3 people, 1 waiting for an SDR, 2 called, 0 in meetings');
 		expect(listDetail({ ...list, market: 'international', other_market: 2 })).toMatch(/^International · .*, 2 of another market$/);
 	});
 	it('offers_the_new_markets_sdrs_and_the_sales_manager', () => {

@@ -48,7 +48,7 @@
 					return kept ? `${moved}. ${kept}` : moved;
 				},
 				invalidate: false,
-				messages: { other_market: 'Cover must come from the same market.' },
+				messages: { other_market: 'Hand the leads to SDRs of the same market.' },
 				onOk: async () => {
 					open = false;
 					await onsaved();

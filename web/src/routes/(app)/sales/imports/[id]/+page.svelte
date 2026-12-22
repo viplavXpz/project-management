@@ -73,7 +73,7 @@
 				detail={[p.company_name, p.phone].filter(Boolean).join(', ')}
 				testid="import-person"
 			>
-				{#snippet status()}<span>{p.status_label ?? p.status}{p.assigned ? '' : ', waiting for a rep'}</span>{/snippet}
+				{#snippet status()}<span>{p.status_label ?? p.status}{p.assigned ? '' : ', waiting for an SDR'}</span>{/snippet}
 			</ListRow>
 		{/each}
 		{#snippet empty()}<EmptyState line={data.job.state === 'running' ? 'Nobody yet.' : 'This import added nobody.'} />{/snippet}
