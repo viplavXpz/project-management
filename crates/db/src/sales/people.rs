@@ -447,9 +447,9 @@ pub async fn write_status_fields(
     .bind(w.keep_follow_up)
     .bind(w.follow_up_action.map(|a| a.as_str()))
     .bind(&w.waiting_for)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    super::reminders::sync_person(conn, person, now).await
 }
 
 /// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
@@ -780,9 +780,9 @@ pub async fn restore(
     .bind(b.parked_at)
     .bind(now)
     .bind(b.last_try_at)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    super::reminders::sync_person(conn, person, now).await
 }
 
 /// The outcome `entry` handed the lead on (parked it, moved it to another rep, asked the closer):

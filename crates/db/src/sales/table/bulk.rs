@@ -664,6 +664,7 @@ pub async fn undo(
                             UndoFail::Db(e)
                         }
                     })?;
+                    crate::sales::reminders::sync_person(conn, person, now).await?;
                     let from_label = statuses.label(&current);
                     let to_label = statuses.label(&s.status);
                     timeline::add(

@@ -51,6 +51,7 @@ impl From<StatusError> for EditFail {
 }
 
 /// The kinds a later entry blocks undo with: they changed the lead the snapshot would put back.
+/// Meeting-reminder entries (`data.reminder`) are of these kinds but change nothing of the lead.
 const CHANGES_THE_LEAD: &str =
     "('call', 'status', 'next_action', 'meeting', 'owner', 'onboarded', 'change')";
 
@@ -98,7 +99,8 @@ pub async fn undo_block(
     }
     let later: bool = sqlx::query_scalar(&format!(
         "select exists (select 1 from app.sales_timeline \
-         where person_id = $1 and (at, id) > ($2, $3) and kind in {CHANGES_THE_LEAD})"
+         where person_id = $1 and (at, id) > ($2, $3) and kind in {CHANGES_THE_LEAD} \
+           and data->>'reminder' is distinct from 'true')"
     ))
     .bind(e.person_id)
     .bind(e.at)

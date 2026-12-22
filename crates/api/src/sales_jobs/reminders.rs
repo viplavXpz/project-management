@@ -4,7 +4,8 @@
 //!   number or by email from the booking rep's Gmail. Everything is checked again when it runs:
 //!   the meeting is still booked at the same time, the lead may be contacted that way, the
 //!   schedule still has the reminder, and it has not been sent. Sent or not, it is written on the
-//!   lead's Activity; a failure also waits in the Inbox. Nothing goes to reps.
+//!   lead's Activity (never in the Inbox, which is for what leads say). A lead no longer at
+//!   meeting stage gets nothing. Nothing goes to reps.
 //! - `meeting.reminder_sweep` (every 15 minutes): reminders for meetings that have none yet
 //!   (booked before this feature, or through the release before).
 //!
@@ -16,7 +17,7 @@ use db::sales::chat::{messages, templates as wa_templates};
 use db::sales::google::{connections, meetings, templates, threads};
 use db::sales::jobs::JobCtx;
 use db::sales::reminders::{self, ReminderRow, SEND_JOB};
-use db::sales::{access, inbox, people, settings, timeline, with_system};
+use db::sales::{access, people, settings, timeline, with_system};
 use domain::ids::UserId;
 use domain::sales::chat::templates::{
     FillMeeting, FillPerson, MergeVar, fill_reminder, render_preview,
@@ -25,7 +26,6 @@ use domain::sales::google::links;
 use domain::sales::google::profile::RepProfileKey;
 use domain::sales::google::templates::{meeting_parts, render};
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
-use domain::sales::inbox::Channel as InboxChannel;
 use domain::sales::reminders::{
     Channel, EMAIL_TEMPLATE_NAME, ScheduleKey, WA_TEMPLATE, WA_TEMPLATE_NO_LINK, lead_zone,
     meeting_at_words, meeting_when,
@@ -87,13 +87,6 @@ struct Job {
 }
 
 impl Job {
-    fn inbox_channel(&self) -> InboxChannel {
-        match self.channel {
-            Channel::WhatsApp => InboxChannel::WhatsApp,
-            Channel::Email => InboxChannel::Email,
-        }
-    }
-
     /// Write on the lead's Activity and tell the open screens.
     async fn note(
         &self,
@@ -147,12 +140,12 @@ impl Job {
         .await
     }
 
-    /// It should have gone and did not: on the Activity, and waiting in the Inbox.
+    /// It should have gone and did not: on the Activity. Not the reply flags, which would read
+    /// as the lead having written.
     async fn fail(&self, c: &mut PgConnection, ctx: &JobCtx, why: &str) -> Result<(), sqlx::Error> {
         tracing::warn!(reminder = %self.row.id, reason = why, "meeting reminder failed");
         reminders::set_state(c, self.row.id, "failed", Some(why), ctx.now).await?;
         let summary = format!("Meeting reminder not sent {} ({why})", self.channel.words());
-        inbox::raise(c, self.person, self.inbox_channel(), ctx.now, &summary).await?;
         self.note(
             c,
             ctx,
@@ -259,6 +252,11 @@ async fn prepare(
     }
     if meeting.at <= ctx.now {
         job.skip(c, ctx, "the meeting had already started").await?;
+        return Ok(Go::Nothing);
+    }
+    // The status moved on while the meeting stayed booked: no "see you then".
+    if person.lane != "meeting" {
+        job.skip_quietly(c, ctx, reminders::LEFT_STAGE).await?;
         return Ok(Go::Nothing);
     }
     let schedule = settings::get::<ScheduleKey>(c, ctx.studio).await?;

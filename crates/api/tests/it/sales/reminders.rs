@@ -160,7 +160,7 @@ async fn booking_sets_up_each_reminder_once_with_its_job(pool: PgPool) {
         r.meeting,
         three_days_before().timestamp()
     );
-    assert!(keys.contains(&prefix), "{keys:?}");
+    assert!(keys.iter().any(|k| k.starts_with(&prefix)), "{keys:?}");
     // The meeting card lists them.
     let res =
         r.g.req(
@@ -421,7 +421,7 @@ async fn cancelling_the_meeting_cancels_its_reminders(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_disconnected_google_fails_into_the_inbox(pool: PgPool) {
+async fn a_disconnected_google_fails_onto_the_activity(pool: PgPool) {
     let r = booked(pool).await;
     sqlx::query("update app.sales_google_connections set state = 'needs_reconnect'")
         .execute(&r.g.h.db.admin)
@@ -435,18 +435,8 @@ async fn a_disconnected_google_fails_into_the_inbox(pool: PgPool) {
         why[0].ends_with("Google account is not connected"),
         "{why:?}"
     );
-    let preview: Option<String> = sqlx::query_scalar(
-        "select needs_preview from app.sales_people where id = $1 and needs_email_at is not null",
-    )
-    .bind(r.anita.as_uuid())
-    .fetch_one(&r.g.h.db.admin)
-    .await
-    .unwrap();
-    assert!(
-        preview
-            .unwrap()
-            .starts_with("Meeting reminder not sent by email"),
-    );
+    assert!(activity(&r.g, r.anita).await[0].starts_with("Meeting reminder not sent by email"));
+    assert_eq!(replied_flags(&r.g).await, 0);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -471,10 +461,7 @@ async fn whatsapp_not_answering_is_tried_again_and_a_refusal_is_not(pool: PgPool
     run_at(&r.g, on_the_day()).await;
     assert_eq!(r.g.h.wa.named_templates().len(), 1);
     assert_eq!(reasons(&r.g, "failed").await.len(), 1);
-    let waiting: i64 =
-        r.g.count("select count(*) from app.sales_people where needs_whatsapp_at is not null")
-            .await;
-    assert_eq!(waiting, 1);
+    assert_eq!(replied_flags(&r.g).await, 0);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -601,7 +588,7 @@ async fn reps_cannot_send_the_reminder_templates_by_hand(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_delivery_meta_reports_failed_later_waits_in_the_inbox(pool: PgPool) {
+async fn a_delivery_meta_reports_failed_later_is_on_the_activity(pool: PgPool) {
     let r = booked(pool).await;
     approve(&r.g).await;
     run_at(&r.g, three_days_before()).await;
@@ -634,8 +621,578 @@ async fn a_delivery_meta_reports_failed_later_waits_in_the_inbox(pool: PgPool) {
         .filter(|l| l.starts_with("Meeting reminder not delivered on WhatsApp"))
         .count();
     assert_eq!(noted, 1);
-    let waiting =
-        r.g.count("select count(*) from app.sales_people where needs_whatsapp_at is not null")
+    assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The lead's stage
+// ---------------------------------------------------------------------------------------------
+
+async fn set_status(r: &R, code: &str) {
+    let res =
+        r.g.req(
+            Method::POST,
+            &format!("/api/sales/people/{}/status", r.anita),
+            &r.rep,
+            None,
+            Some(json!({ "code": code, "follow_up_on": "2027-01-15" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+fn states(rows: &[(String, String, DateTime<Utc>, String)]) -> Vec<&str> {
+    rows.iter().map(|x| x.3.as_str()).collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_who_left_the_meeting_stage_gets_no_reminder(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    // However the status changed (here behind the portal's back), the job checks it.
+    sqlx::query("update app.sales_people set status = 'NI', lane = 'closed' where id = $1")
+        .bind(r.anita.as_uuid())
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty() && mails(&r.g).is_empty());
+    assert_eq!(
+        reasons(&r.g, "skipped").await,
+        [
+            "the lead is no longer at meeting stage",
+            "the lead is no longer at meeting stage"
+        ]
+    );
+    // Silently: nothing on the Activity.
+    assert!(activity(&r.g, r.anita).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_that_leaves_the_meeting_stage_cancels_the_reminders(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    set_status(&r, "CB").await;
+    assert_eq!(states(&rows(&r.g).await), ["cancelled"; 6]);
+    // Nor does the sweep, or a change of the schedule, bring them back.
+    sweep(&r.g, booked_on()).await;
+    assert_eq!(states(&rows(&r.g).await), ["cancelled"; 6]);
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty() && mails(&r.g).is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn putting_the_outcome_back_brings_the_reminders_back(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    set_status(&r, "NI").await;
+    let entry: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 and data->>'to' = 'NI'",
+    )
+    .bind(r.anita.as_uuid())
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    let res =
+        r.g.req(
+            Method::DELETE,
+            &format!("/api/sales/timeline/{entry}"),
+            &r.rep,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(states(&rows(&r.g).await), ["pending"; 6]);
+    run_at(&r.g, three_days_before()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
+    assert_eq!(mails(&r.g).len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_sweep_adds_none_for_a_lead_past_the_meeting_stage(pool: PgPool) {
+    let r = booked(pool).await;
+    sqlx::query("delete from app.sales_meeting_reminders")
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_people set status = 'DC', lane = 'working' where id = $1")
+        .bind(r.anita.as_uuid())
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    sweep(&r.g, booked_on()).await;
+    assert!(rows(&r.g).await.is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Failures are not replies; system entries do not block Undo
+// ---------------------------------------------------------------------------------------------
+
+async fn replied_flags(g: &G) -> i64 {
+    g.count(
+        "select count(*) from app.sales_people \
+         where needs_email_at is not null or needs_whatsapp_at is not null",
+    )
+    .await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_failed_reminder_never_reads_as_a_reply(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    r.g.mail.revoke_access("ravi@xperie.nz");
+    r.g.h
+        .wa
+        .refuse_next(FakeRefusal::Rejected("meta 131026".into()));
+    run_at(&r.g, three_days_before()).await;
+    assert_eq!(reasons(&r.g, "failed").await.len(), 2);
+    assert_eq!(activity(&r.g, r.anita).await.len(), 2);
+    assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_system_reminder_entry_does_not_stop_the_rep_undoing_their_outcome(pool: PgPool) {
+    let r = booked(pool).await;
+    // The lead stays at meeting stage. The rep wraps up a call, then a reminder is skipped (by
+    // the system) and one cancelled (by the manager).
+    let res =
+        r.g.req(
+            Method::POST,
+            &format!("/api/sales/people/{}/wrap-up", r.anita),
+            &r.rep,
+            None,
+            Some(json!({ "source": "phone", "connected": true,
+                         "status": { "code": "MS", "meeting_at": meeting_at() } })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let entry: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 and kind in ('call', 'status') \
+         order by at desc, id desc limit 1",
+    )
+    .bind(r.anita.as_uuid())
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("update app.sales_people set email_opt_out = true where id = $1")
+        .bind(r.anita.as_uuid())
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    run_at(&r.g, three_days_before()).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_meeting_reminders \
+         where reminder_key = 'shortly-before' and channel = 'email'",
+    )
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    let uri = format!("/api/sales/meetings/{}/reminders/{id}", r.meeting);
+    let res = r.g.req(Method::DELETE, &uri, &lead, None, None).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(activity(&r.g, r.anita).await.len(), 2);
+    let res =
+        r.g.req(
+            Method::DELETE,
+            &format!("/api/sales/timeline/{entry}"),
+            &r.rep,
+            None,
+            None,
+        )
+        .await;
+    let status = res.status();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{}", body_json(res).await);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Switched off and on, moved, booked again, swept
+// ---------------------------------------------------------------------------------------------
+
+/// Run the 15-minute sweep at `t` (and whatever else is due then).
+async fn sweep(g: &G, t: DateTime<Utc>) {
+    api::sales_jobs::ensure_periodic(&g.h.state, &api::sales_jobs::periodic(), t)
+        .await
+        .unwrap();
+    run_at(g, t).await;
+}
+
+async fn move_to(r: &R, at: DateTime<Utc>) {
+    let res =
+        r.g.req(
+            Method::PATCH,
+            &format!("/api/sales/meetings/{}", r.meeting),
+            &r.rep,
+            None,
+            Some(json!({ "at": at })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+async fn the_schedule(g: &G, session: &str) -> Value {
+    let res = g
+        .req(
+            Method::GET,
+            "/api/sales/settings/meeting-reminders",
+            session,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    body_json(res).await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_switched_off_and_on_again_still_goes(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    let on = the_schedule(&r.g, &lead).await["reminders"].clone();
+    let mut off = on.clone();
+    off[0]["on"] = json!(false);
+    assert_eq!(put_schedule(&r.g, &lead, off).await.0, StatusCode::OK);
+    assert_eq!(rows(&r.g).await.len(), 4);
+    assert_eq!(put_schedule(&r.g, &lead, on).await.0, StatusCode::OK);
+    assert_eq!(rows(&r.g).await.len(), 6);
+    run_at(&r.g, three_days_before()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
+    assert_eq!(mails(&r.g).len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_meeting_moved_close_and_back_again_keeps_all_its_reminders(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    // Tomorrow: three days before has passed, so that reminder is dropped.
+    move_to(&r, utc(23, 9, 30)).await;
+    assert_eq!(rows(&r.g).await.len(), 4);
+    move_to(&r, meeting_at()).await;
+    assert_eq!(rows(&r.g).await.len(), 6);
+    run_at(&r.g, three_days_before()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
+    assert_eq!(mails(&r.g).len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_meeting_moved_to_before_a_sent_reminder_does_not_send_it_again(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    run_at(&r.g, three_days_before()).await;
+    // Now on the 27th: its "3 days before" would have been on the 24th.
+    move_to(&r, utc(27, 9, 30)).await;
+    for t in [utc(27, 3, 30), utc(27, 8, 30), an_hour_before()] {
+        run_at(&r.g, t).await;
+    }
+    assert_eq!(r.g.h.wa.named_templates().len(), 3);
+    assert_eq!(mails(&r.g).len(), 3);
+    assert!(mails(&r.g)[1].body_text.contains("today at 3:00 pm IST"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_meeting_moved_later_reminds_again_for_the_new_day(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    run_at(&r.g, three_days_before()).await;
+    move_to(&r, Utc.with_ymd_and_hms(2027, 1, 5, 9, 30, 0).unwrap()).await;
+    run_at(&r.g, Utc.with_ymd_and_hms(2027, 1, 2, 4, 30, 0).unwrap()).await;
+    let wa = r.g.h.wa.named_templates();
+    assert_eq!(wa.len(), 2);
+    assert_eq!(wa[1].3[1].value, "Tuesday, 5 January at 3:00 pm IST");
+    assert_eq!(mails(&r.g).len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_time_changed_after_booking_is_the_one_used(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    let mut list = the_schedule(&r.g, &lead).await["reminders"].clone();
+    list[0]["when"]["time"] = json!("16:00");
+    assert_eq!(
+        put_schedule(&r.g, &lead, list.clone()).await.0,
+        StatusCode::OK
+    );
+    run_at(&r.g, three_days_before()).await;
+    assert!(mails(&r.g).is_empty(), "not at the old time");
+    run_at(&r.g, utc(26, 10, 30)).await;
+    assert_eq!(mails(&r.g).len(), 1);
+    // Changed again after it went: the same meeting is not reminded of twice.
+    list[0]["when"]["time"] = json!("20:00");
+    assert_eq!(put_schedule(&r.g, &lead, list).await.0, StatusCode::OK);
+    run_at(&r.g, utc(26, 14, 30)).await;
+    assert_eq!(mails(&r.g).len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_booking_follows_the_managers_schedule(pool: PgPool) {
+    let g = g_harness(pool).await;
+    g.h.clock.set(booked_on());
+    let lead = g.h.session_for(g.w.lead).await;
+    let one = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                       "whatsapp": false, "email": true, "on": true }]);
+    assert_eq!(put_schedule(&g, &lead, one).await.0, StatusCode::OK);
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let rep = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    book(&g, &rep, anita, meeting_at()).await;
+    let got = rows(&g).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!((got[0].0.as_str(), got[0].2), ("two-days", utc(27, 5, 30)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_cancelled_meeting_booked_again_reminds_once(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    let res =
+        r.g.req(
+            Method::DELETE,
+            &format!("/api/sales/meetings/{}", r.meeting),
+            &r.rep,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    book(&r.g, &r.rep, r.anita, meeting_at()).await;
+    let all = rows(&r.g).await;
+    let count = |s: &str| all.iter().filter(|x| x.3 == s).count();
+    assert_eq!((count("pending"), count("cancelled")), (6, 6));
+    run_at(&r.g, three_days_before()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
+    assert_eq!(mails(&r.g).len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_sweep_run_again_and_again_adds_and_revives_nothing(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_meeting_reminders \
+         where reminder_key = 'shortly-before' and channel = 'whatsapp'",
+    )
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    let uri = format!("/api/sales/meetings/{}/reminders/{id}", r.meeting);
+    let res = r.g.req(Method::DELETE, &uri, &lead, None, None).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    for quarter in 1..=3 {
+        sweep(&r.g, booked_on() + Duration::minutes(15 * quarter)).await;
+    }
+    let all = rows(&r.g).await;
+    assert_eq!(all.len(), 6);
+    assert_eq!(
+        states(&all).iter().filter(|s| **s == "cancelled").count(),
+        1
+    );
+    let jobs =
+        r.g.count("select count(*) from app.sales_jobs where kind = 'meeting.send_reminder'")
             .await;
-    assert_eq!(waiting, 1);
+    assert_eq!(jobs, 6);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What cannot be sent, and why
+// ---------------------------------------------------------------------------------------------
+
+async fn sql(g: &G, statement: &str) {
+    sqlx::query(statement).execute(&g.h.db.admin).await.unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_with_no_phone_still_gets_the_email(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sql(&r.g, "delete from app.sales_phones").await;
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert_eq!(mails(&r.g).len(), 1);
+    assert_eq!(
+        reasons(&r.g, "skipped").await,
+        ["the lead has no phone number"]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_missing_or_bounced_address_is_said_on_the_activity(pool: PgPool) {
+    let r = booked(pool).await;
+    sql(&r.g, "update app.sales_people set email = null").await;
+    run_at(&r.g, three_days_before()).await;
+    sqlx::query("update app.sales_people set email = $1, email_bounced = true")
+        .bind(ANITA)
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    run_at(&r.g, on_the_day()).await;
+    assert!(mails(&r.g).is_empty());
+    let said = activity(&r.g, r.anita).await;
+    assert_eq!(
+        said,
+        [
+            "Meeting reminder not sent by email (the lead has no email address)",
+            "Meeting reminder not sent by email (their email address bounced)"
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bad_email_template_sends_nothing(pool: PgPool) {
+    let r = booked(pool).await;
+    let template = "update app.sales_email_templates set body = ";
+    sql(
+        &r.g,
+        &format!("{template}'Hi {{{{designation}}}}' where name = 'Meeting reminder'"),
+    )
+    .await;
+    run_at(&r.g, three_days_before()).await;
+    sql(
+        &r.g,
+        &format!("{template}'[join](meet.example)' where name = 'Meeting reminder'"),
+    )
+    .await;
+    run_at(&r.g, on_the_day()).await;
+    sql(
+        &r.g,
+        "update app.sales_email_templates set active = false where name = 'Meeting reminder'",
+    )
+    .await;
+    run_at(&r.g, an_hour_before()).await;
+    assert!(mails(&r.g).is_empty());
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [
+            "its email template has {{designation}} with nothing to fill it",
+            "its email template has a broken link"
+        ]
+    );
+    assert_eq!(
+        reasons(&r.g, "skipped").await,
+        [
+            // The three WhatsApp ones wait for Meta.
+            "the WhatsApp template meeting_reminder is not approved yet",
+            "the WhatsApp template meeting_reminder is not approved yet",
+            "the email template Meeting reminder is switched off",
+            "the WhatsApp template meeting_reminder is not approved yet",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gmail_not_answering_is_tried_four_times_then_fails_once(pool: PgPool) {
+    let r = booked(pool).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'whatsapp'",
+    )
+    .await;
+    r.g.mail.fail_sends(true);
+    let mut t = three_days_before();
+    for wait in [0, 1, 3, 10] {
+        t += Duration::minutes(wait);
+        run_at(&r.g, t).await;
+    }
+    assert_eq!(reasons(&r.g, "failed").await, ["Gmail did not answer"]);
+    assert_eq!(activity(&r.g, r.anita).await.len(), 1);
+    // Gmail back: the failed one is not sent late.
+    r.g.mail.fail_sends(false);
+    run_at(&r.g, t + Duration::hours(1)).await;
+    assert!(mails(&r.g).is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_run_that_died_while_sending_is_never_repeated(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sql(
+        &r.g,
+        "update app.sales_meeting_reminders set state = 'sending' where reminder_key = 'days-before'",
+    )
+    .await;
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty() && mails(&r.g).is_empty());
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        ["it may or may not have gone out, so it was not sent again"; 2]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_run_after_the_meeting_started_is_not_sent(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    // The server was down until after the meeting.
+    run_at(&r.g, meeting_at()).await;
+    assert!(r.g.h.wa.named_templates().is_empty() && mails(&r.g).is_empty());
+    assert_eq!(
+        reasons(&r.g, "skipped").await,
+        ["the meeting had already started"; 6]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_template_switched_off_again_stops_the_ones_still_to_come(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    run_at(&r.g, three_days_before()).await;
+    sql(
+        &r.g,
+        "update app.sales_wa_templates set active = false where name like 'meeting_reminder%'",
+    )
+    .await;
+    run_at(&r.g, on_the_day()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
+    // Switched on again: the skipped one is not sent late, the next one goes.
+    approve(&r.g).await;
+    run_at(&r.g, on_the_day() + Duration::minutes(20)).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
+    run_at(&r.g, an_hour_before()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_settings_say_the_whatsapp_state_and_refuse_bad_schedules(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    approve(&r.g).await;
+    assert_eq!(the_schedule(&r.g, &lead).await["whatsapp"], "ready");
+    sql(
+        &r.g,
+        "delete from app.sales_wa_templates where name = 'meeting_reminder_no_link'",
+    )
+    .await;
+    assert_eq!(the_schedule(&r.g, &lead).await["whatsapp"], "missing");
+
+    let one = |id: &str| {
+        json!({ "id": id, "when": { "unit": "minutes", "minutes": 30 },
+                "whatsapp": true, "email": true, "on": true })
+    };
+    let many: Vec<Value> = (0..11).map(|n| one(&format!("r{n}"))).collect();
+    let mut unknown = one("a");
+    unknown["email_template_id"] = json!(uuid::Uuid::now_v7());
+    for (list, error) in [
+        (json!(many), "too_many_reminders"),
+        (json!([one("a"), one("a")]), "bad_reminder_id"),
+        (json!([unknown]), "unknown_template"),
+    ] {
+        let (status, body) = put_schedule(&r.g, &lead, list).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"], error, "{body}");
+    }
+    assert_eq!(rows(&r.g).await.len(), 6, "a refusal changes nothing");
+    // No reminders at all is allowed, and takes the ones still to go with it.
+    let (status, body) = put_schedule(&r.g, &lead, json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(rows(&r.g).await.is_empty());
+    let res =
+        r.g.req(
+            Method::GET,
+            "/api/sales/settings/meeting-reminders",
+            &r.rep,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
