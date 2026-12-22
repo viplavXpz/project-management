@@ -324,6 +324,10 @@ pub struct ListView {
     pub called: i64,
     pub meetings: i64,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// The list's market (22 Dec 2026): its new leads arrive in it.
+    pub market: domain::sales::market::Market,
+    /// Leads in the list of the other market.
+    pub other_market: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1618,6 +1622,9 @@ fn list_view(l: db_lists::ListWithCounts) -> ListView {
         called: l.called,
         meetings: l.meetings,
         created_at: l.created_at,
+        market: domain::sales::market::Market::parse(&l.market)
+            .unwrap_or(domain::sales::market::Market::India),
+        other_market: l.other_market,
     }
 }
 

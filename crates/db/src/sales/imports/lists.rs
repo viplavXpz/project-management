@@ -16,6 +16,11 @@ pub struct ListWithCounts {
     pub unassigned: i64,
     pub called: i64,
     pub meetings: i64,
+    /// `india` or `international` (22 Dec 2026).
+    pub market: String,
+    /// Leads in the list of the other market (they arrived before the list's market changed,
+    /// or kept theirs when it did).
+    pub other_market: i64,
 }
 
 /// Every list of the studio in priority order, with its counts.
@@ -25,7 +30,8 @@ pub async fn with_counts(conn: &mut PgConnection) -> Result<Vec<ListWithCounts>,
            count(p.id) as people, \
            count(p.id) filter (where p.owner_id is null) as unassigned, \
            count(p.id) filter (where p.last_call_at is not null) as called, \
-           count(p.id) filter (where p.lane = 'meeting') as meetings \
+           count(p.id) filter (where p.lane = 'meeting') as meetings, \
+           l.market, count(p.id) filter (where p.market <> l.market) as other_market \
          from app.sales_lists l \
          left join app.sales_people p on p.list_id = l.id and p.studio_id = l.studio_id \
          where l.studio_id = app.sales_studio_id() \

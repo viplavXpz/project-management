@@ -877,7 +877,8 @@ async fn follow_up_settings_are_validated_and_only_for_sales_settings(pool: PgPo
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         b,
-        json!({ "later_today_hours": 3, "whatsapp_template": "cgi_call_followup", "closer_id": null })
+        json!({ "later_today_hours": 3, "whatsapp_template": "cgi_call_followup", "closer_id": null,
+                "international_closer_id": null })
     );
     let good =
         json!({ "later_today_hours": 4, "whatsapp_template": "intro", "closer_id": w.rep_b });
@@ -919,9 +920,12 @@ async fn follow_up_settings_are_validated_and_only_for_sales_settings(pool: PgPo
     );
     let (st, b) = send(&h, Method::PUT, uri, w.admin, Some(good.clone())).await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    assert_eq!(b, good);
+    // One closer per market (22 Dec 2026): International's is left as it was (none).
+    let mut good_out = good.clone();
+    good_out["international_closer_id"] = Value::Null;
+    assert_eq!(b, good_out);
     let (_, b) = send(&h, Method::GET, uri, w.lead, None).await;
-    assert_eq!(b, good);
+    assert_eq!(b, good_out);
     assert_eq!(
         count(
             &h,
@@ -931,7 +935,8 @@ async fn follow_up_settings_are_validated_and_only_for_sales_settings(pool: PgPo
         3
     );
     // Empty means off.
-    let off = json!({ "later_today_hours": 4, "whatsapp_template": "intro", "closer_id": null });
+    let off = json!({ "later_today_hours": 4, "whatsapp_template": "intro", "closer_id": null,
+                      "international_closer_id": null });
     let (st, b) = send(&h, Method::PUT, uri, w.lead, Some(off.clone())).await;
     assert_eq!((st, b), (StatusCode::OK, off));
 }

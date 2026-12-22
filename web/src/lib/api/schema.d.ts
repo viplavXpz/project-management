@@ -4214,6 +4214,22 @@ export interface paths {
         patch: operations["list_rename"];
         trace?: never;
     };
+    "/api/sales/lists/{id}/market": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["list_market"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/meetings": {
         parameters: {
             query?: never;
@@ -4536,6 +4552,22 @@ export interface paths {
         get: operations["person_calls"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/market": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["person_market"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5488,6 +5520,11 @@ export interface components {
         };
         AssignBody: {
             company_ids?: string[];
+            /**
+             * @description Giving leads to an SDR of the other market needs this (the confirm "This lead is
+             *     International. Give it to Simran (India)?"); without it the answer is `409 other_market`.
+             */
+            other_market_ok?: boolean;
             person_ids?: string[];
             /**
              * Format: uuid
@@ -5729,6 +5766,7 @@ export interface components {
             last_call_at?: string | null;
             /** Format: int64 */
             late_follow_ups: number;
+            market?: null | components["schemas"]["Market"];
             /** Format: int64 */
             meetings_week: number;
             name: string;
@@ -5811,6 +5849,8 @@ export interface components {
             to: string[];
         };
         BookHandOverResponse: {
+            /** @description Same market only (22 Dec 2026): leads whose market nobody chosen works stay. */
+            kept: components["schemas"]["BookKept"][];
             moved: components["schemas"]["BookHandedTo"][];
         };
         BookHandedTo: {
@@ -5818,6 +5858,12 @@ export interface components {
             people: number;
             /** Format: uuid */
             rep_id: string;
+        };
+        /** @description Leads that stayed with the leaver: nobody chosen works their market. */
+        BookKept: {
+            market: components["schemas"]["Market"];
+            /** Format: int32 */
+            people: number;
         };
         /** @description One of the things a person is booked on at the same time. */
         BookedWork: {
@@ -5905,6 +5951,11 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "owner";
+            /**
+             * @description Leads of the other market than the SDR's go only with this (the confirm); without it
+             *     the answer is `409 other_market`. A dry run says so in `other_market`.
+             */
+            other_market_ok?: boolean;
             /** Format: uuid */
             user_id?: string | null;
         } | {
@@ -5945,6 +5996,7 @@ export interface components {
             /** @description Owner changes only. */
             companies_moved?: number | null;
             left_out: components["schemas"]["LeftOutView"][];
+            other_market?: null | components["schemas"]["OtherMarketView"];
             requested: number;
             /**
              * Format: uuid
@@ -6057,6 +6109,11 @@ export interface components {
         };
         /** @description The calling settings (studio). */
         CallingSettingsView: {
+            /**
+             * @description "Call abroad from the browser" (22 Dec 2026): off, a non-Indian number gets "Call with
+             *     your phone" whatever `countries` says. Absent when sent: left as it is.
+             */
+            abroad?: boolean | null;
             /** @description Country codes browser calling is on for, each `+<digits>`. */
             countries: string[];
             /**
@@ -8074,6 +8131,8 @@ export interface components {
             for_follow_ups: boolean;
             /** Format: uuid */
             id: string;
+            /** @description Which leads it is for (22 Dec 2026); only the lead's market's and both are offered. */
+            market: components["schemas"]["TemplateMarket"];
             name: string;
             subject: string;
             /** @description Tokens the template uses that the tool does not know (left as written). */
@@ -8098,6 +8157,8 @@ export interface components {
              * @description Absent: a new template.
              */
             id?: string | null;
+            /** @description India, International or both (the default). */
+            market?: components["schemas"]["TemplateMarket"];
             name: string;
             subject?: string;
         };
@@ -8113,6 +8174,8 @@ export interface components {
             for_follow_ups: boolean;
             /** Format: uuid */
             id: string;
+            /** @description India, International or both (22 Dec 2026). */
+            market: components["schemas"]["TemplateMarket"];
             name: string;
             subject: string;
         };
@@ -8177,7 +8240,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "dates_moved" | "project_paused" | "project_resumed" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "late_warning" | "digest" | "admin_alert" | "sales_onboarded" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "dates_moved" | "project_paused" | "project_resumed" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "late_warning" | "digest" | "admin_alert" | "sales_onboarded" | "sales_market_empty" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -8545,9 +8608,16 @@ export interface components {
         FollowUpSettings: {
             /**
              * Format: uuid
-             * @description Who closes deals after a meeting: a sales user. `null`: nobody (leads stay with their rep).
+             * @description Who closes India's deals after a meeting: a sales user. `null`: nobody (leads stay with
+             *     their SDR).
              */
             closer_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Who closes International deals (one closer per market, 22 Dec 2026; one person may be
+             *     both). Absent: left as it is; `null`: nobody.
+             */
+            international_closer_id?: string | null;
             /**
              * Format: int32
              * @description How many hours "Later today" puts a call-back ahead: 1 to 8 (default 3).
@@ -8816,6 +8886,7 @@ export interface components {
             /** Format: int64 */
             rows: number;
             suggested_list_name: string;
+            suggested_market?: null | components["schemas"]["Market"];
             /**
              * @description What the import would do, in plain sentences (new, matched and how, left out and why,
              *     waiting for a decision).
@@ -8848,6 +8919,13 @@ export interface components {
             id: string;
             keep_without_number: boolean;
             list_name?: string | null;
+            market?: null | components["schemas"]["Market"];
+            /**
+             * Format: int64
+             * @description Leads of the import whose number or country does not fit the list's market: flagged,
+             *     never moved (one import only; Leads, "Fits its market: No", lists them).
+             */
+            market_misfits?: number | null;
             /** Format: int32 */
             merged: number;
             /**
@@ -9176,6 +9254,33 @@ export interface components {
             /** @description An app path, always starting with `/`. */
             href: string;
         };
+        ListMarketBody: {
+            /** @description Nothing is written: the counts for the confirm. */
+            dry_run?: boolean;
+            market: components["schemas"]["Market"];
+            /** @description "Also move the leads in this list" (ticked by default). */
+            move_leads?: boolean;
+            /**
+             * Format: uuid
+             * @description Who in the new market takes the worked leads whose SDR is of the other market.
+             */
+            to?: string | null;
+        };
+        ListMarketResult: {
+            /** @description Worked by an SDR of the other market: who takes them is asked (`to`). */
+            ask_who: number;
+            /** @description Given to the SDR chosen. */
+            given: number;
+            /**
+             * @description Leads in the list of the other market ("Also move the 240 leads in this list to
+             *     International?").
+             */
+            leads: number;
+            market: components["schemas"]["Market"];
+            moved: number;
+            /** @description Never called: back to the new market's fresh pool. */
+            to_pool: number;
+        };
         ListView: {
             /** Format: int64 */
             called: number;
@@ -9183,9 +9288,16 @@ export interface components {
             created_at: string;
             /** Format: uuid */
             id: string;
+            /** @description The list's market (22 Dec 2026): its new leads arrive in it. */
+            market: components["schemas"]["Market"];
             /** Format: int64 */
             meetings: number;
             name: string;
+            /**
+             * Format: int64
+             * @description Leads in the list of the other market.
+             */
+            other_market: number;
             /** Format: int64 */
             people: number;
             /** Format: int32 */
@@ -9269,6 +9381,11 @@ export interface components {
             time_zone?: string | null;
             website?: string | null;
         };
+        /**
+         * @description A side of sales.
+         * @enum {string}
+         */
+        Market: "india" | "international";
         MeResponse: {
             /**
              * Format: date
@@ -10060,8 +10177,14 @@ export interface components {
             first_call_on?: string | null;
             /** Format: date */
             from: string;
+            market?: null | components["schemas"]["Market"];
             reasons: components["schemas"]["ReasonCount"][];
             rows: components["schemas"]["NumbersRow"][];
+            /**
+             * @description Cut by rep over the whole team: one section per market (and one for who has none), each
+             *     with its rows' keys and its total; `totals` is the line for everyone (22 Dec 2026).
+             */
+            sections: components["schemas"]["NumbersSection"][];
             /** Format: date */
             to: string;
             totals: components["schemas"]["NumbersRow"];
@@ -10091,6 +10214,15 @@ export interface components {
             pickups: number;
             /** Format: int64 */
             talk_minutes: number;
+        };
+        /** @description One market's part of a report that covers several SDRs. */
+        NumbersSection: {
+            /** @description The rows' `key`s (rep ids) in this section. */
+            keys: string[];
+            /** @description "India", "International" or "No market". */
+            label: string;
+            market?: null | components["schemas"]["Market"];
+            totals: components["schemas"]["NumbersRow"];
         };
         /**
          * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
@@ -10147,6 +10279,14 @@ export interface components {
         OrderBody: {
             /** @description List ids, highest priority first. */
             ids: string[];
+        };
+        /** @description Leads about to go to an SDR of the other market (22 Dec 2026). */
+        OtherMarketView: {
+            count: number;
+            lead_market: components["schemas"]["Market"];
+            /** @description "These 3 leads are International. Give them to Simran (India)?" */
+            message: string;
+            rep_market: components["schemas"]["Market"];
         };
         /** @description A date change waiting for the client. */
         OverviewChange: {
@@ -10573,6 +10713,13 @@ export interface components {
             location?: string | null;
             lost_reason?: string | null;
             main_phone?: string | null;
+            /**
+             * @description India or International (22 Dec 2026): set when the lead arrived, changed only by the
+             *     sales manager or an Admin.
+             */
+            market: components["schemas"]["Market"];
+            /** @description False: the lead's country or number does not fit its market (flagged, never moved). */
+            market_fit: boolean;
             /** Format: date-time */
             meeting_at?: string | null;
             /**
@@ -10661,6 +10808,9 @@ export interface components {
             local_time?: string | null;
             location?: string | null;
             main_phone?: string | null;
+            market?: null | components["schemas"]["Market"];
+            /** @description False: the lead's country or number does not fit its market (flagged, never moved). */
+            market_fit?: boolean | null;
             name: string;
             /**
              * Format: uuid
@@ -10698,6 +10848,24 @@ export interface components {
             updated_at?: string | null;
             waiting_for?: string | null;
             whatsapp_opt_out?: boolean | null;
+        };
+        PersonMarketBody: {
+            /** @description Nothing is written: says what would happen (`ask_who`: choose `to` first). */
+            dry_run?: boolean;
+            market: components["schemas"]["Market"];
+            /**
+             * Format: uuid
+             * @description Who in the new market takes a worked lead whose SDR is of the other market.
+             */
+            to?: string | null;
+        };
+        PersonMarketResult: {
+            market: components["schemas"]["Market"];
+            /**
+             * @description `unchanged` (already so), `to_pool` (never called: back to the new market's fresh pool),
+             *     `stays` (its SDR keeps it), `given` (to the SDR chosen) or, in a dry run, `ask_who`.
+             */
+            outcome: string;
         };
         PersonPage: {
             items: components["schemas"]["PersonListItem"][];
@@ -11632,7 +11800,21 @@ export interface components {
         RepDayBody: {
             away?: components["schemas"]["Away"][];
             day: components["schemas"]["RepDay"];
+            market?: null | components["schemas"]["Market"];
+            /** @description Lead preferences: they only narrow within the rep's market. */
             takes?: components["schemas"]["Takes"];
+        };
+        /** @description A rep's day as saved. */
+        RepDaySaved: {
+            away: components["schemas"]["Away"][];
+            day: components["schemas"]["RepDay"];
+            market?: null | components["schemas"]["Market"];
+            /**
+             * @description Fresh leads not yet called that went back to the old market's pool when the market
+             *     changed.
+             */
+            returned_to_pool: number;
+            takes: components["schemas"]["Takes"];
         };
         /** @enum {string} */
         RepFlag: "behind_on_calls" | "pickup_far_below_team" | "behind_on_follow_ups";
@@ -11852,6 +12034,7 @@ export interface components {
         };
         ReviewPage: {
             items: components["schemas"]["ReviewItemView"][];
+            market?: null | components["schemas"]["Market"];
             /** Format: int32 */
             next_cursor?: number | null;
             /**
@@ -11865,6 +12048,7 @@ export interface components {
             email?: string | null;
             /** Format: uuid */
             id: string;
+            market?: null | components["schemas"]["Market"];
             name: string;
             phone?: string | null;
             /** @description The status's key. */
@@ -12264,6 +12448,7 @@ export interface components {
             email?: string | null;
             /** @description The sales lead (holds `sales.see_all`). */
             is_lead: boolean;
+            market?: null | components["schemas"]["Market"];
             name: string;
             takes: components["schemas"]["Takes"];
             /** Format: uuid */
@@ -12796,6 +12981,7 @@ export interface components {
             keep_without_number?: boolean;
             list_name?: string | null;
             mapping?: (null | components["schemas"]["Target"])[] | null;
+            market?: null | components["schemas"]["Market"];
             /** Format: uuid */
             token: string;
         };
@@ -13225,6 +13411,11 @@ export interface components {
             length_days?: number | null;
             name: string;
         };
+        /**
+         * @description Which leads a template is for (email and WhatsApp templates; 22 Dec).
+         * @enum {string}
+         */
+        TemplateMarket: "india" | "international" | "both";
         TemplateView: {
             /** Format: uuid */
             id: string;
@@ -13342,6 +13533,13 @@ export interface components {
         };
         /** @description One person on Today. */
         TodayItem: components["schemas"]["TodayMore"] & {
+            /**
+             * Format: date-time
+             * @description Outside calling hours (9:00 to 19:00 in the lead's time, 22 Dec 2026): when the lead can
+             *     next be called. The row is held back (listed last, skipped by Start calling); the Call
+             *     button still works, with a warning. Null inside calling hours.
+             */
+            calls_from?: string | null;
             company_name?: string | null;
             /**
              * Format: date-time
@@ -13407,6 +13605,7 @@ export interface components {
             list_id?: string | null;
             list_name?: string | null;
             location?: string | null;
+            market?: null | components["schemas"]["Market"];
             /**
              * Format: uuid
              * @description Only for callers who hold `sales.see_all`.
@@ -13444,6 +13643,12 @@ export interface components {
             done_today: components["schemas"]["DoneTodayItem"][];
             /** @description True when any `f` was sent. */
             filtered?: boolean | null;
+            market?: null | components["schemas"]["Market"];
+            /**
+             * @description "No fresh International leads left": the hand-out found the rep's market empty (the
+             *     sales manager has been told). Null while there are fresh leads.
+             */
+            none_left?: string | null;
             /** Format: uuid */
             rep_id: string;
             rep_name: string;
@@ -13928,6 +14133,8 @@ export interface components {
             filled?: string | null;
             label: string;
             language: string;
+            /** @description Which leads it is for (22 Dec 2026): a lead's thread offers only its market's and both. */
+            market: components["schemas"]["TemplateMarket"];
             name: string;
             param_names: string[];
             /**
@@ -13946,6 +14153,8 @@ export interface components {
             active?: boolean;
             label: string;
             language: string;
+            /** @description India, International or both (the default). */
+            market?: components["schemas"]["TemplateMarket"];
             name: string;
             param_names?: string[];
             params?: string[];
@@ -23356,6 +23565,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description other_market: some leads are of the other market than the SDR (`count`, `lead_market`, `rep_market`, `message`); send again with `other_market_ok` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23998,7 +24214,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description same_rep | dates_invalid */
+            /** @description same_rep | dates_invalid | other_market */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24509,7 +24725,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_mapping */
+            /** @description invalid_mapping | market_required | list_in_other_market */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25128,6 +25344,45 @@ export interface operations {
             };
         };
     };
+    list_market: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListMarketBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarketResult"];
+                };
+            };
+            /** @description not_found (or not the sales manager or an Admin) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description choose_sdr | not_in_market */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_meetings: {
         parameters: {
             query: {
@@ -25327,6 +25582,8 @@ export interface operations {
                 by: string | null;
                 /** @description Only this rep. */
                 rep_id: string | null;
+                /** @description Only the SDRs of this market (the sales manager's Market filter, 22 Dec 2026). */
+                market: null | components["schemas"]["Market"];
             };
             cookie?: never;
         };
@@ -25367,6 +25624,8 @@ export interface operations {
                 by: string | null;
                 /** @description Only this rep. */
                 rep_id: string | null;
+                /** @description Only the SDRs of this market (the sales manager's Market filter, 22 Dec 2026). */
+                market: null | components["schemas"]["Market"];
             };
             cookie?: never;
         };
@@ -26032,6 +26291,45 @@ export interface operations {
             };
         };
     };
+    person_market: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonMarketBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonMarketResult"];
+                };
+            };
+            /** @description not_found (or not the sales manager or an Admin) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description choose_sdr | not_in_market */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     add_note: {
         parameters: {
             query?: never;
@@ -26370,7 +26668,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RepDayBody"];
+                    "application/json": components["schemas"]["RepDaySaved"];
                 };
             };
             /** @description not_found */
@@ -26380,7 +26678,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid */
+            /** @description target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid | market_required | country_not_in_market | list_not_in_market */
             422: {
                 headers: {
                     [name: string]: unknown;
