@@ -42,7 +42,7 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { atNow, isHeld, rowDate, rowDetail } from './today';
+	import { atNow, isHeld, rowDate, rowDetail, type At } from './today';
 	import { actionHref } from './calling-queue';
 	import { nextActionText, speaksForItself } from '../people/next-action';
 	import { todayColumns } from './table/columns';
@@ -50,8 +50,11 @@
 	import { TodayViews } from './table/views.svelte';
 	import type { Today } from './types';
 
-	let { today, zone, readonly = false, preview = false, statuses = [], lostReasons = [], choices = {}, canShare = false, me, views: saved = null }: {
+	let { today, at: clock = null, zone, readonly = false, preview = false, statuses = [], lostReasons = [], choices = {}, canShare = false, me, views: saved = null }: {
 		today: Today;
+		/** Now, as Today's page keeps it (it moves once a minute and when the tab comes back): which
+		 *  rows are held follows it. Missing: the clock when drawn. */
+		at?: At | null;
 		/** The rep's time zone, to show another time only when it differs from the rep's clock. */
 		zone: string;
 		/** The sales lead looking at a rep's day: no links, no Call, no edits, no saved views. */
@@ -247,7 +250,7 @@
 	});
 	// Held back for the lead's calling hours (a Call only, until its `calls_from` passes): muted,
 	// its reason says from when. Today is read again when the first one wakes up (the page).
-	const held = (r: TodayRow) => !r.done && isHeld(r, atNow(repZone.today()));
+	const held = (r: TodayRow) => !r.done && isHeld(r, clock ?? atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
 	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !held(r))?.id ?? null));
 	const waiting = $derived(wrapUp.pending);

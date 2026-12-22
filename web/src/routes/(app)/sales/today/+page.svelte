@@ -6,6 +6,7 @@
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
+	import { earliest, nextCrossing, watchClock } from '$lib/sales/day/clock';
 	import { atNow, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
@@ -16,24 +17,30 @@
 	let { data } = $props();
 
 	const today = $derived(data.today);
-	// Rows held for the lead's calling hours wake up when their `calls_from` passes: `woke` looks
-	// again then, and Today is read again (the server then lists them as callable).
+	// Which rows are held for their lead's calling hours moves with the clock (`clock.ts`): `woke`
+	// looks again once a minute, when the tab is shown or focused again (a laptop opened at 09:20)
+	// and when a held row's calls_from passes or a callable row's lead reaches 19:00; past such a
+	// moment Today is read again, so the server's hold is shown.
 	let woke = $state(0);
+	let readAt = $state(Date.now());
+	$effect(() => {
+		void today;
+		untrack(() => (readAt = Date.now()));
+	});
 	const at = $derived.by(() => {
 		void woke;
 		return atNow(repZone.today());
 	});
 	const first = $derived(firstPerson(today, at));
-	const wake = $derived(nextWake(today.sections.flatMap((s) => s.items), at));
-	$effect(() => {
-		if (!wake) return;
-		const wait = Math.min(2 ** 31 - 1, Math.max(0, Date.parse(wake) - Date.now()) + 2_000);
-		const t = setTimeout(() => {
+	const items = $derived(today.sections.flatMap((s) => s.items));
+	const wake = $derived(nextWake(items, at));
+	const dueAt = $derived(earliest(wake, nextCrossing(items, readAt, at)));
+	$effect(() =>
+		watchClock((passed) => {
 			woke++;
-			void invalidate('app:sales_today');
-		}, wait);
-		return () => clearTimeout(t);
-	});
+			if (passed) void invalidate('app:sales_today');
+		}, dueAt)
+	);
 	// Every row left is held: the header says until when, in place of "Open first lead".
 	const allHeld = $derived(!first && wake ? heldLine(wake, repZone.zone, new Date(at.now), true) : '');
 	const pending = $derived(wrapUp.pending);
@@ -100,6 +107,7 @@
 
 <TodayQueue
 	{today}
+	{at}
 	{zone}
 	readonly={data.viewing}
 	preview={!!data.me?.preview_of}
