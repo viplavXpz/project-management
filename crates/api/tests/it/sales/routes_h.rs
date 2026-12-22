@@ -7,6 +7,7 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/board", &["get"]),
     ("/api/sales/numbers", &["get"]),
     ("/api/sales/numbers.csv", &["get"]),
+    ("/api/sales/numbers/rep", &["get"]),
     ("/api/sales/onboard/{company_id}/check", &["get"]),
     ("/api/sales/onboard", &["post"]),
 ];

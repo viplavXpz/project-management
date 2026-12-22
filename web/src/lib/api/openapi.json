@@ -14611,6 +14611,101 @@
         ]
       }
     },
+    "/api/sales/numbers/rep": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "rep_numbers",
+        "parameters": [
+          {
+            "name": "rep_id",
+            "in": "path",
+            "description": "Whose numbers; only for `sales.numbers` / `sales.see_all` (anyone else gets their own).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "description": "The day of the report card; default today in the rep's zone.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "period",
+            "in": "path",
+            "description": "The period below it: `today`, `week` (from Monday, the default) or `month`, in the\nrep's zone. `from` / `to` choose the dates instead.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepNumbers"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/onboard": {
       "post": {
         "tags": [
@@ -14970,6 +15065,18 @@
           {
             "name": "parked",
             "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "booked_by_me",
+            "in": "path",
+            "description": "Only the leads the caller booked (they may since have gone to the closer). Without\n`sales.see_all` those are read only.",
             "required": true,
             "schema": {
               "type": [
@@ -20137,6 +20244,42 @@
           "phone"
         ]
       },
+      "CallTotals": {
+        "type": "object",
+        "description": "What a set of calls adds up to.",
+        "required": [
+          "calls",
+          "connected",
+          "reachable",
+          "people_reached",
+          "talk_s"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connected": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls answered, whatever the outcome."
+          },
+          "people_reached": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different people who answered at least once."
+          },
+          "reachable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls not ending in NC."
+          },
+          "talk_s": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CallView": {
         "type": "object",
         "description": "A call as the rep's browser follows it.",
@@ -24461,6 +24604,66 @@
           "reason": {
             "type": "string",
             "description": "`non_working_day` or `holiday`."
+          }
+        }
+      },
+      "DayCalls": {
+        "type": "object",
+        "description": "Calls and answered calls of one day.",
+        "required": [
+          "day",
+          "calls",
+          "connected"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connected": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "DayReport": {
+        "type": "object",
+        "description": "The end-of-day report: the day's calls and how many ended in each status.",
+        "required": [
+          "day",
+          "dials",
+          "connected",
+          "unsaved",
+          "statuses"
+        ],
+        "properties": {
+          "connected": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "dials": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusCount"
+            },
+            "description": "Every status that is not hidden, in the studio's order."
+          },
+          "unsaved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls of the day with no outcome saved yet (in no status line)."
           }
         }
       },
@@ -33240,7 +33443,8 @@
           "colleagues",
           "counts",
           "added_at",
-          "sent"
+          "sent",
+          "read_only"
         ],
         "properties": {
           "added_at": {
@@ -33488,6 +33692,10 @@
               "$ref": "#/components/schemas/PhoneView"
             }
           },
+          "read_only": {
+            "type": "boolean",
+            "description": "The caller booked this lead and it is no longer theirs: it may be read, not changed."
+          },
           "sdr_id": {
             "type": [
               "string",
@@ -33564,7 +33772,8 @@
           "status_label",
           "lane",
           "tries",
-          "parked"
+          "parked",
+          "read_only"
         ],
         "properties": {
           "added_at": {
@@ -33749,6 +33958,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "The caller booked this lead and it is no longer theirs: it may be read, not changed."
           },
           "sdr_id": {
             "type": [
@@ -36527,6 +36740,131 @@
           "pickup_far_below_team",
           "behind_on_follow_ups"
         ]
+      },
+      "RepNumbers": {
+        "type": "object",
+        "required": [
+          "rep_id",
+          "rep_name",
+          "today",
+          "report",
+          "period",
+          "previous",
+          "outcomes",
+          "by_day",
+          "today_calls",
+          "target",
+          "due_today",
+          "overdue"
+        ],
+        "properties": {
+          "by_day": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayCalls"
+            }
+          },
+          "due_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Next actions of the rep's leads: due today, and overdue."
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusCount"
+            },
+            "description": "Statuses the period's calls ended in (none with 0)."
+          },
+          "overdue": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "period": {
+            "$ref": "#/components/schemas/RepPeriod"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/RepPeriod",
+            "description": "The same length of time just before the period."
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_name": {
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/DayReport"
+          },
+          "target": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Calls a day the rep aims for.",
+            "minimum": 0
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "Today in the rep's zone."
+          },
+          "today_calls": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RepPeriod": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "totals",
+          "results"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "results": {
+            "$ref": "#/components/schemas/RepResults"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CallTotals"
+          }
+        }
+      },
+      "RepResults": {
+        "type": "object",
+        "required": [
+          "meetings_booked",
+          "discovery_done",
+          "onboarded",
+          "no_shows"
+        ],
+        "properties": {
+          "discovery_done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "meetings_booked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "no_shows": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "onboarded": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Reprocess": {
         "type": "object",
@@ -39744,6 +40082,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "StatusCount": {
+        "type": "object",
+        "required": [
+          "code",
+          "label",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
       },
       "StatusIn": {
         "type": "string",
