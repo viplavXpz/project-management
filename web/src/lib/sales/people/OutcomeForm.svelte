@@ -278,8 +278,8 @@
 		company_name: person.company_name,
 		do_not_contact: person.do_not_contact,
 		whatsapp_opt_out: person.whatsapp_opt_out,
-		time_zone: person.time_zone,
-		country: person.country
+		zone: person.zone,
+		calls_from: person.calls_from
 	});
 	const phoneRef = $derived(mainPhone && { id: mainPhone.id, e164: mainPhone.e164, is_main: mainPhone.is_main, valid: mainPhone.valid });
 	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
@@ -480,7 +480,7 @@
 		if (!phoneRef) return;
 		const who = personRef;
 		const number = phoneRef;
-		if (!(await askCallingHours({ ...who, e164: number.e164 }))) return;
+		if (!(await askCallingHours(who))) return;
 		void save(() => callItem(who, number).run());
 	}
 	/** "Call from my phone" was cancelled: close the outcome, write nothing. */

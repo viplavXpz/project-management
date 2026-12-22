@@ -23,7 +23,7 @@ export function phoneMenuItems(person: PersonRef, phone: PhoneRef): MenuItem[] {
 		call = { ...call, disabled: true, reason: 'Marked do not contact' };
 	}
 	// Outside the lead's calling hours it asks first, as Call on the lead page does.
-	call = askingFirst(call, { name: person.name, time_zone: person.time_zone, country: person.country, e164: phone.e164 });
+	call = askingFirst(call, { id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
 	const items: MenuItem[] = [call];
 	if (phone.is_main) {
 		const wa = whatsappItem(person, phone);

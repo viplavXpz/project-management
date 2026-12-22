@@ -1,79 +1,83 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+vi.mock('$app/env', () => ({ browser: true, dev: false, building: false, version: 't' }));
 import { confirmState } from '$lib/ui/confirm.svelte';
 import { phoneMenuItems } from '../people/phone-menu';
-import { countryOfPhone } from '../people/local-time';
-import { askCallingHours, askingFirst, callingHours, hoursQuestion, leadClock, setCallingHours } from './calling-hours.svelte';
+import { askCallingHours, askingFirst, hoursQuestion, needsRead, noteRead, FRESH_MS } from './calling-hours.svelte';
 import { phone, resetPhone } from './phone.svelte';
 
-// 23:00 UTC: 04:30 in India, 23:00 in London, 18:00 in New York.
+// 23:00 UTC: 04:30 in India. The server says a call may go from 03:30 UTC (09:00 there).
 const NIGHT_IN_INDIA = new Date('2026-12-22T23:00:00Z');
+const FROM = '2026-12-23T03:30:00Z';
+const tom = { name: 'Tom', zone: 'Asia/Kolkata', calls_from: FROM };
 
 afterEach(() => {
 	confirmState.current?.resolve(false);
-	setCallingHours(true);
+	confirmState.current = null;
 	vi.useRealTimers();
-});
-
-describe("the lead's clock", () => {
-	it('reads the stored zone, else the country, else the number', () => {
-		expect(leadClock({ name: 'A', time_zone: 'Europe/London', country: 'IN' }, NIGHT_IN_INDIA)).toEqual({ zone: 'Europe/London', time: '23:00' });
-		expect(leadClock({ name: 'A', country: 'IN' }, NIGHT_IN_INDIA).time).toBe('04:30');
-		expect(leadClock({ name: 'A', e164: '+12125550123' }, NIGHT_IN_INDIA)).toEqual({ zone: 'America/New_York', time: '18:00' });
-		expect(leadClock({ name: 'A' }, NIGHT_IN_INDIA)).toEqual({ zone: null, time: '' });
-	});
-
-	it('knows the country of a number by its code', () => {
-		expect(countryOfPhone('+91 98201 44718')).toBe('IN');
-		expect(countryOfPhone('+971501234567')).toBe('AE');
-		expect(countryOfPhone('+447400123456')).toBe('GB');
-		expect(countryOfPhone('+3531234567')).toBe('IE');
-		expect(countryOfPhone('09820144718')).toBeNull();
-		expect(countryOfPhone(null)).toBeNull();
-	});
+	vi.unstubAllGlobals();
 });
 
 describe('the calling-hours question', () => {
-	it('is asked outside 9:00 to 19:00 in the lead\'s time only', () => {
-		expect(hoursQuestion({ name: 'Tom', country: 'IN' }, NIGHT_IN_INDIA)).toBe('It is 04:30 for Tom. Call anyway?');
-		expect(hoursQuestion({ name: 'Tom', time_zone: 'America/New_York' }, NIGHT_IN_INDIA)).toBeNull();
-		// 19:00 is outside; 09:00 is inside.
-		expect(hoursQuestion({ name: 'Tom', time_zone: 'UTC' }, new Date('2026-12-23T19:00:00Z'))).toBe('It is 19:00 for Tom. Call anyway?');
-		expect(hoursQuestion({ name: 'Tom', time_zone: 'UTC' }, new Date('2026-12-23T09:00:00Z'))).toBeNull();
-		// No clock known: no question.
-		expect(hoursQuestion({ name: 'Tom' }, NIGHT_IN_INDIA)).toBeNull();
-	});
-
-	it('is not asked when calling hours are switched off', () => {
-		expect(hoursQuestion({ name: 'Tom', country: 'IN' }, NIGHT_IN_INDIA, false)).toBeNull();
-		setCallingHours(false);
-		expect(callingHours.on).toBe(false);
-		expect(hoursQuestion({ name: 'Tom', country: 'IN' }, NIGHT_IN_INDIA)).toBeNull();
+	it("is asked while the server's calls_from is still to come, with the lead's clock", () => {
+		expect(hoursQuestion(tom, NIGHT_IN_INDIA)).toBe('It is 04:30 for Tom. Call anyway?');
+		// Inside calling hours, or calling hours switched off: the server sends null.
+		expect(hoursQuestion({ ...tom, calls_from: null }, NIGHT_IN_INDIA)).toBeNull();
+		// Once it has passed (a page left open), no question.
+		expect(hoursQuestion(tom, new Date('2026-12-23T03:31:00Z'))).toBeNull();
+		expect(hoursQuestion({ ...tom, calls_from: 'not a time' }, NIGHT_IN_INDIA)).toBeNull();
+		// No zone: still asked, without a clock.
+		expect(hoursQuestion({ ...tom, zone: null }, NIGHT_IN_INDIA)).toBe('It is outside calling hours for Tom. Call anyway?');
 	});
 
 	it('asks with Call anyway and Not now, and answers what was pressed', async () => {
-		const asked = askCallingHours({ name: 'Tom', country: 'IN' }, NIGHT_IN_INDIA);
+		const asked = askCallingHours(tom, NIGHT_IN_INDIA);
+		await vi.waitFor(() => expect(confirmState.current).not.toBeNull());
 		expect(confirmState.current).toMatchObject({ title: 'It is 04:30 for Tom. Call anyway?', confirmLabel: 'Call anyway', cancelLabel: 'Not now', confirmTestid: 'call-anyway' });
 		confirmState.current!.resolve(false);
 		expect(await asked).toBe(false);
-		await expect(askCallingHours({ name: 'Tom' }, NIGHT_IN_INDIA)).resolves.toBe(true);
+		await expect(askCallingHours({ ...tom, calls_from: null }, NIGHT_IN_INDIA)).resolves.toBe(true);
+	});
+
+	it('reads a lead not read lately, and never blocks a call on a failed read', async () => {
+		const now = NIGHT_IN_INDIA.getTime();
+		expect(needsRead({ id: 'p1', name: 'Tom' }, now)).toBe(true);
+		noteRead('p1', now);
+		expect(needsRead({ id: 'p1', name: 'Tom', calls_from: null }, now)).toBe(false);
+		expect(needsRead({ id: 'p1', name: 'Tom', calls_from: null }, now + FRESH_MS + 1)).toBe(true);
+		expect(needsRead({ name: 'Tom' }, now)).toBe(false);
+
+		// The Inbox knows no hours: the lead is read, and the server's answer asks.
+		const read = vi.fn(async () => new Response(JSON.stringify({ zone: 'Asia/Kolkata', calls_from: FROM }), { status: 200 }));
+		vi.stubGlobal('fetch', read);
+		confirmState.current = null;
+		const asked = askCallingHours({ id: 'p2', name: 'Tom' }, NIGHT_IN_INDIA);
+		await vi.waitFor(() => expect(confirmState.current?.title).toBe('It is 04:30 for Tom. Call anyway?'));
+		expect(read).toHaveBeenCalledTimes(1);
+		confirmState.current!.resolve(true);
+		expect(await asked).toBe(true);
+
+		vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
+		await expect(askCallingHours({ id: 'p3', name: 'Tom' }, NIGHT_IN_INDIA)).resolves.toBe(true);
 	});
 
 	it('wraps a call item: Not now calls nobody, Call anyway calls', async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(NIGHT_IN_INDIA);
 		const run = vi.fn();
-		const item = askingFirst({ label: 'Call', run }, { name: 'Tom', country: 'IN' });
+		const item = askingFirst({ label: 'Call', run }, tom);
 		item.run();
-		expect(confirmState.current).not.toBeNull();
+		await vi.waitFor(() => expect(confirmState.current).not.toBeNull());
 		confirmState.current!.resolve(false);
+		confirmState.current = null;
 		for (let i = 0; i < 5; i++) await Promise.resolve();
 		expect(run).not.toHaveBeenCalled();
 		item.run();
+		await vi.waitFor(() => expect(confirmState.current?.title).toBe('It is 04:30 for Tom. Call anyway?'));
 		confirmState.current!.resolve(true);
 		await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
 		// A greyed item is left as it is.
 		const greyed = { label: 'Call', disabled: true, run };
-		expect(askingFirst(greyed, { name: 'Tom', country: 'IN' })).toBe(greyed);
+		expect(askingFirst(greyed, tom)).toBe(greyed);
 	});
 
 	it("the number's menu asks before it calls", async () => {
@@ -82,11 +86,12 @@ describe('the calling-hours question', () => {
 		resetPhone();
 		const dial = vi.fn();
 		phone.set({ calling: true, countries: ['+91'], dock: 'ready', narrow: false, dial });
-		const who = { id: 'p1', name: 'Anita Rao', company_name: null, do_not_contact: false, whatsapp_opt_out: false, country: 'IN' };
+		noteRead('p9');
+		const who = { id: 'p9', name: 'Anita Rao', company_name: null, do_not_contact: false, whatsapp_opt_out: false, zone: 'Asia/Kolkata', calls_from: FROM };
 		const number = { id: 'ph1', e164: '+919876501234', is_main: true, valid: true };
 		const [call] = phoneMenuItems(who, number);
 		call.run();
-		expect(confirmState.current?.title).toBe('It is 04:30 for Anita Rao. Call anyway?');
+		await vi.waitFor(() => expect(confirmState.current?.title).toBe('It is 04:30 for Anita Rao. Call anyway?'));
 		expect(dial).not.toHaveBeenCalled();
 		confirmState.current!.resolve(true);
 		await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));

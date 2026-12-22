@@ -8,14 +8,13 @@
 	let { item }: { item: InboxItem } = $props();
 
 	const wait = $derived(item.channels.find((c) => c.channel === 'call'));
-	// Outside the lead's calling hours the call back asks first (its clock from the item's zone or
-	// country when the Inbox sends them, else from the number).
+	// Outside the lead's calling hours the call back asks first (the Inbox does not send the lead's
+	// hours: the lead is read on the press).
 	const back = $derived.by(() => {
 		if (!item.main_phone) return null;
-		const extra = item as { time_zone?: string | null; country?: string | null };
-		const who = { id: item.person_id, name: item.name, company_name: item.company_name ?? null, do_not_contact: item.do_not_contact, whatsapp_opt_out: item.whatsapp_opt_out, time_zone: extra.time_zone, country: extra.country };
+		const who = { id: item.person_id, name: item.name, company_name: item.company_name ?? null, do_not_contact: item.do_not_contact, whatsapp_opt_out: item.whatsapp_opt_out };
 		const number = { id: item.main_phone.id, e164: item.main_phone.e164, is_main: true, valid: item.main_phone.valid };
-		return askingFirst(callItem(who, number), { ...who, e164: number.e164 });
+		return askingFirst(callItem(who, number), who);
 	});
 </script>
 

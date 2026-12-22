@@ -40,7 +40,7 @@
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import MarketDialog from '$lib/sales/people/MarketDialog.svelte';
 	import { dialText, inBrowserCountries, marketLabel, marketOfPhone } from '$lib/sales/market';
-	import { askCallingHours, type HoursTarget } from '$lib/sales/calls/calling-hours.svelte';
+	import { askCallingHours, noteRead, type HoursTarget } from '$lib/sales/calls/calling-hours.svelte';
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
@@ -202,8 +202,8 @@
 		company_name: person.company_name,
 		do_not_contact: person.do_not_contact,
 		whatsapp_opt_out: person.whatsapp_opt_out,
-		time_zone: person.time_zone,
-		country: person.country
+		zone: person.zone,
+		calls_from: person.calls_from
 	});
 	const phoneRef = $derived(mainPhone && { id: mainPhone.id, e164: mainPhone.e164, is_main: mainPhone.is_main, valid: mainPhone.valid });
 	const call = $derived(phoneRef ? callItem(personRef, phoneRef) : null);
@@ -236,9 +236,13 @@
 	/** "Call", or what Call does instead ("Call from my phone"; "Call with your phone" for a
 	 *  number the browser cannot call, one name with the panel under the header). */
 	const callWords = $derived(call && call.label !== 'Call' ? (ownPhone ? OWN_PHONE : call.label) : 'Call');
-	// The lead's clock, for the calling-hours question: read here only, so the server's zone
-	// (when the lead's detail sends one) is passed in this one place.
-	const hoursTarget = $derived<HoursTarget>({ name: person.name, time_zone: person.time_zone, country: person.country, e164: mainPhone?.e164 ?? null });
+	// The lead's hours for the calling-hours question: the server's zone and calls_from, read with
+	// the lead (noted when, so a page left open is read again before a call).
+	const hoursTarget = $derived<HoursTarget>({ id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
+	$effect(() => {
+		void person;
+		untrack(() => noteRead(person.id));
+	});
 	/** Ask first outside 9:00 to 19:00 where the lead is; true when the call may go ahead, and
 	 *  the same lead is still open. */
 	async function mayCall(): Promise<boolean> {

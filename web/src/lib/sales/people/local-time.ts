@@ -145,27 +145,3 @@ export function leadZone(zone: string | null | undefined, country: string | null
 	return zone || ZONES[(country ?? '').trim().toUpperCase()] || null;
 }
 
-/** The calling codes of the countries in `ZONES`, longest first when read. */
-const CALLING_CODES: Record<string, string> = {
-	'1': 'US', '7': 'RU', '20': 'EG', '27': 'ZA', '30': 'GR', '31': 'NL', '32': 'BE', '33': 'FR',
-	'34': 'ES', '39': 'IT', '41': 'CH', '43': 'AT', '44': 'GB', '45': 'DK', '46': 'SE', '47': 'NO',
-	'48': 'PL', '49': 'DE', '52': 'MX', '54': 'AR', '55': 'BR', '56': 'CL', '57': 'CO', '60': 'MY',
-	'61': 'AU', '62': 'ID', '63': 'PH', '64': 'NZ', '65': 'SG', '66': 'TH', '81': 'JP', '82': 'KR',
-	'84': 'VN', '86': 'CN', '90': 'TR', '91': 'IN', '92': 'PK', '94': 'LK', '234': 'NG', '254': 'KE',
-	'351': 'PT', '353': 'IE', '358': 'FI', '380': 'UA', '420': 'CZ', '852': 'HK', '880': 'BD',
-	'886': 'TW', '965': 'KW', '966': 'SA', '968': 'OM', '971': 'AE', '972': 'IL', '973': 'BH',
-	'974': 'QA', '977': 'NP'
-};
-
-/** The country of a number in international form ("+44 7400 123456" is GB); null when its code
- *  is not one the studio calls. Only where nothing better is known: the lead's own zone and
- *  country come first (`leadZone`). */
-export function countryOfPhone(e164: string | null | undefined): string | null {
-	const digits = (e164 ?? '').trim().replace(/[^\d+]/g, '');
-	if (!digits.startsWith('+')) return null;
-	for (const len of [3, 2, 1]) {
-		const c = CALLING_CODES[digits.slice(1, 1 + len)];
-		if (c) return c;
-	}
-	return null;
-}

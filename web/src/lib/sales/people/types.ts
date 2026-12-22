@@ -126,6 +126,11 @@ export interface LeadCompany {
 }
 
 export interface PersonDetail extends PersonItem {
+	/** The lead's own time zone (IANA), by Today's rule (22 Dec 2026). */
+	zone?: string;
+	/** Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then). Null
+	 *  inside calling hours, or with calling hours switched off. */
+	calls_from?: string | null;
 	/** Booked by the caller and no longer theirs: read only. */
 	read_only?: boolean;
 	email: string | null;

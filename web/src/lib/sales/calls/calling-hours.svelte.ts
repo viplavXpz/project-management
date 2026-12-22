@@ -5,50 +5,79 @@
  * "Call with your phone", the number's menu, "Call again" in the outcome and the Inbox's call back.
  * One question, asked here (`askCallingHours`), so no path can skip it.
  *
- * The lead's clock is read in one place (`leadClock`): their stored zone, else their country's
- * main zone, else the country of the number. When the server sends the lead's zone it is passed
- * as `time_zone` and wins.
+ * The server decides, so the browser and Today always agree: the lead's detail sends its `zone`
+ * (Today's rule) and `calls_from`, set while it is outside calling hours (null inside them, or
+ * when calling hours are switched off). The question is asked while `calls_from` is still to
+ * come, with the lead's clock read in `zone`. A lead read more than a few minutes ago (a page left
+ * open across 19:00), or not read at all (the Inbox), is read again first.
  */
 import { confirmAction } from '$lib/ui/confirm.svelte';
 import type { MenuItem } from '../types';
-import { callingHoursWarning, insideCallingHours } from '../market';
-import { countryOfPhone, leadZone, localTime } from '../people/local-time';
+import { callingHoursWarning } from '../market';
+import { localTime } from '../people/local-time';
 
-/** Who is called, as far as their clock goes. */
+/** Who is called, as far as their clock goes: the server's `zone` and `calls_from` (undefined:
+ *  not known here, so the lead is read). */
 export interface HoursTarget {
+	id?: string;
 	name: string;
-	time_zone?: string | null;
-	country?: string | null;
-	/** The number called: its country, when neither the zone nor the country is known. */
-	e164?: string | null;
+	zone?: string | null;
+	calls_from?: string | null;
 }
 
-/** Whether the question is asked at all. On; the studio's calling-hours switch sets it. */
-export const callingHours = $state({ on: true });
+/** Older than this, what a page holds about a lead's hours is read again before a call. */
+export const FRESH_MS = 5 * 60_000;
 
-/** Calling hours switched on or off (the studio's setting, once the server sends it). */
-export function setCallingHours(on: boolean): void {
-	callingHours.on = on;
+/** When each lead's detail was last read by a page (the lead page notes it). */
+const readAt = new Map<string, number>();
+
+/** A page has just read the lead's detail (its `zone` and `calls_from` are fresh). */
+export function noteRead(personId: string, at: number = Date.now()): void {
+	readAt.set(personId, at);
 }
 
-/** The lead's zone and clock now: `time` is "04:30", '' when the zone is not known. */
-export function leadClock(t: HoursTarget, now: Date = new Date()): { zone: string | null; time: string } {
-	const zone = leadZone(t.time_zone, t.country || countryOfPhone(t.e164));
-	return { zone, time: localTime(zone, now) };
+/** Whether what is known about `t`'s hours must be read again first. */
+export function needsRead(t: HoursTarget, now: number = Date.now()): boolean {
+	if (!t.id) return false;
+	if (t.calls_from === undefined) return true;
+	const at = readAt.get(t.id);
+	return at === undefined || now - at > FRESH_MS;
 }
 
-/** The question to ask before calling `t` now, or null: inside calling hours, the clock unknown,
- *  or calling hours switched off. */
-export function hoursQuestion(t: HoursTarget, now: Date = new Date(), on: boolean = callingHours.on): string | null {
-	if (!on) return null;
-	const { time } = leadClock(t, now);
-	if (!time || insideCallingHours(time)) return null;
-	return callingHoursWarning(t.name, time);
+/** The question to ask before calling `t` now, or null: inside calling hours, or calling hours
+ *  switched off (`calls_from` null or passed). */
+export function hoursQuestion(t: HoursTarget, now: Date = new Date()): string | null {
+	if (!t.calls_from) return null;
+	const from = Date.parse(t.calls_from);
+	if (!Number.isFinite(from) || from <= now.getTime()) return null;
+	const time = localTime(t.zone, now);
+	return time ? callingHoursWarning(t.name, time) : `It is outside calling hours for ${t.name}. Call anyway?`;
+}
+
+/** The lead's zone and calls_from from the server; null when it cannot be read (then nothing is
+ *  asked, as with calling hours off: the call is never blocked by a failed read). */
+async function readHours(id: string): Promise<Pick<HoursTarget, 'zone' | 'calls_from'> | null> {
+	try {
+		// Loaded on the first read only: the menus that import this stay light.
+		const { api } = await import('$lib/api/client');
+		const res = await api(fetch, `/api/sales/people/${id}`);
+		if (!res.ok) return null;
+		const d = (await res.json()) as { zone?: string | null; calls_from?: string | null };
+		noteRead(id);
+		return { zone: d.zone ?? null, calls_from: d.calls_from ?? null };
+	} catch {
+		return null;
+	}
 }
 
 /** Ask before a call outside calling hours. True: call ("Call anyway", or no question needed). */
-export async function askCallingHours(t: HoursTarget, now: Date = new Date()): Promise<boolean> {
-	const title = hoursQuestion(t, now);
+export async function askCallingHours(t: HoursTarget, now?: Date): Promise<boolean> {
+	let target = t;
+	if (t.id && needsRead(t, (now ?? new Date()).getTime())) {
+		const read = await readHours(t.id);
+		target = read ? { ...t, ...read } : { ...t, calls_from: t.calls_from ?? null };
+	}
+	const title = hoursQuestion(target, now ?? new Date());
 	if (!title) return true;
 	return confirmAction({ title, confirmLabel: 'Call anyway', cancelLabel: 'Not now', confirmTestid: 'call-anyway' });
 }
