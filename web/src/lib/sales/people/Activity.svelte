@@ -443,7 +443,7 @@
 					{/if}
 					{#if i.body}
 						<!-- Our own emails show their links as the reader sees them. -->
-						<span class="text" class:clamp={isLong(i) && !expanded.has(i.key)}>{#if i.group === 'email' && i.side !== 'theirs'}<LinkedText text={i.body} />{:else}{i.body}{/if}</span>
+						<span class="text" class:clamp={isLong(i) && !expanded.has(i.key)}>{#if i.group === 'email' && i.side !== 'theirs'}<LinkedText text={i.body} skipQuoted />{:else}{i.body}{/if}</span>
 					{/if}
 				</div>
 				{#if isLong(i) || canReply(i)}

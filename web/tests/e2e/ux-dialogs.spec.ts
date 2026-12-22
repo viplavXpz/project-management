@@ -54,6 +54,7 @@
  * | lib/sales/people/PersonForm.svelte | people and admin: person form |
  * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client) | people and admin: add client |
  * | lib/sales/google/BookMeeting.svelte | sales: book meeting |
+ * | lib/sales/google/AddLink.svelte | sales: add link |
  * | lib/sales/lead/OnboardDialog.svelte | sales: onboard |
  * | lib/sales/day/CoverDialog.svelte | sales: cover |
  * | lib/sales/day/HandOverDialog.svelte | sales: hand over |
@@ -879,6 +880,24 @@ export const DIALOGS: DialogRow[] = [
 		},
 		dialog: dialogNamed(/^(Book a meeting|Meeting booked)$/),
 		main: (d) => d.getByTestId('meeting-book').or(d.getByTestId('connect-google-button')).or(d.getByTestId('reconnect-google'))
+	},
+	{
+		family: 'sales',
+		key: 'add link',
+		file: 'lib/sales/google/AddLink.svelte',
+		who: 'Sales manager',
+		// Also under a message on the lead page's Email, which needs Google connected.
+		where: '/settings/sales/email, "Add a template" > Add link',
+		shell: 'sidebar',
+		mainName: 'Add link (link-add)',
+		open: async (c) => {
+			await signInAs(c.page, c.world.people.sales_lead.email);
+			await go(c.page, '/settings/sales/email');
+			await c.page.getByTestId('email-add').click();
+			return press(c.page.getByTestId('add-link'));
+		},
+		dialog: dialogNamed('Add a link'),
+		main: (d) => d.getByTestId('link-add')
 	},
 	{
 		family: 'sales',

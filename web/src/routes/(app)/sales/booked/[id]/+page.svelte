@@ -36,6 +36,7 @@
 </dl>
 
 <h2>Activity</h2>
+{#if data.timeline.next_before}<p class="meta">Only the latest 100 are shown.</p>{/if}
 <ul>
 	{#each data.timeline.items as item (item.id)}
 		<li>
