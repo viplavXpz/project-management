@@ -32,10 +32,12 @@ alter table app.sales_people
         check (market in ('india', 'international'));
 alter table app.sales_people alter column market drop default;
 -- Where the market came from: the data move ('move'), the list, the country, the number, the
--- India fallback ('default': a first main number may still settle it) or a person ('hand').
+-- India fallback ('default') or a person ('hand'). 'arriving': the India fallback while the
+-- lead's own transaction is still open, when a first valid main number may still settle it
+-- ('phone'); at commit it becomes 'default', and a number added later never moves the lead.
 alter table app.sales_people
     add column market_from text not null default 'move'
-        check (market_from in ('move', 'list', 'country', 'phone', 'default', 'hand'));
+        check (market_from in ('move', 'list', 'country', 'phone', 'arriving', 'default', 'hand'));
 alter table app.sales_people alter column market_from set default 'default';
 create index sales_people_market_idx on app.sales_people (studio_id, market);
 
@@ -75,7 +77,7 @@ begin
         return new;
     end if;
     new.market := 'india';
-    new.market_from := 'default';
+    new.market_from := 'arriving';
     return new;
 end
 $$;
@@ -83,7 +85,25 @@ create trigger sales_people_market
     before insert on app.sales_people
     for each row execute function app.sales_people_market();
 
--- A lead that arrived with no list and no country takes its market from its first main number.
+-- The arrival is over at commit: an India fallback no number settled stays India ('default').
+create function app.sales_people_market_settle() returns trigger
+language plpgsql security definer
+set search_path = app, pg_temp
+as $$
+begin
+    update app.sales_people set market_from = 'default'
+     where id = new.id and market_from = 'arriving';
+    return null;
+end
+$$;
+create constraint trigger sales_people_market_settle
+    after insert on app.sales_people
+    deferrable initially deferred
+    for each row when (new.market_from = 'arriving')
+    execute function app.sales_people_market_settle();
+
+-- A lead that arrived with no list and no country takes its market from its first valid main
+-- number, added as it arrives (the same transaction). A number added later moves nothing.
 create function app.sales_phones_market() returns trigger
 language plpgsql security definer
 set search_path = app, pg_temp
@@ -94,7 +114,7 @@ begin
            set market = case when new.e164 like '+91%' then 'india' else 'international' end,
                market_from = 'phone'
          where p.id = new.person_id and p.studio_id = new.studio_id
-           and p.market_from = 'default';
+           and p.market_from = 'arriving';
     end if;
     return new;
 end
@@ -204,10 +224,12 @@ end
 $$;
 
 revoke all on function app.sales_people_market() from public;
+revoke all on function app.sales_people_market_settle() from public;
 revoke all on function app.sales_phones_market() from public;
 revoke all on function app.sales_market_empty_notice(text, text, text, date, timestamptz) from public;
 grant execute on function app.sales_market_empty_notice(text, text, text, date, timestamptz) to xp_app;
 grant execute on function app.sales_people_market() to xp_app;
+grant execute on function app.sales_people_market_settle() to xp_app;
 grant execute on function app.sales_phones_market() to xp_app;
 
 ------------------------------------------------------------------------------------------
@@ -215,14 +237,14 @@ grant execute on function app.sales_phones_market() to xp_app;
 --    sees them (the market comes from the number on arrival, as for any lead without a list)
 ------------------------------------------------------------------------------------------
 -- Does the context user take leads of this market: the sales manager, an Admin or the system
--- context take every market, an SDR their own, an SDR with no market yet any.
+-- context take every market, an SDR their own; an SDR with no market takes none.
 create function app.sales_takes_market(p_market text) returns boolean
 language sql stable security definer
 set search_path = app, pg_temp
 as $$
     select app.sales_sees_all()
         or coalesce((select m.market = p_market from app.sales_rep_markets m
-                     where m.user_id = app.current_user_id()), true)
+                     where m.user_id = app.current_user_id()), false)
 $$;
 
 create or replace function app.sales_inbox_rows(
@@ -350,3 +372,280 @@ $$;
 
 revoke all on function app.sales_takes_market(text) from public;
 grant execute on function app.sales_takes_market(text) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 6. An SDR who becomes the sales manager (a sales role that sees everyone's), or leaves the
+--    sales roles, loses their market: no hand-out until given one again (decision 18).
+------------------------------------------------------------------------------------------
+-- Definer: the person changing roles (an Admin) may not hold sales.settings.
+create function app.sales_grants_market() returns trigger
+language plpgsql security definer
+set search_path = app, pg_temp
+as $$
+begin
+    if tg_op = 'DELETE' then
+        delete from app.sales_rep_markets where user_id = old.user_id;
+        return old;
+    end if;
+    if exists (select 1 from app.role_capabilities rc
+               where rc.role_id = new.role_id and rc.cap_key = 'sales.see_all') then
+        delete from app.sales_rep_markets where user_id = new.user_id;
+    end if;
+    return new;
+end
+$$;
+create trigger sales_grants_market
+    after insert or update of role_id or delete on app.sales_grants
+    for each row execute function app.sales_grants_market();
+revoke all on function app.sales_grants_market() from public;
+grant execute on function app.sales_grants_market() to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 7. Lead preferences saved before markets narrow only within the SDR's market (decision 17):
+--    countries of the other market go (every SDR is India now, so every country but IN), and
+--    lists of the other market.
+------------------------------------------------------------------------------------------
+update app.sales_rep_settings s
+   set value = s.value
+       || jsonb_build_object(
+              'countries',
+              coalesce((select jsonb_agg(c.v order by c.n)
+                        from jsonb_array_elements_text(
+                                 case when jsonb_typeof(s.value -> 'countries') = 'array'
+                                      then s.value -> 'countries' else '[]'::jsonb end)
+                             with ordinality c(v, n)
+                        where (upper(btrim(c.v)) = 'IN') = (m.market = 'india')),
+                       '[]'::jsonb),
+              'list_ids',
+              coalesce((select jsonb_agg(l.v order by l.n)
+                        from jsonb_array_elements_text(
+                                 case when jsonb_typeof(s.value -> 'list_ids') = 'array'
+                                      then s.value -> 'list_ids' else '[]'::jsonb end)
+                             with ordinality l(v, n)
+                        where not exists (select 1 from app.sales_lists sl
+                                          where sl.id::text = l.v and sl.market <> m.market)),
+                       '[]'::jsonb))
+  from app.sales_rep_markets m
+ where s.key = 'day.takes' and m.user_id = s.user_id and jsonb_typeof(s.value) = 'object';
+
+------------------------------------------------------------------------------------------
+-- 8. The numbers of one market: calls and outcomes of that market's leads (whoever made them,
+--    and whatever market the SDR works now). The release before asks the five-argument ones.
+------------------------------------------------------------------------------------------
+create function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
+                                       p_market text)
+returns table (
+    k text, label text, dials bigint, people_called bigint, pickups bigint, talk_s bigint,
+    meetings bigint, discovery_done bigint, onboarded bigint, not_going_ahead bigint, people bigint
+)
+language sql stable
+set search_path = app, pg_temp
+as $$
+    with zones as (
+        select u.id as rep_id,
+               coalesce((select n.name from pg_timezone_names n where n.name = s.value ->> 'time_zone'),
+                        'Asia/Kolkata') as tz
+        from app.users u
+        left join app.sales_rep_settings s
+               on s.user_id = u.id and s.key = 'day.rep' and s.studio_id = u.studio_id
+        where u.studio_id = $1
+    ),
+    calls as (
+        select c.rep_id, c.person_id, c.result, c.talk_s,
+               (c.started_at at time zone coalesce(z.tz, 'Asia/Kolkata'))::date as d
+        from app.sales_calls c
+        left join zones z on z.rep_id = c.rep_id
+        where c.studio_id = $1 and c.direction = 'out'
+          and c.started_at >= ($2::date::timestamp - interval '1 day') at time zone 'UTC'
+          and c.started_at <  ($3::date::timestamp + interval '2 days') at time zone 'UTC'
+          and ($5::uuid is null or c.rep_id = $5::uuid)
+    ),
+    call_keyed as (
+        select c.*,
+               case $4::text
+                   when 'rep' then coalesce(c.rep_id::text, '')
+                   when 'list' then coalesce(p.list_id::text, '')
+                   when 'segment' then coalesce(cs.segment, '')
+                   when 'country' then coalesce(p.country::text, co.country::text, '')
+                   else date_trunc('week', c.d::timestamp)::date::text
+               end as k
+        from calls c
+        left join app.sales_people p on p.id = c.person_id
+        left join app.companies co on co.id = p.company_id
+        left join app.company_sales cs on cs.company_id = p.company_id
+        where c.d between $2::date and $3::date
+          and ($6::text is null or p.market = $6::text)
+    ),
+    call_agg as (
+        select k,
+               count(*) as dials,
+               count(distinct (rep_id, d, person_id)) filter (where person_id is not null) as people_called,
+               count(*) filter (where result = 'answered') as pickups,
+               coalesce(sum(talk_s), 0)::bigint as talk_s
+        from call_keyed group by k
+    ),
+    tl as (
+        select t.kind, t.data, t.person_id, p.company_id, p.list_id, p.country as pcountry,
+               cs.segment, co.country as ccountry,
+               coalesce(t.actor_id, p.owner_id) as rep_id,
+               (t.at at time zone coalesce(z.tz, 'Asia/Kolkata'))::date as d
+        from app.sales_timeline t
+        join app.sales_people p on p.id = t.person_id
+        left join app.companies co on co.id = p.company_id
+        left join app.company_sales cs on cs.company_id = p.company_id
+        left join zones z on z.rep_id = coalesce(t.actor_id, p.owner_id)
+        where t.studio_id = $1
+          and (t.kind in ('status', 'onboarded')
+               or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC')
+                   and (t.data ->> 'from') is distinct from (t.data ->> 'to'))
+               or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
+          and t.at >= ($2::date::timestamp - interval '1 day') at time zone 'UTC'
+          and t.at <  ($3::date::timestamp + interval '2 days') at time zone 'UTC'
+          and ($5::uuid is null or coalesce(t.actor_id, p.owner_id) = $5::uuid)
+          and ($6::text is null or p.market = $6::text)
+    ),
+    tl_keyed as (
+        select tl.*,
+               case $4::text
+                   when 'rep' then coalesce(tl.rep_id::text, '')
+                   when 'list' then coalesce(tl.list_id::text, '')
+                   when 'segment' then coalesce(tl.segment, '')
+                   when 'country' then coalesce(tl.pcountry::text, tl.ccountry::text, '')
+                   else date_trunc('week', tl.d::timestamp)::date::text
+               end as k
+        from tl
+        where tl.d between $2::date and $3::date
+    ),
+    tl_agg as (
+        select k,
+               count(*) filter (where kind in ('status', 'call') and data ->> 'to' = 'MS') as meetings,
+               count(*) filter (where kind in ('status', 'call') and data ->> 'to' = 'DC') as discovery_done,
+               count(distinct coalesce(company_id, person_id)) filter (where kind = 'onboarded') as onboarded,
+               count(*) filter (where kind in ('status', 'call') and coalesce(data ->> 'lost_reason', '') <> '') as not_going_ahead
+        from tl_keyed group by k
+    ),
+    joined as (
+        select coalesce(a.k, b.k) as k,
+               coalesce(a.dials, 0) as dials, coalesce(a.people_called, 0) as people_called,
+               coalesce(a.pickups, 0) as pickups, coalesce(a.talk_s, 0) as talk_s,
+               coalesce(b.meetings, 0) as meetings, coalesce(b.discovery_done, 0) as discovery_done,
+               coalesce(b.onboarded, 0) as onboarded, coalesce(b.not_going_ahead, 0) as not_going_ahead
+        from call_agg a full join tl_agg b on a.k = b.k
+    )
+    select j.k,
+           case $4::text
+               when 'rep' then coalesce((select u.display_name from app.users u where u.id = nullif(j.k, '')::uuid), 'Nobody')
+               when 'list' then coalesce((select l.name from app.sales_lists l where l.id = nullif(j.k, '')::uuid), 'No list')
+               else case when j.k = '' then 'Unknown' else j.k end
+           end as label,
+           j.dials, j.people_called, j.pickups, j.talk_s,
+           j.meetings, j.discovery_done, j.onboarded, j.not_going_ahead,
+           case when $4::text = 'list' and j.k <> ''
+                then (select count(*) from app.sales_people q
+                      where q.studio_id = $1 and q.list_id = j.k::uuid
+                        and ($6::text is null or q.market = $6::text))
+           end as people
+    from joined j
+    order by case when $4::text = 'week' then j.k end, 2, j.k
+$$;
+
+create function app.sales_numbers_reasons_core(p_studio uuid, p_from date, p_to date, p_rep uuid,
+                                               p_market text)
+returns table (reason text, n bigint)
+language sql stable
+set search_path = app, pg_temp
+as $$
+    with zones as (
+        select u.id as rep_id,
+               coalesce((select n.name from pg_timezone_names n where n.name = s.value ->> 'time_zone'),
+                        'Asia/Kolkata') as tz
+        from app.users u
+        left join app.sales_rep_settings s
+               on s.user_id = u.id and s.key = 'day.rep' and s.studio_id = u.studio_id
+        where u.studio_id = $1
+    )
+    select t.data ->> 'lost_reason' as reason, count(*) as n
+    from app.sales_timeline t
+    join app.sales_people p on p.id = t.person_id
+    left join zones z on z.rep_id = coalesce(t.actor_id, p.owner_id)
+    where t.studio_id = $1
+      and (t.kind = 'status'
+           or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
+      and coalesce(t.data ->> 'lost_reason', '') <> ''
+      and t.at >= ($2::date::timestamp - interval '1 day') at time zone 'UTC'
+      and t.at <  ($3::date::timestamp + interval '2 days') at time zone 'UTC'
+      and (t.at at time zone coalesce(z.tz, 'Asia/Kolkata'))::date between $2::date and $3::date
+      and ($4::uuid is null or coalesce(t.actor_id, p.owner_id) = $4::uuid)
+      and ($5::text is null or p.market = $5::text)
+    group by 1
+    order by 2 desc, 1
+$$;
+
+create function app.sales_numbers(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
+                                  p_market text)
+returns table (
+    k text, label text, dials bigint, people_called bigint, pickups bigint, talk_s bigint,
+    meetings bigint, discovery_done bigint, onboarded bigint, not_going_ahead bigint, people bigint
+)
+language plpgsql stable security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_by text := p_by;
+    v_rep uuid := p_rep;
+    v_market text := p_market;
+begin
+    if p_studio is distinct from app.sales_studio_id() then
+        raise exception 'sales_not_found' using errcode = '42501';
+    end if;
+    if p_by not in ('rep', 'list', 'segment', 'country', 'week') then
+        raise exception 'bad cut' using errcode = '22023';
+    end if;
+    if p_market is not null and p_market not in ('india', 'international') then
+        raise exception 'bad market' using errcode = '22023';
+    end if;
+    if not (app.sales_has_cap('sales.numbers') or app.sales_sees_all()) then
+        if app.current_user_id() is null or not app.sales_has_cap('sales.use') then
+            raise exception 'sales_not_found' using errcode = '42501';
+        end if;
+        v_by := 'week';
+        v_rep := app.current_user_id();
+        v_market := null;
+    end if;
+    return query select * from app.sales_numbers_core(p_studio, p_from, p_to, v_by, v_rep, v_market);
+end
+$$;
+
+create function app.sales_numbers_reasons(p_studio uuid, p_from date, p_to date, p_rep uuid,
+                                          p_market text)
+returns table (reason text, n bigint)
+language plpgsql stable security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_rep uuid := p_rep;
+    v_market text := p_market;
+begin
+    if p_studio is distinct from app.sales_studio_id() then
+        raise exception 'sales_not_found' using errcode = '42501';
+    end if;
+    if p_market is not null and p_market not in ('india', 'international') then
+        raise exception 'bad market' using errcode = '22023';
+    end if;
+    if not (app.sales_has_cap('sales.numbers') or app.sales_sees_all()) then
+        if app.current_user_id() is null or not app.sales_has_cap('sales.use') then
+            raise exception 'sales_not_found' using errcode = '42501';
+        end if;
+        v_rep := app.current_user_id();
+        v_market := null;
+    end if;
+    return query select * from app.sales_numbers_reasons_core(p_studio, p_from, p_to, v_rep, v_market);
+end
+$$;
+
+revoke all on function app.sales_numbers_core(uuid, date, date, text, uuid, text) from public;
+revoke all on function app.sales_numbers_reasons_core(uuid, date, date, uuid, text) from public;
+revoke all on function app.sales_numbers(uuid, date, date, text, uuid, text) from public;
+grant execute on function app.sales_numbers(uuid, date, date, text, uuid, text) to xp_app;
+revoke all on function app.sales_numbers_reasons(uuid, date, date, uuid, text) from public;
+grant execute on function app.sales_numbers_reasons(uuid, date, date, uuid, text) to xp_app;
