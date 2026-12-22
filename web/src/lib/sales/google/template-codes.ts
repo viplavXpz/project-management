@@ -133,14 +133,14 @@ export function SAMPLE(repName: string): Sample {
 		meeting_date: 'Mon 21 Dec',
 		meeting_time: '3:00 pm',
 		rep_name: repName,
-		rep_job_title: 'Sales lead',
+		rep_job_title: 'Sales manager',
 		rep_email: 'you@example.com',
 		rep_phone: '+91 98765 43210'
 	};
 }
 
 /** The template as the sample person would get it. A website that is a link's address gets its
- *  scheme, as the server gives it. */
+ *  scheme, and no value becomes a link (its square brackets are changed), as the server does it. */
 export function fillSample(text: string, vars: Sample): string {
 	let out = '';
 	for (const p of pieces(text)) {
@@ -149,9 +149,13 @@ export function fillSample(text: string, vars: Sample): string {
 			continue;
 		}
 		const value = vars[p.code].trim();
-		if (value === '') out += p.fallback ?? '';
-		else if (p.code === 'company_website' && out.trimEnd().endsWith('](') && !value.includes(':') && value.includes('.')) out += `https://${value}`;
-		else out += value;
+		if (value === '') {
+			out += p.fallback ?? '';
+			continue;
+		}
+		const isAddress = out.trimEnd().endsWith('](');
+		if (p.code === 'company_website' && isAddress && !value.includes(':') && value.includes('.')) out += 'https://';
+		out += isAddress ? value.replace(/\[/g, '%5B').replace(/\]/g, '%5D') : value.replace(/\[/g, '(').replace(/\]/g, ')');
 	}
 	return out;
 }

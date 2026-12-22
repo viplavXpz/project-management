@@ -9,7 +9,8 @@ export type LinkPiece = { text: string } | { words: string; address: string };
 
 /** `http://` or `https://`, something after it, no spaces. */
 export function isWebAddress(address: string): boolean {
-	return /^https?:\/\/(?![/?#])\S+$/i.test(address) && !/\p{Cc}/u.test(address);
+	// Not a second scheme straight after the first (`https://http://x`): the "host" ends in a colon.
+	return /^https?:\/\/(?![/?#])(?![^/?#\s]*:(?:[/?#]|$))\S+$/i.test(address) && !/\p{Cc}/u.test(address);
 }
 
 /** Something written as a link, good or not (`address` is null without the closing bracket). */
@@ -50,13 +51,15 @@ function find(text: string): Found[] {
 	}
 }
 
-/** The text cut into words and good links; a link that is not good stays as written. */
-export function linkPieces(text: string): LinkPiece[] {
+/** The text cut into words and good links; a link that is not good stays as written. With
+ *  `skipQuoted`, so does one on a quoted line (`>`), which someone else wrote. */
+export function linkPieces(text: string, skipQuoted = false): LinkPiece[] {
 	const out: LinkPiece[] = [];
 	let last = 0;
 	for (const f of find(text)) {
 		const words = f.words.trim();
 		if (!words || f.address === null || !isWebAddress(f.address)) continue;
+		if (skipQuoted && text[text.lastIndexOf('\n', f.start) + 1] === '>') continue;
 		if (f.start > last) out.push({ text: text.slice(last, f.start) });
 		out.push({ words, address: f.address });
 		last = f.end;

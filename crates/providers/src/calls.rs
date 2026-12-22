@@ -277,17 +277,18 @@ fn exotel_reason(body: &Value) -> String {
 /// The name Exotel gets for a rep. Exotel refuses a last name of one letter ("Eisha s" gives
 /// 400 "last_name too short", 22 Dec), and a name with no last name. So words shorter than two
 /// letters are dropped, and a lone first name is said twice ("Eisha Eisha"), as set up by hand.
+/// With no such word, the email's first such part stands in, else "Rep".
 fn exotel_name(name: &str, email: &str) -> String {
     let words: Vec<&str> = name
         .split_whitespace()
         .filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
         .collect();
-    let first = words.first().map(|w| w.to_string()).unwrap_or_else(|| {
-        email
-            .split(['@', '+', '.'])
-            .next()
+    let first = words.first().copied().unwrap_or_else(|| {
+        let local = email.split('@').next().unwrap_or_default();
+        local
+            .split(['+', '.'])
+            .find(|s| s.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
             .unwrap_or("Rep")
-            .to_string()
     });
     if words.len() >= 2 {
         words.join(" ")
@@ -986,6 +987,8 @@ mod tests {
         assert_eq!(exotel_name("Devyani P.", "devyani@x.nz"), "Devyani Devyani");
         assert_eq!(exotel_name("Simran", "simran@x.nz"), "Simran Simran");
         assert_eq!(exotel_name("  ", "asha+calls@x.nz"), "asha asha");
+        assert_eq!(exotel_name("S", "r.kumar@x.nz"), "kumar kumar");
+        assert_eq!(exotel_name("S", "s@x.nz"), "Rep Rep");
     }
     use axum::{
         Router,

@@ -54,4 +54,24 @@ describe('links in an email', () => {
 		const text = fillSample('[our site]({{company_website}}) on {{company_website}}', SAMPLE('Asha'));
 		expect(text).toBe('[our site](https://brightleaf.example) on brightleaf.example');
 	});
+
+	it('refuses an address with the scheme written twice, not one further on', () => {
+		for (const bad of ['https://http://x.test', 'http://HTTPS://x.test']) {
+			expect(linkProblem(`[x](${bad})`)).toContain('cannot be sent');
+			expect(newLinkProblem('x', bad)).toEqual({ address: expect.any(String) });
+		}
+		expect(linkProblem('[x](https://x.test:8080/?next=https://y.test)')).toBeNull();
+	});
+
+	it('leaves links on quoted lines alone when asked', () => {
+		const text = '> [theirs](https://a.test)\n[ours](https://b.test)';
+		expect(linkPieces(text, true)).toEqual([{ text: '> [theirs](https://a.test)\n' }, { words: 'ours', address: 'https://b.test' }]);
+		expect(linkPieces(text)).toHaveLength(4);
+	});
+
+	it('never lets a merge value become a link', () => {
+		const vars = { ...SAMPLE('Asha'), first_name: '[click](https://evil.test)', company_website: 'x.test/?a[]=1' };
+		expect(fillSample('{{first_name}} [site]({{company_website}})', vars)).toBe('(click)(https://evil.test) [site](https://x.test/?a%5B%5D=1)');
+	});
 });
+
