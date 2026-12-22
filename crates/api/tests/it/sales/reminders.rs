@@ -210,10 +210,16 @@ async fn each_reminder_goes_once_on_both_channels_in_the_leads_time(pool: PgPool
     assert_eq!(language, "en");
     let values: Vec<&str> = params.iter().map(|p| p.value.as_str()).collect();
     let link = r.g.cal.events()[0].meet_url.clone();
-    assert_eq!(values[0], "Anita");
-    assert!(values[1].starts_with("Ravi"), "{values:?}");
-    assert_eq!(values[2], "on Tuesday, 29 December at 3:00 pm IST");
-    assert_eq!(values[3], link);
+    assert_eq!(
+        values[..4],
+        [
+            "Anita",
+            "Tuesday, 29 December at 3:00 pm IST",
+            ANITA,
+            link.as_str()
+        ]
+    );
+    assert!(values[4].starts_with("Ravi"), "{values:?}");
     let sent = mails(&r.g);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].to, [ANITA]);
@@ -241,16 +247,18 @@ async fn each_reminder_goes_once_on_both_channels_in_the_leads_time(pool: PgPool
     assert_eq!(r.g.h.wa.named_templates().len(), 1);
     assert_eq!(mails(&r.g).len(), 1);
 
+    // The day and time in full, on the day too.
     run_at(&r.g, on_the_day()).await;
     assert_eq!(
-        r.g.h.wa.named_templates()[1].3[2].value,
-        "today at 3:00 pm IST"
+        r.g.h.wa.named_templates()[1].3[1].value,
+        "Tuesday, 29 December at 3:00 pm IST"
+    );
+    assert!(
+        mails(&r.g)[1]
+            .body_text
+            .contains("our meeting is today at 3:00 pm IST."),
     );
     run_at(&r.g, an_hour_before()).await;
-    assert_eq!(
-        r.g.h.wa.named_templates()[2].3[2].value,
-        "in about an hour, at 3:00 pm IST"
-    );
     assert_eq!(mails(&r.g).len(), 3);
     assert!(rows(&r.g).await.iter().all(|x| x.3 == "sent"));
     let lines = activity(&r.g, r.anita).await;
@@ -270,7 +278,7 @@ async fn a_meeting_with_no_link_uses_the_other_template(pool: PgPool) {
     run_at(&r.g, three_days_before()).await;
     let wa = r.g.h.wa.named_templates();
     assert_eq!(wa[0].1, "meeting_reminder_no_link");
-    assert_eq!(wa[0].3.len(), 3);
+    assert_eq!(wa[0].3.len(), 4);
     assert!(
         mails(&r.g)[0]
             .body_text
@@ -306,6 +314,28 @@ async fn an_unapproved_template_is_skipped_quietly_until_switched_on(pool: PgPoo
     approve(&r.g).await;
     run_at(&r.g, on_the_day()).await;
     assert_eq!(r.g.h.wa.named_templates().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_with_no_email_gets_no_whatsapp_reminder(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sqlx::query("update app.sales_people set email = null where id = $1")
+        .bind(r.anita.as_uuid())
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("delete from app.sales_meeting_reminders where channel = 'email'")
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert_eq!(
+        reasons(&r.g, "skipped").await,
+        ["the lead has no email address"]
+    );
+    assert!(activity(&r.g, r.anita).await.is_empty());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -366,8 +396,8 @@ async fn moving_the_meeting_moves_its_reminders(pool: PgPool) {
     assert_eq!(r.g.h.wa.named_templates().len(), 1);
     assert_eq!(mails(&r.g).len(), 1);
     assert_eq!(
-        r.g.h.wa.named_templates()[0].3[2].value,
-        "on Wednesday, 30 December at 3:00 pm IST"
+        r.g.h.wa.named_templates()[0].3[1].value,
+        "Wednesday, 30 December at 3:00 pm IST"
     );
 }
 

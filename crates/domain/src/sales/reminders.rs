@@ -270,6 +270,12 @@ fn time_words(at: DateTime<Utc>, zone: Tz) -> String {
     format!("{} {}", t.format("%-I:%M %P"), abbrev(&t))
 }
 
+/// "Tuesday, 29 December at 3:00 pm IST", in the lead's `zone`: the day and time in full.
+pub fn meeting_at_words(at: DateTime<Utc>, zone: Tz) -> String {
+    let day = at.with_timezone(&zone).format("%A, %-d %B");
+    format!("{day} at {}", time_words(at, zone))
+}
+
 /// The meeting's time as the reminder says it, read at `now` in the lead's `zone`:
 /// "on Tuesday, 29 December at 3:00 pm IST", "today at 3:00 pm IST", or, under 2 hours away,
 /// "in about an hour, at 3:00 pm IST" ("in less than an hour" under 45 minutes).
@@ -284,11 +290,10 @@ pub fn meeting_when(at: DateTime<Utc>, now: DateTime<Utc>, zone: Tz) -> String {
         };
         return format!("{about}, at {time}");
     }
-    let day = at.with_timezone(&zone);
-    if day.date_naive() == now.with_timezone(&zone).date_naive() {
+    if at.with_timezone(&zone).date_naive() == now.with_timezone(&zone).date_naive() {
         format!("today at {time}")
     } else {
-        format!("on {} at {time}", day.format("%A, %-d %B"))
+        format!("on {}", meeting_at_words(at, zone))
     }
 }
 
@@ -349,6 +354,14 @@ mod tests {
         assert_eq!(
             meeting_when(meeting(), utc(26, 0, 0), chrono_tz::Asia::Dubai),
             "on Tuesday, 29 December at 1:30 pm GMT+4"
+        );
+    }
+
+    #[test]
+    fn the_day_and_time_in_full_never_say_today() {
+        assert_eq!(
+            meeting_at_words(meeting(), IST),
+            "Tuesday, 29 December at 3:00 pm IST"
         );
     }
 

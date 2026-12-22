@@ -13931,8 +13931,9 @@ export interface components {
             name: string;
             param_names: string[];
             /**
-             * @description What each body parameter is filled with: `first_name` | `company` | `rep_name`, or, for a
-             *     meeting reminder's template, `meeting_when` | `meet_link`.
+             * @description What each body parameter is filled with, in order: `first_name` | `company` | `rep_name`
+             *     | `lead_email` | `rep_email`, or, for a meeting reminder's template, `meeting_at` |
+             *     `meeting_when` | `meet_link`.
              */
             params: string[];
             /**

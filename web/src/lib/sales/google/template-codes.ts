@@ -35,7 +35,10 @@ export const FIELDS = [
 	{ code: 'rep_phone', label: 'My phone', whose: 'rep', example: 'our office line' }
 ] as const;
 
-export type Code = (typeof FIELDS)[number]['code'];
+/** The codes of an email. */
+export type EmailCode = (typeof FIELDS)[number]['code'];
+/** Every code with a chip, a WhatsApp template's own included. */
+export type Code = EmailCode | 'meeting_at' | 'lead_email';
 
 /** The codes an email template has, in the order the insert chips show them. */
 export const EMAIL_CODES: readonly { code: Code; label: string }[] = FIELDS;
@@ -47,19 +50,26 @@ export const CODES = [
 	{ code: 'rep_name', label: 'My name' }
 ] as const;
 
-/** A code's plain name ("My name" for `rep_name`). */
-export const CODE_LABEL = Object.fromEntries(FIELDS.map((f) => [f.code, f.label])) as Record<Code, string>;
+/** The two addresses a WhatsApp template can take, a rep's own templates included. */
+export const CONTACT_CODES = [
+	{ code: 'lead_email', label: 'Their email' },
+	{ code: 'rep_email', label: 'My email' }
+] as const;
 
 /** The codes of an email, as names. */
 export const EMAIL_CODE_NAMES: readonly string[] = FIELDS.map((f) => f.code);
 /** The codes only a meeting reminder's WhatsApp template takes (the portal fills them). */
 export const REMINDER_CODES = [
+	{ code: 'meeting_at', label: 'Meeting day and time' },
 	{ code: 'meeting_when', label: 'Meeting time in words' },
 	{ code: 'meet_link', label: 'Meet link' }
 ] as const;
 
 /** The codes of a WhatsApp template, as names. */
-export const WHATSAPP_CODE_NAMES: readonly string[] = [...CODES, ...REMINDER_CODES].map((c) => c.code);
+export const WHATSAPP_CODE_NAMES: readonly string[] = [...CODES, ...CONTACT_CODES, ...REMINDER_CODES].map((c) => c.code);
+
+/** A code's plain name ("My name" for `rep_name`). */
+export const CODE_LABEL = Object.fromEntries([...FIELDS, ...REMINDER_CODES, ...CONTACT_CODES].map((f) => [f.code, f.label])) as Record<Code, string>;
 
 export function isCode(s: string, known: readonly string[] = EMAIL_CODE_NAMES): s is Code {
 	return known.includes(s);
@@ -126,7 +136,7 @@ export function insertCode(text: string, start: number | null, end: number | nul
 	return { text: text.slice(0, from) + code + text.slice(to), caret: from + code.length };
 }
 
-export type Sample = Record<Code, string>;
+export type Sample = Record<EmailCode, string>;
 
 /** The sample person the preview shows: "Anita at Brightleaf Appliances", from the signed-in person. */
 export function SAMPLE(repName: string): Sample {
@@ -161,7 +171,7 @@ export function fillSample(text: string, vars: Sample): string {
 			out += p.text;
 			continue;
 		}
-		const value = vars[p.code].trim();
+		const value = vars[p.code as EmailCode].trim();
 		if (value === '') {
 			out += p.fallback ?? '';
 			continue;

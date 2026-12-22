@@ -27,7 +27,7 @@
 	import CodeEditor from '../google/CodeEditor.svelte';
 	import CodeInserts from '../google/CodeInserts.svelte';
 	import CodeText from '../google/CodeText.svelte';
-	import { CODES, WHATSAPP_CODE_NAMES, codeText } from '../google/template-codes';
+	import { CODE_LABEL, WHATSAPP_CODE_NAMES, codeText, type Code } from '../google/template-codes';
 	import { blankTemplate, FIELD_LABEL, FIELDS, firstLine, healthAdvice, healthLine, healthWarns, isReminderTemplate, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
 
@@ -45,7 +45,7 @@
 	let attempt = $state(0);
 	let says = $state<ReturnType<typeof CodeEditor>>();
 	/** WhatsApp fills an empty field itself ("there", "your company", "the team"): no fallback. */
-	const WA_INSERTS = CODES.map((c) => ({ label: c.label, code: codeText(c.code) }));
+	const WA_INSERTS = WHATSAPP_CODE_NAMES.map((c) => ({ label: CODE_LABEL[c as Code], code: codeText(c) }));
 
 	const open = $derived(at !== null);
 	const problem = $derived(open ? templateProblem(draft, at === -1 ? [...templates, draft] : templates.map((t, i) => (i === at ? draft : t))) : null);

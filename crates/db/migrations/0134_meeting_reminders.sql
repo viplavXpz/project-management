@@ -2,7 +2,7 @@
 --
 -- * sales_meeting_reminders: one row per reminder and channel of a meeting: when it is due and
 --   what became of it. The sales job `meeting.send_reminder` sends a row.
--- * WhatsApp templates may take the meeting's time and link; the two reminder templates are
+-- * WhatsApp templates may take the meeting's time and link and the two addresses; the two reminder templates are
 --   listed, switched off until Meta has approved them.
 -- * An email template "Meeting reminder".
 --
@@ -53,7 +53,8 @@ grant select, insert, update, delete on app.sales_meeting_reminders to xp_app;
 ------------------------------------------------------------------------------------------
 alter table app.sales_wa_templates drop constraint sales_wa_templates_params_check;
 alter table app.sales_wa_templates add constraint sales_wa_templates_params_check
-    check (params <@ array['first_name', 'company', 'rep_name', 'meeting_when', 'meet_link']);
+    check (params <@ array['first_name', 'company', 'rep_name', 'lead_email', 'rep_email',
+                           'meeting_at', 'meeting_when', 'meet_link']);
 
 -- What every studio gets: here for the studios there are, by trigger for new ones.
 create function app.sales_reminder_templates(p_studio uuid) returns void
@@ -63,11 +64,11 @@ as $$
     insert into app.sales_wa_templates (studio_id, name, language, label, preview, params, active, position)
     values
         (p_studio, 'meeting_reminder', 'en', 'Meeting reminder',
-         E'Hi {{first_name}}, this is a reminder that your meeting with {{rep_name}} from Xperienz is {{meeting_when}}. You can join here: {{meet_link}}\n\nIf you need to change the time, just reply to this message.',
-         array['first_name', 'rep_name', 'meeting_when', 'meet_link'], false, 30),
+         'Hi {{first_name}}, just a quick reminder about our meeting scheduled for {{meeting_at}}. Hope you have received the meeting invite sent to {{lead_email}}. Sharing the meeting link here as well for easy reference: {{meet_link}}. We look forward to connecting with you. See you then! {{rep_name}}, Xperienz',
+         array['first_name', 'meeting_at', 'lead_email', 'meet_link', 'rep_name'], false, 30),
         (p_studio, 'meeting_reminder_no_link', 'en', 'Meeting reminder, no video link',
-         E'Hi {{first_name}}, this is a reminder that your meeting with {{rep_name}} from Xperienz is {{meeting_when}}.\n\nIf you need to change the time, just reply to this message.',
-         array['first_name', 'rep_name', 'meeting_when'], false, 40)
+         'Hi {{first_name}}, just a quick reminder about our meeting scheduled for {{meeting_at}}. Hope you have received the meeting invite sent to {{lead_email}}. We look forward to connecting with you. See you then! {{rep_name}}, Xperienz',
+         array['first_name', 'meeting_at', 'lead_email', 'rep_name'], false, 40)
     on conflict (studio_id, name) do nothing;
 
     insert into app.sales_email_templates (studio_id, kind, name, subject, body)

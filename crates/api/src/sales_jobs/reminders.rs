@@ -18,7 +18,9 @@ use db::sales::jobs::JobCtx;
 use db::sales::reminders::{self, ReminderRow, SEND_JOB};
 use db::sales::{access, inbox, people, settings, timeline, with_system};
 use domain::ids::UserId;
-use domain::sales::chat::templates::{FillPerson, fill_reminder, render_preview};
+use domain::sales::chat::templates::{
+    FillMeeting, FillPerson, MergeVar, fill_reminder, render_preview,
+};
 use domain::sales::google::links;
 use domain::sales::google::profile::RepProfileKey;
 use domain::sales::google::templates::{meeting_parts, render};
@@ -26,7 +28,7 @@ use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::inbox::Channel as InboxChannel;
 use domain::sales::reminders::{
     Channel, EMAIL_TEMPLATE_NAME, ScheduleKey, WA_TEMPLATE, WA_TEMPLATE_NO_LINK, lead_zone,
-    meeting_when,
+    meeting_at_words, meeting_when,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use providers::ProviderError;
@@ -320,6 +322,25 @@ async fn prepare(
                 job.skip_quietly(c, ctx, &why).await?;
                 return Ok(Go::Nothing);
             };
+            // Meta refuses an empty parameter, and the message says the invitation went there.
+            let email = person
+                .email
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty());
+            let takes_email = t
+                .params
+                .iter()
+                .any(|p| MergeVar::parse(p) == Some(MergeVar::LeadEmail));
+            if takes_email && email.is_none() {
+                job.skip_quietly(c, ctx, "the lead has no email address")
+                    .await?;
+                return Ok(Go::Nothing);
+            }
+            let rep_email = connections::get(c, rep)
+                .await?
+                .map(|g| g.email)
+                .or_else(|| rep_ref.as_ref().and_then(|r| r.email.clone()));
             let phones = people::phones(c, person_id).await?;
             let Some(main) = phones.iter().find(|p| p.is_main && p.valid) else {
                 if phones.is_empty() {
@@ -335,10 +356,15 @@ async fn prepare(
                 &FillPerson {
                     name: &person.name,
                     company: company.as_ref().map(|c| c.name.as_str()),
+                    email,
+                    rep_email: rep_email.as_deref(),
                 },
                 &rep_name,
-                &when,
-                link,
+                &FillMeeting {
+                    when: &when,
+                    at: &meeting_at_words(meeting.at, zone),
+                    link,
+                },
             );
             if !reminders::take(c, job.row.id, ctx.now).await? {
                 return Ok(Go::Nothing);
