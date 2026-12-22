@@ -11,6 +11,7 @@
 
 pub mod access;
 pub mod attachments;
+pub mod booked;
 pub mod calls;
 pub mod inbox;
 pub mod jobs;

@@ -2,6 +2,7 @@
 
 pub mod days;
 pub mod flags;
+pub mod mine;
 pub mod numbers;
 pub mod onboard;
 pub mod settings;

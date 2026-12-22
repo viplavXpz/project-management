@@ -1,0 +1,370 @@
+<script lang="ts">
+	/** One rep's numbers: the end-of-day report to copy, then the chosen period. Only that rep's
+	 *  own figures; nobody is ranked or compared with anyone. */
+	import type { components } from '$lib/api/schema';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
+	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
+	import { shortDay } from './numbers';
+	import { change, duration, reportText, share } from './report';
+
+	type RepNumbers = components['schemas']['RepNumbers'];
+	type Period = 'today' | 'week' | 'month' | 'custom';
+
+	let {
+		numbers,
+		period,
+		ondays
+	}: {
+		numbers: RepNumbers;
+		period: Period;
+		/** Ask for another report day or another period (the address's own words). */
+		ondays: (ask: { day?: string; period?: Period; from?: string; to?: string }) => void;
+	} = $props();
+
+	const PERIODS: { value: Period; label: string }[] = [
+		{ value: 'today', label: 'Today' },
+		{ value: 'week', label: 'This week' },
+		{ value: 'month', label: 'This month' }
+	];
+
+	const report = $derived(numbers.report);
+	const text = $derived(reportText(report));
+	let day = $state('');
+	let range = $state({ start: '', end: '' });
+	$effect(() => {
+		day = numbers.report.day;
+		range = { start: numbers.period.from, end: numbers.period.to };
+	});
+
+	async function copy() {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast('Report copied');
+		} catch {
+			toast('Could not copy. Select the text and copy it yourself.', 'error');
+		}
+	}
+
+	const now = $derived(numbers.period.totals);
+	const results = $derived(numbers.period.results);
+	const calling = $derived([
+		{ label: 'Calls', value: String(now.calls) },
+		{ label: 'People reached', value: String(now.people_reached) },
+		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
+		{ label: 'Connect rate', value: share(now.reachable, now.calls), help: 'Calls not ending NC out of all calls' },
+		{ label: 'Talk time', value: duration(now.talk_s) },
+		{ label: 'Average talk', value: now.connected ? duration(Math.round(now.talk_s / now.connected)) : '–', help: 'Per answered call' }
+	]);
+	const meetings = $derived([
+		{ label: 'Meetings booked', value: results.meetings_booked },
+		{ label: 'Discovery calls done', value: results.discovery_done },
+		{ label: 'Onboarded', value: results.onboarded },
+		{ label: 'No-shows', value: results.no_shows }
+	]);
+	const trend = $derived.by(() => {
+		const before = numbers.previous.totals;
+		const was = numbers.previous.results;
+		return [
+			{ label: 'Calls', now: now.calls, was: before.calls },
+			{ label: 'Answered calls', now: now.connected, was: before.connected },
+			{ label: 'People reached', now: now.people_reached, was: before.people_reached },
+			{ label: 'Meetings booked', now: results.meetings_booked, was: was.meetings_booked },
+			{ label: 'Discovery calls done', now: results.discovery_done, was: was.discovery_done },
+			{ label: 'Onboarded', now: results.onboarded, was: was.onboarded }
+		];
+	});
+
+	const mostOutcomes = $derived(Math.max(1, ...numbers.outcomes.map((o) => o.count)));
+	const mostCalls = $derived(Math.max(1, ...numbers.by_day.map((d) => d.calls)));
+	const done = $derived(Math.min(100, (numbers.today_calls / Math.max(1, numbers.target)) * 100));
+	const days = (from: string, to: string) => (from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`);
+</script>
+
+<section class="card report" aria-labelledby="report-head" data-testid="day-report">
+	<div class="top">
+		<h2 id="report-head">End-of-day report</h2>
+		<DatePicker bind:value={day} label="Report day" max={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
+	</div>
+	<pre data-testid="report-text">{text}</pre>
+	{#if report.unsaved > 0}
+		<p class="meta">{report.unsaved === 1 ? '1 call has' : `${report.unsaved} calls have`} no outcome saved yet, so {report.unsaved === 1 ? 'it is' : 'they are'} in no status line.</p>
+	{/if}
+	<div><button type="button" class="btn" onclick={copy} data-testid="report-copy">Copy for WhatsApp</button></div>
+</section>
+
+<div class="periods" role="group" aria-label="Period">
+	{#each PERIODS as p (p.value)}
+		<button type="button" class="btn quiet small choice" aria-pressed={period === p.value} onclick={() => ondays({ period: p.value })}>{p.label}</button>
+	{/each}
+	<DateRangePicker
+		bind:value={range}
+		label="Chosen dates"
+		max={numbers.today}
+		onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
+	/>
+</div>
+
+<section aria-labelledby="calling-head">
+	<h2 id="calling-head">Calling</h2>
+	<div class="target" data-testid="target">
+		<span>Today: {numbers.today_calls} of {numbers.target} calls</span>
+		<span class="track" aria-hidden="true"><i style:width="{done}%"></i></span>
+	</div>
+	<dl class="stats">
+		{#each calling as s (s.label)}
+			<div title={s.help}>
+				<dt>{s.label}</dt>
+				<dd>{s.value}</dd>
+			</div>
+		{/each}
+	</dl>
+</section>
+
+<section aria-labelledby="outcomes-head">
+	<h2 id="outcomes-head">Call outcomes</h2>
+	{#if numbers.outcomes.length}
+		<ul class="bars">
+			{#each numbers.outcomes as o (o.code)}
+				<li>
+					<span class="name">{o.code} <span class="meta">{o.label}</span></span>
+					<span class="track" aria-hidden="true"><i style:width="{(o.count / mostOutcomes) * 100}%"></i></span>
+					<span class="n">{o.count}</span>
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="meta">No call outcomes in these days.</p>
+	{/if}
+</section>
+
+<section aria-labelledby="meetings-head">
+	<h2 id="meetings-head">Meetings</h2>
+	<dl class="stats">
+		{#each meetings as s (s.label)}
+			<div>
+				<dt>{s.label}</dt>
+				<dd>{s.value}</dd>
+			</div>
+		{/each}
+	</dl>
+</section>
+
+<section aria-labelledby="follow-head">
+	<h2 id="follow-head">Follow-ups now</h2>
+	<dl class="stats">
+		<div>
+			<dt>Due today</dt>
+			<dd>{numbers.due_today}</dd>
+		</div>
+		<div>
+			<dt>Overdue</dt>
+			<dd>{numbers.overdue}</dd>
+		</div>
+	</dl>
+</section>
+
+{#if numbers.by_day.length > 1}
+	<section aria-labelledby="days-head">
+		<h2 id="days-head">By day</h2>
+		<p class="meta legend"><span class="key calls"></span> Calls <span class="key picked"></span> Answered</p>
+		<ol class="chart">
+			{#each numbers.by_day as d (d.day)}
+				<li title="{shortDay(d.day)}: {d.calls} calls, {d.connected} answered">
+					<span class="cols" aria-hidden="true">
+						<i class="calls" style:height="{(d.calls / mostCalls) * 100}%"></i>
+						<i class="picked" style:height="{(d.connected / mostCalls) * 100}%"></i>
+					</span>
+					<span class="sr-only">{shortDay(d.day)}: {d.calls} calls, {d.connected} answered</span>
+					{#if numbers.by_day.length <= 14}<span class="meta" aria-hidden="true">{shortDay(d.day)}</span>{/if}
+				</li>
+			{/each}
+		</ol>
+	</section>
+{/if}
+
+<section aria-labelledby="trend-head">
+	<h2 id="trend-head">Compared with before</h2>
+	<table data-testid="trend">
+		<thead>
+			<tr>
+				<th scope="col"><span class="sr-only">What</span></th>
+				<th scope="col">{days(numbers.period.from, numbers.period.to)}</th>
+				<th scope="col">{days(numbers.previous.from, numbers.previous.to)}</th>
+				<th scope="col">Change</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each trend as t (t.label)}
+				<tr>
+					<th scope="row">{t.label}</th>
+					<td>{t.now}</td>
+					<td>{t.was}</td>
+					<td>{change(t.now, t.was)}</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+</section>
+
+<style>
+	section {
+		margin-bottom: var(--space-6);
+		max-width: var(--read);
+	}
+	h2 {
+		margin: 0 0 var(--space-3);
+		font: var(--t-head);
+		color: var(--text-strong);
+	}
+	.card {
+		display: grid;
+		gap: var(--space-3);
+		padding: var(--space-4);
+		background: var(--surface-1);
+		border-radius: var(--radius-card);
+	}
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.top h2 {
+		margin: 0;
+	}
+	pre {
+		margin: 0;
+		font: var(--t-body);
+		color: var(--text-strong);
+		white-space: pre-wrap;
+		font-variant-numeric: tabular-nums;
+	}
+	.meta {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.periods {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-bottom: var(--space-5);
+	}
+	.stats {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+		gap: var(--space-3);
+		margin: 0;
+	}
+	.stats dt {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.stats dd {
+		margin: 0;
+		font: var(--t-title);
+		color: var(--text-strong);
+		font-variant-numeric: tabular-nums;
+	}
+	.target {
+		display: grid;
+		gap: var(--space-1);
+		margin-bottom: var(--space-3);
+	}
+	.track {
+		display: block;
+		height: 8px;
+		background: var(--surface-2);
+		border-radius: var(--radius-round);
+		overflow: hidden;
+	}
+	.track i {
+		display: block;
+		height: 100%;
+		background: var(--text-2);
+	}
+	.bars {
+		display: grid;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.bars li {
+		display: grid;
+		grid-template-columns: minmax(8rem, 14rem) 1fr 3ch;
+		align-items: center;
+		gap: var(--space-3);
+	}
+	.bars .n {
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-strong);
+	}
+	.legend {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin-bottom: var(--space-2);
+	}
+	.key {
+		width: 10px;
+		height: 10px;
+	}
+	.calls {
+		background: var(--control-line);
+	}
+	.picked {
+		background: var(--text-strong);
+	}
+	.chart {
+		display: flex;
+		gap: 2px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		overflow-x: auto;
+	}
+	.chart li {
+		flex: 1 1 0;
+		min-width: 6px;
+		display: grid;
+		justify-items: center;
+		gap: var(--space-1);
+	}
+	.cols {
+		display: flex;
+		align-items: flex-end;
+		justify-content: center;
+		gap: 1px;
+		width: 100%;
+		height: 6rem;
+	}
+	.cols i {
+		display: block;
+		width: 40%;
+		max-width: 1rem;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-variant-numeric: tabular-nums;
+	}
+	th,
+	td {
+		padding: var(--space-2);
+		border-bottom: 1px solid var(--border);
+		text-align: right;
+	}
+	tbody th {
+		text-align: left;
+		font: var(--t-body);
+	}
+	thead th {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+</style>

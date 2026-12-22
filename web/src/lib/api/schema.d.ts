@@ -4297,6 +4297,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/numbers/rep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["rep_numbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/onboard": {
         parameters: {
             query?: never;
@@ -5923,6 +5939,28 @@ export interface components {
         };
         /** @enum {string} */
         CallSource: "browser" | "phone";
+        /** @description What a set of calls adds up to. */
+        CallTotals: {
+            /** Format: int64 */
+            calls: number;
+            /**
+             * Format: int64
+             * @description Calls answered, whatever the outcome.
+             */
+            connected: number;
+            /**
+             * Format: int64
+             * @description Different people who answered at least once.
+             */
+            people_reached: number;
+            /**
+             * Format: int64
+             * @description Calls not ending in NC.
+             */
+            reachable: number;
+            /** Format: int64 */
+            talk_s: number;
+        };
         /** @description A call as the rep's browser follows it. */
         CallView: {
             /** @description `out` or `in`. */
@@ -7360,6 +7398,31 @@ export interface components {
             name: string;
             /** @description `non_working_day` or `holiday`. */
             reason: string;
+        };
+        /** @description Calls and answered calls of one day. */
+        DayCalls: {
+            /** Format: int64 */
+            calls: number;
+            /** Format: int64 */
+            connected: number;
+            /** Format: date */
+            day: string;
+        };
+        /** @description The end-of-day report: the day's calls and how many ended in each status. */
+        DayReport: {
+            /** Format: int64 */
+            connected: number;
+            /** Format: date */
+            day: string;
+            /** Format: int64 */
+            dials: number;
+            /** @description Every status that is not hidden, in the studio's order. */
+            statuses: components["schemas"]["StatusCount"][];
+            /**
+             * Format: int64
+             * @description Calls of the day with no outcome saved yet (in no status line).
+             */
+            unsaved: number;
         };
         /** @description The studio's day settings: the retry rule and working hours (in each person's zone). */
         DaySettingsBody: {
@@ -10452,6 +10515,8 @@ export interface components {
             owner_name?: string | null;
             parked: boolean;
             phones: components["schemas"]["PhoneView"][];
+            /** @description The caller booked this lead and it is no longer theirs: it may be read, not changed. */
+            read_only: boolean;
             /**
              * Format: uuid
              * @description The rep who booked the meeting, when the lead went to the closer (shown to everyone who
@@ -10535,6 +10600,8 @@ export interface components {
             parked: boolean;
             /** Format: date-time */
             parked_at?: string | null;
+            /** @description The caller booked this lead and it is no longer theirs: it may be read, not changed. */
+            read_only: boolean;
             /**
              * Format: uuid
              * @description The rep who booked the meeting, when the lead went to the closer. Only for callers who
@@ -11477,6 +11544,55 @@ export interface components {
         };
         /** @enum {string} */
         RepFlag: "behind_on_calls" | "pickup_far_below_team" | "behind_on_follow_ups";
+        RepNumbers: {
+            by_day: components["schemas"]["DayCalls"][];
+            /**
+             * Format: int64
+             * @description Next actions of the rep's leads: due today, and overdue.
+             */
+            due_today: number;
+            /** @description Statuses the period's calls ended in (none with 0). */
+            outcomes: components["schemas"]["StatusCount"][];
+            /** Format: int64 */
+            overdue: number;
+            period: components["schemas"]["RepPeriod"];
+            /** @description The same length of time just before the period. */
+            previous: components["schemas"]["RepPeriod"];
+            /** Format: uuid */
+            rep_id: string;
+            rep_name: string;
+            report: components["schemas"]["DayReport"];
+            /**
+             * Format: int32
+             * @description Calls a day the rep aims for.
+             */
+            target: number;
+            /**
+             * Format: date
+             * @description Today in the rep's zone.
+             */
+            today: string;
+            /** Format: int64 */
+            today_calls: number;
+        };
+        RepPeriod: {
+            /** Format: date */
+            from: string;
+            results: components["schemas"]["RepResults"];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["CallTotals"];
+        };
+        RepResults: {
+            /** Format: int64 */
+            discovery_done: number;
+            /** Format: int64 */
+            meetings_booked: number;
+            /** Format: int64 */
+            no_shows: number;
+            /** Format: int64 */
+            onboarded: number;
+        };
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -12609,6 +12725,12 @@ export interface components {
         };
         StatusBody: {
             status: components["schemas"]["WorkStatus"];
+        };
+        StatusCount: {
+            code: string;
+            /** Format: int64 */
+            count: number;
+            label: string;
         };
         /** @enum {string} */
         StatusIn: "active" | "deactivated";
@@ -25145,6 +25267,49 @@ export interface operations {
             };
         };
     };
+    rep_numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Whose numbers; only for `sales.numbers` / `sales.see_all` (anyone else gets their own). */
+                rep_id: string | null;
+                /** @description The day of the report card; default today in the rep's zone. */
+                day: string | null;
+                /**
+                 * @description The period below it: `today`, `week` (from Monday, the default) or `month`, in the
+                 *     rep's zone. `from` / `to` choose the dates instead.
+                 */
+                period: string | null;
+                from: string | null;
+                to: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepNumbers"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     onboard: {
         parameters: {
             query?: never;
@@ -25354,6 +25519,11 @@ export interface operations {
                 /** @description `late`, `today`, `future` or `none`. */
                 follow_up: string | null;
                 parked: boolean | null;
+                /**
+                 * @description Only the leads the caller booked (they may since have gone to the closer). Without
+                 *     `sales.see_all` those are read only.
+                 */
+                booked_by_me: boolean | null;
                 cursor: string | null;
                 /** @description 1 to 100; default 50. */
                 limit: number | null;

@@ -21,6 +21,7 @@ use axum::{
     routing::{get, patch, post},
 };
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use db::sales::booked::with_booked;
 use db::sales::crm::list;
 use db::sales::crm::status::{StatusFail, change_status};
 use db::sales::crm::wrapup::{self as db_wrapup, WrapUpFail};
@@ -306,6 +307,8 @@ pub struct PersonListItem {
     pub do_not_contact: Option<bool>,
     pub whatsapp_opt_out: Option<bool>,
     pub email_opt_out: Option<bool>,
+    /// The caller booked this lead and it is no longer theirs: it may be read, not changed.
+    pub read_only: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -544,6 +547,8 @@ pub struct PersonDetail {
     pub sent: Vec<SentView>,
     /// The company, for the brief; null without one (or one the caller may not see).
     pub company: Option<LeadCompanyView>,
+    /// The caller booked this lead and it is no longer theirs: it may be read, not changed.
+    pub read_only: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -767,7 +772,21 @@ fn detail_of(
         last_call: None,
         sent: Vec::new(),
         company: None,
+        read_only: false,
     }
+}
+
+/// A lead seen only because the caller booked it: marked read only, without the other people
+/// and projects of the company (those are not theirs to see).
+fn booked_only(mut d: PersonDetail) -> PersonDetail {
+    d.read_only = true;
+    d.colleagues.clear();
+    if let Some(co) = d.company.as_mut() {
+        co.also_here.clear();
+        co.projects.clear();
+        co.project_count = 0;
+    }
+    d
 }
 
 /// `404` unless the person is visible to the caller: the check that comes before any body.
@@ -806,6 +825,9 @@ pub struct PeopleQuery {
     /// `late`, `today`, `future` or `none`.
     pub follow_up: Option<String>,
     pub parked: Option<bool>,
+    /// Only the leads the caller booked (they may since have gone to the closer). Without
+    /// `sales.see_all` those are read only.
+    pub booked_by_me: Option<bool>,
     pub cursor: Option<String>,
     /// 1 to 100; default 50.
     pub limit: Option<i64>,
@@ -864,6 +886,7 @@ fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonList
         do_not_contact: Some(r.do_not_contact),
         whatsapp_opt_out: Some(r.whatsapp_opt_out),
         email_opt_out: Some(r.email_opt_out),
+        read_only: x.booked_view && !x.see_all && r.owner_id != Some(x.me),
     }
 }
 
@@ -875,6 +898,9 @@ struct PersonListCtx<'a> {
     hours: &'a domain::sales::day::settings::Hours,
     now: DateTime<Utc>,
     see_all: bool,
+    me: Uuid,
+    /// The "Booked by me" list.
+    booked_view: bool,
 }
 
 #[utoipa::path(
@@ -900,7 +926,9 @@ async fn list_people(
         .map(|c| tables::decode_cursor(c, &sort, Table::People))
         .transpose()?;
     let now = state.clock.now();
-    let page = with_user(&state.db, p.user_id, async |c| {
+    let booked = q.booked_by_me == Some(true);
+    let me = p.user_id.as_uuid();
+    let read = async |c: &mut sqlx::PgConnection| {
         let (today, zone) = tables::caller_day(c, &p, now).await?;
         let statuses = people::status_names(c).await?;
         let ctx = Ctx {
@@ -910,6 +938,9 @@ async fn list_people(
         };
         let mut filters = tables::legacy_people(&q, today)?;
         filters.extend(f);
+        if booked {
+            filters.push(tables::booked_by(me));
+        }
         let tq = TableQuery {
             terms: tables::terms_of(&q.q),
             filters,
@@ -920,7 +951,8 @@ async fn list_people(
             .map_err(|e| tables::cursor_fail(e, after.is_some()))?;
         let (total, matching) = if after.is_none() {
             let (t, m) = table_query::count_people(c, &tq, &ctx).await?;
-            (Some(t), Some(m))
+            // "Booked by me" is its own list: its total is what it holds.
+            (Some(if booked { m } else { t }), Some(m))
         } else {
             (None, None)
         };
@@ -942,6 +974,8 @@ async fn list_people(
             hours: &hours,
             now,
             see_all,
+            me,
+            booked_view: booked,
         };
         let items = rows.into_iter().map(|r| person_item(r, &x)).collect();
         Ok::<_, Fail>(PersonPage {
@@ -951,8 +985,12 @@ async fn list_people(
             matching,
             tries_max: Some(rule.max_tries),
         })
-    })
-    .await?;
+    };
+    let page = if booked {
+        with_booked(&state.db, p.user_id, read).await?
+    } else {
+        with_user(&state.db, p.user_id, read).await?
+    };
     Ok(Json(page))
 }
 
@@ -1184,10 +1222,17 @@ async fn get_person(
     Path(id): Path<Uuid>,
 ) -> Result<Json<PersonDetail>, Fail> {
     let now = state.clock.now();
-    let detail = with_user(&state.db, p.user_id, async |c| {
+    let mut detail = with_user(&state.db, p.user_id, async |c| {
         person_detail(c, &p, SalesPersonId(id), now).await
     })
     .await?;
+    if detail.is_none() {
+        detail = with_booked(&state.db, p.user_id, async |c| {
+            person_detail(c, &p, SalesPersonId(id), now).await
+        })
+        .await?
+        .map(booked_only);
+    }
     detail.map(Json).ok_or_else(not_found)
 }
 
@@ -1631,7 +1676,11 @@ async fn timeline_page(
     query: Result<Query<TimelineQuery>, QueryRejection>,
 ) -> Result<Json<TimelinePage>, Fail> {
     let person = SalesPersonId(id);
-    let page = with_user(&state.db, p.user_id, async |c| {
+    let own = with_user(&state.db, p.user_id, async |c| {
+        Ok::<_, Fail>(require_visible(c, person).await.is_ok())
+    })
+    .await?;
+    let read = async |c: &mut sqlx::PgConnection| {
         require_visible(c, person).await?;
         let q = query_of(query)?;
         let limit = match q.limit {
@@ -1648,9 +1697,10 @@ async fn timeline_page(
         let statuses = people::status_names(c).await?;
         // Only the caller's newest outcome can be undone: ask for that one only.
         let mut undo_id = None;
-        if let Some(e) = rows
-            .iter()
-            .find(|r| matches!(r.kind.as_str(), "call" | "status"))
+        if own
+            && let Some(e) = rows
+                .iter()
+                .find(|r| matches!(r.kind.as_str(), "call" | "status"))
             && e.actor_id == Some(p.user_id.as_uuid())
             && db::sales::crm::edits::undo_block(c, e, p.user_id)
                 .await?
@@ -1663,13 +1713,20 @@ async fn timeline_page(
                 .into_iter()
                 .map(|r| {
                     let undo = undo_id == Some(r.id);
-                    item_of(r, &names, &statuses, p.user_id, undo)
+                    let mut item = item_of(r, &names, &statuses, p.user_id, undo);
+                    // Read only: nothing of it is the caller's to edit.
+                    item.mine &= own;
+                    item
                 })
                 .collect(),
             next_before,
         })
-    })
-    .await?;
+    };
+    let page = if own {
+        with_user(&state.db, p.user_id, read).await?
+    } else {
+        with_booked(&state.db, p.user_id, read).await?
+    };
     Ok(Json(page))
 }
 
