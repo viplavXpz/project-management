@@ -111,9 +111,9 @@ describe('numbers by market', () => {
 		expect(g.map((x) => [x.section?.label ?? null, x.rows.map((r) => `${r.key}:${r.dials}`)])).toEqual([
 			['India', ['a:3']],
 			['International', ['a:1', 'b:2']],
-			[null, ['c:' + rows[2].dials]]
+			[null, ['c:' + (rows[2] as { dials: number }).dials]]
 		]);
-		expect(reportSections(rows, both)[1].rows.map((r) => r.dials)).toEqual([1, 2]);
+		expect(reportSections(rows, both)[1].rows.map((r: { dials: number }) => r.dials)).toEqual([1, 2]);
 	});
 	it('puts the market in the query and names the days', () => {
 		expect(query({ from: 'a', to: 'b', by: 'rep', market: 'india' })).toContain('market=india');

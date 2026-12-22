@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keptText, nobodyElseText, sameMarket, teamMenu } from './team';
+import { bookText, groupSplitText, handOverGroups, keptText, nobodyElseText, sameMarket, teamMenu } from './team';
 
 describe('a team row menu', () => {
 	const act = { cover: () => {}, move: () => {} };
@@ -56,5 +56,38 @@ describe('cover and hand-over stay in the market', () => {
 		expect(nobodyElseText('india')).toBe('Nobody else works India.');
 		expect(keptText([{ market: 'international', people: 2 }])).toBe('2 International leads stayed: nobody chosen works International.');
 		expect(keptText([])).toBe('');
+	});
+});
+
+describe('moving a leaver\'s leads by market', () => {
+	const reps = [
+		{ user_id: 'ravi', name: 'Ravi', market: 'india' as const, is_lead: false },
+		{ user_id: 'asha', name: 'Asha', market: 'india' as const, is_lead: false },
+		{ user_id: 'tom', name: 'Tom', market: 'international' as const, is_lead: false },
+		{ user_id: 'lata', name: 'Lata', market: null, is_lead: true },
+		{ user_id: 'new', name: 'New', market: null, is_lead: false }
+	];
+	const book = [
+		{ market: 'international' as const, people: 3 },
+		{ market: 'india' as const, people: 12 }
+	];
+
+	it('asks for takers per market the leaver holds leads in, India first', () => {
+		const g = handOverGroups(book, reps, 'ravi');
+		expect(g.map((x) => [x.market, x.people, x.takers.map((t) => t.user_id)])).toEqual([
+			['india', 12, ['asha', 'lata']],
+			['international', 3, ['tom', 'lata']]
+		]);
+		expect(handOverGroups([{ market: 'india', people: 0 }], reps, 'ravi')).toEqual([]);
+	});
+
+	it('says what happens to each market', () => {
+		const [india, abroad] = handOverGroups(book, reps, 'ravi');
+		expect(groupSplitText(india, ['asha'], 'Ravi')).toBe('India: Asha gets all 12.');
+		expect(groupSplitText(india, ['asha', 'lata'], 'Ravi')).toBe('India: Asha gets 6 and Lata gets 6.');
+		expect(groupSplitText(abroad, ['asha'], 'Ravi')).toBe('International: nobody chosen, so the 3 leads stay with Ravi.');
+		expect(groupSplitText(abroad, ['tom', 'lata'], 'Ravi')).toBe('International: Tom gets about 2 and Lata gets about 1.');
+		expect(bookText('Ravi', handOverGroups(book, reps, 'ravi'))).toBe('Ravi holds 12 India leads and 3 International leads.');
+		expect(bookText('Ravi', [])).toBe('Ravi holds no leads now, so nothing will move.');
 	});
 });
