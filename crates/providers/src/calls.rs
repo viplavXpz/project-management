@@ -274,6 +274,28 @@ fn exotel_reason(body: &Value) -> String {
     raw.chars().take(300).collect()
 }
 
+/// The name Exotel gets for a rep. Exotel refuses a last name of one letter ("Eisha s" gives
+/// 400 "last_name too short", 22 Dec), and a name with no last name. So words shorter than two
+/// letters are dropped, and a lone first name is said twice ("Eisha Eisha"), as set up by hand.
+fn exotel_name(name: &str, email: &str) -> String {
+    let words: Vec<&str> = name
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
+        .collect();
+    let first = words.first().map(|w| w.to_string()).unwrap_or_else(|| {
+        email
+            .split(['@', '+', '.'])
+            .next()
+            .unwrap_or("Rep")
+            .to_string()
+    });
+    if words.len() >= 2 {
+        words.join(" ")
+    } else {
+        format!("{first} {first}")
+    }
+}
+
 /// Plain words for the admin when Exotel refuses to set a rep up (guide §4.1).
 fn provision_refusal(status: u16, body: &Value) -> Option<String> {
     Some(match status {
@@ -647,6 +669,7 @@ impl CallProvider for ExotelCalls {
 
     async fn provision_user(&self, email: &str, name: &str) -> Result<ProvisionedUser, CallError> {
         let token = self.app_token().await?;
+        let name = exotel_name(name, email);
         // No AgentNumber: it would add a phone device (old decision D-014).
         let body = json!([{
             "AppUserId": email,
@@ -955,6 +978,15 @@ impl CallProvider for FakeCalls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exotel_name_never_sends_a_short_last_name() {
+        assert_eq!(exotel_name("Riya Rep", "riya@x.nz"), "Riya Rep");
+        assert_eq!(exotel_name("Eisha s", "eisha@x.nz"), "Eisha Eisha");
+        assert_eq!(exotel_name("Devyani P.", "devyani@x.nz"), "Devyani Devyani");
+        assert_eq!(exotel_name("Simran", "simran@x.nz"), "Simran Simran");
+        assert_eq!(exotel_name("  ", "asha+calls@x.nz"), "asha asha");
+    }
     use axum::{
         Router,
         body::Bytes,
