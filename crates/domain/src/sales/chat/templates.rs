@@ -10,16 +10,40 @@ pub enum MergeVar {
     FirstName,
     Company,
     RepName,
+    /// The meeting's time in words (reminders only).
+    MeetingWhen,
+    /// The meeting's video link (reminders only).
+    MeetLink,
+    /// The meeting's day and time, never "today" (reminders only).
+    MeetingAt,
+    /// The lead's address.
+    LeadEmail,
+    /// The address of the rep who sends (for a reminder, who booked).
+    RepEmail,
 }
 
 impl MergeVar {
-    pub const ALL: [MergeVar; 3] = [MergeVar::FirstName, MergeVar::Company, MergeVar::RepName];
+    pub const ALL: [MergeVar; 8] = [
+        MergeVar::FirstName,
+        MergeVar::Company,
+        MergeVar::RepName,
+        MergeVar::MeetingWhen,
+        MergeVar::MeetLink,
+        MergeVar::MeetingAt,
+        MergeVar::LeadEmail,
+        MergeVar::RepEmail,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             MergeVar::FirstName => "first_name",
             MergeVar::Company => "company",
             MergeVar::RepName => "rep_name",
+            MergeVar::MeetingWhen => "meeting_when",
+            MergeVar::MeetLink => "meet_link",
+            MergeVar::MeetingAt => "meeting_at",
+            MergeVar::LeadEmail => "lead_email",
+            MergeVar::RepEmail => "rep_email",
         }
     }
 
@@ -33,6 +57,16 @@ impl MergeVar {
 pub struct FillPerson<'a> {
     pub name: &'a str,
     pub company: Option<&'a str>,
+    pub email: Option<&'a str>,
+    pub rep_email: Option<&'a str>,
+}
+
+/// `value` trimmed, else `stand_in`.
+fn or<'a>(value: Option<&'a str>, stand_in: &'a str) -> &'a str {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(stand_in)
 }
 
 /// The first word of a name, or "there" when there is none ("Hi there").
@@ -48,17 +82,58 @@ pub fn fill(params: &[String], person: &FillPerson, rep_name: &str) -> Vec<Strin
         .iter()
         .map(|p| match MergeVar::parse(p) {
             Some(MergeVar::FirstName) => first_name(person.name).to_string(),
-            Some(MergeVar::Company) => person
-                .company
-                .map(str::trim)
-                .filter(|c| !c.is_empty())
-                .unwrap_or("your company")
-                .to_string(),
+            Some(MergeVar::Company) => or(person.company, "your company").to_string(),
+            Some(MergeVar::LeadEmail) => or(person.email, "your email").to_string(),
+            Some(MergeVar::RepEmail) => or(person.rep_email, "our team email").to_string(),
             Some(MergeVar::RepName) => {
                 let r = rep_name.trim();
                 if r.is_empty() { "the team" } else { r }.to_string()
             }
+            // Filled by a meeting reminder ([`fill_reminder`]); never sent by hand.
+            Some(MergeVar::MeetingWhen) => "at the agreed time".to_string(),
+            Some(MergeVar::MeetingAt) => "the agreed time".to_string(),
+            Some(MergeVar::MeetLink) => "the link in your invitation".to_string(),
             None => "there".to_string(),
+        })
+        .collect()
+}
+
+/// Whether a template is a meeting reminder's: it takes the meeting's time or link, so reps do
+/// not send it by hand.
+pub fn is_reminder_template(params: &[String]) -> bool {
+    params.iter().any(|p| {
+        matches!(
+            MergeVar::parse(p),
+            Some(MergeVar::MeetingWhen | MergeVar::MeetingAt | MergeVar::MeetLink)
+        )
+    })
+}
+
+/// The meeting's time as a reminder's template takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct FillMeeting<'a> {
+    /// "today at 3:00 pm IST".
+    pub when: &'a str,
+    /// "Tuesday, 29 December at 3:00 pm IST".
+    pub at: &'a str,
+    pub link: Option<&'a str>,
+}
+
+/// [`fill`] for a meeting reminder: the meeting's time, and its link when it has one.
+pub fn fill_reminder(
+    params: &[String],
+    person: &FillPerson,
+    rep_name: &str,
+    meeting: &FillMeeting,
+) -> Vec<String> {
+    fill(params, person, rep_name)
+        .into_iter()
+        .zip(params)
+        .map(|(value, p)| match (MergeVar::parse(p), meeting.link) {
+            (Some(MergeVar::MeetingWhen), _) => meeting.when.to_string(),
+            (Some(MergeVar::MeetingAt), _) => meeting.at.to_string(),
+            (Some(MergeVar::MeetLink), Some(l)) => l.to_string(),
+            _ => value,
         })
         .collect()
 }
@@ -217,6 +292,8 @@ mod tests {
         let p = FillPerson {
             name: "Anita Rao",
             company: Some("Brightleaf"),
+            email: None,
+            rep_email: None,
         };
         assert_eq!(
             fill(&s(&["first_name", "company", "rep_name"]), &p, "Ravi Rep"),
@@ -233,12 +310,48 @@ mod tests {
         let p = FillPerson {
             name: "  ",
             company: None,
+            email: None,
+            rep_email: None,
         };
         assert_eq!(
             fill(&s(&["first_name", "company"]), &p, ""),
             s(&["there", "your company"])
         );
         assert_eq!(fill(&s(&["rep_name"]), &p, " "), s(&["the team"]));
+    }
+
+    #[test]
+    fn a_reminder_fills_its_params_in_order() {
+        let p = FillPerson {
+            name: "Anita Rao",
+            company: None,
+            email: Some("anita@brightleaf.example"),
+            rep_email: None,
+        };
+        let m = FillMeeting {
+            when: "today at 3:00 pm IST",
+            at: "Tuesday, 29 December at 3:00 pm IST",
+            link: Some("https://meet.google.com/abc"),
+        };
+        let params = s(&[
+            "first_name",
+            "meeting_at",
+            "lead_email",
+            "meet_link",
+            "rep_name",
+        ]);
+        assert_eq!(
+            fill_reminder(&params, &p, "Devyani", &m),
+            s(&[
+                "Anita",
+                "Tuesday, 29 December at 3:00 pm IST",
+                "anita@brightleaf.example",
+                "https://meet.google.com/abc",
+                "Devyani"
+            ])
+        );
+        assert!(is_reminder_template(&s(&["meeting_at"])));
+        assert!(!is_reminder_template(&s(&["lead_email", "rep_email"])));
     }
 
     #[test]

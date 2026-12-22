@@ -202,7 +202,7 @@ test('no page links to an old settings address', async ({ page }) => {
 			'/settings/ai-helper',
 			'/settings/audit',
 			'/help/correcting-recorded-decisions',
-			...['statuses', 'day', 'team', 'calling', 'whatsapp', 'email', 'board', 'reasons'].map((s) => `/settings/sales/${s}`)
+			...['statuses', 'day', 'team', 'calling', 'whatsapp', 'email', 'reminders', 'board', 'reasons'].map((s) => `/settings/sales/${s}`)
 		],
 		sales_lead: ['/sales/today', '/settings/notifications', '/settings/email', '/settings/sales/team', '/settings/sales/email']
 	};

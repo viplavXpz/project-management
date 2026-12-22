@@ -82,6 +82,36 @@ pub async fn for_person(
     .await
 }
 
+/// Booked meetings that have not started, soonest first (of the context's studio).
+pub async fn upcoming(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+) -> Result<Vec<MeetingRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "select {COLS} from app.sales_meetings where state = 'booked' and at > $1 \
+         order by at, id limit 2000"
+    ))
+    .bind(now)
+    .fetch_all(conn)
+    .await
+}
+
+/// The person's next booked meeting.
+pub async fn next_booked(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<Option<MeetingRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "select {COLS} from app.sales_meetings \
+         where person_id = $1 and state = 'booked' and at > $2 order by at, id limit 1"
+    ))
+    .bind(person.as_uuid())
+    .bind(now)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Move a booked meeting. `None` when it is not visible or not booked.
 pub async fn move_to(
     conn: &mut PgConnection,

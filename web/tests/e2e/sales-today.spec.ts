@@ -195,7 +195,7 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 	await expect(page.getByTestId('day-settings')).toBeVisible();
 	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
 	// whoever runs calling (the lead does).
-	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Flags and warnings', 'Waiting for']);
+	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Meeting reminders', 'Flags and warnings', 'Waiting for']);
 	// UX 7.7: a rep's own day is set with the rest of their set-up, on Sales team.
 	await page.goto('/settings/sales/team');
 	await hydrated(page);

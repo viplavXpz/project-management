@@ -230,6 +230,9 @@ pub async fn sales_status(
     let found =
         messages::apply_status(conn, studio, wa_message_id, status, error.as_deref(), now).await?;
     if found {
+        if let Some(why) = error.as_deref() {
+            crate::sales::reminders::delivery_failed(conn, studio, wa_message_id, why, now).await?;
+        }
         let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
             "select m.person_id, p.owner_id from app.sales_wa_messages m              join app.sales_people p on p.id = m.person_id              where m.studio_id = $1 and m.wa_message_id = $2",
         )

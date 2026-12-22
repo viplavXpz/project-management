@@ -134,6 +134,7 @@ export function fromEntry(i: TimelineItem, triesMax?: number | null): ActivityIt
 				const name = i.summary.replace(/^Brochure sent:\s*/, '');
 				return { ...base, group: 'email', icon: 'email', title: 'Brochure sent', detail: name ? `${name} · by email` : 'by email' };
 			}
+			if (d.reminder === true) return { ...base, group: 'email', icon: 'email', title: entryLine(i).replace(/\.$/, '') };
 			const inbound = d.direction === 'in';
 			const subject = i.summary.replace(/^Email (sent|reply):\s*/, '');
 			return { ...base, group: 'email', icon: 'email', title: inbound ? 'Email reply' : 'Email sent', detail: subject };

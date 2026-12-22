@@ -42,7 +42,11 @@ export type Meeting = {
 	mine: boolean;
 	rep_time_zone: string;
 	copy_text: string;
+	/** The reminders the lead will get, soonest first. */
+	reminders?: MeetingReminder[];
 };
+
+export type MeetingReminder = { id: string; at: string; channel: 'whatsapp' | 'email' | string; label: string };
 
 export type TeamMember = { id: string; name: string };
 

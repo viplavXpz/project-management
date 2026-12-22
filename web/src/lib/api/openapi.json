@@ -14444,6 +14444,48 @@
         ]
       }
     },
+    "/api/sales/meetings/{id}/reminders/{reminder_id}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`DELETE /api/sales/meetings/{id}/reminders/{reminder_id}` (`sales.settings`: the schedule\nis the sales manager's, not the rep's): this reminder of this meeting does not go. `404`\nwhen it is not one still to go.",
+        "operationId": "cancel_reminder",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reminder_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/numbers": {
       "get": {
         "tags": [
@@ -16465,6 +16507,74 @@
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/settings/meeting-reminders": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "get_reminders",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingReminderSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "Save the schedule (`sales.settings`). The reminders still to go of meetings already booked\nfollow it at once.",
+        "operationId": "put_reminders",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeetingReminderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingReminderSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel or unknown_template"
           }
         },
         "security": [
@@ -30562,7 +30672,8 @@
           "attendees",
           "mine",
           "rep_time_zone",
-          "copy_text"
+          "copy_text",
+          "reminders"
         ],
         "properties": {
           "at": {
@@ -30601,6 +30712,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "reminders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingReminderOut"
+            },
+            "description": "The reminders the lead will get, soonest first (those still to go)."
+          },
           "rep_id": {
             "type": "string",
             "format": "uuid"
@@ -30612,6 +30730,76 @@
           "state": {
             "type": "string",
             "description": "`booked` or `cancelled`."
+          }
+        }
+      },
+      "MeetingReminderBody": {
+        "type": "object",
+        "required": [
+          "reminders"
+        ],
+        "properties": {
+          "reminders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reminder"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MeetingReminderOut": {
+        "type": "object",
+        "description": "One reminder still to go.",
+        "required": [
+          "id",
+          "at",
+          "channel",
+          "label"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "channel": {
+            "type": "string",
+            "description": "`whatsapp` or `email`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "description": "\"3 days before, at 10:00\"."
+          }
+        }
+      },
+      "MeetingReminderSettings": {
+        "type": "object",
+        "required": [
+          "reminders",
+          "email_templates",
+          "whatsapp"
+        ],
+        "properties": {
+          "email_templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReminderEmailChoice"
+            },
+            "description": "The switched-on email templates."
+          },
+          "reminders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reminder"
+            }
+          },
+          "whatsapp": {
+            "type": "string",
+            "description": "The two WhatsApp reminder templates: `ready` (both switched on), `waiting` (not approved\nyet) or `missing`."
           }
         }
       },
@@ -36513,6 +36701,61 @@
               "null"
             ],
             "description": "`null` without `people.view_artist_names`."
+          }
+        }
+      },
+      "Reminder": {
+        "type": "object",
+        "description": "One reminder of the schedule.",
+        "required": [
+          "id",
+          "when",
+          "whatsapp",
+          "email",
+          "on"
+        ],
+        "properties": {
+          "email": {
+            "type": "boolean"
+          },
+          "email_template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The email's template; absent: the one named \"Meeting reminder\"."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stays the same when the reminder is changed (1 to 40 of a-z, 0-9, `_`, `-`)."
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "whatsapp": {
+            "type": "boolean"
+          },
+          "when": {
+            "$ref": "#/components/schemas/When"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReminderEmailChoice": {
+        "type": "object",
+        "description": "An email template a reminder can use.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -43182,7 +43425,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What each body parameter is filled with: `first_name` | `company` | `rep_name`."
+            "description": "What each body parameter is filled with, in order: `first_name` | `company` | `rep_name`\n| `lead_email` | `rep_email`, or, for a meeting reminder's template, `meeting_at` |\n`meeting_when` | `meet_link`."
           },
           "preview": {
             "type": "string",
@@ -43433,6 +43676,57 @@
             "description": "People messaged in the last 24 hours."
           }
         }
+      },
+      "When": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "`days` days before the meeting's day (0: on the day) at `time` (`HH:MM`), both in the\nlead's time.",
+            "required": [
+              "days",
+              "time",
+              "unit"
+            ],
+            "properties": {
+              "days": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "time": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "days"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "So many minutes before the meeting starts.",
+            "required": [
+              "minutes",
+              "unit"
+            ],
+            "properties": {
+              "minutes": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "minutes"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "When a reminder goes."
       },
       "Window": {
         "oneOf": [

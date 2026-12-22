@@ -146,6 +146,7 @@ const SECTION_ICON: Record<string, string> = {
 	calling: 'phone',
 	whatsapp: 'message',
 	email: 'template',
+	reminders: 'calendar',
 	board: 'layout-board',
 	reasons: 'flag'
 };

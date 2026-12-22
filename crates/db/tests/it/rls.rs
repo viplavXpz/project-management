@@ -1455,6 +1455,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "sales_numbers_reasons_core",
             // Review fix C1 (0065): read inside app.sales_extra_person_ids only.
             "sales_cover_held",
+            // 0134: what a new studio's reminder templates are, asked by its trigger only.
+            "sales_reminder_templates",
             // One company record (0097): a trigger, and the rule inside the write functions.
             "company_require",
             "company_rows_write",

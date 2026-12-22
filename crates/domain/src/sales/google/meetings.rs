@@ -17,7 +17,7 @@ fn clock(t: &DateTime<Tz>) -> String {
 }
 
 /// The zone's short name ("IST"), or "GMT+4" where the database has only an offset.
-fn abbrev(t: &DateTime<Tz>) -> String {
+pub(crate) fn abbrev(t: &DateTime<Tz>) -> String {
     let a = t.format("%Z").to_string();
     if a.starts_with('+') || a.starts_with('-') {
         let secs = t.offset().fix().local_minus_utc();

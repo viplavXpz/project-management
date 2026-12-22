@@ -17,6 +17,8 @@ const ALL: (SettingsSection & { allowed: (me: Me) => boolean })[] = [
 	{ slug: 'calling', label: 'Calling', allowed: (me) => !!me.sales_caps?.includes('sales.calling_admin') },
 	{ slug: 'whatsapp', label: 'WhatsApp', allowed: () => true },
 	{ slug: 'email', label: 'Email templates', allowed: () => true },
+	// When a lead is reminded of a meeting, and how (22 Dec).
+	{ slug: 'reminders', label: 'Meeting reminders', allowed: () => true },
 	// The Team page's flag and warning rules (was "Team board", UX review 7.7).
 	{ slug: 'board', label: 'Flags and warnings', allowed: () => true },
 	// What a next action can wait for. The reasons for closing are the closed statuses now (D3).
@@ -37,6 +39,7 @@ export const SAVE_MODEL: Readonly<Record<string, 'list' | 'form'>> = {
 	calling: 'list',
 	whatsapp: 'list',
 	email: 'list',
+	reminders: 'form',
 	board: 'form',
 	reasons: 'list'
 };

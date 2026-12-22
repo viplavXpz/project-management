@@ -2,7 +2,7 @@
 //!
 //! Tokens are listed in [`FIELDS`]: about the lead (`first_name`, `last_name`, `full_name`,
 //! `designation`, `company`, `company_website`, `location`, `status`, `follow_up_date`,
-//! `meeting_date`, `meeting_time`) and about the sender (`rep_name`, `rep_job_title`,
+//! `meeting_date`, `meeting_time`, `meeting_day`, `meeting_when`, `meet_link`) and about the sender (`rep_name`, `rep_job_title`,
 //! `rep_email`, `rep_phone`). An unknown token is left as written and reported, so the composer
 //! can warn before sending. A known token with no value and no fallback is left as written too
 //! and reported in [`Rendered::empty`]: such an email must not go out ("Hi ,"). A fallback, even
@@ -33,7 +33,7 @@ pub struct Field {
 }
 
 /// Every token, in the order the insert chips show them.
-pub const FIELDS: [Field; 15] = [
+pub const FIELDS: [Field; 18] = [
     f("first_name", "First name", Whose::Lead, "there"),
     f("last_name", "Last name", Whose::Lead, ""),
     f("full_name", "Full name", Whose::Lead, "there"),
@@ -50,6 +50,19 @@ pub const FIELDS: [Field; 15] = [
         Whose::Lead,
         "the agreed time",
     ),
+    f(
+        "meeting_day",
+        "Meeting day",
+        Whose::Lead,
+        "the day we agreed",
+    ),
+    f(
+        "meeting_when",
+        "Meeting time in words",
+        Whose::Lead,
+        "at the agreed time",
+    ),
+    f("meet_link", "Meet link", Whose::Lead, ""),
     f("rep_name", "My name", Whose::Rep, "the team"),
     f("rep_job_title", "My job title", Whose::Rep, ""),
     f("rep_email", "My email", Whose::Rep, "our team email"),
@@ -103,6 +116,11 @@ pub struct TemplateVars {
     pub follow_up_date: Option<String>,
     pub meeting_date: Option<String>,
     pub meeting_time: Option<String>,
+    /// "Tuesday, 29 December".
+    pub meeting_day: Option<String>,
+    /// "today at 3:00 pm IST" ([`crate::sales::reminders::meeting_when`]).
+    pub meeting_when: Option<String>,
+    pub meet_link: Option<String>,
     pub rep_name: Option<String>,
     pub rep_job_title: Option<String>,
     pub rep_email: Option<String>,
@@ -123,6 +141,9 @@ impl TemplateVars {
             "follow_up_date" => &self.follow_up_date,
             "meeting_date" => &self.meeting_date,
             "meeting_time" => &self.meeting_time,
+            "meeting_day" => &self.meeting_day,
+            "meeting_when" => &self.meeting_when,
+            "meet_link" => &self.meet_link,
             "rep_name" => &self.rep_name,
             "rep_job_title" => &self.rep_job_title,
             "rep_email" => &self.rep_email,
@@ -297,6 +318,9 @@ mod tests {
             follow_up_date: Some("Fri 18 Dec".into()),
             meeting_date: Some("Mon 21 Dec".into()),
             meeting_time: Some("3:00 pm".into()),
+            meeting_day: Some("Monday, 21 December".into()),
+            meeting_when: Some("today at 3:00 pm IST".into()),
+            meet_link: Some("https://meet.google.com/abc".into()),
             rep_name: Some("Asha".into()),
             rep_job_title: Some("Sales lead".into()),
             rep_email: Some("asha@xperienz.test".into()),
@@ -327,7 +351,8 @@ mod tests {
         assert_eq!(
             r.body,
             "[Anita][Rao][Anita Rao][Head of Marketing][Brightleaf][brightleaf.in][Pune][Call back]\
-             [Fri 18 Dec][Mon 21 Dec][3:00 pm][Asha][Sales lead][asha@xperienz.test][+91 98765 43210]"
+             [Fri 18 Dec][Mon 21 Dec][3:00 pm]\
+             [Monday, 21 December][today at 3:00 pm IST][https://meet.google.com/abc][Asha][Sales lead][asha@xperienz.test][+91 98765 43210]"
         );
         assert!(r.unknown.is_empty() && r.empty.is_empty());
     }

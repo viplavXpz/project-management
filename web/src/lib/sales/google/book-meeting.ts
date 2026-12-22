@@ -161,6 +161,8 @@ export type ShownMeeting = {
 	meetUrl: string | null;
 	mine: boolean;
 	remarks: string | null;
+	/** Reminders still to go (booked meetings only). */
+	reminders?: MeetingList['meetings'][number]['reminders'];
 };
 
 /** The meetings the person page shows: the booked calendar meetings; else the meeting time set
@@ -171,7 +173,7 @@ export function shownMeetings(
 ): ShownMeeting[] {
 	const booked = (list?.meetings ?? [])
 		.filter((m) => m.state === 'booked')
-		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null }));
+		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}) }));
 	if (booked.length > 0 || !fromStatus) return booked;
 	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, remarks: fromStatus.remarks ?? null }];
 }

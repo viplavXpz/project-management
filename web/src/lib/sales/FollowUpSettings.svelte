@@ -8,6 +8,7 @@
 	 */
 	import { api, sendJson } from '$lib/api/client';
 	import SettingRow from './settings/SettingRow.svelte';
+	import { isReminderTemplate } from './whatsapp/settings';
 	import UnitBox from './settings/UnitBox.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
@@ -60,7 +61,9 @@
 					return;
 				}
 				show((await s.json()) as Settings);
-				templates = t.ok ? ((await t.json()) as { templates: Template[] }).templates : [];
+				templates = t.ok
+					? ((await t.json()) as { templates: (Template & { params?: string[] })[] }).templates.filter((x) => !isReminderTemplate({ params: x.params ?? [] }))
+					: [];
 				loaded = true;
 			} catch {
 				failed = true;
