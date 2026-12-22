@@ -44,3 +44,19 @@ describe('the countries a rep can take', () => {
 		expect(countryChoices(['qq']).some((c) => c.value === 'QQ')).toBe(true);
 	});
 });
+
+describe('saved country codes', () => {
+	it('lists each code once, whatever case it was saved in', () => {
+		const all = countryChoices(['ae', 'AE', 'in', 'ZZ']);
+		const values = all.map((c) => c.value);
+		expect(new Set(values).size).toBe(values.length);
+		expect(values).toContain('ZZ');
+		expect(all.every((c) => /^[A-Z]{2}$/.test(c.value) && c.label.length > 0)).toBe(true);
+		// Saved codes add nothing when they are known.
+		expect(countryChoices(['gb', 'us', 'XK']).length).toBe(countryChoices().length);
+	});
+
+	it('hints only the code where there is no other short name', () => {
+		expect(countryChoices().find((c) => c.value === 'IN')?.hint).toBe('IN');
+	});
+});

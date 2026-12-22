@@ -990,6 +990,16 @@ mod tests {
         assert_eq!(exotel_name("S", "r.kumar@x.nz"), "kumar kumar");
         assert_eq!(exotel_name("S", "s@x.nz"), "Rep Rep");
     }
+
+    #[test]
+    fn exotel_name_at_its_edges() {
+        assert_eq!(exotel_name("  Riya   Rep  ", "r@x.nz"), "Riya Rep");
+        assert_eq!(exotel_name("Al B Khan", "al@x.nz"), "Al Khan");
+        assert_eq!(exotel_name("Zoë Å.", "zoe@x.nz"), "Zoë Zoë");
+        assert_eq!(exotel_name("प्रिया शर्मा", "p@x.nz"), "प्रिया शर्मा");
+        assert_eq!(exotel_name("- .", "a.b.cd@x.nz"), "cd cd");
+        assert_eq!(exotel_name("", ""), "Rep Rep");
+    }
     use axum::{
         Router,
         body::Bytes,
@@ -1528,6 +1538,102 @@ mod tests {
         let warning = user.warning.unwrap();
         assert!(warning.contains("still exists"), "{warning}");
         assert!(warning.contains("Could not confirm"), "{warning}");
+    }
+
+    /// `total` users listed two to a page: `u0`, `u1`, ...; the rep's mapping is to `user`.
+    fn paged(user: &'static str, total: usize) -> impl Fn(&str, &str) -> Reply {
+        move |m: &str, p: &str| {
+            if !p.starts_with("/v2/accounts/") {
+                return mapped_to(user)(m, p);
+            }
+            let offset: usize = p.rsplit('=').next().unwrap().parse().unwrap();
+            let page: Vec<_> = (offset..total.min(offset + 2))
+                .map(|n| json!({ "code": 200, "data": { "id": format!("u{n}") } }))
+                .collect();
+            ok(json!({ "metadata": { "total": total }, "response": page }))
+        }
+    }
+
+    /// The offsets the users list was asked for.
+    fn offsets(seen: &Mutex<Vec<Seen>>) -> Vec<String> {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.path_and_query.starts_with("/v2/accounts/"))
+            .map(|s| s.path_and_query.rsplit('=').next().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn every_page_is_read_until_the_user_or_the_total() {
+        let (base, seen) = mock(|m, p| paged("u4", 5)(m, p)).await;
+        let user = client(&base)
+            .provision_user("r@x.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        assert_eq!(user.warning, None);
+        assert_eq!(offsets(&seen), ["0", "2", "4"]);
+
+        let (base, seen) = mock(|m, p| paged("u9", 5)(m, p)).await;
+        assert_eq!(
+            client(&base).provision_user("r@x.nz", "Ravi Rep").await,
+            Err(CallError::StaleUser)
+        );
+        assert_eq!(offsets(&seen), ["0", "2", "4"]);
+    }
+
+    /// The user list answers `body`; everything else as [`mapped_to`] a user not in any list.
+    fn listing(body: Value) -> impl Fn(&str, &str) -> Reply {
+        move |m: &str, p: &str| {
+            if p.starts_with("/v2/accounts/") {
+                return ok(body.clone());
+            }
+            mapped_to("gone")(m, p)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_without_a_total_or_ending_early_proves_nothing() {
+        let answers: [Answer; 3] = [
+            |m, p| listing(json!({ "response": [{ "data": { "id": "u1" } }] }))(m, p),
+            |m, p| listing(json!({ "metadata": { "total": 3 }, "response": [] }))(m, p),
+            |m, p| {
+                listing(json!({ "metadata": { "total": 1 }, "response": [{ "data": {} }] }))(m, p)
+            },
+        ];
+        for answer in answers {
+            let (base, _) = mock(answer).await;
+            let user = client(&base)
+                .provision_user("r@x.nz", "Ravi Rep")
+                .await
+                .unwrap();
+            assert!(user.warning.unwrap().contains("Could not check"));
+        }
+    }
+
+    #[tokio::test]
+    async fn exotel_being_down_for_the_list_is_tried_again_not_guessed() {
+        let answers: [Answer; 2] = [
+            |m, p| {
+                if p.starts_with("/v2/accounts/") {
+                    return Some((StatusCode::BAD_GATEWAY, vec![], b"{}".to_vec()));
+                }
+                mapped_to("gone")(m, p)
+            },
+            |m, p| {
+                if p.starts_with("/v2/accounts/") {
+                    return Some((StatusCode::TOO_MANY_REQUESTS, vec![], b"{}".to_vec()));
+                }
+                mapped_to("gone")(m, p)
+            },
+        ];
+        for answer in answers {
+            let (base, _) = mock(answer).await;
+            assert!(matches!(
+                client(&base).provision_user("r@x.nz", "Ravi Rep").await,
+                Err(CallError::Transient(_))
+            ));
+        }
     }
 
     #[tokio::test]

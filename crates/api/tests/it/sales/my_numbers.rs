@@ -7,6 +7,7 @@ use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::google_connect::g_harness;
 use super::people::{person_of, send, setup};
 use crate::common::*;
 
@@ -382,4 +383,374 @@ async fn the_booked_rows_show_only_in_a_read_only_transaction(pool: PgPool) {
     })
     .await;
     assert!(write.is_err());
+}
+
+/// Everything a write could have touched.
+async fn fingerprint(admin: &sqlx::PgPool) -> String {
+    let mut out = String::new();
+    for table in [
+        "sales_people",
+        "companies",
+        "company_sales",
+        "sales_phones",
+        "sales_timeline",
+        "sales_calls",
+        "sales_meetings",
+        "sales_meeting_reminders",
+        "sales_wa_messages",
+        "sales_email_threads",
+        "sales_email_messages",
+    ] {
+        let rows: String = sqlx::query_scalar(&format!(
+            "select coalesce(string_agg(t::text, chr(10) order by t::text), '') from app.{table} t"
+        ))
+        .fetch_one(admin)
+        .await
+        .unwrap();
+        out.push_str(table);
+        out.push_str(&rows);
+    }
+    out
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_write_to_a_booked_lead_is_refused_and_changes_nothing(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let (h, w) = (&g.h, &g.w);
+    let p = g
+        .person(w.rep_a, "Anita Rao", Some("anita@brightleaf.example"))
+        .await;
+    // Connected, so no route stops at "connect Google" before it looks at the lead.
+    let session = g.connected(w.rep_a, "ravi@xperie.nz").await;
+    // The rep's own note from when the lead was theirs.
+    let (st, r) = send(
+        h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/notes"),
+        Some(json!({ "text": "Booked a call" })),
+    )
+    .await;
+    assert!(st.is_success(), "{r}");
+    let (company, phone, entry): (uuid::Uuid, uuid::Uuid, uuid::Uuid) = sqlx::query_as(
+        "select p.company_id, (select id from app.sales_phones where person_id = p.id), \
+           (select id from app.sales_timeline where person_id = p.id and kind = 'note') \
+         from app.sales_people p where p.id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    // A colleague at the company the rep has nothing to do with.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let colleague = fx::person(
+        &mut c,
+        domain::sales::ids::SalesCompanyId(company),
+        "Secret Colleague",
+        "CB",
+        None,
+    )
+    .await
+    .unwrap();
+    for id in [p, colleague] {
+        sqlx::query("update app.sales_people set owner_id = $2, status = 'DC' where id = $1")
+            .bind(id.as_uuid())
+            .bind(w.lead.as_uuid())
+            .execute(&mut *c)
+            .await
+            .unwrap();
+    }
+    sqlx::query("update app.sales_people set sdr_id = $2 where id = $1")
+        .bind(p.as_uuid())
+        .bind(w.rep_a.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+
+    let (st, d) = get(h, w.rep_a, &format!("/api/sales/people/{p}")).await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    let text = d.to_string();
+    assert!(!text.contains("Secret Colleague"), "{text}");
+    assert_eq!(d["company"]["project_count"], 0);
+    let (_, t) = get(h, w.rep_a, &format!("/api/sales/people/{p}/timeline")).await;
+    assert!(!t["items"].as_array().unwrap().is_empty());
+    for item in t["items"].as_array().unwrap() {
+        assert_ne!(item["mine"], true, "{item}");
+        assert_ne!(item["can_undo"], true, "{item}");
+    }
+
+    let before = fingerprint(&h.db.admin).await;
+    let later = "2026-12-30T09:30:00Z";
+    let person = format!("/api/sales/people/{p}");
+    let writes = [
+        (Method::PATCH, person.clone(), json!({ "name": "Changed" })),
+        (
+            Method::PATCH,
+            person.clone(),
+            json!({ "email": "x@y.example" }),
+        ),
+        (
+            Method::POST,
+            format!("{person}/status"),
+            json!({ "code": "NI" }),
+        ),
+        (
+            Method::POST,
+            format!("{person}/notes"),
+            json!({ "text": "Hello" }),
+        ),
+        (
+            Method::POST,
+            format!("{person}/wrap-up"),
+            json!({ "source": "phone", "connected": false }),
+        ),
+        (
+            Method::POST,
+            format!("{person}/phones"),
+            json!({ "raw": "+919876500000" }),
+        ),
+        (
+            Method::PATCH,
+            format!("{person}/phones/{phone}"),
+            json!({ "is_main": true }),
+        ),
+        (
+            Method::DELETE,
+            format!("{person}/phones/{phone}"),
+            Value::Null,
+        ),
+        (
+            Method::PATCH,
+            format!("/api/sales/timeline/{entry}"),
+            json!({ "text": "Edited" }),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/sales/timeline/{entry}"),
+            Value::Null,
+        ),
+        (
+            Method::PATCH,
+            format!("/api/sales/companies/{company}"),
+            json!({ "name": "Changed" }),
+        ),
+        (
+            Method::POST,
+            "/api/sales/assign".into(),
+            json!({ "person_ids": [p], "to": w.rep_a }),
+        ),
+        (
+            Method::POST,
+            format!("/api/sales/whatsapp/{p}/send"),
+            json!({ "text": "Hi" }),
+        ),
+        (
+            Method::POST,
+            format!("/api/sales/whatsapp/{p}/follow-up"),
+            json!({}),
+        ),
+        (
+            Method::POST,
+            format!("/api/sales/email/{p}/send"),
+            json!({ "subject": "Hi", "body": "Hello" }),
+        ),
+        (
+            Method::POST,
+            "/api/sales/calls".into(),
+            json!({ "person_id": p, "phone_id": phone }),
+        ),
+        (
+            Method::POST,
+            "/api/sales/meetings".into(),
+            json!({ "person_id": p, "at": later, "minutes": 30 }),
+        ),
+        (
+            Method::POST,
+            format!("/api/sales/inbox/{p}/done"),
+            json!({ "seen_at": later }),
+        ),
+    ];
+    for (method, uri, body) in writes {
+        let res = g
+            .req(
+                method.clone(),
+                &uri,
+                &session,
+                None,
+                (!body.is_null()).then_some(body),
+            )
+            .await;
+        // Inbox "done" answers that it cleared nothing.
+        if !uri.ends_with("/done") {
+            assert!(
+                !res.status().is_success(),
+                "{method} {uri}: {}",
+                res.status()
+            );
+        }
+    }
+    // The table's bulk change leaves it out.
+    let (st, r) = send(
+        h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/people/bulk",
+        Some(json!({ "ids": [p], "change": { "kind": "status", "code": "NI" } })),
+    )
+    .await;
+    if st.is_success() {
+        assert_eq!(r["changed"], 0, "{r}");
+    }
+    assert_eq!(before, fingerprint(&h.db.admin).await);
+    assert!(g.mail.sent().is_empty() && h.wa.named_templates().is_empty());
+
+    // Nor are its conversations open to read, or the company as a whole.
+    for uri in [
+        format!("/api/sales/whatsapp/{p}"),
+        format!("/api/sales/email/{p}"),
+        format!("/api/sales/meetings?person_id={p}"),
+        format!("{person}/calls"),
+        format!("/api/sales/companies/{company}"),
+    ] {
+        let (st, r) = get(h, w.rep_a, &uri).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{uri}: {r}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn days_and_periods_are_cut_in_the_reps_own_zone(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anu", "FU", Some("+919800000001"))
+        .await
+        .unwrap();
+    // One minute either side of midnight in India, and of midnight in New York.
+    for (d, hh, mm) in [(21, 18, 29), (21, 18, 30), (22, 4, 59), (22, 5, 0)] {
+        let when = Utc.with_ymd_and_hms(2026, 12, d, hh, mm, 0).unwrap();
+        fx::call(&mut c, p, w.rep_a, "answered", when)
+            .await
+            .unwrap();
+    }
+    drop(c);
+    let dials = async |day: &str| {
+        let (st, b) = get(&h, w.rep_a, &format!("/api/sales/numbers/rep?day={day}")).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        b["report"]["dials"].as_i64().unwrap()
+    };
+    assert_eq!(
+        (dials("2026-12-21").await, dials("2026-12-22").await),
+        (1, 3)
+    );
+    sqlx::query(
+        "insert into app.sales_rep_settings (studio_id, user_id, key, value) \
+         values ($1, $2, 'day.rep', '{\"time_zone\": \"America/New_York\"}') \
+         on conflict (user_id, key) do update set value = excluded.value",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (dials("2026-12-21").await, dials("2026-12-22").await),
+        (3, 1)
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_periods_their_comparisons_and_what_is_refused(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    drop(c);
+    let dates = async |query: &str| {
+        let (st, b) = get(&h, w.rep_a, &format!("/api/sales/numbers/rep?{query}")).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        [
+            &b["period"]["from"],
+            &b["period"]["to"],
+            &b["previous"]["from"],
+            &b["previous"]["to"],
+        ]
+        .map(|v| v.as_str().unwrap().to_string())
+    };
+    // 23 Dec 2026 is a Wednesday.
+    assert_eq!(
+        dates("to=2026-12-23").await,
+        ["2026-12-21", "2026-12-23", "2026-12-14", "2026-12-16"]
+    );
+    assert_eq!(
+        dates("period=month&to=2027-03-31").await,
+        ["2027-03-01", "2027-03-31", "2027-02-01", "2027-02-28"]
+    );
+    assert_eq!(
+        dates("period=today&to=2027-01-01").await,
+        ["2027-01-01", "2027-01-01", "2026-12-31", "2026-12-31"]
+    );
+    assert_eq!(
+        dates("from=2027-01-01&to=2027-01-05").await,
+        ["2027-01-01", "2027-01-05", "2026-12-01", "2026-12-05"]
+    );
+    for bad in [
+        "period=year",
+        "from=2026-12-23&to=2026-12-22",
+        "from=2000-01-01&to=2026-12-22",
+    ] {
+        let (st, b) = get(&h, w.rep_a, &format!("/api/sales/numbers/rep?{bad}")).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {b}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let mut ids = Vec::new();
+    for (n, company) in ["Alpha", "Beta", "Gamma", "Delta"].iter().enumerate() {
+        let phone = format!("+9198765012{n:02}");
+        ids.push(person_of(&h, &w, w.rep_a, company, company, "FU", &phone).await);
+    }
+    let today = domain::clock::Clock::now(h.clock.as_ref())
+        .with_timezone(&chrono_tz::Asia::Kolkata)
+        .date_naive();
+    let set = async |p: SalesPersonId, sql: &str| {
+        sqlx::query(&format!("update app.sales_people set {sql} where id = $1"))
+            .bind(p.as_uuid())
+            .bind(today)
+            .execute(&h.db.admin)
+            .await
+            .unwrap();
+    };
+    set(ids[0], "follow_up_on = $2").await;
+    set(ids[1], "follow_up_on = $2 - 1").await;
+    set(ids[2], "follow_up_on = $2 - 1, lane = 'closed'").await;
+    set(ids[3], "follow_up_on = $2 - 1, parked_at = now()").await;
+    let (st, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!((&b["due_today"], &b["overdue"]), (&json!(1), &json!(1)));
+
+    // A meeting set, taken back and set again is one meeting booked.
+    let meeting = "2026-12-30T09:30:00Z";
+    for body in [
+        json!({ "code": "MS", "meeting_at": meeting }),
+        json!({ "code": "CB", "follow_up_on": "2026-12-31" }),
+        json!({ "code": "MS", "meeting_at": meeting }),
+    ] {
+        let (st, r) = send(
+            &h,
+            w.rep_a,
+            Method::POST,
+            &format!("/api/sales/people/{}/status", ids[0]),
+            Some(body),
+        )
+        .await;
+        assert!(st.is_success(), "{r}");
+    }
+    let (_, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
+    assert_eq!(b["period"]["results"]["meetings_booked"], 1, "{b}");
+    assert_eq!(b["previous"]["results"]["meetings_booked"], 0);
 }

@@ -47,7 +47,7 @@
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonForm from '$lib/sales/people/PersonForm.svelte';
-	import { addedText } from '$lib/sales/people/add-lead';
+	import { addedText, type ApolloRates } from '$lib/sales/people/add-lead';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
 	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
@@ -98,6 +98,18 @@
 	// may spend credits (`sales.import`); the cost is shown before anything is spent.
 	const canFind = $derived((data.me.sales_caps ?? []).includes('sales.import'));
 	let finder: ReturnType<typeof ApolloFetchButton> | undefined = $state();
+	// Greyed while Apollo is not set up (owner, 22 Dec), so nobody presses it only to be told no.
+	// Unknown (still asking, or the ask failed): offered, and the server's refusal says why.
+	let apolloSetUp = $state<boolean | null>(null);
+	$effect(() => {
+		if (!canFind || apolloSetUp !== null) return;
+		fetch('/api/sales/apollo/rates')
+			.then((r) => (r.ok ? (r.json() as Promise<ApolloRates>) : null))
+			.then((r) => {
+				if (r) apolloSetUp = r.set_up;
+			})
+			.catch(() => {});
+	});
 
 	// ---- Phone or laptop: the phone's tabs and bar.
 	let narrow = $state(false);
@@ -294,6 +306,22 @@
 		manual = false;
 		changing = null;
 	}
+	// The form goes (closed, "Didn't call", saved) and takes the focused control with it: the
+	// focus goes to Log outcome, where the next one starts, never to <body> (sales crawl, 22 Dec).
+	// Not when it moved on by itself (Save and next opens the next lead; a phone sheet's Dialog
+	// gives it back to its own opener).
+	let formWasOpen = false;
+	$effect(() => {
+		const open = formOpen;
+		if (formWasOpen && !open) {
+			void tick().then(() => {
+				const at = document.activeElement;
+				if (at && at !== document.body) return;
+				document.querySelector<HTMLElement>('[data-testid="log-outcome"]')?.focus();
+			});
+		}
+		formWasOpen = open;
+	});
 	/** The outcome card fits the window from where it stands (1366 x 768 with Save in view): its
 	 *  middle scrolls if it must. Followed as the page scrolls (the card holds at the top). */
 	function fitToWindow(node: HTMLElement) {
@@ -382,7 +410,13 @@
 		// The brochure is the "Brochure" email template with its PDF (17 Dec).
 		brochure.ready ? { label: 'Email the brochure', onselect: emailBrochure } : { label: 'Email the brochure (no PDF yet)', disabled: true },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
-		...(canFind ? [{ label: 'Find number and email', onselect: () => void finder?.ask() }] : []),
+		...(canFind
+			? [
+					apolloSetUp === false
+						? { label: 'Find number and email (Apollo not set up)', disabled: true }
+						: { label: 'Find number and email', onselect: () => void finder?.ask() }
+				]
+			: []),
 		{ label: 'Edit details', onselect: () => edit() },
 		...(person.company_id ? [{ label: `Add lead at ${person.company_name ?? 'this company'}`, onselect: () => (addingLead = true) }] : []),
 		...(narrow ? [] : [{ label: 'Keyboard keys', onselect: () => (keysOpen = true) }])

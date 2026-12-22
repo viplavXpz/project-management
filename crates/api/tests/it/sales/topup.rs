@@ -496,3 +496,79 @@ async fn a_rep_never_gets_more_than_the_target_in_a_day(pool_: PgPool) {
     run_jobs(&h).await;
     assert_eq!(owned(&h, w.rep_a).await, 0);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_on_today_with_a_note_counts_once(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 3 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    let due = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Due",
+        "CB",
+        "follow_up_on = '2026-12-07'",
+    )
+    .await;
+    // A note before the day's sharing: the lead is still waiting on Today, and is one of the 3.
+    h.clock.set(ist(TUE, 5, 0));
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/people/{due}/notes"),
+        w.rep_a,
+        Some(json!({ "text": "Ask about the mixer film" })),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3, "1 due + 2 fresh");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_target_raised_in_the_day_gives_only_the_difference(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 3 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    for (at, target, owned_after) in [(11, 5, 5), (12, 1, 5), (13, 6, 6)] {
+        set_day(&h, &w, w.rep_a, json!({ "target": target })).await;
+        h.clock.set(ist(TUE, at, 0));
+        let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        run_jobs(&h).await;
+        assert_eq!(owned(&h, w.rep_a).await, owned_after, "target {target}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn saving_a_reps_countries_keeps_their_segments_and_lists(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    let day = json!({ "target": 40, "working_days": [1, 2, 3, 4, 5], "time_zone": "Asia/Kolkata" });
+    let path = format!("/api/sales/reps/{}/day", w.rep_a);
+    let mut takes = json!({ "countries": ["GB", "AE", "QQ"], "segments": ["Pharma"],
+                            "list_ids": [w.list_hot] });
+    for _ in 0..2 {
+        let body = json!({ "day": day, "takes": takes, "away": [] });
+        let (status, saved) = send(&h, Method::PUT, &path, w.lead, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let (_, reps) = send(&h, Method::GET, "/api/sales/reps", w.lead, None).await;
+        let mine = reps["reps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["user_id"] == w.rep_a.to_string())
+            .unwrap_or_else(|| panic!("{reps}"));
+        assert_eq!(mine["takes"], takes);
+        // What the page sends back after changing the countries only.
+        takes["countries"] = json!(["US"]);
+    }
+}

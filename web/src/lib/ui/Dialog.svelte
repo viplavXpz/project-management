@@ -35,6 +35,7 @@
 	import type { Snippet } from 'svelte';
 	import { guides } from '$lib/guides/run.svelte';
 	import { markDialogOpen } from './dialog-flag';
+	import { menuOpener } from './menu-opener';
 	import { askToClose, holdUnsaved } from './unsaved.svelte';
 
 	let {
@@ -82,9 +83,13 @@
 	const uid = $props.id();
 	let returnTo: HTMLElement | null = null;
 	let chained: HTMLElement | null = null;
+	// Opened by a menu item: the item is gone when this closes, so the focus goes to the menu's
+	// button (menu-opener.ts; the phone's lead bar "…", sales crawl 22 Dec).
+	let fromMenu: HTMLElement | null = null;
 	$effect.pre(() => {
 		if (!open || typeof document === 'undefined') return;
 		returnTo = document.activeElement as HTMLElement | null;
+		fromMenu = menuOpener(returnTo);
 		const host = returnTo?.closest?.('[data-dialog-id]')?.getAttribute('data-dialog-id');
 		chained = host && host !== uid ? (openers.get(host)?.() ?? null) : null;
 	});
@@ -137,13 +142,15 @@
 	}
 
 	function closeAutoFocus(event: Event) {
-		const target = returnTo?.isConnected ? returnTo : chained?.isConnected ? chained : returnFocus?.();
+		const back = returnTo && returnTo !== document.body && returnTo.isConnected ? returnTo : null;
+		const target = back ?? (chained?.isConnected ? chained : fromMenu?.isConnected ? fromMenu : returnFocus?.());
 		if (target) {
 			event.preventDefault();
 			target.focus();
 		}
 		returnTo = null;
 		chained = null;
+		fromMenu = null;
 	}
 </script>
 

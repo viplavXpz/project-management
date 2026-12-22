@@ -447,9 +447,9 @@ pub async fn write_status_fields(
     .bind(w.keep_follow_up)
     .bind(w.follow_up_action.map(|a| a.as_str()))
     .bind(&w.waiting_for)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    super::reminders::sync_person(conn, person, now).await
 }
 
 /// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
@@ -780,6 +780,19 @@ pub async fn restore(
     .bind(b.parked_at)
     .bind(now)
     .bind(b.last_try_at)
+    .execute(&mut *conn)
+    .await?;
+    super::reminders::sync_person(conn, person, now).await
+}
+
+/// Mark a Status history entry as a change that was not a call with the lead (a bulk change,
+/// a hand-set status with no number or already on record as a call): My numbers
+/// (`app.sales_rep_calls`) does not count it as a call from the rep's phone.
+pub async fn mark_no_call(conn: &mut PgConnection, entry: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_timeline set data = data || '{\"no_call\": true}'::jsonb where id = $1",
+    )
+    .bind(entry)
     .execute(conn)
     .await?;
     Ok(())

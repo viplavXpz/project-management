@@ -191,8 +191,10 @@ select s.section, count(*) from sectioned s where s.section is not null group by
 "
 );
 
-/// How many people on a rep's Today the rep has not called yet today: `$1`..`$4` as for
-/// [`TODAY_SQL`], `$5` the start of the rep's day.
+/// How many people on a rep's Today the rep has not worked on yet today (not called, and given
+/// no outcome, note, next action, message or meeting: see [`worked_since`]), so that the two
+/// counts add up without counting anyone twice: `$1`..`$4` as for [`TODAY_SQL`], `$5` the start
+/// of the rep's day.
 pub const LISTED_NOT_CALLED_SQL: &str = concat!(
     today_cte!(),
     "
@@ -202,6 +204,10 @@ where s.section is not null
       select 1 from app.sales_calls k
       where k.studio_id = $1 and k.rep_id = $2 and k.person_id = s.id
         and k.started_at >= $5 and k.started_at < $4)
+  and not exists (
+      select 1 from app.sales_timeline t
+      where t.studio_id = $1 and t.actor_id = $2 and t.person_id = s.id and t.at >= $5
+        and t.kind in ('note', 'status', 'meeting', 'whatsapp', 'email', 'call', 'next_action'))
 "
 );
 
@@ -391,7 +397,8 @@ ranked as (
     })
 }
 
-/// How many people on `rep`'s Today (as `data` was built) the rep has not called yet today.
+/// How many people on `rep`'s Today (as `data` was built) the rep has neither called nor worked
+/// on yet today (those are [`worked_since`]'s, so none is counted twice).
 pub async fn listed_not_called(
     conn: &mut PgConnection,
     studio: StudioId,

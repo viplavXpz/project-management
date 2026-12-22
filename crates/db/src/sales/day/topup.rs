@@ -92,7 +92,8 @@ pub async fn top_up(
         }
         // People worked today (called, or given an outcome, note or message without a call)
         // count toward the target as well as those still waiting on Today, so a rep who works
-        // through the list is not given it again (design §7.1, review finding C2; 22 Dec).
+        // through the list is not given it again (design §7.1, review finding C2; 22 Dec). A
+        // person both still on Today and worked on counts once: `waiting` leaves out the worked.
         let data = today::build(conn, studio, rep, now, 1).await?;
         let waiting = today::listed_not_called(conn, studio, rep, &data).await?;
         let worked = today::worked_since(conn, studio, rep, data.day_start).await?;

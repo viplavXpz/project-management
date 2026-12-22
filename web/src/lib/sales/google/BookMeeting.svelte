@@ -23,7 +23,7 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, givenStart, inputsFor, instantOf, onceOnly, resultOf, whenText } from './book-meeting';
+	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, givenStart, inputsFor, instantOf, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 
 	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '' }: {
@@ -56,6 +56,8 @@
 	let noEmail = $state(false);
 	/** The day and time came from the outcome: one line with Change, not the fields. */
 	let fixed = $state(false);
+	/** The time (ISO) whose odd hour the rep has been asked about: Book again goes ahead. */
+	let asked = $state('');
 	const mutator = createMutator();
 	let finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
 
@@ -65,6 +67,8 @@
 	const at = $derived(instantOf(date, time, zone));
 	const theirTime = $derived(at && personZone ? clockIn(at, personZone) : null);
 	const sameTime = $derived(at && personZone ? clockIn(at, zone) === clockIn(at, personZone) : true);
+	const odd = $derived(at ? oddHour(at, personZone, zone) : null);
+	const confirming = $derived(!!odd && asked === at?.toISOString());
 
 	async function prepare() {
 		// The day and time already chosen show at once; the default waits for the person's zone.
@@ -88,6 +92,7 @@
 			result = null;
 			team = [];
 			noEmail = false;
+			asked = '';
 			invitePerson = true;
 			finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
 			prepare();
@@ -99,6 +104,10 @@
 		message = '';
 		if (!at) {
 			message = 'Pick a date and a time.';
+			return;
+		}
+		if (odd && asked !== at.toISOString()) {
+			asked = at.toISOString();
 			return;
 		}
 		const r = await mutator.run<Meeting>(
@@ -198,10 +207,13 @@
 			{#if noEmail}
 				<label class="invite"><input type="checkbox" bind:checked={invitePerson} data-testid="meeting-invite-person" /> Invite the person by email</label>
 			{/if}
+			{#if confirming}
+				<p class="odd" role="alert" data-testid="meeting-odd-hour">{odd}</p>
+			{/if}
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="meeting-book">Book</button>
+				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
 			</div>
 		</form>
 	{/if}
@@ -226,6 +238,11 @@
 		color: var(--text-2);
 		margin-bottom: var(--space-1);
 		width: 100%;
+	}
+	.odd {
+		margin: 0;
+		color: var(--text-strong);
+		font-weight: 600;
 	}
 	.fixed {
 		margin: 0;

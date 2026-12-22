@@ -1523,3 +1523,18 @@ mod dev {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::calls_alias;
+
+    #[test]
+    fn the_second_address_is_tried_once() {
+        assert_eq!(
+            calls_alias("ravi.k@x.nz").as_deref(),
+            Some("ravi.k+calls@x.nz")
+        );
+        assert_eq!(calls_alias("ravi+calls@x.nz"), None);
+        assert_eq!(calls_alias("not-an-address"), None);
+    }
+}

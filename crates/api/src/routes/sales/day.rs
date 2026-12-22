@@ -439,7 +439,7 @@ async fn close_parked(
                 .ok_or(ApiError::NotFound)?;
             domain::sales::status::plain_change(&from, &body.status)
                 .map_err(|e| ApiError::Unprocessable(e.code()))?;
-            people::set_status(c, p.user_id, SalesPersonId(*id), &req, now)
+            let change = people::set_status(c, p.user_id, SalesPersonId(*id), &req, now)
                 .await
                 .map_err(|e| match e {
                     people::SetStatusError::NotFound => ApiError::NotFound.into(),
@@ -451,6 +451,8 @@ async fn close_parked(
                     }
                     people::SetStatusError::Db(e) => ApiError::from(e).into(),
                 })?;
+            // Closing parked leads is no call with them (My numbers).
+            people::mark_no_call(c, change.timeline_id).await?;
         }
         Ok::<_, super::people::Fail>(ids.len())
     })

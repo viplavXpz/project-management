@@ -19,6 +19,12 @@ on:
         description: "Only these Rust tests: the crate, then test name filters (api sales::import_dedup rounds::)"
         type: string
         default: ""
+      # With e2e_only: switch on the slow sales crawl (sales-crawl.spec.ts, SALES_CRAWL=1) and give
+      # the job five hours, e.g. -f e2e_only="sales-crawl.spec -g SDR" -f sales_crawl=true.
+      sales_crawl:
+        description: "With e2e_only: run the slow sales crawl (SALES_CRAWL=1, a five-hour limit)"
+        type: boolean
+        default: false
 
 # One run per ref; a newer push cancels the older run, except on main (every main commit is
 # built and may publish).
@@ -452,7 +458,7 @@ jobs:
   try-e2e:
     if: ${{ inputs.e2e_only }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.sales_crawl && 300 || 60 }}
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:18.7
@@ -495,6 +501,7 @@ jobs:
       - name: The chosen browser tests (none matching is a failure)
         env:
           TESTS: ${{ inputs.e2e_only }}
+          SALES_CRAWL: ${{ inputs.sales_crawl && '1' || '' }}
         run: |
           read -ra only <<<"$TESTS"
           npx playwright test "${only[@]}" --reporter=list

@@ -218,7 +218,7 @@
 			</ol>
 			<div class="add">
 				<div class="addpick">
-					<Select label="Add a quick button" value={addQuick} placeholder="Add a quick button…" options={addable} onValueChange={(v) => { addQuick = ''; const s = list.find((x) => x.code === v); if (s) void setQuick(s, true); }} testid="quick-add" />
+					<Select label="Add a quick button" value={addQuick} placeholder="Add a quick button…" options={addable} disabled={quick >= MAX_QUICK} describedBy={quickAddWhy(quick) ? 'quick-why' : undefined} onValueChange={(v) => { addQuick = ''; const s = list.find((x) => x.code === v); if (s) void setQuick(s, true); }} testid="quick-add" />
 				</div>
 				{#if quickAddWhy(quick)}<span class="help" id="quick-why">{quickAddWhy(quick)}</span>{/if}
 			</div>

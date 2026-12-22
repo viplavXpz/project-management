@@ -126,10 +126,13 @@ const SAME_CALL_MINUTES: i64 = 30;
 /// (the owner, 22 Dec): it goes through [`wrap_up`] as "Call from my phone", not answered for a
 /// no-answer status and answered for any other, with the call's history entry, record and try.
 ///
-/// It is a plain [`change_status`], with no call, when the status stays as it was, when the
-/// lead has no valid main number, or when the actor has a call to them in the last 30 minutes
-/// (that call is already on record). Bulk changes and the system's own do not come through
-/// here.
+/// It is a plain [`change_status`], with no call, when an answered status stays as it was, when
+/// the lead has no valid main number, or when the actor has a call to them in the last 30 minutes
+/// (that call is already on record). A no-answer status set again (NR on a lead at NR, after
+/// another try from the rep's phone) is a call and a try, so the lead moves on to its next try
+/// and, in the end, parks; so is MS logged within 30 minutes of the rep booking the meeting
+/// (the booking already set MS, but the call it came of is not on record yet). Bulk changes and the system's own do not come through here. The
+/// history entry of a change with no call says so (`no_call`), so My numbers does not count it.
 pub async fn status_by_hand(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -156,7 +159,21 @@ pub async fn status_by_hand(
     .bind(since)
     .fetch_one(&mut *conn)
     .await?;
-    if current != req.code && !called {
+    // NR again after NR is another unanswered try; CB again after CB only moves the date. MS
+    // logged just after this rep booked the meeting (the booking set MS) is the call it came of.
+    let booked_now = current == req.code
+        && connected
+        && sqlx::query_scalar::<_, bool>(
+            "select exists (select 1 from app.sales_timeline \
+             where person_id = $1 and actor_id = $2 and kind = 'meeting' and at > $3)",
+        )
+        .bind(person.as_uuid())
+        .bind(actor.as_uuid())
+        .bind(since)
+        .fetch_one(&mut *conn)
+        .await?;
+    let new_outcome = current != req.code || !connected || booked_now;
+    if new_outcome && !called {
         let number: Option<String> = sqlx::query_scalar(
             "select e164 from app.sales_phones where person_id = $1 and is_main and valid limit 1",
         )
@@ -179,6 +196,7 @@ pub async fn status_by_hand(
         }
     }
     let change = change_status(conn, actor, person, req, now).await?;
+    people::mark_no_call(conn, change.timeline_id).await?;
     // Said to be unanswered just after an answered call: no second call, but the lead must not
     // be left with no next try. A call still to be wrapped up will set it.
     if change.from != change.to && called && !connected {
@@ -389,6 +407,12 @@ pub async fn wrap_up(
                 "to_label": to_label,
                 "remark": plan.remark,
                 "follow_up_on": status_write.as_ref().and_then(|s| s.follow_up_on),
+                "follow_up_time": status_write.as_ref().and_then(|s| s.follow_up_time),
+                "follow_up_action": status_write
+                    .as_ref()
+                    .and_then(|s| s.follow_up_action.map(|a| a.as_str())),
+                "waiting_for": status_write.as_ref().and_then(|s| s.waiting_for.clone()),
+                "meeting_at": status_write.as_ref().and_then(|s| s.meeting_at),
                 "lost_reason": lost_reason,
                 "attempt": outcome.tries,
                 "before": snapshot,

@@ -840,14 +840,28 @@ async fn a_no_answer_status_set_by_hand_is_a_call_and_a_try(pool: PgPool) {
     assert_eq!(retry(&h, p).await, (1, true, false));
     assert_eq!(call_rows(&h, p).await, vec![row("no_answer")]);
 
-    // The same status again says nothing new.
+    // NR again, on the day of the next try: another unanswered call and another try (review,
+    // 22 Dec: as a plain status change the lead stayed in Try again for ever, never parking).
     h.clock.set(h.clock.now() + chrono::Duration::days(2));
     by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
-    assert_eq!(retry(&h, p).await, (1, true, false));
-    assert_eq!(call_rows(&h, p).await.len(), 1);
+    assert_eq!(retry(&h, p).await, (2, true, false));
+    assert_eq!(
+        call_rows(&h, p).await,
+        vec![row("no_answer"), row("no_answer")]
+    );
+    let next_after_two: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select next_try_at from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert!(
+        next_after_two > Some(h.clock.now()),
+        "the next try moved on: {next_after_two:?}"
+    );
 
     // The tries go on across NR and NC, and the fifth parks and asks for a move.
-    for (n, code) in [(2, "NC"), (3, "NR"), (4, "NC"), (5, "NR")] {
+    for (n, code) in [(3, "NC"), (4, "NC"), (5, "NR")] {
         h.clock.set(h.clock.now() + chrono::Duration::days(2));
         by_hand(&h, w.rep_a, p, json!({ "code": code })).await;
         assert_eq!(retry(&h, p).await, (n, n < 5, n == 5), "{code}");
@@ -960,4 +974,64 @@ async fn no_call_is_made_up_without_a_main_number_and_undo_takes_the_call(pool: 
         .unwrap();
     by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
     assert_eq!(call_rows(&h, p).await.len(), 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_date_for_the_same_status_is_not_another_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "CB", "follow_up_on": "2026-12-20" }),
+    )
+    .await;
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "CB", "follow_up_on": "2026-12-24" }),
+    )
+    .await;
+    assert_eq!(call_rows(&h, p).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_actors_own_call_in_the_last_half_hour_counts(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    // The manager's own change a minute later is their call, not the rep's.
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(1));
+    by_hand(&h, w.lead, p, json!({ "code": "NC" })).await;
+    assert_eq!(call_rows(&h, p).await.len(), 2);
+    // Exactly 30 minutes after the rep's call: another call.
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(29));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(call_rows(&h, p).await.len(), 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_outcome_by_hand_leaves_no_call_behind(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    for body in [
+        json!({ "code": "MS" }),
+        json!({ "code": "CB" }),
+        json!({ "code": "NOPE" }),
+    ] {
+        let (st, b) = send(
+            &h,
+            w.rep_a,
+            Method::POST,
+            &format!("/api/sales/people/{p}/status"),
+            Some(body.clone()),
+        )
+        .await;
+        assert!(st.is_client_error(), "{body}: {b}");
+    }
+    assert_eq!(call_rows(&h, p).await.len(), 0);
+    assert_eq!(retry(&h, p).await, (0, false, false));
 }

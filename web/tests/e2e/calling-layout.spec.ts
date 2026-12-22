@@ -518,12 +518,14 @@ test('the open lead no longer in the list: the page says so and Save and next go
 	await openList(page);
 	await expect(rowOf(page, ids[1])).toHaveAttribute('aria-current', 'true');
 	await closeList(page);
-	// The same rep in another tab sets a call-back in a week: the lead leaves Today meanwhile.
+	// Meanwhile the sales manager moves the lead to another SDR in another tab: it leaves this
+	// SDR's Today. (A status set by hand would now count as a call and keep it listed as done.)
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
-	await signInAs(other, f.rep_a.email);
-	const week = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
-	const set = await other.request.post(`/api/sales/people/${ids[1]}/status`, { data: { code: 'CB', follow_up_on: week } });
+	await signInAs(other, f.lead.email);
+	const set = await other.request.post('/api/sales/people/bulk', {
+		data: { ids: [ids[1]], change: { kind: 'owner', user_id: f.rep_b.id } }
+	});
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await ctx.close();
 	await expect(page.getByTestId('queue-gone')).toHaveText("This lead is no longer in today's list.", { timeout: 15_000 });
@@ -531,12 +533,9 @@ test('the open lead no longer in the list: the page says so and Save and next go
 	await expect(rowOf(page, ids[1])).toHaveCount(0);
 	await closeList(page);
 	await expect(count(page)).toHaveCount(0);
-	// Save and next: the first lead not done.
-	await page.getByTestId('log-outcome').click();
-	const form = page.getByTestId('outcome-form');
-	await form.getByTestId('status-CB').click();
-	await form.getByTestId('chip-3 days').click();
-	await form.getByTestId('wrapup-save').click();
+	// The lead is another SDR's now, so this one cannot log an outcome on it: Next goes to the
+	// first lead not done.
+	await page.getByTestId('queue-skip').first().click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[0]}\\?queue=today$`));
 	await openList(page);
 	await expect(rowOf(page, ids[0])).toHaveAttribute('aria-current', 'true');

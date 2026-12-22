@@ -398,3 +398,131 @@ async fn upgrade_words(url: &str) {
     assert!(!asks);
     c.close().await.ok();
 }
+
+// ---------------------------------------------------------------- 0132 to 0134 on live's state
+
+#[tokio::test]
+async fn an_upgrade_from_lives_state_keeps_what_the_studio_has() {
+    let _ = dotenvy::dotenv();
+    let base = std::env::var("MIGRATOR_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("MIGRATOR_DATABASE_URL");
+    let name = format!("xp_live_{}", Uuid::now_v7().simple());
+    let mut server = sqlx::PgConnection::connect(&base).await.unwrap();
+    sqlx::query(&format!("create database \"{name}\" template template0"))
+        .execute(&mut server)
+        .await
+        .unwrap();
+    let url = url_with_db(&base, &name);
+    upgrade_live(&url).await;
+    let _ = sqlx::query(&format!("drop database \"{name}\" with (force)"))
+        .execute(&mut server)
+        .await;
+}
+
+/// (code, label, hidden) of the studio's statuses, in order.
+async fn all_statuses(c: &mut sqlx::PgConnection, studio: Uuid) -> Vec<(String, String, bool)> {
+    sqlx::query_as(
+        "select code, label, hidden from app.sales_statuses where studio_id = $1 \
+         order by position, code",
+    )
+    .bind(studio)
+    .fetch_all(c)
+    .await
+    .unwrap()
+}
+
+async fn upgrade_live(url: &str) {
+    migrate(url, |v| v <= 131).await;
+    let mut c = sqlx::PgConnection::connect(url).await.unwrap();
+    let live = studio_before_0132(&mut c, "Live", "Sales lead", "Fresh unqualified lead").await;
+    // Another studio where somebody already made a "Sales manager" role.
+    let taken = studio_before_0132(&mut c, "Taken", "Sales lead", "Fresh unqualified lead").await;
+    sqlx::query(
+        "insert into app.roles (studio_id, side, name, project_scope, is_builtin, area) \
+         values ($1, 'studio', 'Sales manager', 'all', false, 'sales')",
+    )
+    .bind(taken)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sqlx::query(
+        "delete from app.sales_statuses where studio_id = $1 and code in ('UNKNOWN', 'UNFIT')",
+    )
+    .bind(live)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.sales_statuses set hidden = true \
+         where studio_id = $1 and code in ('NNF', 'IN', 'RE')",
+    )
+    .bind(live)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.sales_people (studio_id, name, status, lane) \
+         values ($1, 'Fresh Lead', 'FU', 'working')",
+    )
+    .bind(live)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let before = all_statuses(&mut c, live).await;
+    c.close().await.unwrap();
+
+    migrate(url, |v| (132..=134).contains(&v)).await;
+
+    let mut c = sqlx::PgConnection::connect(url).await.unwrap();
+    let want: Vec<(String, String, bool)> = before
+        .into_iter()
+        .map(|(code, label, hidden)| match code.as_str() {
+            "FU" => (code, "Fresh Unqualified Lead".into(), hidden),
+            _ => (code, label, hidden),
+        })
+        .collect();
+    assert_eq!(all_statuses(&mut c, live).await, want);
+    let fresh: String = sqlx::query_scalar(
+        "insert into app.sales_people (studio_id, name) values ($1, 'New Lead') returning status",
+    )
+    .bind(live)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(fresh, "FU");
+    assert_eq!(words(&mut c, live).await.0, "Sales manager");
+    assert_eq!(
+        words(&mut c, taken).await.0,
+        "Sales lead",
+        "the name is taken"
+    );
+    let templates: (i64, i64, i64) = sqlx::query_as(
+        "select (select count(*) from app.sales_wa_templates \
+                  where studio_id = $1 and name like 'meeting_reminder%'), \
+                (select count(*) from app.sales_wa_templates \
+                  where studio_id = $1 and name like 'meeting_reminder%' and active), \
+                (select count(*) from app.sales_email_templates \
+                  where studio_id = $1 and name = 'Meeting reminder' and active)",
+    )
+    .bind(live)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(templates, (2, 0, 1));
+    // The words migration run a second time changes nothing.
+    let roles = async |c: &mut sqlx::PgConnection| -> Vec<(Uuid, String)> {
+        sqlx::query_as("select id, name from app.roles order by id")
+            .fetch_all(c)
+            .await
+            .unwrap()
+    };
+    let (roles_once, statuses_once) = (roles(&mut c).await, all_statuses(&mut c, live).await);
+    sqlx::raw_sql(include_str!("../../migrations/0132_words_and_fu.sql"))
+        .execute(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(roles(&mut c).await, roles_once);
+    assert_eq!(all_statuses(&mut c, live).await, statuses_once);
+    c.close().await.ok();
+}
