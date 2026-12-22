@@ -183,7 +183,10 @@ export type NumbersSection = components['schemas']['NumbersSection'];
  *  no section. With no sections, one group with no heading. */
 export function rowGroups(rows: NumbersRow[], sections: NumbersSection[]): { section: NumbersSection | null; rows: NumbersRow[] }[] {
 	if (sections.length === 0) return [{ section: null, rows }];
+	// Each section lists its own rows: a rep's numbers on that market's leads (a rep who worked
+	// both markets is in both). An older server sends only the keys: the rep's whole row.
 	const out: { section: NumbersSection | null; rows: NumbersRow[] }[] = sections.map((section) => {
+		if (section.rows?.length) return { section, rows: section.rows };
 		const keys = new Set(section.keys);
 		return { section, rows: rows.filter((r) => keys.has(r.key)) };
 	});

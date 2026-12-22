@@ -102,6 +102,19 @@ describe('numbers by market', () => {
 		expect(rowGroups(rows, [])).toEqual([{ section: null, rows }]);
 		expect(reportSections(rows, sections).map((s) => s.label)).toEqual(['India', 'International']);
 	});
+	it("lists each section's own rows: a rep's numbers on that market's leads", () => {
+		const both = [
+			{ label: 'India', market: 'india', keys: ['a'], rows: [row({ key: 'a', dials: 3 })], totals: row({ label: 'India total' }) },
+			{ label: 'International', market: 'international', keys: ['a', 'b'], rows: [row({ key: 'a', dials: 1 }), row({ key: 'b', dials: 2 })], totals: row({ label: 'International total' }) }
+		] as never;
+		const g = rowGroups(rows, both);
+		expect(g.map((x) => [x.section?.label ?? null, x.rows.map((r) => `${r.key}:${r.dials}`)])).toEqual([
+			['India', ['a:3']],
+			['International', ['a:1', 'b:2']],
+			[null, ['c:' + rows[2].dials]]
+		]);
+		expect(reportSections(rows, both)[1].rows.map((r) => r.dials)).toEqual([1, 2]);
+	});
 	it('puts the market in the query and names the days', () => {
 		expect(query({ from: 'a', to: 'b', by: 'rep', market: 'india' })).toContain('market=india');
 		expect(query({ from: 'a', to: 'b', by: 'rep', market: '' })).not.toContain('market');

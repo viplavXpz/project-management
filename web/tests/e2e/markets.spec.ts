@@ -407,6 +407,12 @@ test('Numbers by SDR come in a section per market, and the team report says them
 		expect(r.status, r.text).toBe(200);
 	}
 	await signInAs(page, f.lead.email);
+	// The numbers go by the lead's market: Rina's lead becomes International (worked, and Rina
+	// works International, so it stays with her).
+	const rinas = f.people.find((p) => p.owner_id === f.rep_b.id)!;
+	const moved = await call(page, 'POST', `/api/sales/people/${rinas.id}/market`, { market: 'international' });
+	expect(moved.status, moved.text).toBe(200);
+	expect((moved.json as { outcome?: string }).outcome).toBe('stays');
 	await open(page, '/sales/numbers?by=rep');
 	const sections = page.getByTestId('numbers-section');
 	await expect(sections.filter({ hasText: /^India$/ })).toHaveCount(1);
