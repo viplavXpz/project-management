@@ -417,7 +417,9 @@ pub async fn apply(
         let person = SalesPersonId(r.id);
         match change {
             Change::Status(req) => {
-                change_status(conn, actor.user, person, req, now).await?;
+                let change = change_status(conn, actor.user, person, req, now).await?;
+                // A change of many at once is no call with anyone (My numbers).
+                people::mark_no_call(conn, change.timeline_id).await?;
                 written.insert(r.id);
             }
             Change::FollowUp { on, time } => {

@@ -785,6 +785,19 @@ pub async fn restore(
     Ok(())
 }
 
+/// Mark a Status history entry as a change that was not a call with the lead (a bulk change,
+/// a hand-set status with no number or already on record as a call): My numbers
+/// (`app.sales_rep_calls`) does not count it as a call from the rep's phone.
+pub async fn mark_no_call(conn: &mut PgConnection, entry: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_timeline set data = data || '{\"no_call\": true}'::jsonb where id = $1",
+    )
+    .bind(entry)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// The outcome `entry` handed the lead on (parked it, moved it to another rep, asked the closer):
 /// it cannot be undone.
 pub async fn mark_handed_on(conn: &mut PgConnection, entry: Uuid) -> Result<(), sqlx::Error> {
