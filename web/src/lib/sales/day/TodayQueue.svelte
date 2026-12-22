@@ -18,6 +18,7 @@
 	import { replaceState } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import ActionButton from '$lib/ui/ActionButton.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { PHONE } from '$lib/ui/icons';
@@ -199,7 +200,7 @@
 				break;
 			case 'owner':
 				// The row stays where it is (the cell has already shown the new owner), marked "updated".
-				await assignPerson(row, value ? String(value) : null);
+				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Change' }));
 				break;
 			case 'company': {
 				const v = value as CompanyValue;
@@ -238,7 +239,7 @@
 		return out;
 	});
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
-	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done)?.id ?? null));
+	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !r.calls_from)?.id ?? null));
 	const waiting = $derived(wrapUp.pending);
 	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
 	// feedback, 14 Dec).
@@ -248,6 +249,8 @@
 			: '';
 	const detailOf = (r: TodayRow) =>
 		r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : [nextOf(r), rowDetail(r, zone)].filter(Boolean).join(' · ');
+	// Held back for the lead's calling hours: muted, its reason says from when.
+	const held = (r: TodayRow) => !r.done && !!r.calls_from;
 	const act = (r: TodayRow) => actionHref(r, repZone.today());
 </script>
 
@@ -281,7 +284,7 @@
 
 {#snippet phoneRow(r: TodayRow)}
 	{#if firstIn.has(r.id)}<h2 class="heading">{r.section.label}</h2>{/if}
-	<div class="prow" data-testid={r.inside_hours ? 'today-row' : 'today-row-outside'}>
+	<div class="prow" class:held={held(r)} data-held={held(r) ? 'true' : undefined} data-testid={r.inside_hours ? 'today-row' : 'today-row-outside'}>
 		<div class="line1">
 			{#if readonly}<span class="who">{r.name}</span>{:else}<a class="who" href={queueHref(r.id)}>{r.name}</a>{/if}
 			{#if !r.done && rowDate(r.reason)}<span class="when">{rowDate(r.reason)}</span>{/if}
@@ -304,6 +307,7 @@
 		noun="leads"
 		singular="lead"
 		rowHref={readonly ? undefined : (r) => queueHref(r.id)}
+		rowHeld={held}
 		selectable={false}
 		sortable={false}
 		{editable}
@@ -379,6 +383,9 @@
 		min-height: 56px;
 		padding-block: var(--space-2);
 		border-bottom: 1px solid var(--border);
+	}
+	.prow.held .who {
+		color: var(--text-2);
 	}
 	.line1 {
 		grid-area: one;

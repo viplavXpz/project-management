@@ -111,6 +111,7 @@
 		onedit,
 		sectionOf,
 		rowNote,
+		rowHeld,
 		viewbar,
 		rowActions,
 		actionsWidth = 0,
@@ -152,6 +153,8 @@
 		sectionOf?: (row: Row) => Section | null;
 		/** A few words beside the name ("updated"). */
 		rowNote?: (row: Row) => string | null | undefined;
+		/** A row held back for now: drawn muted and marked `data-held`. */
+		rowHeld?: (row: Row) => boolean;
 		/** At the right of the chips: "Save changes / Discard" of a changed view. Pass it only while the view is changed. */
 		viewbar?: Snippet;
 		/** The last cell of each row, outside the view (Today's Call button). Give its width. */
@@ -751,6 +754,7 @@
 							style:height={`${ROW}px`}
 							style:grid-template-columns={template}
 							data-testid="table-row"
+							data-held={rowHeld?.(row) ? 'true' : undefined}
 						>
 							{#if selectable}
 								<div class="tick" role="gridcell">
@@ -840,6 +844,10 @@
 </div>
 
 <style>
+	[data-held] .cell:not(.act),
+	[data-held] .cell :global(a) {
+		color: var(--text-2);
+	}
 	.table {
 		display: grid;
 		gap: var(--space-3);

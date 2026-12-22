@@ -1,6 +1,7 @@
 import { adminGet } from '$lib/admin/load';
 import type { ImportPersonLine, ImportView, ReviewItem } from '$lib/sales/imports/types';
 import type { FetchView } from '$lib/sales/imports/apollo-fetch';
+import type { Market } from '$lib/sales/market';
 import type { PageServerLoad } from './$types';
 
 /** One import: progress, the rows waiting for a decision, and the people it made. */
@@ -10,7 +11,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, depends }) 
 	const job = await adminGet<ImportView>(fetch, request, `/api/sales/imports/${params.id}`);
 	const review =
 		job && job.review_open > 0
-			? await adminGet<{ items: ReviewItem[]; safe_count?: number }>(fetch, request, `/api/sales/imports/${params.id}/review`)
+			? await adminGet<{ items: ReviewItem[]; safe_count?: number; market?: Market | null }>(fetch, request, `/api/sales/imports/${params.id}/review`)
 			: null;
 	const people = await adminGet<{ items: ImportPersonLine[]; next_cursor: string | null }>(
 		fetch,
@@ -27,6 +28,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, depends }) 
 		job: job as ImportView,
 		review: review?.items ?? [],
 		safeCount: review?.safe_count ?? 0,
+		reviewMarket: review?.market ?? job?.market ?? null,
 		people: people?.items ?? [],
 		nextCursor: people?.next_cursor ?? null
 	};

@@ -37,6 +37,8 @@ async function check(page: Page) {
 	await page.getByTestId('import-file').setInputFiles(SHEET);
 	await page.getByTestId('import-check').click();
 	await expect(page.getByTestId('import-check-step')).toBeVisible();
+	// A sheet has no market of its own: Start waits for one.
+	await page.getByLabel('India', { exact: true }).check();
 }
 
 test('the lead uploads the sheet, checks the columns, starts, and watches it finish', async ({ page }) => {

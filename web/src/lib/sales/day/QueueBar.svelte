@@ -82,6 +82,8 @@
 										href={queueHref(r.id)}
 										class="row"
 										class:done={r.done}
+										class:held={r.held && !r.done}
+										data-held={r.held && !r.done ? 'true' : undefined}
 										aria-current={r.id === current ? 'true' : undefined}
 										onclick={() => (listOpen = false)}
 										data-testid="queue-row"
@@ -217,6 +219,7 @@
 	.row[aria-current='true'] {
 		background: var(--surface-3);
 	}
+	.row.held .name,
 	.row.done .name {
 		color: var(--text-2);
 	}

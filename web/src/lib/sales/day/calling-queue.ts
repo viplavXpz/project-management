@@ -9,7 +9,7 @@
  * called now stays where it was, ticked; a lead that left the list (moved to another rep, parked,
  * called by a colleague covering) leaves the column.
  */
-import { queueSections } from './today';
+import { queueSections, splitCalls } from './today';
 
 export interface QueueRow {
 	/** The person's id. */
@@ -20,6 +20,8 @@ export interface QueueRow {
 	section: string;
 	/** Called today (or its outcome saved here). */
 	done: boolean;
+	/** Outside the lead's calling hours: shown muted, never offered as the next one. */
+	held?: boolean;
 	/** Why this lead is due, short, for the right of the row: "11:30 am" (a timed call-back),
 	 *  "try 2 of 5", "2 days late". Missing for a fresh lead (the heading says so) and a done one. */
 	reason?: string;
@@ -29,7 +31,11 @@ export interface QueueRow {
  *  is "try 2 of 5", "today" is "Today"; "new" says nothing (the "Fresh" heading does); who the rep
  *  covers for is left to the table. */
 export function queueReason(reason: string | null | undefined): string {
-	const bare = (reason ?? '').replace(/\s*·\s*covering for .+$/, '').trim();
+	const { rest, calls } = splitCalls((reason ?? '').replace(/\s*·\s*covering for [^·]+/, '').trim());
+	return [shortReason(rest), calls].filter(Boolean).join(' · ');
+}
+
+function shortReason(bare: string): string {
 	// "Replied on WhatsApp 1 day ago" under the Replied heading: "WhatsApp, 1 day ago".
 	const replied = /^Replied (?:on WhatsApp|by email) (.+)$/.exec(bare);
 	if (replied) return `${bare.includes('WhatsApp') ? 'WhatsApp' : 'email'}, ${replied[1]}`;
@@ -54,7 +60,7 @@ export const QUEUE_TODAY = 'today';
 export const QUEUE_FOLD_KEY = 'xp.queue.folded';
 export const DONE_HEADING = 'Done today';
 
-type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null };
+type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null; calls_from?: string | null };
 type Listed = {
 	sections: { key: string; label: string; total: number; items: Item[] }[];
 	done_today?: Item[];
@@ -70,7 +76,7 @@ export function queueOf(today: Listed): QueueRow[] {
 			if (listed.has(i.person_id)) continue;
 			listed.add(i.person_id);
 			const why = called.has(i.person_id) ? '' : queueReason(i.reason);
-			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id), ...(why ? { reason: why } : {}) });
+			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id), ...(why ? { reason: why } : {}), ...(i.calls_from && !called.has(i.person_id) ? { held: true } : {}) });
 		}
 	}
 	for (const d of today.done_today ?? []) {
@@ -84,7 +90,7 @@ export function queueOf(today: Listed): QueueRow[] {
 /** Where `id` is in the queue and who comes next. */
 export function position(queue: QueueRow[], id: string): QueuePosition {
 	const at = queue.findIndex((r) => r.id === id);
-	const open = (r: QueueRow) => !r.done && r.id !== id;
+	const open = (r: QueueRow) => !r.done && !r.held && r.id !== id;
 	const after = at >= 0 ? queue.slice(at + 1) : queue;
 	const before = at >= 0 ? queue.slice(0, at) : [];
 	return { index: at + 1, total: queue.length, next: after.find(open) ?? before.find(open) ?? null };
@@ -125,7 +131,7 @@ export function mergeQueue(
 	const out: QueueRow[] = [];
 	for (const p of prev) {
 		const f = byId.get(p.id);
-		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, done: f.done || saved.has(p.id) });
+		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, held: f.held, done: f.done || saved.has(p.id) });
 		else if (saved.has(p.id)) out.push({ ...p, done: true });
 		else if (keep.has(p.id)) out.push(p);
 	}

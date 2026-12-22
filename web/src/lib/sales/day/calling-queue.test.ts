@@ -207,3 +207,13 @@ describe('a Today row follows its next action (CRM feedback, 14 Dec)', () => {
 		expect(actionHref({ id: 'p1', follow_up_on: null }, today).label).toBe('Call');
 	});
 });
+
+describe('a lead held for calling hours', () => {
+	const listed = today([{ key: 'fresh', items: [item('a'), { ...item('b'), reason: 'new', calls_from: '2026-12-23T09:00:00Z' } as never, item('c')] }]);
+	it('is listed, muted, and never offered next', () => {
+		const q = queueOf(listed);
+		expect(q.map((r) => !!r.held)).toEqual([false, true, false]);
+		expect(position(q, 'a').next?.id).toBe('c');
+		expect(position(q, 'c').next?.id).toBe('a');
+	});
+});

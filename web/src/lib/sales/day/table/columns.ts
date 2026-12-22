@@ -8,17 +8,17 @@
 import { dayAndClock } from '$lib/format';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import { type PersonRow, type PeopleContext, peopleColumns } from '$lib/sales/people/table/columns';
-import { showTheirTime } from '../today';
+import { showTheirTime, splitCalls } from '../today';
 import { waitingWords } from '$lib/sales/people/next-action';
 import type { TodayRow } from './rows';
 
 /** "attempt 3 of 4" reads "try 3 of 4"; "today" reads "Today"; who the rep covers for stays. */
 export function whyNow(reason: string): string {
 	const covering = /\s*·\s*(covering for .+)$/.exec(reason)?.[1];
-	const bare = reason.replace(/\s*·\s*covering for .+$/, '').trim();
+	const { rest: bare, calls } = splitCalls(reason.replace(/\s*·\s*covering for [^·]+/, '').trim());
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(bare);
 	const word = attempt ? `try ${attempt[1]} of ${attempt[2]}` : bare === 'new' ? 'New lead' : bare === 'today' ? 'Today' : bare;
-	return [word, covering].filter(Boolean).join(' · ');
+	return [word, splitCalls(covering ?? '').rest, calls].filter(Boolean).join(' · ');
 }
 
 /** The Why now cell (review 8.8): the reason, then what the follow-up is (Email, WhatsApp) and

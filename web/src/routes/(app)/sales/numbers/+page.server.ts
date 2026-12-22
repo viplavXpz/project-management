@@ -40,6 +40,9 @@ export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
 	const by = (team && CUTS.includes(asked) ? asked : 'week') as By;
 	const repId = team ? (url.searchParams.get('rep_id') ?? '') : '';
 
+	const askedMarket = url.searchParams.get('market') ?? '';
+	const market = team && (askedMarket === 'india' || askedMarket === 'international') ? askedMarket : '';
+
 	const period = PERIODS.find((p) => p === url.searchParams.get('period')) ?? 'week';
 	const own = new URLSearchParams();
 	if (repId) own.set('rep_id', repId);
@@ -53,12 +56,12 @@ export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
 
 	const [rep, numbers, everyone] = await Promise.all([
 		!team || repId ? get(`/api/sales/numbers/rep?${own}`) : null,
-		team ? get(`/api/sales/numbers?${query({ from, to, by, repId })}`) : null,
+		team ? get(`/api/sales/numbers?${query({ from, to, by, repId, market })}`) : null,
 		// Who can be picked: by rep, everyone who takes leads is listed.
 		team ? get(`/api/sales/numbers?${query({ from: istToday(), to: istToday(), by: 'rep' })}`) : null
 	]);
 	const reps = ((everyone as NumbersResponse | null)?.rows ?? [])
 		.filter((r) => r.key)
 		.map((r) => ({ value: r.key, label: r.label }));
-	return { rep: rep as RepNumbers | null, numbers: numbers as NumbersResponse | null, reps, period, from, to, by, repId };
+	return { rep: rep as RepNumbers | null, numbers: numbers as NumbersResponse | null, reps, period, from, to, by, repId, market };
 };

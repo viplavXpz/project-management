@@ -4,13 +4,15 @@
 	 *  was topped up; and the banner when the sales lead is looking at a rep's day. */
 	import { addedLine, goalLine, progressPercent, readyLine, viewingLine } from './today';
 
-	let { called, target, waiting = null, viewing = null, added = 0 }: {
+	let { called, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
 		called: number;
 		target: number;
 		waiting?: number | null;
 		viewing?: string | null;
 		/** People listed since the page last read Today (a top-up, a hand-over). */
 		added?: number;
+		/** "No fresh International leads left": the hand-out found the SDR's market empty. */
+		noneLeft?: string | null;
 	} = $props();
 </script>
 
@@ -30,6 +32,9 @@
 	</span>
 </span>
 <span class="added" role="status" data-testid="today-added">{addedLine(added)}</span>
+{#if noneLeft}
+	<span class="none" role="status" data-testid="none-left">{noneLeft}. The sales manager has been told.</span>
+{/if}
 {#if viewing}
 	<span class="viewing" role="status" data-testid="today-viewing">{viewingLine(viewing)}. Read only.</span>
 {/if}
@@ -71,6 +76,12 @@
 		margin: 0;
 	}
 	.added {
+		display: block;
+		width: fit-content;
+		margin-top: var(--space-1);
+		color: var(--text-strong);
+	}
+	.none {
 		display: block;
 		width: fit-content;
 		margin-top: var(--space-1);

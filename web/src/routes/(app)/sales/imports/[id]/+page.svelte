@@ -61,7 +61,7 @@
 {/if}
 
 {#if data.job.review_open > 0}
-	<ReviewQueue importId={data.job.id} items={data.review} open={data.job.review_open} safeCount={data.safeCount} />
+	<ReviewQueue importId={data.job.id} items={data.review} open={data.job.review_open} safeCount={data.safeCount} market={data.reviewMarket} />
 {/if}
 
 <div id="import-people">

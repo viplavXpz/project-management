@@ -9,6 +9,8 @@
 	import ListOrder from '$lib/sales/imports/ListOrder.svelte';
 	import MappingFold from '$lib/sales/imports/MappingFold.svelte';
 	import PreviewCounts from '$lib/sales/imports/PreviewCounts.svelte';
+	import MarketChoice from '$lib/sales/imports/MarketChoice.svelte';
+	import type { Market } from '$lib/sales/market';
 	import { canStart, mappingErrors } from '$lib/sales/imports/mapping';
 	import type { Counts, ImportPreview, ImportRecount, Mapping } from '$lib/sales/imports/types';
 
@@ -19,6 +21,8 @@
 	let mapping = $state<Mapping>([]);
 	let keep = $state(false);
 	let listName = $state('');
+	let market = $state<Market | ''>('');
+	let marketMissing = $state(false);
 	let counts = $state<Counts | null>(null);
 	let problems = $state<string[]>([]);
 	let summary = $state<string[]>([]);
@@ -35,6 +39,8 @@
 		mapping = p.columns.map((c) => c.target);
 		keep = false;
 		listName = p.suggested_list_name;
+		market = p.suggested_market ?? '';
+		marketMissing = false;
 		counts = p.counts;
 		summary = p.summary ?? [];
 		problems = p.problems;
@@ -73,10 +79,15 @@
 
 	async function start() {
 		if (!preview || !ready) return;
+		const chosen = market;
+		if (!chosen) {
+			marketMissing = true;
+			return;
+		}
 		busy = true;
 		message = '';
 		const r = await result<{ id: string }>(() =>
-			startImport(fetch, preview!.token, listName, isFile ? mapping : null, keep)
+			startImport(fetch, preview!.token, listName, isFile ? mapping : null, keep, chosen)
 		);
 		busy = false;
 		if (r.ok) await goto(`/sales/imports/${r.data.id}`);
@@ -112,6 +123,7 @@
 				<input class="input" type="text" maxlength="120" bind:value={listName} {...a.input} data-testid="import-list-name" />
 			{/snippet}
 		</Field>
+		<MarketChoice bind:value={market} suggested={preview.suggested_market ?? null} missing={marketMissing && !market} />
 		<div id="import-why">
 			{#each mappingProblems as p (p)}<p class="err" role="alert">{p}</p>{/each}
 		</div>

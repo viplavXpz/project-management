@@ -2,6 +2,8 @@
 	/** The Numbers page's controls: the days, how to cut them, and the CSV of the same cut. */
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import { marketOptions } from '../market';
 	import { istToday } from '$lib/format';
 	import { CUTS, PRESETS, presetOf, presetRange, query, rangeOk, type By, type Preset } from './numbers';
 
@@ -9,6 +11,7 @@
 		from = $bindable(''),
 		to = $bindable(''),
 		by = $bindable<By>('week'),
+		market = $bindable(''),
 		repId = '',
 		canCut = true,
 		onchange
@@ -16,6 +19,8 @@
 		from?: string;
 		to?: string;
 		by?: By;
+		/** '' is all markets. Offered to whoever sees the team. */
+		market?: string;
 		/** Only this rep (the lead opens it from a row, or leaves it empty for the team). */
 		repId?: string;
 		/** A rep sees their own numbers by week; there is no cut to choose. */
@@ -29,7 +34,7 @@
 	});
 
 	const valid = $derived(rangeOk(from, to));
-	const csv = $derived(`/api/sales/numbers.csv?${query({ from, to, by, repId })}`);
+	const csv = $derived(`/api/sales/numbers.csv?${query({ from, to, by, repId, market })}`);
 
 	const today = istToday();
 	const preset = $derived(presetOf(from, to, today));
@@ -68,6 +73,22 @@
 		</div>
 	</div>
 	{#if canCut}
+		<div class="cell market">
+			<Field label="Market" width="full">
+				{#snippet children(a)}
+					<Select
+						value={market || 'all'}
+						options={[{ value: 'all', label: 'All markets' }, ...marketOptions()]}
+						testid="numbers-market"
+						{...a.kit}
+						onValueChange={(v) => {
+							market = v === 'all' ? '' : v;
+							if (valid) onchange();
+						}}
+					/>
+				{/snippet}
+			</Field>
+		</div>
 		<!-- The cuts are in plain sight: Week and Rep first, as buttons (nobody has to open a list to
 		     find "by rep"). -->
 		<div class="cell cut" role="group" aria-label="Cut by">
@@ -102,6 +123,9 @@
 	.days {
 		flex: 0 1 22rem;
 	}
+	.market {
+		flex: 0 1 12rem;
+	}
 	.cut {
 		display: grid;
 		gap: var(--space-1);
@@ -124,6 +148,7 @@
 	}
 	@media (max-width: 767px) {
 		.days,
+		.market,
 		.cut {
 			flex: 1 1 100%;
 		}

@@ -1,11 +1,14 @@
 /** Calls of the imports screens (the browser's `fetch`; the server loads use `api` directly). */
 
 import { api, postJson, sendJson } from '$lib/api/client';
+import type { components } from '$lib/api/schema';
+import type { Market } from '../market';
 import { NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 import { IMPORT_MESSAGES } from './messages';
 import type { Counts, Decision, ImportPreview, ImportRecount, Mapping } from './types';
 
 type Fetch = typeof fetch;
+type ListMarketBody = components['schemas']['ListMarketBody'];
 
 /** A refusal as a plain sentence. */
 export async function refusal(res: Response): Promise<string> {
@@ -53,14 +56,20 @@ export const startImport = (
 	token: string,
 	listName: string,
 	mapping: Mapping | null,
-	keepWithoutNumber: boolean
+	keepWithoutNumber: boolean,
+	market: Market
 ) =>
 	postJson(f, '/api/sales/imports', {
 		token,
 		list_name: listName.trim() || null,
 		mapping,
-		keep_without_number: keepWithoutNumber
+		keep_without_number: keepWithoutNumber,
+		market
 	});
+
+/** Change a list's market (with `dry_run`, only count what would happen). */
+export const setListMarket = (f: Fetch, id: string, body: ListMarketBody) =>
+	postJson(f, `/api/sales/lists/${id}/market`, body);
 
 export const undoImport = (f: Fetch, id: string) =>
 	postJson(f, `/api/sales/imports/${id}/undo`, {});

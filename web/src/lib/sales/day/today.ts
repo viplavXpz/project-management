@@ -15,15 +15,26 @@ export function viewingLine(name: string): string {
 }
 
 type Listed = {
-	sections: { total: number; items: { person_id: string }[] }[];
+	sections: { total: number; items: { person_id: string; calls_from?: string | null }[] }[];
 	target: number;
 	called_today?: number;
 };
 
-/** The first person to call ("Start calling"), or null when the day is empty. */
+/** The first person to call ("Start calling"), or null when the day is empty. A row held back
+ *  for the lead's calling hours is skipped. */
 export function firstPerson(today: Listed): string | null {
-	for (const s of today.sections) if (s.items.length) return s.items[0].person_id;
+	for (const s of today.sections) {
+		const open = s.items.find((i) => !i.calls_from);
+		if (open) return open.person_id;
+	}
 	return null;
+}
+
+/** A reason without the "calls from 14:30 your time" a held row ends with, and that part. */
+export function splitCalls(reason: string): { rest: string; calls: string } {
+	const calls = /calls from [^·]*?your time/.exec(reason)?.[0] ?? '';
+	const rest = calls ? reason.replace(/\s*·?\s*calls from [^·]*?your time/, '').replace(/^\s*·\s*/, '').trim() : reason;
+	return { rest, calls };
 }
 
 /** Fewer people listed (not yet called) plus already called today than the target: time to ask
@@ -147,8 +158,8 @@ export function doneLine(d: { status_label?: string | null; follow_up_on?: strin
 
 /** The first person in the queue other than `current`: where Save and next goes after an outcome
  *  logged by hand (the server only says "next" for the wrap-up of a call). */
-export function nextAfter(today: { sections: { items: { person_id: string }[] }[] }, current: string): string | null {
-	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current) return i.person_id;
+export function nextAfter(today: { sections: { items: { person_id: string; calls_from?: string | null }[] }[] }, current: string): string | null {
+	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current && !i.calls_from) return i.person_id;
 	return null;
 }
 
@@ -175,7 +186,7 @@ function bareReason(reason: string): string {
 /** The column that says when: "2 days late", "Today", "3:30 pm". Empty for a lead nobody has
  *  called ("new" repeats the heading) and for a try (the detail says "try 2 of 5"). */
 export function rowDate(reason: string): string {
-	const r = bareReason(reason);
+	const r = splitCalls(bareReason(reason)).rest;
 	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r) || r.startsWith('Replied ')) return '';
 	return r === 'today' ? 'Today' : r;
 }
@@ -187,7 +198,7 @@ export function rowDate(reason: string): string {
  * working hours says so. Nothing is invented: what is not known is left out.
  */
 export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()): string {
-	const reason = bareReason(row.reason);
+	const { rest: reason, calls } = splitCalls(bareReason(row.reason));
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(reason);
 	const fresh = reason === 'new';
 	const mine = localTime(repZone, now);
@@ -195,7 +206,7 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		? `${row.local_time} their time${row.inside_hours ? '' : ', outside working hours'}`
 		: '';
 	const note = lastNoteLine(row.last_note, 90);
-	const covering = COVERING.exec(row.reason)?.[1] ?? '';
+	const covering = splitCalls(COVERING.exec(row.reason)?.[1] ?? '').rest;
 	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
 	const replied = reason.startsWith('Replied ') ? reason : '';
 	const parts = replied
@@ -203,7 +214,7 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
-	return parts.filter(Boolean).join(' · ');
+	return [calls, ...parts].filter(Boolean).join(' · ');
 }
 
 /** Whether Today asks for fresh leads when it opens: a rep who takes leads and whose day is short,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMNS, HELP, cells, countLine, cutLabel, groupName, isoWeekMonday, per100, query, rangeOk, rate, rowLabel, shortDay, startsLine, talk } from './numbers';
+import { daysLabel, reportSections, rowGroups, COLUMNS, HELP, cells, countLine, cutLabel, groupName, isoWeekMonday, per100, query, rangeOk, rate, rowLabel, shortDay, startsLine, talk } from './numbers';
 
 const row = (over: Record<string, unknown> = {}) =>
 	({ key: 'k', label: 'K', dials: 10, people_called: 8, pickups: 2, pickup_rate: 0.2, talk_minutes: 5, meetings: 1, discovery_done: 0, onboarded: 0, not_going_ahead: 0, ...over }) as never;
@@ -84,5 +84,28 @@ describe('plain week labels and the key columns (screen review 09, Numbers 2 and
 		expect(COLUMNS.filter((c) => c.key).map((c) => c.label)).toEqual(['Calls', 'Pick-ups', 'Pick-up rate', 'Meetings']);
 		expect(cells(row()).filter((c) => c.key)).toHaveLength(4);
 		expect(Object.keys(HELP)).not.toContain('Dials');
+	});
+});
+
+describe('numbers by market', () => {
+	const rows = [row({ key: 'a' }), row({ key: 'b' }), row({ key: 'c' })];
+	const sections = [
+		{ label: 'India', market: 'india', keys: ['a'], totals: row({ label: 'India total' }) },
+		{ label: 'International', market: 'international', keys: ['b'], totals: row({ label: 'International total' }) }
+	] as never;
+	it('groups the rep rows by section, leaving none out', () => {
+		expect(rowGroups(rows, sections).map((g) => [g.section?.label ?? null, g.rows.map((r) => r.key)])).toEqual([
+			['India', ['a']],
+			['International', ['b']],
+			[null, ['c']]
+		]);
+		expect(rowGroups(rows, [])).toEqual([{ section: null, rows }]);
+		expect(reportSections(rows, sections).map((s) => s.label)).toEqual(['India', 'International']);
+	});
+	it('puts the market in the query and names the days', () => {
+		expect(query({ from: 'a', to: 'b', by: 'rep', market: 'india' })).toContain('market=india');
+		expect(query({ from: 'a', to: 'b', by: 'rep', market: '' })).not.toContain('market');
+		expect(daysLabel('2026-12-07', '2026-12-07')).toBe('7 Dec');
+		expect(daysLabel('2026-12-07', '2026-12-13')).toBe('7 Dec to 13 Dec');
 	});
 });

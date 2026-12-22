@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { move } from './order';
+import { marketHint, mergeMarketLine, misfitLine } from './counts';
+import { listDetail, listMarketBody, move, takersFor } from './order';
 
 describe('ordering lists', () => {
 	it('up_and_down_move_one_place_and_stop_at_the_ends', () => {
@@ -8,5 +9,42 @@ describe('ordering lists', () => {
 		expect(move(['a', 'b', 'c'], 0, -1)).toEqual(['a', 'b', 'c']);
 		expect(move(['a', 'b', 'c'], 2, 1)).toEqual(['a', 'b', 'c']);
 		expect(move(['a'], 0, 1)).toEqual(['a']);
+	});
+});
+
+describe('the lists and their markets', () => {
+	const list = { people: 3, unassigned: 1, called: 2, meetings: 0 };
+	it('says_each_lists_market_and_the_leads_of_another', () => {
+		expect(listDetail({ ...list, market: 'india', other_market: 0 })).toBe('India · 3 people, 1 waiting for a rep, 2 called, 0 in meetings');
+		expect(listDetail({ ...list, market: 'international', other_market: 2 })).toMatch(/^International · .*, 2 of another market$/);
+	});
+	it('offers_the_new_markets_sdrs_and_the_sales_manager', () => {
+		const reps = [
+			{ user_id: '1', name: 'Asha', market: 'india' as const, is_lead: false },
+			{ user_id: '2', name: 'Ben', market: 'international' as const, is_lead: false },
+			{ user_id: '3', name: 'Lena', market: null, is_lead: true }
+		];
+		expect(takersFor(reps, 'international').map((r) => r.user_id)).toEqual(['2', '3']);
+	});
+	it('sends_who_takes_them_only_when_the_leads_move_and_some_were_worked', () => {
+		expect(listMarketBody('international', 4, true, 2, 'r1')).toEqual({ market: 'international', move_leads: true, to: 'r1' });
+		expect(listMarketBody('international', 4, false, 2, 'r1')).toEqual({ market: 'international', move_leads: false, to: null });
+		expect(listMarketBody('india', 4, true, 0, 'r1')).toEqual({ market: 'india', move_leads: true, to: null });
+		expect(listMarketBody('india', 0, false, 0, '')).toEqual({ market: 'india', move_leads: true, to: null });
+	});
+});
+
+describe('the words of an import about markets', () => {
+	it('flags_the_leads_that_do_not_fit', () => {
+		expect(misfitLine(3, 'international')).toBe('3 leads have a number or country outside International. They stay in the list.');
+		expect(misfitLine(1, 'india')).toBe('1 lead has a number or country outside India. It stays in the list.');
+	});
+	it('says_what_a_merge_keeps_when_the_markets_differ', () => {
+		expect(mergeMarketLine('international', 'india')).toEqual({ lead: 'This lead: India', keeps: 'Merged, the lead keeps India.' });
+		expect(mergeMarketLine('india', 'india')).toEqual({ lead: 'This lead: India', keeps: '' });
+	});
+	it('hints_at_a_suggested_market_or_asks', () => {
+		expect(marketHint('india')).toBe("Suggested from the leads' countries. You can change it.");
+		expect(marketHint(null)).toBe('Choose the market of this list.');
 	});
 });

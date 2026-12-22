@@ -35,6 +35,8 @@ interface More {
 	waiting_for?: string | null;
 	/** A row of Replied: the channel of the newest reply (D1). */
 	replied_on?: string | null;
+	/** Outside calling hours: when the lead can next be called (22 Dec 2026). */
+	calls_from?: string | null;
 	tries?: number | null;
 	last_activity_at?: string | null;
 	last_call_at?: string | null;
