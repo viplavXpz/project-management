@@ -23,6 +23,9 @@
 	initialFocus={() => cancelButton}
 >
 	{#if confirmState.current}
+		{#if confirmState.current.note}
+			<p class="note" data-testid={confirmState.current.note.testid}>{confirmState.current.note.text}</p>
+		{/if}
 		{#if confirmState.current.items?.length}
 			{#if confirmState.current.itemsLabel}
 				<p class="items-label" id="confirm-items-label">{confirmState.current.itemsLabel}</p>
@@ -45,6 +48,7 @@
 				class="btn"
 				class:danger={confirmState.current.danger}
 				onclick={() => finish(true)}
+				data-testid={confirmState.current.confirmTestid}
 			>
 				{confirmState.current.confirmLabel}
 			</button>
@@ -53,6 +57,10 @@
 </Dialog>
 
 <style>
+	.note {
+		font-weight: 600;
+		color: var(--text-strong);
+	}
 	.items-label {
 		margin-bottom: var(--space-1);
 		font-weight: 600;

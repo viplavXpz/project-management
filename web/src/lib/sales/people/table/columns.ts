@@ -9,6 +9,7 @@
 import { instantDay, rowDay } from '$lib/format';
 import { waitingWords } from '../next-action';
 import { localTime } from '../local-time';
+import { marketLabel, marketOptions, type Market } from '$lib/sales/market';
 import type { PersonItem, StatusDef } from '../types';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import type { Option } from '$lib/ui/types';
@@ -34,6 +35,8 @@ export interface PersonRow extends PersonItem {
 	email_opt_out?: boolean;
 	status_code?: string;
 	status_label?: string;
+	market?: Market | null;
+	market_fit?: boolean | null;
 }
 
 /** What the Status editor saves and what an Undo sends back. */
@@ -181,7 +184,7 @@ export const isLate = (row: Pick<PersonRow, 'follow_up_on' | 'lane'>, today: str
 type Def = ColumnDef<PersonRow>;
 type Spec = Pick<Def, 'id' | 'label' | 'kind' | 'width' | 'minWidth'> & Partial<Def>;
 
-/** The 27 People columns of the contract, with the page's rights applied. */
+/** The 28 People columns of the contract, with the page's rights applied. */
 export function peopleColumns(ctx: PeopleContext): Def[] {
 	const labelOf = (opts: Option[] | undefined, v: unknown) => opts?.find((o) => o.value === String(v ?? ''))?.label ?? '';
 	const base = (s: Spec): Def => ({ sortable: true, filterable: true, editable: false, ...s });
@@ -364,9 +367,12 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 		edit({ id: 'linkedin', label: 'LinkedIn', kind: 'text', width: 200, minWidth: 120, field: 'linkedin_url' }),
 		edit({ id: 'location', label: 'Location', kind: 'text', width: 170, minWidth: 110 }),
 		edit({ id: 'time_zone', label: 'Time zone', kind: 'text', width: 160, minWidth: 110 }),
+		// Changed on the lead's page ("Change market…"), never in a cell.
+		base({ id: 'market', label: 'Market', kind: 'choice', width: 130, minWidth: 100, options: marketOptions(), value: (r) => r.market ?? '', text: (r) => (r.market ? marketLabel(r.market) : '') }),
 		// Filter-only (contract 1.1): offered in "Filter by…", never a column.
 		base({ id: 'has_email', label: 'Has email', kind: 'yes_no', width: 120, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: (r) => (r.email ? 'Yes' : '') }),
-		base({ id: 'has_number', label: 'Has number', kind: 'yes_no', width: 120, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: (r) => (r.main_phone ? 'Yes' : '') })
+		base({ id: 'has_number', label: 'Has number', kind: 'yes_no', width: 120, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: (r) => (r.main_phone ? 'Yes' : '') }),
+		base({ id: 'market_fit', label: 'Fits its market', kind: 'yes_no', width: 140, minWidth: 100, sortable: false, filterable: true, filterOnly: true, text: (r) => yesNo(r.market_fit ?? undefined) })
 	);
 	return list;
 }

@@ -45,3 +45,19 @@ describe('moving people by hand', () => {
 		expect(ownerText({})).toBe('Unassigned');
 	});
 });
+
+describe('markets', () => {
+	const reps = [
+		{ user_id: 'a', name: 'Asha', market: 'india' as const },
+		{ user_id: 'r', name: 'Ravi', market: 'international' as const }
+	];
+
+	it('lists the leads’ market first, each with its market', () => {
+		expect(moveOptions(reps, 'international').map((o) => o.label)).toEqual(['Ravi · International', 'Asha · India', 'Nobody (unassigned)']);
+	});
+
+	it('sends other_market_ok only once confirmed', () => {
+		expect(assignBody({ personIds: ['p'] }, 'a')).not.toHaveProperty('other_market_ok');
+		expect(assignBody({ personIds: ['p'] }, 'a', true).other_market_ok).toBe(true);
+	});
+});

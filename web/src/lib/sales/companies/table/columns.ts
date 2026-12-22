@@ -9,6 +9,7 @@ import type { ColumnDef } from '$lib/ui/table/columns';
 import type { Option } from '$lib/ui/types';
 import { instantDay, rowDay } from '$lib/format';
 import type { CompanyItem } from '$lib/sales/people/types';
+import { marketOptions } from '$lib/sales/market';
 
 /** A company row as the table holds it: the list's fields, and the table's additions (all optional, so the previous API still fills the page). */
 export interface CompanyRow extends CompanyItem {
@@ -170,7 +171,9 @@ export function companyColumns(o: CompanyColumnOptions): ColumnDef<CompanyRow>[]
 			minWidth: 110,
 			field: 'added_at',
 			text: (c) => dayText(c.added_at)
-		}
+		},
+		// Filter-only: the companies with at least one lead in that market (a company has none).
+		{ id: 'market', label: 'Market', kind: 'choice', sortable: false, filterable: server, editable: false, filterOnly: true, width: 130, minWidth: 100, options: marketOptions() }
 	);
 	return cols;
 }

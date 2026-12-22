@@ -38,6 +38,10 @@
 	import { canBook, meetingPreset as presetOf } from '$lib/sales/google/book-meeting';
 	import { emailBrochure as brochureState } from '$lib/sales/google/brochure';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
+	import MarketDialog from '$lib/sales/people/MarketDialog.svelte';
+	import { callingHoursWarning, dialText, inBrowserCountries, insideCallingHours, marketLabel, marketOfPhone } from '$lib/sales/market';
+	import { leadZone, localTime } from '$lib/sales/people/local-time';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
@@ -88,6 +92,7 @@
 	const canSeeAll = $derived((data.me.sales_caps ?? []).includes('sales.see_all'));
 	const canMove = $derived(canAssign(data.me));
 	let moving = $state(false);
+	let changingMarket = $state(false);
 	let bookOpen = $state(false);
 	let booked = $state(0);
 	let editOpen = $state(false);
@@ -218,11 +223,37 @@
 	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
 	/** "Call", or what Call does instead ("Call from my phone"). */
 	const callWords = $derived(call && call.label !== 'Call' ? call.label : 'Call');
-	function pressCall() {
+	// Outside 9:00 to 19:00 where the lead is, Call asks first. Not the auto-call from Today
+	// (?call=1): that queue already skips held leads.
+	async function pressCall() {
 		cancelAutoCall();
+		if (call && (offline || !call.disabled)) {
+			const zone = leadZone(person.time_zone, person.country);
+			const theirs = localTime(zone);
+			if (!insideCallingHours(theirs)) {
+				const id = person.id;
+				const ok = await confirmAction({
+					title: callingHoursWarning(person.name, theirs),
+					confirmLabel: 'Call anyway',
+					cancelLabel: 'Not now',
+					confirmTestid: 'call-anyway'
+				});
+				if (!ok || person.id !== id) return;
+			}
+		}
 		if (offline) offlineAsked = true;
 		else call?.run();
 	}
+
+	// "Call with your phone" (22 Dec): a number outside India that the browser cannot call (no
+	// international calling yet, or calling not set up).
+	const ownPhone = $derived.by(() => {
+		const s = phone.state;
+		if (!s.configKnown || !mainPhone?.valid || person.do_not_contact) return null;
+		const e164 = mainPhone.e164;
+		if (marketOfPhone(e164) === 'india' || (s.calling && inBrowserCountries(e164, s.countries))) return null;
+		return e164;
+	});
 
 	// Why WhatsApp or Email cannot be written in the Activity box (greyed there with the reason).
 	const rules = $derived(contactRules(person));
@@ -237,7 +268,7 @@
 		const k = callKey(e);
 		if (k === 'call') {
 			e.preventDefault();
-			if (call) pressCall();
+			if (call) void pressCall();
 		} else if (k === 'outcome') {
 			e.preventDefault();
 			openOutcome();
@@ -398,7 +429,7 @@
 
 	// The header's meta line: role · company · city, and for the sales lead the rep (and SDR).
 	const city = $derived((person.location ?? '').split(',')[0]?.trim() ?? '');
-	const metaTail = $derived([city, canSeeAll ? `Rep: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	const metaTail = $derived([city, person.market ? marketLabel(person.market) : '', canSeeAll ? `Rep: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -409,7 +440,12 @@
 		...(canBook(person) ? [{ label: 'Book meeting', onselect: () => (bookOpen = true) }] : []),
 		// The brochure is the "Brochure" email template with its PDF (17 Dec).
 		brochure.ready ? { label: 'Email the brochure', onselect: emailBrochure } : { label: 'Email the brochure (no PDF yet)', disabled: true },
-		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
+		...(canMove
+			? [
+					{ label: 'Move to…', onselect: () => (moving = true) },
+					{ label: 'Change market…', onselect: () => (changingMarket = true) }
+				]
+			: []),
 		...(canFind
 			? [
 					apolloSetUp === false
@@ -511,6 +547,20 @@
 		<div class="offline-place">{@render offlineAsk()}</div>
 	{/if}
 	{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
+	{#if person.market && person.market_fit === false}
+		<p class="misfit" data-testid="market-misfit">Number or country outside {marketLabel(person.market)}</p>
+	{/if}
+	{#if ownPhone}
+		<section class="own-phone" aria-labelledby="own-phone-h" data-testid="call-with-phone">
+			<h2 id="own-phone-h">Call with your phone</h2>
+			<p class="own-number">{dialText(ownPhone)}</p>
+			<a class="btn quiet" href="tel:{ownPhone}" onclick={cancelAutoCall} data-testid="call-with-phone-link">Call {dialText(ownPhone)}</a>
+			<p class="own-then">Then log how it went.</p>
+			{#if !formOpen}
+				<button type="button" class="btn quiet" onclick={openOutcome} data-testid="call-with-phone-log">Log the outcome</button>
+			{/if}
+		</section>
+	{/if}
 
 	{#if narrow}
 		<div class="ptabs" role="tablist" aria-label="Lead">
@@ -558,7 +608,8 @@
 </div>
 
 {#if canMove}
-	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
+	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} market={person.market ?? null} />
+	<MarketDialog bind:open={changingMarket} personId={person.id} name={person.name} market={person.market ?? null} />
 {/if}
 <BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} remarks={person.meeting_remarks ?? ''} onbooked={() => booked++} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
@@ -768,6 +819,38 @@
 		margin: var(--space-2) 0 0;
 		color: var(--danger);
 		font: var(--t-strong);
+	}
+	.misfit {
+		margin: var(--space-2) 0 0;
+		color: var(--warning);
+		font: var(--t-strong);
+	}
+	.own-phone {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.own-phone h2 {
+		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.own-number,
+	.own-then {
+		margin: 0;
+	}
+	.own-number {
+		font-variant-numeric: tabular-nums;
+		color: var(--text-strong);
+	}
+	.own-then {
+		color: var(--text-2);
 	}
 	/* Body: the brief | Activity. */
 	.cols {

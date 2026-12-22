@@ -4,10 +4,20 @@
  * `salesFixture` adds the sales world (a lead, two reps, two lists, six companies, twenty people)
  * to the studio `/api/test/seed` made; call the seed first.
  */
-import { expect, type APIRequestContext, type Browser, type BrowserContext } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 
-export { signInAs } from './review-helpers';
+import { signInAs as signIn } from './review-helpers';
+
+/** Signed in as `email`. Call asks first outside 9:00 to 19:00 in the lead's time, so a run at
+ *  night in India answers "Call anyway" wherever that question appears. */
+export async function signInAs(page: Page, email: string): Promise<void> {
+	const anyway = page.getByTestId('call-anyway');
+	await page.addLocatorHandler(anyway, async () => {
+		await anyway.click();
+	});
+	await signIn(page, email);
+}
 
 export interface SalesFixture {
 	studio_id: string;

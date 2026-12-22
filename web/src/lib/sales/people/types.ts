@@ -166,6 +166,9 @@ export interface PersonDetail extends PersonItem {
 	last_call?: LastCall | null;
 	sent?: SentItem[];
 	company?: LeadCompany | null;
+	/** India or International (22 Dec), and false when the number or country does not fit it. */
+	market?: 'india' | 'international';
+	market_fit?: boolean;
 }
 
 export interface TimelineItem {

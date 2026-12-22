@@ -7,6 +7,10 @@
 export interface ConfirmRequest {
 	title: string;
 	body?: string;
+	/** An extra warning under the body, with a test id of its own. */
+	note?: { text: string; testid: string };
+	/** A test id for the confirm button. */
+	confirmTestid?: string;
 	/** Optional list shown under the body (for example the dates a send will ask the client to confirm). */
 	items?: string[];
 	/** A heading for the list ("What the client will see:"). */

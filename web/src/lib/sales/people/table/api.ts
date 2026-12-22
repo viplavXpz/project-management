@@ -98,9 +98,16 @@ export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<P
 	return answer;
 }
 
-/** `POST /api/sales/assign`: only the person moves; `to` null is the pool. */
-export async function assignPerson(row: PersonRow, to: string | null): Promise<void> {
-	await expectOk(() => postJson(fetch, '/api/sales/assign', { person_ids: [row.id], company_ids: [], to }));
+/** `POST /api/sales/assign`: only the person moves; `to` null is the pool. An SDR of the other
+ *  market is asked about with the server's question (`askOtherMarket`), and nothing moves on "no". */
+export async function assignPerson(row: PersonRow, to: string | null, askOtherMarket: (question: string) => Promise<boolean>): Promise<void> {
+	const send = (ok: boolean) => postJson(fetch, '/api/sales/assign', { person_ids: [row.id], company_ids: [], to, ...(ok ? { other_market_ok: true } : {}) });
+	await expectOk(async () => {
+		const res = await send(false);
+		if (res.status !== 409) return res;
+		const body = (await res.clone().json().catch(() => null)) as { code?: string; message?: string } | null;
+		return body?.code === 'other_market' && body.message && (await askOtherMarket(body.message)) ? send(true) : res;
+	});
 	forgetStamp(row.id);
 }
 

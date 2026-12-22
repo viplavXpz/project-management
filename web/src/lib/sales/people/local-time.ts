@@ -78,3 +78,69 @@ export function countryOptions(keep: string | null | undefined): { value: string
 	const k = (keep ?? '').trim().toUpperCase();
 	return k && !countryList.some((o) => o.value === k) ? [{ value: k, label: k }, ...countryList] : countryList;
 }
+
+/** The main zone of each country the studio calls (the server's list, `zone_for_country`). */
+const ZONES: Record<string, string> = {
+	AE: 'Asia/Dubai',
+	AR: 'America/Argentina/Buenos_Aires',
+	AT: 'Europe/Vienna',
+	AU: 'Australia/Sydney',
+	BD: 'Asia/Dhaka',
+	BE: 'Europe/Brussels',
+	BH: 'Asia/Bahrain',
+	BR: 'America/Sao_Paulo',
+	CA: 'America/Toronto',
+	CH: 'Europe/Zurich',
+	CL: 'America/Santiago',
+	CN: 'Asia/Shanghai',
+	CO: 'America/Bogota',
+	CZ: 'Europe/Prague',
+	DE: 'Europe/Berlin',
+	DK: 'Europe/Copenhagen',
+	EG: 'Africa/Cairo',
+	ES: 'Europe/Madrid',
+	FI: 'Europe/Helsinki',
+	FR: 'Europe/Paris',
+	GB: 'Europe/London',
+	GR: 'Europe/Athens',
+	HK: 'Asia/Hong_Kong',
+	ID: 'Asia/Jakarta',
+	IE: 'Europe/Dublin',
+	IL: 'Asia/Jerusalem',
+	IN: 'Asia/Kolkata',
+	IT: 'Europe/Rome',
+	JP: 'Asia/Tokyo',
+	KE: 'Africa/Nairobi',
+	KR: 'Asia/Seoul',
+	KW: 'Asia/Kuwait',
+	LK: 'Asia/Colombo',
+	MX: 'America/Mexico_City',
+	MY: 'Asia/Kuala_Lumpur',
+	NG: 'Africa/Lagos',
+	NL: 'Europe/Amsterdam',
+	NO: 'Europe/Oslo',
+	NP: 'Asia/Kathmandu',
+	NZ: 'Pacific/Auckland',
+	OM: 'Asia/Muscat',
+	PH: 'Asia/Manila',
+	PK: 'Asia/Karachi',
+	PL: 'Europe/Warsaw',
+	PT: 'Europe/Lisbon',
+	QA: 'Asia/Qatar',
+	RU: 'Europe/Moscow',
+	SA: 'Asia/Riyadh',
+	SE: 'Europe/Stockholm',
+	SG: 'Asia/Singapore',
+	TH: 'Asia/Bangkok',
+	TR: 'Europe/Istanbul',
+	TW: 'Asia/Taipei',
+	UA: 'Europe/Kyiv',
+	US: 'America/New_York',
+	VN: 'Asia/Ho_Chi_Minh',
+	ZA: 'Africa/Johannesburg'
+};
+
+/** The lead's zone: the stored one, else their country's main zone; null when neither is known. */
+export function leadZone(zone: string | null | undefined, country: string | null | undefined): string | null {
+	return zone || ZONES[(country ?? '').trim().toUpperCase()] || null;
+}

@@ -11,7 +11,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
 import { goTo, sidebar } from './nav';
-import { signInAs } from './review-helpers';
+import { signInAs } from './sales-helpers';
 import { WEB } from './stack';
 import { uxWorld, type UxWorld } from './ux-world';
 

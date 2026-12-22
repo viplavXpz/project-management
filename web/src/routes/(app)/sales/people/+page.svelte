@@ -53,7 +53,7 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
-	import BulkBar, { type BulkField, type BulkResult } from '$lib/ui/table/BulkBar.svelte';
+	import BulkBar, { type BulkField, type BulkResult, type ConfirmWords } from '$lib/ui/table/BulkBar.svelte';
 	import type { CellContext, ColumnDef, EditorContext } from '$lib/ui/table/columns';
 	import DataTable, { type CellChange } from '$lib/ui/table/DataTable.svelte';
 	import ViewChanged from '$lib/ui/table/ViewChanged.svelte';
@@ -340,7 +340,7 @@
 				return postStatus(row, statusBody(value as StatusValue, c.undo));
 			case 'owner': {
 				// The existing move: the company and its people go together. Undo moves them back.
-				await assignPerson(row, value ? String(value) : null);
+				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Change' }));
 				void rows.refresh();
 				return;
 			}
@@ -395,8 +395,12 @@
 		];
 	});
 
+	/** The last dry run found leads of the other market: "Change" then says so to the server. */
+	let otherMarketAsked = false;
+
 	/** "Moves 4 people to Rina": from a dry run of the same request, so the count is the server's. Only the people chosen move. */
-	async function ownerSentence(count: number, value: unknown): Promise<string> {
+	async function ownerSentence(count: number, value: unknown): Promise<ConfirmWords> {
+		otherMarketAsked = false;
 		const to = value ? (repOptions.find((o) => o.value === value)?.label ?? 'the rep') : null;
 		if (legacy) return `${ownerMoveSentence(count, to)}. Move them?`;
 		try {
@@ -406,8 +410,11 @@
 				dry_run: true
 			});
 			if (res.ok) {
-				const d = (await res.json()) as { changed: number };
-				return `${ownerMoveSentence(d.changed, to)}. Move them?`;
+				const d = (await res.json()) as { changed: number; other_market?: { message: string } | null };
+				const title = `${ownerMoveSentence(d.changed, to)}. Move them?`;
+				if (!d.other_market) return title;
+				otherMarketAsked = true;
+				return { title, note: { text: d.other_market.message, testid: 'other-market-question' } };
 			}
 		} catch {
 			/* the plain sentence below */
@@ -428,7 +435,7 @@
 		}
 		const res = await postJson(fetch, '/api/sales/people/bulk', {
 			...bulkTarget(selected, allMatching, view, q),
-			change: bulkChange(field.id, value)
+			change: bulkChange(field.id, value, field.id === 'owner' && otherMarketAsked)
 		});
 		const body = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(refusalSentence(body));
