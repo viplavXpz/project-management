@@ -139,15 +139,21 @@ export function SAMPLE(repName: string): Sample {
 	};
 }
 
-/** The template as the sample person would get it. */
+/** The template as the sample person would get it. A website that is a link's address gets its
+ *  scheme, as the server gives it. */
 export function fillSample(text: string, vars: Sample): string {
-	return pieces(text)
-		.map((p) => {
-			if ('text' in p) return p.text;
-			const value = vars[p.code].trim();
-			return value !== '' ? value : (p.fallback ?? '');
-		})
-		.join('');
+	let out = '';
+	for (const p of pieces(text)) {
+		if ('text' in p) {
+			out += p.text;
+			continue;
+		}
+		const value = vars[p.code].trim();
+		if (value === '') out += p.fallback ?? '';
+		else if (p.code === 'company_website' && out.trimEnd().endsWith('](') && !value.includes(':') && value.includes('.')) out += `https://${value}`;
+		else out += value;
+	}
+	return out;
 }
 
 /** The codes of an email written `{{code}}` or `{{code|fallback}}`, read exactly as the server

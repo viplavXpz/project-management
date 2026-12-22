@@ -1,6 +1,7 @@
 /**
  * The email composer's rules (the Email tab). Kept free of Svelte so the unit tests run them.
  */
+import { linkProblem } from './links';
 import { emailTokens } from './template-codes';
 import type { TemplateFile } from './types';
 
@@ -88,7 +89,8 @@ export function emptyFieldRefusal(body: { message?: string; label?: string } | n
 }
 
 /** Why Send is disabled, or null when it can go. A code with no value and no fallback stops it,
- *  and so does a page that does not know (`empty_fields` missing): it fails closed. */
+ *  and so does a page that does not know (`empty_fields` missing): it fails closed. A link with
+ *  no words or no full `http`/`https` address stops it too. */
 export function sendBlock(
 	view: { can_send: boolean; why_not?: string | null; empty_fields?: EmptyField[] },
 	draft: { subject: string; body: string }
@@ -97,7 +99,13 @@ export function sendBlock(
 	if (draft.subject.trim() === '') return 'Add a subject.';
 	if (draft.body.trim() === '') return 'Write a message.';
 	if (!Array.isArray(view.empty_fields)) return FIELDS_UNCHECKED;
-	return emptyFieldBlock(view.empty_fields, draft);
+	return (
+		emptyFieldBlock(view.empty_fields, draft) ??
+		linkProblem(
+			draft.body,
+			view.empty_fields.map((f) => f.code)
+		)
+	);
 }
 
 /** A template would replace words the rep typed (anything but what the last template put there,

@@ -145,6 +145,12 @@
 		changed();
 	}
 
+	/** The text selected in the box (where the person last was in it), codes as stored. */
+	export function selected(): string {
+		if (!el || !caret || !el.contains(caret.startContainer)) return '';
+		return read(caret.cloneContents(), false);
+	}
+
 	/** Insert a code (`{{first_name|there}}`) at the caret, as a chip. */
 	export function insert(code: string) {
 		place(nodes(code));

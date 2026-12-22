@@ -24,6 +24,7 @@
 	import { api, sendJson } from '$lib/api/client';
 	import { STUDIO_ZONE, currentZone, formatInstant, clockAt } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
+	import LinkedText from '$lib/sales/google/LinkedText.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import Select from '$lib/ui/Select.svelte';
@@ -441,7 +442,8 @@
 						{/if}
 					{/if}
 					{#if i.body}
-						<span class="text" class:clamp={isLong(i) && !expanded.has(i.key)}>{i.body}</span>
+						<!-- Our own emails show their links as the reader sees them. -->
+						<span class="text" class:clamp={isLong(i) && !expanded.has(i.key)}>{#if i.group === 'email' && i.side !== 'theirs'}<LinkedText text={i.body} />{:else}{i.body}{/if}</span>
 					{/if}
 				</div>
 				{#if isLong(i) || canReply(i)}

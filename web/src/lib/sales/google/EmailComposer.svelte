@@ -22,7 +22,9 @@
 	import { tick, untrack } from 'svelte';
 	import { applyTemplate, emptyFieldRefusal, overwritesDraft, sendBlock, sendRequest, WHY_NOT } from './composer';
 	import { clearRequest, requestedTemplate } from './compose-request.svelte';
+	import { insertCode } from './template-codes';
 	import { fileHref, fileLabel } from './files';
+	import AddLink from './AddLink.svelte';
 	import FilesFollowUp from './FilesFollowUp.svelte';
 	import type { EmailView, TemplateFile } from './types';
 
@@ -45,6 +47,7 @@
 
 	let subject = $state('');
 	let body = $state('');
+	let bodyBox = $state<HTMLTextAreaElement>();
 	let templateId = $state('');
 	let warning = $state<string | null>(null);
 	let files = $state<TemplateFile[]>([]);
@@ -120,6 +123,12 @@
 		if (t && subject === '' && body === '') choose(t.id);
 	});
 
+	const selectedWords = () => (bodyBox ? body.slice(bodyBox.selectionStart, bodyBox.selectionEnd) : '');
+	/** A link over the selection, or where the caret was. */
+	function addLink(link: string) {
+		body = insertCode(body, bodyBox?.selectionStart ?? null, bodyBox?.selectionEnd ?? null, link).text;
+	}
+
 	async function send(event: SubmitEvent) {
 		event.preventDefault();
 		if (blocked) return;
@@ -152,6 +161,11 @@
 			}
 		);
 		message = messageOf(result);
+		// A link the server would not send: its own sentence names it.
+		if (result.status === 'error' && result.code === 'invalid_link') {
+			const said = (await result.res?.clone().json().catch(() => null)) as { message?: string } | null;
+			message = said?.message ?? 'A link in this email is not complete. Check it and try again.';
+		}
 		// A code with nothing to fill it, caught by the server after all: its own sentence names it.
 		if (result.status === 'error' && result.code === 'empty_merge_field') {
 			let said: { message?: string; label?: string } | null = null;
@@ -186,8 +200,9 @@
 		{#snippet children(a)}<input class="input" type="text" maxlength="300" bind:value={subject} {...a.input} data-testid="email-subject" />{/snippet}
 	</Field>
 	<Field label="Message" width="full">
-		{#snippet children(a)}<textarea class="input" rows="8" bind:value={body} {...a.input} data-testid="email-body"></textarea>{/snippet}
+		{#snippet children(a)}<textarea class="input" rows="8" bind:value={body} bind:this={bodyBox} {...a.input} data-testid="email-body"></textarea>{/snippet}
 	</Field>
+	<AddLink selection={selectedWords} oninsert={addLink} />
 	{#if files.length > 0}
 		<div class="files" role="group" aria-label="Files that go with it" data-testid="email-files">
 			<span class="files-label">Goes with it</span>
