@@ -480,24 +480,36 @@ async fn today_answers_under_300_ms_with_5000_owned_people(pool: PgPool) {
         .unwrap();
 
     let s = h.session_for(w.rep_a).await;
+    // One warm-up, then the median of five. A single timed request flaked on CI (341-455 ms,
+    // 22 Dec) with no slower query behind it: the pool hands out its idle connections in
+    // turn, so the request after the warm-up ran Today on a connection that had never run it
+    // (catalog loading and first plans: about half its database time locally), on a machine
+    // shared with the rest of `sales::`. Load only ever adds time; a real regression (a lost
+    // index, a per-row policy) slows every request and still fails (as in `client_home.rs`).
     let _ = h
         .call(Method::GET, "/api/sales/today", Some(&s), None)
         .await;
-    let start = std::time::Instant::now();
-    let res = h
-        .call(Method::GET, "/api/sales/today", Some(&s), None)
-        .await;
-    let took = start.elapsed();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = body_json(res).await;
+    let mut times = Vec::new();
+    let mut body = Value::Null;
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        let res = h
+            .call(Method::GET, "/api/sales/today", Some(&s), None)
+            .await;
+        times.push(start.elapsed());
+        assert_eq!(res.status(), StatusCode::OK);
+        body = body_json(res).await;
+    }
     assert!(
         totals(&body).iter().sum::<i64>() > 2000,
         "{:?}",
         totals(&body)
     );
+    times.sort();
     assert!(
-        took < std::time::Duration::from_millis(300),
-        "Today took {took:?}"
+        times[2] < std::time::Duration::from_millis(300),
+        "Today's median took {:?} (all: {times:?})",
+        times[2]
     );
 
     let (studio, rep) = (w.studio, w.rep_a);
