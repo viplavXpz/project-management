@@ -50,11 +50,11 @@
 	const results = $derived(numbers.period.results);
 	const calling = $derived([
 		{ label: 'Calls', value: String(now.calls) },
-		{ label: 'People reached', value: String(now.people_reached) },
+		{ label: 'Leads reached', value: String(now.people_reached) },
 		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
 		{ label: 'Connect rate', value: share(now.reachable, now.calls), help: 'Calls not ending NC out of all calls' },
 		{ label: 'Talk time', value: duration(now.talk_s) },
-		{ label: 'Average talk', value: now.connected ? duration(Math.round(now.talk_s / now.connected)) : '–', help: 'Per answered call' }
+		{ label: 'Average talk', value: now.timed ? duration(Math.round(now.talk_s / now.timed)) : '–', help: 'Per answered call with a recorded length' }
 	]);
 	const meetings = $derived([
 		{ label: 'Meetings booked', value: results.meetings_booked },
@@ -68,7 +68,7 @@
 		return [
 			{ label: 'Calls', now: now.calls, was: before.calls },
 			{ label: 'Answered calls', now: now.connected, was: before.connected },
-			{ label: 'People reached', now: now.people_reached, was: before.people_reached },
+			{ label: 'Leads reached', now: now.people_reached, was: before.people_reached },
 			{ label: 'Meetings booked', now: results.meetings_booked, was: was.meetings_booked },
 			{ label: 'Discovery calls done', now: results.discovery_done, was: was.discovery_done },
 			{ label: 'Onboarded', now: results.onboarded, was: was.onboarded }
@@ -84,7 +84,7 @@
 <section class="card report" aria-labelledby="report-head" data-testid="day-report">
 	<div class="top">
 		<h2 id="report-head">End-of-day report</h2>
-		<DatePicker bind:value={day} label="Report day" max={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
+		<DatePicker bind:value={day} label="Report day" max={numbers.today} today={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
 	</div>
 	<pre data-testid="report-text">{text}</pre>
 	{#if report.unsaved > 0}
@@ -101,6 +101,7 @@
 		bind:value={range}
 		label="Chosen dates"
 		max={numbers.today}
+		today={numbers.today}
 		onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
 	/>
 </div>
@@ -113,9 +114,10 @@
 	</div>
 	<dl class="stats">
 		{#each calling as s (s.label)}
-			<div title={s.help}>
+			<div>
 				<dt>{s.label}</dt>
 				<dd>{s.value}</dd>
+				{#if s.help}<dd class="help">{s.help}</dd>{/if}
 			</div>
 		{/each}
 	</dl>
@@ -151,7 +153,7 @@
 </section>
 
 <section aria-labelledby="follow-head">
-	<h2 id="follow-head">Follow-ups now</h2>
+	<h2 id="follow-head">Next actions</h2>
 	<dl class="stats">
 		<div>
 			<dt>Due today</dt>
@@ -268,6 +270,10 @@
 		font: var(--t-title);
 		color: var(--text-strong);
 		font-variant-numeric: tabular-nums;
+	}
+	.stats dd.help {
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.target {
 		display: grid;

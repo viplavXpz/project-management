@@ -25,8 +25,8 @@ use domain::sales::lead::days::{
 };
 use domain::sales::lead::flags::{Alert, RepFlag, RepStats, TeamStats, alerts, rate, rep_flags};
 use domain::sales::lead::mine::{
-    CallTotals, DEFAULT_TARGET, DayCalls, StatusCount, StatusName, by_day, by_status, call_totals,
-    period_start, previous_period,
+    CallTotals, DEFAULT_TARGET, DayCalls, PeriodKind, StatusCount, StatusName, by_day, by_status,
+    call_totals, period_start, previous_period,
 };
 use domain::sales::lead::numbers::{
     By, Counts, NumbersRow, Per100, check_range, totals, week_label,
@@ -653,9 +653,10 @@ async fn rep_numbers(
         );
         let day = q.day.unwrap_or(today);
         let to = q.to.unwrap_or(today);
-        let from = match q.from {
-            Some(from) => from,
-            None => period_start(q.period.as_deref(), to)
+        let (kind, from) = match q.from {
+            Some(from) => (PeriodKind::Custom, from),
+            None => PeriodKind::named(q.period.as_deref())
+                .and_then(|kind| Some((kind, period_start(kind, to)?)))
                 .ok_or(ApiError::Unprocessable("invalid_period"))?,
         };
         check_range(from, to).map_err(ApiError::Unprocessable)?;
@@ -682,7 +683,7 @@ async fn rep_numbers(
             statuses: by_status(&statuses, &day_calls),
         };
         let (period, calls) = rep_period(c, studio, rep, from, to).await?;
-        let (before_from, before_to) = previous_period(from, to);
+        let (before_from, before_to) = previous_period(kind, from, to);
         let (previous, _) = rep_period(c, studio, rep, before_from, before_to).await?;
         let today_calls = db_mine::calls(c, studio, rep, today, today).await?.len() as i64;
         let (due_today, overdue) = db_mine::due(c, studio, rep, today).await?;

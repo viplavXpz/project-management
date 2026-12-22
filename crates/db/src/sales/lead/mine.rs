@@ -21,7 +21,8 @@ pub async fn rep_day(
         .await
 }
 
-/// The rep's outgoing calls on their dates `from..=to`.
+/// The rep's outgoing calls on their dates `from..=to`, with one for each lead whose status they
+/// changed that day without a call record (dialled from their own phone).
 pub async fn calls(
     conn: &mut PgConnection,
     studio: StudioId,

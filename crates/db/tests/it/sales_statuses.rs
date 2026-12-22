@@ -317,6 +317,16 @@ async fn words(c: &mut sqlx::PgConnection, studio: Uuid) -> (String, String, boo
     .unwrap()
 }
 
+async fn hidden(c: &mut sqlx::PgConnection, studio: Uuid) -> bool {
+    sqlx::query_scalar(
+        "select hidden from app.sales_statuses where studio_id = $1 and code = 'UNKNOWN'",
+    )
+    .bind(studio)
+    .fetch_one(c)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn the_new_words_replace_only_the_default_ones() {
     let _ = dotenvy::dotenv();
@@ -342,6 +352,17 @@ async fn upgrade_words(url: &str) {
     let untouched =
         studio_before_0132(&mut c, "Untouched", "Sales lead", "Fresh unqualified lead").await;
     let renamed = studio_before_0132(&mut c, "Renamed", "Head of sales", "Cold call").await;
+    // One lead still holds UNKNOWN here.
+    let holding =
+        studio_before_0132(&mut c, "Holding", "Sales lead", "Fresh unqualified lead").await;
+    sqlx::query(
+        "insert into app.sales_people (studio_id, name, status, lane) \
+         values ($1, 'Old Lead', 'UNKNOWN', 'working')",
+    )
+    .bind(holding)
+    .execute(&mut c)
+    .await
+    .unwrap();
     c.close().await.unwrap();
 
     migrate(url, |v| v == 132).await;
@@ -357,13 +378,16 @@ async fn upgrade_words(url: &str) {
     );
     assert_eq!(
         words(&mut c, renamed).await,
-        ("Head of sales".into(), "Cold call".into(), true),
-        "names an Admin changed stay"
+        ("Head of sales".into(), "Cold call".into(), false),
+        "names an Admin changed stay; FU needs no date all the same"
     );
+    assert!(hidden(&mut c, untouched).await);
+    assert!(!hidden(&mut c, holding).await);
     // A studio made after the release.
     let fresh = seeded_studio(&mut c, "Fresh").await;
     assert_eq!(label(&mut c, fresh, "FU").await, "Fresh Unqualified Lead");
     assert_eq!(label(&mut c, fresh, "UNKNOWN").await, "New lead");
+    assert!(hidden(&mut c, fresh).await);
     let asks: bool = sqlx::query_scalar(
         "select needs_follow_up from app.sales_statuses where studio_id = $1 and code = 'FU'",
     )

@@ -126,6 +126,60 @@ async fn the_day_report_counts_each_call_and_lists_every_status(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_changed_without_a_call_record_counts_as_a_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let mut leads = Vec::new();
+    for (company, name, phone) in [
+        ("Alpha", "Anu", "+919876501241"),
+        ("Beta", "Bela", "+919876501242"),
+        ("Gamma", "Chet", "+919876501243"),
+    ] {
+        leads.push(person_of(&h, &w, w.rep_a, company, name, "FU", phone).await);
+    }
+    let set = async |who, p: SalesPersonId, code: &str| {
+        let (st, r) = send(
+            &h,
+            who,
+            Method::POST,
+            &format!("/api/sales/people/{p}/status"),
+            Some(json!({ "code": code, "follow_up_on": "2026-12-31" })),
+        )
+        .await;
+        assert!(st.is_success(), "{r}");
+    };
+    // Two changes the same day are one call, ending in the last.
+    set(w.rep_a, leads[0], "CB").await;
+    set(w.rep_a, leads[0], "MB").await;
+    // NR: dialled, not connected.
+    set(w.rep_a, leads[1], "NR").await;
+    // Called through the portal and then changed: counted once, by the call.
+    wrap(
+        &h,
+        w.rep_a,
+        leads[2],
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    set(w.rep_a, leads[2], "CB").await;
+    // Somebody else's change is not the rep's call.
+    set(w.lead, leads[1], "NC").await;
+
+    let (st, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let report = &b["report"];
+    assert_eq!(
+        (&report["dials"], &report["connected"]),
+        (&json!(3), &json!(1))
+    );
+    let lines = &report["statuses"];
+    assert_eq!(count_of(lines, "MB"), 1);
+    assert_eq!(count_of(lines, "CB"), 0);
+    assert_eq!(count_of(lines, "NR"), 2);
+    assert_eq!(b["today_calls"], 3);
+    assert_eq!(b["period"]["totals"]["timed"], 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_rep_sees_only_their_own_numbers_and_the_manager_anyones(pool: PgPool) {
     let h = harness(pool).await;
     let mut c = h.db.admin.acquire().await.unwrap();
@@ -191,6 +245,14 @@ async fn a_rep_sees_only_their_own_numbers_and_the_manager_anyones(pool: PgPool)
     .await
     .unwrap();
     assert_eq!(n, 0);
+    // The zone lookup checks no caller, so the app may not call it.
+    let may: bool = sqlx::query_scalar(
+        "select has_function_privilege('xp_app', 'app.sales_rep_tz(uuid, uuid)', 'execute')",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(!may);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

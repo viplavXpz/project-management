@@ -740,9 +740,10 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
     assert_eq!(p["sdr_id"], json!(w.rep_a));
     let (_, today) = send(&h, Method::GET, "/api/sales/today", devyani, None).await;
     assert_eq!(names(&today, "due"), ["Anita Rao"], "{today}");
-    // Ravi and a third rep see nothing of her.
+    // She is in neither Ravi's list nor a third rep's. Ravi booked her, so he may still open
+    // her, read only (0133); the third rep may not.
     for other in [w.rep_a, w.rep_b] {
-        let (st, _) = send(
+        let (st, p) = send(
             &h,
             Method::GET,
             &format!("/api/sales/people/{anita}"),
@@ -750,7 +751,11 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
             None,
         )
         .await;
-        assert_eq!(st, StatusCode::NOT_FOUND);
+        if other == w.rep_a {
+            assert_eq!((st, &p["read_only"]), (StatusCode::OK, &json!(true)), "{p}");
+        } else {
+            assert_eq!(st, StatusCode::NOT_FOUND);
+        }
         let (_, list) = send(&h, Method::GET, "/api/sales/people", other, None).await;
         assert_eq!(list["items"], json!([]), "{list}");
     }
