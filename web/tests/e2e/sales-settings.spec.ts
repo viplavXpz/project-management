@@ -298,6 +298,6 @@ test('Email templates: every code is a chip, and a code with no fallback is flag
 	await expect(preview).toContainText('Fri 18 Dec');
 	await expect(preview).toContainText('3:00 pm');
 	await expect(preview).toContainText('+91 98765 43210');
-	// The fifteen chips are all there.
-	await expect(panel.getByRole('group', { name: /Insert into/ }).getByRole('button')).toHaveCount(15);
+	// The eighteen chips are all there (three meeting codes added 22 Dec).
+	await expect(panel.getByRole('group', { name: /Insert into/ }).getByRole('button')).toHaveCount(18);
 });
