@@ -20,6 +20,32 @@ export function keepCountries(choice: MarketChoice, countries: string[]): string
 	return countries.filter((c) => marketOfCountry(c) === choice);
 }
 
+/** The lists of Lead preferences in the market: those of the other market are dropped. A list
+ *  that cannot be read is kept (the server says no if it must). */
+export function listsInMarket(
+	choice: MarketChoice,
+	ids: string[],
+	lists: { id: string; name?: string | null; market?: Market | null }[]
+): { kept: string[]; dropped: string[] } {
+	if (choice !== 'india' && choice !== 'international') return { kept: ids, dropped: [] };
+	const kept: string[] = [];
+	const dropped: string[] = [];
+	for (const id of ids) {
+		const l = lists.find((x) => x.id === id);
+		if (l?.market && l.market !== choice) dropped.push(l.name || 'A list');
+		else kept.push(id);
+	}
+	return { kept, dropped };
+}
+
+/** What the dialog says when Lead preferences outside the SDR's market were taken out (a saved
+ *  day can then be saved again): "United Arab Emirates was taken out: not in India". */
+export function droppedText(names: string[], choice: MarketChoice): string {
+	if (names.length === 0 || (choice !== 'india' && choice !== 'international')) return '';
+	const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+	return `${list} ${names.length === 1 ? 'was' : 'were'} taken out: not in ${marketLabel(choice)}`;
+}
+
 /** The toast after a save; says so when fresh leads went back to the old market's pool. */
 export function daySavedText(name: string, before: Market | null | undefined, returned: number): string {
 	const saved = `${name}'s day saved`;

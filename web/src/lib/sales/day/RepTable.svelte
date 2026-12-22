@@ -15,14 +15,17 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { countriesFor, marketOptions, repWithMarket } from '../market';
+	import { countriesFor, marketOptions, type Market } from '../market';
+	import { countryNameOf } from '../people/local-time';
 	import Combobox from '$lib/ui/Combobox.svelte';
 	import {
 		DAY_MESSAGES,
 		WEEKDAYS,
 		countryChoices,
 		daySavedText,
+		droppedText,
 		keepCountries,
+		listsInMarket,
 		marketChoice,
 		marketProblem,
 		repLine,
@@ -52,35 +55,64 @@
 	let awayFrom = $state('');
 	let awayTo = $state('');
 
+	/** Lead preferences outside the market, taken out: said under the countries (review, 23 Dec:
+	 *  a country the picker no longer offers could neither be seen nor removed, and the day
+	 *  could not be saved). */
+	let droppedCountries = $state<string[]>([]);
+	let droppedLists = $state<string[]>([]);
+	const dropped = $derived(droppedText([...droppedCountries, ...droppedLists], market));
+
 	export function edit(r: RepView) {
 		editing = r;
 		target = r.day.target;
 		days = [...r.day.working_days];
 		zone = r.day.time_zone;
-		countries = [...r.takes.countries];
 		market = marketChoice(r);
+		countries = [...r.takes.countries];
 		away = r.away.map((a) => ({ ...a }));
 		awayFrom = '';
 		awayTo = '';
 		message = '';
+		droppedCountries = [];
+		droppedLists = [];
+		held = new Set();
+		fitMarket(r.takes.countries);
 		editOpen = true;
 	}
 
 	function chooseMarket(m: MarketChoice) {
 		market = m;
-		countries = keepCountries(m, countries);
+		fitMarket(countries);
 	}
 
-	/** The lists in Lead preferences that are in the market; as they are when it cannot be read. */
-	async function listsIn(ids: string[]): Promise<string[]> {
-		if (ids.length === 0 || (market !== 'india' && market !== 'international')) return ids;
+	/** Every country the dialog has held since it opened: what a market leaves out is said. */
+	let held = new Set<string>();
+	let listsAsked = 0;
+
+	/** Lead preferences narrow only within the market: what does not fit is taken out, and said. */
+	function fitMarket(from: string[]) {
+		for (const c of from) held.add(c);
+		countries = keepCountries(market, from);
+		droppedCountries = [...held].filter((c) => keepCountries(market, [c]).length === 0).map((c) => countryNameOf(c) || c);
+		const r = editing;
+		if (!r) return;
+		const mine = ++listsAsked;
+		void listsIn(r.takes.list_ids).then((l) => {
+			if (mine === listsAsked) droppedLists = l.dropped;
+		});
+	}
+
+	/** The lists in Lead preferences that are in the market; as they are when they cannot be read. */
+	async function listsIn(ids: string[]): Promise<{ kept: string[]; dropped: string[] }> {
+		const choice = market;
+		if (ids.length === 0 || (choice !== 'india' && choice !== 'international')) return { kept: ids, dropped: [] };
 		try {
 			const res = await api(fetch, '/api/sales/lists');
-			if (!res.ok) return ids;
-			const lists = ((await res.json()) as { items: { id: string; market: string }[] }).items;
-			return ids.filter((id) => lists.find((l) => l.id === id)?.market !== (market === 'india' ? 'international' : 'india'));
+			if (!res.ok) return { kept: ids, dropped: [] };
+			const lists = ((await res.json()) as { items: { id: string; name?: string | null; market?: Market | null }[] }).items;
+			return listsInMarket(choice, ids, lists);
 		} catch {
-			return ids;
+			return { kept: ids, dropped: [] };
 		}
 	}
 
@@ -104,10 +136,12 @@
 		const body = {
 			market: market === 'none' ? null : market,
 			day: { target: Number(target), working_days: [...days].sort((a, b) => a - b), time_zone: zone.trim() },
+			// Every save, not only a change of market: a day saved before markets may hold a country
+			// or list of the other one, and the server refuses it.
 			takes: {
 				...r.takes,
-				countries: [...countries],
-				list_ids: market === r.market ? r.takes.list_ids : await listsIn(r.takes.list_ids)
+				countries: keepCountries(market, countries),
+				list_ids: (await listsIn(r.takes.list_ids)).kept
 			},
 			away
 		};
@@ -196,6 +230,7 @@
 					placeholder="Type a country or code…"
 				/>{/snippet}
 		</Field>
+		{#if dropped}<p class="dropped" role="status" data-testid="prefs-dropped">{dropped}. Save to keep it so.</p>{/if}
 		<fieldset class="away">
 			<legend>Away</legend>
 			{#if away.length === 0}<p class="none">Not away.</p>{/if}
@@ -243,6 +278,12 @@
 	.none {
 		margin: 0;
 		color: var(--text-2);
+	}
+	.dropped {
+		margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-strong);
 	}
 	.add {
 		display: flex;
