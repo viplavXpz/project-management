@@ -4,8 +4,10 @@
 	 * the Meet link, and Move or Cancel for the rep whose calendar holds it. The tool keeps its own
 	 * time: a change made in Google Calendar itself is not read back, and the line says so.
 	 * A meeting set with the status only (MS in the status picker) shows its time, with nothing to
-	 * move or cancel. `version` reloads the line (a meeting was just booked).
+	 * move or cancel. `version` reloads the line (a meeting was just booked). Under a booked
+	 * meeting, the reminders the lead will get; the sales manager and admins can cancel one.
 	 */
+	import { page } from '$app/state';
 	import { dayAt } from '$lib/format';
 	import { onMount } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
@@ -60,6 +62,20 @@
 	const zone = $derived(repZone.zone);
 	const day = (at: Date) => dayAt(at, zone);
 	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.' };
+
+	// The schedule is the sales manager's: reps read the reminders, they do not change them.
+	const canCancelReminders = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
+	const channelWord = (c: string) => (c === 'whatsapp' ? 'WhatsApp' : 'email');
+
+	async function cancelReminder(meeting: string, reminder: string) {
+		const r = await mutator.run(() => sendJson(fetch, 'DELETE', `/api/sales/meetings/${meeting}/reminders/${reminder}`), {
+			done: 'Reminder cancelled',
+			invalidate: false,
+			messages: { not_found: 'That reminder has already gone or been cancelled.' },
+			onOk: load
+		});
+		message = messageOf(r);
+	}
 
 	function startMove(id: string, at: string) {
 		moving = id;
@@ -121,6 +137,19 @@
 						<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
 					{/if}
 				{/if}
+				{#if m.id && m.reminders?.length}
+					{@const id = m.id}
+					<ul class="reminders" aria-label="Reminders to the lead" data-testid="meeting-reminders">
+						{#each m.reminders as r (r.id)}
+							<li>
+								<span>Reminder by {channelWord(r.channel)}: {day(new Date(r.at))}, {clockIn(new Date(r.at), zone)}</span>
+								{#if canCancelReminders}
+									<button type="button" class="btn text small" aria-label={`Cancel the ${channelWord(r.channel)} reminder, ${r.label}`} onclick={() => cancelReminder(id, r.id)} data-testid="reminder-cancel">Cancel</button>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</div>
 		{/each}
 		{#if booked.some((m) => m.id)}<p class="note">Check your calendar if this was changed there.</p>{/if}
@@ -146,6 +175,20 @@
 	.note {
 		color: var(--text-2);
 		font-size: 0.875rem;
+	}
+	.reminders {
+		flex: 1 1 100%;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		color: var(--text-2);
+		font-size: 0.875rem;
+	}
+	.reminders li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
 	}
 	.move {
 		display: flex;

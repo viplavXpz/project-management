@@ -8,15 +8,15 @@ const admin = {
 };
 
 describe('settings sections', () => {
-	it('lists_the_eight_sections_in_order_for_an_admin', () => {
+	it('lists_the_nine_sections_in_order_for_an_admin', () => {
 		expect(settingsSections(admin).map((s) => s.label)).toEqual([
 			// The glossary's names (review 2.1): Sales team, Flags and warnings; D3: Waiting for alone.
-			'Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Flags and warnings', 'Waiting for'
+			'Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Meeting reminders', 'Flags and warnings', 'Waiting for'
 		]);
 	});
 
 	it('hides_calling_from_the_sales_lead', () => {
-		expect(settingsSections(lead).map((s) => s.slug)).toEqual(['statuses', 'day', 'team', 'whatsapp', 'email', 'board', 'reasons']);
+		expect(settingsSections(lead).map((s) => s.slug)).toEqual(['statuses', 'day', 'team', 'whatsapp', 'email', 'reminders', 'board', 'reasons']);
 	});
 
 	it('shows_nothing_without_sales_settings', () => {

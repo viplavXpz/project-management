@@ -1,6 +1,6 @@
 /** The WhatsApp settings section: the number's health line and the template editor's rules. */
 import { dayAt } from '$lib/format';
-import { CODE_LABEL, CODES } from '../google/template-codes';
+import { CODE_LABEL, CODES, REMINDER_CODES } from '../google/template-codes';
 import type { NumberHealth, WaTemplate } from './types';
 
 /** One sentence on the number's quality (Meta's rating), for the sales lead. */
@@ -27,7 +27,13 @@ export function healthWarns(h: NumberHealth): boolean {
 /** The same plain names as the email templates' chips (UI review 2.3: "My name", not "Rep name"). */
 export const FIELD_LABEL: Record<string, string> = CODE_LABEL;
 
-export const FIELDS = CODES.map((c) => c.code);
+export const FIELDS = [...CODES, ...REMINDER_CODES].map((c) => c.code);
+
+/** A meeting reminder's template: it takes the meeting's time or link, so the portal sends it and
+ *  reps do not. */
+export function isReminderTemplate(t: Pick<WaTemplate, 'params'>): boolean {
+	return t.params.some((p) => REMINDER_CODES.some((c) => c.code === p));
+}
 
 /** A blank template for the editor. */
 export function blankTemplate(): WaTemplate {

@@ -114,6 +114,7 @@ test('each Sales settings page names itself in its h1', async ({ page, request }
 		['calling', 'Calling'],
 		['whatsapp', 'WhatsApp'],
 		['email', 'Email templates'],
+		['reminders', 'Meeting reminders'],
 		['board', 'Flags and warnings'],
 		['reasons', 'Waiting for']
 	] as const) {

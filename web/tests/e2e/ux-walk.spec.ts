@@ -181,10 +181,10 @@ export const PAGES: PageRow[] = [
 	{ key: 'settings-roles', row: 'Settings: Roles, Role', width: 'W', path: at('/settings/roles'), who: ADMINS },
 	{ key: 'settings-clients', row: 'Settings: Clients, Calendar, Audit, Health', width: 'W', path: at('/settings/clients'), who: CREATES_NOT_PREVIEW },
 	{ key: 'settings-calendar', row: 'Settings: Clients, Calendar, Audit, Health', width: 'W', path: at('/settings/calendar'), who: ADMINS },
-	...(['statuses', 'day', 'team', 'calling', 'whatsapp', 'email', 'board', 'reasons'] as const).map(
+	...(['statuses', 'day', 'team', 'calling', 'whatsapp', 'email', 'reminders', 'board', 'reasons'] as const).map(
 		(s): PageRow => ({
 			key: `settings-sales-${s}`,
-			row: { statuses: 'Settings: Sales > Statuses, The day, Team', day: 'Settings: Sales > Statuses, The day, Team', team: 'Settings: Sales > Statuses, The day, Team', calling: 'Settings: Sales > Calling', whatsapp: 'Settings: Sales > WhatsApp', email: 'Settings: Sales > Email templates', board: 'Settings: Sales > Team board', reasons: 'Settings: Sales > Reasons' }[s],
+			row: { statuses: 'Settings: Sales > Statuses, The day, Team', day: 'Settings: Sales > Statuses, The day, Team', team: 'Settings: Sales > Statuses, The day, Team', calling: 'Settings: Sales > Calling', whatsapp: 'Settings: Sales > WhatsApp', email: 'Settings: Sales > Email templates', reminders: 'Settings: Sales > Meeting reminders', board: 'Settings: Sales > Team board', reasons: 'Settings: Sales > Reasons' }[s],
 			width: ['team', 'whatsapp', 'email'].includes(s) ? 'W' : 'R',
 			path: at(`/settings/sales/${s}`),
 			who: SALES_TEAM

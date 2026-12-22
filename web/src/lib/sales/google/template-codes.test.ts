@@ -11,7 +11,7 @@ describe('the Insert buttons write the existing codes at the cursor (UI review f
 	it('are_a_chip_for_every_code_with_a_short_plain_name', () => {
 		expect(INSERTS.map((i) => i.label)).toEqual([
 			'First name', 'Last name', 'Full name', 'Job title', 'Company', 'Website', 'Location', 'Status',
-			'Follow-up date', 'Meeting date', 'Meeting time', 'My name', 'My job title', 'My email', 'My phone'
+			'Follow-up date', 'Meeting date', 'Meeting time', 'Meeting day', 'Meeting time in words', 'Meet link', 'My name', 'My job title', 'My email', 'My phone'
 		]);
 		expect(INSERTS).toHaveLength(FIELDS.length);
 		expect(INSERTS.find((i) => i.label === 'My phone')?.code).toBe('{{rep_phone}}');

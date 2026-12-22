@@ -4,6 +4,7 @@
 	import DayPage from '$lib/sales/settings/DayPage.svelte';
 	import EmailSettings from '$lib/sales/google/EmailSettings.svelte';
 	import LeadSettings from '$lib/sales/lead/LeadSettings.svelte';
+	import ReminderSettings from '$lib/sales/settings/ReminderSettings.svelte';
 	import WaitingForSettings from '$lib/sales/lead/WaitingForSettings.svelte';
 	import StatusSettings from '$lib/sales/people/StatusSettings.svelte';
 	import TeamSettings from '$lib/sales/settings/TeamSettings.svelte';
@@ -27,6 +28,8 @@
 		<WhatsAppSettings />
 	{:else if data.section.slug === 'email'}
 		<EmailSettings />
+	{:else if data.section.slug === 'reminders'}
+		<ReminderSettings />
 	{:else if data.section.slug === 'board'}
 		<LeadSettings />
 	{:else if data.section.slug === 'reasons'}

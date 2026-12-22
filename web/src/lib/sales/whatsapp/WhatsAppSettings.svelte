@@ -28,7 +28,7 @@
 	import CodeInserts from '../google/CodeInserts.svelte';
 	import CodeText from '../google/CodeText.svelte';
 	import { CODES, WHATSAPP_CODE_NAMES, codeText } from '../google/template-codes';
-	import { blankTemplate, FIELD_LABEL, FIELDS, firstLine, healthAdvice, healthLine, healthWarns, languageOptions, rowDetail, templateProblem } from './settings';
+	import { blankTemplate, FIELD_LABEL, FIELDS, firstLine, healthAdvice, healthLine, healthWarns, isReminderTemplate, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
 
 	let templates = $state<WaTemplate[]>([]);
@@ -185,7 +185,7 @@
 					{#snippet detail()}
 						<span class="two"><span>{rowDetail(t)}</span>{#if firstLine(t.preview)}<span class="says"><CodeText text={firstLine(t.preview)} codes={WHATSAPP_CODE_NAMES} /></span>{/if}</span>
 					{/snippet}
-					{#snippet status()}{#if t.active}<span class="yes">Yes</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
+					{#snippet status()}{#if t.active}<span class="yes">{isReminderTemplate(t) ? 'Reminders' : 'Yes'}</span>{:else}<Status kind="neutral" text={isReminderTemplate(t) ? 'Awaiting approval' : 'Not offered'} />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>
@@ -226,7 +226,7 @@
 			</div>
 			<label class="check"><input type="checkbox" class="switch" role="switch" checked={draft.param_names.length > 0} onchange={(e) => named(e.currentTarget.checked)} /> The template names its fields</label>
 		</fieldset>
-		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.active} data-testid="wa-active" /> The team can send it</label>
+		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.active} data-testid="wa-active" /> {isReminderTemplate(draft) ? 'WhatsApp has approved it: send meeting reminders with it' : 'The team can send it'}</label>
 	</form>
 	{#snippet footer()}
 		<button type="button" class="btn quiet" onclick={() => void close()}>Cancel</button>

@@ -6,8 +6,9 @@
  * Mirrors the server (`domain::sales::google::templates` fills email; `domain::sales::chat::
  * templates` reads both forms for WhatsApp): an empty value takes the fallback, an unknown code
  * stays as written. An email code with no value and no fallback stops the send (the composer says
- * which; the server refuses too). Email has fifteen codes (`FIELDS`), WhatsApp the first three
- * only (`CODES`). Pure, so the unit tests run it.
+ * which; the server refuses too). Email has eighteen codes (`FIELDS`); a WhatsApp template a rep
+ * sends has three (`CODES`), and a meeting reminder's also the meeting's time and link. Pure, so
+ * the unit tests run it.
  */
 
 /** Every email code: its name, its short plain name, whose value it is, and the fallback the
@@ -25,6 +26,9 @@ export const FIELDS = [
 	{ code: 'follow_up_date', label: 'Follow-up date', whose: 'lead', example: 'soon' },
 	{ code: 'meeting_date', label: 'Meeting date', whose: 'lead', example: 'our meeting' },
 	{ code: 'meeting_time', label: 'Meeting time', whose: 'lead', example: 'the agreed time' },
+	{ code: 'meeting_day', label: 'Meeting day', whose: 'lead', example: 'the day we agreed' },
+	{ code: 'meeting_when', label: 'Meeting time in words', whose: 'lead', example: 'at the agreed time' },
+	{ code: 'meet_link', label: 'Meet link', whose: 'lead', example: '' },
 	{ code: 'rep_name', label: 'My name', whose: 'rep', example: 'the team' },
 	{ code: 'rep_job_title', label: 'My job title', whose: 'rep', example: '' },
 	{ code: 'rep_email', label: 'My email', whose: 'rep', example: 'our team email' },
@@ -48,8 +52,14 @@ export const CODE_LABEL = Object.fromEntries(FIELDS.map((f) => [f.code, f.label]
 
 /** The codes of an email, as names. */
 export const EMAIL_CODE_NAMES: readonly string[] = FIELDS.map((f) => f.code);
+/** The codes only a meeting reminder's WhatsApp template takes (the portal fills them). */
+export const REMINDER_CODES = [
+	{ code: 'meeting_when', label: 'Meeting time in words' },
+	{ code: 'meet_link', label: 'Meet link' }
+] as const;
+
 /** The codes of a WhatsApp template, as names. */
-export const WHATSAPP_CODE_NAMES: readonly string[] = CODES.map((c) => c.code);
+export const WHATSAPP_CODE_NAMES: readonly string[] = [...CODES, ...REMINDER_CODES].map((c) => c.code);
 
 export function isCode(s: string, known: readonly string[] = EMAIL_CODE_NAMES): s is Code {
 	return known.includes(s);
@@ -132,6 +142,9 @@ export function SAMPLE(repName: string): Sample {
 		follow_up_date: 'Fri 18 Dec',
 		meeting_date: 'Mon 21 Dec',
 		meeting_time: '3:00 pm',
+		meeting_day: 'Monday, 21 December',
+		meeting_when: 'on Monday, 21 December at 3:00 pm IST',
+		meet_link: 'https://meet.google.com/abc-defg-hij',
 		rep_name: repName,
 		rep_job_title: 'Sales lead',
 		rep_email: 'you@example.com',
