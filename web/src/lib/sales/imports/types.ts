@@ -84,6 +84,8 @@ export interface ImportView {
 	source: 'sheet' | 'apollo';
 	state: 'running' | 'done' | 'failed' | 'undone';
 	list_name: string | null;
+	/** The import's list (for "See them"); older servers do not send it. */
+	list_id?: string | null;
 	/** The list's market, and the leads whose number or country does not fit it. */
 	market?: Market | null;
 	market_misfits?: number | null;

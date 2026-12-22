@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { marketHint, mergeMarketLine, misfitLine } from './counts';
+import { marketHint, mergeMarketLine, misfitLine, misfitsLink } from './counts';
 import { listDetail, listMarketBody, listMarketProblem, move, takersFor, toPoolLine } from './order';
 
 describe('ordering lists', () => {
@@ -61,5 +61,12 @@ describe("a list's market changed", () => {
 		expect(toPoolLine(12, 'international')).toBe('12 leads never called go back to the International fresh pool.');
 		expect(toPoolLine(1, 'india')).toBe('1 lead never called goes back to the India fresh pool.');
 		expect(toPoolLine(0, 'india')).toBe('');
+	});
+});
+
+describe("an import's misfits", () => {
+	it("open only that import's list when its id is known", () => {
+		expect(misfitsLink('l-1')).toEqual({ href: '/sales/people?f=list%3Aany_of%3Al-1&f=market_fit:no', label: 'See them' });
+		expect(misfitsLink(null)).toEqual({ href: '/sales/people?f=market_fit:no', label: 'See every lead outside its market' });
 	});
 });

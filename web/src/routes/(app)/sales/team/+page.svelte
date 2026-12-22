@@ -29,23 +29,25 @@
 		}
 	}
 
-	$effect(() => onLive(['sales_board'], makeThrottle(() => void refetch(), REFETCH_EVERY_MS)));
-
 	// Leads whose number or country does not fit their market; the line is left out if unread.
+	// Read on opening and again on the live hints.
 	let misfits = $state(0);
-	$effect(() => {
-		void (async () => {
-			try {
-				const res = await api(fetch, '/api/sales/people?f=market_fit:no&limit=1');
-				if (res.ok) {
-					const page = (await res.json()) as { matching?: number | null; total?: number | null };
-					misfits = page.matching ?? 0;
-				}
-			} catch {
-				/* nothing to say */
+	async function readMisfits() {
+		try {
+			const res = await api(fetch, '/api/sales/people?f=market_fit:no&limit=1');
+			if (res.ok) {
+				const page = (await res.json()) as { matching?: number | null; total?: number | null };
+				misfits = page.matching ?? 0;
 			}
-		})();
-	});
+		} catch {
+			/* keep what is shown */
+		}
+	}
+	$effect(() => void readMisfits());
+
+	$effect(() => onLive(['sales_board'], makeThrottle(() => void refetch(), REFETCH_EVERY_MS)));
+	// A lead's number, country or market changed (one by one or by an import): count again.
+	$effect(() => onLive(['sales_board', 'sales_person'], makeThrottle(() => void readMisfits(), REFETCH_EVERY_MS)));
 
 	// Cover for leave and Move their leads to…: from a rep's "…" menu.
 	let covering = $state<string | null>(null);
