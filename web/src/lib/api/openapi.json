@@ -13132,7 +13132,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,\n`empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`\nand `message` say which), `invalid_link` (a `[words](address)` of the message without words\nor without a full `http`/`https` address; `message` says which).",
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,\n`empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`\nand `message` say which), `invalid_link` (a `[words](address)` of the message without words\nor without a full `http`/`https` address; `message` says which), `template_not_for_market`\n(`template_id` is a template for the other market than the lead's).",
         "operationId": "send_email",
         "parameters": [
           {
@@ -15009,6 +15009,9 @@
           "404": {
             "description": "not_found"
           },
+          "409": {
+            "description": "other_market: some leads are of the other market than the SDR (`count`, `lead_market`, `rep_market`, `message`); send again with `other_market_ok`"
+          },
           "422": {
             "description": "too_many"
           }
@@ -15296,7 +15299,7 @@
             "description": "the company or list is gone, or owner_id / list_id without sales.assign"
           },
           "409": {
-            "description": "duplicate (names the person), with_sales_team, or similar (with check_company: names the near company)"
+            "description": "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"
           },
           "422": {
             "description": "invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long"
@@ -16575,7 +16578,7 @@
             "description": ""
           },
           "422": {
-            "description": "later_today_out_of_range, unknown_template or closer_not_in_sales"
+            "description": "later_today_out_of_range, unknown_template, template_must_be_both (the template is for one market only) or closer_not_in_sales"
           }
         },
         "security": [
@@ -16713,7 +16716,7 @@
             "description": ""
           },
           "422": {
-            "description": "too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel or unknown_template"
+            "description": "too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel, unknown_template or template_must_be_both (an email template for one market only)"
           }
         },
         "security": [
@@ -18334,7 +18337,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Fresh leads cover fewer working days than the rules want.",
+            "description": "Fresh leads cover fewer working days than the rules want: one alert per market (22 Dec\n2026), `left` that market's fresh leads against its SDRs' targets. `market` null: the\nwhole team's pool (no SDR has a market).",
             "required": [
               "days_left",
               "left",
@@ -18356,6 +18359,16 @@
                 "type": "integer",
                 "format": "int32",
                 "minimum": 0
+              },
+              "market": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Market"
+                  }
+                ]
               }
             }
           },
@@ -19831,7 +19844,9 @@
         "required": [
           "reps",
           "alerts",
-          "pickup_days"
+          "pickup_days",
+          "fresh_pool",
+          "fresh_pools"
         ],
         "properties": {
           "alerts": {
@@ -19839,6 +19854,19 @@
             "items": {
               "$ref": "#/components/schemas/Alert"
             }
+          },
+          "fresh_pool": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Fresh leads left in the whole pool, both markets.",
+            "minimum": 0
+          },
+          "fresh_pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreshPool"
+            },
+            "description": "Each market's fresh pool and the people a day its SDRs are given (22 Dec 2026): \"pool\nlow\" is told per market in `alerts`."
           },
           "pickup_days": {
             "type": "integer",
@@ -19903,17 +19931,19 @@
       },
       "BookHandOverBody": {
         "type": "object",
-        "required": [
-          "to"
-        ],
+        "description": "Who takes a leaver's book. Each lead goes only to a taker of its market (22 Dec 2026): list\none SDR per market the leaver holds leads in (an India SDR and an International SDR), or\nseveral of a market to share that market's leads evenly. The sales manager or an Admin takes\nleads of any market; an SDR with no market yet takes none. Leads whose market nobody listed\nworks stay with the leaver (`kept`).",
         "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Nothing is moved: the answer says who would get how many, and what would stay. With\n`to` empty, `kept` lists every market the leaver holds leads in, with how many (what the\ndialog asks a taker for)."
+          },
           "to": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
             },
-            "description": "One rep takes the whole book; several share it evenly (whole companies)."
+            "description": "The takers, of one market or of both (at most 20)."
           }
         }
       },
@@ -24125,6 +24155,10 @@
             ],
             "description": "The lead's first note (Activity, and the brief's \"Last note\"), at most 4,000 characters."
           },
+          "other_market_ok": {
+            "type": "boolean",
+            "description": "Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market\nyet, needs this (the confirm \"This lead is International. Give it to Simran (India)?\");\nwithout it the answer is `409 other_market` and nothing is added."
+          },
           "owner_id": {
             "type": [
               "string",
@@ -28091,6 +28125,39 @@
           }
         }
       },
+      "FreshPool": {
+        "type": "object",
+        "description": "A market's fresh pool against the targets of the SDRs who draw on it.",
+        "required": [
+          "left",
+          "daily_target"
+        ],
+        "properties": {
+          "daily_target": {
+            "type": "integer",
+            "format": "int32",
+            "description": "People a day its SDRs (not away today) are to be given.",
+            "minimum": 0
+          },
+          "left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Fresh leads left in the pool.",
+            "minimum": 0
+          },
+          "market": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Market",
+                "description": "Null: the whole team's (no SDR has a market)."
+              }
+            ]
+          }
+        }
+      },
       "GoogleStatus": {
         "type": "object",
         "description": "The connection as the rep sees it. Never a token.",
@@ -29945,7 +30012,8 @@
           "moved",
           "to_pool",
           "ask_who",
-          "given"
+          "given",
+          "kept"
         ],
         "properties": {
           "ask_who": {
@@ -29956,6 +30024,11 @@
           "given": {
             "type": "integer",
             "description": "Given to the SDR chosen.",
+            "minimum": 0
+          },
+          "kept": {
+            "type": "integer",
+            "description": "Staying with whoever has them: closed, at the meeting stage (MS, DC), with an SDR who\nworks the new market or the sales manager, or nobody's.",
             "minimum": 0
           },
           "leads": {
@@ -32629,7 +32702,7 @@
             "items": {
               "$ref": "#/components/schemas/NumbersSection"
             },
-            "description": "Cut by rep over the whole team: one section per market (and one for who has none), each\nwith its rows' keys and its total; `totals` is the line for everyone (22 Dec 2026)."
+            "description": "Cut by rep over the whole team: one section per market, each with the numbers of that\nmarket's leads by rep and its total; `totals` is the line for everyone (22 Dec 2026)."
           },
           "to": {
             "type": "string",
@@ -32714,10 +32787,11 @@
       },
       "NumbersSection": {
         "type": "object",
-        "description": "One market's part of a report that covers several SDRs.",
+        "description": "One market's part of a report that covers several SDRs: the numbers of that market's leads\n(22 Dec 2026), by rep. A rep who worked leads of both markets is in both sections, each with\nthat market's part.",
         "required": [
           "label",
           "keys",
+          "rows",
           "totals"
         ],
         "properties": {
@@ -32726,11 +32800,11 @@
             "items": {
               "type": "string"
             },
-            "description": "The rows' `key`s (rep ids) in this section."
+            "description": "The `key`s (rep ids) of this section's rows."
           },
           "label": {
             "type": "string",
-            "description": "\"India\", \"International\" or \"No market\"."
+            "description": "\"India\" or \"International\"."
           },
           "market": {
             "oneOf": [
@@ -32739,9 +32813,16 @@
               },
               {
                 "$ref": "#/components/schemas/Market",
-                "description": "Null: people with no market (the sales manager, an Admin)."
+                "description": "The market (always set now; kept optional for the release before)."
               }
             ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumbersRow"
+            },
+            "description": "Each rep's numbers on this market's leads (the SDRs of the market with none, at zero)."
           },
           "totals": {
             "$ref": "#/components/schemas/NumbersRow"
@@ -32904,7 +32985,6 @@
         "required": [
           "count",
           "lead_market",
-          "rep_market",
           "message"
         ],
         "properties": {
@@ -32920,7 +33000,15 @@
             "description": "\"These 3 leads are International. Give them to Simran (India)?\""
           },
           "rep_market": {
-            "$ref": "#/components/schemas/Market"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Market",
+                "description": "Null: an SDR with no market yet (they take no market's leads without the confirm)."
+              }
+            ]
           }
         }
       },
@@ -33320,6 +33408,10 @@
           "person_ids"
         ],
         "properties": {
+          "other_market_ok": {
+            "type": "boolean",
+            "description": "Giving them to an SDR of the other market (or one with no market yet) needs this (the\nconfirm \"This lead is International. Give it to Simran (India)?\"); without it the answer\nis `409 other_market`."
+          },
           "person_ids": {
             "type": "array",
             "items": {
@@ -34063,7 +34155,8 @@
           "sent",
           "read_only",
           "market",
-          "market_fit"
+          "market_fit",
+          "zone"
         ],
         "properties": {
           "added_at": {
@@ -34085,6 +34178,14 @@
             ],
             "format": "uuid",
             "description": "The switched-on email template named \"Brochure\", for \"Email the brochure\" (17 Dec: the\nbrochure is an email template with its PDF); null when there is none."
+          },
+          "calls_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then), as on\nToday. Null inside calling hours."
           },
           "colleagues": {
             "type": "array",
@@ -34385,6 +34486,10 @@
           },
           "whatsapp_opt_out": {
             "type": "boolean"
+          },
+          "zone": {
+            "type": "string",
+            "description": "The lead's own time zone (IANA), by Today's rule: the zone stored on the lead, else the\narea code's in the US, Canada and Australia, else the country's (the lead's, else its\nmain number's) main zone, else India."
           }
         }
       },

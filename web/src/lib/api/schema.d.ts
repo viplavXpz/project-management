@@ -3807,7 +3807,8 @@ export interface paths {
          *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
          *     `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
          *     and `message` say which), `invalid_link` (a `[words](address)` of the message without words
-         *     or without a full `http`/`https` address; `message` says which).
+         *     or without a full `http`/`https` address; `message` says which), `template_not_for_market`
+         *     (`template_id` is a template for the other market than the lead's).
          */
         post: operations["send_email"];
         delete?: never;
@@ -5308,6 +5309,7 @@ export interface components {
             kind: "fresh_leads_low";
             /** Format: int32 */
             left: number;
+            market?: null | components["schemas"]["Market"];
         } | {
             /** Format: int32 */
             count: number;
@@ -5799,6 +5801,16 @@ export interface components {
             alerts: components["schemas"]["Alert"][];
             /**
              * Format: int32
+             * @description Fresh leads left in the whole pool, both markets.
+             */
+            fresh_pool: number;
+            /**
+             * @description Each market's fresh pool and the people a day its SDRs are given (22 Dec 2026): "pool
+             *     low" is told per market in `alerts`.
+             */
+            fresh_pools: components["schemas"]["FreshPool"][];
+            /**
+             * Format: int32
              * @description The working days the pick-up rate is read over (the board's rule), for the column's name.
              */
             pickup_days: number;
@@ -5844,9 +5856,22 @@ export interface components {
              */
             pickup_ratio: number;
         };
+        /**
+         * @description Who takes a leaver's book. Each lead goes only to a taker of its market (22 Dec 2026): list
+         *     one SDR per market the leaver holds leads in (an India SDR and an International SDR), or
+         *     several of a market to share that market's leads evenly. The sales manager or an Admin takes
+         *     leads of any market; an SDR with no market yet takes none. Leads whose market nobody listed
+         *     works stay with the leaver (`kept`).
+         */
         BookHandOverBody: {
-            /** @description One rep takes the whole book; several share it evenly (whole companies). */
-            to: string[];
+            /**
+             * @description Nothing is moved: the answer says who would get how many, and what would stay. With
+             *     `to` empty, `kept` lists every market the leaver holds leads in, with how many (what the
+             *     dialog asks a taker for).
+             */
+            dry_run?: boolean;
+            /** @description The takers, of one market or of both (at most 20). */
+            to?: string[];
         };
         BookHandOverResponse: {
             /** @description Same market only (22 Dec 2026): leads whose market nobody chosen works stay. */
@@ -7225,6 +7250,12 @@ export interface components {
             next_action?: null | components["schemas"]["NextActionBody"];
             /** @description The lead's first note (Activity, and the brief's "Last note"), at most 4,000 characters. */
             note?: string | null;
+            /**
+             * @description Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market
+             *     yet, needs this (the confirm "This lead is International. Give it to Simran (India)?");
+             *     without it the answer is `409 other_market` and nothing is added.
+             */
+            other_market_ok?: boolean;
             /**
              * Format: uuid
              * @description The rep who gets the lead (Add lead, 17 Dec): only with `sales.assign` (the sales lead,
@@ -8635,6 +8666,20 @@ export interface components {
             /** Format: int32 */
             num: number;
         };
+        /** @description A market's fresh pool against the targets of the SDRs who draw on it. */
+        FreshPool: {
+            /**
+             * Format: int32
+             * @description People a day its SDRs (not away today) are to be given.
+             */
+            daily_target: number;
+            /**
+             * Format: int32
+             * @description Fresh leads left in the pool.
+             */
+            left: number;
+            market?: null | components["schemas"]["Market"];
+        };
         /** @description The connection as the rep sees it. Never a token. */
         GoogleStatus: {
             /** @description The connected Google address. */
@@ -9271,6 +9316,11 @@ export interface components {
             ask_who: number;
             /** @description Given to the SDR chosen. */
             given: number;
+            /**
+             * @description Staying with whoever has them: closed, at the meeting stage (MS, DC), with an SDR who
+             *     works the new market or the sales manager, or nobody's.
+             */
+            kept: number;
             /**
              * @description Leads in the list of the other market ("Also move the 240 leads in this list to
              *     International?").
@@ -10181,8 +10231,8 @@ export interface components {
             reasons: components["schemas"]["ReasonCount"][];
             rows: components["schemas"]["NumbersRow"][];
             /**
-             * @description Cut by rep over the whole team: one section per market (and one for who has none), each
-             *     with its rows' keys and its total; `totals` is the line for everyone (22 Dec 2026).
+             * @description Cut by rep over the whole team: one section per market, each with the numbers of that
+             *     market's leads by rep and its total; `totals` is the line for everyone (22 Dec 2026).
              */
             sections: components["schemas"]["NumbersSection"][];
             /** Format: date */
@@ -10215,13 +10265,19 @@ export interface components {
             /** Format: int64 */
             talk_minutes: number;
         };
-        /** @description One market's part of a report that covers several SDRs. */
+        /**
+         * @description One market's part of a report that covers several SDRs: the numbers of that market's leads
+         *     (22 Dec 2026), by rep. A rep who worked leads of both markets is in both sections, each with
+         *     that market's part.
+         */
         NumbersSection: {
-            /** @description The rows' `key`s (rep ids) in this section. */
+            /** @description The `key`s (rep ids) of this section's rows. */
             keys: string[];
-            /** @description "India", "International" or "No market". */
+            /** @description "India" or "International". */
             label: string;
             market?: null | components["schemas"]["Market"];
+            /** @description Each rep's numbers on this market's leads (the SDRs of the market with none, at zero). */
+            rows: components["schemas"]["NumbersRow"][];
             totals: components["schemas"]["NumbersRow"];
         };
         /**
@@ -10286,7 +10342,7 @@ export interface components {
             lead_market: components["schemas"]["Market"];
             /** @description "These 3 leads are International. Give them to Simran (India)?" */
             message: string;
-            rep_market: components["schemas"]["Market"];
+            rep_market?: null | components["schemas"]["Market"];
         };
         /** @description A date change waiting for the client. */
         OverviewChange: {
@@ -10432,6 +10488,12 @@ export interface components {
         };
         /** @description Parked leads to bring back, to their owner or to another rep. */
         ParkedBringBackBody: {
+            /**
+             * @description Giving them to an SDR of the other market (or one with no market yet) needs this (the
+             *     confirm "This lead is International. Give it to Simran (India)?"); without it the answer
+             *     is `409 other_market`.
+             */
+            other_market_ok?: boolean;
             person_ids: string[];
             /**
              * Format: uuid
@@ -10673,6 +10735,12 @@ export interface components {
              *     brochure is an email template with its PDF); null when there is none.
              */
             brochure_template_id?: string | null;
+            /**
+             * Format: date-time
+             * @description Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then), as on
+             *     Today. Null inside calling hours.
+             */
+            calls_from?: string | null;
             colleagues: components["schemas"]["ColleagueView"][];
             company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
@@ -10766,6 +10834,12 @@ export interface components {
             updated_at: string;
             waiting_for?: string | null;
             whatsapp_opt_out: boolean;
+            /**
+             * @description The lead's own time zone (IANA), by Today's rule: the zone stored on the lead, else the
+             *     area code's in the US, Canada and Australia, else the country's (the lead's, else its
+             *     main number's) main zone, else India.
+             */
+            zone: string;
         };
         /** @description One row of the People list. */
         PersonListItem: {
@@ -25845,6 +25919,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description other_market: some leads are of the other market than the SDR (`count`, `lead_market`, `rep_market`, `message`); send again with `other_market_ok` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description too_many */
             422: {
                 headers: {
@@ -25983,7 +26064,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description duplicate (names the person), with_sales_team, or similar (with check_company: names the near company) */
+            /** @description duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26904,7 +26985,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description later_today_out_of_range, unknown_template or closer_not_in_sales */
+            /** @description later_today_out_of_range, unknown_template, template_must_be_both (the template is for one market only) or closer_not_in_sales */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27032,7 +27113,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel or unknown_template */
+            /** @description too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel, unknown_template or template_must_be_both (an email template for one market only) */
             422: {
                 headers: {
                     [name: string]: unknown;
