@@ -12919,7 +12919,7 @@
             "description": ""
           },
           "422": {
-            "description": ""
+            "description": "too_many_templates | invalid_template | template_in_use (a meeting reminders' template narrowed to one market; `setting` says which)"
           }
         },
         "security": [
@@ -16377,7 +16377,7 @@
             "description": "not_found"
           },
           "422": {
-            "description": "no_one_to_take_it | same_rep"
+            "description": "no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work)"
           }
         },
         "security": [
@@ -17433,7 +17433,7 @@
             "description": ""
           },
           "422": {
-            "description": ""
+            "description": "too_many_templates | duplicate_template | template_in_use (the follow-up or a meeting reminder template narrowed to one market; `setting` says which)"
           }
         },
         "security": [
@@ -19839,6 +19839,23 @@
           }
         }
       },
+      "BoardRepRef": {
+        "type": "object",
+        "description": "An SDR, by name.",
+        "required": [
+          "rep_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "BoardResponse": {
         "type": "object",
         "required": [
@@ -19846,7 +19863,8 @@
           "alerts",
           "pickup_days",
           "fresh_pool",
-          "fresh_pools"
+          "fresh_pools",
+          "preferences_outside_market"
         ],
         "properties": {
           "alerts": {
@@ -19873,6 +19891,13 @@
             "format": "int32",
             "description": "The working days the pick-up rate is read over (the board's rule), for the column's name.",
             "minimum": 0
+          },
+          "preferences_outside_market": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoardRepRef"
+            },
+            "description": "SDRs whose saved Lead preferences reach outside their market (countries or lists of the\nother market, kept by the move to markets rather than widened to \"any\"), for the sales\nmanager to decide: \"2 SDRs have Lead preferences outside their market: Ravi, Rina\"."
           },
           "reps": {
             "type": "array",
@@ -19931,11 +19956,22 @@
       },
       "BookHandOverBody": {
         "type": "object",
-        "description": "Who takes a leaver's book. Each lead goes only to a taker of its market (22 Dec 2026): list\none SDR per market the leaver holds leads in (an India SDR and an International SDR), or\nseveral of a market to share that market's leads evenly. The sales manager or an Admin takes\nleads of any market; an SDR with no market yet takes none. Leads whose market nobody listed\nworks stay with the leaver (`kept`).",
+        "description": "Who takes a leaver's book (22 Dec 2026). Each lead goes only to a taker of its market.\n\n- `by_market`: the takers chosen for each market; that market's leads are shared evenly among\n  them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an\n  Admin may be in either group, or both.\n- `to` (the older form, still taken): takers of any market; each lead goes to those who work\n  its market, the sales manager or an Admin taking any.\n\nAn SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the\nleaver (`kept`).",
         "properties": {
+          "by_market": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandOverByMarket",
+                "description": "The takers chosen for each market."
+              }
+            ]
+          },
           "dry_run": {
             "type": "boolean",
-            "description": "Nothing is moved: the answer says who would get how many, and what would stay. With\n`to` empty, `kept` lists every market the leaver holds leads in, with how many (what the\ndialog asks a taker for)."
+            "description": "Nothing is moved: the answer says who would get how many, and what would stay. With\nnobody chosen, `kept` lists every market the leaver holds leads in, with how many (what\nthe dialog asks a taker for)."
           },
           "to": {
             "type": "array",
@@ -19943,7 +19979,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "The takers, of one market or of both (at most 20)."
+            "description": "Takers of any market (at most 20 in all)."
           }
         }
       },
@@ -28237,6 +28273,27 @@
         },
         "additionalProperties": false
       },
+      "HandOverByMarket": {
+        "type": "object",
+        "description": "The takers chosen for each market.",
+        "properties": {
+          "india": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "international": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "HandedOver": {
         "type": "object",
         "description": "Passed on by a colleague to who has the comment now. Never in a client's answer.",
@@ -31052,7 +31109,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,\nCanadian or Australian number, else the country's (the lead's or its number's) main zone."
           },
           "team": {
             "type": "array",
@@ -32710,7 +32768,7 @@
             "items": {
               "$ref": "#/components/schemas/NumbersSection"
             },
-            "description": "Cut by rep over the whole team: one section per market, each with the numbers of that\nmarket's leads by rep and its total; `totals` is the line for everyone (22 Dec 2026)."
+            "description": "Any cut over the whole team (by rep, week, list, segment or country; not one SDR's): one\nsection per market, each with the numbers of that market's leads by the same cut and its\ntotal; `totals` is the line for everyone (22 Dec 2026)."
           },
           "to": {
             "type": "string",
@@ -32795,7 +32853,7 @@
       },
       "NumbersSection": {
         "type": "object",
-        "description": "One market's part of a report that covers several SDRs: the numbers of that market's leads\n(22 Dec 2026), by rep. A rep who worked leads of both markets is in both sections, each with\nthat market's part.",
+        "description": "One market's part of a report that covers several SDRs: the numbers of that market's leads\n(22 Dec 2026), by the report's cut. A rep (or week, list...) with leads of both markets is in\nboth sections, each with that market's part.",
         "required": [
           "label",
           "keys",
@@ -32808,7 +32866,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The `key`s (rep ids) of this section's rows."
+            "description": "The `key`s of this section's rows (rep ids by rep, week starts by week...)."
           },
           "label": {
             "type": "string",
@@ -32830,7 +32888,7 @@
             "items": {
               "$ref": "#/components/schemas/NumbersRow"
             },
-            "description": "Each rep's numbers on this market's leads (the SDRs of the market with none, at zero)."
+            "description": "This market's leads' numbers by the cut (by rep, the SDRs of the market with none at\nzero)."
           },
           "totals": {
             "$ref": "#/components/schemas/NumbersRow"

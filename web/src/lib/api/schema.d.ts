@@ -5797,6 +5797,12 @@ export interface components {
             /** Format: double */
             team_pickup_rate_3d: number;
         };
+        /** @description An SDR, by name. */
+        BoardRepRef: {
+            name: string;
+            /** Format: uuid */
+            rep_id: string;
+        };
         BoardResponse: {
             alerts: components["schemas"]["Alert"][];
             /**
@@ -5814,6 +5820,12 @@ export interface components {
              * @description The working days the pick-up rate is read over (the board's rule), for the column's name.
              */
             pickup_days: number;
+            /**
+             * @description SDRs whose saved Lead preferences reach outside their market (countries or lists of the
+             *     other market, kept by the move to markets rather than widened to "any"), for the sales
+             *     manager to decide: "2 SDRs have Lead preferences outside their market: Ravi, Rina".
+             */
+            preferences_outside_market: components["schemas"]["BoardRepRef"][];
             reps: components["schemas"]["BoardRep"][];
         };
         /** @description When the board flags a rep or raises an alert (design §9.4). */
@@ -5857,20 +5869,26 @@ export interface components {
             pickup_ratio: number;
         };
         /**
-         * @description Who takes a leaver's book. Each lead goes only to a taker of its market (22 Dec 2026): list
-         *     one SDR per market the leaver holds leads in (an India SDR and an International SDR), or
-         *     several of a market to share that market's leads evenly. The sales manager or an Admin takes
-         *     leads of any market; an SDR with no market yet takes none. Leads whose market nobody listed
-         *     works stay with the leaver (`kept`).
+         * @description Who takes a leaver's book (22 Dec 2026). Each lead goes only to a taker of its market.
+         *
+         *     - `by_market`: the takers chosen for each market; that market's leads are shared evenly among
+         *       them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an
+         *       Admin may be in either group, or both.
+         *     - `to` (the older form, still taken): takers of any market; each lead goes to those who work
+         *       its market, the sales manager or an Admin taking any.
+         *
+         *     An SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the
+         *     leaver (`kept`).
          */
         BookHandOverBody: {
+            by_market?: null | components["schemas"]["HandOverByMarket"];
             /**
              * @description Nothing is moved: the answer says who would get how many, and what would stay. With
-             *     `to` empty, `kept` lists every market the leaver holds leads in, with how many (what the
-             *     dialog asks a taker for).
+             *     nobody chosen, `kept` lists every market the leaver holds leads in, with how many (what
+             *     the dialog asks a taker for).
              */
             dry_run?: boolean;
-            /** @description The takers, of one market or of both (at most 20). */
+            /** @description Takers of any market (at most 20 in all). */
             to?: string[];
         };
         BookHandOverResponse: {
@@ -8710,6 +8728,11 @@ export interface components {
             /** Format: uuid */
             to: string;
         };
+        /** @description The takers chosen for each market. */
+        HandOverByMarket: {
+            india?: string[];
+            international?: string[];
+        };
         /** @description Passed on by a colleague to who has the comment now. Never in a client's answer. */
         HandedOver: {
             /** @description "Studio" for who may not see names. */
@@ -9634,6 +9657,10 @@ export interface components {
         };
         MeetingList: {
             meetings: components["schemas"]["MeetingOut"][];
+            /**
+             * @description The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
+             *     Canadian or Australian number, else the country's (the lead's or its number's) main zone.
+             */
             person_time_zone?: string | null;
             /** @description Colleagues who can be invited (the sales team, without the caller). */
             team: components["schemas"]["MeetingTeamMember"][];
@@ -10236,8 +10263,9 @@ export interface components {
             reasons: components["schemas"]["ReasonCount"][];
             rows: components["schemas"]["NumbersRow"][];
             /**
-             * @description Cut by rep over the whole team: one section per market, each with the numbers of that
-             *     market's leads by rep and its total; `totals` is the line for everyone (22 Dec 2026).
+             * @description Any cut over the whole team (by rep, week, list, segment or country; not one SDR's): one
+             *     section per market, each with the numbers of that market's leads by the same cut and its
+             *     total; `totals` is the line for everyone (22 Dec 2026).
              */
             sections: components["schemas"]["NumbersSection"][];
             /** Format: date */
@@ -10272,16 +10300,19 @@ export interface components {
         };
         /**
          * @description One market's part of a report that covers several SDRs: the numbers of that market's leads
-         *     (22 Dec 2026), by rep. A rep who worked leads of both markets is in both sections, each with
-         *     that market's part.
+         *     (22 Dec 2026), by the report's cut. A rep (or week, list...) with leads of both markets is in
+         *     both sections, each with that market's part.
          */
         NumbersSection: {
-            /** @description The `key`s (rep ids) of this section's rows. */
+            /** @description The `key`s of this section's rows (rep ids by rep, week starts by week...). */
             keys: string[];
             /** @description "India" or "International". */
             label: string;
             market?: null | components["schemas"]["Market"];
-            /** @description Each rep's numbers on this market's leads (the SDRs of the market with none, at zero). */
+            /**
+             * @description This market's leads' numbers by the cut (by rep, the SDRs of the market with none at
+             *     zero).
+             */
             rows: components["schemas"]["NumbersRow"][];
             totals: components["schemas"]["NumbersRow"];
         };
@@ -24446,6 +24477,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description too_many_templates | invalid_template | template_in_use (a meeting reminders' template narrowed to one market; `setting` says which) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26803,7 +26835,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description no_one_to_take_it | same_rep */
+            /** @description no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27738,6 +27770,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description too_many_templates | duplicate_template | template_in_use (the follow-up or a meeting reminder template narrowed to one market; `setting` says which) */
             422: {
                 headers: {
                     [name: string]: unknown;
