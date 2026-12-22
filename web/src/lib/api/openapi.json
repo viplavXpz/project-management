@@ -13129,7 +13129,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,\n`empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`\nand `message` say which).",
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the\nfiles of the template it started from (all, or the `attachment_ids` kept). `202 {state:\n\"sending\"}` when Gmail is still taking it as the request's time runs out (it is recorded\nonce Gmail has it).\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress` (this key, or another send to the person, still going).\n`422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,\n`empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`\nand `message` say which), `invalid_link` (a `[words](address)` of the message without words\nor without a full `http`/`https` address; `message` says which).",
         "operationId": "send_email",
         "parameters": [
           {

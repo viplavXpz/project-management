@@ -3806,7 +3806,8 @@ export interface paths {
          *     `bounced`, `request_in_progress` (this key, or another send to the person, still going).
          *     `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
          *     `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
-         *     and `message` say which).
+         *     and `message` say which), `invalid_link` (a `[words](address)` of the message without words
+         *     or without a full `http`/`https` address; `message` says which).
          */
         post: operations["send_email"];
         delete?: never;

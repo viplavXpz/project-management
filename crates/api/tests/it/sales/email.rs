@@ -1395,6 +1395,41 @@ async fn every_merge_code_is_filled_and_an_empty_one_stops_the_send(pool: PgPool
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bad_link_stops_the_send_and_a_good_one_goes(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    for body in [
+        "[x](javascript:alert(1))",
+        "See our [portfolio]()",
+        "[](https://xperie.nz)",
+        // A code the tool does not know stays as written, so it is no address.
+        "[our site]({{website}})",
+    ] {
+        let (status, answer) = g
+            .send(&s, anita, json!({ "subject": "Hi", "body": body }), None)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {answer}");
+        assert_eq!(answer["error"], "invalid_link");
+        assert!(answer["message"].as_str().unwrap().contains("link"));
+    }
+    assert!(g.mail.sent().is_empty());
+    let (status, answer) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": "Hi", "body": "See our [portfolio](https://xperie.nz/{{first_name}})" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(
+        g.mail.sent()[0].1.body_text,
+        "See our [portfolio](https://xperie.nz/Anita)"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_rep_sets_only_their_own_job_title_and_phone(pool: PgPool) {
     let g = g_harness(pool).await;
     let a = g.h.session_for(g.w.rep_a).await;
