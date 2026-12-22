@@ -147,7 +147,8 @@ async fn a_status_changed_without_a_call_record_counts_as_a_call(pool: PgPool) {
         .await;
         assert!(st.is_success(), "{r}");
     };
-    // Two changes the same day are one call, ending in the last.
+    // A hand-set outcome is a phone call (22 Dec); a second change within 30 minutes is the
+    // same call and keeps the first outcome.
     set(w.rep_a, leads[0], "CB").await;
     set(w.rep_a, leads[0], "MB").await;
     // NR: dialled, not connected.
@@ -172,8 +173,8 @@ async fn a_status_changed_without_a_call_record_counts_as_a_call(pool: PgPool) {
         (&json!(3), &json!(1))
     );
     let lines = &report["statuses"];
-    assert_eq!(count_of(lines, "MB"), 1);
-    assert_eq!(count_of(lines, "CB"), 0);
+    assert_eq!(count_of(lines, "MB"), 0);
+    assert_eq!(count_of(lines, "CB"), 1);
     assert_eq!(count_of(lines, "NR"), 2);
     assert_eq!(b["today_calls"], 3);
     assert_eq!(b["period"]["totals"]["timed"], 0);

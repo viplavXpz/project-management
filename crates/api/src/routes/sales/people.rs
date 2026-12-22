@@ -23,7 +23,7 @@ use axum::{
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use db::sales::booked::with_booked;
 use db::sales::crm::list;
-use db::sales::crm::status::{StatusFail, change_status};
+use db::sales::crm::status::StatusFail;
 use db::sales::crm::wrapup::{self as db_wrapup, WrapUpFail};
 use db::sales::crm::write::{
     self, Actor, CompanyChange, CompanyPatch, CompanyRef, CreateError, NewCompany, NewPerson,
@@ -1532,9 +1532,9 @@ async fn set_status(
     let detail = with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
         let req = json_body(body)?;
-        change_status(c, p.user_id, person, &req, now)
+        db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
             .await
-            .map_err(status_fail)?;
+            .map_err(wrap_up_fail)?;
         person_detail(c, &p, person, now)
             .await?
             .ok_or_else(not_found)

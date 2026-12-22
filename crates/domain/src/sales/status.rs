@@ -185,7 +185,7 @@ pub struct StatusWrite {
     /// Written only when `Some`; cleared when the lane is not closed.
     pub lost_reason: Option<String>,
     /// Reset the retry state (tries 0, no retry date, not parked). True for every change except
-    /// NR, which the unanswered-call path sets and which must keep counting attempts (§9.1).
+    /// to a no-answer status ([`NO_ANSWER_STATUSES`]), which must keep counting attempts (§9.1).
     pub reset_retry: bool,
     /// The next action with the follow-up (`None` with no follow-up).
     pub follow_up_action: Option<FollowUpAction>,
@@ -197,6 +197,15 @@ pub struct StatusWrite {
 
 /// The code the tool sets after an unanswered call.
 pub const NO_RESPONSE: &str = "NR";
+
+/// The statuses that say "the call was not answered": NR (no response) and NC (not
+/// contactable). A call recorded for one of them set by hand is a try (the owner, 22 Dec).
+pub const NO_ANSWER_STATUSES: [&str; 2] = [NO_RESPONSE, "NC"];
+
+/// Is `code` one of [`NO_ANSWER_STATUSES`]?
+pub fn is_no_answer(code: &str) -> bool {
+    NO_ANSWER_STATUSES.contains(&code)
+}
 
 /// Rules of design §6.2: a follow-up date is kept only when `needs_follow_up` (and is then
 /// required); a meeting-lane status needs `meeting_at`; a closed lane clears follow-up and retry.
@@ -249,7 +258,7 @@ pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, Sta
         } else {
             None
         },
-        reset_retry: closed || def.code != NO_RESPONSE,
+        reset_retry: closed || !is_no_answer(&def.code),
     })
 }
 
