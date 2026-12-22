@@ -227,7 +227,7 @@ test('Sales team: Change their day takes a country from the picker, and gives it
 	await expect(page.getByRole('listbox').getByRole('status')).toBeVisible();
 	await box.fill('India');
 	await page.getByRole('option', { name: /^India\b/ }).first().click();
-	await expect(dialog.getByRole('button', { name: /^India, remove/ })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toBeVisible();
 	// The list may stay open for another choice: Escape closes the list, not the dialog.
 	if (await page.getByRole('listbox').isVisible().catch(() => false)) await page.keyboard.press('Escape');
 	await expect(dialog).toBeVisible();
@@ -236,8 +236,8 @@ test('Sales team: Change their day takes a country from the picker, and gives it
 	await expect.poll(countries).toEqual(['IN']);
 
 	dialog = await openDay();
-	await dialog.getByRole('button', { name: /^India, remove/ }).click();
-	await expect(dialog.getByRole('button', { name: /^India, remove/ })).toHaveCount(0);
+	await dialog.getByRole('button', { name: /^India\b.*remove$/ }).click();
+	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toHaveCount(0);
 	await dialog.getByTestId('rep-save').click();
 	await expect.poll(countries).toEqual([]);
 });

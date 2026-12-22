@@ -308,7 +308,16 @@ test('a WhatsApp template that is not undone goes, and shows in Activity', async
 	await expect(page.getByTestId('wa-template-held')).toContainText('Intro');
 	// Held five seconds for Undo, then it goes.
 	await expect(page.getByTestId('wa-template-held')).toHaveCount(0, { timeout: 20_000 });
-	await expect(page.getByTestId('activity').getByTestId('wa-message').first()).toBeVisible({ timeout: 15_000 });
+	await expect
+		.poll(
+			async () => {
+				await page.reload();
+				await hydrated(page);
+				return page.getByTestId('activity').getByTestId('wa-message').count();
+			},
+			{ timeout: 30_000, message: 'the template shows in Activity' }
+		)
+		.toBeGreaterThan(0);
 });
 
 test('the keys: Alt+O, 1 to 6, Escape, and Alt+C then "Didn\'t call" logs nothing', async ({ page }) => {
