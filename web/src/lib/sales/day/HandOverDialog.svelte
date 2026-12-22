@@ -4,8 +4,9 @@
 	 * across the people chosen, person by person; it happens now. Each lead goes only to a taker of
 	 * its market (22 Dec 2026): a dry run on opening lists every market the leaver holds leads in,
 	 * with how many, and each market asks for its own takers (its SDRs, and the sales manager or an
-	 * Admin, who take any market). What each market's leads do is said before the move, and what
-	 * stayed after it. It can't be undone (UX review 6.4).
+	 * Admin, who may be in either group or both). Each market's leads are split only among the
+	 * takers ticked in its group (`by_market`). What each market's leads do is said before the
+	 * move, and what stayed after it. It can't be undone (UX review 6.4).
 	 */
 	import { handOverLines } from '../lead/board';
 	import { postJson } from '$lib/api/client';
@@ -13,7 +14,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { marketLabel, type Market } from '../market';
-	import { bookText, groupSplitText, handOverGroups, keptText, nobodyElseText, sameMarket } from './team';
+	import { bookText, byMarketBody, groupSplitText, handOverGroups, keptText, nobodyElseText, sameMarket } from './team';
 	import type { RepView } from './types';
 	import type { components } from '$lib/api/schema';
 
@@ -28,7 +29,10 @@
 		onsaved: () => void | Promise<void>;
 	} = $props();
 
+	/** The older form (no dry run): one list of takers. */
 	let to = $state<string[]>([]);
+	/** Each market's own takers. */
+	let chosen = $state<Partial<Record<Market, string[]>>>({});
 	let message = $state('');
 	let attempt = $state(0);
 	/** The leaver's book by market (the dry run's answer); null until it answers, or when it cannot
@@ -39,13 +43,16 @@
 	const groups = $derived(book ? handOverGroups(book, reps, leaving.user_id) : []);
 	const others = $derived(sameMarket(reps, leaving));
 	const lines = $derived(handOverLines(leaving.name, owned, others.filter((r) => to.includes(r.user_id)).map((r) => r.name)));
-	const split = $derived(book ? groups.map((g) => groupSplitText(g, to, leaving.name)).join(' ') : lines.split);
+	const split = $derived(book ? groups.map((g) => groupSplitText(g, chosen[g.market] ?? [], leaving.name)).join(' ') : lines.split);
 	const nothing = $derived(book !== null && groups.length === 0);
+	const body = $derived(book ? byMarketBody(groups, chosen) : null);
+	const anyone = $derived(body ? body.india.length + body.international.length > 0 : to.length > 0);
 
 	let asked = 0;
 	$effect(() => {
 		if (!open) return;
 		to = [];
+		chosen = {};
 		message = '';
 		book = null;
 		const mine = ++asked;
@@ -64,10 +71,15 @@
 	function pick(id: string, on: boolean) {
 		to = on ? [...new Set([...to, id])] : to.filter((x) => x !== id);
 	}
+	function pickFor(m: Market, id: string, on: boolean) {
+		const now = chosen[m] ?? [];
+		chosen = { ...chosen, [m]: on ? [...new Set([...now, id])] : now.filter((x) => x !== id) };
+	}
 
 	async function confirm() {
-		if (to.length === 0 || nothing) return;
-		const result = await mutator.run<Answer>(() => postJson(fetch, `/api/sales/reps/${leaving.user_id}/hand-over`, { to }), {
+		if (!anyone || nothing) return;
+		const send = body ? { by_market: body } : { to };
+		const result = await mutator.run<Answer>(() => postJson(fetch, `/api/sales/reps/${leaving.user_id}/hand-over`, send), {
 			done: (d) => {
 				const n = (d?.moved ?? []).reduce((s, m) => s + m.people, 0);
 				const moved = `${leaving.name}'s ${n === 1 ? '1 lead' : `${n} leads`} moved`;
@@ -79,6 +91,7 @@
 			invalidate: false,
 			messages: {
 				other_market: 'Hand the leads to SDRs of the same market.',
+				not_in_market: 'Each market can only go to its own SDRs, the sales manager or an Admin.',
 				no_one_to_take_it: 'Choose who takes the leads.'
 			},
 			onOk: async () => {
@@ -102,8 +115,8 @@
 				{#if g.takers.length === 0}<p class="said quiet">{nobodyElseText(g.market)} They stay with {leaving.name}.</p>{/if}
 				{#each g.takers as r (r.user_id)}
 					<label class="check">
-						<input type="checkbox" checked={to.includes(r.user_id)} onchange={(e) => pick(r.user_id, e.currentTarget.checked)} />
-						{r.name}{r.is_lead ? ' (any market)' : ''}
+						<input type="checkbox" checked={(chosen[g.market] ?? []).includes(r.user_id)} onchange={(e) => pickFor(g.market, r.user_id, e.currentTarget.checked)} />
+						{r.name}
 					</label>
 				{/each}
 			</fieldset>
@@ -123,11 +136,11 @@
 			{/each}
 		</fieldset>
 	{/if}
-	{#if split && to.length > 0}<p class="said" aria-live="polite" data-testid="hand-over-split">{split}</p>{/if}
+	{#if split && anyone}<p class="said" aria-live="polite" data-testid="hand-over-split">{split}</p>{/if}
 	<p class="said quiet">This can't be undone. To move a lead back later, change its Rep on Leads.</p>
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-		<button type="button" class="btn danger" aria-disabled={to.length === 0 || nothing ? 'true' : undefined} onclick={confirm} data-testid="hand-over-confirm">Move their leads</button>
+		<button type="button" class="btn danger" aria-disabled={!anyone || nothing ? 'true' : undefined} onclick={confirm} data-testid="hand-over-confirm">Move their leads</button>
 	</div>
 </Dialog>
 

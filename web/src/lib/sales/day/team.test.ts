@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookText, groupSplitText, handOverGroups, keptText, nobodyElseText, sameMarket, teamMenu } from './team';
+import { bookText, byMarketBody, groupSplitText, handOverGroups, keptText, nobodyElseText, sameMarket, teamMenu } from './team';
 
 describe('a team row menu', () => {
 	const act = { cover: () => {}, move: () => {} };
@@ -86,8 +86,14 @@ describe('moving a leaver\'s leads by market', () => {
 		expect(groupSplitText(india, ['asha'], 'Ravi')).toBe('India: Asha gets all 12.');
 		expect(groupSplitText(india, ['asha', 'lata'], 'Ravi')).toBe('India: Asha gets 6 and Lata gets 6.');
 		expect(groupSplitText(abroad, ['asha'], 'Ravi')).toBe('International: nobody chosen, so the 3 leads stay with Ravi.');
-		expect(groupSplitText(abroad, ['tom', 'lata'], 'Ravi')).toBe('International: Tom gets about 2 and Lata gets about 1.');
+		// As the server splits: evenly, lead by lead, the first listed getting one more.
+		expect(groupSplitText(abroad, ['tom', 'lata'], 'Ravi')).toBe('International: Tom gets 2 and Lata gets 1.');
+		expect(groupSplitText({ ...india, people: 7, takers: [...india.takers, reps[2]] }, ['asha', 'lata', 'tom'], 'Ravi')).toBe('India: Asha gets 3, Lata gets 2 and Tom gets 2.');
 		expect(bookText('Ravi', handOverGroups(book, reps, 'ravi'))).toBe('Ravi holds 12 India leads and 3 International leads.');
+		// Each group's own takers, in the order listed: the sales manager may be in both.
+		const g = handOverGroups(book, reps, 'ravi');
+		expect(byMarketBody(g, { india: ['lata', 'asha'], international: ['lata', 'ravi'] })).toEqual({ india: ['asha', 'lata'], international: ['lata'] });
+		expect(byMarketBody(g, {})).toEqual({ india: [], international: [] });
 		expect(bookText('Ravi', [])).toBe('Ravi holds no leads now, so nothing will move.');
 	});
 });

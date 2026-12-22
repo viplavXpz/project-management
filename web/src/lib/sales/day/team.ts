@@ -70,9 +70,10 @@ export function handOverGroups<T extends Taker>(book: { market: Market; people: 
 		}));
 }
 
-/** What happens to one market's leads with the takers chosen: "India: Rina Rep gets all 12.",
- *  "International: Tom gets about 2 and Lata gets about 1.", "International: nobody chosen, so
- *  the 3 leads stay with Ravi." */
+/** What happens to one market's leads with the takers chosen for it (in the order sent, as the
+ *  server splits them: evenly, lead by lead, the first ones getting one more): "India: Rina Rep
+ *  gets all 12.", "International: Tom gets 2 and Lata gets 1.", "International: nobody chosen,
+ *  so the 3 leads stay with Ravi." */
 export function groupSplitText<T extends Taker>(g: HandOverGroup<T>, chosen: string[], leaving: string): string {
 	const names = g.takers.filter((t) => chosen.includes(t.user_id)).map((t) => t.name);
 	const label = marketLabel(g.market);
@@ -81,10 +82,19 @@ export function groupSplitText<T extends Taker>(g: HandOverGroup<T>, chosen: str
 	if (names.length === 1) return `${label}: ${names[0]} gets ${g.people === 1 ? 'it' : `all ${g.people}`}.`;
 	const each = Math.floor(g.people / names.length);
 	const extra = g.people % names.length;
-	const word = extra === 0 ? '' : 'about ';
-	const parts = names.map((n, i) => `${n} gets ${word}${each + (i < extra ? 1 : 0)}`);
+	const parts = names.map((n, i) => `${n} gets ${each + (i < extra ? 1 : 0)}`);
 	const list = parts.length === 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 	return `${label}: ${list}.`;
+}
+
+/** The body's takers per market, each group in the order its takers are listed. */
+export function byMarketBody<T extends Taker>(groups: HandOverGroup<T>[], chosen: Partial<Record<Market, string[]>>): { india: string[]; international: string[] } {
+	const of = (m: Market) => {
+		const g = groups.find((x) => x.market === m);
+		const ids = chosen[m] ?? [];
+		return g ? g.takers.filter((t) => ids.includes(t.user_id)).map((t) => t.user_id) : [];
+	};
+	return { india: of('india'), international: of('international') };
 }
 
 /** "Ravi holds 12 India leads and 3 International leads." */
