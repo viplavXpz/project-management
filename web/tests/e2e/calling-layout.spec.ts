@@ -523,9 +523,8 @@ test('the open lead no longer in the list: the page says so and Save and next go
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
 	await signInAs(other, f.lead.email);
-	const detail = await (await other.request.get(`/api/sales/people/${ids[1]}`)).json();
-	const set = await other.request.patch(`/api/sales/people/${ids[1]}`, {
-		data: { updated_at: detail.updated_at, owner_id: f.rep_b.id }
+	const set = await other.request.post('/api/sales/people/bulk', {
+		data: { ids: [ids[1]], change: { kind: 'owner', user_id: f.rep_b.id } }
 	});
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await ctx.close();
