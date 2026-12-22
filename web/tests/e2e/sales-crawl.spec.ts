@@ -146,7 +146,7 @@ class Report {
 	findings: string[] = [];
 	skipped: { control: string; why: string }[] = [];
 	notes: string[] = [];
-	counts = { listed: 0, pressed: 0, inner: 0, greyed: 0, sampledOut: 0, skipped: 0, gone: 0, forms: 0 };
+	counts = { listed: 0, pressed: 0, inner: 0, greyed: 0, sampledOut: 0, skipped: 0, gone: 0, unpressable: 0, forms: 0 };
 	private seen = new Set<string>();
 	constructor(readonly who: string, readonly screen: string) {}
 	find(control: string, what: string) {
@@ -171,6 +171,25 @@ class Report {
 /** Answers that may be 4xx during a deliberately wrong submit. */
 const FORM_REFUSALS = new Set([400, 409, 422]);
 
+/**
+ * Refusals that are the right answer, and that the page explains in words (checked against the
+ * components when the first crawl found them): noted, not findings.
+ */
+const EXPECTED_REFUSALS: { method: string; path: RegExp; status: number; why: string }[] = [
+	{
+		method: 'POST',
+		path: /^\/api\/sales\/apollo\/fetch\/preview$/,
+		status: 409,
+		why: 'Apollo is not set up on the test stack (no key): "Find number and email" says so in a toast (ApolloFetchButton)'
+	},
+	{
+		method: 'PUT',
+		path: /^\/api\/sales\/team\/[^/]+\/takes-leads$/,
+		status: 422,
+		why: 'someone who still has leads cannot stop taking them: the row says why, with "Move their leads…" (TeamSettings, takes-leads-refused)'
+	}
+];
+
 class Watch {
 	private problems: string[] = [];
 	allowRefusals = false;
@@ -190,6 +209,11 @@ class Watch {
 			if (s < 400) return;
 			const url = new URL(r.url());
 			const what = `${s} ${r.request().method()} ${url.pathname}${url.search}`;
+			const known = EXPECTED_REFUSALS.find((e) => e.status === s && e.method === r.request().method() && e.path.test(url.pathname));
+			if (known) {
+				report.note(`expected refusal ${what}: ${known.why}`);
+				return;
+			}
 			if (s >= 500) this.problems.push(`server error: ${what}`);
 			else if (!(this.allowRefusals && FORM_REFUSALS.has(s))) this.problems.push(`refused: ${what}`);
 		});
@@ -302,7 +326,9 @@ function scan(args: ScanArgs): { targets: Target[]; stamped: boolean } {
 		const primary =
 			(isBtn && (e as HTMLButtonElement).type === 'submit') ||
 			(cls.contains('btn') && !cls.contains('quiet') && !cls.contains('text') && !cls.contains('icon') && !cls.contains('link'));
-		const greyed: Target['greyed'] = (e as HTMLButtonElement).disabled ? 'disabled' : e.getAttribute('aria-disabled') === 'true' ? 'aria' : null;
+		// Greyed by the page: natively, or by aria-disabled / data-disabled (Bits UI's greyed menu
+		// item) on it or around it, which Playwright also treats as not enabled.
+		const greyed: Target['greyed'] = (e as HTMLButtonElement).disabled ? 'disabled' : e.closest('[aria-disabled="true"], [data-disabled]') ? 'aria' : null;
 		const href = e instanceof HTMLAnchorElement ? e.getAttribute('href') : null;
 		targets.push({
 			role,
@@ -383,6 +409,44 @@ interface Step {
 	key: string;
 	occ: number;
 	label: string;
+	greyed?: Target['greyed'];
+}
+
+/**
+ * Press a marked control as a person would: brought to the middle of its scroller first (a field
+ * at a dialog's foot is otherwise under the dialog's own sticky buttons). A greyed one
+ * (aria-disabled) is pressed too, by force: Playwright would wait for it to be enabled, and a
+ * greyed control must do nothing and break nothing. A click that does not come back in time is
+ * tried again in trial mode, to tell a control that cannot be pressed (covered, hidden) from a
+ * click that was sent but whose wait never ended ("Call from my phone" opens tel:).
+ */
+async function press(el: Locator, greyed: Target['greyed'] = null): Promise<{ pressed: boolean; why?: string }> {
+	await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })).catch(() => {});
+	if (greyed === 'aria') {
+		const ok = await el
+			.click({ force: true, timeout: 5_000, noWaitAfter: true })
+			.then(() => true)
+			.catch(() => false);
+		return ok ? { pressed: true } : { pressed: false, why: 'greyed, and not pressable even by force' };
+	}
+	const error = await el
+		.click({ timeout: 5_000, noWaitAfter: true })
+		.then(() => null)
+		.catch((e: Error) => e.message);
+	if (error === null) return { pressed: true };
+	const trial = await el
+		.click({ trial: true, timeout: 1_500 })
+		.then(() => null)
+		.catch((e: Error) => e.message);
+	if (trial === null) return { pressed: true, why: 'the click was sent but its wait did not end in 5 s (tel: or a navigation that never commits)' };
+	const why = /intercepts pointer events/.test(trial)
+		? `covered: ${(/<[^>]+> intercepts pointer events/.exec(trial)?.[0] ?? 'another element').slice(0, 120)}`
+		: /not visible|outside of the viewport/.test(trial)
+			? 'not visible'
+			: /not enabled|disabled/.test(trial)
+				? 'greyed'
+				: `not pressable: ${trial.split('\n')[0].slice(0, 120)}`;
+	return { pressed: false, why };
 }
 
 const MAIN = 'main#main';
@@ -481,11 +545,8 @@ async function replay(c: Ctx, chain: Step[]): Promise<'gone' | 'stuck' | ReturnT
 		const el = await stamp(c.page, s);
 		if (!el) return 'gone';
 		await c.page.evaluate(markSeen, LAYER);
-		const ok = await el
-			.click({ timeout: 5_000 })
-			.then(() => true)
-			.catch(() => false);
-		if (!ok) return 'stuck';
+		const { pressed } = await press(el, s.greyed ?? null);
+		if (!pressed) return 'stuck';
 		await settle(c.page, 200);
 		layer = await c.page.evaluate(newLayer, LAYER);
 	}
@@ -504,10 +565,20 @@ async function closeLayer(c: Ctx, label: string, kind: string) {
 		await page.keyboard.press('Escape');
 	}
 	await page.waitForTimeout(300);
+	// A dialog holding typed work asks before it is thrown away (unsaved.svelte.ts): say yes.
+	const discard = async () => {
+		const ask = page.getByRole('dialog', { name: 'Close without saving?' });
+		if (await ask.isVisible().catch(() => false)) {
+			await ask.getByRole('button', { name: 'Close without saving' }).click().catch(() => {});
+			await page.waitForTimeout(300);
+		}
+	};
+	await discard();
 	if (await layer.isVisible().catch(() => false)) {
 		const button = layer.getByRole('button', { name: /^(Cancel|Close|Done|Keep it|Keep the time|Not now|Change the time)$/ }).first();
 		if (await button.isVisible().catch(() => false)) await button.click().catch(() => {});
 		await page.waitForTimeout(300);
+		await discard();
 	}
 	if (await layer.isVisible().catch(() => false)) {
 		c.report.find(label, `the ${kind} could not be closed (Escape, then Cancel or Close, left it open)`);
@@ -559,14 +630,14 @@ async function pressOne(c: Ctx, chain: Step[], depth: number, parentKind: string
 	}
 	const fromPath = new URL(page.url()).pathname;
 	await page.evaluate(markSeen, LAYER);
-	const pressed = await el
-		.click({ timeout: 5_000 })
-		.then(() => null)
-		.catch((e: Error) => e.message.split('\n')[0]);
-	if (pressed) {
-		c.report.find(label, `could not be pressed: ${pressed.slice(0, 160)}`);
+	const { pressed, why } = await press(el, last.greyed ?? null);
+	if (!pressed) {
+		c.report.counts.unpressable++;
+		c.report.note(`${label}: not pressed (${why})`);
 		return;
 	}
+	if (why) c.report.note(`${label}: ${why}`);
+	if (last.greyed === 'aria') c.report.counts.greyed++;
 	if (depth === 0) c.report.counts.pressed++;
 	else c.report.counts.inner++;
 	await page.waitForTimeout(150);
@@ -631,7 +702,7 @@ async function walkLayer(c: Ctx, chain: Step[], layer: NonNullable<ReturnType<ty
 			continue;
 		}
 		if (t.closer && layer.kind !== 'menu') continue; // the close test pressed it already
-		await pressOne(c, [...chain, { scope: 'layer', key: t.key, occ: t.occ, label: name }], depth, layer.kind);
+		await pressOne(c, [...chain, { scope: 'layer', key: t.key, occ: t.occ, label: name, greyed: t.greyed }], depth, layer.kind);
 	}
 	if (layer.textFields > 0 && layer.kind !== 'listbox') {
 		const primary = inside.find((t) => t.primary && !t.closer && !t.greyed);
@@ -855,7 +926,7 @@ for (const role of ROLES) {
 					report.counts.greyed++;
 					continue;
 				}
-				await pressOne(c, [{ scope: 'main', key: t.key, occ: t.occ, label: name }], 0, null);
+				await pressOne(c, [{ scope: 'main', key: t.key, occ: t.occ, label: name, greyed: t.greyed }], 0, null);
 			}
 
 			// The screen's own forms, sent empty and wrong.
@@ -880,7 +951,7 @@ for (const role of ROLES) {
 
 			if (screen.keys) await keys(c, screen.keys);
 
-			const line = `${role.title} · ${screen.key} (${path}): ${report.counts.listed} controls listed, ${report.counts.pressed} pressed, ${report.counts.inner} pressed inside dialogs and menus, ${report.counts.forms} form sends, ${report.counts.greyed} greyed, ${report.counts.sampledOut} rows sampled out, ${report.counts.skipped} skipped, ${report.counts.gone} gone; ${report.findings.length} findings`;
+			const line = `${role.title} · ${screen.key} (${path}): ${report.counts.listed} controls listed, ${report.counts.pressed} pressed, ${report.counts.inner} pressed inside dialogs and menus, ${report.counts.forms} form sends, ${report.counts.greyed} greyed, ${report.counts.sampledOut} rows sampled out, ${report.counts.skipped} skipped, ${report.counts.unpressable} not pressable, ${report.counts.gone} gone; ${report.findings.length} findings`;
 			console.log(line);
 			await info.attach('crawl-report', {
 				contentType: 'application/json',

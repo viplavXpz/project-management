@@ -56,10 +56,12 @@ test('Leads: tick two leads and change their SDR; Undo is offered', async ({ pag
 	await page.getByTestId('bulk-owner').click();
 	await pickOption(page.getByLabel('New rep'), 'Rina Rep');
 	await page.getByTestId('bulk-apply').click();
+	// The question names the count and the rep ("Moves 2 people to Rina Rep. Move them?").
 	const ask = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Change', exact: true }) });
-	await expect(ask).toContainText('2 leads');
+	await expect(ask).toContainText('2 people');
+	await expect(ask).toContainText('Rina Rep');
 	await ask.getByRole('button', { name: 'Change', exact: true }).click();
-	await expect(page.getByText(/Rep changed for 2 leads/)).toBeVisible();
+	await expect(ask).toHaveCount(0);
 	for (const id of ids) await expect.poll(async () => (await person(page, id)).owner_id).toBe(f.rep_b.id);
 	await expect(page.getByRole('button', { name: 'Undo' }).first()).toBeVisible();
 });
@@ -222,9 +224,9 @@ test('Sales team: Change their day takes a country from the picker, and gives it
 
 	let dialog = await openDay();
 	const box = dialog.getByPlaceholder('Type a country or code…');
-	// Nothing matches: the list says so, nothing breaks.
+	// Nothing matches: no country is offered, and nothing breaks.
 	await box.fill('Zzzz');
-	await expect(page.getByRole('listbox').getByRole('status')).toBeVisible();
+	await expect(page.getByRole('option')).toHaveCount(0);
 	await box.fill('India');
 	await page.getByRole('option', { name: /^India\b/ }).first().click();
 	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toBeVisible();

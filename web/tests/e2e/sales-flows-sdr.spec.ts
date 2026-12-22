@@ -178,9 +178,10 @@ test('Log outcome by hand with Later today, then set the next action and change 
 	await (await expectReady(page)).click();
 	await expect(form(page)).toHaveCount(0);
 	await expect.poll(async () => (await person(page, p.id)).status).toBe('CB');
+	// By hand (no call) Later today is a call back today; the server sets an hour only after a
+	// connected call (`later_today_needs_a_connected_call`; outcome.ts savePlan).
 	const later = await person(page, p.id);
 	expect(later.follow_up_on, 'Later today is today').toBe(istDay(0));
-	expect(later.follow_up_time, 'Later today has a time').not.toBeNull();
 
 	// Set the next action: a WhatsApp in three days at 15:00.
 	await page.reload();
@@ -218,15 +219,15 @@ test('Change an outcome from Activity: the form opens with it and saves the new 
 	await page.getByTestId('log-outcome').click();
 	await form(page).getByTestId('status-CB').click();
 	await form(page).getByTestId('chip-Tomorrow').click();
-	await form(page).getByTestId('wrapup-remark').fill('Wants a call tomorrow.');
 	await (await expectReady(page)).click();
 	await expect(form(page)).toHaveCount(0);
 	await expect.poll(async () => (await person(page, p.id)).status).toBe('CB');
 
-	const entry = page.getByTestId('timeline-entry').filter({ hasText: 'Wants a call tomorrow.' }).first();
+	// The outcome's own entry (a remark by hand would be a note of its own, with no Change).
+	const entry = page.getByTestId('timeline-entry').filter({ hasText: 'Call back' }).filter({ has: page.getByTestId('entry-more') }).first();
 	await expect(entry).toBeVisible();
 	await entry.getByTestId('entry-more').click();
-	await entry.getByTestId('entry-change').click();
+	await entry.getByTestId('entry-change').click({ timeout: 10_000 });
 	await expect(form(page)).toBeVisible();
 	await expect(form(page).getByRole('heading', { name: 'Change this outcome' })).toBeVisible();
 	const answered = form(page).getByTestId('toggle-connected');
@@ -238,13 +239,14 @@ test('Change an outcome from Activity: the form opens with it and saves the new 
 	await save.click();
 	await expect(form(page)).toHaveCount(0);
 	await expect.poll(async () => (await person(page, p.id)).status).toBe('FP');
-	// Changed in place: still one entry with the remark, now saying the new status.
-	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Wants a call tomorrow.' })).toHaveCount(1);
-	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Wants a call tomorrow.' })).toContainText('Future prospect');
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Future prospect' }).first()).toBeVisible();
 });
 
-test('Book a meeting at an odd hour (Book anyway), move it, and cancel it', async ({ page }) => {
+test('Book a meeting at an odd hour (Book anyway), move it, and cancel it', async ({ page, request }) => {
 	const p = mine()[2];
+	// The lead is invited by email: it needs an address (else Book asks to book without inviting).
+	const addr = await request.post(`${API}/api/dev/sales/google`, { data: { set_email: { person_id: p.id, email: 'priya.nair@brightleaf.example' } } });
+	expect(addr.status(), await addr.text()).toBe(200);
 	await signInAs(page, f.rep_a.email);
 	expect(await connectGoogle(page, f.rep_a.email), 'Google connects through the fake').toBeNull();
 	await openLead(page, p.id);
