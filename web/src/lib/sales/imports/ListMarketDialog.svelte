@@ -40,6 +40,9 @@
 	const askWho = $derived(moveLeads && (counted?.ask_who ?? 0) > 0);
 	const takers = $derived(market ? takersFor(reps, market) : []);
 	const ready = $derived(!!counted && counted.market === market && market !== list.market && !busy);
+	// Greyed only while it works (the dry run of a new choice, or the save): with nothing to
+	// change yet it stays pressable and says why ("Choose the other market…"), as on a lead.
+	const working = $derived(busy || (!!market && market !== list.market && !counted && !message));
 	const toPool = $derived(counted && market && moveLeads ? toPoolLine(counted.to_pool, market) : '');
 	const stay = $derived(counted && moveLeads ? keptLine(counted.kept) : '');
 
@@ -124,7 +127,7 @@
 		<FormMessage {message} {attempt} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={close}>Cancel</button>
-			<button type="button" class="btn" aria-disabled={ready ? undefined : 'true'} onclick={save} data-testid="list-market-save">Change market</button>
+			<button type="button" class="btn" aria-disabled={working ? 'true' : undefined} onclick={save} data-testid="list-market-save">Change market</button>
 		</div>
 	</div>
 </Dialog>
