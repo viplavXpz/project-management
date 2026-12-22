@@ -396,12 +396,7 @@ async fn the_timeline_gives_status_changes_by_name_and_keeps_the_words_they_were
                 "Future prospect",
                 "Call back"
             ),
-            (
-                "status",
-                "New lead → Future prospect",
-                "New lead",
-                "Future prospect"
-            ),
+            ("call", "Future prospect.", "New lead", "Future prospect"),
             // Codes only: today's names, "a removed status" for one that is gone.
             (
                 "status",

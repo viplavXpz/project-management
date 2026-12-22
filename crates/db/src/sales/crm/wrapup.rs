@@ -1,18 +1,20 @@
 //! The wrap-up after a call (design §8.2), in one transaction: the call, the status, the retry
 //! state and one timeline entry. Whatever refuses, nothing is saved.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{WrapUpError, plan, summary_text};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
-use domain::sales::status::{Lane, StatusError, apply_status, plain_change};
+use domain::sales::status::{
+    Lane, SetStatus, StatusError, apply_status, is_no_answer, plain_change,
+};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::status::{StatusFail, with_reason, write_status};
+use super::status::{StatusFail, change_status, with_reason, write_status};
 use crate::sales::calls::{self, CallResult, Direction, NewCall};
 use crate::sales::{day, people, timeline};
 
@@ -114,6 +116,92 @@ fn valid_e164(s: &str) -> bool {
         && b[0] == b'+'
         && b[1] != b'0'
         && b[1..].iter().all(u8::is_ascii_digit)
+}
+
+/// How long after a call through the portal a status set by hand is taken to be about it.
+const SAME_CALL_MINUTES: i64 = 30;
+
+/// An outcome set by hand on one lead (Log outcome on the lead page, a table cell). Reps call
+/// from their own phones and only set the status, so a change of status is saved as that call
+/// (the owner, 22 Dec): it goes through [`wrap_up`] as "Call from my phone", not answered for a
+/// no-answer status and answered for any other, with the call's history entry, record and try.
+///
+/// It is a plain [`change_status`], with no call, when the status stays as it was, when the
+/// lead has no valid main number, or when the actor has a call to them in the last 30 minutes
+/// (that call is already on record). Bulk changes and the system's own do not come through
+/// here.
+pub async fn status_by_hand(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
+    person: SalesPersonId,
+    req: &SetStatus,
+    now: DateTime<Utc>,
+) -> Result<(), WrapUpFail> {
+    // Locked, so that two saves at once make one call.
+    let current: Option<String> =
+        sqlx::query_scalar("select status from app.sales_people where id = $1 for update")
+            .bind(person.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let current = current.ok_or(WrapUpFail::NotFound)?;
+    let connected = !is_no_answer(&req.code);
+    let since = now - Duration::minutes(SAME_CALL_MINUTES);
+    let called: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.sales_calls \
+         where person_id = $1 and rep_id = $2 and started_at > $3)",
+    )
+    .bind(person.as_uuid())
+    .bind(actor.as_uuid())
+    .bind(since)
+    .fetch_one(&mut *conn)
+    .await?;
+    if current != req.code && !called {
+        let number: Option<String> = sqlx::query_scalar(
+            "select e164 from app.sales_phones where person_id = $1 and is_main and valid limit 1",
+        )
+        .bind(person.as_uuid())
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(number) = number {
+            let w = WrapUp {
+                call_id: None,
+                source: CallSource::Phone,
+                connected,
+                number_e164: Some(number),
+                status: Some(req.clone()),
+                remark: None,
+                later_today: false,
+                client_key: None,
+            };
+            wrap_up(conn, studio, actor, person, &w, now).await?;
+            return Ok(());
+        }
+    }
+    let change = change_status(conn, actor, person, req, now).await?;
+    // Said to be unanswered just after an answered call: no second call, but the lead must not
+    // be left with no next try. A call still to be wrapped up will set it.
+    if change.from != change.to && called && !connected {
+        let stranded: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.sales_people \
+               where id = $1 and next_try_at is null and parked_at is null) \
+             and not exists (select 1 from app.sales_calls \
+               where person_id = $1 and rep_id = $2 and started_at > $3 \
+                 and wrapped_up_at is null)",
+        )
+        .bind(person.as_uuid())
+        .bind(actor.as_uuid())
+        .bind(since)
+        .fetch_one(&mut *conn)
+        .await?;
+        if stranded {
+            let outcome = day::record_attempt(conn, studio, person, false, now).await?;
+            if outcome.parked || outcome.moving_on {
+                people::mark_handed_on(conn, change.timeline_id).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Wrap up a call. `actor` is the rep (or the lead) saving the card.
