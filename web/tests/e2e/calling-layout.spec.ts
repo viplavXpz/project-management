@@ -533,12 +533,9 @@ test('the open lead no longer in the list: the page says so and Save and next go
 	await expect(rowOf(page, ids[1])).toHaveCount(0);
 	await closeList(page);
 	await expect(count(page)).toHaveCount(0);
-	// Save and next: the first lead not done.
-	await page.getByTestId('log-outcome').click();
-	const form = page.getByTestId('outcome-form');
-	await form.getByTestId('status-CB').click();
-	await form.getByTestId('chip-3 days').click();
-	await form.getByTestId('wrapup-save').click();
+	// The lead is another SDR's now, so this one cannot log an outcome on it: Next goes to the
+	// first lead not done.
+	await page.getByTestId('queue-skip').first().click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[0]}\\?queue=today$`));
 	await openList(page);
 	await expect(rowOf(page, ids[0])).toHaveAttribute('aria-current', 'true');
