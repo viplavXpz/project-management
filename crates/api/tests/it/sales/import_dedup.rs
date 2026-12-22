@@ -690,7 +690,7 @@ async fn a_person_at_another_company_in_the_file_waits_for_a_decision(pool: PgPo
     );
     assert_eq!(
         person_text(&l, r, "status").await.as_deref(),
-        Some("UNKNOWN")
+        Some("FU")
     );
     assert_eq!(
         person_text(&l, r, "job_title").await.as_deref(),
