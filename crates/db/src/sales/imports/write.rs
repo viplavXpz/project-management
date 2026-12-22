@@ -823,7 +823,8 @@ pub async fn create_person(
     let meeting_at = row.meeting_at(time_zone.as_deref().unwrap_or("Asia/Kolkata"));
     let def = status_for(ctx, row, no_number, meeting_at.is_some());
     let closed = def.lane == Lane::Closed;
-    let follow_up_on = (def.needs_follow_up && !closed)
+    // FU asks for no date, but one a file wrote beside "FU" is kept as the next action's day.
+    let follow_up_on = ((def.needs_follow_up || row.status.as_deref() == Some("FU")) && !closed)
         .then_some(row.follow_up_date)
         .flatten();
     let name = row.display_name();

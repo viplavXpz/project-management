@@ -160,7 +160,7 @@ async fn sync(state: AppState, ctx: JobCtx) -> Result<(), JobError> {
                 return Err(JobError::Dead("calling is not configured".into()));
             }
             // The provider will not say (yet): as if it had no record.
-            Err(CallError::Refused(_)) => CallDetails::default(),
+            Err(CallError::Refused(_) | CallError::StaleUser) => CallDetails::default(),
         },
     };
     let pc = provider_call(&details);
@@ -335,7 +335,7 @@ async fn copy(state: AppState, ctx: JobCtx) -> Result<(), JobError> {
                 Err(CallError::NotConfigured) => {
                     return Err(JobError::Dead("calling is not configured".into()));
                 }
-                Err(CallError::Refused(_)) => None,
+                Err(CallError::Refused(_) | CallError::StaleUser) => None,
             },
         },
     };
@@ -361,7 +361,7 @@ async fn copy(state: AppState, ctx: JobCtx) -> Result<(), JobError> {
         },
         Err(CallError::NotConfigured) => Err(JobError::Dead("calling is not configured".into())),
         // Not audio, or too large: trying again will not help.
-        Err(CallError::Refused(_)) => give_up(&state).await,
+        Err(CallError::Refused(_) | CallError::StaleUser) => give_up(&state).await,
         Err(CallError::Transient(_)) => match COPY_RETRIES.get(p.n as usize) {
             Some(wait) => {
                 with_system(&state.db, studio, async |c| {

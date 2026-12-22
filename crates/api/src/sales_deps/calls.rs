@@ -3,7 +3,7 @@
 //!
 //! Variables (names as in the old CRM): `EXOTEL_VOIP_ACCOUNT_SID`, `_CUSTOMER_ID`,
 //! `_CUSTOMER_SECRET`, `_API_KEY`, `_API_TOKEN`, `_APP_ID`, `_APP_SECRET`, `_VIRTUAL_NUMBER`,
-//! `_WEBHOOK_KEY`; optional `_BASE_URL`, `_WSS_HOST`, `_VOICE_BASE_URL`, `_INBOUND_DEST_FORMAT`
+//! `_WEBHOOK_KEY`; optional `_BASE_URL`, `_WSS_HOST`, `_VOICE_BASE_URL`, `_CCM_BASE_URL`, `_INBOUND_DEST_FORMAT`
 //! (`sip` | `sipuser` | `appuser`, how an incoming call names a browser) and `_SIP_KEY` (hex key
 //! that turns the SIP secret Exotel returns into the one the browser needs; Exotel's own SDK
 //! publishes it). With the required ones missing, calling is off and reps keep "Call from my
@@ -99,6 +99,7 @@ impl CallsDeps {
             base_url: var("BASE_URL"),
             wss_host: var("WSS_HOST"),
             voice_base_url: var("VOICE_BASE_URL"),
+            ccm_base_url: var("CCM_BASE_URL"),
         };
         let webhook_key = var("WEBHOOK_KEY");
         let missing = missing_settings(&get);
