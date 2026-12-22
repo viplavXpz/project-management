@@ -127,7 +127,9 @@ impl Lane {
             Some(json!({
                 "token": token,
                 "list_name": list_name,
-                "keep_without_number": keep_without_number
+                "keep_without_number": keep_without_number,
+                // Every list belongs to one market (22 Dec 2026).
+                "market": "india"
             })),
         )
         .await
@@ -364,7 +366,7 @@ async fn a_recount_follows_the_mapping_and_the_switch(pool: PgPool) {
             Method::POST,
             "/api/sales/imports",
             &l.lead,
-            Some(json!({ "token": token, "mapping": vec![Value::Null; 23] })),
+            Some(json!({ "token": token, "mapping": vec![Value::Null; 23], "market": "india" })),
         )
         .await;
     assert_eq!(
@@ -1212,7 +1214,7 @@ async fn a_rep_does_not_see_import_tables_even_in_sql(pool: PgPool) {
 // Apollo
 // ------------------------------------------------------------------------------------------
 
-fn apollo_contact(i: usize, email: &str, mobile: Option<String>) -> Value {
+pub(crate) fn apollo_contact(i: usize, email: &str, mobile: Option<String>) -> Value {
     let mut c = json!({
         "id": format!("apollo-{i}"),
         "first_name": format!("Contact{i}"),
@@ -1241,7 +1243,7 @@ fn apollo_contact(i: usize, email: &str, mobile: Option<String>) -> Value {
 }
 
 /// `n` contacts; every fifteenth has no number at all.
-fn apollo_list(n: usize, tag: &str) -> Vec<Value> {
+pub(crate) fn apollo_list(n: usize, tag: &str) -> Vec<Value> {
     (0..n)
         .map(|i| {
             let none = i % 15 == 14;

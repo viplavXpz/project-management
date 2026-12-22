@@ -82,6 +82,10 @@ pub enum BulkChange {
         #[serde(default, deserialize_with = "present")]
         #[schema(value_type = Option<Uuid>)]
         user_id: Option<Option<Uuid>>,
+        /// Leads of the other market than the SDR's go only with this (the confirm); without it
+        /// the answer is `409 other_market`. A dry run says so in `other_market`.
+        #[serde(default)]
+        other_market_ok: bool,
     },
     /// Each row onto a list; null: off the list.
     List {
@@ -132,6 +136,18 @@ pub struct BulkResponse {
     pub companies_moved: Option<usize>,
     /// Owner changes with `dry_run`: the first 20.
     pub companies: Option<Vec<CompanyMoveView>>,
+    /// Owner changes: leads of the other market than the SDR's (the confirm's question).
+    pub other_market: Option<OtherMarketView>,
+}
+
+/// Leads about to go to an SDR of the other market (22 Dec 2026).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct OtherMarketView {
+    pub count: usize,
+    pub lead_market: domain::sales::market::Market,
+    pub rep_market: domain::sales::market::Market,
+    /// "These 3 leads are International. Give them to Simran (India)?"
+    pub message: String,
 }
 
 fn invalid_change(message: &str) -> Fail {
@@ -169,6 +185,7 @@ async fn bulk_change(
     })?;
     let see_all = can(&p, Cap::SalesSeeAll, None);
     let can_assign = can(&p, Cap::SalesAssign, None);
+    let mut other_ok = false;
 
     // The change, its shape checked.
     let change = match req.change {
@@ -215,7 +232,11 @@ async fn bulk_change(
                 time: follow_up_time,
             }
         }
-        BulkChange::Owner { user_id } => {
+        BulkChange::Owner {
+            user_id,
+            other_market_ok,
+        } => {
+            other_ok = other_market_ok;
             // The shape first (a malformed request is malformed for everyone), then the right.
             let to =
                 user_id.ok_or_else(|| invalid_change("An owner change names a person or null."))?;
@@ -300,11 +321,25 @@ async fn bulk_change(
             }
             (None, None) => Vec::new(),
         };
+        // A lead stays in its market unless the manager confirms (22 Dec 2026).
+        let mut other = None;
+        if let Change::Owner(Some(to)) = &change {
+            other = super::markets::other_market(c, p.studio_id, *to, &ids).await?;
+            if let Some(o) = &other
+                && !dry_run
+                && !other_ok
+            {
+                return Err(o.fail(ids.len()));
+            }
+        }
+        let total = ids.len();
         bulk::apply(c, actor, &ids, &change, dry_run, now)
             .await
             .map_err(bulk_fail)
+            .map(|out| (out, other.map(|o| (o, total))))
     })
     .await?;
+    let (out, other) = out;
     let owner = matches!(change, Change::Owner(_));
     Ok(Json(BulkResponse {
         changed: out.changed,
@@ -330,6 +365,12 @@ async fn bulk_change(
                     people: m.people,
                 })
                 .collect()
+        }),
+        other_market: other.map(|(o, total)| OtherMarketView {
+            count: o.count,
+            lead_market: o.lead_market,
+            rep_market: o.rep_market,
+            message: o.question(total),
         }),
     }))
 }
@@ -421,6 +462,7 @@ async fn undo_bulk(
         BulkResponse,
         LeftOutView,
         CompanyMoveView,
+        OtherMarketView,
         UndoResponse
     ))
 )]

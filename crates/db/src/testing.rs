@@ -636,6 +636,28 @@ impl StudioFixture {
             })
             .await?;
         self.sales_grant(user, role).await?;
+        // An SDR is added with a market (22 Dec 2026): India, as every SDR was then. The sales
+        // manager gets none (no hand-out). Older schemas (migration tests) have no markets.
+        let markets: bool =
+            sqlx::query_scalar("select to_regclass('app.sales_rep_markets') is not null")
+                .fetch_one(&self.admin)
+                .await?;
+        if markets {
+            sqlx::query(
+                "insert into app.sales_rep_markets (user_id, studio_id, market) \
+                 select $1, $2, 'india' \
+                 where exists (select 1 from app.role_capabilities rc \
+                               where rc.role_id = $3 and rc.cap_key = 'sales.use') \
+                   and not exists (select 1 from app.role_capabilities rc \
+                                   where rc.role_id = $3 and rc.cap_key = 'sales.see_all') \
+                 on conflict (user_id) do nothing",
+            )
+            .bind(user.as_uuid())
+            .bind(self.id.as_uuid())
+            .bind(role.as_uuid())
+            .execute(&self.admin)
+            .await?;
+        }
         Ok(user)
     }
 

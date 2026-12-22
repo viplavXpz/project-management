@@ -21,10 +21,12 @@ pub struct TemplateRow {
     pub param_names: Vec<String>,
     pub active: bool,
     pub position: i32,
+    /// Which leads it is for: `india`, `international` or `both` (22 Dec 2026).
+    pub market: String,
 }
 
 const COLS: &str =
-    "id, studio_id, name, language, label, preview, params, param_names, active, position";
+    "id, studio_id, name, language, label, preview, params, param_names, active, position, market";
 
 /// What the sales lead saves for one template.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +38,8 @@ pub struct NewTemplate {
     pub params: Vec<String>,
     pub param_names: Vec<String>,
     pub active: bool,
+    /// `india`, `international` or `both`.
+    pub market: String,
 }
 
 /// The studio's templates in order; `only_active` leaves out the ones switched off.
@@ -85,12 +89,14 @@ pub async fn replace_all(
     for (i, t) in templates.iter().enumerate() {
         sqlx::query(
             "insert into app.sales_wa_templates \
-               (studio_id, name, language, label, preview, params, param_names, active, position, updated_at) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+               (studio_id, name, language, label, preview, params, param_names, active, position, \
+                updated_at, market) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              on conflict (studio_id, name) do update set language = excluded.language, \
                label = excluded.label, preview = excluded.preview, params = excluded.params, \
                param_names = excluded.param_names, active = excluded.active, \
-               position = excluded.position, updated_at = excluded.updated_at",
+               position = excluded.position, updated_at = excluded.updated_at, \
+               market = excluded.market",
         )
         .bind(studio.as_uuid())
         .bind(&t.name)
@@ -102,6 +108,7 @@ pub async fn replace_all(
         .bind(t.active)
         .bind((i as i32 + 1) * 10)
         .bind(now)
+        .bind(&t.market)
         .execute(&mut *conn)
         .await?;
     }

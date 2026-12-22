@@ -483,15 +483,18 @@ pub async fn called_people(
 }
 
 impl TodayData {
-    /// The sections in walking order: inside working hours first (in the person's zone), the
-    /// order otherwise kept.
+    /// The sections in walking order: inside working hours first (in the person's zone), and
+    /// people outside calling hours (9:00 to 19:00 their time, 22 Dec 2026) held back to the end
+    /// of their section; the order otherwise kept.
     pub fn ordered(&self, now: DateTime<Utc>) -> Vec<(SectionKey, i64, Vec<&TodayRow>)> {
+        use domain::sales::day::today::{calls_from, inside_first};
         self.sections
             .iter()
             .map(|s| {
-                let rows = domain::sales::day::today::inside_first(s.rows.iter().collect(), |r| {
+                let rows = inside_first(s.rows.iter().collect(), |r| {
                     row_inside_hours(r, now, &self.hours)
                 });
+                let rows = inside_first(rows, |r| calls_from(now, row_zone(r)).is_none());
                 (s.key, s.total, rows)
             })
             .collect()
@@ -506,10 +509,19 @@ impl TodayData {
     }
 }
 
-/// Is it inside working hours for this person now (their zone, else their country's)?
+/// A listed person's own zone: theirs, else their number's area code in the US, Canada and
+/// Australia, else their country's.
+pub fn row_zone(r: &TodayRow) -> chrono_tz::Tz {
+    domain::sales::day::lead_zone(
+        r.time_zone.as_deref(),
+        r.country.as_deref(),
+        r.main_phone.as_deref(),
+    )
+}
+
+/// Is it inside working hours for this person now (in [`row_zone`])?
 pub fn row_inside_hours(r: &TodayRow, now: DateTime<Utc>, hours: &Hours) -> bool {
-    let zone = zone_or_default(r.time_zone.as_deref(), r.country.as_deref());
-    domain::sales::day::today::inside_hours(now, zone, hours)
+    domain::sales::day::today::inside_hours(now, row_zone(r), hours)
 }
 
 /// Most people "Done today" lists.

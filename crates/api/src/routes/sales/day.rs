@@ -21,6 +21,7 @@ use domain::sales::day::settings::{
     check_hours, check_rep_day, check_retry, check_takes,
 };
 use domain::sales::ids::SalesPersonId;
+use domain::sales::market::{Market, MarketEmptyKey, allows_country, none_left_text};
 use domain::sales::settings::{RepDay, RepDayKey};
 use domain::sales::status::{Lane, SetStatus};
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,9 @@ pub struct SalesRepView {
     pub email: Option<String>,
     /// The sales lead (holds `sales.see_all`).
     pub is_lead: bool,
+    /// The market they work (22 Dec 2026). None: no hand-out (an SDR's market is required; the
+    /// sales manager and Admins have none unless given one with a target).
+    pub market: Option<Market>,
     pub day: RepDay,
     pub takes: Takes,
     pub away: Vec<Away>,
@@ -166,8 +170,10 @@ async fn list_reps(
     let p = user.0;
     let reps = with_user_read_only(&state.db, p.user_id, async |c| {
         let mut out = Vec::new();
+        let markets = db::sales::markets::rep_markets(c, p.studio_id).await?;
         for r in access::sales_reps(c, p.studio_id).await? {
             out.push(SalesRepView {
+                market: markets.get(&r.user_id.as_uuid()).copied(),
                 user_id: r.user_id.as_uuid(),
                 day: settings::rep_get::<RepDayKey>(c, r.user_id).await?,
                 takes: settings::rep_get::<TakesKey>(c, r.user_id).await?,
@@ -187,10 +193,32 @@ async fn list_reps(
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct RepDayBody {
     pub day: RepDay,
+    /// Lead preferences: they only narrow within the rep's market.
     #[serde(default)]
     pub takes: Takes,
     #[serde(default)]
     pub away: Vec<Away>,
+    /// The market they work: absent leaves it as it is. Required for an SDR; null takes it off
+    /// the sales manager or an Admin (no hand-out).
+    #[serde(
+        default,
+        deserialize_with = "crate::routes::milestones::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<Market>)]
+    pub market: Option<Option<Market>>,
+}
+
+/// A rep's day as saved.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct RepDaySaved {
+    pub day: RepDay,
+    pub takes: Takes,
+    pub away: Vec<Away>,
+    pub market: Option<Market>,
+    /// Fresh leads not yet called that went back to the old market's pool when the market
+    /// changed.
+    pub returned_to_pool: usize,
 }
 
 #[utoipa::path(
@@ -199,9 +227,9 @@ pub struct RepDayBody {
     params(("id" = Uuid, Path)),
     request_body = RepDayBody,
     responses(
-        (status = 200, body = RepDayBody),
+        (status = 200, body = RepDaySaved),
         (status = 404, description = "not_found"),
-        (status = 422, description = "target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid")
+        (status = 422, description = "target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid | market_required | country_not_in_market | list_not_in_market")
     )
 )]
 async fn put_rep_day(
@@ -209,22 +237,69 @@ async fn put_rep_day(
     user: SalesUser,
     Path(id): Path<Uuid>,
     body: Result<Json<RepDayBody>, JsonRejection>,
-) -> Result<Json<RepDayBody>, ApiError> {
+) -> Result<Json<RepDaySaved>, ApiError> {
     user.require(Cap::SalesSettings)?;
     let p = user.0;
     let body = json_body(body)?;
     rule(check_rep_day(&body.day))?;
     rule(check_takes(&body.takes))?;
     rule(check_away(&body.away))?;
-    with_user(&state.db, p.user_id, async |c| {
-        let rep = require_rep(c, p.studio_id, id).await?.user_id;
+    let now = state.clock.now();
+    let saved = with_user(&state.db, p.user_id, async |c| {
+        let r = require_rep(c, p.studio_id, id).await?;
+        let rep = r.user_id;
+        let before = db::sales::markets::rep_market(c, rep).await?;
+        let market = match body.market {
+            None => before,
+            Some(m) => m,
+        };
+        // An SDR must work a market; the sales manager and Admins may have none (no hand-out).
+        if market.is_none() && !r.is_lead {
+            return Err(ApiError::Unprocessable("market_required"));
+        }
+        // Lead preferences narrow only within the market (decision 17).
+        if let Some(m) = market {
+            if body.takes.countries.iter().any(|ct| !allows_country(m, ct)) {
+                return Err(ApiError::Unprocessable("country_not_in_market"));
+            }
+            for l in &body.takes.list_ids {
+                if db::sales::markets::list_market(c, *l)
+                    .await?
+                    .is_some_and(|lm| lm != m)
+                {
+                    return Err(ApiError::Unprocessable("list_not_in_market"));
+                }
+            }
+        }
         settings::rep_put::<RepDayKey>(c, p.studio_id, rep, &body.day).await?;
         settings::rep_put::<TakesKey>(c, p.studio_id, rep, &body.takes).await?;
         settings::rep_put::<AwayKey>(c, p.studio_id, rep, &body.away).await?;
-        Ok::<_, ApiError>(())
+        let mut returned = 0;
+        match market {
+            Some(m) => {
+                returned =
+                    db::sales::markets::set_rep_market(c, p.studio_id, p.user_id, rep, m, now)
+                        .await?
+                        .returned;
+            }
+            None if before.is_some() => {
+                sqlx::query("delete from app.sales_rep_markets where user_id = $1")
+                    .bind(rep.as_uuid())
+                    .execute(&mut *c)
+                    .await?;
+            }
+            None => {}
+        }
+        Ok::<_, ApiError>(RepDaySaved {
+            day: body.day.clone(),
+            takes: body.takes.clone(),
+            away: body.away.clone(),
+            market,
+            returned_to_pool: returned,
+        })
     })
     .await?;
-    Ok(Json(body))
+    Ok(Json(saved))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -504,6 +579,8 @@ pub struct TodayMore {
     pub do_not_contact: Option<bool>,
     pub whatsapp_opt_out: Option<bool>,
     pub email_opt_out: Option<bool>,
+    /// India or International (22 Dec 2026).
+    pub market: Option<Market>,
     /// Send back with a save of the person.
     pub updated_at: Option<DateTime<Utc>>,
 }
@@ -542,6 +619,10 @@ pub struct TodayItem {
     pub waiting_for: Option<String>,
     /// A row of `replied` (D1): `whatsapp` or `email`, the channel of the newest reply.
     pub replied_on: Option<String>,
+    /// Outside calling hours (9:00 to 19:00 in the lead's time, 22 Dec 2026): when the lead can
+    /// next be called. The row is held back (listed last, skipped by Start calling); the Call
+    /// button still works, with a warning. Null inside calling hours.
+    pub calls_from: Option<DateTime<Utc>>,
     #[serde(flatten)]
     pub more: TodayMore,
 }
@@ -578,6 +659,11 @@ pub struct TodayResponse {
     pub filtered: Option<bool>,
     /// The studio's try limit, for "2 of 5".
     pub tries_max: Option<u8>,
+    /// The rep's market (22 Dec 2026); Today holds only its leads.
+    pub market: Option<Market>,
+    /// "No fresh International leads left": the hand-out found the rep's market empty (the
+    /// sales manager has been told). Null while there are fresh leads.
+    pub none_left: Option<String>,
 }
 
 /// A person the rep called today, to go back to.
@@ -626,6 +712,8 @@ struct TodayExtras {
     sdrs: std::collections::HashMap<Uuid, String>,
     see_all: bool,
     filtered: bool,
+    market: Option<Market>,
+    none_left: Option<String>,
 }
 
 fn more_of(id: Uuid, x: &TodayExtras) -> TodayMore {
@@ -663,6 +751,7 @@ fn more_of(id: Uuid, x: &TodayExtras) -> TodayMore {
         do_not_contact: Some(r.do_not_contact),
         whatsapp_opt_out: Some(r.whatsapp_opt_out),
         email_opt_out: Some(r.email_opt_out),
+        market: Market::parse(&r.market),
         updated_at: Some(r.updated_at),
     }
 }
@@ -689,10 +778,6 @@ fn shape_today(
             items: rows
                 .into_iter()
                 .map(|r| {
-                    let zone = domain::sales::day::zone_or_default(
-                        r.time_zone.as_deref(),
-                        r.country.as_deref(),
-                    );
                     let replied = match (key, r.replied_at) {
                         (SectionKey::Replied, Some(at)) => {
                             Some((r.replied_whatsapp.unwrap_or(true), at))
@@ -714,6 +799,14 @@ fn shape_today(
                     if r.covered {
                         let who = r.owner_name.as_deref().unwrap_or("a colleague");
                         reason.push_str(&format!(" · covering for {who}"));
+                    }
+                    let lead_zone = db::sales::day::today::row_zone(r);
+                    let calls_from = domain::sales::day::today::calls_from(now, lead_zone);
+                    if let Some(at) = calls_from {
+                        reason.push_str(&format!(
+                            " · {}",
+                            domain::sales::day::today::calls_from_text(at, now, rep_zone)
+                        ));
                     }
                     TodayItem {
                         person_id: r.person_id,
@@ -738,7 +831,7 @@ fn shape_today(
                                     .filter(|t| !t.is_empty())
                             }),
                         reason,
-                        local_time: time_text(now.with_timezone(&zone).time()),
+                        local_time: time_text(now.with_timezone(&lead_zone).time()),
                         inside_hours: db::sales::day::today::row_inside_hours(r, now, &data.hours),
                         main_phone: r.main_phone.clone(),
                         due_at: match (key, r.follow_up_on, r.follow_up_time) {
@@ -753,6 +846,7 @@ fn shape_today(
                         waiting_for: r.waiting_for.clone(),
                         replied_on: replied
                             .map(|(wa, _)| if wa { "whatsapp" } else { "email" }.to_string()),
+                        calls_from,
                         more: more_of(r.person_id, extras),
                     }
                 })
@@ -797,16 +891,18 @@ fn shape_today(
                     .map(|n| one_line(&n.text))
                     .filter(|t| !t.is_empty()),
                 local_time: extras.full.get(&d.person_id).map(|f| {
-                    let zone = domain::sales::day::zone_or_default(
+                    let zone = domain::sales::day::lead_zone(
                         f.time_zone.as_deref(),
                         f.country.as_deref(),
+                        f.main_phone.as_deref(),
                     );
                     time_text(now.with_timezone(&zone).time())
                 }),
                 inside_hours: extras.full.get(&d.person_id).map(|f| {
-                    let zone = domain::sales::day::zone_or_default(
+                    let zone = domain::sales::day::lead_zone(
                         f.time_zone.as_deref(),
                         f.country.as_deref(),
+                        f.main_phone.as_deref(),
                     );
                     domain::sales::day::today::inside_hours(now, zone, &data.hours)
                 }),
@@ -823,6 +919,8 @@ fn shape_today(
             .collect(),
         filtered: Some(extras.filtered),
         tries_max: Some(data.rule.max_tries),
+        market: extras.market,
+        none_left: extras.none_left.clone(),
     }
 }
 
@@ -918,7 +1016,21 @@ async fn today(
         } else {
             Vec::new()
         };
+        // "No fresh International leads left" while the hand-out finds the market empty and the
+        // rep is still short of their target.
+        let market = db::sales::markets::rep_market(c, rep).await?;
+        let listed_now: i64 = data.sections.iter().map(|s| s.total).sum();
+        let short = listed_now + data.called_today < i64::from(data.rep_day.target);
+        let none_left = match market {
+            Some(m) if short => settings::get::<MarketEmptyKey>(c, p.studio_id)
+                .await?
+                .get(m)
+                .map(|_| none_left_text(m)),
+            _ => None,
+        };
         let extras = TodayExtras {
+            market,
+            none_left,
             notes: db::sales::crm::list::last_notes(c, &listed).await?,
             names,
             done,
@@ -957,9 +1069,14 @@ async fn ask_top_up(
     let now = state.clock.now();
     let queued = with_user(&state.db, p.user_id, async |c| {
         let rep = require_rep(c, p.studio_id, p.user_id.as_uuid()).await?;
-        // Fresh leads are for reps; the sales lead assigns herself by hand.
-        if rep.is_lead {
-            return Err(ApiError::NotFound);
+        // Fresh leads are for SDRs with a market; the sales manager assigns herself by hand
+        // unless she has been given a market and a target (22 Dec 2026).
+        let market = db::sales::markets::rep_market(c, rep.user_id).await?;
+        if market.is_none() {
+            if rep.is_lead {
+                return Err(ApiError::NotFound);
+            }
+            return Ok::<_, ApiError>(false);
         }
         let zone = domain::sales::day::zone_or_default(Some(&rep.time_zone), None);
         let day = domain::sales::day::local_day(now, zone);
@@ -1073,7 +1190,7 @@ async fn list_covers(
     responses(
         (status = 201, body = SalesCoverView),
         (status = 404, description = "not_found"),
-        (status = 422, description = "same_rep | dates_invalid")
+        (status = 422, description = "same_rep | dates_invalid | other_market")
     )
 )]
 async fn create_cover(
@@ -1093,9 +1210,20 @@ async fn create_cover(
     let now = state.clock.now();
     let view = with_user(&state.db, p.user_id, async |c| {
         let covered = require_rep(c, p.studio_id, body.covered_rep).await?.user_id;
-        let covering = require_rep(c, p.studio_id, body.covering_rep)
-            .await?
-            .user_id;
+        let covering = require_rep(c, p.studio_id, body.covering_rep).await?;
+        // Cover for leave stays in the market (22 Dec 2026): an SDR of the other market may not
+        // cover. The sales manager or an Admin with no market may cover anyone.
+        let covered_market = db::sales::markets::rep_market(c, covered).await?;
+        let covering_market = db::sales::markets::rep_market(c, covering.user_id).await?;
+        if let (Some(a), Some(b)) = (covered_market, covering_market)
+            && a != b
+        {
+            return Err(ApiError::Unprocessable("other_market"));
+        }
+        if covering_market.is_none() && !covering.is_lead && covered_market.is_some() {
+            return Err(ApiError::Unprocessable("other_market"));
+        }
+        let covering = covering.user_id;
         let id = db::sales::day::cover::create(
             c,
             p.studio_id,
@@ -1155,9 +1283,18 @@ pub struct BookHandedTo {
     pub people: u32,
 }
 
+/// Leads that stayed with the leaver: nobody chosen works their market.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct BookKept {
+    pub market: Market,
+    pub people: u32,
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct BookHandOverResponse {
     pub moved: Vec<BookHandedTo>,
+    /// Same market only (22 Dec 2026): leads whose market nobody chosen works stay.
+    pub kept: Vec<BookKept>,
 }
 
 #[utoipa::path(
@@ -1193,7 +1330,14 @@ async fn hand_over(
         let from = require_rep(c, p.studio_id, id).await?.user_id;
         let mut to = Vec::new();
         for t in &to_ids {
-            to.push(require_rep(c, p.studio_id, *t).await?.user_id);
+            let r = require_rep(c, p.studio_id, *t).await?;
+            // The sales manager or an Admin takes any market; an SDR only their own.
+            let m = if r.is_lead {
+                None
+            } else {
+                db::sales::markets::rep_market(c, r.user_id).await?
+            };
+            to.push((r.user_id, m));
         }
         let got = db::sales::day::cover::hand_over(c, p.user_id, from, &to, now).await?;
         Ok::<_, ApiError>(got)
@@ -1201,11 +1345,17 @@ async fn hand_over(
     .await?;
     Ok(Json(BookHandOverResponse {
         moved: moved
+            .got
             .into_iter()
             .map(|(r, n)| BookHandedTo {
                 rep_id: r.as_uuid(),
                 people: n,
             })
+            .collect(),
+        kept: moved
+            .kept
+            .into_iter()
+            .map(|(market, people)| BookKept { market, people })
             .collect(),
     }))
 }
@@ -1342,6 +1492,9 @@ async fn put_takes_leads(
         SalesRepView,
         SalesRepsResponse,
         RepDayBody,
+        RepDaySaved,
+        Market,
+        BookKept,
         RepDay,
         Takes,
         Away,

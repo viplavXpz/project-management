@@ -813,8 +813,18 @@ pub async fn create_person(
     let studio = ctx.studio();
     let company = ensure_company(conn, ctx, companies, row).await?;
     let country = row.country();
-    // The source's own zone when it gave a real one (Apollo), else the country's.
-    let time_zone = row.time_zone.clone().or_else(|| {
+    // The source's own zone when it gave a real one (Apollo), else, in the US, Canada and
+    // Australia, the main number's area code's (22 Dec 2026), else the country's.
+    let by_phone = row
+        .main_phone()
+        .filter(|_| {
+            country
+                .as_deref()
+                .is_none_or(|c| matches!(c, "US" | "CA" | "AU"))
+        })
+        .and_then(domain::sales::phone::zone_for_phone)
+        .map(str::to_string);
+    let time_zone = row.time_zone.clone().or(by_phone).or_else(|| {
         country
             .as_deref()
             .and_then(zone_for_country)

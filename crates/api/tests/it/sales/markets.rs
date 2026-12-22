@@ -1,0 +1,1481 @@
+//! Markets: Indian and international sales kept apart (owner's plan of 22 Dec 2026). Every place
+//! a lead can change hands keeps it in its market: the 6 am hand-out and Today's top-up, the
+//! reshuffle after five tries, cover and hand-over, a change of SDR by hand or in bulk (a
+//! confirm), the hand-off at DC (one closer per market), an SDR's or a lead's or a list's market
+//! changed by the sales manager. And: a lead's market on arrival, Lead preferences inside the
+//! market, the calling-hours hold on Today.
+
+use axum::http::{Method, StatusCode};
+use chrono::{DateTime, TimeZone, Utc};
+use db::sales::testing::{self as fx, SalesWorld};
+use domain::ids::UserId;
+use domain::sales::ids::{SalesListId, SalesPersonId};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::retry::{ist, send, world};
+use super::topup::run_jobs;
+use crate::common::*;
+
+/// Monday 21 December 2026, 12:00 UTC: 17:30 in India, 12:00 in London (both past 06:00).
+fn noon_utc() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 21, 12, 0, 0).unwrap()
+}
+
+/// A list of `market`.
+async fn list_of(h: &Harness, w: &SalesWorld, name: &str, market: &str) -> SalesListId {
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let l = fx::list(&mut c, w.studio, name, 50).await.unwrap();
+    sqlx::query("update app.sales_lists set market = $2 where id = $1")
+        .bind(l.as_uuid())
+        .bind(market)
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    l
+}
+
+/// A fresh lead (FU) arriving the way an import makes one: list, country and a main number at
+/// insert, the market left to the database's arrival rule.
+async fn lead(
+    h: &Harness,
+    w: &SalesWorld,
+    name: &str,
+    list: Option<SalesListId>,
+    country: Option<&str>,
+    phone: Option<&str>,
+    owner: Option<UserId>,
+) -> SalesPersonId {
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.sales_people (studio_id, owner_id, name, status, lane, country, list_id, lead_date) \
+         values ($1, $2, $3, 'FU', 'working', $4::text::char(2), $5, date '2026-11-01') returning id",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(owner.map(|o| o.as_uuid()))
+    .bind(name)
+    .bind(country)
+    .bind(list.map(|l| l.as_uuid()))
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    if let Some(p) = phone {
+        fx::phone_for(&mut c, w.studio, SalesPersonId(id), p, true)
+            .await
+            .unwrap();
+    }
+    SalesPersonId(id)
+}
+
+async fn market_of(h: &Harness, p: SalesPersonId) -> String {
+    sqlx::query_scalar("select market from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+async fn owner_of(h: &Harness, p: SalesPersonId) -> Option<Uuid> {
+    sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// The names `rep` owns, sorted.
+async fn owned_names(h: &Harness, rep: UserId) -> Vec<String> {
+    sqlx::query_scalar("select name from app.sales_people where owner_id = $1 order by name")
+        .bind(rep.as_uuid())
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Set a rep's day and market through Settings > Sales team, as the sales manager.
+async fn set_rep(
+    h: &Harness,
+    w: &SalesWorld,
+    rep: UserId,
+    market: Value,
+    target: u32,
+    zone: &str,
+) -> (StatusCode, Value) {
+    send(
+        h,
+        Method::PUT,
+        &format!("/api/sales/reps/{rep}/day"),
+        w.lead,
+        Some(json!({
+            "day": { "target": target, "working_days": [1, 2, 3, 4, 5, 6, 7], "time_zone": zone },
+            "takes": {},
+            "away": [],
+            "market": market,
+        })),
+    )
+    .await
+}
+
+/// Ravi works India, Rina International (London), both with a target of 3.
+async fn two_markets(h: &Harness, w: &SalesWorld) {
+    let (st, b) = set_rep(h, w, w.rep_a, json!("india"), 3, "Asia/Kolkata").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, b) = set_rep(h, w, w.rep_b, json!("international"), 3, "Europe/London").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["market"], "international");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arrival
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_gets_its_market_from_its_list_else_country_else_number_else_india(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let uk = list_of(&h, &w, "Apollo UK", "international").await;
+    // The list wins, even over an Indian number and country.
+    let a = lead(
+        &h,
+        &w,
+        "A",
+        Some(uk),
+        Some("IN"),
+        Some("+919800000001"),
+        None,
+    )
+    .await;
+    // No list: the country.
+    let b = lead(&h, &w, "B", None, Some("GB"), Some("+919800000002"), None).await;
+    // No list, no country: the number.
+    let c = lead(&h, &w, "C", None, None, Some("+447400123456"), None).await;
+    // Nothing known: India.
+    let d = lead(&h, &w, "D", None, None, None, None).await;
+    // An India list keeps an international number in India: flagged, not moved.
+    let e = lead(
+        &h,
+        &w,
+        "E",
+        Some(w.list_hot),
+        None,
+        Some("+447400123457"),
+        None,
+    )
+    .await;
+    assert_eq!(market_of(&h, a).await, "international");
+    assert_eq!(market_of(&h, b).await, "international");
+    assert_eq!(market_of(&h, c).await, "international");
+    assert_eq!(market_of(&h, d).await, "india");
+    assert_eq!(market_of(&h, e).await, "india");
+
+    // It stays when the lead moves to another list.
+    sqlx::query("update app.sales_people set list_id = $2 where id = $1")
+        .bind(a.as_uuid())
+        .bind(w.list_cold.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(market_of(&h, a).await, "international");
+
+    // Added by hand through the API with a UK number and nothing else: International.
+    h.clock.set(noon_utc());
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/people",
+        w.lead,
+        Some(json!({ "name": "Hand Added", "phones": [{ "raw": "+44 7400 123458", "is_main": true }] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{b}");
+    let id = b["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    assert_eq!(market_of(&h, SalesPersonId(id)).await, "international");
+
+    // The lead page and the Leads table say so, and flag the one that does not fit.
+    let (_, p) = send(
+        &h,
+        Method::GET,
+        &format!("/api/sales/people/{e}"),
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (&p["market"], &p["market_fit"]),
+        (&json!("india"), &json!(false)),
+        "{p}"
+    );
+    let (st, page) = send(
+        &h,
+        Method::GET,
+        "/api/sales/people?f=market_fit:no",
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{page}");
+    let names: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    // A (IN country in a UK list), B (+91 with GB) and E (+44 in an India list) do not fit.
+    assert_eq!(
+        {
+            let mut n = names.clone();
+            n.sort();
+            n
+        },
+        ["A", "B", "E"],
+        "{page}"
+    );
+    let (_, intl) = send(
+        &h,
+        Method::GET,
+        "/api/sales/people?f=market:any_of:international",
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(intl["items"].as_array().unwrap().len(), 4, "{intl}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hand-out
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_hand_out_gives_each_sdr_only_their_markets_fresh_leads(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    let uk = list_of(&h, &w, "Apollo UK", "international").await;
+    for i in 0..4 {
+        lead(
+            &h,
+            &w,
+            &format!("India {i}"),
+            Some(w.list_hot),
+            Some("IN"),
+            Some(&format!("+91980000010{i}")),
+            None,
+        )
+        .await;
+        lead(
+            &h,
+            &w,
+            &format!("UK {i}"),
+            Some(uk),
+            Some("GB"),
+            Some(&format!("+44740012340{i}")),
+            None,
+        )
+        .await;
+    }
+    h.clock.set(noon_utc());
+    run_jobs(&h).await;
+    assert_eq!(
+        owned_names(&h, w.rep_a).await,
+        ["India 0", "India 1", "India 2"]
+    );
+    assert_eq!(owned_names(&h, w.rep_b).await, ["UK 0", "UK 1", "UK 2"]);
+    assert!(
+        owned_names(&h, w.lead).await.is_empty(),
+        "the sales manager gets none"
+    );
+    // Today holds only their market.
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(today["market"], "international", "{today}");
+    assert_eq!(today["none_left"], Value::Null);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_market_no_hand_out_and_the_manager_gets_one_only_with_a_market(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    // Rina has no market (a new SDR before her market is set).
+    sqlx::query("delete from app.sales_rep_markets where user_id = $1")
+        .bind(w.rep_b.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    // An SDR's market is required.
+    let (st, b) = set_rep(&h, &w, w.rep_b, Value::Null, 3, "Asia/Kolkata").await;
+    assert_eq!(
+        (st, &b["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("market_required"))
+    );
+    let (_, reps) = send(&h, Method::GET, "/api/sales/reps", w.lead, None).await;
+    let rina = reps["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["user_id"] == json!(w.rep_b))
+        .unwrap();
+    assert_eq!(rina["market"], Value::Null, "{reps}");
+
+    // The sales manager is given a market and a target: she gets a hand-out too.
+    let (st, b) = set_rep(&h, &w, w.lead, json!("india"), 2, "Asia/Kolkata").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, _) = set_rep(&h, &w, w.rep_a, json!("india"), 2, "Asia/Kolkata").await;
+    assert_eq!(st, StatusCode::OK);
+    for i in 0..6 {
+        lead(
+            &h,
+            &w,
+            &format!("India {i}"),
+            Some(w.list_hot),
+            Some("IN"),
+            Some(&format!("+91980000020{i}")),
+            None,
+        )
+        .await;
+    }
+    h.clock.set(noon_utc());
+    run_jobs(&h).await;
+    assert!(
+        owned_names(&h, w.rep_b).await.is_empty(),
+        "no market, no hand-out"
+    );
+    assert_eq!(owned_names(&h, w.rep_a).await.len(), 2);
+    assert_eq!(owned_names(&h, w.lead).await.len(), 2);
+    // Asking for more without a market is a plain "not now".
+    let (st, b) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_b, None).await;
+    assert_eq!((st, &b["queued"]), (StatusCode::OK, &json!(false)), "{b}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_market_that_runs_out_says_so_and_tells_the_manager_once(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    // Plenty of India leads, no International ones: no borrowing.
+    for i in 0..5 {
+        lead(
+            &h,
+            &w,
+            &format!("India {i}"),
+            Some(w.list_hot),
+            Some("IN"),
+            Some(&format!("+91980000030{i}")),
+            None,
+        )
+        .await;
+    }
+    h.clock.set(noon_utc());
+    run_jobs(&h).await;
+    assert!(owned_names(&h, w.rep_b).await.is_empty());
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(
+        today["none_left"], "No fresh International leads left",
+        "{today}"
+    );
+    let (_, today_a) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(today_a["none_left"], Value::Null);
+    let notices = || async {
+        sqlx::query_as::<_, (Uuid, String)>(
+            "select user_id, title from app.notifications where event = 'sales_market_empty'",
+        )
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    let n = notices().await;
+    assert_eq!(n.len(), 1, "{n:?}");
+    assert_eq!(n[0].0, w.lead.as_uuid());
+    assert!(
+        n[0].1.starts_with("No fresh International leads left"),
+        "{n:?}"
+    );
+    // Asking again the same day tells nobody twice.
+    h.clock.set(noon_utc() + chrono::Duration::minutes(30));
+    let (st, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_b, None).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(notices().await.len(), 1);
+    // A UK list arrives: the next top-up fills Rina and the words go.
+    let uk = list_of(&h, &w, "Apollo UK", "international").await;
+    lead(
+        &h,
+        &w,
+        "UK 0",
+        Some(uk),
+        Some("GB"),
+        Some("+447400123500"),
+        None,
+    )
+    .await;
+    h.clock.set(noon_utc() + chrono::Duration::minutes(45));
+    let (st, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_b, None).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(owned_names(&h, w.rep_b).await, ["UK 0"]);
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(today["none_left"], Value::Null, "{today}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reshuffle
+// ---------------------------------------------------------------------------------------------
+
+async fn five_misses(h: &Harness, who: UserId, p: SalesPersonId) {
+    for d in [7, 9, 11, 15, 17] {
+        h.clock.set(ist((2026, 12, d), 10, 0));
+        let (st, r) = send(
+            h,
+            Method::POST,
+            &format!("/api/sales/people/{p}/wrap-up"),
+            who,
+            Some(json!({ "source": "phone", "connected": false })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reshuffle_stays_in_the_market_and_goes_cold_when_nobody_is_left(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    // Ravi and Asha India, Rina International.
+    let asha = fx::sales_user(
+        &h.studio,
+        "Asha SDR",
+        "asha.sdr@xperie.nz",
+        h.roles.sales_rep,
+    )
+    .await
+    .unwrap();
+    let (st, _) = set_rep(&h, &w, w.rep_b, json!("international"), 50, "Europe/London").await;
+    assert_eq!(st, StatusCode::OK);
+    let sana = lead(
+        &h,
+        &w,
+        "Sana",
+        Some(w.list_hot),
+        Some("IN"),
+        Some("+919800000401"),
+        Some(w.rep_a),
+    )
+    .await;
+    five_misses(&h, w.rep_a, sana).await;
+    run_jobs(&h).await;
+    assert_eq!(
+        owner_of(&h, sana).await,
+        Some(asha.as_uuid()),
+        "the other India SDR"
+    );
+
+    // An International lead of Rina's with nobody else International: it stays, parked (COLD).
+    let tom = lead(
+        &h,
+        &w,
+        "Tom",
+        None,
+        Some("GB"),
+        Some("+447400123600"),
+        Some(w.rep_b),
+    )
+    .await;
+    five_misses(&h, w.rep_b, tom).await;
+    run_jobs(&h).await;
+    let (owner, parked, reshuffled): (Option<Uuid>, bool, bool) = sqlx::query_as(
+        "select owner_id, parked_at is not null, reshuffled_at is not null \
+         from app.sales_people where id = $1",
+    )
+    .bind(tom.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (owner, parked, reshuffled),
+        (Some(w.rep_b.as_uuid()), true, false),
+        "never to an India SDR"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// By hand: one lead, in bulk; cover and hand-over
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn giving_a_lead_to_the_other_markets_sdr_needs_a_confirm(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    let tom = lead(&h, &w, "Tom", None, Some("GB"), Some("+447400123700"), None).await;
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/assign",
+        w.lead,
+        Some(json!({ "person_ids": [tom], "to": w.rep_a })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT, "{b}");
+    assert_eq!(b["code"], "other_market");
+    assert_eq!(
+        b["message"],
+        "This lead is International. Give it to Ravi Rep (India)?"
+    );
+    assert_eq!(owner_of(&h, tom).await, None);
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/assign",
+        w.lead,
+        Some(json!({ "person_ids": [tom], "to": w.rep_a, "other_market_ok": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(owner_of(&h, tom).await, Some(w.rep_a.as_uuid()));
+    // To the SDR of its own market: no question.
+    let (st, _) = send(
+        &h,
+        Method::POST,
+        "/api/sales/assign",
+        w.lead,
+        Some(json!({ "person_ids": [tom], "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // In bulk: the dry run says how many, and the change waits for the confirm.
+    let uk2 = lead(&h, &w, "Uma", None, Some("GB"), Some("+447400123701"), None).await;
+    let ind = lead(&h, &w, "Ira", None, Some("IN"), Some("+919800000701"), None).await;
+    let body = |ok: bool, dry: bool| {
+        json!({
+            "ids": [tom, uk2, ind],
+            "change": { "kind": "owner", "user_id": w.rep_a, "other_market_ok": ok },
+            "dry_run": dry,
+        })
+    };
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/people/bulk",
+        w.lead,
+        Some(body(false, true)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["other_market"]["count"], 2, "{b}");
+    assert_eq!(
+        b["other_market"]["message"],
+        "2 of these 3 leads are International. Give them to Ravi Rep (India)?"
+    );
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/people/bulk",
+        w.lead,
+        Some(body(false, false)),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["code"]),
+        (StatusCode::CONFLICT, &json!("other_market")),
+        "{b}"
+    );
+    assert_eq!(owner_of(&h, ind).await, None, "nothing changed");
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/people/bulk",
+        w.lead,
+        Some(body(true, false)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(owner_of(&h, uk2).await, Some(w.rep_a.as_uuid()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cover_and_hand_over_stay_in_the_market(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        "/api/sales/cover",
+        w.lead,
+        Some(json!({
+            "covered_rep": w.rep_a, "covering_rep": w.rep_b,
+            "from_on": "2026-12-22", "to_on": "2026-12-23"
+        })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("other_market")),
+        "{b}"
+    );
+
+    // Ravi leaves with an India lead and an International one (given by hand earlier).
+    let ira = lead(
+        &h,
+        &w,
+        "Ira",
+        None,
+        Some("IN"),
+        Some("+919800000801"),
+        Some(w.rep_a),
+    )
+    .await;
+    let tom = lead(
+        &h,
+        &w,
+        "Tom",
+        None,
+        Some("GB"),
+        Some("+447400123801"),
+        Some(w.rep_a),
+    )
+    .await;
+    let asha = fx::sales_user(
+        &h.studio,
+        "Asha SDR",
+        "asha.sdr@xperie.nz",
+        h.roles.sales_rep,
+    )
+    .await
+    .unwrap();
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/reps/{}/hand-over", w.rep_a),
+        w.lead,
+        Some(json!({ "to": [asha] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(owner_of(&h, ira).await, Some(asha.as_uuid()));
+    assert_eq!(
+        owner_of(&h, tom).await,
+        Some(w.rep_a.as_uuid()),
+        "nobody International chosen"
+    );
+    assert_eq!(
+        b["kept"],
+        json!([{ "market": "international", "people": 1 }])
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The sales manager changes a market
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_sdr_who_changes_market_keeps_worked_leads_and_returns_fresh_ones(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(noon_utc());
+    let fresh = lead(
+        &h,
+        &w,
+        "Fresh",
+        Some(w.list_hot),
+        Some("IN"),
+        Some("+919800000901"),
+        Some(w.rep_a),
+    )
+    .await;
+    let worked = lead(
+        &h,
+        &w,
+        "Worked",
+        Some(w.list_hot),
+        Some("IN"),
+        Some("+919800000902"),
+        Some(w.rep_a),
+    )
+    .await;
+    sqlx::query(
+        "update app.sales_people set status = 'CB', follow_up_on = '2026-12-22' where id = $1",
+    )
+    .bind(worked.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (st, b) = set_rep(&h, &w, w.rep_a, json!("international"), 50, "Europe/London").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["returned_to_pool"], 1);
+    assert_eq!(owner_of(&h, fresh).await, None, "back to India's pool");
+    assert_eq!(market_of(&h, fresh).await, "india");
+    assert_eq!(owner_of(&h, worked).await, Some(w.rep_a.as_uuid()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_leads_market_changed_by_the_manager(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    let fresh = lead(
+        &h,
+        &w,
+        "Fresh",
+        Some(w.list_hot),
+        None,
+        Some("+447400124001"),
+        Some(w.rep_a),
+    )
+    .await;
+    let worked = lead(
+        &h,
+        &w,
+        "Worked",
+        Some(w.list_hot),
+        None,
+        Some("+447400124002"),
+        Some(w.rep_a),
+    )
+    .await;
+    sqlx::query(
+        "update app.sales_people set status = 'CB', follow_up_on = '2026-12-22' where id = $1",
+    )
+    .bind(worked.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let path = |p: SalesPersonId| format!("/api/sales/people/{p}/market");
+    // Only the sales manager or an Admin.
+    let (st, _) = send(
+        &h,
+        Method::POST,
+        &path(fresh),
+        w.rep_a,
+        Some(json!({ "market": "international" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    // Never called: back to the new market's fresh pool.
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path(fresh),
+        w.lead,
+        Some(json!({ "market": "international" })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["outcome"]),
+        (StatusCode::OK, &json!("to_pool")),
+        "{b}"
+    );
+    assert_eq!(
+        (
+            market_of(&h, fresh).await.as_str(),
+            owner_of(&h, fresh).await
+        ),
+        ("international", None)
+    );
+    // Worked: the dry run asks who; without an answer it is refused; an India SDR is refused.
+    let (_, b) = send(
+        &h,
+        Method::POST,
+        &path(worked),
+        w.lead,
+        Some(json!({ "market": "international", "dry_run": true })),
+    )
+    .await;
+    assert_eq!(b["outcome"], "ask_who", "{b}");
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path(worked),
+        w.lead,
+        Some(json!({ "market": "international" })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["code"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("choose_sdr")),
+        "{b}"
+    );
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path(worked),
+        w.lead,
+        Some(json!({ "market": "international", "to": w.rep_a })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["code"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("not_in_market")),
+        "{b}"
+    );
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path(worked),
+        w.lead,
+        Some(json!({ "market": "international", "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["outcome"]),
+        (StatusCode::OK, &json!("given")),
+        "{b}"
+    );
+    assert_eq!(owner_of(&h, worked).await, Some(w.rep_b.as_uuid()));
+    // Its history stays.
+    let entries: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_timeline where person_id = $1 and kind = 'owner'",
+    )
+    .bind(worked.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(entries, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lists_market_changed_moves_its_leads_when_ticked(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    let uk = list_of(&h, &w, "Wrongly India", "india").await;
+    let a = lead(&h, &w, "A", Some(uk), None, Some("+447400125001"), None).await;
+    let b_ = lead(
+        &h,
+        &w,
+        "B",
+        Some(uk),
+        None,
+        Some("+447400125002"),
+        Some(w.rep_a),
+    )
+    .await;
+    let c = lead(
+        &h,
+        &w,
+        "C",
+        Some(uk),
+        None,
+        Some("+447400125003"),
+        Some(w.rep_a),
+    )
+    .await;
+    sqlx::query(
+        "update app.sales_people set status = 'CB', follow_up_on = '2026-12-22' where id = $1",
+    )
+    .bind(c.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let path = format!("/api/sales/lists/{uk}/market");
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path,
+        w.lead,
+        Some(json!({ "market": "international", "dry_run": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (&b["leads"], &b["to_pool"], &b["ask_who"]),
+        (&json!(3), &json!(1), &json!(1)),
+        "{b}"
+    );
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path,
+        w.lead,
+        Some(json!({ "market": "international" })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["code"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("choose_sdr")),
+        "{b}"
+    );
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &path,
+        w.lead,
+        Some(json!({ "market": "international", "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["moved"], 3);
+    for p in [a, b_, c] {
+        assert_eq!(market_of(&h, p).await, "international");
+    }
+    assert_eq!(owner_of(&h, a).await, None);
+    assert_eq!(owner_of(&h, b_).await, None, "never called: the fresh pool");
+    assert_eq!(owner_of(&h, c).await, Some(w.rep_b.as_uuid()));
+    // Unticked: only the list changes.
+    let path = format!("/api/sales/lists/{}/market", w.list_cold);
+    let d = lead(
+        &h,
+        &w,
+        "D",
+        Some(w.list_cold),
+        Some("IN"),
+        Some("+919800001001"),
+        None,
+    )
+    .await;
+    let (st, _) = send(
+        &h,
+        Method::POST,
+        &path,
+        w.lead,
+        Some(json!({ "market": "international", "move_leads": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(market_of(&h, d).await, "india");
+    // A new lead on that list now arrives International.
+    let e = lead(&h, &w, "E", Some(w.list_cold), Some("IN"), None, None).await;
+    assert_eq!(market_of(&h, e).await, "international");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn lead_preferences_narrow_only_within_the_market(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let uk = list_of(&h, &w, "Apollo UK", "international").await;
+    let body = |takes: Value| {
+        json!({
+            "day": { "target": 50, "working_days": [1, 2, 3, 4, 5], "time_zone": "Asia/Kolkata" },
+            "takes": takes, "away": [], "market": "india"
+        })
+    };
+    let path = format!("/api/sales/reps/{}/day", w.rep_a);
+    let put = |b: Value| send(&h, Method::PUT, &path, w.lead, Some(b));
+    let (st, b) = put(body(json!({ "countries": ["GB"] }))).await;
+    assert_eq!(
+        (st, &b["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("country_not_in_market")
+        )
+    );
+    let (st, b) = put(body(json!({ "list_ids": [uk] }))).await;
+    assert_eq!(
+        (st, &b["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("list_not_in_market")
+        )
+    );
+    let (st, b) = put(body(
+        json!({ "countries": ["IN"], "list_ids": [w.list_hot] }),
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hand-off at DC: one closer per market
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn dc_goes_to_the_closer_of_the_leads_market(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    let closer_in = fx::sales_user(
+        &h.studio,
+        "India Closer",
+        "closer.in@xperie.nz",
+        h.roles.sales_lead,
+    )
+    .await
+    .unwrap();
+    let closer_intl = fx::sales_user(
+        &h.studio,
+        "Intl Closer",
+        "closer.intl@xperie.nz",
+        h.roles.sales_lead,
+    )
+    .await
+    .unwrap();
+    let (st, b) = send(
+        &h,
+        Method::PUT,
+        "/api/sales/settings/follow-ups",
+        w.lead,
+        Some(json!({
+            "later_today_hours": 3,
+            "whatsapp_template": "cgi_call_followup",
+            "closer_id": closer_in,
+            "international_closer_id": closer_intl,
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["international_closer_id"], json!(closer_intl));
+    let tom = lead(
+        &h,
+        &w,
+        "Tom",
+        None,
+        Some("GB"),
+        Some("+447400126001"),
+        Some(w.rep_b),
+    )
+    .await;
+    let ira = lead(
+        &h,
+        &w,
+        "Ira",
+        None,
+        Some("IN"),
+        Some("+919800001101"),
+        Some(w.rep_a),
+    )
+    .await;
+    // Both had their discovery call booked.
+    for p in [tom, ira] {
+        sqlx::query(
+            "update app.sales_people set status = 'MS', lane = 'meeting', \
+               meeting_at = '2026-12-21T09:00:00Z' where id = $1",
+        )
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    h.clock.set(ist((2026, 12, 21), 16, 0));
+    for (p, who) in [(tom, w.rep_b), (ira, w.rep_a)] {
+        let (st, b) = send(
+            &h,
+            Method::POST,
+            &format!("/api/sales/people/{p}/status"),
+            who,
+            Some(json!({ "code": "DC" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+    }
+    run_jobs(&h).await;
+    assert_eq!(owner_of(&h, tom).await, Some(closer_intl.as_uuid()));
+    assert_eq!(owner_of(&h, ira).await, Some(closer_in.as_uuid()));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calling hours
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn today_holds_back_a_call_outside_9_to_19_in_the_leads_time(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    // Two due leads of Ravi's: one in London, one in India. 10:00 in India is 04:30 in London.
+    let tom = lead(
+        &h,
+        &w,
+        "Tom London",
+        None,
+        Some("GB"),
+        Some("+447400127001"),
+        Some(w.rep_a),
+    )
+    .await;
+    let ira = lead(
+        &h,
+        &w,
+        "Ira Pune",
+        None,
+        Some("IN"),
+        Some("+919800001201"),
+        Some(w.rep_a),
+    )
+    .await;
+    for p in [tom, ira] {
+        sqlx::query(
+            "update app.sales_people set status = 'CB', follow_up_on = '2026-12-21' where id = $1",
+        )
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    // An LA number settles the zone by its area code.
+    let la = lead(
+        &h,
+        &w,
+        "Lee LA",
+        None,
+        Some("US"),
+        Some("+14155550100"),
+        Some(w.rep_a),
+    )
+    .await;
+    sqlx::query("update app.sales_people set status = 'CB', follow_up_on = '2026-12-21', time_zone = 'America/New_York' where id = $1")
+        .bind(la.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    h.clock.set(ist((2026, 12, 21), 10, 0));
+    let (st, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(st, StatusCode::OK, "{today}");
+    let due: Vec<&Value> = today["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "due")
+        .unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
+    // India first; the held-back leads last.
+    assert_eq!(due[0]["name"], "Ira Pune", "{today}");
+    assert_eq!(due[0]["calls_from"], Value::Null);
+    let tom_row = due.iter().find(|i| i["name"] == "Tom London").unwrap();
+    assert_eq!(tom_row["calls_from"], "2026-12-21T09:00:00Z", "{tom_row}");
+    assert!(
+        tom_row["reason"]
+            .as_str()
+            .unwrap()
+            .ends_with("calls from 14:30 your time"),
+        "{tom_row}"
+    );
+    assert_eq!(tom_row["local_time"], "04:30");
+    // 04:30 UTC is 20:30 the evening before in Los Angeles: tomorrow 09:00 LA is 22:30 India.
+    let la_row = due.iter().find(|i| i["name"] == "Lee LA").unwrap();
+    assert_eq!(la_row["local_time"], "20:30", "{la_row}");
+    assert_eq!(la_row["calls_from"], "2026-12-21T17:00:00Z", "{la_row}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Market on arrival: an import chooses, Apollo suggests
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_import_chooses_its_lists_market_and_apollo_suggests_one(pool: PgPool) {
+    use super::imports::{apollo_contact, apollo_list, big_csv, setup};
+    use api::sales_deps::apollo::ApolloDeps;
+    use providers::apollo::FakeApollo;
+    use std::sync::Arc;
+
+    let mut uk = apollo_contact(
+        900,
+        "uk.buyer@apolloco.example",
+        Some("+44 7400 123456".into()),
+    );
+    uk["country"] = json!("United Kingdom");
+    let stray = apollo_contact(
+        901,
+        "in.buyer@apolloco.example",
+        Some("+91 98760 29001".into()),
+    );
+    let fake = FakeApollo::new()
+        .with_list("l1", "Pune furniture", apollo_list(3, "a"))
+        .with_list("l2", "UK retail", vec![uk, stray]);
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake)));
+    // India only: India; anything else: International.
+    let (st, p1) = l.preview_apollo(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::OK, "{p1}");
+    assert_eq!(p1["suggested_market"], "india");
+    let (_, p2) = l.preview_apollo(&l.lead, "l2").await;
+    assert_eq!(p2["suggested_market"], "international", "{p2}");
+    // The market must be chosen.
+    let token = p2["token"].as_str().unwrap();
+    let (st, e) = l
+        .call(
+            Method::POST,
+            "/api/sales/imports",
+            &l.lead,
+            Some(json!({ "token": token, "list_name": "UK retail" })),
+        )
+        .await;
+    assert_eq!(
+        (st, &e["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("market_required"))
+    );
+    let (st, e) = l
+        .call(
+            Method::POST,
+            "/api/sales/imports",
+            &l.lead,
+            Some(json!({ "token": token, "list_name": "UK retail", "market": "international" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{e}");
+    l.run_jobs().await;
+    let (_, v) = l.get(&format!("/api/sales/imports/{token}"), &l.lead).await;
+    assert_eq!(v["state"], "done", "{v}");
+    assert_eq!(v["market"], "international");
+    // The +91 lead in the UK list is flagged on the import's page, not moved.
+    assert_eq!(v["market_misfits"], 1, "{v}");
+    assert_eq!(
+        l.count("select count(*) from app.sales_people where market = 'international'")
+            .await,
+        2
+    );
+
+    // A sheet has no suggestion; a list of that name in the other market is refused.
+    let (st, p3) = l.upload(&l.lead, "sheet.csv", big_csv(2)).await;
+    assert_eq!(st, StatusCode::OK, "{p3}");
+    assert_eq!(p3["suggested_market"], Value::Null);
+    let (st, e) = l
+        .call(
+            Method::POST,
+            "/api/sales/imports",
+            &l.lead,
+            Some(json!({ "token": p3["token"], "list_name": "UK retail", "market": "india" })),
+        )
+        .await;
+    assert_eq!(
+        (st, &e["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("list_in_other_market")
+        )
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Templates, the Inbox, the board and the numbers
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn templates_are_offered_to_their_market_only(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(noon_utc());
+    let (st, b) = send(
+        &h,
+        Method::PUT,
+        "/api/sales/whatsapp/templates",
+        w.lead,
+        Some(json!({ "templates": [
+            { "name": "hello_in", "language": "en", "label": "Hello India", "preview": "Hi", "market": "india" },
+            { "name": "hello_intl", "language": "en", "label": "Hello abroad", "preview": "Hi", "market": "international" },
+            { "name": "hello_all", "language": "en", "label": "Hello", "preview": "Hi" }
+        ] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let tom = lead(
+        &h,
+        &w,
+        "Tom",
+        None,
+        Some("GB"),
+        Some("+447400128001"),
+        Some(w.rep_a),
+    )
+    .await;
+    let (st, t) = send(
+        &h,
+        Method::GET,
+        &format!("/api/sales/whatsapp/{tom}"),
+        w.rep_a,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{t}");
+    let mut names: Vec<&str> = t["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["hello_all", "hello_intl"], "{t}");
+    let (st, e) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/whatsapp/{tom}/send"),
+        w.rep_a,
+        Some(json!({ "template": "hello_in" })),
+    )
+    .await;
+    assert_eq!(
+        (st, &e["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("template_not_for_market")
+        ),
+        "{e}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unknown_caller_is_seen_by_their_markets_side(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    // A missed call from a UK number and one from an Indian number, nobody's.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let uk = db::sales::calling::inbound::unknown_caller(
+        &mut c,
+        w.studio,
+        "+447400129001",
+        Some("GB"),
+        Some("Europe/London"),
+        noon_utc(),
+    )
+    .await
+    .unwrap();
+    let ind = db::sales::calling::inbound::unknown_caller(
+        &mut c,
+        w.studio,
+        "+919800001301",
+        Some("IN"),
+        Some("Asia/Kolkata"),
+        noon_utc(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("update app.sales_people set needs_call_at = $1, needs_call_last_at = $1 where id = any($2)")
+        .bind(noon_utc())
+        .bind(vec![uk.as_uuid(), ind.as_uuid()])
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    assert_eq!(market_of(&h, uk).await, "international");
+    assert_eq!(market_of(&h, ind).await, "india");
+    let names = |b: &Value| -> Vec<String> {
+        b["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["person_id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (st, a) = send(&h, Method::GET, "/api/sales/inbox", w.rep_a, None).await;
+    assert_eq!(st, StatusCode::OK, "{a}");
+    assert_eq!(
+        names(&a),
+        [ind.to_string()],
+        "Ravi (India) sees the Indian caller"
+    );
+    let (_, b) = send(&h, Method::GET, "/api/sales/inbox", w.rep_b, None).await;
+    assert_eq!(
+        names(&b),
+        [uk.to_string()],
+        "Rina (International) sees the UK caller"
+    );
+    // Nor can Ravi claim the UK one.
+    let (st, _) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/inbox/{uk}/claim"),
+        w.rep_a,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, r) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/inbox/{uk}/claim"),
+        w.rep_b,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_board_and_the_numbers_are_split_by_market(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    let ira = lead(
+        &h,
+        &w,
+        "Ira",
+        None,
+        Some("IN"),
+        Some("+919800001401"),
+        Some(w.rep_a),
+    )
+    .await;
+    let tom = lead(
+        &h,
+        &w,
+        "Tom",
+        None,
+        Some("GB"),
+        Some("+447400130001"),
+        Some(w.rep_b),
+    )
+    .await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(
+        &mut c,
+        ira,
+        w.rep_a,
+        "answered",
+        noon_utc() - chrono::Duration::hours(2),
+    )
+    .await
+    .unwrap();
+    for i in 0..2 {
+        fx::call(
+            &mut c,
+            tom,
+            w.rep_b,
+            "no_answer",
+            noon_utc() - chrono::Duration::hours(3 + i),
+        )
+        .await
+        .unwrap();
+    }
+    drop(c);
+    let (st, board) = send(&h, Method::GET, "/api/sales/board", w.lead, None).await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    let markets: Vec<&Value> = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["market"])
+        .collect();
+    // India first, then International, then nobody's.
+    assert_eq!(markets[0], "india", "{board}");
+    assert_eq!(markets[1], "international", "{board}");
+
+    let (st, n) = send(
+        &h,
+        Method::GET,
+        "/api/sales/numbers?by=rep&from=2026-12-21&to=2026-12-21",
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{n}");
+    let sections = n["sections"].as_array().unwrap();
+    let india = sections.iter().find(|s| s["market"] == "india").unwrap();
+    let intl = sections
+        .iter()
+        .find(|s| s["market"] == "international")
+        .unwrap();
+    assert_eq!(india["totals"]["dials"], 1, "{n}");
+    assert_eq!(intl["totals"]["dials"], 2, "{n}");
+    assert_eq!(intl["keys"], json!([w.rep_b.to_string()]));
+    assert_eq!(n["totals"]["dials"], 3);
+    // One market at a time.
+    let (_, only) = send(
+        &h,
+        Method::GET,
+        "/api/sales/numbers?by=week&from=2026-12-21&to=2026-12-21&market=international",
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(only["totals"]["dials"], 2, "{only}");
+    assert_eq!(only["market"], "international");
+}

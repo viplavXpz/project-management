@@ -380,8 +380,18 @@ pub struct FollowUpSettings {
     /// The WhatsApp template sent after an email with files (the brochure): an active template's
     /// name (default `cgi_call_followup`).
     pub whatsapp_template: String,
-    /// Who closes deals after a meeting: a sales user. `null`: nobody (leads stay with their rep).
+    /// Who closes India's deals after a meeting: a sales user. `null`: nobody (leads stay with
+    /// their SDR).
     pub closer_id: Option<Uuid>,
+    /// Who closes International deals (one closer per market, 22 Dec 2026; one person may be
+    /// both). Absent: left as it is; `null`: nobody.
+    #[serde(
+        default,
+        deserialize_with = "crate::routes::milestones::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<Uuid>)]
+    pub international_closer_id: Option<Option<Uuid>>,
 }
 
 async fn follow_ups_of(
@@ -395,6 +405,7 @@ async fn follow_ups_of(
         later_today_hours: later.hours,
         whatsapp_template: wa.template,
         closer_id: closer.user_id,
+        international_closer_id: Some(closer.international_id),
     })
 }
 
@@ -447,13 +458,14 @@ async fn put_follow_ups(
         {
             return Err(refuse(FollowUpSettingError::Template));
         }
-        if let Some(closer) = b.closer_id
-            && !db::sales::access::sales_reps(c, p.studio_id)
-                .await?
-                .iter()
-                .any(|r| r.user_id.as_uuid() == closer)
+        let reps = db::sales::access::sales_reps(c, p.studio_id).await?;
+        for closer in [b.closer_id, b.international_closer_id.flatten()]
+            .into_iter()
+            .flatten()
         {
-            return Err(refuse(FollowUpSettingError::Closer));
+            if !reps.iter().any(|r| r.user_id.as_uuid() == closer) {
+                return Err(refuse(FollowUpSettingError::Closer));
+            }
         }
         let studio = p.studio_id;
         let now = follow_ups_of(c, studio).await?;
@@ -466,9 +478,14 @@ async fn put_follow_ups(
             };
             db::sales::settings::put::<WhatsAppFollowUpKey>(c, studio, p.user_id, &v).await?;
         }
-        if now.closer_id != b.closer_id {
+        let international = match b.international_closer_id {
+            None => now.international_closer_id.flatten(),
+            Some(v) => v,
+        };
+        if now.closer_id != b.closer_id || now.international_closer_id.flatten() != international {
             let v = Closer {
                 user_id: b.closer_id,
+                international_id: international,
             };
             db::sales::settings::put::<CloserKey>(c, studio, p.user_id, &v).await?;
         }

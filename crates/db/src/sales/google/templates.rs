@@ -22,9 +22,11 @@ pub struct TemplateRow {
     pub updated_at: DateTime<Utc>,
     /// The template an Email next action opens with (at most one; CRM feedback, 14 Dec).
     pub for_follow_ups: bool,
+    /// Which leads it is for: `india`, `international` or `both` (22 Dec 2026).
+    pub market: String,
 }
 
-const COLS: &str = "id, name, subject, body, active, updated_at, for_follow_ups";
+const COLS: &str = "id, name, subject, body, active, updated_at, for_follow_ups, market";
 
 /// The name of the brochure's template (migration 0119; the lead page's "Email the brochure").
 pub const BROCHURE_NAME: &str = "Brochure";
@@ -62,6 +64,8 @@ pub struct TemplateInput<'a> {
     pub active: bool,
     /// Ticking it unticks any other (one follow-up template per studio).
     pub for_follow_ups: bool,
+    /// `india`, `international` or `both`.
+    pub market: &'a str,
 }
 
 /// Create or change a template. `None` when `id` names no template of the context.
@@ -85,7 +89,7 @@ pub async fn save(
         Some(id) => {
             sqlx::query_as(&format!(
                 "update app.sales_email_templates set name = $2, subject = $3, \
-                   body = $4, active = $5, updated_at = $6, for_follow_ups = $7 \
+                   body = $4, active = $5, updated_at = $6, for_follow_ups = $7, market = $8 \
              where id = $1 returning {COLS}"
             ))
             .bind(id)
@@ -95,6 +99,7 @@ pub async fn save(
             .bind(t.active)
             .bind(now)
             .bind(t.for_follow_ups)
+            .bind(t.market)
             .fetch_optional(conn)
             .await
         }
@@ -102,8 +107,8 @@ pub async fn save(
             sqlx::query_as(&format!(
                 "insert into app.sales_email_templates \
                (studio_id, kind, name, subject, body, active, created_at, updated_at, \
-                for_follow_ups) \
-             values ($1, 'email', $2, $3, $4, $5, $6, $6, $7) returning {COLS}"
+                for_follow_ups, market) \
+             values ($1, 'email', $2, $3, $4, $5, $6, $6, $7, $8) returning {COLS}"
             ))
             .bind(studio.as_uuid())
             .bind(t.name)
@@ -112,6 +117,7 @@ pub async fn save(
             .bind(t.active)
             .bind(now)
             .bind(t.for_follow_ups)
+            .bind(t.market)
             .fetch_optional(conn)
             .await
         }

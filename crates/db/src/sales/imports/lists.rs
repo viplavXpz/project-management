@@ -85,33 +85,37 @@ pub async fn rename(conn: &mut PgConnection, id: Uuid, name: &str) -> Result<(),
     }
 }
 
-/// The list of this name, made when there is none. Returns its id.
+/// The list of this name, made in `market` when there is none. Returns its id; `None` when a
+/// list of that name is of the other market (a list belongs to one market, 22 Dec 2026).
 pub async fn ensure(
     conn: &mut PgConnection,
     name: &str,
     source: &str,
+    market: domain::sales::market::Market,
     now: DateTime<Utc>,
-) -> Result<Uuid, sqlx::Error> {
-    if let Some(id) = sqlx::query_scalar(
-        "select id from app.sales_lists where studio_id = app.sales_studio_id() and name = $1",
+) -> Result<Option<Uuid>, sqlx::Error> {
+    if let Some((id, m)) = sqlx::query_as::<_, (Uuid, String)>(
+        "select id, market from app.sales_lists where studio_id = app.sales_studio_id() and name = $1",
     )
     .bind(name)
     .fetch_optional(&mut *conn)
     .await?
     {
-        return Ok(id);
+        return Ok((m == market.as_str()).then_some(id));
     }
     // New lists go to the end of the order.
     sqlx::query_scalar(
-        "insert into app.sales_lists (studio_id, name, priority, source, created_at) \
+        "insert into app.sales_lists (studio_id, name, priority, source, created_at, market) \
          values (app.sales_studio_id(), $1, \
                  coalesce((select max(priority) from app.sales_lists \
-                           where studio_id = app.sales_studio_id()), 0) + 10, $2, $3) \
+                           where studio_id = app.sales_studio_id()), 0) + 10, $2, $3, $4) \
          returning id",
     )
     .bind(name)
     .bind(source)
     .bind(now)
+    .bind(market.as_str())
     .fetch_one(conn)
     .await
+    .map(Some)
 }

@@ -689,6 +689,8 @@ pub struct EmailTemplateChoice {
     /// The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
     /// for one email.
     pub files: Vec<EmailTemplateFile>,
+    /// Which leads it is for (22 Dec 2026); only the lead's market's and both are offered.
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 /// A merge code that has no value for this person (or for the rep), in the portal's words.
@@ -749,7 +751,18 @@ async fn email_view(
         let threads = threads::threads_for(c, id, THREADS_SHOWN).await?;
         let ids: Vec<Uuid> = threads.iter().map(|t| t.id).collect();
         let mut messages = threads::messages_of(c, &ids, MESSAGES_PER_THREAD).await?;
-        let templates = templates::list(c, true).await?;
+        // Only the lead's market's templates and those for both (22 Dec 2026).
+        let lead_market = domain::sales::market::Market::parse(&person.market)
+            .unwrap_or(domain::sales::market::Market::India);
+        let templates: Vec<_> = templates::list(c, true)
+            .await?
+            .into_iter()
+            .filter(|t| {
+                domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead_market)
+            })
+            .collect();
         let ids: Vec<Uuid> = templates.iter().map(|t| t.id).collect();
         let mut files = templates::files_of(c, &ids).await?;
         let vars = merge_vars(c, me, &person, company.as_ref(), row.as_ref(), now).await?;
@@ -815,6 +828,8 @@ async fn email_view(
                             .extract_if(.., |f| f.template_id == t.id)
                             .map(EmailTemplateFile::from)
                             .collect(),
+                        market: domain::sales::market::TemplateMarket::parse(&t.market)
+                            .unwrap_or_default(),
                     }
                 })
                 .collect(),
@@ -1538,6 +1553,8 @@ pub struct EmailTemplateOut {
     /// Its files, in the order they were added (17 Dec: the brochure is the "Brochure"
     /// template's PDF).
     pub files: Vec<EmailTemplateFile>,
+    /// India, International or both (22 Dec 2026).
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1556,6 +1573,9 @@ pub struct EmailTemplateIn {
     /// Ticking it unticks any other.
     #[serde(default)]
     pub for_follow_ups: bool,
+    /// India, International or both (the default).
+    #[serde(default)]
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 fn yes() -> bool {
@@ -1585,6 +1605,7 @@ async fn templates_out(c: &mut sqlx::PgConnection) -> Result<Vec<EmailTemplateOu
             body: t.body,
             for_follow_ups: t.for_follow_ups,
             active: t.active,
+            market: domain::sales::market::TemplateMarket::parse(&t.market).unwrap_or_default(),
         })
         .collect())
 }
@@ -1659,6 +1680,7 @@ async fn save_templates(
                     body: &t.body,
                     active: t.active,
                     for_follow_ups: t.for_follow_ups,
+                    market: t.market.as_str(),
                 },
                 now,
             )

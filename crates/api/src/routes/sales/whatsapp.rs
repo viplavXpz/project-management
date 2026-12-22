@@ -104,6 +104,8 @@ pub struct WaTemplate {
     /// What it says once filled in for this person and rep (a thread's templates only), so the
     /// rep reads the message before it goes (review 6.3).
     pub filled: Option<String>,
+    /// Which leads it is for (22 Dec 2026): a lead's thread offers only its market's and both.
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 impl From<TemplateRow> for WaTemplate {
@@ -118,6 +120,7 @@ impl From<TemplateRow> for WaTemplate {
             param_names: t.param_names,
             active: t.active,
             filled: None,
+            market: domain::sales::market::TemplateMarket::parse(&t.market).unwrap_or_default(),
         }
     }
 }
@@ -183,6 +186,9 @@ pub struct WaTemplateIn {
     pub param_names: Vec<String>,
     #[serde(default = "yes")]
     pub active: bool,
+    /// India, International or both (the default).
+    #[serde(default)]
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 fn yes() -> bool {
@@ -318,10 +324,18 @@ async fn thread(
             None => None,
         };
         let rep_email = sender_email(c, p.user_id).await?;
+        // Only the lead's market's templates and those for both (22 Dec 2026).
+        let lead_market = domain::sales::market::Market::parse(&row.market)
+            .unwrap_or(domain::sales::market::Market::India);
         let templates = templates::list(c, true)
             .await?
             .into_iter()
             .filter(|t| !is_reminder_template(&t.params))
+            .filter(|t| {
+                domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead_market)
+            })
             .map(|t| {
                 let values = fill(
                     &t.params,
@@ -518,6 +532,15 @@ async fn deliver(
                 else {
                     return Err(ApiError::Unprocessable("unknown_template"));
                 };
+                // A template of the other market is not this lead's to send (22 Dec 2026).
+                let lead_market = domain::sales::market::Market::parse(&row.market)
+                    .unwrap_or(domain::sales::market::Market::India);
+                if !domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead_market)
+                {
+                    return Err(ApiError::Unprocessable("template_not_for_market"));
+                }
                 let company = match row.company_id {
                     Some(cid) => {
                         people::company(c, domain::sales::ids::SalesCompanyId(cid))
@@ -835,6 +858,7 @@ async fn templates_put(
             params: t.params,
             param_names: t.param_names,
             active: t.active,
+            market: t.market.as_str().to_string(),
         });
     }
     let now = state.clock.now();

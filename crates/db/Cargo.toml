@@ -11,6 +11,7 @@ testing = ["dep:dotenvy"]
 
 [dependencies]
 chrono.workspace = true
+chrono-tz.workspace = true
 domain.workspace = true
 dotenvy = { workspace = true, optional = true }
 serde.workspace = true

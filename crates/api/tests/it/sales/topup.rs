@@ -557,7 +557,8 @@ async fn saving_a_reps_countries_keeps_their_segments_and_lists(pool_: PgPool) {
     let mut takes = json!({ "countries": ["GB", "AE", "QQ"], "segments": ["Pharma"],
                             "list_ids": [w.list_hot] });
     for _ in 0..2 {
-        let body = json!({ "day": day, "takes": takes, "away": [] });
+        // GB, AE and US are International's (22 Dec 2026).
+        let body = json!({ "day": day, "takes": takes, "away": [], "market": "international" });
         let (status, saved) = send(&h, Method::PUT, &path, w.lead, Some(body)).await;
         assert_eq!(status, StatusCode::OK, "{saved}");
         let (_, reps) = send(&h, Method::GET, "/api/sales/reps", w.lead, None).await;

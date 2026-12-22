@@ -12,6 +12,7 @@ pub mod google;
 pub mod imports;
 pub mod inbox;
 pub mod lead;
+pub mod markets;
 pub mod people;
 pub mod settings;
 pub mod tables;
@@ -70,6 +71,7 @@ pub fn router() -> Router<AppState> {
         .merge(imports::router())
         .merge(apollo_fetch::router())
         .merge(lead::router())
+        .merge(markets::router())
 }
 
 /// Every lane's slice of the OpenAPI contract, merged.
@@ -88,6 +90,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         imports::Doc::openapi(),
         apollo_fetch::Doc::openapi(),
         lead::Doc::openapi(),
+        markets::Doc::openapi(),
     ] {
         doc.merge(part);
     }

@@ -351,7 +351,7 @@ async fn only_a_calling_admin_can_provision_or_switch_a_rep_on(pool: PgPool) {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         b,
-        json!({ "countries": ["+91"], "retention_months": 12,
+        json!({ "countries": ["+91"], "abroad": false, "retention_months": 12,
                 "ring": { "owner_seconds": 20, "other_seconds": 15, "others": 3 },
                 "missing_on_server": [] })
     );
@@ -368,6 +368,8 @@ async fn only_a_calling_admin_can_provision_or_switch_a_rep_on(pool: PgPool) {
     assert_eq!(s, StatusCode::OK, "{b}");
     let mut answer = next.clone();
     answer["missing_on_server"] = json!([]);
+    // Calling abroad stays off when not sent (22 Dec 2026).
+    answer["abroad"] = json!(false);
     assert_eq!(b, answer);
     assert!(
         t.count("select count(*) from app.audit_events where action = 'sales.settings_changed'")

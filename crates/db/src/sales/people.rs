@@ -69,6 +69,8 @@ pub struct PersonRow {
     pub reshuffled_at: Option<DateTime<Utc>>,
     /// The rep who booked the meeting, kept when the lead went to the closer.
     pub sdr_id: Option<Uuid>,
+    /// `india` or `international` (22 Dec 2026).
+    pub market: String,
 }
 
 impl PersonRow {
@@ -92,7 +94,7 @@ pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_ti
      lead_category, list_id, apollo_id, do_not_contact, whatsapp_opt_out, email_opt_out, \
      email_bounced, tries, last_try_at, next_try_at, parked_at, needs_whatsapp_at, \
      needs_email_at, needs_call_at, needs_whatsapp_last_at, needs_email_last_at, \n     needs_call_last_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
-     created_at, updated_at, reshuffled_at, sdr_id";
+     created_at, updated_at, reshuffled_at, sdr_id, market";
 
 /// A company as sales sees it: the company and its sales part (`app.companies` and
 /// `app.company_sales`, migration 0097). The sales fields are empty for a reader who may not

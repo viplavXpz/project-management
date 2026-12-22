@@ -307,6 +307,10 @@ pub struct PersonListItem {
     pub do_not_contact: Option<bool>,
     pub whatsapp_opt_out: Option<bool>,
     pub email_opt_out: Option<bool>,
+    /// India or International (22 Dec 2026).
+    pub market: Option<domain::sales::market::Market>,
+    /// False: the lead's country or number does not fit its market (flagged, never moved).
+    pub market_fit: Option<bool>,
     /// The caller booked this lead and it is no longer theirs: it may be read, not changed.
     pub read_only: bool,
 }
@@ -549,6 +553,11 @@ pub struct PersonDetail {
     pub company: Option<LeadCompanyView>,
     /// The caller booked this lead and it is no longer theirs: it may be read, not changed.
     pub read_only: bool,
+    /// India or International (22 Dec 2026): set when the lead arrived, changed only by the
+    /// sales manager or an Admin.
+    pub market: domain::sales::market::Market,
+    /// False: the lead's country or number does not fit its market (flagged, never moved).
+    pub market_fit: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -708,6 +717,7 @@ fn detail_of(
     see_all: bool,
 ) -> PersonDetail {
     let main_phone = phones.iter().find(|p| p.is_main).map(|p| p.e164.clone());
+    let main_phone_of = main_phone.clone();
     let (company_name, list_name, calls, headline, added_at) = extras
         .map(|e| {
             (
@@ -773,6 +783,14 @@ fn detail_of(
         sent: Vec::new(),
         company: None,
         read_only: false,
+        market: domain::sales::market::Market::parse(&row.market)
+            .unwrap_or(domain::sales::market::Market::India),
+        market_fit: domain::sales::market::fits(
+            domain::sales::market::Market::parse(&row.market)
+                .unwrap_or(domain::sales::market::Market::India),
+            row.country.as_deref(),
+            main_phone_of.as_deref(),
+        ),
     }
 }
 
@@ -834,7 +852,11 @@ pub struct PeopleQuery {
 }
 
 fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonListItem {
-    let zone = domain::sales::day::zone_or_default(r.time_zone.as_deref(), r.country.as_deref());
+    let zone = domain::sales::day::lead_zone(
+        r.time_zone.as_deref(),
+        r.country.as_deref(),
+        r.main_phone.as_deref(),
+    );
     let note = x.notes.get(&r.id);
     PersonListItem {
         id: r.id,
@@ -886,6 +908,8 @@ fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonList
         do_not_contact: Some(r.do_not_contact),
         whatsapp_opt_out: Some(r.whatsapp_opt_out),
         email_opt_out: Some(r.email_opt_out),
+        market: domain::sales::market::Market::parse(&r.market),
+        market_fit: Some(r.market_fit),
         read_only: x.booked_view && !x.see_all && r.owner_id != Some(x.me),
     }
 }
@@ -2295,6 +2319,10 @@ pub struct AssignBody {
     pub person_ids: Vec<Uuid>,
     /// A sales rep, or null to return them to the unassigned pool.
     pub to: Option<Uuid>,
+    /// Giving leads to an SDR of the other market needs this (the confirm "This lead is
+    /// International. Give it to Simran (India)?"); without it the answer is `409 other_market`.
+    #[serde(default)]
+    pub other_market_ok: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -2307,7 +2335,12 @@ pub struct AssignResult {
     post, path = "/api/sales/assign", tag = "sales",
     security(("session" = [])),
     request_body = AssignBody,
-    responses((status = 200, body = AssignResult), (status = 404), (status = 422))
+    responses(
+        (status = 200, body = AssignResult),
+        (status = 404),
+        (status = 409, description = "other_market: some leads are of the other market than the SDR (`count`, `lead_market`, `rep_market`, `message`); send again with `other_market_ok`"),
+        (status = 422)
+    )
 )]
 async fn assign(
     State(state): State<AppState>,
@@ -2342,6 +2375,26 @@ async fn assign(
                 Some(domain::ids::UserId(user))
             }
         };
+        // A lead stays in its market unless the manager confirms (22 Dec 2026).
+        if let Some(to) = to
+            && !b.other_market_ok
+        {
+            let mut ids = persons.clone();
+            if !companies.is_empty() {
+                let at: Vec<Uuid> = sqlx::query_scalar(
+                    "select id from app.sales_people where company_id = any($1)",
+                )
+                .bind(&companies)
+                .fetch_all(&mut *c)
+                .await?;
+                ids.extend(at);
+            }
+            if let Some(o) =
+                super::markets::other_market(c, p.studio_id, to.as_uuid(), &ids).await?
+            {
+                return Err(o.fail(ids.len()));
+            }
+        }
         let gone = |e: sqlx::Error| match e {
             sqlx::Error::RowNotFound => not_found(),
             other => Fail::from(other),

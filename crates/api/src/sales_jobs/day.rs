@@ -1,8 +1,9 @@
 //! Sales jobs of the rep's day (lane B):
 //!
-//! - `day.morning` (recurring, every 15 minutes): the morning top-up. Each rep (not the sales
-//!   lead) whose own clock has passed 06:00 is topped up once for their day, on their working
-//!   days and when they are not away.
+//! - `day.morning` (recurring, every 15 minutes): the morning hand-out. Each SDR with a market
+//!   whose own clock has passed 06:00 is topped up once for their day, on their working days and
+//!   when they are not away, with fresh leads of their market only. The sales manager and Admins
+//!   who take leads get none unless they are given a market and a target (22 Dec 2026).
 //! - `day.top_up` (on demand, payload `{ rep_id }`): a rep asked for more fresh leads.
 //! - `day.cover_tick` (recurring, every 15 minutes): covers start and end by the clock's date
 //!   in the covered rep's zone.
@@ -53,10 +54,10 @@ fn retry(e: sqlx::Error) -> JobError {
 fn morning(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
     Box::pin(async move {
         db::sales::with_system(&state.db, ctx.studio, async |c| {
+            // Who has no market is skipped by the top-up itself.
             let due: Vec<UserId> = access::sales_reps(c, ctx.studio)
                 .await?
                 .into_iter()
-                .filter(|r| !r.is_lead)
                 .filter(|r| {
                     let zone = zone_or_default(Some(&r.time_zone), None);
                     ctx.now.with_timezone(&zone).time() >= dbday::topup::morning_time()
@@ -83,10 +84,7 @@ fn top_up(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
         };
         db::sales::with_system(&state.db, ctx.studio, async |c| {
             let reps = access::sales_reps(c, ctx.studio).await?;
-            if !reps
-                .iter()
-                .any(|r| r.user_id.as_uuid() == rep && !r.is_lead)
-            {
+            if !reps.iter().any(|r| r.user_id.as_uuid() == rep) {
                 return Ok(Vec::new());
             }
             dbday::topup::top_up(c, ctx.studio, &[UserId(rep)], ctx.now, false).await

@@ -95,8 +95,8 @@ const fn no_sort_filter(c: Column) -> Column {
 
 use ColumnKind::{Choice, Date, Number, Text, YesNo};
 
-/// The People table's 27 columns, in the contract's order.
-pub const PEOPLE: [Column; 27] = [
+/// The People table's 28 columns, in the contract's order.
+pub const PEOPLE: [Column; 28] = [
     col("name", "Name", Text),
     col("company", "Company", Text),
     col("job_title", "Job title", Text),
@@ -124,10 +124,12 @@ pub const PEOPLE: [Column; 27] = [
     col("linkedin", "LinkedIn", Text),
     col("location", "Location", Text),
     col("time_zone", "Time zone", Text),
+    // India or International (22 Dec 2026).
+    col("market", "Market", Choice),
 ];
 
 /// Filter-only ids of People and Today.
-pub const FILTER_ONLY: [Column; 3] = [
+pub const FILTER_ONLY: [Column; 4] = [
     Column {
         is_column: false,
         sortable: false,
@@ -147,7 +149,24 @@ pub const FILTER_ONLY: [Column; 3] = [
         exportable: false,
         ..col("waiting_for", "Waiting for", Text)
     },
+    // A number or country that does not fit the lead's market (22 Dec 2026): flagged, never
+    // moved. "No" lists them, the report of leads to decide on.
+    Column {
+        is_column: false,
+        sortable: false,
+        exportable: false,
+        ..col("market_fit", "Fits its market", YesNo)
+    },
 ];
+
+/// Filter-only ids of Companies: the companies with at least one lead in a market (a company
+/// has no market of its own, 22 Dec 2026).
+pub const COMPANY_FILTER_ONLY: [Column; 1] = [Column {
+    is_column: false,
+    sortable: false,
+    exportable: false,
+    ..col("market", "Market", Choice)
+}];
 
 pub const COMPANIES: [Column; 11] = [
     col("name", "Name", Text),
@@ -184,7 +203,11 @@ pub fn find(table: Table, id: &str) -> Option<Column> {
             .chain(FILTER_ONLY.iter())
             .find(|c| c.id == id)
             .copied(),
-        Table::Companies => COMPANIES.iter().find(|c| c.id == id).copied(),
+        Table::Companies => COMPANIES
+            .iter()
+            .chain(COMPANY_FILTER_ONLY.iter())
+            .find(|c| c.id == id)
+            .copied(),
         Table::Today => {
             if id == "why_now" {
                 return Some(WHY_NOW);
@@ -267,9 +290,9 @@ mod tests {
 
     #[test]
     fn counts_match_the_contract() {
-        assert_eq!(all(Table::People).len(), 27);
+        assert_eq!(all(Table::People).len(), 28);
         assert_eq!(all(Table::Companies).len(), 11);
-        assert_eq!(all(Table::Today).len(), 28);
+        assert_eq!(all(Table::Today).len(), 29);
     }
 
     #[test]

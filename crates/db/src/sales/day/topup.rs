@@ -6,6 +6,11 @@
 //! worked out from Today and the day's calls after the lock, and the pool is read `for update
 //! skip locked`. People, not companies, are handed out (15 Dec): one company's leads go to
 //! different reps as much as possible.
+//!
+//! Markets (22 Dec 2026): an SDR is only given fresh leads of their own market; an SDR with no
+//! market gets none. When a market's pool is empty while its SDRs are short, the studio setting
+//! `day.market_empty` says so (Today shows "No fresh International leads left") and the sales
+//! manager is told once a day.
 
 use std::collections::HashMap;
 
@@ -15,12 +20,13 @@ use domain::sales::day::settings::{TakesKey, is_away};
 use domain::sales::day::topup::{PoolLead, RepNeed, need, plan};
 use domain::sales::day::{local_day, zone_or_default};
 use domain::sales::ids::SalesPersonId;
+use domain::sales::market::{Market, MarketEmptyKey, none_left_notice};
 use domain::sales::settings::RepDayKey;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{retry, today};
-use crate::sales::{people, settings};
+use crate::sales::{markets, people, settings};
 
 /// The words on the Owner timeline entry of a shared-out lead.
 pub const SHARED_OUT: &str = "Shared out for today";
@@ -38,18 +44,19 @@ pub struct Given {
     pub people: u32,
 }
 
-/// (person, company, country, segment, list)
+/// (person, company, country, segment, list, market)
 type PoolRow = (
     Uuid,
     Option<Uuid>,
     Option<String>,
     Option<String>,
     Option<Uuid>,
+    String,
 );
 
-/// Top `reps` up to their targets at `now`. A rep is skipped on a day that is not a working
-/// day for them, on a day they are away, and (when `morning`) once the morning top-up of their
-/// day has run. Call it in the system context.
+/// Top `reps` up to their targets at `now`. A rep is skipped when they have no market, on a day
+/// that is not a working day for them, on a day they are away, and (when `morning`) once the
+/// morning top-up of their day has run. Call it in the system context.
 pub async fn top_up(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -62,7 +69,12 @@ pub async fn top_up(
     reps.dedup();
     let mut needs = Vec::new();
     let mut days = Vec::new();
+    let rep_markets = markets::rep_markets(conn, studio).await?;
     for rep in reps {
+        // No market, no hand-out (the Team page warns).
+        let Some(market) = rep_markets.get(&rep.as_uuid()).copied() else {
+            continue;
+        };
         let rep_day = settings::rep_get::<RepDayKey>(conn, rep).await?;
         let zone = zone_or_default(Some(&rep_day.time_zone), None);
         let day = local_day(now, zone);
@@ -108,14 +120,32 @@ pub async fn top_up(
             rep: rep.as_uuid(),
             need: need(rep_day.target, counted).min(left_today),
             takes,
+            market,
         });
     }
-    let wanted: i64 = needs.iter().map(|n| i64::from(n.need)).sum();
-    let pool = if wanted > 0 {
-        pool(conn, studio, (wanted * 4 + 50).min(5000)).await?
-    } else {
-        Vec::new()
-    };
+    // Each market's pool on its own, so one market's long pool never hides the other's.
+    let mut pool_all = Vec::new();
+    let mut empty_now: Vec<Market> = Vec::new();
+    let mut found: Vec<Market> = Vec::new();
+    for m in Market::ALL {
+        let wanted: i64 = needs
+            .iter()
+            .filter(|n| n.market == m)
+            .map(|n| i64::from(n.need))
+            .sum();
+        if wanted == 0 {
+            continue;
+        }
+        let got = pool(conn, studio, m, (wanted * 4 + 50).min(5000)).await?;
+        if got.is_empty() {
+            empty_now.push(m);
+        } else {
+            found.push(m);
+        }
+        pool_all.extend(got);
+    }
+    mark_empty(conn, studio, &empty_now, &found, now).await?;
+    let pool = pool_all;
     let at_company = people_at_companies(conn, &pool).await?;
     let shares = plan(&needs, &pool, &at_company);
     let mut given: Vec<Given> = needs
@@ -166,23 +196,63 @@ pub async fn top_up(
     Ok(given)
 }
 
-/// The unassigned pool, in sharing order: list priority, then lead date, then id. People with
-/// no rep, in the working lane, still UNKNOWN or FU, not do-not-contact, not parked, with a
-/// valid main number. Never an unknown caller: they wait in the Inbox for a rep to claim them
-/// (design §8.6, fix S3). Rows another run holds are skipped.
+/// Record which markets ran out (and tell the sales manager, once a day a market) and which
+/// have fresh leads again.
+async fn mark_empty(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    empty_now: &[Market],
+    found: &[Market],
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if empty_now.is_empty() && found.is_empty() {
+        return Ok(());
+    }
+    let mut flags = settings::get::<MarketEmptyKey>(conn, studio).await?;
+    let before = flags.clone();
+    for m in found {
+        flags.set(*m, None);
+    }
+    for m in empty_now {
+        if flags.get(*m).is_none() {
+            flags.set(*m, Some(now));
+        }
+        let (title, body) = none_left_notice(*m);
+        let day = local_day(now, domain::clock::studio_tz());
+        sqlx::query("select app.sales_market_empty_notice($1, $2, $3, $4, $5)")
+            .bind(m.as_str())
+            .bind(&title)
+            .bind(&body)
+            .bind(day)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+    }
+    if flags != before {
+        settings::put_system::<MarketEmptyKey>(conn, studio, &flags).await?;
+    }
+    Ok(())
+}
+
+/// The unassigned pool of `market`, in sharing order: list priority, then lead date, then id.
+/// People with no rep, in the working lane, still UNKNOWN or FU, not do-not-contact, not parked,
+/// with a valid main number. Never an unknown caller: they wait in the Inbox for a rep to claim
+/// them (design §8.6, fix S3). Rows another run holds are skipped.
 async fn pool(
     conn: &mut PgConnection,
     studio: StudioId,
+    market: Market,
     limit: i64,
 ) -> Result<Vec<PoolLead>, sqlx::Error> {
     let rows: Vec<PoolRow> = sqlx::query_as(
         "select p.id, p.company_id, coalesce(p.country, c.country)::text, \
-                s.segment, p.list_id \
+                s.segment, p.list_id, p.market \
          from app.sales_people p \
          left join app.companies c on c.id = p.company_id \
          left join app.company_sales s on s.company_id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
          where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
+           and p.market = $3 \
            and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
            and not p.unknown_caller \
            and exists (select 1 from app.sales_phones ph \
@@ -193,16 +263,18 @@ async fn pool(
     )
     .bind(studio.as_uuid())
     .bind(limit)
+    .bind(market.as_str())
     .fetch_all(conn)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(person, company, country, segment, list)| PoolLead {
+        .map(|(person, company, country, segment, list, m)| PoolLead {
             person,
             company,
             country,
             segment,
             list,
+            market: Market::parse(&m).unwrap_or(market),
         })
         .collect())
 }

@@ -286,7 +286,9 @@ async fn reps_list_their_day_and_the_lead_sets_it(pool: PgPool) {
     let set = json!({
         "day": { "target": 40, "working_days": [1, 2, 3, 4, 5, 6], "time_zone": "Asia/Dubai" },
         "takes": { "countries": ["AE"], "segments": [], "list_ids": [] },
-        "away": [{ "from": "2026-12-24", "to": "2026-12-31" }]
+        "away": [{ "from": "2026-12-24", "to": "2026-12-31" }],
+        // Lead preferences narrow within the market (22 Dec 2026): AE is International's.
+        "market": "international"
     });
     let (status, saved) = send(&h, Method::PUT, &uri, w.lead, Some(set.clone())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
