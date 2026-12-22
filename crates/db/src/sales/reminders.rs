@@ -5,7 +5,6 @@
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
-use domain::sales::inbox::Channel;
 use domain::sales::reminders::{ScheduleKey, lead_zone};
 use domain::sales::settings::RepDayKey;
 use domain::sales::timeline::{EntryKind, NewEntry};
@@ -13,10 +12,14 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::google::meetings::{self, MeetingRow};
-use super::{inbox, jobs, people, settings, timeline};
+use super::{jobs, people, settings, timeline};
 
 /// The job that sends one reminder: `{ reminder_id, due }` (`due` in epoch seconds).
 pub const SEND_JOB: &str = "meeting.send_reminder";
+
+/// Why a reminder is cancelled, skipped or left alone when the lead has moved on. One cancelled
+/// for this reason comes back if the lead returns to the meeting stage.
+pub const LEFT_STAGE: &str = "the lead is no longer at meeting stage";
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct ReminderRow {
@@ -143,8 +146,8 @@ pub async fn cancel_meeting(
 }
 
 /// Meta reported later that a reminder's WhatsApp message did not arrive (a bad number, say):
-/// the reminder is failed, on the lead's Activity and waiting in the Inbox. Nothing for any
-/// other message, or when already noted.
+/// the reminder is failed and on the lead's Activity (not in the Inbox: the lead said nothing).
+/// Nothing for any other message, or when already noted.
 pub async fn delivery_failed(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -168,7 +171,6 @@ pub async fn delivery_failed(
     let person = SalesPersonId(person);
     set_state(conn, id, "failed", Some(why), now).await?;
     let summary = format!("Meeting reminder not delivered on WhatsApp ({why})");
-    inbox::raise(conn, person, Channel::WhatsApp, now, &summary).await?;
     timeline::add(
         conn,
         studio,
@@ -194,7 +196,8 @@ pub async fn rep_zone(conn: &mut PgConnection, rep: UserId) -> Result<String, sq
 /// Make the reminders of a booked meeting match the schedule, its time and its lead: add the
 /// ones still ahead (each with its job), move the ones whose time changed, and drop pending
 /// ones the schedule no longer has. A reminder a person cancelled stays cancelled; one already
-/// dealt with for this meeting time is left alone. Times that have passed are skipped.
+/// dealt with for this meeting time is left alone. Times that have passed are skipped. A lead no
+/// longer at meeting stage gets none: the ones still to go are cancelled.
 pub async fn sync(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -207,6 +210,18 @@ pub async fn sync(
     let Some(person) = people::person(conn, SalesPersonId(meeting.person_id)).await? else {
         return Ok(());
     };
+    if person.lane != "meeting" {
+        sqlx::query(
+            "update app.sales_meeting_reminders set state = 'cancelled', reason = $2, \
+               updated_at = $3 where meeting_id = $1 and state = 'pending'",
+        )
+        .bind(meeting.id)
+        .bind(LEFT_STAGE)
+        .bind(now)
+        .execute(conn)
+        .await?;
+        return Ok(());
+    }
     let schedule = settings::get::<ScheduleKey>(conn, studio).await?;
     let rep = rep_zone(conn, UserId(meeting.rep_id)).await?;
     let zone = lead_zone(person.time_zone.as_deref(), person.country.as_deref(), &rep);
@@ -235,9 +250,11 @@ pub async fn sync(
             .find(|r| r.reminder_key == key && r.channel == channel);
         if let Some(r) = old {
             let same_time = r.meeting_at == meeting.at;
-            if r.state == "cancelled"
-                || (same_time && r.state != "pending")
-                || (same_time && r.due_at.timestamp() == due.timestamp())
+            let left_stage = r.state == "cancelled" && r.reason.as_deref() == Some(LEFT_STAGE);
+            if !left_stage
+                && (r.state == "cancelled"
+                    || (same_time && r.state != "pending")
+                    || (same_time && r.due_at.timestamp() == due.timestamp()))
             {
                 continue;
             }
@@ -268,10 +285,30 @@ pub async fn sync(
             studio,
             SEND_JOB,
             &serde_json::json!({ "reminder_id": id, "due": due.timestamp() }),
-            &format!("meeting:{}:{key}:{channel}:{}", meeting.id, due.timestamp()),
+            // With the row's id: a reminder dropped and added again is a new row, and the old
+            // row's queued job (same time) must not stand in for it.
+            &format!(
+                "meeting:{}:{key}:{channel}:{}:{id}",
+                meeting.id,
+                due.timestamp()
+            ),
             due,
         )
         .await?;
+    }
+    Ok(())
+}
+
+/// [`sync`] the person's meetings still ahead: after their status changed.
+pub async fn sync_person(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    for m in meetings::for_person(conn, person, 100).await? {
+        if m.state == "booked" && m.at > now {
+            sync(conn, StudioId(m.studio_id), &m, now).await?;
+        }
     }
     Ok(())
 }

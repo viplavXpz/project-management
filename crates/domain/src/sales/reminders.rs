@@ -458,4 +458,153 @@ mod tests {
         );
         assert_eq!(lead_zone(Some("No/Where"), None, "nope"), IST);
     }
+
+    fn at(m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2027, m, d, h, min, 0).unwrap()
+    }
+
+    fn days(days: u32, time: &str) -> Reminder {
+        Reminder {
+            id: "a".into(),
+            when: When::Days {
+                days,
+                time: time.into(),
+            },
+            whatsapp: true,
+            email: true,
+            email_template_id: None,
+            on: true,
+        }
+    }
+
+    /// London's clocks go forward on 28 March 2027 at 01:00 UTC.
+    #[test]
+    fn reminders_across_the_clocks_going_forward_keep_the_leads_clock() {
+        let london = chrono_tz::Europe::London;
+        // Tue 30 March, 3:00 pm BST.
+        let meeting = at(3, 30, 14, 0);
+        assert_eq!(
+            days(3, "10:00").due_at(meeting, london),
+            Some(at(3, 27, 10, 0))
+        );
+        assert_eq!(
+            days(0, "09:00").due_at(meeting, london),
+            Some(at(3, 30, 8, 0))
+        );
+        // 01:30 does not exist on the 28th: an hour later, 02:30 BST.
+        assert_eq!(
+            days(2, "01:30").due_at(meeting, london),
+            Some(at(3, 28, 1, 30))
+        );
+        let minutes = Reminder {
+            when: When::Minutes { minutes: 2880 },
+            ..days(0, "09:00")
+        };
+        assert_eq!(minutes.due_at(meeting, london), Some(at(3, 28, 14, 0)));
+        assert_eq!(
+            meeting_at_words(meeting, london),
+            "Tuesday, 30 March at 3:00 pm BST"
+        );
+        assert_eq!(
+            meeting_at_words(at(3, 27, 15, 0), london),
+            "Saturday, 27 March at 3:00 pm GMT"
+        );
+    }
+
+    /// And back on 31 October 2027: 01:30 happens twice, and the first of the two is used.
+    #[test]
+    fn a_time_that_happens_twice_is_the_first_one() {
+        let london = chrono_tz::Europe::London;
+        assert_eq!(
+            days(0, "01:30").due_at(at(10, 31, 12, 0), london),
+            Some(at(10, 31, 0, 30))
+        );
+    }
+
+    #[test]
+    fn a_reminder_due_now_or_at_the_start_is_not_sent() {
+        let meeting = meeting();
+        let hour = Reminder {
+            when: When::Minutes { minutes: 60 },
+            ..days(0, "09:00")
+        };
+        let due = hour.due_at(meeting, IST).unwrap();
+        assert_eq!(hour.upcoming(meeting, IST, due), None);
+        assert_eq!(
+            hour.upcoming(meeting, IST, due - Duration::seconds(1)),
+            Some(due)
+        );
+        // "On the day at 15:00" for a meeting at 3 pm is not before it.
+        assert_eq!(days(0, "15:00").upcoming(meeting, IST, utc(28, 0, 0)), None);
+    }
+
+    #[test]
+    fn the_exact_bounds_of_a_schedule() {
+        let check = |r: Reminder| Schedule { reminders: vec![r] }.check();
+        let minutes = |m| Reminder {
+            when: When::Minutes { minutes: m },
+            ..days(0, "09:00")
+        };
+        for ok in [
+            minutes(5),
+            minutes(2880),
+            days(30, "00:00"),
+            days(0, "23:59"),
+        ] {
+            assert_eq!(check(ok), Ok(()));
+        }
+        assert_eq!(check(minutes(4)), Err(ScheduleError::BadMinutes));
+        for time in ["24:00", "12:60", "", "0900", "09:00:00"] {
+            assert_eq!(check(days(1, time)), Err(ScheduleError::BadTime), "{time}");
+        }
+        for id in ["", "A", "with space", &"a".repeat(41)] {
+            let r = Reminder {
+                id: id.into(),
+                ..days(1, "09:00")
+            };
+            assert_eq!(check(r), Err(ScheduleError::BadId), "{id}");
+        }
+        let many = |n: usize| Schedule {
+            reminders: (0..n)
+                .map(|i| Reminder {
+                    id: format!("r{i}"),
+                    ..days(1, "09:00")
+                })
+                .collect(),
+        };
+        assert_eq!(many(10).check(), Ok(()));
+        assert_eq!(many(11).check(), Err(ScheduleError::TooMany));
+    }
+
+    #[test]
+    fn a_reminder_is_live_only_when_on_and_for_its_channel() {
+        let mut s = Schedule {
+            reminders: vec![Reminder {
+                email: false,
+                ..days(1, "09:00")
+            }],
+        };
+        assert!(s.live("a", Channel::WhatsApp).is_some());
+        assert!(s.live("a", Channel::Email).is_none());
+        assert!(s.live("b", Channel::WhatsApp).is_none());
+        s.reminders[0].on = false;
+        assert!(s.live("a", Channel::WhatsApp).is_none());
+    }
+
+    #[test]
+    fn meeting_when_at_its_edges() {
+        let m = meeting();
+        let said = |before: i64| meeting_when(m, m - Duration::minutes(before), IST);
+        assert_eq!(said(44), "in less than an hour, at 3:00 pm IST");
+        assert_eq!(said(45), "in about an hour, at 3:00 pm IST");
+        assert_eq!(said(119), "in about an hour, at 3:00 pm IST");
+        assert_eq!(said(120), "today at 3:00 pm IST");
+        assert_eq!(said(0), "today at 3:00 pm IST");
+        // Just after midnight, 30 minutes before a meeting that day.
+        let early = utc(28, 18, 45);
+        assert_eq!(
+            meeting_when(early, early - Duration::minutes(30), IST),
+            "in less than an hour, at 12:15 am IST"
+        );
+    }
 }

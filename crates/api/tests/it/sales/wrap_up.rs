@@ -975,3 +975,63 @@ async fn no_call_is_made_up_without_a_main_number_and_undo_takes_the_call(pool: 
     by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
     assert_eq!(call_rows(&h, p).await.len(), 0);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_date_for_the_same_status_is_not_another_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "CB", "follow_up_on": "2026-12-20" }),
+    )
+    .await;
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "CB", "follow_up_on": "2026-12-24" }),
+    )
+    .await;
+    assert_eq!(call_rows(&h, p).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_actors_own_call_in_the_last_half_hour_counts(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    // The manager's own change a minute later is their call, not the rep's.
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(1));
+    by_hand(&h, w.lead, p, json!({ "code": "NC" })).await;
+    assert_eq!(call_rows(&h, p).await.len(), 2);
+    // Exactly 30 minutes after the rep's call: another call.
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(29));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(call_rows(&h, p).await.len(), 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_outcome_by_hand_leaves_no_call_behind(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    for body in [
+        json!({ "code": "MS" }),
+        json!({ "code": "CB" }),
+        json!({ "code": "NOPE" }),
+    ] {
+        let (st, b) = send(
+            &h,
+            w.rep_a,
+            Method::POST,
+            &format!("/api/sales/people/{p}/status"),
+            Some(body.clone()),
+        )
+        .await;
+        assert!(st.is_client_error(), "{body}: {b}");
+    }
+    assert_eq!(call_rows(&h, p).await.len(), 0);
+    assert_eq!(retry(&h, p).await, (0, false, false));
+}

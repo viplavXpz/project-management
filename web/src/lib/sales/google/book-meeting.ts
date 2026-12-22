@@ -91,6 +91,35 @@ export function defaultStart(now: Date, personZone: string | null | undefined, m
 	return new Date(now.getTime() + 30 * 60000);
 }
 
+/** Meetings start between these (minutes of the day) without a second question. */
+export const EARLIEST_UNASKED = 8 * 60;
+export const LATEST_UNASKED = 20 * 60;
+
+/** The question to ask before booking a meeting at an odd hour for the lead (an AM/PM slip sends
+ *  the invitation at once), or null. The hour is the lead's, or the rep's when the lead's zone is
+ *  unknown. Never a refusal: leads abroad are real. */
+export function oddHour(at: Date, leadZone: string | null | undefined, repZone: string | null | undefined): string | null {
+	let lead: string | null = null;
+	if (leadZone) {
+		try {
+			new Intl.DateTimeFormat('en-GB', { timeZone: leadZone });
+			lead = leadZone;
+		} catch {
+			// Unknown zone: the rep's.
+		}
+	}
+	const zone = lead ?? zoneOrLocal(repZone);
+	const p = partsIn(at, zone);
+	const minute = p.h * 60 + p.min;
+	if (minute >= EARLIEST_UNASKED && minute <= LATEST_UNASKED) return null;
+	// Twelve-hour with am/pm on purpose: it is the slip being caught.
+	const time = `${p.h % 12 || 12}:${pad(p.min)} ${p.h < 12 ? 'am' : 'pm'}`;
+	const name = new Intl.DateTimeFormat('en-IN', { timeZone: zone, timeZoneName: 'short' })
+		.formatToParts(at)
+		.find((part) => part.type === 'timeZoneName')?.value;
+	return `${time} ${lead ? 'for the lead' : 'for you'}${name ? ` (${name})` : ''}: is that right?`;
+}
+
 /** The day and time already chosen for the meeting (the outcome form's, or the lead's Meeting
  *  scheduled), when both are given, valid and still ahead of `now` in `zone`; else null (the
  *  window then asks, starting from the default time). */

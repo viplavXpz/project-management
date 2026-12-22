@@ -397,7 +397,8 @@ ranked as (
     })
 }
 
-/// How many people on `rep`'s Today (as `data` was built) the rep has not called yet today.
+/// How many people on `rep`'s Today (as `data` was built) the rep has neither called nor worked
+/// on yet today (those are [`worked_since`]'s, so none is counted twice).
 pub async fn listed_not_called(
     conn: &mut PgConnection,
     studio: StudioId,
