@@ -5,7 +5,7 @@
 	 * the same button; colour (the warning edge and mark) is kept for the urgent ones (UX review 7.8).
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
-	import { alertHref, alertLabel, alertText, alertTone } from './alerts';
+	import { alertHref, alertKey, alertLabel, alertText, alertTone } from './alerts';
 	import type { Alert } from './board';
 
 	let { alerts }: { alerts: Alert[] } = $props();
@@ -18,7 +18,7 @@
 
 {#if alerts.length > 0}
 	<ul class="alerts" aria-label="Needs your attention" data-testid="board-alerts">
-		{#each ordered as a (a.kind)}
+		{#each ordered as a (alertKey(a))}
 			{@const href = alertHref(a)}
 			<li class="notice" class:warn={alertTone(a) === 'warn'} data-tone={alertTone(a)}>
 				<Icon path={MARK} size={18} />

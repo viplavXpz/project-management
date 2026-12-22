@@ -24,6 +24,12 @@ export function alertText(a: Alert): string {
 	}
 }
 
+/** One alert's key in the list: "pool low" comes once per market (22 Dec 2026), so the kind
+ *  alone is not enough (two of a kind broke the Team page). */
+export function alertKey(a: Alert): string {
+	return a.kind === 'fresh_leads_low' ? `${a.kind}:${a.market ?? 'all'}` : a.kind;
+}
+
 /** Where an alert leads, when somewhere does. */
 export function alertHref(a: Alert): string | null {
 	switch (a.kind) {

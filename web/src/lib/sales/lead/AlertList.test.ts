@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertHref, alertLabel, alertText, alertTone } from './alerts';
+import { alertHref, alertLabel, alertText, alertTone, alertKey } from './alerts';
 
 describe('the alert sentences', () => {
 	it('says how long fresh leads last', () => {
@@ -39,5 +39,14 @@ describe('the alert buttons and tone (screen review 09, Team 2)', () => {
 	it('makes_running_out_of_leads_the_loud_one', () => {
 		expect(alertTone({ kind: 'fresh_leads_low', days_left: 1, left: 1 })).toBe('warn');
 		expect(alertTone({ kind: 'parked_waiting', count: 2 })).toBe('quiet');
+	});
+});
+
+describe('the alert keys', () => {
+	it('tell apart the pool alerts of each market', () => {
+		const india = alertKey({ kind: 'fresh_leads_low', days_left: 1, left: 9, market: 'india' });
+		const abroad = alertKey({ kind: 'fresh_leads_low', days_left: 0, left: 0, market: 'international' });
+		expect(india).not.toBe(abroad);
+		expect(alertKey({ kind: 'parked_waiting', count: 2 })).toBe('parked_waiting');
 	});
 });
