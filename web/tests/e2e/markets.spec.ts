@@ -454,3 +454,83 @@ test('the Team board groups the SDRs by market', async ({ page }) => {
 	// Each market's fresh pool, as the hand-out draws on it.
 	await expect(page.getByTestId('fresh-pools').locator('li[data-market="india"]')).toHaveText(/^India: \d+ fresh leads?/);
 });
+
+// ---- Hand changes that cross markets ask first, and hand-overs go by market (review, 23 Dec) ----
+
+test('Parked: bringing a lead back to an SDR of the other market asks first', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await rinaInternational(page);
+	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	await plainSignIn(page, f.rep_a.email);
+	for (let i = 0; i < 5; i++) {
+		const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false });
+		expect(r.status, r.text).toBe(200);
+	}
+	await signInAs(page, f.lead.email);
+	await expect.poll(async () => ((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
+	await open(page, '/sales/parked');
+	await page.getByTestId('parked-all').check();
+	await pickOption(page.getByTestId('parked-to'), /Rina Rep · International/);
+	await page.getByTestId('parked-bring-back').click();
+	await expect(page.getByRole('dialog')).toContainText(/Give (it|them) to Rina Rep \(International\)\?/);
+	await page.getByTestId('other-market-give').click();
+	await expect(page.getByText(/back on Rina Rep's list tomorrow/).first()).toBeVisible();
+	await expect.poll(async () => (await person(page, lead.id)).owner_id).toBe(f.rep_b.id);
+});
+
+test('Add lead: giving the new lead to an SDR of the other market asks first; No adds nothing', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await rinaInternational(page);
+	await open(page, '/sales/people');
+	await page.getByTestId('add-person').click();
+	const dialog = page.getByRole('dialog', { name: 'Add a lead' });
+	await dialog.getByTestId('new-name').fill('Kavya Iyer');
+	await pickOption(dialog.getByTestId('new-rep'), /Rina Rep · International/);
+	await dialog.getByTestId('new-save').click();
+	// A lead with no list, country or number is India: Rina is asked about.
+	const ask = page.getByRole('dialog').filter({ has: page.getByTestId('other-market-give') });
+	await expect(ask).toContainText('Give it to Rina Rep (International)?');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeVisible();
+	const none = (await call(page, 'GET', `/api/sales/people?q=${encodeURIComponent('Kavya Iyer')}`)).json as { items?: unknown[] };
+	expect(none.items ?? []).toHaveLength(0);
+	await dialog.getByTestId('new-save').click();
+	await ask.getByTestId('other-market-give').click();
+	await expect(page.getByRole('heading', { name: 'Kavya Iyer', level: 1 })).toBeVisible();
+	const id = new URL(page.url()).pathname.split('/').pop()!;
+	expect((await person(page, id)).owner_id).toBe(f.rep_b.id);
+});
+
+test("Move their leads: each market's leads go only to that market's takers, and what stays is said", async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await rinaInternational(page);
+	// The Cold list becomes International with its leads, then two of them are given to Ravi
+	// (India) on purpose: Ravi now holds leads of both markets.
+	const listed = await call(page, 'POST', `/api/sales/lists/${f.lists.cold}/market`, { market: 'international', move_leads: true });
+	expect(listed.status, listed.text).toBe(200);
+	const cold = f.people.filter((p) => p.list_id === f.lists.cold).slice(0, 2);
+	const given = await call(page, 'POST', '/api/sales/people/bulk', { ids: cold.map((p) => p.id), change: { kind: 'owner', user_id: f.rep_a.id, other_market_ok: true } });
+	expect(given.status, given.text).toBe(200);
+	// And at least one India lead.
+	const hot = f.people.find((p) => p.list_id === f.lists.hot)!;
+	const mine = await call(page, 'POST', '/api/sales/people/bulk', { ids: [hot.id], change: { kind: 'owner', user_id: f.rep_a.id } });
+	expect(mine.status, mine.text).toBe(200);
+
+	await open(page, '/sales/team');
+	await page.getByRole('button', { name: 'More for Ravi Rep' }).click();
+	await page.getByRole('menuitem', { name: 'Move their leads to…' }).click();
+	const dialog = page.getByRole('dialog', { name: "Move Ravi Rep's leads" });
+	const india = dialog.locator('[data-testid="hand-over-market"][data-market="india"]');
+	const abroad = dialog.locator('[data-testid="hand-over-market"][data-market="international"]');
+	await expect(india).toBeVisible();
+	await expect(abroad).toContainText('International · 2 leads to');
+	// Rina works International: she is offered for those leads only.
+	await expect(india.getByRole('checkbox', { name: 'Rina Rep' })).toHaveCount(0);
+	await abroad.getByRole('checkbox', { name: 'Rina Rep' }).check();
+	await expect(dialog.getByTestId('hand-over-split')).toContainText('International: Rina Rep gets all 2.');
+	await expect(dialog.getByTestId('hand-over-split')).toContainText(/India: nobody chosen, so the (lead stays|\d+ leads stay) with Ravi Rep\./);
+	await dialog.getByTestId('hand-over-confirm').click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByText(/Ravi Rep's 2 leads moved\. \d+ India leads? stayed: nobody chosen works India\./).first()).toBeVisible();
+	for (const p of cold) await expect.poll(async () => (await person(page, p.id)).owner_id).toBe(f.rep_b.id);
+});
