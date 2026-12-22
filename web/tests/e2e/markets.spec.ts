@@ -17,7 +17,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
 import { call, hydrated, noDialler, person } from './sales-crawl-world';
 import { signInAs as plainSignIn } from './review-helpers';
-import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { callingHours, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -152,18 +152,21 @@ test('a UK number: Call with your phone, then log the outcome', async ({ page })
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 });
 
-/** A zone whose clock is outside 9:00-19:00 right now. */
+/** A zone where it is about 02:00 right now (so well outside 9:00-19:00 for the whole test):
+ *  a whole-hour `Etc/GMT` zone, worked out from the clock when the test runs. */
 function nightZone(): string {
-	const zones = ['Pacific/Kiritimati', 'Pacific/Auckland', 'Asia/Tokyo', 'Asia/Dubai', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Pacific/Honolulu'];
-	for (const z of zones) {
-		const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: z, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
-		if (h < 9 || h >= 19) return z;
-	}
-	return 'Pacific/Kiritimati';
+	const utcHour = new Date().getUTCHours();
+	// The offset that makes it 02:00 there, in the range zones have (UTC-12 to UTC+14).
+	let offset = (((2 - utcHour) % 24) + 24) % 24;
+	if (offset > 14) offset -= 24;
+	// Etc/GMT signs are the other way round: Etc/GMT-5 is UTC+5.
+	if (offset === 0) return 'Etc/GMT';
+	return offset > 0 ? `Etc/GMT-${offset}` : `Etc/GMT+${-offset}`;
 }
 
-test('a lead outside calling hours is held back on Today, and Call asks first', async ({ page }) => {
-	// Signed in without the helper that answers "Call anyway" for other specs.
+test('a lead outside calling hours is held back on Today, and Call asks first', async ({ page, request }) => {
+	// The fixture switches calling hours off for every other test; this one is about them.
+	await callingHours(request, true);
 	await plainSignIn(page, f.rep_a.email);
 	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 	const before = await person(page, lead.id);

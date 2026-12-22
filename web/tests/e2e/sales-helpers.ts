@@ -9,14 +9,17 @@ import { API, WEB } from './stack';
 
 import { signInAs as signIn } from './review-helpers';
 
-/** Signed in as `email`. Call asks first outside 9:00 to 19:00 in the lead's time, so a run at
- *  night in India answers "Call anyway" wherever that question appears. */
+/** Signed in as `email`. The sales fixture switches calling hours off, so Call never asks
+ *  "Call anyway" and Today holds nothing back, whatever the hour of the run; a test of the hold
+ *  turns them on with `callingHours(request, true)`. */
 export async function signInAs(page: Page, email: string): Promise<void> {
-	const anyway = page.getByTestId('call-anyway');
-	await page.addLocatorHandler(anyway, async () => {
-		await anyway.click();
-	});
 	await signIn(page, email);
+}
+
+/** Calling hours (9:00 to 19:00 in the lead's time) kept or not, for the newest studio. */
+export async function callingHours(request: APIRequestContext, on: boolean): Promise<void> {
+	const res = await request.post(`${API}/api/dev/sales/calling-hours`, { data: { on } });
+	expect(res.status(), await res.text()).toBe(200);
 }
 
 export interface SalesFixture {
