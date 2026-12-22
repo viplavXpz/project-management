@@ -39,9 +39,8 @@
 	import { emailBrochure as brochureState } from '$lib/sales/google/brochure';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import MarketDialog from '$lib/sales/people/MarketDialog.svelte';
-	import { callingHoursWarning, dialText, inBrowserCountries, insideCallingHours, marketLabel, marketOfPhone } from '$lib/sales/market';
-	import { leadZone, localTime } from '$lib/sales/people/local-time';
-	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { dialText, inBrowserCountries, marketLabel, marketOfPhone } from '$lib/sales/market';
+	import { askCallingHours, type HoursTarget } from '$lib/sales/calls/calling-hours.svelte';
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
@@ -202,7 +201,9 @@
 		name: person.name,
 		company_name: person.company_name,
 		do_not_contact: person.do_not_contact,
-		whatsapp_opt_out: person.whatsapp_opt_out
+		whatsapp_opt_out: person.whatsapp_opt_out,
+		time_zone: person.time_zone,
+		country: person.country
 	});
 	const phoneRef = $derived(mainPhone && { id: mainPhone.id, e164: mainPhone.e164, is_main: mainPhone.is_main, valid: mainPhone.valid });
 	const call = $derived(phoneRef ? callItem(personRef, phoneRef) : null);
@@ -219,34 +220,9 @@
 		void personId;
 		untrack(() => (offlineAsked = false));
 	});
-	// A greyed Call says why under the header (A11Y-5), never in a title only.
-	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
-	/** "Call", or what Call does instead ("Call from my phone"). */
-	const callWords = $derived(call && call.label !== 'Call' ? call.label : 'Call');
-	// Outside 9:00 to 19:00 where the lead is, Call asks first. Not the auto-call from Today
-	// (?call=1): that queue already skips held leads.
-	async function pressCall() {
-		cancelAutoCall();
-		if (call && (offline || !call.disabled)) {
-			const zone = leadZone(person.time_zone, person.country);
-			const theirs = localTime(zone);
-			if (!insideCallingHours(theirs)) {
-				const id = person.id;
-				const ok = await confirmAction({
-					title: callingHoursWarning(person.name, theirs),
-					confirmLabel: 'Call anyway',
-					cancelLabel: 'Not now',
-					confirmTestid: 'call-anyway'
-				});
-				if (!ok || person.id !== id) return;
-			}
-		}
-		if (offline) offlineAsked = true;
-		else call?.run();
-	}
-
 	// "Call with your phone" (22 Dec): a number outside India that the browser cannot call (no
 	// international calling yet, or calling not set up).
+	const OWN_PHONE = 'Call with your phone';
 	const ownPhone = $derived.by(() => {
 		const s = phone.state;
 		if (!s.configKnown || !mainPhone?.valid || person.do_not_contact) return null;
@@ -254,6 +230,29 @@
 		if (marketOfPhone(e164) === 'india' || (s.calling && inBrowserCountries(e164, s.countries))) return null;
 		return e164;
 	});
+
+	// A greyed Call says why under the header (A11Y-5), never in a title only.
+	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
+	/** "Call", or what Call does instead ("Call from my phone"; "Call with your phone" for a
+	 *  number the browser cannot call, one name with the panel under the header). */
+	const callWords = $derived(call && call.label !== 'Call' ? (ownPhone ? OWN_PHONE : call.label) : 'Call');
+	// The lead's clock, for the calling-hours question: read here only, so the server's zone
+	// (when the lead's detail sends one) is passed in this one place.
+	const hoursTarget = $derived<HoursTarget>({ name: person.name, time_zone: person.time_zone, country: person.country, e164: mainPhone?.e164 ?? null });
+	/** Ask first outside 9:00 to 19:00 where the lead is; true when the call may go ahead, and
+	 *  the same lead is still open. */
+	async function mayCall(): Promise<boolean> {
+		const id = person.id;
+		const ok = await askCallingHours(hoursTarget);
+		return ok && person.id === id;
+	}
+	// Call, Alt+C, the bar's Call and "Call with your phone" (review, 23 Dec: every way asks).
+	async function pressCall() {
+		cancelAutoCall();
+		if (call && (offline || !call.disabled) && !(await mayCall())) return;
+		if (offline) offlineAsked = true;
+		else call?.run();
+	}
 
 	// Why WhatsApp or Email cannot be written in the Activity box (greyed there with the reason).
 	const rules = $derived(contactRules(person));
@@ -283,6 +282,8 @@
 	// "Call" on a row of Today (or "Start calling") opens this page with ?call=1: dial once the
 	// phone knows how (in the browser, or from the rep's own phone). Anything the rep does by hand
 	// first (Call, Call from my phone) takes its place: the page never dials the lead again.
+	// Outside the lead's calling hours it asks first, as Call does; "Not now" leaves the lead open
+	// and calls nobody.
 	let autoCalledFor: string | null = null;
 	function cancelAutoCall() {
 		autoCalledFor = personId;
@@ -301,7 +302,11 @@
 		// first read after the call would list it last, under "Done today".
 		if (!ready || !call || (queued && !feed.ready && !feed.failed)) return;
 		cancelAutoCall();
-		if (!call.disabled) call.run();
+		if (call.disabled) return;
+		const dial = call;
+		void mayCall().then((ok) => {
+			if (ok) dial.run();
+		});
 	});
 
 	// ---- The outcome form ----
@@ -429,7 +434,7 @@
 
 	// The header's meta line: role · company · city, and for the sales lead the rep (and SDR).
 	const city = $derived((person.location ?? '').split(',')[0]?.trim() ?? '');
-	const metaTail = $derived([city, person.market ? marketLabel(person.market) : '', canSeeAll ? `Rep: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	const metaTail = $derived([city, person.market ? marketLabel(person.market) : '', canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -552,9 +557,23 @@
 	{/if}
 	{#if ownPhone}
 		<section class="own-phone" aria-labelledby="own-phone-h" data-testid="call-with-phone">
-			<h2 id="own-phone-h">Call with your phone</h2>
-			<p class="own-number">{dialText(ownPhone)}</p>
-			<a class="btn quiet" href="tel:{ownPhone}" onclick={cancelAutoCall} data-testid="call-with-phone-link">Call {dialText(ownPhone)}</a>
+			<h2 id="own-phone-h">{OWN_PHONE}</h2>
+			<!-- The number to dial, a tap-to-call link on a phone. It is the same action as the
+			     header's Call: it asks outside calling hours, then opens the dialler and the wrap-up,
+			     so "Wrap up the last call first" holds here too. -->
+			<p class="own-number">
+				<a
+					href="tel:{ownPhone}"
+					aria-label="{OWN_PHONE}: {dialText(ownPhone)}"
+					aria-disabled={callReason ? 'true' : undefined}
+					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+					onclick={(e) => {
+						e.preventDefault();
+						void pressCall();
+					}}
+					data-testid="call-with-phone-link">{dialText(ownPhone)}</a
+				>
+			</p>
 			<p class="own-then">Then log how it went.</p>
 			{#if !formOpen}
 				<button type="button" class="btn quiet" onclick={openOutcome} data-testid="call-with-phone-log">Log the outcome</button>
