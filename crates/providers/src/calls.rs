@@ -434,31 +434,31 @@ impl ExotelCalls {
                 tracing::warn!(status, "exotel would not list the account's users");
                 return Ok(None);
             }
+            // "Not in the list" is believed only of a list read to the total Exotel states: a
+            // wrong "no" makes a second user, which can never be deleted.
             let body: Value = res.json().await.unwrap_or(Value::Null);
-            let ids: Vec<String> = body
-                .get("response")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|u| text(u.get("data").and_then(|d| d.get("id"))))
-                .collect();
-            if ids.iter().any(|u| u == id) {
-                return Ok(Some(true));
-            }
-            if ids.is_empty() {
-                // An empty first page is not believed; a later one ends the list.
-                return Ok((offset > 0).then_some(false));
-            }
-            offset += ids.len();
+            let page = body.get("response").and_then(Value::as_array);
             let total = body
                 .get("metadata")
                 .and_then(|m| m.get("total"))
                 .and_then(Value::as_u64);
-            let last = match total {
-                Some(t) => offset as u64 >= t,
-                None => ids.len() < USERS_PAGE,
+            let (Some(page), Some(total)) = (page, total) else {
+                return Ok(None);
             };
-            if last {
+            if page
+                .iter()
+                .any(|u| text(u.get("data").and_then(|d| d.get("id"))).as_deref() == Some(id))
+            {
+                return Ok(Some(true));
+            }
+            let readable = page
+                .iter()
+                .all(|u| text(u.get("data").and_then(|d| d.get("id"))).is_some());
+            if page.is_empty() || !readable {
+                return Ok(None);
+            }
+            offset += page.len();
+            if offset as u64 >= total {
                 return Ok(Some(false));
             }
         }
@@ -767,9 +767,15 @@ impl CallProvider for ExotelCalls {
             };
             (browser_only, warning)
         };
-        let warning = warning.or_else(|| {
-            unchecked.then(|| "Could not check that this rep's Exotel user still exists.".into())
-        });
+        let warning = if unchecked {
+            let first = "Could not check that this rep's Exotel user still exists.";
+            Some(match warning {
+                Some(more) => format!("{first} {more}"),
+                None => first.to_string(),
+            })
+        } else {
+            warning
+        };
         Ok(ProvisionedUser {
             provider_user: email.to_string(),
             sip_id,
@@ -1462,6 +1468,31 @@ mod tests {
             .await
             .unwrap();
         assert!(user.warning.unwrap().contains("Could not check"));
+    }
+
+    #[tokio::test]
+    async fn a_list_cut_short_never_calls_a_user_stale_and_both_warnings_show() {
+        let (base, _) = mock(|m, p| {
+            // The second page comes back unreadable, and the device call fails too.
+            if p.ends_with("offset=1") {
+                return Some((StatusCode::OK, vec![], b"not json".to_vec()));
+            }
+            if p.ends_with("/devices") {
+                return Some((StatusCode::NOT_FOUND, vec![], b"{}".to_vec()));
+            }
+            if m == "GET" && p.starts_with("/v2/integrations/usermapping") {
+                return ok(json!({ "Data": { "SipId": "sip:ravi1", "ExotelUserId": "u2" } }));
+            }
+            mapped_to("u2")(m, p)
+        })
+        .await;
+        let user = client(&base)
+            .provision_user("r@x.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        let warning = user.warning.unwrap();
+        assert!(warning.contains("still exists"), "{warning}");
+        assert!(warning.contains("Could not confirm"), "{warning}");
     }
 
     #[tokio::test]
