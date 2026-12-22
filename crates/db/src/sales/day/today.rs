@@ -410,6 +410,32 @@ pub async fn listed_not_called(
         .await
 }
 
+/// Different people `rep` worked on since `from`: called, or gave an outcome, a note, a next
+/// action, a message or a meeting without a call (22 Dec: reps who log outcomes without dialling
+/// from the portal were topped up again and again).
+pub async fn worked_since(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from ( \
+           select person_id from app.sales_calls \
+            where studio_id = $1 and rep_id = $2 and started_at >= $3 and person_id is not null \
+           union \
+           select person_id from app.sales_timeline \
+            where studio_id = $1 and actor_id = $2 and at >= $3 \
+              and kind in ('note', 'status', 'meeting', 'whatsapp', 'email', 'call', 'next_action') \
+         ) worked",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(from)
+    .fetch_one(conn)
+    .await
+}
+
 /// Different people `rep` called between `from` and `to`.
 pub async fn called_since(
     conn: &mut PgConnection,

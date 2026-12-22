@@ -80,8 +80,8 @@ pub async fn top_up(
         .bind(day)
         .execute(&mut *conn)
         .await?;
-        let morning_at: Option<DateTime<Utc>> = sqlx::query_scalar(
-            "select morning_at from app.sales_topups where rep_id = $1 and day = $2 for update",
+        let (morning_at, given_today): (Option<DateTime<Utc>>, i32) = sqlx::query_as(
+            "select morning_at, given from app.sales_topups where rep_id = $1 and day = $2 for update",
         )
         .bind(rep.as_uuid())
         .bind(day)
@@ -90,17 +90,22 @@ pub async fn top_up(
         if morning && morning_at.is_some() {
             continue;
         }
-        // People called today count toward the target as well as those still waiting on
-        // Today, so a rep who works through the list is not given it again (design §7.1,
-        // review finding C2).
+        // People worked today (called, or given an outcome, note or message without a call)
+        // count toward the target as well as those still waiting on Today, so a rep who works
+        // through the list is not given it again (design §7.1, review finding C2; 22 Dec).
         let data = today::build(conn, studio, rep, now, 1).await?;
         let waiting = today::listed_not_called(conn, studio, rep, &data).await?;
-        let counted = waiting + data.called_today;
+        let worked = today::worked_since(conn, studio, rep, data.day_start).await?;
+        let counted = waiting + worked.max(data.called_today);
+        // Never more fresh leads in a day than the target, whatever happened to them.
+        let left_today = rep_day
+            .target
+            .saturating_sub(u32::try_from(given_today.max(0)).unwrap_or(u32::MAX));
         let takes = settings::rep_get::<TakesKey>(conn, rep).await?;
         days.push((rep, day));
         needs.push(RepNeed {
             rep: rep.as_uuid(),
-            need: need(rep_day.target, counted),
+            need: need(rep_day.target, counted).min(left_today),
             takes,
         });
     }
