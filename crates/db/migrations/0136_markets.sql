@@ -430,7 +430,8 @@ update app.sales_rep_settings s
 
 ------------------------------------------------------------------------------------------
 -- 8. The numbers of one market: calls and outcomes of that market's leads (whoever made them,
---    and whatever market the SDR works now). The release before asks the five-argument ones.
+--    and whatever market the SDR works now), and by rep split by the leads' market in one pass
+--    (cut 'rep_market'). The release before asks the five-argument ones.
 ------------------------------------------------------------------------------------------
 create function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
                                        p_market text)
@@ -464,6 +465,7 @@ as $$
         select c.*,
                case $4::text
                    when 'rep' then coalesce(c.rep_id::text, '')
+                   when 'rep_market' then coalesce(c.rep_id::text, '') || '|' || coalesce(p.market, '')
                    when 'list' then coalesce(p.list_id::text, '')
                    when 'segment' then coalesce(cs.segment, '')
                    when 'country' then coalesce(p.country::text, co.country::text, '')
@@ -486,7 +488,7 @@ as $$
     ),
     tl as (
         select t.kind, t.data, t.person_id, p.company_id, p.list_id, p.country as pcountry,
-               cs.segment, co.country as ccountry,
+               cs.segment, co.country as ccountry, p.market,
                coalesce(t.actor_id, p.owner_id) as rep_id,
                (t.at at time zone coalesce(z.tz, 'Asia/Kolkata'))::date as d
         from app.sales_timeline t
@@ -508,6 +510,7 @@ as $$
         select tl.*,
                case $4::text
                    when 'rep' then coalesce(tl.rep_id::text, '')
+                   when 'rep_market' then coalesce(tl.rep_id::text, '') || '|' || coalesce(tl.market, '')
                    when 'list' then coalesce(tl.list_id::text, '')
                    when 'segment' then coalesce(tl.segment, '')
                    when 'country' then coalesce(tl.pcountry::text, tl.ccountry::text, '')
@@ -535,6 +538,8 @@ as $$
     select j.k,
            case $4::text
                when 'rep' then coalesce((select u.display_name from app.users u where u.id = nullif(j.k, '')::uuid), 'Nobody')
+               when 'rep_market' then coalesce((select u.display_name from app.users u
+                                                where u.id = nullif(split_part(j.k, '|', 1), '')::uuid), 'Nobody')
                when 'list' then coalesce((select l.name from app.sales_lists l where l.id = nullif(j.k, '')::uuid), 'No list')
                else case when j.k = '' then 'Unknown' else j.k end
            end as label,
@@ -598,7 +603,8 @@ begin
     if p_studio is distinct from app.sales_studio_id() then
         raise exception 'sales_not_found' using errcode = '42501';
     end if;
-    if p_by not in ('rep', 'list', 'segment', 'country', 'week') then
+    -- 'rep_market': by rep and the leads' market, keyed "rep id|market".
+    if p_by not in ('rep', 'rep_market', 'list', 'segment', 'country', 'week') then
         raise exception 'bad cut' using errcode = '22023';
     end if;
     if p_market is not null and p_market not in ('india', 'international') then

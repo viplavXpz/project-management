@@ -5,6 +5,7 @@
 use chrono::NaiveDate;
 use domain::ids::StudioId;
 use domain::sales::lead::numbers::{By, Counts};
+use domain::sales::market::Market;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -41,17 +42,19 @@ pub async fn cuts(
     to: NaiveDate,
     by: By,
     rep: Option<Uuid>,
+    market: Option<Market>,
 ) -> Result<Vec<Cut>, sqlx::Error> {
     let rows: Vec<CutRow> = sqlx::query_as(
         "select k, label, dials, people_called, pickups, talk_s, meetings, discovery_done, \
                 onboarded, not_going_ahead, people \
-         from app.sales_numbers($1, $2, $3, $4, $5)",
+         from app.sales_numbers($1, $2, $3, $4, $5, $6)",
     )
     .bind(studio.as_uuid())
     .bind(from)
     .bind(to)
     .bind(by.as_str())
     .bind(rep)
+    .bind(market.map(Market::as_str))
     .fetch_all(conn)
     .await?;
     Ok(rows
@@ -88,6 +91,66 @@ pub async fn cuts(
         .collect())
 }
 
+/// The cuts by rep, each split by the market of the leads worked (one pass): (rep's cut, the
+/// leads' market; `None` for calls to no lead). `market` limits them to one market.
+pub async fn cuts_by_rep_market(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    from: NaiveDate,
+    to: NaiveDate,
+    market: Option<Market>,
+) -> Result<Vec<(Cut, Option<Market>)>, sqlx::Error> {
+    let rows: Vec<CutRow> = sqlx::query_as(
+        "select k, label, dials, people_called, pickups, talk_s, meetings, discovery_done, \
+                onboarded, not_going_ahead, people \
+         from app.sales_numbers($1, $2, $3, 'rep_market', null, $4)",
+    )
+    .bind(studio.as_uuid())
+    .bind(from)
+    .bind(to)
+    .bind(market.map(Market::as_str))
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                key,
+                label,
+                dials,
+                people_called,
+                pickups,
+                talk_s,
+                meetings,
+                disc,
+                onb,
+                lost,
+                people,
+            )| {
+                let (rep, m) = key.split_once('|').unwrap_or((key.as_str(), ""));
+                (
+                    Cut {
+                        key: rep.to_string(),
+                        label,
+                        counts: Counts {
+                            dials,
+                            people_called,
+                            pickups,
+                            talk_s,
+                            meetings,
+                            discovery_done: disc,
+                            onboarded: onb,
+                            not_going_ahead: lost,
+                        },
+                        people,
+                    },
+                    Market::parse(m),
+                )
+            },
+        )
+        .collect())
+}
+
 /// Reasons for "not going ahead" in the range, most common first.
 pub async fn reasons(
     conn: &mut PgConnection,
@@ -95,12 +158,14 @@ pub async fn reasons(
     from: NaiveDate,
     to: NaiveDate,
     rep: Option<Uuid>,
+    market: Option<Market>,
 ) -> Result<Vec<(String, i64)>, sqlx::Error> {
-    sqlx::query_as("select reason, n from app.sales_numbers_reasons($1, $2, $3, $4)")
+    sqlx::query_as("select reason, n from app.sales_numbers_reasons($1, $2, $3, $4, $5)")
         .bind(studio.as_uuid())
         .bind(from)
         .bind(to)
         .bind(rep)
+        .bind(market.map(Market::as_str))
         .fetch_all(conn)
         .await
 }
