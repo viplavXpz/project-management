@@ -10,7 +10,7 @@
 	import HandOverDialog from '$lib/sales/day/HandOverDialog.svelte';
 	import AlertList from '$lib/sales/lead/AlertList.svelte';
 	import TeamBoard from '$lib/sales/lead/TeamBoard.svelte';
-	import { makeThrottle, misfitLine, sdrsWithoutMarket, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
+	import { makeThrottle, misfitLine, poolLine, poolsInOrder, sdrsWithoutMarket, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
@@ -111,6 +111,12 @@
 
 <PageHeader title="Team board" meta="How each rep's day is going." />
 <AlertList alerts={board.alerts} />
+{#if poolsInOrder(board.fresh_pools).length > 0}
+	<!-- Each market's fresh pool, as the hand-out draws on it. -->
+	<ul class="pools" aria-label="Fresh leads left" data-testid="fresh-pools">
+		{#each poolsInOrder(board.fresh_pools) as p (p.market ?? 'none')}<li data-market={p.market ?? 'none'}>{poolLine(p)}</li>{/each}
+	</ul>
+{/if}
 <FormMessage message={problem} {attempt} />
 {#each sdrsWithoutMarket(data.reps) as r (r.user_id)}
 	<p class="warn" data-testid="no-market">
@@ -131,6 +137,17 @@
 {/if}
 
 <style>
+	.pools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-5);
+		margin: 0 0 var(--space-3);
+		padding: 0;
+		list-style: none;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
 	.warn {
 		margin: 0 0 var(--space-3);
 		color: var(--warning);

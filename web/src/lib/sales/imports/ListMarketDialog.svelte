@@ -18,7 +18,7 @@
 	import { marketLabel, marketOptions, repWithMarket, type Market } from '../market';
 	import { result, setListMarket } from './api';
 	import { n } from './counts';
-	import { listMarketBody, listMarketProblem, takersFor, toPoolLine } from './order';
+	import { keptLine, listMarketBody, listMarketProblem, takersFor, toPoolLine } from './order';
 	import type { ListView } from './types';
 
 	type Result = components['schemas']['ListMarketResult'];
@@ -41,6 +41,7 @@
 	const takers = $derived(market ? takersFor(reps, market) : []);
 	const ready = $derived(!!counted && counted.market === market && market !== list.market && !busy);
 	const toPool = $derived(counted && market && moveLeads ? toPoolLine(counted.to_pool, market) : '');
+	const stay = $derived(counted && moveLeads ? keptLine(counted.kept) : '');
 
 	function fail(text: string) {
 		message = text;
@@ -112,6 +113,7 @@
 			</label>
 		{/if}
 		{#if toPool}<p class="pool" data-testid="list-market-pool">{toPool}</p>{/if}
+		{#if stay}<p class="pool" data-testid="list-market-kept">{stay}</p>{/if}
 		{#if counted && askWho}
 			<Field label="Who takes the {n(counted.ask_who)} {counted.ask_who === 1 ? 'lead' : 'leads'} already worked?">
 				{#snippet children(a)}

@@ -451,4 +451,6 @@ test('the Team board groups the SDRs by market', async ({ page }) => {
 	expect(at('Ravi Rep')).toBeGreaterThan(at('India'));
 	expect(at('Ravi Rep')).toBeLessThan(at('International'));
 	expect(at('Rina Rep')).toBeGreaterThan(at('International'));
+	// Each market's fresh pool, as the hand-out draws on it.
+	await expect(page.getByTestId('fresh-pools').locator('li[data-market="india"]')).toHaveText(/^India: \d+ fresh leads?/);
 });

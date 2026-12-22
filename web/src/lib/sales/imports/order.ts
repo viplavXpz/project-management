@@ -53,3 +53,10 @@ export function toPoolLine(count: number, market: Market): string {
 	if (count <= 0) return '';
 	return `${n(count)} ${count === 1 ? 'lead never called goes' : 'leads never called go'} back to the ${marketLabel(market)} fresh pool.`;
 }
+
+/** "3 stay with their SDR." (the dry run's `kept`: closed, at the meeting stage, or with an SDR
+ *  who works the new market or the sales manager). */
+export function keptLine(count: number | null | undefined): string {
+	if (!count || count <= 0) return '';
+	return `${n(count)} ${count === 1 ? 'stays' : 'stay'} with their SDR.`;
+}

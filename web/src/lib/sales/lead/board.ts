@@ -211,3 +211,17 @@ export function sdrsWithoutMarket<T extends { is_lead?: boolean; market?: Market
 export function misfitLine(n: number): string {
 	return n === 1 ? '1 lead has a number or country outside its market.' : `${n} leads have a number or country outside their market.`;
 }
+
+export type FreshPool = components['schemas']['FreshPool'];
+
+/** One market's fresh pool on the Team board: "India: 240 fresh leads, 60 a day". */
+export function poolLine(p: FreshPool): string {
+	const leads = `${p.left} fresh ${p.left === 1 ? 'lead' : 'leads'}`;
+	return `${marketLabel(p.market ?? null)}: ${leads}${p.daily_target > 0 ? `, ${p.daily_target} a day` : ''}`;
+}
+
+/** The pools in market order (India, then International). */
+export function poolsInOrder(pools: FreshPool[] | null | undefined): FreshPool[] {
+	const rank = (m: FreshPool['market']) => (m === 'india' ? 0 : m === 'international' ? 1 : 2);
+	return [...(pools ?? [])].sort((a, b) => rank(a.market) - rank(b.market));
+}

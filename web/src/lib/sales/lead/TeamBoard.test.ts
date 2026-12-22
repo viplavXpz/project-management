@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { groupByMarket, misfitLine, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
+import { groupByMarket, misfitLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -128,5 +128,17 @@ describe('the board by market', () => {
 	it('counts the leads outside their market', () => {
 		expect(misfitLine(1)).toBe('1 lead has a number or country outside its market.');
 		expect(misfitLine(12)).toBe('12 leads have a number or country outside their market.');
+	});
+});
+
+describe("each market's fresh pool", () => {
+	it('is said in market order, with what its SDRs are given a day', () => {
+		const pools = [
+			{ market: 'international' as const, left: 12, daily_target: 20 },
+			{ market: 'india' as const, left: 240, daily_target: 60 }
+		];
+		expect(poolsInOrder(pools).map(poolLine)).toEqual(['India: 240 fresh leads, 60 a day', 'International: 12 fresh leads, 20 a day']);
+		expect(poolLine({ market: 'india', left: 1, daily_target: 0 })).toBe('India: 1 fresh lead');
+		expect(poolsInOrder(undefined)).toEqual([]);
 	});
 });

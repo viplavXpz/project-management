@@ -9,6 +9,11 @@ describe('the alert sentences', () => {
 		expect(alertText({ kind: 'fresh_leads_low', days_left: 0, left: 0 })).toBe('There are no fresh leads left.');
 	});
 
+	it('names the market whose pool runs low', () => {
+		expect(alertText({ kind: 'fresh_leads_low', days_left: 2, left: 40, market: 'international' })).toBe('Fresh International leads will run out in about 2 days (40 left).');
+		expect(alertText({ kind: 'fresh_leads_low', days_left: 0, left: 0, market: 'india' })).toBe('There are no fresh India leads left.');
+	});
+
 	it('counts parked leads, singular and plural', () => {
 		expect(alertText({ kind: 'parked_waiting', count: 46 })).toBe('46 leads are parked and waiting for review.');
 		expect(alertText({ kind: 'parked_waiting', count: 1 })).toBe('1 lead is parked and waiting for review.');

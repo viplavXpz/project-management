@@ -1,4 +1,5 @@
 /** The sentences above the team board (design §9.4). */
+import { marketLabel } from '../market';
 import type { Alert } from './board';
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
@@ -6,10 +7,14 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** One alert as a plain sentence. */
 export function alertText(a: Alert): string {
 	switch (a.kind) {
-		case 'fresh_leads_low':
-			if (a.left === 0) return 'There are no fresh leads left.';
-			if (a.days_left === 0) return `Fresh leads will run out today (${a.left} left).`;
-			return `Fresh leads will run out in about ${a.days_left} ${plural(a.days_left, 'day', 'days')} (${a.left} left).`;
+		case 'fresh_leads_low': {
+			// Told per market (22 Dec 2026): "Fresh International leads…".
+			const leads = a.market ? `fresh ${marketLabel(a.market)} leads` : 'fresh leads';
+			const Leads = leads[0].toUpperCase() + leads.slice(1);
+			if (a.left === 0) return `There are no ${leads} left.`;
+			if (a.days_left === 0) return `${Leads} will run out today (${a.left} left).`;
+			return `${Leads} will run out in about ${a.days_left} ${plural(a.days_left, 'day', 'days')} (${a.left} left).`;
+		}
 		case 'parked_waiting':
 			return a.count === 1
 				? '1 lead is parked and waiting for review.'

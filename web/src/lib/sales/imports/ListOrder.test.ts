@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { marketHint, mergeMarketLine, misfitLine, misfitsLink } from './counts';
-import { listDetail, listMarketBody, listMarketProblem, move, takersFor, toPoolLine } from './order';
+import { keptLine, listDetail, listMarketBody, listMarketProblem, move, takersFor, toPoolLine } from './order';
 
 describe('ordering lists', () => {
 	it('up_and_down_move_one_place_and_stop_at_the_ends', () => {
@@ -68,5 +68,14 @@ describe("an import's misfits", () => {
 	it("open only that import's list when its id is known", () => {
 		expect(misfitsLink('l-1')).toEqual({ href: '/sales/people?f=list%3Aany_of%3Al-1&f=market_fit:no', label: 'See them' });
 		expect(misfitsLink(null)).toEqual({ href: '/sales/people?f=market_fit:no', label: 'See every lead outside its market' });
+	});
+});
+
+describe("a list's leads that keep their SDR", () => {
+	it('are counted', () => {
+		expect(keptLine(3)).toBe('3 stay with their SDR.');
+		expect(keptLine(1)).toBe('1 stays with their SDR.');
+		expect(keptLine(0)).toBe('');
+		expect(keptLine(undefined)).toBe('');
 	});
 });
