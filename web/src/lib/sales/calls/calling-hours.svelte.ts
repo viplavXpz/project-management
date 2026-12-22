@@ -28,20 +28,31 @@ export interface HoursTarget {
 /** Older than this, what a page holds about a lead's hours is read again before a call. */
 export const FRESH_MS = 5 * 60_000;
 
-/** When each lead's detail was last read by a page (the lead page notes it). */
-const readAt = new Map<string, number>();
+/** The lead's hours as last read, and when: by a page (the lead page notes what it loaded) or
+ *  by a re-read here. The newest wins over what a page still holds, so a second press after a
+ *  re-read asks with the re-read's answer, never with the page's stale one. */
+type Hours = Pick<HoursTarget, 'zone' | 'calls_from'>;
+const known = new Map<string, { at: number; hours: Hours }>();
 
-/** A page has just read the lead's detail (its `zone` and `calls_from` are fresh). */
-export function noteRead(personId: string, at: number = Date.now()): void {
-	readAt.set(personId, at);
+/** A page has just read the lead's detail: its `zone` and `calls_from` are fresh. */
+export function noteRead(personId: string, hours: Hours, at: number = Date.now()): void {
+	const was = known.get(personId);
+	if (!was || was.at <= at) known.set(personId, { at, hours: { zone: hours.zone ?? null, calls_from: hours.calls_from ?? null } });
 }
 
-/** Whether what is known about `t`'s hours must be read again first. */
+/** `t` with the newest hours known for its lead (what was read here beats a page's older copy). */
+function latest(t: HoursTarget): HoursTarget {
+	const k = t.id ? known.get(t.id) : undefined;
+	return k ? { ...t, ...k.hours } : t;
+}
+
+/** Whether what is known about `t`'s hours must be read again first: never read, or read more
+ *  than `FRESH_MS` ago. */
 export function needsRead(t: HoursTarget, now: number = Date.now()): boolean {
 	if (!t.id) return false;
-	if (t.calls_from === undefined) return true;
-	const at = readAt.get(t.id);
-	return at === undefined || now - at > FRESH_MS;
+	const k = known.get(t.id);
+	if (!k) return true;
+	return now - k.at > FRESH_MS;
 }
 
 /** The question to ask before calling `t` now, or null: inside calling hours, or calling hours
@@ -63,8 +74,9 @@ async function readHours(id: string): Promise<Pick<HoursTarget, 'zone' | 'calls_
 		const res = await api(fetch, `/api/sales/people/${id}`);
 		if (!res.ok) return null;
 		const d = (await res.json()) as { zone?: string | null; calls_from?: string | null };
-		noteRead(id);
-		return { zone: d.zone ?? null, calls_from: d.calls_from ?? null };
+		const hours = { zone: d.zone ?? null, calls_from: d.calls_from ?? null };
+		noteRead(id, hours);
+		return hours;
 	} catch {
 		return null;
 	}
@@ -72,10 +84,10 @@ async function readHours(id: string): Promise<Pick<HoursTarget, 'zone' | 'calls_
 
 /** Ask before a call outside calling hours. True: call ("Call anyway", or no question needed). */
 export async function askCallingHours(t: HoursTarget, now?: Date): Promise<boolean> {
-	let target = t;
+	let target = latest(t);
 	if (t.id && needsRead(t, (now ?? new Date()).getTime())) {
 		const read = await readHours(t.id);
-		target = read ? { ...t, ...read } : { ...t, calls_from: t.calls_from ?? null };
+		target = read ? { ...t, ...read } : { ...target, calls_from: target.calls_from ?? null };
 	}
 	const title = hoursQuestion(target, now ?? new Date());
 	if (!title) return true;

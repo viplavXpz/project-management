@@ -241,7 +241,7 @@
 	const hoursTarget = $derived<HoursTarget>({ id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
 	$effect(() => {
 		void person;
-		untrack(() => noteRead(person.id));
+		untrack(() => noteRead(person.id, { zone: person.zone, calls_from: person.calls_from }));
 	});
 	/** Ask first outside 9:00 to 19:00 where the lead is; true when the call may go ahead, and
 	 *  the same lead is still open. */

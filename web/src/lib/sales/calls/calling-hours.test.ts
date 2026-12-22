@@ -41,7 +41,7 @@ describe('the calling-hours question', () => {
 	it('reads a lead not read lately, and never blocks a call on a failed read', async () => {
 		const now = NIGHT_IN_INDIA.getTime();
 		expect(needsRead({ id: 'p1', name: 'Tom' }, now)).toBe(true);
-		noteRead('p1', now);
+		noteRead('p1', { zone: 'Asia/Kolkata', calls_from: null }, now);
 		expect(needsRead({ id: 'p1', name: 'Tom', calls_from: null }, now)).toBe(false);
 		expect(needsRead({ id: 'p1', name: 'Tom', calls_from: null }, now + FRESH_MS + 1)).toBe(true);
 		expect(needsRead({ name: 'Tom' }, now)).toBe(false);
@@ -58,6 +58,30 @@ describe('the calling-hours question', () => {
 
 		vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
 		await expect(askCallingHours({ id: 'p3', name: 'Tom' }, NIGHT_IN_INDIA)).resolves.toBe(true);
+	});
+
+	it('a second press after a re-read asks with the re-read answer, not the page\'s stale one', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(NIGHT_IN_INDIA);
+		// The page read the lead ten minutes ago, inside calling hours then: calls_from null.
+		const page = { id: 'p4', name: 'Tom', zone: 'Asia/Kolkata', calls_from: null };
+		noteRead('p4', page, NIGHT_IN_INDIA.getTime() - 10 * 60_000);
+		const read = vi.fn(async () => new Response(JSON.stringify({ zone: 'Asia/Kolkata', calls_from: FROM }), { status: 200 }));
+		vi.stubGlobal('fetch', read);
+		confirmState.current = null;
+		const first = askCallingHours(page);
+		await vi.waitFor(() => expect(confirmState.current?.title).toBe('It is 04:30 for Tom. Call anyway?'));
+		confirmState.current!.resolve(false);
+		confirmState.current = null;
+		expect(await first).toBe(false);
+		// A minute later the page still holds calls_from null: the question is asked again, from
+		// the re-read, without reading again.
+		vi.setSystemTime(NIGHT_IN_INDIA.getTime() + 60_000);
+		const second = askCallingHours(page);
+		await vi.waitFor(() => expect(confirmState.current?.title).toBe('It is 04:31 for Tom. Call anyway?'));
+		expect(read).toHaveBeenCalledTimes(1);
+		confirmState.current!.resolve(false);
+		expect(await second).toBe(false);
 	});
 
 	it('wraps a call item: Not now calls nobody, Call anyway calls', async () => {
@@ -86,7 +110,7 @@ describe('the calling-hours question', () => {
 		resetPhone();
 		const dial = vi.fn();
 		phone.set({ calling: true, countries: ['+91'], dock: 'ready', narrow: false, dial });
-		noteRead('p9');
+		noteRead('p9', { zone: 'Asia/Kolkata', calls_from: FROM });
 		const who = { id: 'p9', name: 'Anita Rao', company_name: null, do_not_contact: false, whatsapp_opt_out: false, zone: 'Asia/Kolkata', calls_from: FROM };
 		const number = { id: 'ph1', e164: '+919876501234', is_main: true, valid: true };
 		const [call] = phoneMenuItems(who, number);
