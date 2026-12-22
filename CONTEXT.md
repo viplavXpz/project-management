@@ -115,4 +115,5 @@ The lead no longer works at the company.
 **NS, IN**:
 Old codes, kept as they are for now (owner, 22 Dec 2026).
 
-COLD, IRRELEVANT, UNFIT and DC_IRRELEVANT are retired: such leads are NI. UNKNOWN is retired: such leads are FU.
+UNKNOWN is retired: such leads are FU. UNFIT is retired: such leads are IRRELEVANT (owner, 22 Dec: the same meaning).
+COLD (called many times by several reps, never picked up), IRRELEVANT (our solution is not at all relevant to them), DC_IRRELEVANT (not a fit, found on the discovery call) and NS (no show for the meeting) stay. NNF, IN and RE are hidden from the pickers; leads that hold them keep them.
