@@ -4,6 +4,7 @@
 	 * by hand (`POST /api/sales/assign`). A person moves alone (since 15 Dec a company has no owner);
 	 * a company in `companyIds` moves everyone at it. Nothing moves until "Move" is pressed.
 	 */
+	import { tick } from 'svelte';
 	import { api, postJson } from '$lib/api/client';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
@@ -30,6 +31,8 @@
 	let reps = $state<MarketRep[]>([]);
 	/** The server's question when the SDR chosen works the other market; '' otherwise. */
 	let otherMarket = $state('');
+	/** "Give it anyway", which takes Move's place: the focus goes to it (it was on Move). */
+	let anyway = $state<HTMLButtonElement>();
 	let to = $state('');
 	let message = $state('');
 	const mutator = createMutator();
@@ -81,6 +84,8 @@
 			const body = (await r.res?.clone().json().catch(() => null)) as { message?: string } | null;
 			otherMarket = body?.message ?? r.message;
 			message = '';
+			await tick();
+			anyway?.focus();
 			return;
 		}
 		message = messageOf(r);
@@ -96,7 +101,7 @@
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 			{#if otherMarket}
-				<button type="button" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => void move(true)} data-testid="move-other-market">Give it anyway</button>
+				<button type="button" class="btn" bind:this={anyway} aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => void move(true)} data-testid="move-other-market">Give it anyway</button>
 			{:else}
 				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="move-save">Move</button>
 			{/if}

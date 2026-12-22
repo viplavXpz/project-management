@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { marketChangedText, takerOptions } from './market-change';
+import { marketChangedText, outcomeText, takerOptions } from './market-change';
 import { leadZone } from './local-time';
 
 const reps = [
@@ -17,6 +17,14 @@ describe('change market', () => {
 		expect(marketChangedText('to_pool', 'international', null)).toBe('Back in the International fresh pool');
 		expect(marketChangedText('given', 'international', 'Rina Rep')).toBe('Given to Rina Rep');
 		expect(marketChangedText('stays', 'india', null)).toBe('Market changed');
+	});
+
+	it('says what will happen before it changes', () => {
+		expect(outcomeText('to_pool', 'india', 'international')).toBe('Never called: it goes back to the International fresh pool.');
+		expect(outcomeText('ask_who', 'india', 'international')).toBe('Worked by an SDR of India: choose who in International takes it.');
+		expect(outcomeText('stays', 'india', 'international')).toBe('Worked: it stays with its SDR.');
+		expect(outcomeText('unchanged', 'india', 'india')).toBe('It is India already.');
+		expect(outcomeText('something new', 'india', 'international')).toBe('');
 	});
 });
 
