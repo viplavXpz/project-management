@@ -24,11 +24,26 @@ pub fn zone_or_default(stored: Option<&str>, country: Option<&str>) -> Tz {
 
 /// A lead's own zone (22 Dec 2026): the zone stored on the lead, else, in the US, Canada and
 /// Australia, the zone of the main number's area code, else the country's main zone, else India.
+/// The country is the lead's, else its main number's. An area code counts only when the number
+/// is of the lead's country (a +1 number for a lead in the UK says nothing of London's clock).
 /// A stored zone that is only the country's main zone (an import fills it from the country)
 /// gives way to a settled area code.
 pub fn lead_zone(stored: Option<&str>, country: Option<&str>, e164: Option<&str>) -> Tz {
-    let main = country.and_then(crate::sales::phone::zone_for_country);
-    let spans = country.is_none_or(|c| matches!(c.trim(), "US" | "CA" | "AU"));
+    let phone_country = e164.and_then(crate::sales::phone::country_of_phone);
+    let country = country
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_ascii_uppercase)
+        .or_else(|| phone_country.map(str::to_string));
+    let main = country
+        .as_deref()
+        .and_then(crate::sales::phone::zone_for_country);
+    let same_plan =
+        |a: &str, b: &str| a == b || (matches!(a, "US" | "CA") && matches!(b, "US" | "CA"));
+    let spans = match (country.as_deref(), phone_country) {
+        (Some(c), Some(pc)) => matches!(c, "US" | "CA" | "AU") && same_plan(c, pc),
+        _ => false,
+    };
     let by_phone = e164
         .filter(|_| spans)
         .and_then(crate::sales::phone::zone_for_phone)
@@ -38,7 +53,7 @@ pub fn lead_zone(stored: Option<&str>, country: Option<&str>, e164: Option<&str>
         (Some(z), Some(p)) if main == Some(z.name()) => p,
         (Some(z), _) => z,
         (None, Some(p)) => p,
-        (None, None) => zone_or_default(None, country),
+        (None, None) => zone_or_default(None, country.as_deref()),
     }
 }
 

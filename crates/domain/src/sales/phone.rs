@@ -75,6 +75,23 @@ fn without_trunk_zero(raw: &str) -> Option<String> {
     None
 }
 
+/// The country of a number in E.164 form (ISO code), when it settles one: the number's own
+/// country, else, for a number the library cannot place, its dialling plan's main country (`+1`
+/// the US, `+61` Australia, `+91` India, `+44` the UK).
+pub fn country_of_phone(e164: &str) -> Option<&'static str> {
+    let e = e164.trim();
+    if let Ok(p) = parse_phone(e, None)
+        && let Some(c) = p.country_str()
+        && let Some((code, _)) = ZONES.iter().find(|(code, _)| *code == c)
+    {
+        return Some(code);
+    }
+    [("+91", "IN"), ("+61", "AU"), ("+44", "GB"), ("+1", "US")]
+        .iter()
+        .find(|(prefix, _)| e.starts_with(prefix))
+        .map(|(_, c)| *c)
+}
+
 /// IANA zone for an ISO country code; the most populous zone when the country has several.
 pub fn zone_for_country(country: &str) -> Option<&'static str> {
     let c = country.trim().to_ascii_uppercase();

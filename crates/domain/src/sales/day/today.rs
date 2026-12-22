@@ -146,6 +146,25 @@ fn hm(h: u32, m: u32) -> NaiveTime {
     NaiveTime::from_hms_opt(h, m, 0).unwrap_or(NaiveTime::MIN)
 }
 
+/// Studio setting "test.calling_hours_off": calling hours are not kept (nothing is held back,
+/// Call never asks). Only the browser tests' fixture (`/api/dev/sales/fixture`, a test build)
+/// writes it, so a test passes whatever the hour; no screen or route of a release sets it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct CallingHoursOff(pub bool);
+
+pub struct CallingHoursOffKey;
+impl crate::sales::settings::SettingKey for CallingHoursOffKey {
+    const KEY: &'static str = "test.calling_hours_off";
+    type Value = CallingHoursOff;
+}
+
+/// Is the next thing to do with a lead a call? Not for a reply waiting for an answer, nor a next
+/// action to email or WhatsApp: calling hours hold back calls only.
+pub fn is_call(key: SectionKey, follow_up_action: Option<&str>) -> bool {
+    key != SectionKey::Replied && follow_up_action.is_none_or(|a| a == "call")
+}
+
 /// When a lead in `zone` can next be called: `None` while it is inside calling hours there now,
 /// else the next 9:00 in their time (today when it is still early there, else tomorrow).
 pub fn calls_from(now: DateTime<Utc>, zone: Tz) -> Option<DateTime<Utc>> {
@@ -203,6 +222,15 @@ mod tests {
     }
 
     #[test]
+    fn only_a_call_is_held_back() {
+        assert!(is_call(SectionKey::Fresh, None));
+        assert!(is_call(SectionKey::Due, Some("call")));
+        assert!(!is_call(SectionKey::Due, Some("email")));
+        assert!(!is_call(SectionKey::Timed, Some("whatsapp")));
+        assert!(!is_call(SectionKey::Replied, None));
+    }
+
+    #[test]
     fn calling_hours_hold_a_lead_outside_9_to_19_their_time() {
         use chrono::TimeZone;
         let london: Tz = "Europe/London".parse().unwrap();
@@ -256,6 +284,39 @@ mod tests {
             "Australia/Sydney"
         );
         assert_eq!(lead_zone(None, None, None).name(), "Asia/Kolkata");
+    }
+
+    #[test]
+    fn a_lead_with_no_country_takes_its_numbers_countrys_zone() {
+        use crate::sales::day::lead_zone;
+        // No country known: the main number's country, not India.
+        assert_eq!(
+            lead_zone(None, None, Some("+447400123456")).name(),
+            "Europe/London"
+        );
+        assert_eq!(
+            lead_zone(None, Some(" "), Some("+971501234567")).name(),
+            "Asia/Dubai"
+        );
+        // A US number and no country: its area code.
+        assert_eq!(
+            lead_zone(None, None, Some("+14155550100")).name(),
+            "America/Los_Angeles"
+        );
+        // An area code only counts for a number of the lead's own country.
+        assert_eq!(
+            lead_zone(None, Some("IN"), Some("+14155550100")).name(),
+            "Asia/Kolkata"
+        );
+        assert_eq!(
+            lead_zone(None, Some("AU"), Some("+14155550100")).name(),
+            "Australia/Sydney"
+        );
+        // A Canadian lead with a US number shares the plan: the area code counts.
+        assert_eq!(
+            lead_zone(None, Some("CA"), Some("+14155550100")).name(),
+            "America/Los_Angeles"
+        );
     }
 
     #[test]

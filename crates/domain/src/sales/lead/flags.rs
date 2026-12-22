@@ -79,31 +79,49 @@ pub fn rep_flags(rep: &RepStats, team: &TeamStats, rules: &BoardRules) -> Vec<Re
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Alert {
-    /// Fresh leads cover fewer working days than the rules want.
-    FreshLeadsLow { days_left: u32, left: u32 },
+    /// Fresh leads cover fewer working days than the rules want: one alert per market (22 Dec
+    /// 2026), `left` that market's fresh leads against its SDRs' targets. `market` null: the
+    /// whole team's pool (no SDR has a market).
+    FreshLeadsLow {
+        days_left: u32,
+        left: u32,
+        market: Option<crate::sales::market::Market>,
+    },
     /// Leads out of tries wait for review.
     ParkedWaiting { count: u32 },
     /// The WhatsApp number's rating fell to yellow or red.
     NumberRatingDropped { rating: String },
 }
 
-/// The alerts: `pool` fresh leads left, `team_daily_target` people a day for the whole team,
-/// `parked` leads waiting, the number's health.
+/// A market's fresh pool against the targets of the SDRs who draw on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct FreshPool {
+    /// Null: the whole team's (no SDR has a market).
+    pub market: Option<crate::sales::market::Market>,
+    /// Fresh leads left in the pool.
+    pub left: u32,
+    /// People a day its SDRs (not away today) are to be given.
+    pub daily_target: u32,
+}
+
+/// The alerts: each market's fresh `pools`, `parked` leads waiting, the number's health.
 pub fn alerts(
-    pool: u32,
-    team_daily_target: u32,
+    pools: &[FreshPool],
     parked: u32,
     health: &NumberHealth,
     rules: &BoardRules,
 ) -> Vec<Alert> {
     let mut out = Vec::new();
-    if let Some(days_left) = pool.checked_div(team_daily_target)
-        && days_left < u32::from(rules.fresh_days)
-    {
-        out.push(Alert::FreshLeadsLow {
-            days_left,
-            left: pool,
-        });
+    for p in pools {
+        if let Some(days_left) = p.left.checked_div(p.daily_target)
+            && days_left < u32::from(rules.fresh_days)
+        {
+            out.push(Alert::FreshLeadsLow {
+                days_left,
+                left: p.left,
+                market: p.market,
+            });
+        }
     }
     if parked > 0 {
         out.push(Alert::ParkedWaiting { count: parked });
@@ -247,16 +265,50 @@ mod tests {
 
     #[test]
     fn fresh_leads_low_when_under_five_days_of_targets() {
-        let got = alerts(310, 80, 0, &NumberHealth::default(), &rules());
+        let got = alerts(&team(310, 80), 0, &NumberHealth::default(), &rules());
         assert_eq!(
             got,
             vec![Alert::FreshLeadsLow {
                 days_left: 3,
-                left: 310
+                left: 310,
+                market: None
             }]
         );
         // Exactly five days is enough.
-        assert!(alerts(400, 80, 0, &NumberHealth::default(), &rules()).is_empty());
+        assert!(alerts(&team(400, 80), 0, &NumberHealth::default(), &rules()).is_empty());
+    }
+
+    #[test]
+    fn each_market_is_low_on_its_own() {
+        use crate::sales::market::Market;
+        let pools = [
+            FreshPool {
+                market: Some(Market::India),
+                left: 5000,
+                daily_target: 80,
+            },
+            FreshPool {
+                market: Some(Market::International),
+                left: 20,
+                daily_target: 10,
+            },
+        ];
+        assert_eq!(
+            alerts(&pools, 0, &NumberHealth::default(), &rules()),
+            vec![Alert::FreshLeadsLow {
+                days_left: 2,
+                left: 20,
+                market: Some(Market::International)
+            }]
+        );
+    }
+
+    fn team(left: u32, daily_target: u32) -> [FreshPool; 1] {
+        [FreshPool {
+            market: None,
+            left,
+            daily_target,
+        }]
     }
 
     #[test]
@@ -265,9 +317,9 @@ mod tests {
             rating: Some("GREEN".into()),
             checked_at: None,
         };
-        assert!(alerts(5000, 80, 0, &health, &rules()).is_empty());
+        assert!(alerts(&team(5000, 80), 0, &health, &rules()).is_empty());
         // No targets at all: nothing to run out of.
-        assert!(alerts(0, 0, 0, &health, &rules()).is_empty());
+        assert!(alerts(&team(0, 0), 0, &health, &rules()).is_empty());
     }
 
     #[test]
@@ -277,14 +329,17 @@ mod tests {
             checked_at: None,
         };
         assert_eq!(
-            alerts(5000, 80, 0, &with("RED"), &rules()),
+            alerts(&team(5000, 80), 0, &with("RED"), &rules()),
             vec![Alert::NumberRatingDropped {
                 rating: "RED".into()
             }]
         );
-        assert_eq!(alerts(5000, 80, 0, &with("YELLOW"), &rules()).len(), 1);
-        assert!(alerts(5000, 80, 0, &with("GREEN"), &rules()).is_empty());
-        let parked = alerts(5000, 80, 46, &with("GREEN"), &rules());
+        assert_eq!(
+            alerts(&team(5000, 80), 0, &with("YELLOW"), &rules()).len(),
+            1
+        );
+        assert!(alerts(&team(5000, 80), 0, &with("GREEN"), &rules()).is_empty());
+        let parked = alerts(&team(5000, 80), 46, &with("GREEN"), &rules());
         assert_eq!(parked, vec![Alert::ParkedWaiting { count: 46 }]);
     }
 
