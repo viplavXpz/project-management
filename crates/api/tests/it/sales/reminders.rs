@@ -279,19 +279,33 @@ async fn a_meeting_with_no_link_uses_the_other_template(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn an_unapproved_template_is_skipped_with_its_reason(pool: PgPool) {
+async fn an_unapproved_template_is_skipped_quietly_until_switched_on(pool: PgPool) {
     let r = booked(pool).await;
+    // WhatsApp alone, so nothing else writes on the lead.
+    sqlx::query("delete from app.sales_meeting_reminders where channel = 'email'")
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    let last_activity = async || -> Option<DateTime<Utc>> {
+        sqlx::query_scalar("select last_activity_at from app.sales_people where id = $1")
+            .bind(r.anita.as_uuid())
+            .fetch_one(&r.g.h.db.admin)
+            .await
+            .unwrap()
+    };
+    let before = last_activity().await;
     run_at(&r.g, three_days_before()).await;
     assert!(r.g.h.wa.named_templates().is_empty());
-    assert_eq!(mails(&r.g).len(), 1, "email still goes");
     assert_eq!(
         reasons(&r.g, "skipped").await,
         ["the WhatsApp template meeting_reminder is not approved yet"]
     );
-    assert!(activity(&r.g, r.anita).await.contains(
-        &"Meeting reminder not sent on WhatsApp (the WhatsApp template meeting_reminder is not approved yet)"
-            .to_string()
-    ));
+    assert!(activity(&r.g, r.anita).await.is_empty());
+    assert_eq!(last_activity().await, before);
+    // Approved since: the meeting already booked gets the ones still to come.
+    approve(&r.g).await;
+    run_at(&r.g, on_the_day()).await;
+    assert_eq!(r.g.h.wa.named_templates().len(), 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

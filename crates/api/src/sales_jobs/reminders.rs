@@ -119,10 +119,20 @@ impl Job {
         people::hint_person(c, ctx.studio, self.owner, self.person).await
     }
 
+    /// Not sent, with the reason kept on the reminder only.
+    async fn skip_quietly(
+        &self,
+        c: &mut PgConnection,
+        ctx: &JobCtx,
+        why: &str,
+    ) -> Result<(), sqlx::Error> {
+        tracing::info!(reminder = %self.row.id, reason = why, "meeting reminder skipped");
+        reminders::set_state(c, self.row.id, "skipped", Some(why), ctx.now).await
+    }
+
     /// Not sent, and nothing is wrong: the reason on the Activity.
     async fn skip(&self, c: &mut PgConnection, ctx: &JobCtx, why: &str) -> Result<(), sqlx::Error> {
-        tracing::info!(reminder = %self.row.id, reason = why, "meeting reminder skipped");
-        reminders::set_state(c, self.row.id, "skipped", Some(why), ctx.now).await?;
+        self.skip_quietly(c, ctx, why).await?;
         let summary = format!("Meeting reminder not sent {} ({why})", self.channel.words());
         self.note(
             c,
@@ -302,20 +312,14 @@ async fn prepare(
             } else {
                 WA_TEMPLATE_NO_LINK
             };
-            let Some(t) = wa_templates::list(c, false)
-                .await?
-                .into_iter()
-                .find(|t| t.name == name)
-            else {
-                let why = format!("the WhatsApp template {name} is not in Settings");
-                job.skip(c, ctx, &why).await?;
+            // Not set up or not approved by Meta yet: noted on the reminder alone, or every
+            // meeting would fill the Activity until it is. Rows still to come are checked again
+            // when due, so they go once the template is switched on.
+            let Some(t) = wa_templates::active_by_name(c, name).await? else {
+                let why = format!("the WhatsApp template {name} is not approved yet");
+                job.skip_quietly(c, ctx, &why).await?;
                 return Ok(Go::Nothing);
             };
-            if !t.active {
-                let why = format!("the WhatsApp template {name} is not approved yet");
-                job.skip(c, ctx, &why).await?;
-                return Ok(Go::Nothing);
-            }
             let phones = people::phones(c, person_id).await?;
             let Some(main) = phones.iter().find(|p| p.is_main && p.valid) else {
                 if phones.is_empty() {
