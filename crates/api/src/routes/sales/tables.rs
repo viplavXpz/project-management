@@ -397,7 +397,7 @@ async fn choices(
             "Booked by"
         };
         return Err(invalid_filter(&format!(
-            "{what} is only for the sales lead."
+            "{what} is only for the sales manager."
         )));
     }
     let out = with_user_read_only(&state.db, p.user_id, async |c| {

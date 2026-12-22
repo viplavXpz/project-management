@@ -49,7 +49,7 @@ export function nextStep(
 		}
 	}
 	const on = p.follow_up_on;
-	if (!on) return p.status === 'UNKNOWN' && !(p.tries && p.tries > 0) ? 'First call' : p.statusName;
+	if (!on) return (p.status === 'FU' || p.status === 'UNKNOWN') && !(p.tries && p.tries > 0) ? 'First call' : p.statusName;
 	const time = p.follow_up_time ? clock(p.follow_up_time) : '';
 	const when = on === ctx.today ? 'today' : `on ${dayText(on)}`;
 	if (p.status === 'NR' && p.tries && p.tries_max) {

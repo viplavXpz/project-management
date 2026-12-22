@@ -62,7 +62,7 @@ describe('sales roles in the invite dialog', () => {
 	];
 	const sales = [
 		{ id: 's1', name: 'Sales rep' },
-		{ id: 's2', name: 'Sales lead' }
+		{ id: 's2', name: 'Sales manager' }
 	];
 
 	it('come after the studio roles and are marked as sales only', () => {
@@ -70,7 +70,7 @@ describe('sales roles in the invite dialog', () => {
 			{ value: 'a', label: 'Admin' },
 			{ value: 'r', label: 'Artist' },
 			{ value: 's1', label: 'Sales rep', hint: 'Sales only' },
-			{ value: 's2', label: 'Sales lead', hint: 'Sales only' }
+			{ value: 's2', label: 'Sales manager', hint: 'Sales only' }
 		]);
 	});
 

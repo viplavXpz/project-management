@@ -8,7 +8,7 @@ const lead = role('l', 'Lead Artist', 'studio');
 const artist = role('r', 'Artist', 'studio');
 const free = role('f', 'Freelancer', 'studio');
 const rep = role('sr', 'Sales rep', 'sales');
-const slead = role('sl', 'Sales lead', 'sales');
+const slead = role('sl', 'Sales manager', 'sales');
 const client = role('c', 'Client viewer', 'studio', 'client');
 const all = [admin, lead, artist, free, rep, slead, client];
 const names = (xs: { label: string }[]) => xs.map((x) => x.label);
@@ -16,7 +16,7 @@ const names = (xs: { label: string }[]) => xs.map((x) => x.label);
 describe('personRoleChoices', () => {
 	it('a studio person is offered studio and sales roles, in one list', () => {
 		const out = personRoleChoices(all, { role_id: 'r', is_freelancer: false }, () => true);
-		expect(names(out)).toEqual(['Admin', 'Lead Artist', 'Artist', 'Freelancer', 'Sales rep', 'Sales lead']);
+		expect(names(out)).toEqual(['Admin', 'Lead Artist', 'Artist', 'Freelancer', 'Sales rep', 'Sales manager']);
 		expect(out.find((o) => o.value === 'sr')).toMatchObject({ label: 'Sales rep' });
 	});
 	it('a sales person is offered the same list and their own role stays in it', () => {
@@ -30,7 +30,7 @@ describe('personRoleChoices', () => {
 	});
 	it('roles beyond the viewer are left out, except the person\'s current one', () => {
 		const out = personRoleChoices(all, { role_id: 'a', is_freelancer: false }, (id) => id !== 'a' && id !== 'l');
-		expect(names(out)).toEqual(['Admin', 'Artist', 'Freelancer', 'Sales rep', 'Sales lead']);
+		expect(names(out)).toEqual(['Admin', 'Artist', 'Freelancer', 'Sales rep', 'Sales manager']);
 	});
 	it('client roles are never offered', () => {
 		expect(names(personRoleChoices(all, { role_id: 'r', is_freelancer: false }, () => true))).not.toContain('Client viewer');

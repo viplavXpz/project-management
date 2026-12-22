@@ -88,7 +88,7 @@ describe('rounds_used_line', () => {
 			round_mode: 'milestone',
 			step_rounds: [{ milestone_id: 'm1', rounds_used: 3, extra_rounds: 1 }]
 		};
-		expect(roundsUsedLine(p, { m1: 'Look' })).toBe('Review rounds: 2 on each review step (Look 2 of 2 + 1 extra)');
-		expect(roundsUsedLine({ ...p, step_rounds: [] })).toBe('Review rounds: 2 on each review step');
+		expect(roundsUsedLine(p, { m1: 'Look' })).toBe('Review rounds: 2 on each review milestone (Look 2 of 2 + 1 extra)');
+		expect(roundsUsedLine({ ...p, step_rounds: [] })).toBe('Review rounds: 2 on each review milestone');
 	});
 });

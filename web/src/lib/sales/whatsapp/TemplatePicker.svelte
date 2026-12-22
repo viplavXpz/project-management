@@ -26,7 +26,7 @@
 
 <div class="picker" data-testid="wa-templates">
 	{#if templates.length === 0}
-		<p class="muted">There are no templates yet. Ask the sales lead to add one.</p>
+		<p class="muted">There are no templates yet. Ask the sales manager to add one.</p>
 	{/if}
 	<ul>
 		{#each templates as t (t.name)}

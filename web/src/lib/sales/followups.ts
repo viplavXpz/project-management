@@ -34,7 +34,7 @@ export const FOLLOW_UP_WA_MESSAGES: Record<string, string> = {
 	opted_out: 'This person has opted out of WhatsApp.',
 	do_not_contact: 'This person is marked do not contact.',
 	no_main_number: 'This person has no main number for WhatsApp.',
-	unknown_template: 'The follow-up template is switched off. Ask the sales lead to choose another.',
+	unknown_template: 'The follow-up template is switched off. Ask the sales manager to choose another.',
 	claim_first: 'Claim this lead in Inbox first.',
 	provider_refused: 'WhatsApp did not take the message. Try again later.'
 };

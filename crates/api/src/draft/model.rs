@@ -108,7 +108,7 @@ pub fn draft_tool() -> ToolSpec {
                     }
                 },
                 "round_limit": { "type": "integer", "description": "Review rounds, only when the person said." },
-                "round_mode": { "type": "string", "enum": ["project", "milestone"], "description": "Whether the review rounds are shared across the project or given to each review step, only when the person said." },
+                "round_mode": { "type": "string", "enum": ["project", "milestone"], "description": "Whether the review rounds are shared across the project or given to each review milestone, only when the person said." },
                 "feedback_send_mode": { "type": "string", "enum": ["any_member", "client_lead_only"], "description": "Who at the client sends feedback, only when the person said." },
                 "share_by": { "type": "string", "enum": ["artist", "lead"], "description": "Who shares review versions with the client, only when the person said." },
                 "qc_required": { "type": "boolean", "description": "Sharing waits for a colleague's QC, only when the person said." },
@@ -263,7 +263,7 @@ pub async fn studio_facts(c: &mut PgConnection, today: NaiveDate) -> Result<Stri
     out.push_str(&format!(
         "Usual settings: {rounds} review rounds {}, feedback from {}, {} share review versions, {}.\n",
         if round_mode == "milestone" {
-            "on each review step"
+            "on each review milestone"
         } else {
             "shared across the project"
         },

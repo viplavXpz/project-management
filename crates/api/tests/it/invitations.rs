@@ -2717,7 +2717,7 @@ async fn the_sales_roles_offered_are_the_ones_the_inviter_may_give(pool: PgPool)
     let res = get_as(h, uri, &w.asha_s).await;
     assert_eq!(res.status(), StatusCode::OK);
     let all = body_json(res).await;
-    assert_eq!(names(&all), ["Sales rep", "Sales lead"]);
+    assert_eq!(names(&all), ["Sales rep", "Sales manager"]);
     assert_eq!(all["roles"][0]["id"], h.roles.sales_rep.to_string());
     assert_eq!(all["roles"][0]["builtin_key"], "sales_rep");
 

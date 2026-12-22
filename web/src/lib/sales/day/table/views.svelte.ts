@@ -34,7 +34,7 @@ const WORDS: Record<string, string> = {
 	name_taken: 'You already have a view with that name.',
 	invalid_name: 'Give the view a name of up to 60 characters.',
 	too_many_views: 'That is as many views as can be kept. Delete one first.',
-	forbidden: 'Only the sales lead can do that.',
+	forbidden: 'Only the sales manager can do that.',
 	not_found: 'That view is gone.'
 };
 

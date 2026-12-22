@@ -12,6 +12,6 @@ describe('Email the brochure (review, 17 Dec)', () => {
 			why: 'Add the brochure PDF in Sales settings > Email templates',
 			href: BROCHURE_SETTINGS_HREF
 		});
-		expect(emailBrochure({}, false)).toEqual({ ready: false, why: 'No brochure PDF yet. Ask the sales lead to add it.', href: null });
+		expect(emailBrochure({}, false)).toEqual({ ready: false, why: 'No brochure PDF yet. Ask the sales manager to add it.', href: null });
 	});
 });

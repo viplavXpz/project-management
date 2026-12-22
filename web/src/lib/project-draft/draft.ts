@@ -489,9 +489,9 @@ export function candidateHint(c: DraftCandidate, row: number, rowStart: string |
 }
 
 /** The settings as one short line each, in the order the screen lists them. */
-/** "3 review rounds included" (shared across the project) or "2 review rounds on each review step". */
+/** "3 review rounds included" (shared across the project) or "2 review rounds on each review milestone". */
 export function roundsSetting(limit: number, mode?: string | null): string {
-	if (mode === 'milestone') return limit === 0 ? 'No review rounds on any review step' : `${plural(limit, 'review round')} on each review step`;
+	if (mode === 'milestone') return limit === 0 ? 'No review rounds on any review milestone' : `${plural(limit, 'review round')} on each review milestone`;
 	return limit === 0 ? 'No review rounds included' : `${plural(limit, 'review round')} included`;
 }
 

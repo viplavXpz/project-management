@@ -350,9 +350,9 @@ pub fn person_plan(
             .unwrap_or_else(|| "No name".to_owned());
     }
     let (status, status_unknown_code) = match p.status.as_deref() {
-        None => ("UNKNOWN".to_owned(), false),
+        None => ("FU".to_owned(), false),
         Some(code) if lookups.statuses.contains_key(code) => (code.to_owned(), false),
-        Some(_) => ("UNKNOWN".to_owned(), true),
+        Some(_) => ("FU".to_owned(), true),
     };
     let lane = lookups
         .statuses

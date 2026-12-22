@@ -85,7 +85,7 @@ async fn ux_world_builds_every_person_and_the_rows_the_counts_read(pool: PgPool)
         ("artist", "Artist"),
         ("freelancer", "Freelancer"),
         ("client", "Client lead"),
-        ("sales_lead", "Sales lead"),
+        ("sales_lead", "Sales manager"),
         ("rep", "Sales rep"),
     ];
     for (key, role) in roles {

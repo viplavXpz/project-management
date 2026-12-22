@@ -553,9 +553,9 @@ fn moved(row: &MappedRow, p: &ExistingPerson) -> bool {
 
 fn status_would_change(row: &MappedRow, p: &ExistingPerson) -> bool {
     match row.status.as_deref() {
-        // A row that says RE is a repeat by its own word; UNKNOWN says nothing. Neither changes
-        // a status.
-        None | Some("RE") | Some("UNKNOWN") => false,
+        // A row that says RE is a repeat by its own word; FU (and the old UNKNOWN) only says
+        // the lead is fresh. Neither changes a status.
+        None | Some("RE") | Some("FU") | Some("UNKNOWN") => false,
         Some(s) => s != p.status,
     }
 }
@@ -738,6 +738,18 @@ mod tests {
             decide(&row("Ravi", Some("r@x.example"), Some("+919876500000")), &i),
             Match::New
         );
+    }
+
+    #[test]
+    fn a_fresh_status_in_the_file_changes_nothing() {
+        let p = person(1, "Anita Rao", Some("a@x.example"), None, "CB");
+        let mut r = row("Anita Rao", Some("a@x.example"), None);
+        for says_nothing in ["FU", "UNKNOWN", "RE"] {
+            r.status = Some(says_nothing.into());
+            assert!(!status_would_change(&r, &p), "{says_nothing}");
+        }
+        r.status = Some("NI".into());
+        assert!(status_would_change(&r, &p));
     }
 
     #[test]

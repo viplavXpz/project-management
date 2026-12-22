@@ -614,7 +614,9 @@ async fn an_import_reads_the_shown_code_first_then_the_key(pool: PgPool) {
                Anil One,98765 00201,rb,2026-12-20\n\
                Anil Two,98765 00202,CB,\n\
                Anil Three,98765 00203,Call back,2026-12-20\n\
-               Anil Four,98765 00204,Whatever,\n";
+               Anil Four,98765 00204,Whatever,\n\
+               Anil Five,98765 00205,NEW,\n\
+               Anil Six,98765 00206,,\n";
     let v = l
         .import("statuses.csv", csv.as_bytes().to_vec(), "Codes", false)
         .await;
@@ -632,7 +634,28 @@ async fn an_import_reads_the_shown_code_first_then_the_key(pool: PgPool) {
     assert_eq!(status("Anil One").await, "CB");
     assert_eq!(status("Anil Two").await, "CB2");
     assert_eq!(status("Anil Three").await, "CB");
-    assert_eq!(status("Anil Four").await, "UNKNOWN");
+    // A code nobody knows, "New lead" and an empty cell all start at FU.
+    for name in ["Anil Four", "Anil Five", "Anil Six"] {
+        assert_eq!(status(name).await, "FU", "{name}");
+    }
+    // Only the unrecognised one says so on the lead.
+    let notes: Vec<(String, String)> = sqlx::query_as(
+        "select p.name, t.summary from app.sales_timeline t \
+         join app.sales_people p on p.id = t.person_id \
+         where t.kind = 'note' and t.summary like 'The file''s status%'",
+    )
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        notes,
+        [(
+            "Anil Four".to_string(),
+            "The file's status \"Whatever\" was not recognised, so this lead starts as \
+             Fresh Unqualified Lead."
+                .to_string()
+        )]
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
