@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { groupByMarket, misfitLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
+import { groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -140,5 +140,14 @@ describe("each market's fresh pool", () => {
 		expect(poolsInOrder(pools).map(poolLine)).toEqual(['India: 240 fresh leads, 60 a day', 'International: 12 fresh leads, 20 a day']);
 		expect(poolLine({ market: 'india', left: 1, daily_target: 0 })).toBe('India: 1 fresh lead');
 		expect(poolsInOrder(undefined)).toEqual([]);
+	});
+});
+
+describe('Lead preferences outside the market', () => {
+	it('are counted and named for the sales manager', () => {
+		expect(outsidePrefsLine([{ name: 'Ravi Rep' }, { name: 'Rina Rep' }])).toBe('2 SDRs have Lead preferences outside their market: Ravi Rep, Rina Rep');
+		expect(outsidePrefsLine([{ name: 'Ravi Rep' }])).toBe('1 SDR has Lead preferences outside their market: Ravi Rep');
+		expect(outsidePrefsLine([])).toBe('');
+		expect(outsidePrefsLine(undefined)).toBe('');
 	});
 });

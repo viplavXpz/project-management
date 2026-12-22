@@ -38,12 +38,15 @@ export function listsInMarket(
 	return { kept, dropped };
 }
 
-/** What the dialog says when Lead preferences outside the SDR's market were taken out (a saved
- *  day can then be saved again): "United Arab Emirates was taken out: not in India". */
-export function droppedText(names: string[], choice: MarketChoice): string {
+/** What the dialog says of saved Lead preferences outside the SDR's market: "United Arab
+ *  Emirates is outside India: kept as it was. Remove it if it's no longer needed." */
+export function outsideText(names: string[], choice: MarketChoice): string {
 	if (names.length === 0 || (choice !== 'india' && choice !== 'international')) return '';
-	const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-	return `${list} ${names.length === 1 ? 'was' : 'were'} taken out: not in ${marketLabel(choice)}`;
+	const one = names.length === 1;
+	const list = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+	return one
+		? `${list} is outside ${marketLabel(choice)}: kept as it was. Remove it if it's no longer needed.`
+		: `${list} are outside ${marketLabel(choice)}: kept as they were. Remove them if they're no longer needed.`;
 }
 
 /** The toast after a save; says so when fresh leads went back to the old market's pool. */

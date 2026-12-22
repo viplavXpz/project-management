@@ -10,7 +10,7 @@
 	import HandOverDialog from '$lib/sales/day/HandOverDialog.svelte';
 	import AlertList from '$lib/sales/lead/AlertList.svelte';
 	import TeamBoard from '$lib/sales/lead/TeamBoard.svelte';
-	import { makeThrottle, misfitLine, poolLine, poolsInOrder, sdrsWithoutMarket, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
+	import { makeThrottle, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
@@ -125,6 +125,11 @@
 {/each}
 {#if misfits > 0}
 	<p class="warn" data-testid="market-misfits">{misfitLine(misfits)} <a href="/sales/people?f=market_fit:no">Check them</a></p>
+{/if}
+{#if outsidePrefsLine(board.preferences_outside_market)}
+	<p class="warn" data-testid="prefs-outside-market">
+		{outsidePrefsLine(board.preferences_outside_market)}. <a href="/settings/sales/team">Check them in Settings › Sales team</a>
+	</p>
 {/if}
 <TeamBoard reps={board.reps} pickupDays={(board as BoardResponse & { pickup_days?: number }).pickup_days} oncover={(id) => open(id, 'cover')} onmove={(id) => open(id, 'move')} />
 <CoverList covers={data.covers} onchanged={changed} />

@@ -23,7 +23,7 @@
 		WEEKDAYS,
 		countryChoices,
 		daySavedText,
-		droppedText,
+		outsideText,
 		keepCountries,
 		listsInMarket,
 		marketChoice,
@@ -48,19 +48,27 @@
 	let zone = $state('');
 	let countries = $state<string[]>([]);
 	let market = $state<MarketChoice>('');
-	const countryList = $derived(
-		countriesFor(market === 'none' || market === '' ? null : market, countryChoices(editing?.takes.countries ?? []))
-	);
+	const marketOf = (m: MarketChoice) => (m === 'india' || m === 'international' ? m : null);
+	/** The countries the picker offers: the market's, and any saved one outside it, still chosen,
+	 *  so it can be seen and removed (the server keeps a saved one; it refuses only a new one). */
+	const countryList = $derived.by(() => {
+		const all = countryChoices(editing?.takes.countries ?? []);
+		const inMarket = countriesFor(marketOf(market), all);
+		const kept = all.filter((c) => countries.includes(c.value) && !inMarket.includes(c));
+		return [...inMarket, ...kept];
+	});
 	let away = $state<{ from: string; to: string }[]>([]);
 	let awayFrom = $state('');
 	let awayTo = $state('');
 
-	/** Lead preferences outside the market, taken out: said under the countries (review, 23 Dec:
-	 *  a country the picker no longer offers could neither be seen nor removed, and the day
-	 *  could not be saved). */
-	let droppedCountries = $state<string[]>([]);
-	let droppedLists = $state<string[]>([]);
-	const dropped = $derived(droppedText([...droppedCountries, ...droppedLists], market));
+	/** Lead preferences saved before they were outside the SDR's market (review, 23 Dec): kept as
+	 *  they were, and said, so the manager decides. */
+	let outsideLists = $state<string[]>([]);
+	const outsideCountries = $derived(
+		(editing?.takes.countries ?? []).filter((c) => countries.includes(c) && keepCountries(market, [c]).length === 0).map((c) => countryNameOf(c) || c)
+	);
+	const outside = $derived(outsideText([...outsideCountries, ...outsideLists], market));
+	let listsAsked = 0;
 
 	export function edit(r: RepView) {
 		editing = r;
@@ -73,47 +81,32 @@
 		awayFrom = '';
 		awayTo = '';
 		message = '';
-		droppedCountries = [];
-		droppedLists = [];
-		held = new Set();
-		fitMarket(r.takes.countries);
+		outsideLists = [];
+		readLists();
 		editOpen = true;
 	}
 
 	function chooseMarket(m: MarketChoice) {
 		market = m;
-		fitMarket(countries);
+		readLists();
 	}
 
-	/** Every country the dialog has held since it opened: what a market leaves out is said. */
-	let held = new Set<string>();
-	let listsAsked = 0;
-
-	/** Lead preferences narrow only within the market: what does not fit is taken out, and said. */
-	function fitMarket(from: string[]) {
-		for (const c of from) held.add(c);
-		countries = keepCountries(market, from);
-		droppedCountries = [...held].filter((c) => keepCountries(market, [c]).length === 0).map((c) => countryNameOf(c) || c);
+	/** The names of the saved lists outside the chosen market. */
+	function readLists() {
 		const r = editing;
-		if (!r) return;
-		const mine = ++listsAsked;
-		void listsIn(r.takes.list_ids).then((l) => {
-			if (mine === listsAsked) droppedLists = l.dropped;
-		});
-	}
-
-	/** The lists in Lead preferences that are in the market; as they are when they cannot be read. */
-	async function listsIn(ids: string[]): Promise<{ kept: string[]; dropped: string[] }> {
 		const choice = market;
-		if (ids.length === 0 || (choice !== 'india' && choice !== 'international')) return { kept: ids, dropped: [] };
-		try {
-			const res = await api(fetch, '/api/sales/lists');
-			if (!res.ok) return { kept: ids, dropped: [] };
-			const lists = ((await res.json()) as { items: { id: string; name?: string | null; market?: Market | null }[] }).items;
-			return listsInMarket(choice, ids, lists);
-		} catch {
-			return { kept: ids, dropped: [] };
+		const mine = ++listsAsked;
+		if (!r || r.takes.list_ids.length === 0 || !marketOf(choice)) {
+			outsideLists = [];
+			return;
 		}
+		void api(fetch, '/api/sales/lists')
+			.then(async (res) => {
+				if (!res.ok) return;
+				const lists = ((await res.json()) as { items: { id: string; name?: string | null; market?: Market | null }[] }).items;
+				if (mine === listsAsked) outsideLists = listsInMarket(choice, r.takes.list_ids, lists).dropped;
+			})
+			.catch(() => {});
 	}
 
 	function addAway() {
@@ -136,13 +129,9 @@
 		const body = {
 			market: market === 'none' ? null : market,
 			day: { target: Number(target), working_days: [...days].sort((a, b) => a - b), time_zone: zone.trim() },
-			// Every save, not only a change of market: a day saved before markets may hold a country
-			// or list of the other one, and the server refuses it.
-			takes: {
-				...r.takes,
-				countries: keepCountries(market, countries),
-				list_ids: (await listsIn(r.takes.list_ids)).kept
-			},
+			// Saved Lead preferences outside the market go back as they were (the server keeps them;
+			// the picker offers no new one).
+			takes: { ...r.takes, countries: [...countries] },
 			away
 		};
 		type Saved = components['schemas']['RepDaySaved'];
@@ -230,7 +219,7 @@
 					placeholder="Type a country or code…"
 				/>{/snippet}
 		</Field>
-		{#if dropped}<p class="dropped" role="status" data-testid="prefs-dropped">{dropped}. Save to keep it so.</p>{/if}
+		{#if outside}<p class="dropped" role="status" data-testid="prefs-outside">{outside}</p>{/if}
 		<fieldset class="away">
 			<legend>Away</legend>
 			{#if away.length === 0}<p class="none">Not away.</p>{/if}

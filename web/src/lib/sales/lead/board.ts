@@ -225,3 +225,12 @@ export function poolsInOrder(pools: FreshPool[] | null | undefined): FreshPool[]
 	const rank = (m: FreshPool['market']) => (m === 'india' ? 0 : m === 'international' ? 1 : 2);
 	return [...(pools ?? [])].sort((a, b) => rank(a.market) - rank(b.market));
 }
+
+/** "2 SDRs have Lead preferences outside their market: Ravi Rep, Rina Rep" (kept from before
+ *  markets, for the sales manager to decide); '' when none. */
+export function outsidePrefsLine(refs: { name: string }[] | null | undefined): string {
+	const list = refs ?? [];
+	if (list.length === 0) return '';
+	const who = list.map((r) => r.name).join(', ');
+	return list.length === 1 ? `1 SDR has Lead preferences outside their market: ${who}` : `${list.length} SDRs have Lead preferences outside their market: ${who}`;
+}

@@ -3,7 +3,7 @@ import {
 	countryChoices,
 	daySavedText,
 	daysText,
-	droppedText,
+	outsideText,
 	keepCountries,
 	listsInMarket,
 	marketChoice,
@@ -100,12 +100,11 @@ describe("a rep's market in the day dialog", () => {
 });
 
 describe('Lead preferences outside the market', () => {
-	it('are taken out, and said, so the day can be saved', () => {
-		expect(droppedText(['United Arab Emirates'], 'india')).toBe('United Arab Emirates was taken out: not in India');
-		expect(droppedText(['India', 'Cold list'], 'international')).toBe('India and Cold list were taken out: not in International');
-		expect(droppedText(['A', 'B', 'C'], 'india')).toBe('A, B and C were taken out: not in India');
-		expect(droppedText([], 'india')).toBe('');
-		expect(droppedText(['A'], 'none')).toBe('');
+	it('saved ones are kept as they were, and said', () => {
+		expect(outsideText(['United Arab Emirates'], 'india')).toBe("United Arab Emirates is outside India: kept as it was. Remove it if it's no longer needed.");
+		expect(outsideText(['India', 'Cold list'], 'international')).toBe("India and Cold list are outside International: kept as they were. Remove them if they're no longer needed.");
+		expect(outsideText([], 'india')).toBe('');
+		expect(outsideText(['A'], 'none')).toBe('');
 	});
 
 	it('drop the lists of the other market, and keep a list that cannot be read', () => {
