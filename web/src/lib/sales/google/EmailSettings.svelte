@@ -36,6 +36,7 @@
 	import LinkedText from './LinkedText.svelte';
 	import { linkProblem } from './links';
 	import { templateMarketLabel, templateMarketOptions, type TemplateMarket } from '../market';
+	import { templateInUse } from '../other-market';
 	import { ACCEPT, UPLOAD_MESSAGES, fileHref, fileLabel, fileProblem } from './files';
 	import { INSERTS, SAMPLE, codesWithoutFallback, fillSample, normalizeCodes } from './template-codes';
 	import type { TemplateFile, TemplateRow } from './types';
@@ -52,6 +53,8 @@
 	let draft = $state<TemplateRow>(blank());
 	let before = '';
 	let message = $state('');
+	/** The server's refusal of the market chosen (the follow-up or a reminder uses the template). */
+	let marketError = $state('');
 	let attempt = $state(0);
 
 	const open = $derived(at !== null);
@@ -109,6 +112,7 @@
 		draft = $state.snapshot(i === -1 ? blank() : templates[i]) as TemplateRow;
 		before = JSON.stringify(editable(draft));
 		message = '';
+		marketError = '';
 		last = 'body';
 		at = i;
 	}
@@ -134,7 +138,7 @@
 	}
 
 	/** One template to the server, saved at once; the list comes back. The saved row, or null. */
-	async function put(t: TemplateRow, done: string): Promise<{ row: TemplateRow | null; error: string }> {
+	async function put(t: TemplateRow, done: string): Promise<{ row: TemplateRow | null; error: string; inUse?: string }> {
 		const body = {
 			templates: [
 				{
@@ -159,7 +163,10 @@
 				if (data) templates = tidy(data);
 			}
 		});
-		if (r.status !== 'ok') return { row: null, error: messageOf(r) };
+		if (r.status !== 'ok') {
+			const inUse = r.status === 'error' ? await templateInUse(r.res) : null;
+			return inUse ? { row: null, error: '', inUse } : { row: null, error: messageOf(r) };
+		}
 		const row = templates.find((x) => (t.id ? x.id === t.id : x.name === t.name.trim())) ?? null;
 		return { row, error: '' };
 	}
@@ -174,7 +181,12 @@
 			return;
 		}
 		const isNew = !draft.id;
-		const { row, error } = await put($state.snapshot(draft) as TemplateRow, 'Saved');
+		marketError = '';
+		const { row, error, inUse } = await put($state.snapshot(draft) as TemplateRow, 'Saved');
+		if (inUse) {
+			marketError = inUse;
+			return;
+		}
 		if (error) {
 			message = error;
 			attempt++;
@@ -294,8 +306,8 @@
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={draft.name} {...a.input} data-testid="email-name" />{/snippet}
 		</Field>
-		<Field label="For">
-			{#snippet children(a)}<Select value={draft.market ?? 'both'} options={templateMarketOptions()} onValueChange={(v) => (draft.market = v as TemplateMarket)} {...a.kit} testid="email-market" />{/snippet}
+		<Field label="For" error={marketError || undefined}>
+			{#snippet children(a)}<Select value={draft.market ?? 'both'} options={templateMarketOptions()} onValueChange={(v) => ((draft.market = v as TemplateMarket), (marketError = ''))} {...a.kit} testid="email-market" />{/snippet}
 		</Field>
 		<Field label="Subject" width="full">
 			{#snippet children(a)}<CodeEditor bind:this={subjectEd} bind:value={draft.subject} label="Subject" multiline={false} maxlength={300} onfocus={() => (last = 'subject')} {...a.input} testid="email-subject" />{/snippet}

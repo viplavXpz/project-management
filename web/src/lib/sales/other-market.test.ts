@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { confirmState } from '$lib/ui/confirm.svelte';
-import { giveAnyway, otherMarketAsked } from './other-market';
+import { giveAnyway, otherMarketAsked, templateInUse } from './other-market';
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
@@ -20,5 +20,15 @@ describe('the other-market question', () => {
 		confirmState.current!.resolve(true);
 		expect(await asked).toBe(true);
 		confirmState.current = null;
+	});
+});
+
+describe('a template in use', () => {
+	it("is the server's sentence for a 422 template_in_use only", async () => {
+		const said = 'The follow-up WhatsApp uses this template, so it stays for both markets.';
+		expect(await templateInUse(answer(422, { error: 'template_in_use', setting: 'follow_up', message: said }))).toBe(said);
+		expect(await templateInUse(answer(422, { error: 'template_in_use', setting: 'meeting_reminders' }))).toBe('A meeting reminder uses this template: it must stay for both markets.');
+		expect(await templateInUse(answer(422, { error: 'invalid_template' }))).toBeNull();
+		expect(await templateInUse(answer(200, {}))).toBeNull();
 	});
 });
