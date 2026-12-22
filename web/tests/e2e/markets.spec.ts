@@ -435,6 +435,12 @@ test('Numbers by SDR come in a section per market, and the team report says them
 	expect(lines.slice(abroad)).toContain('Rina Rep: 1 call, 0 answered, 0 meetings');
 	expect(lines.slice(abroad).some((l) => l.startsWith('International total: 1 call,'))).toBe(true);
 	expect(lines.at(-1)).toBe('Total: 2 calls, 0 answered, 0 meetings');
+
+	// Every team view is split by market, by week too, and its report can be copied.
+	await open(page, '/sales/numbers?by=week');
+	await expect(sections.filter({ hasText: /^India$/ })).toHaveCount(1);
+	await expect(sections.filter({ hasText: /^International$/ })).toHaveCount(1);
+	await expect(page.getByTestId('team-report-copy')).toBeVisible();
 });
 
 test('the Team board groups the SDRs by market', async ({ page }) => {
@@ -534,4 +540,32 @@ test("Move their leads: each market's leads go only to that market's takers, and
 	await expect(dialog).toHaveCount(0);
 	await expect(page.getByText(/Ravi Rep's 2 leads moved\. \d+ India leads? stayed: nobody chosen works India\./).first()).toBeVisible();
 	for (const p of cold) await expect.poll(async () => (await person(page, p.id)).owner_id).toBe(f.rep_b.id);
+});
+
+test('Lead preferences saved before a market change are kept, said in the day and on the Team page', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	const day = (market: string) => ({
+		day: { target: 50, working_days: [1, 2, 3, 4, 5], time_zone: 'Asia/Kolkata' },
+		takes: { countries: ['IN'] },
+		away: [],
+		market
+	});
+	let r = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, day('india'));
+	expect(r.status, r.text).toBe(200);
+	// Ravi moves to International: India stays in his Lead preferences, as it was.
+	r = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, day('international'));
+	expect(r.status, r.text).toBe(200);
+
+	await open(page, '/settings/sales/team');
+	await page.getByTestId('team-settings').getByRole('button', { name: 'More for Ravi Rep' }).click();
+	await page.getByRole('menuitem', { name: 'Change their day…' }).click();
+	const dialog = page.getByRole('dialog', { name: "Ravi Rep's day" });
+	await expect(dialog.getByTestId('prefs-outside')).toHaveText("India is outside International: kept as it was. Remove it if it's no longer needed.");
+	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toBeVisible();
+	// Saved unchanged, it is taken as it was.
+	await dialog.getByTestId('rep-save').click();
+	await expect(page.getByText(/Ravi Rep's day saved/).first()).toBeVisible();
+
+	await open(page, '/sales/team');
+	await expect(page.getByTestId('prefs-outside-market')).toContainText('Lead preferences outside their market: Ravi Rep');
 });
