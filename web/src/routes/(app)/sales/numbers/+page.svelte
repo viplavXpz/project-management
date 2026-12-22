@@ -41,6 +41,13 @@
 		go(Object.fromEntries(new URLSearchParams(query({ from, to, by }))));
 	}
 
+	/** This page with the rep's dashboard back on this week, whatever else is chosen. */
+	const thisWeek = $derived.by(() => {
+		const q = new URLSearchParams(page.url.search);
+		for (const k of ['day', 'period', 'pfrom', 'pto']) q.delete(k);
+		return `?${q}`;
+	});
+
 	function ondays(ask: { day?: string; period?: string; from?: string; to?: string }) {
 		if (ask.day) return go({ day: ask.day });
 		go({ period: ask.period ?? '', pfrom: ask.from ?? '', pto: ask.to ?? '' });
@@ -62,6 +69,7 @@
 	<MyNumbers numbers={data.rep} period={data.period} {ondays} />
 {:else if !team || data.repId}
 	<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
+	<p><a href={thisWeek} data-testid="numbers-this-week">Back to this week</a></p>
 {/if}
 
 {#if team}

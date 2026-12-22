@@ -92,7 +92,7 @@
 										{#if m.has_attachments}<span>· with a file</span>{/if}
 									</p>
 									<!-- Only what we sent is read for links; a received email shows as it came. -->
-									<p class="text">{#if m.direction === 'out'}<LinkedText text={m.body_text || m.snippet} />{:else}{m.body_text || m.snippet}{/if}</p>
+									<p class="text">{#if m.direction === 'out'}<LinkedText text={m.body_text || m.snippet} skipQuoted />{:else}{m.body_text || m.snippet}{/if}</p>
 								</li>
 							{/each}
 						</ol>

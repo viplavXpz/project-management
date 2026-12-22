@@ -437,3 +437,62 @@ async fn people_called_today_count_toward_the_target(pool_: PgPool) {
     run_jobs(&h).await;
     assert_eq!(owned(&h, w.rep_a).await, 3);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn outcomes_logged_without_a_call_count_toward_the_target(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 3 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3);
+    // Rep A logs an outcome on each without dialling from the portal (called from their phone).
+    h.clock.set(ist(TUE, 11, 0));
+    let mine: Vec<uuid::Uuid> =
+        sqlx::query_scalar("select id from app.sales_people where owner_id = $1")
+            .bind(w.rep_a.as_uuid())
+            .fetch_all(&h.db.admin)
+            .await
+            .unwrap();
+    for p in &mine {
+        let (status, body) = send(
+            &h,
+            Method::POST,
+            &format!("/api/sales/people/{p}/status"),
+            w.rep_a,
+            Some(json!({ "code": "NC" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // Opening Today asks for more, but three people were worked today: nobody more is given.
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_never_gets_more_than_the_target_in_a_day(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 3 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3);
+    // Someone takes all three away again (as a manager unassigning): the day's three are used.
+    sqlx::query("update app.sales_people set owner_id = null where owner_id = $1")
+        .bind(w.rep_a.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    h.clock.set(ist(TUE, 11, 0));
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 0);
+}

@@ -6001,6 +6001,11 @@ export interface components {
             reachable: number;
             /** Format: int64 */
             talk_s: number;
+            /**
+             * Format: int64
+             * @description Answered calls with a recorded talk time: what the average talk is over.
+             */
+            timed: number;
         };
         /** @description A call as the rep's browser follows it. */
         CallView: {

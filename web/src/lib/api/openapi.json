@@ -20362,7 +20362,8 @@
           "connected",
           "reachable",
           "people_reached",
-          "talk_s"
+          "talk_s",
+          "timed"
         ],
         "properties": {
           "calls": {
@@ -20387,6 +20388,11 @@
           "talk_s": {
             "type": "integer",
             "format": "int64"
+          },
+          "timed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Answered calls with a recorded talk time: what the average talk is over."
           }
         }
       },

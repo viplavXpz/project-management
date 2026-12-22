@@ -78,6 +78,7 @@
 	let adding = $state(false);
 	// "Booked by me": the leads this rep booked, now with the sales manager. Read only.
 	let booked = $state(false);
+	const NO_BOOKED_MATCH = 'No booked lead matches these filters.';
 	let triesMax = $state<number | null>(null);
 	let unsupported = $state<ReturnType<typeof toLegacyQuery>['unsupported']>([]);
 
@@ -510,6 +511,8 @@
 	{/snippet}
 </PageHeader>
 
+{#if booked}<p class="note booked" role="status">Leads you booked. You can open and read them, not change or call them.</p>{/if}
+
 <DataTable
 	rowNoun="lead"
 	{columns}
@@ -529,7 +532,8 @@
 	{menu}
 	{toolbar}
 	viewbar={changed ? viewbar : undefined}
-	emptyLine={q.trim() ? 'Nobody matches that search.' : booked ? 'No lead you booked yet.' : 'No leads yet.'}
+	emptyLine={booked ? (q.trim() ? NO_BOOKED_MATCH : 'No lead you booked yet.') : q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
+	filteredLine={booked ? NO_BOOKED_MATCH : undefined}
 >
 </DataTable>
 
@@ -571,7 +575,6 @@
 {/snippet}
 
 {#if note}<p class="note" role="status" data-testid="legacy-note">{note}</p>{/if}
-{#if booked}<p class="note" role="status">Leads you booked. You can open and read them, not change or call them.</p>{/if}
 
 <BulkBar
 	count={bulkCount}
@@ -603,5 +606,8 @@
 	.note {
 		margin: 0;
 		color: var(--text-2);
+	}
+	.booked {
+		margin-bottom: var(--space-3);
 	}
 </style>

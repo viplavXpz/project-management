@@ -33,6 +33,13 @@ describe('the countries a rep can take', () => {
 		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b)));
 	});
 
+	it('finds a country by the short name people type', () => {
+		const hint = (code: string) => countryChoices().find((c) => c.value === code)?.hint;
+		expect(hint('GB')).toBe('GB · UK');
+		expect(hint('AE')).toBe('AE · UAE');
+		expect(hint('US')).toBe('US · USA');
+	});
+
 	it('keeps a saved code that is not in the list', () => {
 		expect(countryChoices(['qq']).some((c) => c.value === 'QQ')).toBe(true);
 	});

@@ -53,6 +53,9 @@ MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM
 SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US
 UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW`.split(/\s+/);
 
+/** Short names people type that are not the code; shown after it in the hint, which is searched. */
+const COUNTRY_ALIASES: Record<string, string> = { GB: 'UK', AE: 'UAE', US: 'USA' };
+
 /**
  * The countries to pick from, by name, with the code as the hint so typing "IN" finds India.
  * A saved code that is not in the list is kept, so saving never drops it.
@@ -72,6 +75,6 @@ export function countryChoices(saved: string[] = []): { value: string; label: st
 		}
 	};
 	return [...new Set([...COUNTRY_CODES, ...saved.map((c) => c.toUpperCase())])]
-		.map((value) => ({ value, label: name(value), hint: value }))
+		.map((value) => ({ value, label: name(value), hint: COUNTRY_ALIASES[value] ? `${value} · ${COUNTRY_ALIASES[value]}` : value }))
 		.sort((a, b) => a.label.localeCompare(b.label));
 }

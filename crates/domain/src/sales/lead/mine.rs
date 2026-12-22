@@ -1,8 +1,10 @@
 //! One rep's own numbers (the "My numbers" dashboard): what is counted from their calls.
 //!
 //! A status line counts the day's outgoing calls whose saved outcome ended in that status, so
-//! a person called twice counts twice and a status changed without a call is not counted. A
-//! call with no outcome saved yet is dialled (and connected when answered) but in no line.
+//! a person called twice counts twice. A status changed on a day with no call record to that
+//! person is itself counted as one call (the rep dialled from their own phone, `app.
+//! sales_rep_calls`); it has no talk time. A call with no outcome saved yet is dialled (and
+//! connected when answered) but in no line.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -55,6 +57,8 @@ pub struct CallTotals {
     /// Different people who answered at least once.
     pub people_reached: i64,
     pub talk_s: i64,
+    /// Answered calls with a recorded talk time: what the average talk is over.
+    pub timed: i64,
 }
 
 pub fn call_totals<'a>(calls: impl IntoIterator<Item = &'a RepCall>) -> CallTotals {
@@ -68,6 +72,7 @@ pub fn call_totals<'a>(calls: impl IntoIterator<Item = &'a RepCall>) -> CallTota
         if c.answered {
             t.connected += 1;
             t.talk_s += c.talk_s;
+            t.timed += i64::from(c.talk_s > 0);
             if let Some(p) = c.person {
                 reached.insert(p);
             }
@@ -141,35 +146,63 @@ pub fn by_day(calls: &[RepCall], from: NaiveDate, to: NaiveDate) -> Vec<DayCalls
         .collect()
 }
 
-/// The first day of the period that ends at `to`: `today`, `week` (its Monday, also when
-/// none is named) or `month`.
-pub fn period_start(name: Option<&str>, to: NaiveDate) -> Option<NaiveDate> {
-    use chrono::{Datelike, Days};
-    match name {
-        None | Some("") | Some("week") => {
-            Some(to - Days::new(u64::from(to.weekday().num_days_from_monday())))
+/// Which period of a rep's numbers is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeriodKind {
+    Today,
+    Week,
+    Month,
+    /// The days the person chose.
+    Custom,
+}
+
+impl PeriodKind {
+    /// A named period: `today`, `week` (also when none is named) or `month`.
+    pub fn named(name: Option<&str>) -> Option<Self> {
+        match name {
+            None | Some("") | Some("week") => Some(Self::Week),
+            Some("today") => Some(Self::Today),
+            Some("month") => Some(Self::Month),
+            Some(_) => None,
         }
-        Some("today") => Some(to),
-        Some("month") => to.with_day(1),
-        Some(_) => None,
     }
 }
 
-/// The period just before `from..=to`, as long as it. A period that starts on the first of a
-/// month and stays in it is compared with the same days of the month before; one that starts
-/// on a Monday and is at most a week, with the same days of the week before.
-pub fn previous_period(from: NaiveDate, to: NaiveDate) -> (NaiveDate, NaiveDate) {
+/// The first day of the period that ends at `to`: today, the week's Monday or the 1st of the
+/// month. `None` for chosen days, which bring their own start.
+pub fn period_start(kind: PeriodKind, to: NaiveDate) -> Option<NaiveDate> {
+    use chrono::{Datelike, Days};
+    match kind {
+        PeriodKind::Today => Some(to),
+        PeriodKind::Week => Some(to - Days::new(u64::from(to.weekday().num_days_from_monday()))),
+        PeriodKind::Month => to.with_day(1),
+        PeriodKind::Custom => None,
+    }
+}
+
+/// The period just before `from..=to`, to compare with: the day before; the same days of the
+/// week before; or the same days of the month before. Chosen days that start on the 1st and stay
+/// in one month go by the month, ones that start on a Monday and are at most a week by the week,
+/// and any others by as many days just before them.
+pub fn previous_period(kind: PeriodKind, from: NaiveDate, to: NaiveDate) -> (NaiveDate, NaiveDate) {
     use chrono::{Datelike, Days, Months, Weekday};
     let len = (to - from).num_days().max(0) as u64 + 1;
-    if len > 1 && from.day() == 1 && from.month() == to.month() && from.year() == to.year() {
+    let by_month = match kind {
+        PeriodKind::Month => true,
+        PeriodKind::Custom => {
+            len > 1 && from.day() == 1 && from.month() == to.month() && from.year() == to.year()
+        }
+        PeriodKind::Today | PeriodKind::Week => false,
+    };
+    if by_month {
         let start = from - Months::new(1);
         let end = (start + Days::new(len - 1)).min(from - Days::new(1));
         return (start, end);
     }
-    let back = if from.weekday() == Weekday::Mon && len <= 7 {
-        7
-    } else {
-        len
+    let back = match kind {
+        PeriodKind::Week => 7,
+        PeriodKind::Custom if from.weekday() == Weekday::Mon && len <= 7 => 7,
+        _ => len,
     };
     (from - Days::new(back), to - Days::new(back))
 }
@@ -217,7 +250,8 @@ mod tests {
                 connected: 2,
                 reachable: 3,
                 people_reached: 1,
-                talk_s: 120
+                talk_s: 120,
+                timed: 2
             }
         );
     }
@@ -256,30 +290,66 @@ mod tests {
 
     #[test]
     fn a_named_period_ends_today() {
+        use PeriodKind::{Custom, Month, Today, Week};
         let today = d(12, 23); // a Wednesday
-        assert_eq!(period_start(Some("today"), today), Some(today));
-        assert_eq!(period_start(None, today), Some(d(12, 21)));
-        assert_eq!(period_start(Some("month"), today), Some(d(12, 1)));
-        assert_eq!(period_start(Some("year"), today), None);
+        assert_eq!(period_start(Today, today), Some(today));
+        assert_eq!(period_start(Week, today), Some(d(12, 21)));
+        assert_eq!(period_start(Month, today), Some(d(12, 1)));
+        assert_eq!(period_start(Custom, today), None);
+        assert_eq!(PeriodKind::named(None), Some(Week));
+        assert_eq!(PeriodKind::named(Some("year")), None);
     }
 
     #[test]
     fn the_period_before() {
+        use PeriodKind::{Custom, Month, Today, Week};
         // A day: the day before.
         assert_eq!(
-            previous_period(d(12, 22), d(12, 22)),
+            previous_period(Today, d(12, 22), d(12, 22)),
             (d(12, 21), d(12, 21))
         );
         // This week (Monday to Tuesday): Monday to Tuesday of last week.
         assert_eq!(
-            previous_period(d(12, 21), d(12, 22)),
+            previous_period(Week, d(12, 21), d(12, 22)),
             (d(12, 14), d(12, 15))
         );
-        // This month so far: the same days of last month.
-        assert_eq!(previous_period(d(12, 1), d(12, 22)), (d(11, 1), d(11, 22)));
+        // This month so far: the same days of last month, also on the 1st.
+        assert_eq!(
+            previous_period(Month, d(12, 1), d(12, 22)),
+            (d(11, 1), d(11, 22))
+        );
+        assert_eq!(
+            previous_period(Month, d(12, 1), d(12, 1)),
+            (d(11, 1), d(11, 1))
+        );
         // A whole long month against a shorter one stops at its end.
-        assert_eq!(previous_period(d(12, 1), d(12, 31)), (d(11, 1), d(11, 30)));
-        // Chosen dates: as many days just before.
-        assert_eq!(previous_period(d(12, 10), d(12, 12)), (d(12, 7), d(12, 9)));
+        assert_eq!(
+            previous_period(Month, d(12, 1), d(12, 31)),
+            (d(11, 1), d(11, 30))
+        );
+        // Chosen dates: as many days just before, or the month before from the 1st.
+        assert_eq!(
+            previous_period(Custom, d(12, 10), d(12, 12)),
+            (d(12, 7), d(12, 9))
+        );
+        assert_eq!(
+            previous_period(Custom, d(12, 1), d(12, 22)),
+            (d(11, 1), d(11, 22))
+        );
+    }
+
+    #[test]
+    fn a_week_that_starts_on_the_1st_is_compared_with_the_week_before() {
+        // 1 Feb 2027 is a Monday.
+        let day = |m: u32, n: u32| NaiveDate::from_ymd_opt(2027, m, n).unwrap();
+        for last in 1..=3 {
+            let to = day(2, last);
+            let from = period_start(PeriodKind::Week, to).unwrap();
+            assert_eq!(from, day(2, 1));
+            assert_eq!(
+                previous_period(PeriodKind::Week, from, to),
+                (day(1, 25), day(1, 24 + last))
+            );
+        }
     }
 }

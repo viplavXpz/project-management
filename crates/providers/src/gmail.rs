@@ -937,7 +937,7 @@ mod tests {
         assert!(raw.trim_end().ends_with(&format!("--{ALT_BOUNDARY}--")));
         let parts = parts_of(&raw);
         assert!(parts.contains("See our portfolio (https://xperie.nz/w?a=1&b=2)."));
-        assert!(parts.contains("Hi &lt;Anita&gt;,<br>"));
+        assert!(parts.contains("white-space:pre-wrap\">Hi &lt;Anita&gt;,\r\n"));
         assert!(parts.contains("<a href=\"https://xperie.nz/w?a=1&amp;b=2\">portfolio</a>"));
     }
 

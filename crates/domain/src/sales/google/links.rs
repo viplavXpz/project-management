@@ -22,7 +22,16 @@ pub fn is_web_address(address: &str) -> bool {
     };
     !rest.is_empty()
         && !rest.starts_with(['/', '?', '#'])
+        && !scheme_twice(rest)
         && !address.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Whether what follows the scheme starts with another (`https://http://x`): the "host" then
+/// ends with a colon. A `://` further on, as in `?next=https://y`, is an ordinary address.
+fn scheme_twice(rest: &str) -> bool {
+    rest.split(['/', '?', '#'])
+        .next()
+        .is_some_and(|host| host.ends_with(':'))
 }
 
 /// Something written as a link, good or not: its byte range, words and address (`None` when the
@@ -167,7 +176,8 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// The message as minimal HTML: everything escaped, links as `<a href>`, every line break kept.
+/// The message as minimal HTML: everything escaped, links as `<a href>`, and every line break,
+/// indent and repeated space kept as typed.
 pub fn html(text: &str) -> String {
     let body: String = pieces(text)
         .into_iter()
@@ -178,8 +188,10 @@ pub fn html(text: &str) -> String {
             }
         })
         .collect();
-    let body = body.replace("\r\n", "\n").replace('\n', "<br>\r\n");
-    format!("<!DOCTYPE html>\r\n<html><body><div>{body}</div></body></html>\r\n")
+    let body = body.replace("\r\n", "\n").replace('\n', "\r\n");
+    format!(
+        "<!DOCTYPE html>\r\n<html><body><div style=\"white-space:pre-wrap\">{body}</div></body></html>\r\n"
+    )
 }
 
 #[cfg(test)]
@@ -215,6 +227,8 @@ mod tests {
             vec![Piece::Text("[1] and (2), a](b")]
         );
         assert_eq!(problem("[1] and (2), a](b"), None);
+        assert!(has_links("[a](https://x.test:8080/?next=https://y.test)"));
+        assert!(html("  two  spaces").contains("\">  two  spaces</div>"));
         assert!(!has_links("no link here"));
     }
 
@@ -225,6 +239,8 @@ mod tests {
             ("[x](xperie.nz)", "must be a full one"),
             ("[x](https://)", "must be a full one"),
             ("[x](https://a b)", "must be a full one"),
+            ("[x](https://http://x.test)", "must be a full one"),
+            ("[x](http://HTTPS://x.test)", "must be a full one"),
             ("[x](mailto:a@b.c)", "must be a full one"),
             ("[x]({{website}})", "must be a full one"),
             ("[x]()", "has no address"),
@@ -254,11 +270,13 @@ mod tests {
         );
         let h = html(text);
         assert!(
-            h.contains("Hi &lt;b&gt;Anita&lt;/b&gt; &amp; co,<br>\r\n<br>\r\n"),
+            h.contains(
+                "<div style=\"white-space:pre-wrap\">Hi &lt;b&gt;Anita&lt;/b&gt; &amp; co,\r\n\r\n"
+            ),
             "{h}"
         );
         assert!(
-            h.contains("<a href=\"https://x.test/?a=1&amp;b=&quot;2&quot;\">our &quot;best&quot; &lt;work&gt;</a><br>\r\nBye"),
+            h.contains("<a href=\"https://x.test/?a=1&amp;b=&quot;2&quot;\">our &quot;best&quot; &lt;work&gt;</a>\r\nBye"),
             "{h}"
         );
         assert!(!h.contains("<b>"));
