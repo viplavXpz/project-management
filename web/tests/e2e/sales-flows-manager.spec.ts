@@ -224,10 +224,13 @@ test('Sales team: Change their day takes a country from the picker, and gives it
 
 	let dialog = await openDay();
 	const box = dialog.getByPlaceholder('Type a country or code…');
+	// Typed key by key, as a person does: the list opens on keystrokes, not on a pasted value.
 	// Nothing matches: no country is offered, and nothing breaks.
-	await box.fill('Zzzz');
+	await box.click();
+	await box.pressSequentially('Zzzz');
 	await expect(page.getByRole('option')).toHaveCount(0);
-	await box.fill('India');
+	await box.fill('');
+	await box.pressSequentially('India');
 	await page.getByRole('option', { name: /^India\b/ }).first().click();
 	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toBeVisible();
 	// The list may stay open for another choice: Escape closes the list, not the dialog.
