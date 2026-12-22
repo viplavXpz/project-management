@@ -398,8 +398,8 @@ test('the Owner cell asks once for an SDR of the other market, and Cancel is qui
 
 test('Numbers by SDR come in a section per market, and the team report says them', async ({ page }) => {
 	await catchCopies(page);
-	await signInAs(page, f.lead.email);
-	await rinaInternational(page);
+	// Each SDR calls one of their own leads first: once Rina works International, her India leads
+	// not called yet go back to the India pool (and are no longer hers to call).
 	for (const rep of [f.rep_a, f.rep_b]) {
 		await plainSignIn(page, rep.email);
 		const own = f.people.find((p) => p.owner_id === rep.id)!;
@@ -407,6 +407,7 @@ test('Numbers by SDR come in a section per market, and the team report says them
 		expect(r.status, r.text).toBe(200);
 	}
 	await signInAs(page, f.lead.email);
+	await rinaInternational(page);
 	// The numbers go by the lead's market: Rina's lead becomes International (worked, and Rina
 	// works International, so it stays with her).
 	const rinas = f.people.find((p) => p.owner_id === f.rep_b.id)!;
