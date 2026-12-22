@@ -33,6 +33,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { askCallingHours } from '../calls/calling-hours.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import { whenText } from '../google/book-meeting';
@@ -276,7 +277,9 @@
 		name: person.name,
 		company_name: person.company_name,
 		do_not_contact: person.do_not_contact,
-		whatsapp_opt_out: person.whatsapp_opt_out
+		whatsapp_opt_out: person.whatsapp_opt_out,
+		time_zone: person.time_zone,
+		country: person.country
 	});
 	const phoneRef = $derived(mainPhone && { id: mainPhone.id, e164: mainPhone.e164, is_main: mainPhone.is_main, valid: mainPhone.valid });
 	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
@@ -471,9 +474,14 @@
 		}
 	}
 
-	function callAgain() {
+	/** Save, then call again. Outside the lead's calling hours it asks first; "Not now" saves
+	 *  nothing and calls nobody. */
+	async function callAgain() {
 		if (!phoneRef) return;
-		void save(() => callItem(personRef, phoneRef).run());
+		const who = personRef;
+		const number = phoneRef;
+		if (!(await askCallingHours({ ...who, e164: number.e164 }))) return;
+		void save(() => callItem(who, number).run());
 	}
 	/** "Call from my phone" was cancelled: close the outcome, write nothing. */
 	function didntCall() {

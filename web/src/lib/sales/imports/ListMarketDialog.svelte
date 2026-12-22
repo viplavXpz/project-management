@@ -1,9 +1,12 @@
 <script lang="ts">
 	/**
-	 * A list's market changed by the sales manager: choose it, see what happens to the list's
-	 * leads (a dry run), then change it. Leads never called go back to the new market's fresh
-	 * pool; for leads already worked, who takes them is asked.
+	 * A list's market changed by the sales manager: its market now is shown and chosen, the other
+	 * one is chosen, a dry run says what happens to the list's leads, then Change market. Leads
+	 * never called go back to the new market's fresh pool (and the count says so); for leads
+	 * already worked, who takes them is asked. "Also move the leads" is ticked again on every
+	 * new choice.
 	 */
+	import { untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
@@ -15,7 +18,7 @@
 	import { marketLabel, marketOptions, repWithMarket, type Market } from '../market';
 	import { result, setListMarket } from './api';
 	import { n } from './counts';
-	import { listMarketBody, takersFor } from './order';
+	import { listMarketBody, listMarketProblem, takersFor, toPoolLine } from './order';
 	import type { ListView } from './types';
 
 	type Result = components['schemas']['ListMarketResult'];
@@ -24,17 +27,25 @@
 	let { list, onclose }: { list: ListView; onclose: () => void } = $props();
 
 	let open = $state(true);
-	let market = $state<Market | ''>('');
+	// Starts on the list's market now; choosing it again changes nothing.
+	let market = $state<Market | ''>(untrack(() => list.market ?? ''));
 	let counted = $state<Result | null>(null);
 	let moveLeads = $state(true);
 	let to = $state('');
 	let reps = $state<Rep[]>([]);
 	let message = $state('');
+	let attempt = $state(0);
 	let busy = $state(false);
 
 	const askWho = $derived(moveLeads && (counted?.ask_who ?? 0) > 0);
 	const takers = $derived(market ? takersFor(reps, market) : []);
-	const ready = $derived(!!counted && counted.market === market && !busy);
+	const ready = $derived(!!counted && counted.market === market && market !== list.market && !busy);
+	const toPool = $derived(counted && market && moveLeads ? toPoolLine(counted.to_pool, market) : '');
+
+	function fail(text: string) {
+		message = text;
+		attempt++;
+	}
 
 	void api(fetch, '/api/sales/reps')
 		.then(async (res) => {
@@ -48,28 +59,28 @@
 		counted = null;
 		to = '';
 		message = '';
+		moveLeads = true;
+		if (m === list.market) return;
 		const r = await result<Result>(() => setListMarket(fetch, list.id, { market: m, dry_run: true }));
 		if (mine !== asked) return;
 		if (r.ok) counted = r.data;
-		else message = r.message;
+		else fail(r.message);
 	}
 
 	async function save() {
+		if (busy) return;
+		const problem = listMarketProblem(market, list.market);
+		if (problem) return fail(problem);
+		// The dry run has not answered yet.
 		if (!ready || !market || !counted) return;
-		if (askWho && !to) {
-			message = 'Choose who takes the leads already worked.';
-			return;
-		}
+		if (askWho && !to) return fail('Choose who takes the leads already worked.');
 		busy = true;
 		message = '';
 		const chosen = market;
 		const body = listMarketBody(chosen, counted.leads, moveLeads, counted.ask_who, to);
 		const r = await result<Result>(() => setListMarket(fetch, list.id, body));
 		busy = false;
-		if (!r.ok) {
-			message = r.message;
-			return;
-		}
+		if (!r.ok) return fail(r.message);
 		toast(`${list.name} is ${marketLabel(chosen)} now`);
 		open = false;
 		onclose();
@@ -89,7 +100,7 @@
 			<div class="checks">
 				{#each marketOptions() as o (o.value)}
 					<label class="check">
-						<input type="radio" name="list-market" value={o.value} bind:group={market} onchange={() => choose(o.value)} />{o.label}
+						<input type="radio" name="list-market" value={o.value} bind:group={market} onchange={() => choose(o.value)} data-testid="list-market-{o.value}" />{o.label}{o.value === list.market ? ' (now)' : ''}
 					</label>
 				{/each}
 			</div>
@@ -100,14 +111,15 @@
 				Also move the {n(counted.leads)} {counted.leads === 1 ? 'lead' : 'leads'} in this list to {marketLabel(market)}
 			</label>
 		{/if}
+		{#if toPool}<p class="pool" data-testid="list-market-pool">{toPool}</p>{/if}
 		{#if counted && askWho}
 			<Field label="Who takes the {n(counted.ask_who)} {counted.ask_who === 1 ? 'lead' : 'leads'} already worked?">
 				{#snippet children(a)}
-					<Select bind:value={to} options={takers.map((t) => ({ value: t.user_id, label: repWithMarket(t) }))} testid="list-market-to" {...a.kit} />
+					<Select bind:value={to} options={takers.map((t) => ({ value: t.user_id, label: repWithMarket(t) }))} placeholder="Choose an SDR" testid="list-market-to" {...a.kit} />
 				{/snippet}
 			</Field>
 		{/if}
-		<FormMessage {message} />
+		<FormMessage {message} {attempt} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={close}>Cancel</button>
 			<button type="button" class="btn" aria-disabled={ready ? undefined : 'true'} onclick={save} data-testid="list-market-save">Change market</button>
@@ -119,6 +131,10 @@
 	.body {
 		display: grid;
 		gap: var(--space-3);
+	}
+	.pool {
+		margin: 0;
+		color: var(--text-2);
 	}
 	.pick {
 		margin: 0;

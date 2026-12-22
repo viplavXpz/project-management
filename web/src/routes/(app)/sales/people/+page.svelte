@@ -62,6 +62,9 @@
 	import { QUICK_VIEWS, quickView, type QuickView } from '$lib/ui/table/quick-views';
 	import { type View, type ViewRow, builtIn, clean, fromDocument, merge, sameView } from '$lib/ui/table/view';
 
+	import { ownerOptions, type MarketRep } from '$lib/sales/market';
+	import { loadMarketReps } from '$lib/sales/people/market-reps';
+
 	let { data } = $props();
 
 	const caps = $derived<string[]>(data.me.sales_caps ?? []);
@@ -82,7 +85,14 @@
 	let triesMax = $state<number | null>(null);
 	let unsupported = $state<ReturnType<typeof toLegacyQuery>['unsupported']>([]);
 
-	const repOptions = $derived((data.choices.owner ?? []).filter((o) => !o.disabled));
+	// Each SDR with their market ("Rina Rep · International"), for the bulk picker and the cell
+	// (which lists the lead's market first).
+	let marketReps = $state<MarketRep[]>([]);
+	$effect(() => {
+		if (canMove) void loadMarketReps().then((r) => (marketReps = r));
+	});
+	const plainOwners = $derived((data.choices.owner ?? []).filter((o) => !o.disabled));
+	const repOptions = $derived(ownerOptions(plainOwners, marketReps));
 
 	// ---- Columns -------------------------------------------------------------------------------
 	// The snippets are declared in the markup below; read when the columns are first needed.
@@ -340,7 +350,7 @@
 				return postStatus(row, statusBody(value as StatusValue, c.undo));
 			case 'owner': {
 				// The existing move: the company and its people go together. Undo moves them back.
-				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Change' }));
+				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Give it' }));
 				void rows.refresh();
 				return;
 			}
@@ -494,7 +504,7 @@
 	<StatusCell row={c.row} statuses={data.statuses} lostReasons={data.lostReasons} today={today()} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet ownerEditor(c: EditorContext<PersonRow>)}
-	<OwnerCell row={c.row} options={repOptions} editor={{ save: c.save, cancel: c.cancel }} />
+	<OwnerCell row={c.row} options={plainOwners} reps={marketReps} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet companyEditor(c: EditorContext<PersonRow>)}
 	<CompanyCell row={c.row} canSeeAll={seeAll} editor={{ save: c.save, cancel: c.cancel }} />

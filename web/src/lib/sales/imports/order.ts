@@ -23,7 +23,7 @@ export function listDetail(l: {
 	called: number;
 	meetings: number;
 }): string {
-	const counts = `${n(l.people)} ${l.people === 1 ? 'person' : 'people'}, ${n(l.unassigned)} waiting for a rep, ${n(l.called)} called, ${n(l.meetings)} in meetings`;
+	const counts = `${n(l.people)} ${l.people === 1 ? 'person' : 'people'}, ${n(l.unassigned)} waiting for an SDR, ${n(l.called)} called, ${n(l.meetings)} in meetings`;
 	const other = l.other_market ? `, ${n(l.other_market)} of another market` : '';
 	return `${l.market ? `${marketLabel(l.market)} · ` : ''}${counts}${other}`;
 }
@@ -39,4 +39,17 @@ export function takersFor<T extends MarketRep>(reps: T[], market: Market): T[] {
 export function listMarketBody(market: Market, leads: number, moveLeads: boolean, askWho: number, to: string): { market: Market; move_leads: boolean; to: string | null } {
 	const move = leads === 0 || moveLeads;
 	return { market, move_leads: move, to: move && askWho > 0 && to ? to : null };
+}
+
+/** What Save says when the choice cannot be saved: nothing chosen, or the list's own market. */
+export function listMarketProblem(chosen: Market | '', current: Market | null | undefined): string {
+	if (!chosen) return 'Choose a market.';
+	if (current && chosen === current) return `Choose the other market: this list is ${marketLabel(current)} now.`;
+	return '';
+}
+
+/** "12 leads never called go back to the International fresh pool." (the dry run's `to_pool`). */
+export function toPoolLine(count: number, market: Market): string {
+	if (count <= 0) return '';
+	return `${n(count)} ${count === 1 ? 'lead never called goes' : 'leads never called go'} back to the ${marketLabel(market)} fresh pool.`;
 }

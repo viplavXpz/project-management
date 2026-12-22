@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstPerson, headerLine, isShort, nextAfter, rowDate, splitCalls, viewingLine } from './today';
+import { actionLabel, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, rowDate, splitCalls, viewingLine } from './today';
 
 describe('the Today header', () => {
 	it('counts people called against the target', () => {
@@ -42,14 +42,56 @@ describe('walking the day', () => {
 });
 
 describe('rows held for calling hours', () => {
+	// 06:00 UTC on 23 Dec: 11:30 in India; the lead may be called from 09:00 UTC.
+	const at = { day: '2026-12-23', now: Date.parse('2026-12-23T06:00:00Z') };
 	const held = { person_id: 'a', calls_from: '2026-12-23T09:00:00Z' };
 	const open = { person_id: 'b' };
 	const day = { target: 5, sections: [{ total: 1, items: [held] }, { total: 1, items: [open] }] };
 
 	it('are skipped by Start calling and Save and next', () => {
-		expect(firstPerson(day)).toBe('b');
-		expect(nextAfter(day, 'b')).toBeNull();
-		expect(firstPerson({ target: 5, sections: [{ total: 1, items: [held] }] })).toBeNull();
+		expect(firstPerson(day, at)).toBe('b');
+		expect(nextAfter(day, 'b', at)).toBeNull();
+		expect(firstPerson({ target: 5, sections: [{ total: 1, items: [held] }] }, at)).toBeNull();
+	});
+
+	it('are held only while their action is a Call', () => {
+		expect(isHeld(held, at)).toBe(true);
+		// A reply is answered, and a due Email or WhatsApp is written, at any hour.
+		expect(isHeld({ ...held, replied_on: 'whatsapp' }, at)).toBe(false);
+		expect(isHeld({ ...held, replied_on: 'email' }, at)).toBe(false);
+		expect(isHeld({ ...held, follow_up_on: '2026-12-23', follow_up_action: 'email' }, at)).toBe(false);
+		expect(isHeld({ ...held, follow_up_on: '2026-12-22', follow_up_action: 'whatsapp' }, at)).toBe(false);
+		// An Email not due yet: today's action is still a Call.
+		expect(isHeld({ ...held, follow_up_on: '2026-12-24', follow_up_action: 'email' }, at)).toBe(true);
+		expect(actionLabel({ follow_up_on: '2026-12-24', follow_up_action: 'email' }, at.day)).toBe('Call');
+		const replied = { person_id: 'r', calls_from: held.calls_from, replied_on: 'email' };
+		expect(firstPerson({ target: 5, sections: [{ total: 2, items: [held, replied] }] }, at)).toBe('r');
+	});
+
+	it('wake up once their calls_from has passed', () => {
+		const later = { day: '2026-12-23', now: Date.parse('2026-12-23T09:00:01Z') };
+		expect(isHeld(held, later)).toBe(false);
+		expect(firstPerson(day, later)).toBe('a');
+		expect(isHeld({ ...held, calls_from: 'not a time' }, at)).toBe(false);
+	});
+
+	it('wake at the first calls_from still to come', () => {
+		const rows = [
+			{ calls_from: '2026-12-23T11:00:00Z' },
+			{ calls_from: '2026-12-23T09:00:00Z' },
+			{ calls_from: '2026-12-23T08:00:00Z', done: true },
+			{ calls_from: '2026-12-23T07:00:00Z', replied_on: 'email' },
+			{ calls_from: null }
+		];
+		expect(nextWake(rows, at)).toBe('2026-12-23T09:00:00Z');
+		expect(nextWake([{ calls_from: null }], at)).toBeNull();
+	});
+
+	it('say from when the next calls can start, in the rep\'s clock', () => {
+		const now = new Date('2026-12-23T06:00:00Z');
+		expect(heldLine('2026-12-23T09:00:00Z', 'Asia/Kolkata', now)).toBe('No one else can be called now. Next calls from 14:30 your time.');
+		expect(heldLine('2026-12-23T09:00:00Z', 'Asia/Kolkata', now, true)).toBe('No one can be called now. Next calls from 14:30 your time.');
+		expect(heldLine('2026-12-24T03:30:00Z', 'Asia/Kolkata', now)).toBe('No one else can be called now. Next calls from 09:00 tomorrow your time.');
 	});
 
 	it('say from when, apart from the reason', () => {

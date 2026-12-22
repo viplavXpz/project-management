@@ -6,7 +6,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { refusal, undoImport } from './api';
 	import { marketLabel } from '../market';
-	import { finishedLine, misfitLine, n, percent, resultLines, undoLabel, undoText, undoWhy } from './counts';
+	import { finishedLine, misfitLine, misfitsLink, n, percent, resultLines, undoLabel, undoText, undoWhy } from './counts';
 	import type { ImportView } from './types';
 
 	let { job }: { job: ImportView } = $props();
@@ -62,7 +62,7 @@
 	{#if job.market}
 		<p class="market" data-testid="import-market">Market: {marketLabel(job.market)}</p>
 		{#if (job.market_misfits ?? 0) > 0}
-			<p class="market" data-testid="import-misfits">{misfitLine(job.market_misfits ?? 0, job.market)} <a href="/sales/people?f=market_fit:no">See them</a></p>
+			<p class="market" data-testid="import-misfits">{misfitLine(job.market_misfits ?? 0, job.market)} <a href={misfitsLink(job.list_id).href} data-testid="import-misfits-link">{misfitsLink(job.list_id).label}</a></p>
 		{/if}
 	{/if}
 

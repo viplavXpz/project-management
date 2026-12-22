@@ -126,6 +126,14 @@ export function misfitLine(misfits: number, market: Market): string {
 		: `${n(misfits)} leads have a number or country outside ${marketLabel(market)}. They stay in the list.`;
 }
 
+/** "See them" under an import's misfits: Leads with "Fits its market: No" in that import's list.
+ *  Without the list's id (an import view that does not send it) every misfit is listed, and the
+ *  link says so. */
+export function misfitsLink(listId: string | null | undefined): { href: string; label: string } {
+	if (!listId) return { href: '/sales/people?f=market_fit:no', label: 'See every lead outside its market' };
+	return { href: `/sales/people?f=${encodeURIComponent(`list:any_of:${listId}`)}&f=market_fit:no`, label: 'See them' };
+}
+
 /** Beside a match on the review screen: its market, and what a merge keeps when they differ. */
 export function mergeMarketLine(list: Market | null | undefined, lead: Market | null | undefined): { lead: string; keeps: string } {
 	return {

@@ -3,7 +3,9 @@ import {
 	countryChoices,
 	daySavedText,
 	daysText,
+	droppedText,
 	keepCountries,
+	listsInMarket,
 	marketChoice,
 	marketProblem,
 	parseCountries,
@@ -94,5 +96,25 @@ describe("a rep's market in the day dialog", () => {
 		expect(daySavedText('Rina Rep', 'india', 3)).toBe("Rina Rep's day saved. 3 fresh leads went back to the India pool.");
 		expect(daySavedText('Rina Rep', 'international', 1)).toBe("Rina Rep's day saved. 1 fresh lead went back to the International pool.");
 		expect(daySavedText('Rina Rep', 'india', 0)).toBe("Rina Rep's day saved");
+	});
+});
+
+describe('Lead preferences outside the market', () => {
+	it('are taken out, and said, so the day can be saved', () => {
+		expect(droppedText(['United Arab Emirates'], 'india')).toBe('United Arab Emirates was taken out: not in India');
+		expect(droppedText(['India', 'Cold list'], 'international')).toBe('India and Cold list were taken out: not in International');
+		expect(droppedText(['A', 'B', 'C'], 'india')).toBe('A, B and C were taken out: not in India');
+		expect(droppedText([], 'india')).toBe('');
+		expect(droppedText(['A'], 'none')).toBe('');
+	});
+
+	it('drop the lists of the other market, and keep a list that cannot be read', () => {
+		const lists = [
+			{ id: 'l1', name: 'Hot list', market: 'india' as const },
+			{ id: 'l2', name: 'UK fetch', market: 'international' as const }
+		];
+		expect(listsInMarket('india', ['l1', 'l2', 'gone'], lists)).toEqual({ kept: ['l1', 'gone'], dropped: ['UK fetch'] });
+		expect(listsInMarket('international', ['l1'], lists)).toEqual({ kept: [], dropped: ['Hot list'] });
+		expect(listsInMarket('', ['l1', 'l2'], lists)).toEqual({ kept: ['l1', 'l2'], dropped: [] });
 	});
 });

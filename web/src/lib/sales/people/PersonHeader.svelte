@@ -95,7 +95,9 @@
 		name: person.name,
 		company_name: person.company_name,
 		do_not_contact: person.do_not_contact,
-		whatsapp_opt_out: person.whatsapp_opt_out
+		whatsapp_opt_out: person.whatsapp_opt_out,
+		time_zone: person.time_zone,
+		country: person.country
 	});
 
 	const field = (name: string) => (value: string) => patcher.patch({ [name]: value });

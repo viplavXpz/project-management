@@ -12,7 +12,9 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { BACK, CHECK, CHEVRON_DOWN, CHEVRON_RIGHT } from '$lib/ui/icons';
-	import { finished, position, queueHref, type QueueRow } from './calling-queue';
+	import { repZone } from '../rep-zone';
+	import { finished, heldUntil, position, queueHref, type QueueRow } from './calling-queue';
+	import { heldLine } from './today';
 
 	let {
 		rows,
@@ -38,6 +40,9 @@
 	const called = $derived(rows.filter((r) => r.done).length);
 	const gone = $derived(ready && at.index === 0);
 	const over = $derived(ready && finished(rows, current));
+	// The end while leads are held for their calling hours: who is next is only a matter of time.
+	const later = $derived(ready ? heldUntil(rows, current) : null);
+	const heldFrom = $derived(over ? later : null);
 	const busy = $derived(waiting !== null && waiting === current);
 	const progress = $derived(rows.length ? Math.round((called / rows.length) * 100) : 0);
 	let listOpen = $state(false);
@@ -113,14 +118,16 @@
 				{/if}
 			{/if}
 		{:else if at.index > 0}
-			<span class="next">Last one</span>
+			<span class="next">{later ? 'Last one for now' : 'Last one'}</span>
 		{/if}
 	{/if}
 </nav>
 {#if gone || over || failed}
 	<div class="qnote" role="status">
 		{#if gone}<p data-testid="queue-gone">This lead is no longer in today's list.</p>{/if}
-		{#if over}<p data-testid="queue-last">That was the last one for today. <a href={backHref}>Back to Today</a></p>{/if}
+		{#if over && heldFrom}
+			<p data-testid="queue-held">{heldLine(heldFrom, repZone.zone)} <a href={backHref}>Back to Today</a></p>
+		{:else if over}<p data-testid="queue-last">That was the last one for today. <a href={backHref}>Back to Today</a></p>{/if}
 		{#if failed}<p data-testid="queue-failed">Today's list could not be read again. It is as it was.</p>{/if}
 	</div>
 {/if}

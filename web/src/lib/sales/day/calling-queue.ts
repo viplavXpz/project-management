@@ -9,7 +9,7 @@
  * called now stays where it was, ticked; a lead that left the list (moved to another rep, parked,
  * called by a colleague covering) leaves the column.
  */
-import { queueSections, splitCalls } from './today';
+import { actionLabel, atNow, isHeld, queueSections, splitCalls, type At, type RowAction } from './today';
 
 export interface QueueRow {
 	/** The person's id. */
@@ -20,8 +20,10 @@ export interface QueueRow {
 	section: string;
 	/** Called today (or its outcome saved here). */
 	done: boolean;
-	/** Outside the lead's calling hours: shown muted, never offered as the next one. */
+	/** Outside the lead's calling hours (a Call only): shown muted, never offered as the next one. */
 	held?: boolean;
+	/** A held lead: when it may be called (an instant), for "Next calls from 14:30 your time". */
+	calls_from?: string;
 	/** Why this lead is due, short, for the right of the row: "11:30 am" (a timed call-back),
 	 *  "try 2 of 5", "2 days late". Missing for a fresh lead (the heading says so) and a done one. */
 	reason?: string;
@@ -60,14 +62,15 @@ export const QUEUE_TODAY = 'today';
 export const QUEUE_FOLD_KEY = 'xp.queue.folded';
 export const DONE_HEADING = 'Done today';
 
-type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null; calls_from?: string | null };
+type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null } & RowAction;
 type Listed = {
 	sections: { key: string; label: string; total: number; items: Item[] }[];
 	done_today?: Item[];
 };
 
-/** Today's list as one queue, in Today's order. */
-export function queueOf(today: Listed): QueueRow[] {
+/** Today's list as one queue, in Today's order. A row is held when its action is a Call and its
+ *  `calls_from` is still to come (`at`: the rep's day and now). */
+export function queueOf(today: Listed, at: At = atNow()): QueueRow[] {
 	const called = new Set((today.done_today ?? []).map((d) => d.person_id));
 	const rows: QueueRow[] = [];
 	const listed = new Set<string>();
@@ -76,7 +79,7 @@ export function queueOf(today: Listed): QueueRow[] {
 			if (listed.has(i.person_id)) continue;
 			listed.add(i.person_id);
 			const why = called.has(i.person_id) ? '' : queueReason(i.reason);
-			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id), ...(why ? { reason: why } : {}), ...(i.calls_from && !called.has(i.person_id) ? { held: true } : {}) });
+			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id), ...(why ? { reason: why } : {}), ...(!called.has(i.person_id) && isHeld(i, at) ? { held: true, calls_from: i.calls_from! } : {}) });
 		}
 	}
 	for (const d of today.done_today ?? []) {
@@ -115,6 +118,18 @@ export function finished(queue: QueueRow[], id: string): boolean {
 	return (!here || here.done) && position(queue, id).next === null;
 }
 
+/** Nobody else can be called now but leads are held for their calling hours: the first moment
+ *  one may be called (its `calls_from`), for "No one else can be called now. Next calls from
+ *  14:30 your time."; null when none is held. */
+export function heldUntil(queue: QueueRow[], id: string): string | null {
+	let first: string | null = null;
+	for (const r of queue) {
+		if (r.id === id || r.done || !r.held || !r.calls_from) continue;
+		if (first === null || Date.parse(r.calls_from) < Date.parse(first)) first = r.calls_from;
+	}
+	return first;
+}
+
 /**
  * The column read again: `prev`'s order is kept for the leads still there, with their new name
  * and tick; a lead gone from `fresh` leaves unless it was saved here (`saved`, kept ticked) or
@@ -131,7 +146,7 @@ export function mergeQueue(
 	const out: QueueRow[] = [];
 	for (const p of prev) {
 		const f = byId.get(p.id);
-		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, held: f.held, done: f.done || saved.has(p.id) });
+		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, held: f.held, calls_from: f.calls_from, done: f.done || saved.has(p.id) });
 		else if (saved.has(p.id)) out.push({ ...p, done: true });
 		else if (keep.has(p.id)) out.push(p);
 	}
@@ -159,13 +174,14 @@ export function actionHref(
 	row: { id: string; follow_up_on?: string | null; follow_up_action?: string | null; replied_on?: string | null },
 	today: string
 ): { href: string; label: 'Call' | 'Email' | 'WhatsApp' } {
+	const label = actionLabel(row, today);
 	// A reply is answered where it came (D1).
-	if (row.replied_on === 'whatsapp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label: 'WhatsApp' };
-	if (row.replied_on === 'email') return { href: `${queueHref(row.id)}&tab=email`, label: 'Email' };
-	const due = !!row.follow_up_on && row.follow_up_on <= today;
-	if (due && row.follow_up_action === 'email') return { href: `${queueHref(row.id)}&tab=email&compose=followup`, label: 'Email' };
-	if (due && row.follow_up_action === 'whatsapp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label: 'WhatsApp' };
-	return { href: `/sales/people/${row.id}?call=1&${QUEUE_PARAM}=${QUEUE_TODAY}`, label: 'Call' };
+	if (row.replied_on === 'whatsapp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label };
+	if (row.replied_on === 'email') return { href: `${queueHref(row.id)}&tab=email`, label };
+	if (label === 'Email') return { href: `${queueHref(row.id)}&tab=email&compose=followup`, label };
+	if (label === 'WhatsApp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label };
+	// The lead page asks first outside the lead's calling hours, before it dials.
+	return { href: `/sales/people/${row.id}?call=1&${QUEUE_PARAM}=${QUEUE_TODAY}`, label };
 }
 
 /** The lead page was opened from Today: it shows the queue. */

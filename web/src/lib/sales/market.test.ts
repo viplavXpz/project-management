@@ -8,8 +8,8 @@ import {
 	marketLabel,
 	marketOfCountry,
 	marketOfPhone,
+	ownerOptions,
 	needsMarketConfirm,
-	noneLeftText,
 	otherMarketQuestion,
 	repWithMarket,
 	repsForMarket,
@@ -23,7 +23,6 @@ describe('markets', () => {
 		expect(marketLabel('international')).toBe('International');
 		expect(marketLabel(null)).toBe('No market');
 		expect(templateMarketLabel('both')).toBe('Both');
-		expect(noneLeftText('international')).toBe('No fresh International leads left');
 	});
 
 	it('reads a market from a country or a number', () => {
@@ -106,5 +105,32 @@ describe('markets', () => {
 				'Total: 5 calls, 1 answered, 1 meeting'
 			].join('\n')
 		);
+	});
+});
+
+describe('the SDR pickers of Leads', () => {
+	const reps = [
+		{ user_id: 'u1', name: 'Ravi Rep', market: 'india' as const },
+		{ user_id: 'u2', name: 'Rina Rep', market: 'international' as const },
+		{ user_id: 'u3', name: 'Lena Lead', market: null, is_lead: true }
+	];
+	const options = [
+		{ value: 'u3', label: 'Lena Lead' },
+		{ value: 'u1', label: 'Ravi Rep' },
+		{ value: 'u2', label: 'Rina Rep' },
+		{ value: 'u9', label: 'Someone' }
+	];
+
+	it('label each SDR with their market, in the order given', () => {
+		expect(ownerOptions(options, reps).map((o) => o.label)).toEqual(['Lena Lead', 'Ravi Rep · India', 'Rina Rep · International', 'Someone']);
+	});
+
+	it("for one lead list its market's SDRs first, then the sales manager, then the other market", () => {
+		expect(ownerOptions(options, reps, 'international').map((o) => o.value)).toEqual(['u2', 'u3', 'u9', 'u1']);
+		expect(ownerOptions(options, reps, 'india').map((o) => o.value)).toEqual(['u1', 'u3', 'u9', 'u2']);
+	});
+
+	it('show the plain names when the SDRs cannot be read', () => {
+		expect(ownerOptions(options, [], 'india')).toEqual(options);
 	});
 });

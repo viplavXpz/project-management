@@ -32,6 +32,8 @@
 	import FollowUpCell from '$lib/sales/people/table/FollowUpCell.svelte';
 	import NumbersCell from '$lib/sales/people/table/NumbersCell.svelte';
 	import OwnerCell from '$lib/sales/people/table/OwnerCell.svelte';
+	import { loadMarketReps } from '$lib/sales/people/market-reps';
+	import type { MarketRep } from '$lib/sales/market';
 	import StatusCell from '$lib/sales/people/table/StatusCell.svelte';
 	import { assignPerson, patchPerson, postStatus } from '$lib/sales/people/table/api';
 	import { type Choices, type CompanyValue, type FollowUpValue, type PersonRow, type StatusValue, nextActionPatch, patchField } from '$lib/sales/people/table/columns';
@@ -40,7 +42,7 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { rowDate, rowDetail } from './today';
+	import { atNow, isHeld, rowDate, rowDetail } from './today';
 	import { actionHref } from './calling-queue';
 	import { nextActionText, speaksForItself } from '../people/next-action';
 	import { todayColumns } from './table/columns';
@@ -96,6 +98,11 @@
 	});
 	const columns = $derived(todayColumns(ctx, () => localTime(zone)).map((c) => ({ ...c, ...(drawn[c.id] ?? {}) })));
 	const repOptions = $derived((choices.owner ?? []).filter((o) => !o.disabled));
+	// The SDRs' markets, for the Owner cell's labels (only who may move leads edits it).
+	let marketReps = $state<MarketRep[]>([]);
+	$effect(() => {
+		if (editable && ctx.canMove) void loadMarketReps().then((r) => (marketReps = r));
+	});
 	const views = new TodayViews(plain);
 
 	// ---- The rows: Today's own answer, or the answer to the filters -----------------------------
@@ -200,7 +207,7 @@
 				break;
 			case 'owner':
 				// The row stays where it is (the cell has already shown the new owner), marked "updated".
-				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Change' }));
+				await assignPerson(row, value ? String(value) : null, (question) => confirmAction({ title: question, confirmLabel: 'Give it' }));
 				break;
 			case 'company': {
 				const v = value as CompanyValue;
@@ -238,8 +245,11 @@
 		}
 		return out;
 	});
+	// Held back for the lead's calling hours (a Call only, until its `calls_from` passes): muted,
+	// its reason says from when. Today is read again when the first one wakes up (the page).
+	const held = (r: TodayRow) => !r.done && isHeld(r, atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
-	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !r.calls_from)?.id ?? null));
+	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !held(r))?.id ?? null));
 	const waiting = $derived(wrapUp.pending);
 	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
 	// feedback, 14 Dec).
@@ -249,8 +259,6 @@
 			: '';
 	const detailOf = (r: TodayRow) =>
 		r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : [nextOf(r), rowDetail(r, zone)].filter(Boolean).join(' · ');
-	// Held back for the lead's calling hours: muted, its reason says from when.
-	const held = (r: TodayRow) => !r.done && !!r.calls_from;
 	const act = (r: TodayRow) => actionHref(r, repZone.today());
 </script>
 
@@ -261,7 +269,7 @@
 	<StatusCell row={c.row as unknown as PersonRow} {statuses} {lostReasons} today={repZone.today()} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet ownerEditor(c: EditorContext<TodayRow>)}
-	<OwnerCell row={c.row as unknown as PersonRow} options={repOptions} editor={{ save: c.save, cancel: c.cancel }} />
+	<OwnerCell row={c.row as unknown as PersonRow} options={repOptions} reps={marketReps} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet companyEditor(c: EditorContext<TodayRow>)}
 	<CompanyCell row={c.row as unknown as PersonRow} canSeeAll={seeAll} editor={{ save: c.save, cancel: c.cancel }} />

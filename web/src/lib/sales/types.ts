@@ -22,6 +22,10 @@ export type PersonRef = {
 	company_name: string | null;
 	do_not_contact: boolean;
 	whatsapp_opt_out: boolean;
+	/** The lead's own time zone and country, for the calling-hours question (`askCallingHours`).
+	 *  Missing: the number's country decides. */
+	time_zone?: string | null;
+	country?: string | null;
 };
 
 /** One of the person's numbers. */
