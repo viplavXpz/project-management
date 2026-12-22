@@ -6,6 +6,7 @@ pub mod ids;
 pub mod inbox;
 pub mod live;
 pub mod phone;
+pub mod reminders;
 pub mod settings;
 pub mod status;
 pub mod table;

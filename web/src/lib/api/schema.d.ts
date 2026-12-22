@@ -4265,6 +4265,27 @@ export interface paths {
         patch: operations["move_meeting"];
         trace?: never;
     };
+    "/api/sales/meetings/{id}/reminders/{reminder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * `DELETE /api/sales/meetings/{id}/reminders/{reminder_id}` (`sales.settings`: the schedule
+         *     is the sales manager's, not the rep's): this reminder of this meeting does not go. `404`
+         *     when it is not one still to go.
+         */
+        delete: operations["cancel_reminder"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/numbers": {
         parameters: {
             query?: never;
@@ -4738,6 +4759,26 @@ export interface paths {
         };
         get: operations["get_settings"];
         put: operations["put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/meeting-reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_reminders"];
+        /**
+         * Save the schedule (`sales.settings`). The reminders still to go of meetings already booked
+         *     follow it at once.
+         */
+        put: operations["put_reminders"];
         post?: never;
         delete?: never;
         options?: never;
@@ -9441,12 +9482,38 @@ export interface components {
             minutes: number;
             /** Format: uuid */
             person_id: string;
+            /** @description The reminders the lead will get, soonest first (those still to go). */
+            reminders: components["schemas"]["MeetingReminderOut"][];
             /** Format: uuid */
             rep_id: string;
             /** @description The rep's zone, in which the copy text is written. */
             rep_time_zone: string;
             /** @description `booked` or `cancelled`. */
             state: string;
+        };
+        MeetingReminderBody: {
+            reminders: components["schemas"]["Reminder"][];
+        };
+        /** @description One reminder still to go. */
+        MeetingReminderOut: {
+            /** Format: date-time */
+            at: string;
+            /** @description `whatsapp` or `email`. */
+            channel: string;
+            /** Format: uuid */
+            id: string;
+            /** @description "3 days before, at 10:00". */
+            label: string;
+        };
+        MeetingReminderSettings: {
+            /** @description The switched-on email templates. */
+            email_templates: components["schemas"]["ReminderEmailChoice"][];
+            reminders: components["schemas"]["Reminder"][];
+            /**
+             * @description The two WhatsApp reminder templates: `ready` (both switched on), `waiting` (not approved
+             *     yet) or `missing`.
+             */
+            whatsapp: string;
         };
         /** @description A sales colleague who can join a meeting. */
         MeetingTeamMember: {
@@ -11456,6 +11523,26 @@ export interface components {
             id: components["schemas"]["UserId"];
             /** @description `null` without `people.view_artist_names`. */
             name?: string | null;
+        };
+        /** @description One reminder of the schedule. */
+        Reminder: {
+            email: boolean;
+            /**
+             * Format: uuid
+             * @description The email's template; absent: the one named "Meeting reminder".
+             */
+            email_template_id?: string | null;
+            /** @description Stays the same when the reminder is changed (1 to 40 of a-z, 0-9, `_`, `-`). */
+            id: string;
+            on: boolean;
+            whatsapp: boolean;
+            when: components["schemas"]["When"];
+        };
+        /** @description An email template a reminder can use. */
+        ReminderEmailChoice: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description Removing a status: where its people go (required when people are on it). */
         RemoveStatusBody: {
@@ -13838,7 +13925,10 @@ export interface components {
             language: string;
             name: string;
             param_names: string[];
-            /** @description What each body parameter is filled with: `first_name` | `company` | `rep_name`. */
+            /**
+             * @description What each body parameter is filled with: `first_name` | `company` | `rep_name`, or, for a
+             *     meeting reminder's template, `meeting_when` | `meet_link`.
+             */
             params: string[];
             /**
              * @description What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as
@@ -13923,6 +14013,19 @@ export interface components {
              * @description People messaged in the last 24 hours.
              */
             unique_24h: number;
+        };
+        /** @description When a reminder goes. */
+        When: {
+            /** Format: int32 */
+            days: number;
+            time: string;
+            /** @enum {string} */
+            unit: "days";
+        } | {
+            /** Format: int32 */
+            minutes: number;
+            /** @enum {string} */
+            unit: "minutes";
         };
         /** @description Whether free text may be sent now. */
         Window: {
@@ -25179,6 +25282,32 @@ export interface operations {
             };
         };
     };
+    cancel_reminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     numbers: {
         parameters: {
             query?: never;
@@ -26539,6 +26668,67 @@ export interface operations {
                 };
                 content?: never;
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_reminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingReminderSettings"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_reminders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingReminderBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingReminderSettings"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel or unknown_template */
             422: {
                 headers: {
                     [name: string]: unknown;

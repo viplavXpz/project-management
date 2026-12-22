@@ -23,6 +23,7 @@ use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::sales::chat::refusal::{UNREACHABLE, refusal_message};
+use domain::sales::chat::templates::is_reminder_template;
 use domain::sales::chat::{
     FillPerson, SendBlock, Window, check_send, fill, normalize_codes, render_preview,
     validate_template, window,
@@ -92,7 +93,8 @@ pub struct WaTemplate {
     /// What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as
     /// email templates).
     pub preview: String,
-    /// What each body parameter is filled with: `first_name` | `company` | `rep_name`.
+    /// What each body parameter is filled with: `first_name` | `company` | `rep_name`, or, for a
+    /// meeting reminder's template, `meeting_when` | `meet_link`.
     pub params: Vec<String>,
     pub param_names: Vec<String>,
     pub active: bool,
@@ -315,6 +317,7 @@ async fn thread(
         let templates = templates::list(c, true)
             .await?
             .into_iter()
+            .filter(|t| !is_reminder_template(&t.params))
             .map(|t| {
                 let values = fill(
                     &t.params,
@@ -494,7 +497,10 @@ async fn deliver(
         let (stored_body, template) = match &template_name {
             None => (text.clone().unwrap_or_default(), None),
             Some(name) => {
-                let Some(t) = templates::active_by_name(c, name).await? else {
+                let Some(t) = templates::active_by_name(c, name)
+                    .await?
+                    .filter(|t| !is_reminder_template(&t.params))
+                else {
                     return Err(ApiError::Unprocessable("unknown_template"));
                 };
                 let company = match row.company_id {
@@ -759,7 +765,9 @@ async fn templates_get(
     let p = &user.0;
     let all = can(p, Cap::SalesSettings, None);
     let out = with_user(&state.db, p.user_id, async |c| {
-        let list = templates::list(c, !all).await?;
+        let mut list = templates::list(c, !all).await?;
+        // The reminders' own templates are not the reps' to send.
+        list.retain(|t| all || !is_reminder_template(&t.params));
         let health = settings::get::<NumberHealthKey>(c, p.studio_id).await?;
         Ok::<_, ApiError>(WaTemplates {
             templates: list.into_iter().map(WaTemplate::from).collect(),

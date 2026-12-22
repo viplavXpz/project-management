@@ -693,7 +693,7 @@ async fn templates_are_kept_by_the_lead_and_unknown_tokens_reported(pool: PgPool
         )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(body_json(res).await.as_array().unwrap().len(), 2);
+    assert_eq!(body_json(res).await.as_array().unwrap().len(), 3);
     let rep = g.h.session_for(g.w.rep_a).await;
     let v = g.view(&rep, anita).await;
     let intro = v["templates"]
@@ -1290,6 +1290,17 @@ async fn every_merge_code_is_filled_and_an_empty_one_stops_the_send(pool: PgPool
     .execute(&g.h.db.admin)
     .await
     .unwrap();
+    // The booked meeting ahead gives the link.
+    sqlx::query(
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, meet_url, created_at) \
+         select studio_id, id, $2, '2030-01-01T09:30:00Z', 30, 'https://meet.google.com/abc', now() \
+         from app.sales_people where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .bind(g.w.rep_a.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
     put_templates(
         &g,
         json!([
@@ -1297,7 +1308,7 @@ async fn every_merge_code_is_filled_and_an_empty_one_stops_the_send(pool: PgPool
               "subject": "{{full_name}} at {{company}}",
               "body": "{{first_name}}|{{last_name}}|{{designation}}|{{company_website}}|{{location}}|{{status}}|\
                        {{follow_up_date}}|{{meeting_date}}|{{meeting_time}}|{{rep_name}}|{{rep_job_title}}|\
-                       {{rep_email}}|{{rep_phone}}" },
+                       {{rep_email}}|{{rep_phone}}|{{meeting_day}}|{{meet_link}}" },
             { "name": "Gaps",
               "subject": "Hello",
               "body": "Hi {{first_name}}, {{ company_website }} {{location|your city}}" }
@@ -1310,7 +1321,8 @@ async fn every_merge_code_is_filled_and_an_empty_one_stops_the_send(pool: PgPool
     assert_eq!(
         all["body"],
         "Anita|Rao|Head of Marketing|brightleaf.example|Pune|Call back|Fri 18 Dec|Mon 21 Dec|\
-         3:00 pm|Ravi Rep|Sales lead|ravi@xperie.nz|+91 98765 43210"
+         3:00 pm|Ravi Rep|Sales lead|ravi@xperie.nz|+91 98765 43210|\
+         Monday, 21 December|https://meet.google.com/abc"
     );
     assert_eq!(all["empty_tokens"], json!([]));
     assert_eq!(v["empty_fields"], json!([]));

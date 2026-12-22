@@ -24,11 +24,15 @@ use db::sales::crm::status::{
 };
 use db::tx::{with_user, with_user_read_only};
 use domain::capability::Cap;
+use domain::sales::chat::templates::is_reminder_template;
 use domain::sales::followups::{
     Closer, CloserKey, FollowUpSettingError, LaterToday, LaterTodayKey, WhatsAppFollowUp,
     WhatsAppFollowUpKey, check_later_today,
 };
 use domain::sales::live::SalesTopic;
+use domain::sales::reminders::{
+    EMAIL_TEMPLATE_NAME, Reminder, Schedule, ScheduleKey, WA_TEMPLATE, WA_TEMPLATE_NO_LINK, When,
+};
 use domain::sales::status::{Lane, clean_short_code, messages, suggest_code};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -48,6 +52,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/sales/settings/follow-ups",
             get(get_follow_ups).put(put_follow_ups),
+        )
+        .route(
+            "/api/sales/settings/meeting-reminders",
+            get(get_reminders).put(put_reminders),
         )
 }
 
@@ -435,7 +443,7 @@ async fn put_follow_ups(
     let out = with_user(&state.db, p.user_id, async |c| {
         if db::sales::chat::templates::active_by_name(c, &template)
             .await?
-            .is_none()
+            .is_none_or(|t| is_reminder_template(&t.params))
         {
             return Err(refuse(FollowUpSettingError::Template));
         }
@@ -470,6 +478,132 @@ async fn put_follow_ups(
     Ok(Json(out))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Meeting reminders (22 Dec): the schedule of the reminders a lead gets before a meeting.
+// ---------------------------------------------------------------------------------------------
+
+/// An email template a reminder can use.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReminderEmailChoice {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MeetingReminderSettings {
+    pub reminders: Vec<Reminder>,
+    /// The switched-on email templates.
+    pub email_templates: Vec<ReminderEmailChoice>,
+    /// The two WhatsApp reminder templates: `ready` (both switched on), `waiting` (not approved
+    /// yet) or `missing`.
+    pub whatsapp: String,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeetingReminderBody {
+    pub reminders: Vec<Reminder>,
+}
+
+async fn reminders_of(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+) -> Result<MeetingReminderSettings, sqlx::Error> {
+    let mut schedule = db::sales::settings::get::<ScheduleKey>(c, studio).await?;
+    let templates: Vec<ReminderEmailChoice> = db::sales::google::templates::list(c, true)
+        .await?
+        .into_iter()
+        .map(|t| ReminderEmailChoice {
+            id: t.id,
+            name: t.name,
+        })
+        .collect();
+    let usual = templates
+        .iter()
+        .find(|t| t.name == EMAIL_TEMPLATE_NAME)
+        .map(|t| t.id);
+    for r in &mut schedule.reminders {
+        r.email_template_id = r.email_template_id.or(usual);
+    }
+    let wa = db::sales::chat::templates::list(c, false).await?;
+    let both: Vec<_> = [WA_TEMPLATE, WA_TEMPLATE_NO_LINK]
+        .iter()
+        .map(|n| wa.iter().find(|t| t.name == *n))
+        .collect();
+    let whatsapp = if both.iter().any(Option::is_none) {
+        "missing"
+    } else if both.iter().flatten().all(|t| t.active) {
+        "ready"
+    } else {
+        "waiting"
+    };
+    Ok(MeetingReminderSettings {
+        reminders: schedule.reminders,
+        email_templates: templates,
+        whatsapp: whatsapp.to_string(),
+    })
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/settings/meeting-reminders", tag = "sales",
+    security(("session" = [])),
+    responses((status = 200, body = MeetingReminderSettings), (status = 404))
+)]
+async fn get_reminders(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<MeetingReminderSettings>, Fail> {
+    user.require(Cap::SalesSettings)?;
+    let SalesUser(p) = user;
+    let out = with_user_read_only(&state.db, p.user_id, async |c| {
+        reminders_of(c, p.studio_id).await
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// Save the schedule (`sales.settings`). The reminders still to go of meetings already booked
+/// follow it at once.
+#[utoipa::path(
+    put, path = "/api/sales/settings/meeting-reminders", tag = "sales",
+    security(("session" = [])),
+    request_body = MeetingReminderBody,
+    responses(
+        (status = 200, body = MeetingReminderSettings),
+        (status = 404),
+        (status = 422, description = "too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel or unknown_template")
+    )
+)]
+async fn put_reminders(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<MeetingReminderBody>, JsonRejection>,
+) -> Result<Json<MeetingReminderSettings>, Fail> {
+    user.require(Cap::SalesSettings)?;
+    let SalesUser(p) = user;
+    let schedule = Schedule {
+        reminders: json_body(body)?.reminders,
+    };
+    schedule.check().map_err(|e| unprocessable(e.code()))?;
+    let now = state.clock.now();
+    let out = with_user(&state.db, p.user_id, async |c| {
+        for id in schedule
+            .reminders
+            .iter()
+            .filter_map(|r| r.email_template_id)
+        {
+            if db::sales::google::templates::get(c, id).await?.is_none() {
+                return Err(unprocessable("unknown_template"));
+            }
+        }
+        db::sales::settings::put::<ScheduleKey>(c, p.studio_id, p.user_id, &schedule).await?;
+        db::sales::reminders::sync_all(c, p.studio_id, now).await?;
+        Ok::<_, Fail>(reminders_of(c, p.studio_id).await?)
+    })
+    .await?;
+    Ok(Json(out))
+}
+
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -478,9 +612,16 @@ async fn put_follow_ups(
         update_status_route,
         remove_status_route,
         get_follow_ups,
-        put_follow_ups
+        put_follow_ups,
+        get_reminders,
+        put_reminders
     ),
     components(schemas(
+        MeetingReminderSettings,
+        MeetingReminderBody,
+        ReminderEmailChoice,
+        Reminder,
+        When,
         FollowUpSettings,
         NewStatusBody,
         StatusMove,

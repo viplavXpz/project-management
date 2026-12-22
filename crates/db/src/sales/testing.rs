@@ -477,6 +477,11 @@ async fn populate_lanes(
             "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, created_at) values ($1, $3, $2, now(), 30, now())",
         ),
         (
+            "sales_meeting_reminders",
+            "insert into app.sales_meeting_reminders (studio_id, meeting_id, reminder_key, channel, due_at, meeting_at, created_at, updated_at) \
+             select $1, id, 'k', 'email', now(), now(), now(), now() from app.sales_meetings where studio_id = $1 limit 1",
+        ),
+        (
             "sales_import_jobs",
             "insert into app.sales_import_jobs (studio_id, source, created_at) values ($1, 'sheet', now())",
         ),

@@ -26,6 +26,7 @@ mod whatsapp;
 mod email;
 mod google_connect;
 mod meetings;
+mod reminders;
 // Lane F
 mod apollo_fetch;
 // Apollo de-duplication (18 Dec 2026).

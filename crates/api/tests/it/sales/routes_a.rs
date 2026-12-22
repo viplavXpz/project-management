@@ -26,6 +26,7 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/settings/statuses/{key}", &["patch", "delete"]),
     // The follow-ups of Dec 2026.
     ("/api/sales/settings/follow-ups", &["get", "put"]),
+    ("/api/sales/settings/meeting-reminders", &["get", "put"]),
     // The sales tables (13 Dec 2026): filter choices, export, bulk changes with Undo, views.
     ("/api/sales/people/choices", &["get"]),
     ("/api/sales/people/export", &["get"]),

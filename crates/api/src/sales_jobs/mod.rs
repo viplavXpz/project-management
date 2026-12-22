@@ -1,6 +1,6 @@
 //! The sales job runner (foundation Task 3): a small pool inside the API process over
 //! `app.sales_jobs`, never the media queue. Each lane registers its handlers, and its recurring
-//! jobs, in its own file (`day`, `calls`, `whatsapp`, `google`, `imports`, `apollo`, `lead`); kinds are
+//! jobs, in its own file (`day`, `calls`, `whatsapp`, `google`, `imports`, `apollo`, `lead`, `reminders`); kinds are
 //! `<lane>.<name>`.
 //!
 //! - [`run`] loops for the life of the process with [`CONCURRENCY`] slots: a slot is filled as
@@ -23,6 +23,7 @@ pub mod day;
 pub mod google;
 pub mod imports;
 pub mod lead;
+pub mod reminders;
 pub mod whatsapp;
 
 use std::sync::Arc;
@@ -76,6 +77,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
     all.extend(imports::handlers());
     all.extend(apollo::handlers());
     all.extend(lead::handlers());
+    all.extend(reminders::handlers());
     all
 }
 
@@ -89,6 +91,7 @@ pub fn periodic() -> Vec<Periodic> {
     all.extend(imports::periodic());
     all.extend(apollo::periodic());
     all.extend(lead::periodic());
+    all.extend(reminders::periodic());
     all
 }
 

@@ -17,6 +17,7 @@ pub mod inbox;
 pub mod jobs;
 pub mod live;
 pub mod people;
+pub mod reminders;
 pub mod settings;
 #[cfg(feature = "testing")]
 pub mod testing;

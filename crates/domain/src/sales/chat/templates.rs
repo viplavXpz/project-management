@@ -10,16 +10,28 @@ pub enum MergeVar {
     FirstName,
     Company,
     RepName,
+    /// The meeting's time in words (reminders only).
+    MeetingWhen,
+    /// The meeting's video link (reminders only).
+    MeetLink,
 }
 
 impl MergeVar {
-    pub const ALL: [MergeVar; 3] = [MergeVar::FirstName, MergeVar::Company, MergeVar::RepName];
+    pub const ALL: [MergeVar; 5] = [
+        MergeVar::FirstName,
+        MergeVar::Company,
+        MergeVar::RepName,
+        MergeVar::MeetingWhen,
+        MergeVar::MeetLink,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             MergeVar::FirstName => "first_name",
             MergeVar::Company => "company",
             MergeVar::RepName => "rep_name",
+            MergeVar::MeetingWhen => "meeting_when",
+            MergeVar::MeetLink => "meet_link",
         }
     }
 
@@ -58,7 +70,40 @@ pub fn fill(params: &[String], person: &FillPerson, rep_name: &str) -> Vec<Strin
                 let r = rep_name.trim();
                 if r.is_empty() { "the team" } else { r }.to_string()
             }
+            // Filled by a meeting reminder ([`fill_reminder`]); never sent by hand.
+            Some(MergeVar::MeetingWhen) => "at the agreed time".to_string(),
+            Some(MergeVar::MeetLink) => "the link in your invitation".to_string(),
             None => "there".to_string(),
+        })
+        .collect()
+}
+
+/// Whether a template is a meeting reminder's: it takes the meeting's time or link, so reps do
+/// not send it by hand.
+pub fn is_reminder_template(params: &[String]) -> bool {
+    params.iter().any(|p| {
+        matches!(
+            MergeVar::parse(p),
+            Some(MergeVar::MeetingWhen | MergeVar::MeetLink)
+        )
+    })
+}
+
+/// [`fill`] for a meeting reminder: the meeting's time in words, and its link when it has one.
+pub fn fill_reminder(
+    params: &[String],
+    person: &FillPerson,
+    rep_name: &str,
+    when: &str,
+    link: Option<&str>,
+) -> Vec<String> {
+    fill(params, person, rep_name)
+        .into_iter()
+        .zip(params)
+        .map(|(value, p)| match (MergeVar::parse(p), link) {
+            (Some(MergeVar::MeetingWhen), _) => when.to_string(),
+            (Some(MergeVar::MeetLink), Some(l)) => l.to_string(),
+            _ => value,
         })
         .collect()
 }

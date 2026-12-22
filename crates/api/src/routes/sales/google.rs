@@ -13,7 +13,7 @@ use axum::{
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,6 +24,7 @@ use db::sales::google::meetings::{self, MeetingRow};
 use db::sales::google::templates;
 use db::sales::google::threads::{self, Reservation};
 use db::sales::people::{self, CompanyRow, PersonRow, SetStatusError};
+use db::sales::reminders::{self, ReminderRow};
 use db::sales::{inbox, timeline};
 use db::tx::with_user;
 use domain::capability::Cap;
@@ -43,6 +44,7 @@ use domain::sales::google::templates::{
 };
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::inbox::Channel;
+use domain::sales::reminders::{Channel as ReminderChannel, lead_zone, meeting_when};
 use domain::sales::settings::RepDayKey;
 use domain::sales::status::SetStatus;
 use domain::sales::timeline::{EntryKind, NewEntry};
@@ -88,6 +90,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/sales/meetings/{id}",
             patch(move_meeting).delete(cancel_meeting),
+        )
+        .route(
+            "/api/sales/meetings/{id}/reminders/{reminder_id}",
+            delete(cancel_reminder),
         );
     #[cfg(feature = "test-endpoints")]
     let r = r.merge(crate::sales_deps::google::dev_routes());
@@ -552,16 +558,16 @@ fn connection_block(state: &AppState, row: Option<&ConnectionRow>) -> Option<&'s
 }
 
 /// The rep's side of a merge: who sends, from which address, and their own job title and phone.
-struct Sender<'a> {
-    name: &'a str,
+pub(crate) struct Sender<'a> {
+    pub(crate) name: &'a str,
     /// The connected Google address, else the portal address.
-    email: &'a str,
-    profile: &'a RepProfile,
+    pub(crate) email: &'a str,
+    pub(crate) profile: &'a RepProfile,
 }
 
 /// What a template is filled with for `person`: their facts and the sender's. Dates read like
 /// "Fri 18 Dec" and times like "3:00 pm", in the rep's zone.
-fn vars_for(
+pub(crate) fn vars_for(
     person: &PersonRow,
     company: Option<&CompanyRow>,
     sender: &Sender<'_>,
@@ -588,11 +594,21 @@ fn vars_for(
         follow_up_date: person.follow_up_on.map(day_label),
         meeting_date: meeting.as_ref().map(|m| m.0.clone()),
         meeting_time: meeting.map(|m| m.1),
+        meeting_day: person.meeting_at.map(|at| long_day(at, zone)),
+        // Filled by the caller, which knows the clock and the booked meeting.
+        meeting_when: None,
+        meet_link: None,
         rep_name: Some(sender.name.to_string()),
         rep_job_title: sender.profile.job_title.clone(),
         rep_email: Some(sender.email.to_string()).filter(|e| !e.trim().is_empty()),
         rep_phone: sender.profile.phone.as_deref().map(shown_phone),
     }
+}
+
+/// "Tuesday, 29 December" in `zone`.
+pub(crate) fn long_day(at: DateTime<Utc>, zone: &str) -> String {
+    let tz: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::Asia::Kolkata);
+    at.with_timezone(&tz).format("%A, %-d %B").to_string()
 }
 
 /// The merge values of `person` for the rep `me`: reads the status names, the rep's zone, their
@@ -603,13 +619,14 @@ async fn merge_vars(
     person: &PersonRow,
     company: Option<&CompanyRow>,
     google: Option<&ConnectionRow>,
+    now: DateTime<Utc>,
 ) -> Result<TemplateVars, ApiError> {
     let (portal_email, my_name) = connections::me(c, me).await?;
     let profile = db::sales::settings::rep_get::<RepProfileKey>(c, me).await?;
     let zone = rep_zone(c, me).await?;
     let status = people::status_names(c).await?.label(&person.status);
     let email = google.map_or(portal_email, |g| g.email.clone());
-    Ok(vars_for(
+    let mut vars = vars_for(
         person,
         company,
         &Sender {
@@ -619,7 +636,17 @@ async fn merge_vars(
         },
         &status,
         &zone,
-    ))
+    );
+    let theirs = lead_zone(
+        person.time_zone.as_deref(),
+        person.country.as_deref(),
+        &zone,
+    );
+    vars.meeting_when = person.meeting_at.map(|at| meeting_when(at, now, theirs));
+    vars.meet_link = meetings::next_booked(c, SalesPersonId(person.id), now)
+        .await?
+        .and_then(|m| m.meet_url);
+    Ok(vars)
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -708,6 +735,7 @@ async fn email_view(
 ) -> Result<Json<EmailView>, ApiError> {
     let id = SalesPersonId(path_id(&raw)?);
     let me = user.0.user_id;
+    let now = state.clock.now();
     let set_up = state.sales.google.is_set_up(&state.config);
     let view = with_user(&state.db, me, async |c| {
         let Some(person) = people::person(c, id).await? else {
@@ -724,7 +752,7 @@ async fn email_view(
         let templates = templates::list(c, true).await?;
         let ids: Vec<Uuid> = templates.iter().map(|t| t.id).collect();
         let mut files = templates::files_of(c, &ids).await?;
-        let vars = merge_vars(c, me, &person, company.as_ref(), row.as_ref()).await?;
+        let vars = merge_vars(c, me, &person, company.as_ref(), row.as_ref(), now).await?;
         let why_not = person_block(&person).or_else(|| connection_block(&state, row.as_ref()));
         let google = GoogleStatus {
             state: match &row {
@@ -1379,6 +1407,7 @@ async fn fill_for_send(
     subject: &str,
     body: &str,
 ) -> Result<Result<(String, String), Response>, ApiError> {
+    let now = state.clock.now();
     let rendered = with_user(&state.db, me, async |c| {
         let Some(p) = people::person(c, person).await? else {
             return Err(ApiError::NotFound);
@@ -1388,7 +1417,7 @@ async fn fill_for_send(
             None => None,
         };
         let row = connections::get(c, me).await?;
-        let vars = merge_vars(c, me, &p, company.as_ref(), row.as_ref()).await?;
+        let vars = merge_vars(c, me, &p, company.as_ref(), row.as_ref(), now).await?;
         Ok::<_, ApiError>(render(subject, body, &vars))
     })
     .await?;
@@ -1899,6 +1928,32 @@ pub struct MeetingOut {
     pub rep_time_zone: String,
     /// Ready to paste into WhatsApp.
     pub copy_text: String,
+    /// The reminders the lead will get, soonest first (those still to go).
+    pub reminders: Vec<MeetingReminderOut>,
+}
+
+/// One reminder still to go.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MeetingReminderOut {
+    pub id: Uuid,
+    pub at: DateTime<Utc>,
+    /// `whatsapp` or `email`.
+    pub channel: String,
+    /// "3 days before, at 10:00".
+    pub label: String,
+}
+
+/// The reminders still to go, of one meeting.
+fn to_go(rows: &[ReminderRow], meeting: Uuid) -> Vec<MeetingReminderOut> {
+    rows.iter()
+        .filter(|r| r.meeting_id == meeting && r.state == "pending")
+        .map(|r| MeetingReminderOut {
+            id: r.id,
+            at: r.due_at,
+            channel: r.channel.clone(),
+            label: r.label.clone(),
+        })
+        .collect()
 }
 
 /// A sales colleague who can join a meeting.
@@ -1934,6 +1989,7 @@ fn meeting_out(
     person: &PersonRow,
     rep_name: &str,
     rep_tz: &str,
+    reminders: &[ReminderRow],
 ) -> MeetingOut {
     let copy_text = copy_text(
         first_name(&person.name).as_deref(),
@@ -1955,6 +2011,7 @@ fn meeting_out(
         mine: m.rep_id == me.as_uuid(),
         rep_time_zone: rep_tz.to_string(),
         copy_text,
+        reminders: to_go(reminders, m.id),
     }
 }
 
@@ -2206,15 +2263,18 @@ async fn book_meeting(
             },
         )
         .await?;
-        Ok::<_, ApiError>(m)
+        reminders::sync(c, studio, &m, now).await?;
+        let due = reminders::of_meetings(c, &[m.id]).await?;
+        Ok::<_, ApiError>((m, due))
     })
     .await;
     // Google made the event but the portal could not keep the meeting: take the event back, so
     // "not booked" is true.
-    let row = cancel_if_failed(saved, &*state.sales.google.calendar, &token, &made.id).await?;
+    let (row, due) =
+        cancel_if_failed(saved, &*state.sales.google.calendar, &token, &made.id).await?;
     Ok((
         StatusCode::CREATED,
-        Json(meeting_out(row, me, &person, &my_name, &zone)),
+        Json(meeting_out(row, me, &person, &my_name, &zone, &due)),
     )
         .into_response())
 }
@@ -2239,6 +2299,8 @@ async fn list_meetings(
             .await?
             .ok_or(ApiError::NotFound)?;
         let rows = meetings::for_person(c, person_id, 50).await?;
+        let ids: Vec<Uuid> = rows.iter().map(|m| m.id).collect();
+        let due = reminders::of_meetings(c, &ids).await?;
         let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
         let mut out = Vec::new();
         for m in rows {
@@ -2252,7 +2314,7 @@ async fn list_meetings(
                 .find(|r| r.user_id == rep)
                 .map(|r| r.time_zone.clone())
                 .unwrap_or_else(|| "Asia/Kolkata".into());
-            out.push(meeting_out(m, me, &person, &name, &zone));
+            out.push(meeting_out(m, me, &person, &name, &zone, &due));
         }
         Ok::<_, ApiError>(MeetingList {
             person_time_zone: person.time_zone.clone(),
@@ -2382,11 +2444,14 @@ async fn move_meeting(
             },
         )
         .await?;
+        reminders::sync(c, studio, &moved, now).await?;
         people::hint_person(c, studio, person.owner(), person_id).await?;
-        Ok::<_, ApiError>(moved)
+        let due = reminders::of_meetings(c, &[id]).await?;
+        Ok::<_, ApiError>((moved, due))
     })
     .await?;
-    Ok(Json(meeting_out(row, me, &person, &name, &zone)).into_response())
+    let (row, due) = row;
+    Ok(Json(meeting_out(row, me, &person, &name, &zone, &due)).into_response())
 }
 
 /// `DELETE /api/sales/meetings/{id}`: cancel the caller's own meeting; the calendar event is
@@ -2432,6 +2497,7 @@ async fn cancel_meeting(
     let studio = StudioId(m.studio_id);
     with_user(&state.db, me, async |c| {
         meetings::cancel(c, id).await?.ok_or(ApiError::NotFound)?;
+        reminders::cancel_meeting(c, id, now).await?;
         timeline::add(
             c,
             studio,
@@ -2447,6 +2513,55 @@ async fn cancel_meeting(
         )
         .await?;
         people::hint_person(c, studio, person.owner(), person_id).await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `DELETE /api/sales/meetings/{id}/reminders/{reminder_id}` (`sales.settings`: the schedule
+/// is the sales manager's, not the rep's): this reminder of this meeting does not go. `404`
+/// when it is not one still to go.
+#[utoipa::path(
+    delete, path = "/api/sales/meetings/{id}/reminders/{reminder_id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path), ("reminder_id" = Uuid, Path)),
+    responses((status = 204), (status = 404))
+)]
+async fn cancel_reminder(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path((raw, raw_reminder)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    user.require(Cap::SalesSettings)?;
+    let id = path_id(&raw)?;
+    let reminder = path_id(&raw_reminder)?;
+    let me = user.0.user_id;
+    let studio = user.0.studio_id;
+    let now = state.clock.now();
+    with_user(&state.db, me, async |c| {
+        let m = meetings::get(c, id).await?.ok_or(ApiError::NotFound)?;
+        let row = reminders::cancel_one(c, id, reminder, now)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let channel = ReminderChannel::parse(&row.channel).map_or("", ReminderChannel::words);
+        let person = SalesPersonId(m.person_id);
+        timeline::add(
+            c,
+            studio,
+            &NewEntry {
+                person,
+                at: now,
+                actor: Some(me),
+                kind: EntryKind::Meeting,
+                summary: format!("Meeting reminder {channel} cancelled ({})", row.label),
+                data: json!({ "meeting_id": id, "reminder": true }),
+                ref_id: Some(id),
+            },
+        )
+        .await?;
+        let owner = people::person(c, person).await?.and_then(|p| p.owner());
+        people::hint_person(c, studio, owner, person).await?;
         Ok::<_, ApiError>(())
     })
     .await?;
@@ -2473,7 +2588,8 @@ async fn cancel_meeting(
         book_meeting,
         list_meetings,
         move_meeting,
-        cancel_meeting
+        cancel_meeting,
+        cancel_reminder
     ),
     components(schemas(
         GoogleStatus,
@@ -2493,6 +2609,7 @@ async fn cancel_meeting(
         MeetingBookBody,
         MeetingMoveBody,
         MeetingOut,
+        MeetingReminderOut,
         MeetingList,
         MeetingTeamMember
     ))
