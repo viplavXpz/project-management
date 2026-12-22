@@ -59,16 +59,30 @@ export interface MarketRep {
 	is_lead?: boolean;
 }
 
-/** "Ravi Rep · India"; the sales manager and Admins have no market shown. */
+/** An SDR (not the sales manager or an Admin) whose market is not set yet: they take no lead. */
+function noMarketYet(r: MarketRep): boolean {
+	return r.is_lead === false && !r.market;
+}
+
+/** "Ravi Rep · India", "Mo Rep · no market yet"; the sales manager and Admins have no market
+ *  shown. */
 export function repWithMarket(r: MarketRep): string {
-	return r.market && !r.is_lead ? `${r.name} · ${marketLabel(r.market)}` : r.name;
+	if (r.market && !r.is_lead) return `${r.name} · ${marketLabel(r.market)}`;
+	return noMarketYet(r) ? `${r.name} · no market yet` : r.name;
+}
+
+/** Where a picker lists `r` for leads of `market`: 0 that market's SDRs, 1 the sales manager and
+ *  Admins, 2 the other market's SDRs, 3 SDRs with no market yet. */
+function marketRank(r: MarketRep, market: Market | null | undefined): number {
+	if (r.is_lead) return 1;
+	if (!r.market) return noMarketYet(r) ? 3 : 1;
+	return !market || r.market === market ? 0 : 2;
 }
 
 /** The SDR picker for leads of `market`: that market's SDRs first, then the sales manager and
  *  Admins (who take any lead), then the other market's SDRs; each with their market. */
 export function repsForMarket<T extends MarketRep>(reps: T[], market: Market | null | undefined): T[] {
-	const rank = (r: T) => (r.is_lead || !r.market ? 1 : !market || r.market === market ? 0 : 2);
-	return [...reps].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+	return [...reps].sort((a, b) => marketRank(a, market) - marketRank(b, market) || a.name.localeCompare(b.name));
 }
 
 /** The SDR choices of a picker (value: the user id) labelled with each SDR's market, "Rina Rep ·
@@ -83,19 +97,22 @@ export function ownerOptions<O extends { value: string; label: string }>(options
 	if (market === undefined) return labelled;
 	const rank = (o: O) => {
 		const r = byId.get(o.value);
-		return !r || r.is_lead || !r.market ? 1 : !market || r.market === market ? 0 : 2;
+		return r ? marketRank(r, market) : 1;
 	};
 	return labelled.map((o, i) => ({ o, i, k: rank(options[i]) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.o);
 }
 
-/** Giving a lead of `leadMarket` to `rep` needs the confirm: an SDR of the other market. */
+/** Giving a lead of `leadMarket` to `rep` needs the confirm: an SDR of the other market, or one
+ *  with no market yet. */
 export function needsMarketConfirm(rep: MarketRep | null | undefined, leadMarket: Market | null | undefined): boolean {
-	return !!rep && !!leadMarket && !rep.is_lead && !!rep.market && rep.market !== leadMarket;
+	if (!rep || !leadMarket || rep.is_lead) return false;
+	return rep.market ? rep.market !== leadMarket : noMarketYet(rep);
 }
 
-/** "This lead is International. Give it to Simran (India)?" (the server's words for many). */
+/** "This lead is International. Give it to Simran (India)?", "… Give it to Mo (no market yet)?"
+ *  (the server's words for many). */
 export function otherMarketQuestion(rep: MarketRep, leadMarket: Market): string {
-	return `This lead is ${marketLabel(leadMarket)}. Give it to ${rep.name} (${marketLabel(rep.market ?? null)})?`;
+	return `This lead is ${marketLabel(leadMarket)}. Give it to ${rep.name} (${rep.market ? marketLabel(rep.market) : 'no market yet'})?`;
 }
 
 /** Whether the browser can call this number: the countries browser calling is on for. A number

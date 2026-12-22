@@ -134,3 +134,14 @@ describe('the SDR pickers of Leads', () => {
 		expect(ownerOptions(options, [], 'india')).toEqual(options);
 	});
 });
+
+describe('an SDR with no market yet', () => {
+	const mo = { user_id: 'u5', name: 'Mo Rep', market: null, is_lead: false };
+	it('is named so, listed last, and giving them a lead asks first', () => {
+		expect(repWithMarket(mo)).toBe('Mo Rep · no market yet');
+		expect(repWithMarket({ ...mo, is_lead: true })).toBe('Mo Rep');
+		expect(repsForMarket([mo, { user_id: 'u1', name: 'Ravi', market: 'india' as const, is_lead: false }, { user_id: 'u3', name: 'Lena', market: null, is_lead: true }], 'india').map((r) => r.user_id)).toEqual(['u1', 'u3', 'u5']);
+		expect(needsMarketConfirm(mo, 'india')).toBe(true);
+		expect(otherMarketQuestion(mo, 'india')).toBe('This lead is India. Give it to Mo Rep (no market yet)?');
+	});
+});
