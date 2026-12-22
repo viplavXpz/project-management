@@ -424,7 +424,7 @@
 				const title = `${ownerMoveSentence(d.changed, to)}. Move them?`;
 				if (!d.other_market) return title;
 				otherMarketAsked = true;
-				return { title, note: { text: d.other_market.message, testid: 'other-market-question' } };
+				return { title, note: { text: d.other_market.message, testid: 'other-market-question' }, confirmLabel: 'Give it' };
 			}
 		} catch {
 			/* the plain sentence below */

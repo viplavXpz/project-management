@@ -137,9 +137,11 @@ test('giving India leads to an International SDR in bulk asks first', async ({ p
 	await page.getByTestId('bulk-owner').click();
 	await pickOption(page.getByLabel('New rep'), 'Rina Rep');
 	await page.getByTestId('bulk-apply').click();
-	const ask = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Change', exact: true }) });
+	// The market question's button says "Give it", not "Change".
+	const ask = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Give it', exact: true }) });
 	await expect(ask.getByTestId('other-market-question')).toHaveText('These 2 leads are India. Give them to Rina Rep (International)?');
-	await ask.getByRole('button', { name: 'Change', exact: true }).click();
+	await expect(ask.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0);
+	await ask.getByRole('button', { name: 'Give it', exact: true }).click();
 	await expect(ask).toHaveCount(0);
 	for (const id of ids) await expect.poll(async () => (await person(page, id)).owner_id).toBe(f.rep_b.id);
 });

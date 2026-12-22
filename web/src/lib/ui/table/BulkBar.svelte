@@ -22,7 +22,8 @@
 	}
 
 	/** The question, or the question and a warning under it. */
-	export type ConfirmWords = string | { title: string; note?: { text: string; testid: string } };
+	/** The confirm's words; `confirmLabel` replaces "Change" (the market question says "Give it"). */
+	export type ConfirmWords = string | { title: string; note?: { text: string; testid: string }; confirmLabel?: string };
 
 	export interface BulkResult {
 		changed: number;
@@ -102,8 +103,8 @@
 			const words = field.confirmText
 				? await field.confirmText(count, v)
 				: `Change the ${field.label.toLowerCase()} of ${n(count)} ${noun} to ${field.describe ? field.describe(v) : String(v === '' || v == null ? 'empty' : v)}?`;
-			const { title, note } = typeof words === 'string' ? { title: words, note: undefined } : words;
-			const ok = await confirmAction({ title, note, confirmLabel: 'Change', body: 'You can undo it for a day.' });
+			const { title, note, confirmLabel } = typeof words === 'string' ? { title: words, note: undefined, confirmLabel: undefined } : words;
+			const ok = await confirmAction({ title, note, confirmLabel: confirmLabel ?? 'Change', body: 'You can undo it for a day.' });
 			if (!ok) return;
 			const r = await onapply(field, v);
 			openId = '';
