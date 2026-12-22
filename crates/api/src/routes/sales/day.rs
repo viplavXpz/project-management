@@ -259,12 +259,31 @@ async fn put_rep_day(
         if market.is_none() && !r.is_lead {
             return Err(ApiError::Unprocessable("market_required"));
         }
-        // Lead preferences narrow only within the market (decision 17).
+        // Lead preferences narrow only within the market (decision 17). Those saved before
+        // markets may lie outside it (the move left them, never widened to "any"): they stay
+        // until the sales manager changes them; only a newly added one is refused.
         if let Some(m) = market {
-            if body.takes.countries.iter().any(|ct| !allows_country(m, ct)) {
+            let saved = settings::rep_get::<TakesKey>(c, rep).await?;
+            let had = |ct: &str| {
+                saved
+                    .countries
+                    .iter()
+                    .any(|s| s.trim().eq_ignore_ascii_case(ct.trim()))
+            };
+            if body
+                .takes
+                .countries
+                .iter()
+                .any(|ct| !allows_country(m, ct) && !had(ct))
+            {
                 return Err(ApiError::Unprocessable("country_not_in_market"));
             }
-            for l in &body.takes.list_ids {
+            for l in body
+                .takes
+                .list_ids
+                .iter()
+                .filter(|l| !saved.list_ids.contains(l))
+            {
                 if db::sales::markets::list_market(c, *l)
                     .await?
                     .is_some_and(|lm| lm != m)
@@ -283,6 +302,24 @@ async fn put_rep_day(
                     db::sales::markets::set_rep_market(c, p.studio_id, p.user_id, rep, m, now)
                         .await?
                         .returned;
+                // A new market mid-day: their day is topped up from it now, not tomorrow.
+                if before.is_some_and(|b| b != m) {
+                    let key = format!(
+                        "{}:{}:{}",
+                        crate::sales_jobs::day::TOP_UP,
+                        rep,
+                        now.timestamp_micros()
+                    );
+                    db::sales::jobs::enqueue(
+                        c,
+                        p.studio_id,
+                        crate::sales_jobs::day::TOP_UP,
+                        &serde_json::json!({ "rep_id": rep }),
+                        &key,
+                        now,
+                    )
+                    .await?;
+                }
             }
             None if before.is_some() => {
                 sqlx::query("delete from app.sales_rep_markets where user_id = $1")
@@ -1292,21 +1329,39 @@ async fn end_cover(
     }
 }
 
-/// Who takes a leaver's book. Each lead goes only to a taker of its market (22 Dec 2026): list
-/// one SDR per market the leaver holds leads in (an India SDR and an International SDR), or
-/// several of a market to share that market's leads evenly. The sales manager or an Admin takes
-/// leads of any market; an SDR with no market yet takes none. Leads whose market nobody listed
-/// works stay with the leaver (`kept`).
+/// Who takes a leaver's book (22 Dec 2026). Each lead goes only to a taker of its market.
+///
+/// - `by_market`: the takers chosen for each market; that market's leads are shared evenly among
+///   them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an
+///   Admin may be in either group, or both.
+/// - `to` (the older form, still taken): takers of any market; each lead goes to those who work
+///   its market, the sales manager or an Admin taking any.
+///
+/// An SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the
+/// leaver (`kept`).
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct BookHandOverBody {
-    /// The takers, of one market or of both (at most 20).
+    /// Takers of any market (at most 20 in all).
     #[serde(default)]
     pub to: Vec<Uuid>,
+    /// The takers chosen for each market.
+    #[serde(default)]
+    pub by_market: Option<HandOverByMarket>,
     /// Nothing is moved: the answer says who would get how many, and what would stay. With
-    /// `to` empty, `kept` lists every market the leaver holds leads in, with how many (what the
-    /// dialog asks a taker for).
+    /// nobody chosen, `kept` lists every market the leaver holds leads in, with how many (what
+    /// the dialog asks a taker for).
     #[serde(default)]
     pub dry_run: bool,
+}
+
+/// The takers chosen for each market.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandOverByMarket {
+    #[serde(default)]
+    pub india: Vec<Uuid>,
+    #[serde(default)]
+    pub international: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -1337,7 +1392,7 @@ pub struct BookHandOverResponse {
     responses(
         (status = 200, body = BookHandOverResponse),
         (status = 404, description = "not_found"),
-        (status = 422, description = "no_one_to_take_it | same_rep")
+        (status = 422, description = "no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work)")
     )
 )]
 async fn hand_over(
@@ -1349,28 +1404,41 @@ async fn hand_over(
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
-    // Each taker once, in the order given (the first gets the larger share).
-    let mut to_ids: Vec<Uuid> = Vec::new();
-    for t in &body.to {
-        if !to_ids.contains(t) {
-            to_ids.push(*t);
+    // Each taker once per group, in the order given (the first gets the larger share): (taker,
+    // the market chosen for, or `None` for `to`).
+    let mut chosen: Vec<(Uuid, Option<Market>)> = Vec::new();
+    let by = body.by_market.clone().unwrap_or_default();
+    for (ids, m) in [
+        (&body.to, None),
+        (&by.india, Some(Market::India)),
+        (&by.international, Some(Market::International)),
+    ] {
+        for t in ids {
+            if !chosen.contains(&(*t, m)) {
+                chosen.push((*t, m));
+            }
         }
     }
-    if (to_ids.is_empty() && !body.dry_run) || to_ids.len() > 20 {
+    if (chosen.is_empty() && !body.dry_run) || chosen.len() > 20 {
         return Err(ApiError::Unprocessable("no_one_to_take_it"));
     }
-    if to_ids.contains(&id) {
+    if chosen.iter().any(|(t, _)| *t == id) {
         return Err(ApiError::Unprocessable("same_rep"));
     }
     let now = state.clock.now();
     let moved = with_user(&state.db, p.user_id, async |c| {
         let from = require_rep(c, p.studio_id, id).await?.user_id;
         let mut to = Vec::new();
-        for t in &to_ids {
+        for (t, m) in &chosen {
             let r = require_rep(c, p.studio_id, *t).await?;
             // The sales manager or an Admin takes any market; an SDR only their own, and an
             // SDR with no market yet none.
             let takes = db::sales::markets::takes_of(c, &r).await?;
+            let takes = match m {
+                None => takes,
+                Some(m) if takes.takes(*m) => db::sales::markets::Taker::Only(*m),
+                Some(_) => return Err(ApiError::Unprocessable("not_in_market")),
+            };
             to.push((r.user_id, takes));
         }
         let got =
@@ -1378,15 +1446,19 @@ async fn hand_over(
         Ok::<_, ApiError>(got)
     })
     .await?;
-    Ok(Json(BookHandOverResponse {
-        moved: moved
-            .got
-            .into_iter()
-            .map(|(r, n)| BookHandedTo {
+    // One line per taker, whatever groups they were in.
+    let mut lines: Vec<BookHandedTo> = Vec::new();
+    for (r, n) in moved.got {
+        match lines.iter_mut().find(|l| l.rep_id == r.as_uuid()) {
+            Some(l) => l.people += n,
+            None => lines.push(BookHandedTo {
                 rep_id: r.as_uuid(),
                 people: n,
-            })
-            .collect(),
+            }),
+        }
+    }
+    Ok(Json(BookHandOverResponse {
+        moved: lines,
         kept: moved
             .kept
             .into_iter()
@@ -1547,6 +1619,7 @@ async fn put_takes_leads(
         SalesCoversResponse,
         NewSalesCoverBody,
         BookHandOverBody,
+        HandOverByMarket,
         BookHandedTo,
         BookHandOverResponse,
         SalesTeamMember,

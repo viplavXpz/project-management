@@ -145,6 +145,28 @@ pub async fn other_market(
     }))
 }
 
+/// `422 template_in_use`: a template a setting sends to every lead may not be narrowed to one
+/// market. `setting`: `follow_up` (the WhatsApp after an email with files) or
+/// `meeting_reminders`.
+pub(super) fn template_in_use(setting: &str) -> Fail {
+    let words = match setting {
+        "follow_up" => "the WhatsApp sent after an email with files (Settings › Follow-ups)",
+        _ => "the meeting reminders (Settings › Meeting reminders)",
+    };
+    Fail::Coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({
+            "error": "template_in_use",
+            "code": "template_in_use",
+            "setting": setting,
+            "message": format!(
+                "This template is used by {words}, which go to leads of both markets. Choose \
+                 another template there first, or keep this one for both."
+            ),
+        }),
+    )
+}
+
 // ---------------------------------------------------------------------------------------------
 // A lead's market
 // ---------------------------------------------------------------------------------------------
