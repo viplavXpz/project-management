@@ -405,33 +405,40 @@ grant execute on function app.sales_grants_market() to xp_app;
 --    countries of the other market go (every SDR is India now, so every country but IN), and
 --    lists of the other market.
 ------------------------------------------------------------------------------------------
+--    A limit that would be left empty (an SDR set to "UAE only") is left as it is, never widened
+--    to "any": the Team page lists those SDRs for the sales manager to decide.
+with narrowed as (
+    select s.user_id, s.value,
+           (select jsonb_agg(c.v order by c.n)
+            from jsonb_array_elements_text(
+                     case when jsonb_typeof(s.value -> 'countries') = 'array'
+                          then s.value -> 'countries' else '[]'::jsonb end)
+                 with ordinality c(v, n)
+            where (upper(btrim(c.v)) = 'IN') = (m.market = 'india')) as countries,
+           (select jsonb_agg(l.v order by l.n)
+            from jsonb_array_elements_text(
+                     case when jsonb_typeof(s.value -> 'list_ids') = 'array'
+                          then s.value -> 'list_ids' else '[]'::jsonb end)
+                 with ordinality l(v, n)
+            where not exists (select 1 from app.sales_lists sl
+                              where sl.id::text = l.v and sl.market <> m.market)) as list_ids
+    from app.sales_rep_settings s
+    join app.sales_rep_markets m on m.user_id = s.user_id
+    where s.key = 'day.takes' and jsonb_typeof(s.value) = 'object'
+)
 update app.sales_rep_settings s
    set value = s.value
-       || jsonb_build_object(
-              'countries',
-              coalesce((select jsonb_agg(c.v order by c.n)
-                        from jsonb_array_elements_text(
-                                 case when jsonb_typeof(s.value -> 'countries') = 'array'
-                                      then s.value -> 'countries' else '[]'::jsonb end)
-                             with ordinality c(v, n)
-                        where (upper(btrim(c.v)) = 'IN') = (m.market = 'india')),
-                       '[]'::jsonb),
-              'list_ids',
-              coalesce((select jsonb_agg(l.v order by l.n)
-                        from jsonb_array_elements_text(
-                                 case when jsonb_typeof(s.value -> 'list_ids') = 'array'
-                                      then s.value -> 'list_ids' else '[]'::jsonb end)
-                             with ordinality l(v, n)
-                        where not exists (select 1 from app.sales_lists sl
-                                          where sl.id::text = l.v and sl.market <> m.market)),
-                       '[]'::jsonb))
-  from app.sales_rep_markets m
- where s.key = 'day.takes' and m.user_id = s.user_id and jsonb_typeof(s.value) = 'object';
+       || case when n.countries is not null then jsonb_build_object('countries', n.countries)
+               else '{}'::jsonb end
+       || case when n.list_ids is not null then jsonb_build_object('list_ids', n.list_ids)
+               else '{}'::jsonb end
+  from narrowed n
+ where s.user_id = n.user_id and s.key = 'day.takes';
 
 ------------------------------------------------------------------------------------------
 -- 8. The numbers of one market: calls and outcomes of that market's leads (whoever made them,
---    and whatever market the SDR works now), and by rep split by the leads' market in one pass
---    (cut 'rep_market'). The release before asks the five-argument ones.
+--    and whatever market the SDR works now), and any cut split by the leads' market in one pass
+--    ('week:market', 'rep:market'...). The release before asks the five-argument ones.
 ------------------------------------------------------------------------------------------
 create function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
                                        p_market text)
@@ -463,14 +470,14 @@ as $$
     ),
     call_keyed as (
         select c.*,
-               case $4::text
+               case split_part($4::text, ':', 1)
                    when 'rep' then coalesce(c.rep_id::text, '')
-                   when 'rep_market' then coalesce(c.rep_id::text, '') || '|' || coalesce(p.market, '')
                    when 'list' then coalesce(p.list_id::text, '')
                    when 'segment' then coalesce(cs.segment, '')
                    when 'country' then coalesce(p.country::text, co.country::text, '')
                    else date_trunc('week', c.d::timestamp)::date::text
-               end as k
+               end as k,
+               case when $4::text like '%:market' then coalesce(p.market, '') else '' end as km
         from calls c
         left join app.sales_people p on p.id = c.person_id
         left join app.companies co on co.id = p.company_id
@@ -479,12 +486,12 @@ as $$
           and ($6::text is null or p.market = $6::text)
     ),
     call_agg as (
-        select k,
+        select k, km,
                count(*) as dials,
                count(distinct (rep_id, d, person_id)) filter (where person_id is not null) as people_called,
                count(*) filter (where result = 'answered') as pickups,
                coalesce(sum(talk_s), 0)::bigint as talk_s
-        from call_keyed group by k
+        from call_keyed group by k, km
     ),
     tl as (
         select t.kind, t.data, t.person_id, p.company_id, p.list_id, p.country as pcountry,
@@ -508,50 +515,49 @@ as $$
     ),
     tl_keyed as (
         select tl.*,
-               case $4::text
+               case split_part($4::text, ':', 1)
                    when 'rep' then coalesce(tl.rep_id::text, '')
-                   when 'rep_market' then coalesce(tl.rep_id::text, '') || '|' || coalesce(tl.market, '')
                    when 'list' then coalesce(tl.list_id::text, '')
                    when 'segment' then coalesce(tl.segment, '')
                    when 'country' then coalesce(tl.pcountry::text, tl.ccountry::text, '')
                    else date_trunc('week', tl.d::timestamp)::date::text
-               end as k
+               end as k,
+               case when $4::text like '%:market' then coalesce(tl.market, '') else '' end as km
         from tl
         where tl.d between $2::date and $3::date
     ),
     tl_agg as (
-        select k,
+        select k, km,
                count(*) filter (where kind in ('status', 'call') and data ->> 'to' = 'MS') as meetings,
                count(*) filter (where kind in ('status', 'call') and data ->> 'to' = 'DC') as discovery_done,
                count(distinct coalesce(company_id, person_id)) filter (where kind = 'onboarded') as onboarded,
                count(*) filter (where kind in ('status', 'call') and coalesce(data ->> 'lost_reason', '') <> '') as not_going_ahead
-        from tl_keyed group by k
+        from tl_keyed group by k, km
     ),
     joined as (
-        select coalesce(a.k, b.k) as k,
+        select coalesce(a.k, b.k) as k, coalesce(a.km, b.km) as km,
                coalesce(a.dials, 0) as dials, coalesce(a.people_called, 0) as people_called,
                coalesce(a.pickups, 0) as pickups, coalesce(a.talk_s, 0) as talk_s,
                coalesce(b.meetings, 0) as meetings, coalesce(b.discovery_done, 0) as discovery_done,
                coalesce(b.onboarded, 0) as onboarded, coalesce(b.not_going_ahead, 0) as not_going_ahead
-        from call_agg a full join tl_agg b on a.k = b.k
+        from call_agg a full join tl_agg b on a.k = b.k and a.km = b.km
     )
-    select j.k,
-           case $4::text
+    select case when $4::text like '%:market' then j.k || '|' || j.km else j.k end,
+           case split_part($4::text, ':', 1)
                when 'rep' then coalesce((select u.display_name from app.users u where u.id = nullif(j.k, '')::uuid), 'Nobody')
-               when 'rep_market' then coalesce((select u.display_name from app.users u
-                                                where u.id = nullif(split_part(j.k, '|', 1), '')::uuid), 'Nobody')
                when 'list' then coalesce((select l.name from app.sales_lists l where l.id = nullif(j.k, '')::uuid), 'No list')
                else case when j.k = '' then 'Unknown' else j.k end
            end as label,
            j.dials, j.people_called, j.pickups, j.talk_s,
            j.meetings, j.discovery_done, j.onboarded, j.not_going_ahead,
-           case when $4::text = 'list' and j.k <> ''
+           case when split_part($4::text, ':', 1) = 'list' and j.k <> ''
                 then (select count(*) from app.sales_people q
                       where q.studio_id = $1 and q.list_id = j.k::uuid
-                        and ($6::text is null or q.market = $6::text))
+                        and ($6::text is null or q.market = $6::text)
+                        and (j.km = '' or q.market = j.km))
            end as people
     from joined j
-    order by case when $4::text = 'week' then j.k end, 2, j.k
+    order by case when split_part($4::text, ':', 1) = 'week' then j.k end, 2, j.k, j.km
 $$;
 
 create function app.sales_numbers_reasons_core(p_studio uuid, p_from date, p_to date, p_rep uuid,
@@ -603,8 +609,9 @@ begin
     if p_studio is distinct from app.sales_studio_id() then
         raise exception 'sales_not_found' using errcode = '42501';
     end if;
-    -- 'rep_market': by rep and the leads' market, keyed "rep id|market".
-    if p_by not in ('rep', 'rep_market', 'list', 'segment', 'country', 'week') then
+    -- A cut with ':market' ('week:market'...) is split by the leads' market: keyed "key|market".
+    if split_part(p_by, ':', 1) not in ('rep', 'list', 'segment', 'country', 'week')
+       or (p_by like '%:%' and p_by not like '%:market') then
         raise exception 'bad cut' using errcode = '22023';
     end if;
     if p_market is not null and p_market not in ('india', 'international') then
@@ -655,3 +662,25 @@ revoke all on function app.sales_numbers(uuid, date, date, text, uuid, text) fro
 grant execute on function app.sales_numbers(uuid, date, date, text, uuid, text) to xp_app;
 revoke all on function app.sales_numbers_reasons(uuid, date, date, uuid, text) from public;
 grant execute on function app.sales_numbers_reasons(uuid, date, date, uuid, text) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 9. An SDR moved to the other market mid-day: the fresh leads of their old market handed out
+--    today and given back no longer count against today's hand-out, so the top-up fills their
+--    day from the new market. Definer: the day's hand-out rows are the system context's to
+--    write; this one change is the sales manager's (sales.settings).
+------------------------------------------------------------------------------------------
+create function app.sales_topup_given_back(p_rep uuid, p_day date, p_n int) returns void
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+begin
+    if app.current_user_id() is null or not app.sales_has_cap('sales.settings') then
+        raise exception 'sales_not_found' using errcode = '42501';
+    end if;
+    update app.sales_topups
+       set given = greatest(given - greatest(coalesce(p_n, 0), 0), 0)
+     where rep_id = p_rep and day = p_day and studio_id = app.sales_studio_id();
+end
+$$;
+revoke all on function app.sales_topup_given_back(uuid, date, int) from public;
+grant execute on function app.sales_topup_given_back(uuid, date, int) to xp_app;

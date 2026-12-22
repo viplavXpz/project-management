@@ -1657,17 +1657,22 @@ async fn list_templates(
     put, path = "/api/sales/email/templates", tag = "sales",
     security(("session" = [])),
     request_body = EmailTemplatesBody,
-    responses((status = 200, body = Vec<EmailTemplateOut>), (status = 404), (status = 409), (status = 422))
+    responses(
+        (status = 200, body = Vec<EmailTemplateOut>),
+        (status = 404),
+        (status = 409),
+        (status = 422, description = "too_many_templates | invalid_template | template_in_use (a meeting reminders' template narrowed to one market; `setting` says which)")
+    )
 )]
 async fn save_templates(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<EmailTemplatesBody>, JsonRejection>,
-) -> Result<Json<Vec<EmailTemplateOut>>, ApiError> {
+) -> Result<Json<Vec<EmailTemplateOut>>, super::people::Fail> {
     user.require(Cap::SalesSettings)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.templates.len() > 50 {
-        return Err(ApiError::Unprocessable("too_many_templates"));
+        return Err(ApiError::Unprocessable("too_many_templates").into());
     }
     for t in &body.templates {
         let name = t.name.trim();
@@ -1676,13 +1681,40 @@ async fn save_templates(
             || t.subject.chars().count() > SUBJECT_MAX_CHARS
             || t.body.chars().count() > BODY_MAX_CHARS
         {
-            return Err(ApiError::Unprocessable("invalid_template"));
+            return Err(ApiError::Unprocessable("invalid_template").into());
         }
     }
     let me = user.0.user_id;
     let now = state.clock.now();
     let studio = user.0.studio_id;
     let out = with_user(&state.db, me, async |c| {
+        // The meeting reminders' email templates go to every lead: they stay for both markets
+        // (22 Dec 2026).
+        let schedule =
+            db::sales::settings::get::<domain::sales::reminders::ScheduleKey>(c, studio).await?;
+        let all = templates::list(c, false).await?;
+        let usual = all
+            .iter()
+            .find(|t| t.name == domain::sales::reminders::EMAIL_TEMPLATE_NAME)
+            .map(|t| t.id);
+        let in_use: Vec<Uuid> = schedule
+            .reminders
+            .iter()
+            .filter_map(|r| r.email_template_id.or(usual))
+            .collect();
+        for t in &body.templates {
+            let Some(id) = t.id else { continue };
+            if t.market == domain::sales::market::TemplateMarket::Both || !in_use.contains(&id) {
+                continue;
+            }
+            if all
+                .iter()
+                .find(|x| x.id == id)
+                .is_some_and(|x| x.market != t.market.as_str())
+            {
+                return Err(super::markets::template_in_use("meeting_reminders"));
+            }
+        }
         for t in &body.templates {
             let saved = templates::save(
                 c,
@@ -1701,12 +1733,12 @@ async fn save_templates(
             .await;
             match saved {
                 Ok(Some(_)) => {}
-                Ok(None) => return Err(ApiError::NotFound),
-                Err(e) if is_unique(&e) => return Err(ApiError::Conflict("name_taken")),
+                Ok(None) => return Err(ApiError::NotFound.into()),
+                Err(e) if is_unique(&e) => return Err(ApiError::Conflict("name_taken").into()),
                 Err(e) => return Err(e.into()),
             }
         }
-        templates_out(c).await
+        Ok(templates_out(c).await?)
     })
     .await?;
     Ok(Json(out))
@@ -2001,6 +2033,8 @@ pub struct MeetingTeamMember {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct MeetingList {
+    /// The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
+    /// Canadian or Australian number, else the country's (the lead's or its number's) main zone.
     pub person_time_zone: Option<String>,
     pub meetings: Vec<MeetingOut>,
     /// Colleagues who can be invited (the sales team, without the caller).
@@ -2352,8 +2386,20 @@ async fn list_meetings(
                 .unwrap_or_else(|| "Asia/Kolkata".into());
             out.push(meeting_out(m, me, &person, &name, &zone, &due));
         }
+        // The lead's own zone by Today's rule (the area code of a US number settles it), for
+        // the warning outside 08:00 to 20:00 their time.
+        let main = people::phones(c, person_id)
+            .await?
+            .into_iter()
+            .find(|ph| ph.is_main)
+            .map(|ph| ph.e164);
+        let theirs = domain::sales::day::lead_zone(
+            person.time_zone.as_deref(),
+            person.country.as_deref(),
+            main.as_deref(),
+        );
         Ok::<_, ApiError>(MeetingList {
-            person_time_zone: person.time_zone.clone(),
+            person_time_zone: Some(theirs.name().to_string()),
             meetings: out,
             team: reps
                 .iter()

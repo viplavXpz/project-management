@@ -823,18 +823,22 @@ async fn templates_get(
     put, path = "/api/sales/whatsapp/templates", tag = "sales",
     security(("session" = [])),
     request_body = WaTemplatesIn,
-    responses((status = 200, body = WaTemplates), (status = 404), (status = 422))
+    responses(
+        (status = 200, body = WaTemplates),
+        (status = 404),
+        (status = 422, description = "too_many_templates | duplicate_template | template_in_use (the follow-up or a meeting reminder template narrowed to one market; `setting` says which)")
+    )
 )]
 async fn templates_put(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<WaTemplatesIn>, axum::extract::rejection::JsonRejection>,
-) -> Result<Json<WaTemplates>, ApiError> {
+) -> Result<Json<WaTemplates>, super::people::Fail> {
     user.require(Cap::SalesSettings)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let p = &user.0;
     if body.templates.len() > 50 {
-        return Err(ApiError::Unprocessable("too_many_templates"));
+        return Err(ApiError::Unprocessable("too_many_templates").into());
     }
     let mut seen = std::collections::HashSet::new();
     let mut new = Vec::new();
@@ -845,10 +849,10 @@ async fn templates_put(
             || t.label.chars().count() > 80
             || t.preview.chars().count() > 1024
         {
-            return Err(ApiError::BadBody(Some("templates".into())));
+            return Err(ApiError::BadBody(Some("templates".into())).into());
         }
         if !seen.insert(t.name.clone()) {
-            return Err(ApiError::Unprocessable("duplicate_template"));
+            return Err(ApiError::Unprocessable("duplicate_template").into());
         }
         new.push(NewTemplate {
             name: t.name,
@@ -863,10 +867,35 @@ async fn templates_put(
     }
     let now = state.clock.now();
     let out = with_user(&state.db, p.user_id, async |c| {
+        // A template a setting sends to every lead stays for both markets (22 Dec 2026).
+        let current = templates::list(c, false).await?;
+        let follow = settings::get::<WhatsAppFollowUpKey>(c, p.studio_id)
+            .await?
+            .template;
+        for t in new.iter().filter(|t| t.market != "both") {
+            let changed = current
+                .iter()
+                .find(|c| c.name == t.name)
+                .is_none_or(|c| c.market != t.market);
+            if !changed {
+                continue;
+            }
+            if t.name == follow {
+                return Err(super::markets::template_in_use("follow_up"));
+            }
+            if [
+                domain::sales::reminders::WA_TEMPLATE,
+                domain::sales::reminders::WA_TEMPLATE_NO_LINK,
+            ]
+            .contains(&t.name.as_str())
+            {
+                return Err(super::markets::template_in_use("meeting_reminders"));
+            }
+        }
         templates::replace_all(c, p.studio_id, p.user_id, &new, now).await?;
         let list = templates::list(c, false).await?;
         let health = settings::get::<NumberHealthKey>(c, p.studio_id).await?;
-        Ok::<_, ApiError>(WaTemplates {
+        Ok::<_, super::people::Fail>(WaTemplates {
             templates: list.into_iter().map(WaTemplate::from).collect(),
             number_health: health,
         })

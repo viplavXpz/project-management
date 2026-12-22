@@ -1,6 +1,7 @@
 //! Markets (migration 0136, 22 Dec 2026): Lead preferences saved before markets narrow only
 //! within the SDR's market. Every SDR becomes India, so countries other than India go from their
-//! preferences, and lists of the other market; the sales manager (no market) keeps hers.
+//! preferences, and lists of the other market; the sales manager (no market) keeps hers. A limit
+//! that would be left empty (an SDR set to "UAE only") is kept as it is, never widened to "any".
 
 use std::borrow::Cow;
 
@@ -100,7 +101,7 @@ async fn lead_preferences_keep_only_the_sdrs_markets_countries() {
         json!({ "countries": ["IN", "GB"], "segments": ["Retail"], "list_ids": [w.list_hot] }),
     )
     .await;
-    put_takes(&pool, fx.id, w.rep_b, json!({ "countries": ["gb"] })).await;
+    put_takes(&pool, fx.id, w.rep_b, json!({ "countries": ["AE"] })).await;
     put_takes(
         &pool,
         fx.id,
@@ -115,11 +116,8 @@ async fn lead_preferences_keep_only_the_sdrs_markets_countries() {
         takes(&pool, w.rep_a).await,
         json!({ "countries": ["IN"], "segments": ["Retail"], "list_ids": [w.list_hot] })
     );
-    // Nothing of India left: no limit, inside India.
-    assert_eq!(
-        takes(&pool, w.rep_b).await,
-        json!({ "countries": [], "list_ids": [] })
-    );
+    // "UAE only" stays "UAE only": nothing of India would be left, and an empty limit is "any".
+    assert_eq!(takes(&pool, w.rep_b).await, json!({ "countries": ["AE"] }));
     assert_eq!(
         takes(&pool, w.lead).await,
         json!({ "countries": ["GB"], "segments": [], "list_ids": [] })

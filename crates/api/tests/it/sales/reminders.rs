@@ -1235,34 +1235,53 @@ async fn a_reminder_template_of_the_other_market_is_not_sent_and_says_why(pool: 
 async fn reminder_and_follow_up_templates_must_be_for_both_markets(pool: PgPool) {
     let r = booked(pool).await;
     let lead = r.g.h.session_for(r.g.w.lead).await;
+    // A newly chosen email template for India only: refused.
     sql(
         &r.g,
-        "update app.sales_email_templates set market = 'india' where name = 'Meeting reminder'",
+        "update app.sales_email_templates set market = 'india' where name = 'Brochure'",
     )
     .await;
-    let id: uuid::Uuid = sqlx::query_scalar(
-        "select id from app.sales_email_templates where name = 'Meeting reminder'",
-    )
-    .fetch_one(&r.g.h.db.admin)
-    .await
-    .unwrap();
-    let one = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
-                       "whatsapp": false, "email": true, "on": true, "email_template_id": id }]);
-    let (status, body) = put_schedule(&r.g, &lead, one.clone()).await;
+    let id_of = |name: &'static str| {
+        let db = r.g.h.db.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "select id from app.sales_email_templates where name = $1",
+            )
+            .bind(name)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    let with = |id: uuid::Uuid| {
+        json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                 "whatsapp": false, "email": true, "on": true, "email_template_id": id }])
+    };
+    let brochure = id_of("Brochure").await;
+    let (status, body) = put_schedule(&r.g, &lead, with(brochure)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "template_must_be_both", "{body}");
     sql(
         &r.g,
-        "update app.sales_email_templates set market = 'both' where name = 'Meeting reminder'",
+        "update app.sales_email_templates set market = 'both' where name = 'Brochure'",
     )
     .await;
-    let (status, body) = put_schedule(&r.g, &lead, one).await;
+    let (status, body) = put_schedule(&r.g, &lead, with(brochure)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-
-    // The WhatsApp after an email with files goes to any lead: Both only.
+    // The template a reminder already uses is not checked again (it was narrowed before the
+    // rule): saving the schedule never fails on it.
     sql(
         &r.g,
-        "update app.sales_wa_templates set market = 'international' where name = 'cgi_call_followup'",
+        "update app.sales_email_templates set market = 'india' where name = 'Brochure'",
+    )
+    .await;
+    let (status, body) = put_schedule(&r.g, &lead, with(brochure)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The WhatsApp after an email with files goes to any lead: a new choice must be Both.
+    sql(
+        &r.g,
+        "update app.sales_wa_templates set market = 'international' where name = 'intro'",
     )
     .await;
     let follow_ups = |template: &str| json!({ "later_today_hours": 3, "whatsapp_template": template, "closer_id": null });
@@ -1272,7 +1291,7 @@ async fn reminder_and_follow_up_templates_must_be_for_both_markets(pool: PgPool)
             "/api/sales/settings/follow-ups",
             &lead,
             None,
-            Some(follow_ups("cgi_call_followup")),
+            Some(follow_ups("intro")),
         )
         .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);

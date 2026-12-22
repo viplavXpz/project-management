@@ -91,23 +91,25 @@ pub async fn cuts(
         .collect())
 }
 
-/// The cuts by rep, each split by the market of the leads worked (one pass): (rep's cut, the
-/// leads' market; `None` for calls to no lead). `market` limits them to one market.
-pub async fn cuts_by_rep_market(
+/// The whole team's cuts by `by`, each split by the market of the leads worked (one pass): (the
+/// cut, the leads' market; `None` for calls to no lead). `market` limits them to one market.
+pub async fn cuts_by_market(
     conn: &mut PgConnection,
     studio: StudioId,
     from: NaiveDate,
     to: NaiveDate,
+    by: By,
     market: Option<Market>,
 ) -> Result<Vec<(Cut, Option<Market>)>, sqlx::Error> {
     let rows: Vec<CutRow> = sqlx::query_as(
         "select k, label, dials, people_called, pickups, talk_s, meetings, discovery_done, \
                 onboarded, not_going_ahead, people \
-         from app.sales_numbers($1, $2, $3, 'rep_market', null, $4)",
+         from app.sales_numbers($1, $2, $3, $4, null, $5)",
     )
     .bind(studio.as_uuid())
     .bind(from)
     .bind(to)
+    .bind(format!("{}:market", by.as_str()))
     .bind(market.map(Market::as_str))
     .fetch_all(conn)
     .await?;
@@ -127,10 +129,10 @@ pub async fn cuts_by_rep_market(
                 lost,
                 people,
             )| {
-                let (rep, m) = key.split_once('|').unwrap_or((key.as_str(), ""));
+                let (k, m) = key.rsplit_once('|').unwrap_or((key.as_str(), ""));
                 (
                     Cut {
-                        key: rep.to_string(),
+                        key: k.to_string(),
                         label,
                         counts: Counts {
                             dials,

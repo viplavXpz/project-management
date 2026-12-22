@@ -453,15 +453,20 @@ async fn put_follow_ups(
     check_later_today(&later).map_err(refuse)?;
     let template = b.whatsapp_template.trim().to_string();
     let out = with_user(&state.db, p.user_id, async |c| {
-        let Some(t) = db::sales::chat::templates::active_by_name(c, &template)
-            .await?
-            .filter(|t| !is_reminder_template(&t.params))
-        else {
-            return Err(refuse(FollowUpSettingError::Template));
-        };
-        // It goes to leads of both markets (22 Dec 2026).
-        if TemplateMarket::parse(&t.market).unwrap_or_default() != TemplateMarket::Both {
-            return Err(unprocessable("template_must_be_both"));
+        // A template already chosen is not checked again: saving only a closer never fails on
+        // it (it cannot be narrowed to one market while in use, 22 Dec 2026).
+        let saved = db::sales::settings::get::<WhatsAppFollowUpKey>(c, p.studio_id).await?;
+        if saved.template != template {
+            let Some(t) = db::sales::chat::templates::active_by_name(c, &template)
+                .await?
+                .filter(|t| !is_reminder_template(&t.params))
+            else {
+                return Err(refuse(FollowUpSettingError::Template));
+            };
+            // It goes to leads of both markets (22 Dec 2026).
+            if TemplateMarket::parse(&t.market).unwrap_or_default() != TemplateMarket::Both {
+                return Err(unprocessable("template_must_be_both"));
+            }
         }
         let reps = db::sales::access::sales_reps(c, p.studio_id).await?;
         for closer in [b.closer_id, b.international_closer_id.flatten()]
@@ -609,10 +614,19 @@ async fn put_reminders(
     schedule.check().map_err(|e| unprocessable(e.code()))?;
     let now = state.clock.now();
     let out = with_user(&state.db, p.user_id, async |c| {
+        // The templates the schedule uses now (as the settings show them) are not checked
+        // again; only a newly chosen one is.
+        let before = reminders_of(c, p.studio_id).await?;
+        let kept: Vec<Uuid> = before
+            .reminders
+            .iter()
+            .filter_map(|r| r.email_template_id)
+            .collect();
         for id in schedule
             .reminders
             .iter()
             .filter_map(|r| r.email_template_id)
+            .filter(|id| !kept.contains(id))
         {
             let Some(t) = db::sales::google::templates::get(c, id).await? else {
                 return Err(unprocessable("unknown_template"));
