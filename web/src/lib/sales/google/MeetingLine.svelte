@@ -19,7 +19,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
-	import { clockIn, inputsFor, instantOf, shownMeetings } from './book-meeting';
+	import { clockIn, inputsFor, instantOf, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import type { MeetingList } from './types';
 
@@ -86,6 +86,9 @@
 		event.preventDefault();
 		const at = instantOf(date, time, zone);
 		if (!at) return;
+		const odd = oddHour(at, list?.person_time_zone, zone);
+		if (odd && !(await confirmAction({ title: odd, body: 'Google sends the new time to everyone invited.', confirmLabel: 'Move anyway', cancelLabel: 'Change the time' })))
+			return;
 		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
 			done: 'Meeting moved. Google sent the new time to everyone invited',
 			invalidate: false,
