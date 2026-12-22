@@ -47,7 +47,7 @@
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonForm from '$lib/sales/people/PersonForm.svelte';
-	import { addedText } from '$lib/sales/people/add-lead';
+	import { addedText, type ApolloRates } from '$lib/sales/people/add-lead';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
 	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
@@ -98,6 +98,18 @@
 	// may spend credits (`sales.import`); the cost is shown before anything is spent.
 	const canFind = $derived((data.me.sales_caps ?? []).includes('sales.import'));
 	let finder: ReturnType<typeof ApolloFetchButton> | undefined = $state();
+	// Greyed while Apollo is not set up (owner, 22 Dec), so nobody presses it only to be told no.
+	// Unknown (still asking, or the ask failed): offered, and the server's refusal says why.
+	let apolloSetUp = $state<boolean | null>(null);
+	$effect(() => {
+		if (!canFind || apolloSetUp !== null) return;
+		fetch('/api/sales/apollo/rates')
+			.then((r) => (r.ok ? (r.json() as Promise<ApolloRates>) : null))
+			.then((r) => {
+				if (r) apolloSetUp = r.set_up;
+			})
+			.catch(() => {});
+	});
 
 	// ---- Phone or laptop: the phone's tabs and bar.
 	let narrow = $state(false);
@@ -398,7 +410,13 @@
 		// The brochure is the "Brochure" email template with its PDF (17 Dec).
 		brochure.ready ? { label: 'Email the brochure', onselect: emailBrochure } : { label: 'Email the brochure (no PDF yet)', disabled: true },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
-		...(canFind ? [{ label: 'Find number and email', onselect: () => void finder?.ask() }] : []),
+		...(canFind
+			? [
+					apolloSetUp === false
+						? { label: 'Find number and email (Apollo not set up)', disabled: true }
+						: { label: 'Find number and email', onselect: () => void finder?.ask() }
+				]
+			: []),
 		{ label: 'Edit details', onselect: () => edit() },
 		...(person.company_id ? [{ label: `Add lead at ${person.company_name ?? 'this company'}`, onselect: () => (addingLead = true) }] : []),
 		...(narrow ? [] : [{ label: 'Keyboard keys', onselect: () => (keysOpen = true) }])

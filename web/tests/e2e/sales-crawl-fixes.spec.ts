@@ -8,6 +8,8 @@
  *   menu: now to the menu's button (`menu-opener.ts`, `Dialog`, `Popover`), which also covers the
  *   phone's lead bar "…" (hidden while a dialog is open);
  * - closing the outcome form (Close, "Didn't call") left the focus on <body>: now on Log outcome;
+ * - "Find number and email" was offered with Apollo not set up and refused afterwards: now greyed
+ *   (owner, 22 Dec);
  * - "Add a quick button" offered statuses while all six were chosen, and the server refused each
  *   one (422): now greyed, with the reason beside it.
  *
@@ -106,4 +108,16 @@ test('Add a quick button is greyed, with the reason, while all six are chosen', 
 	await quick.getByRole('button', { name: 'Remove Call back from the quick buttons' }).click();
 	await expect(quick).toContainText('5 of 6');
 	await expect(add).toBeEnabled();
+});
+
+test('"Find number and email" is greyed while Apollo is not set up (the test stack has no key)', async ({ page }) => {
+	const p = mine()[0];
+	await signInAs(page, f.lead.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByRole('button', { name: /^More for / }).first().click();
+	const item = page.getByRole('menuitem', { name: 'Find number and email (Apollo not set up)' });
+	await expect(item).toBeVisible();
+	await expect(item).toHaveAttribute('aria-disabled', 'true');
+	await expect(page.getByRole('menuitem', { name: 'Find number and email', exact: true })).toHaveCount(0);
 });
