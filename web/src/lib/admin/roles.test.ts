@@ -16,7 +16,7 @@ const admin = role('Admin', 'admin', ['project.view', 'project.create', 'users.m
 describe('role changes', () => {
 	it('a_sales_role_is_not_a_raise_into_the_studio_but_leaving_one_for_the_studio_is_judged_as_before', () => {
 		const rep = role('Sales rep', 'sales_rep', ['sales.use'], 'all', 'sales');
-		const salesLead = role('Sales lead', 'sales_lead', ['sales.use', 'sales.see_all'], 'all', 'sales');
+		const salesLead = role('Sales manager', 'sales_lead', ['sales.use', 'sales.see_all'], 'all', 'sales');
 		expect(raisesAccess(artist, rep)).toBe(false);
 		expect(raisesAccess(lead, salesLead)).toBe(false);
 		expect(raisesAccess(rep, salesLead)).toBe(false);

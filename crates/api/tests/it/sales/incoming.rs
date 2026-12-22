@@ -243,6 +243,12 @@ async fn a_missed_unknown_call_creates_an_unassigned_lead_once(pool: PgPool) {
     .unwrap();
     assert_eq!(name, "Unknown caller +919811122233");
     assert_eq!(owner, None);
+    // A caller nobody knows is a new lead: it starts at FU.
+    assert_eq!(
+        t.count("select count(*) from app.sales_people where name like 'Unknown caller%' and status = 'FU'")
+            .await,
+        1
+    );
     let first_wait: Option<DateTime<Utc>> =
         sqlx::query_scalar("select needs_call_last_at from app.sales_people where id = $1")
             .bind(person)

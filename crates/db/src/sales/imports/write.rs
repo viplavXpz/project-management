@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
 use domain::sales::imports::company_moved;
+use domain::sales::imports::rows::UNKNOWN_STATUS;
 use domain::sales::imports::{
     By, CompanyWrite, Decision, ExistingCompany, ExistingPerson, FieldWrite, LookupIndex,
     MappedRow, Mapping, Plan, PreviewCounts, Remembered, ReviewReason, SkipReason,
@@ -625,9 +626,9 @@ pub fn merged_reason(by: By, nothing_new: bool) -> String {
 fn status_for(ctx: &Ctx<'_>, row: &MappedRow, no_number: bool, has_meeting: bool) -> StatusDef {
     let find = |code: &str| ctx.statuses.iter().find(|d| d.code == code).cloned();
     let fallback = || {
-        find("UNKNOWN").unwrap_or(StatusDef {
-            code: "UNKNOWN".into(),
-            label: "New lead".into(),
+        find("FU").unwrap_or(StatusDef {
+            code: "FU".into(),
+            label: "Fresh Unqualified Lead".into(),
             lane: Lane::Working,
             needs_follow_up: false,
             quick_button: false,
@@ -640,6 +641,8 @@ fn status_for(ctx: &Ctx<'_>, row: &MappedRow, no_number: bool, has_meeting: bool
     }
     match row.status.as_deref().and_then(find) {
         Some(d) if d.code == "MS" && !has_meeting => fallback(),
+        // A file that says "New lead" means a fresh lead: those start at FU.
+        Some(d) if d.code == "UNKNOWN" => fallback(),
         Some(d) => d,
         None => fallback(),
     }
@@ -820,7 +823,8 @@ pub async fn create_person(
     let meeting_at = row.meeting_at(time_zone.as_deref().unwrap_or("Asia/Kolkata"));
     let def = status_for(ctx, row, no_number, meeting_at.is_some());
     let closed = def.lane == Lane::Closed;
-    let follow_up_on = (def.needs_follow_up && !closed)
+    // FU asks for no date, but one a file wrote beside "FU" is kept as the next action's day.
+    let follow_up_on = ((def.needs_follow_up || row.status.as_deref() == Some("FU")) && !closed)
         .then_some(row.follow_up_date)
         .flatten();
     let name = row.display_name();
@@ -892,6 +896,7 @@ pub async fn create_person(
     )
     .await?;
     add_remarks_note(conn, ctx, id, row).await?;
+    add_unknown_status_note(conn, ctx, id, row, &def).await?;
 
     // The company they joined, as it is called here (not as the row writes it): a later row of
     // the batch is compared with it.
@@ -951,6 +956,40 @@ async fn add_phone(
     .bind(raw)
     .bind(valid)
     .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Says on a new lead that the file's status was not one of the studio's, and what it has now.
+async fn add_unknown_status_note(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    person: Uuid,
+    row: &MappedRow,
+    def: &StatusDef,
+) -> Result<(), sqlx::Error> {
+    let Some(text) = row.status_text.as_deref() else {
+        return Ok(());
+    };
+    if !row.issues.iter().any(|i| i == UNKNOWN_STATUS) {
+        return Ok(());
+    }
+    timeline::add(
+        conn,
+        ctx.studio(),
+        &NewEntry {
+            person: SalesPersonId(person),
+            at: ctx.now,
+            actor: ctx.actor,
+            kind: EntryKind::Note,
+            summary: format!(
+                "The file's status \"{text}\" was not recognised, so this lead starts as {}.",
+                def.label
+            ),
+            data: json!({ "job_id": ctx.job.id, "from_import": true }),
+            ref_id: Some(ctx.job.id),
+        },
+    )
     .await?;
     Ok(())
 }
@@ -1532,7 +1571,7 @@ pub fn review_words(reason: &str, incoming: &MappedRow, matches: &[PersonBrief])
     if incoming
         .status
         .as_deref()
-        .is_some_and(|s| s != p.status && !matches!(s, "RE" | "UNKNOWN"))
+        .is_some_and(|s| s != p.status && !matches!(s, "RE" | "FU" | "UNKNOWN"))
     {
         out.push_str(" The file also has a different status; the lead keeps its own.");
     }

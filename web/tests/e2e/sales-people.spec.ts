@@ -390,7 +390,7 @@ test('adding someone who is another rep\'s says only that the number is with the
 	await page.getByTestId('new-phone').fill(theirs.phone);
 	await page.getByTestId('new-save').click();
 	// UX 9.2: the duplicate is the number, not the company.
-	await expect(page.getByText('This number or email is already with the sales team. Ask the sales lead.')).toBeVisible();
+	await expect(page.getByText('This number or email is already with the sales team. Ask the sales manager.')).toBeVisible();
 	await expect(page.getByTestId('open-existing')).toHaveCount(0);
 });
 

@@ -60,7 +60,7 @@ pub async fn run(ctx: &mut Ctx) -> Result<()> {
             r.note("name was empty, filled from the email or number");
         }
         if plan.status_unknown_code {
-            r.note("status not in the portal's list, set to UNKNOWN");
+            r.note("status not in the portal's list, set to FU");
         }
         if plan.meeting_time_assumed {
             r.note("meeting had no readable time, noon used");

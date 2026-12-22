@@ -507,7 +507,7 @@ async fn me_names_the_persons_own_role(pool: PgPool) {
     for (who, name) in [
         (w.admin, json!("Admin")),
         (w.rep_a, json!("Sales rep")),
-        (w.lead, json!("Sales lead")),
+        (w.lead, json!("Sales manager")),
         (artist, json!("Artist")),
         (w.artist, json!("Artist (limited)")),
         // A client holds a role per project, never one of their own: none.

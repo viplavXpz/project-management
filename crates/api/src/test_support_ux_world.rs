@@ -270,7 +270,7 @@ async fn ux_world(State(state): State<AppState>) -> Result<Json<Value>, ApiError
         "freelancer": person(&schedule["people"]["kavya"]["id"], &email(&schedule, "/people/kavya/email"), "Kavya", "Freelancer"),
         "meera": person(&schedule["people"]["meera"]["id"], &email(&schedule, "/people/meera/email"), "Meera", "Artist (limited)"),
         "client": person(&seed["client_user_id"], &email(&seed, "/client_email"), "Riya", "Client lead"),
-        "sales_lead": person(lead, &email(&sales, "/lead/email"), "Lata Lead", "Sales lead"),
+        "sales_lead": person(lead, &email(&sales, "/lead/email"), "Lata Lead", "Sales manager"),
         "rep": person(rep_a, &email(&sales, "/rep_a/email"), "Ravi Rep", "Sales rep"),
         "rep_b": person(&sales["rep_b"]["id"], &email(&sales, "/rep_b/email"), "Rina Rep", "Sales rep"),
     });

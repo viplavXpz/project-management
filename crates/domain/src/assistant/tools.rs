@@ -300,7 +300,7 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     if sees_projects && has(Cap::ProjectEdit) {
         out.push(change(
             UPDATE_PROJECT,
-            "Propose new project details: its name, kind of job, feedback rounds (and whether they are shared across the project or given to each review step) or who at the client sends feedback. What is left out stays as it is.",
+            "Propose new project details: its name, kind of job, feedback rounds (and whether they are shared across the project or given to each review milestone) or who at the client sends feedback. What is left out stays as it is.",
             json!({
                 "type": "object",
                 "properties": {
@@ -308,7 +308,7 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
                     "name": text("The new name."),
                     "job_type": text("The kind of job, such as Product film."),
                     "round_limit": rounds(),
-                    "round_mode": { "type": "string", "enum": ["project", "milestone"], "description": "project: the rounds are shared across the whole project; milestone: each review step gets them. Only while no round was sent." },
+                    "round_mode": { "type": "string", "enum": ["project", "milestone"], "description": "project: the rounds are shared across the whole project; milestone: each review milestone gets them. Only while no round was sent." },
                     "feedback_send_mode": send_mode()
                 },
                 "required": ["project_id"]

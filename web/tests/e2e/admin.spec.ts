@@ -182,7 +182,7 @@ test('Roles lists the sales roles as fixed', async ({ page }) => {
 	await open(page, '/settings/roles');
 	const salesRep = page.getByTestId('role-row').filter({ hasText: 'Sales rep' });
 	await expect(salesRep).toContainText('Sales only');
-	await expect(page.getByTestId('role-row').filter({ hasText: 'Sales lead' })).toHaveCount(1);
+	await expect(page.getByTestId('role-row').filter({ hasText: 'Sales manager' })).toHaveCount(1);
 	await salesRep.getByRole('link', { name: 'Sales rep' }).click();
 	await expect(page.getByTestId('sales-role-note')).toContainText('fixed');
 });

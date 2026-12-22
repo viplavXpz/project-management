@@ -196,7 +196,7 @@ pub const SALES_BUILTIN_ROLES: [(&str, &str, &[Cap]); 2] = [
     ("sales_rep", "Sales rep", &[Cap::SalesUse]),
     (
         "sales_lead",
-        "Sales lead",
+        "Sales manager",
         &[
             Cap::SalesUse,
             Cap::SalesSeeAll,

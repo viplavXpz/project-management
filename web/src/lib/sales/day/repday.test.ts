@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysText, parseCountries, repLine } from './repday';
+import { countryChoices, daysText, parseCountries, repLine } from './repday';
 
 describe('a rep day in words', () => {
 	it('says a run of days as a range', () => {
@@ -21,5 +21,26 @@ describe('a rep day in words', () => {
 				takes: { countries: ['AE'], segments: [], list_ids: [] }
 			})
 		).toBe('40 a day · Mon to Fri · Asia/Dubai · takes AE');
+	});
+});
+
+describe('the countries a rep can take', () => {
+	it('lists countries by name with the code as the hint', () => {
+		const all = countryChoices();
+		expect(all.find((c) => c.value === 'IN')).toEqual({ value: 'IN', label: 'India', hint: 'IN' });
+		expect(all.length).toBeGreaterThan(240);
+		const labels = all.map((c) => c.label);
+		expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b)));
+	});
+
+	it('finds a country by the short name people type', () => {
+		const hint = (code: string) => countryChoices().find((c) => c.value === code)?.hint;
+		expect(hint('GB')).toBe('GB · UK');
+		expect(hint('AE')).toBe('AE · UAE');
+		expect(hint('US')).toBe('US · USA');
+	});
+
+	it('keeps a saved code that is not in the list', () => {
+		expect(countryChoices(['qq']).some((c) => c.value === 'QQ')).toBe(true);
 	});
 });

@@ -138,7 +138,7 @@ export function stepCounts(p: RoundCounts, names: Record<string, string>): { id:
 export function roundsUsedLine(p: RoundCounts, names: Record<string, string> = {}): string {
 	if (p.round_mode === 'milestone') {
 		const steps = stepCounts(p, names);
-		const head = p.round_limit === 0 ? 'Review rounds: every one needs the studio\'s OK' : `Review rounds: ${p.round_limit} on each review step`;
+		const head = p.round_limit === 0 ? 'Review rounds: every one needs the studio\'s OK' : `Review rounds: ${p.round_limit} on each review milestone`;
 		return steps.length === 0 ? head : `${head} (${steps.map((s) => `${s.name} ${s.used} of ${p.round_limit}${s.extra > 0 ? ` + ${s.extra} extra` : ''}`).join(', ')})`;
 	}
 	const included = Math.max(0, p.rounds_used - p.extra_rounds);

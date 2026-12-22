@@ -1467,6 +1467,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Review of the lead page (minor 6): the date-order sort runs from its trigger, as
             // the owner; xp_app may not reorder a project's milestones through it.
             "milestones_in_date_order",
+            // My numbers (0133): checks no caller; asked by the numbers' functions only.
+            "sales_rep_tz",
         ];
         assert_eq!(
             app_exec,

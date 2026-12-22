@@ -33,6 +33,7 @@ describe('the next step is a sentence (UI review finding 3)', () => {
 
 	it('says First call for a lead nobody has called', () => {
 		expect(nextStep(person({ statusName: 'New lead', status: 'UNKNOWN' }), ctx)).toBe('First call');
+		expect(nextStep(person({ statusName: 'Fresh Unqualified Lead', status: 'FU' }), ctx)).toBe('First call');
 	});
 	it('says the call back today with its time', () => {
 		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '15:00:00' }), ctx)).toBe('Call back today at 15:00');

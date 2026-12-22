@@ -20,7 +20,7 @@
 	} = $props();
 
 	let open = $state(false);
-	const saveReason = $derived(!current ? undefined : current.can_edit ? undefined : 'Only the sales lead can save over a team view.');
+	const saveReason = $derived(!current ? undefined : current.can_edit ? undefined : 'Only the sales manager can save over a team view.');
 </script>
 
 <span class="changed" data-testid="view-changed">

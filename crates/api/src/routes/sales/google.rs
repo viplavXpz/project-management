@@ -32,6 +32,7 @@ use domain::sales::google::files::{
     FILE_MAX_BYTES, MESSAGE_MAX_BYTES, TEMPLATE_MAX_BYTES, TEMPLATE_MAX_FILES, clean_name,
     content_type_of,
 };
+use domain::sales::google::links;
 use domain::sales::google::meetings::{copy_text, when_label};
 use domain::sales::google::profile::{
     RepProfile, RepProfileKey, clean_job_title, clean_phone, shown_phone,
@@ -1231,7 +1232,7 @@ async fn send_and_record(
         let thread =
             threads::upsert_thread(c, studio, person, me, &sent.thread_id, &out.subject, now)
                 .await?;
-        let snippet: String = out.body.chars().take(200).collect();
+        let snippet: String = links::plain_text(&out.body).chars().take(200).collect();
         let msg = threads::insert_message(
             c,
             studio,
@@ -1358,6 +1359,16 @@ fn empty_merge_field(codes: &[String]) -> Response {
         .into_response()
 }
 
+/// `422 {"error":"invalid_link","message":…}`: a `[words](address)` of the message has no words,
+/// no address, or one that is not `http` or `https`.
+fn invalid_link(message: String) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({ "error": "invalid_link", "code": "invalid_link", "message": message })),
+    )
+        .into_response()
+}
+
 /// The subject and message filled for `person` as the rep `me` would send them, or the `422` that
 /// names the first code with nothing to fill it. A code the tool does not know stays as written
 /// (the composer warns about it); only a known code with no value and no fallback stops the send.
@@ -1395,7 +1406,8 @@ async fn fill_for_send(
 /// `bounced`, `request_in_progress` (this key, or another send to the person, still going).
 /// `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
 /// `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
-/// and `message` say which).
+/// and `message` say which), `invalid_link` (a `[words](address)` of the message without words
+/// or without a full `http`/`https` address; `message` says which).
 #[utoipa::path(
     post, path = "/api/sales/email/{person_id}/send", tag = "sales",
     security(("session" = [])),
@@ -1437,6 +1449,10 @@ async fn send_email(
     }
     if text.trim().is_empty() || text.chars().count() > BODY_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_body"));
+    }
+    // The links are checked as they will go out, merge codes in their addresses filled.
+    if let Some(message) = links::problem(&text) {
+        return Ok(invalid_link(message));
     }
     let summary = format!("Email sent: {subject}");
     deliver(

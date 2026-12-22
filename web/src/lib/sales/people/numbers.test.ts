@@ -30,7 +30,7 @@ describe('editing a number', () => {
 	it('a_number_held_elsewhere_is_refused_in_words_about_the_number', () => {
 		// Review S1: adding or correcting a number runs the same check as creating a person.
 		expect(PHONE_MESSAGES.duplicate).toBe('Another of your leads has this number. Open them instead.');
-		expect(PHONE_MESSAGES.with_sales_team).toBe('This number is already with the sales team. Ask the sales lead.');
+		expect(PHONE_MESSAGES.with_sales_team).toBe('This number is already with the sales team. Ask the sales manager.');
 		expect(PHONE_MESSAGES.phone_exists).toBe(PEOPLE_MESSAGES.phone_exists);
 	});
 });

@@ -1500,7 +1500,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     plural(i64::from(*limit), "round", "rounds")
                 ),
                 Some(step) => format!(
-                    "{}: round {round} on {step} won't count toward your {} for this step",
+                    "{}: round {round} on {step} won't count toward your {}",
                     project.name,
                     plural(i64::from(*limit), "round", "rounds")
                 ),
@@ -2606,7 +2606,7 @@ mod tests {
         });
         assert_eq!(
             c.title,
-            "Lumen film: round 2 on Hero film won't count toward your 2 rounds for this step"
+            "Lumen film: round 2 on Hero film won't count toward your 2 rounds"
         );
         let c = compose(
             &EventFacts::ClientLate {

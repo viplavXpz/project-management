@@ -37,6 +37,7 @@
 		describedBy,
 		look = 'field',
 		text: shown,
+		today: ownToday,
 		onclose,
 		onValueChange
 	}: {
@@ -57,6 +58,8 @@
 		look?: 'field' | 'inline';
 		/** The words on the button instead of the full date. */
 		text?: string;
+		/** "Today" when it is not the studio's (a sales rep's own day in their zone), `YYYY-MM-DD`. */
+		today?: string;
 		/** The popover closed, whether or not both days were chosen. */
 		onclose?: () => void;
 		onValueChange?: (value: DayRange) => void;
@@ -84,7 +87,7 @@
 			(day ?? content)?.focus();
 		});
 	}
-	const today = $derived(istToday());
+	const today = $derived(ownToday ?? istToday());
 	const start = $derived(toDate((pending ?? value).start));
 	const end = $derived(toDate((pending ?? value).end));
 	const minDate = $derived(toDate(min));

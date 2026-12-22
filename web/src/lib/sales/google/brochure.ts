@@ -14,5 +14,5 @@ export function emailBrochure(
 	if (person.brochure_template_id) return { ready: true, why: null, href: null };
 	return canEdit
 		? { ready: false, why: 'Add the brochure PDF in Sales settings > Email templates', href: BROCHURE_SETTINGS_HREF }
-		: { ready: false, why: 'No brochure PDF yet. Ask the sales lead to add it.', href: null };
+		: { ready: false, why: 'No brochure PDF yet. Ask the sales manager to add it.', href: null };
 }

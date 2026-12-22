@@ -1,11 +1,13 @@
 //! Sales redesign Part 2 (0090): a status's shown code beside its key, and removing a status
 //! with its people moved, as `xp_app` under forced RLS.
 
+use crate::find::{label, migrate, seeded_studio, url_with_db};
 use chrono::{DateTime, TimeZone, Utc};
 use db::sales::testing::{self as fx, SalesWorld};
 use db::testing::TestDb;
 use db::tx::with_user;
 use domain::ids::UserId;
+use sqlx::Connection;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -277,4 +279,122 @@ async fn a_key_once_used_on_the_timeline_stays_taken(pool: PgPool) {
     .unwrap();
     drop(c);
     assert!(used("HOT").await);
+}
+
+// ---------------------------------------------------------------- Words and FU (0132)
+
+/// A studio at 0131 with the built-in Sales lead role, `role` and the FU label `fu`.
+async fn studio_before_0132(c: &mut sqlx::PgConnection, name: &str, role: &str, fu: &str) -> Uuid {
+    let id = seeded_studio(c, name).await;
+    sqlx::query(
+        "insert into app.roles (studio_id, side, name, project_scope, is_builtin, builtin_key, area) \
+         values ($1, 'studio', $2, 'all', true, 'sales_lead', 'sales')",
+    )
+    .bind(id)
+    .bind(role)
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    sqlx::query("update app.sales_statuses set label = $2 where studio_id = $1 and code = 'FU'")
+        .bind(id)
+        .bind(fu)
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    id
+}
+
+/// The Sales lead role's name, FU's label and whether FU asks for a date.
+async fn words(c: &mut sqlx::PgConnection, studio: Uuid) -> (String, String, bool) {
+    sqlx::query_as(
+        "select r.name, s.label, s.needs_follow_up from app.roles r \
+         join app.sales_statuses s on s.studio_id = r.studio_id and s.code = 'FU' \
+         where r.studio_id = $1 and r.builtin_key = 'sales_lead'",
+    )
+    .bind(studio)
+    .fetch_one(c)
+    .await
+    .unwrap()
+}
+
+async fn hidden(c: &mut sqlx::PgConnection, studio: Uuid) -> bool {
+    sqlx::query_scalar(
+        "select hidden from app.sales_statuses where studio_id = $1 and code = 'UNKNOWN'",
+    )
+    .bind(studio)
+    .fetch_one(c)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_new_words_replace_only_the_default_ones() {
+    let _ = dotenvy::dotenv();
+    let base = std::env::var("MIGRATOR_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("MIGRATOR_DATABASE_URL");
+    let name = format!("xp_words_{}", Uuid::now_v7().simple());
+    let mut server = sqlx::PgConnection::connect(&base).await.unwrap();
+    sqlx::query(&format!("create database \"{name}\" template template0"))
+        .execute(&mut server)
+        .await
+        .unwrap();
+    let url = url_with_db(&base, &name);
+    upgrade_words(&url).await;
+    let _ = sqlx::query(&format!("drop database \"{name}\" with (force)"))
+        .execute(&mut server)
+        .await;
+}
+
+async fn upgrade_words(url: &str) {
+    migrate(url, |v| v <= 131).await;
+    let mut c = sqlx::PgConnection::connect(url).await.unwrap();
+    let untouched =
+        studio_before_0132(&mut c, "Untouched", "Sales lead", "Fresh unqualified lead").await;
+    let renamed = studio_before_0132(&mut c, "Renamed", "Head of sales", "Cold call").await;
+    // One lead still holds UNKNOWN here.
+    let holding =
+        studio_before_0132(&mut c, "Holding", "Sales lead", "Fresh unqualified lead").await;
+    sqlx::query(
+        "insert into app.sales_people (studio_id, name, status, lane) \
+         values ($1, 'Old Lead', 'UNKNOWN', 'working')",
+    )
+    .bind(holding)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+
+    migrate(url, |v| v == 132).await;
+
+    let mut c = sqlx::PgConnection::connect(url).await.unwrap();
+    assert_eq!(
+        words(&mut c, untouched).await,
+        (
+            "Sales manager".into(),
+            "Fresh Unqualified Lead".into(),
+            false
+        )
+    );
+    assert_eq!(
+        words(&mut c, renamed).await,
+        ("Head of sales".into(), "Cold call".into(), false),
+        "names an Admin changed stay; FU needs no date all the same"
+    );
+    assert!(hidden(&mut c, untouched).await);
+    assert!(!hidden(&mut c, holding).await);
+    // A studio made after the release.
+    let fresh = seeded_studio(&mut c, "Fresh").await;
+    assert_eq!(label(&mut c, fresh, "FU").await, "Fresh Unqualified Lead");
+    assert_eq!(label(&mut c, fresh, "UNKNOWN").await, "New lead");
+    assert!(hidden(&mut c, fresh).await);
+    let asks: bool = sqlx::query_scalar(
+        "select needs_follow_up from app.sales_statuses where studio_id = $1 and code = 'FU'",
+    )
+    .bind(fresh)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!(!asks);
+    c.close().await.ok();
 }

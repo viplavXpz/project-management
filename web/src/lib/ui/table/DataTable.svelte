@@ -118,6 +118,7 @@
 		toolbar,
 		menu,
 		emptyLine,
+		filteredLine = 'Nothing matches these filters.',
 		empty
 	}: {
 		/** Every column this person may use (a rep's list has no Owner). */
@@ -164,6 +165,8 @@
 		menu?: Snippet;
 		/** Said when nothing matches and no filter is on. */
 		emptyLine?: string;
+		/** Said when nothing matches and a filter is on. */
+		filteredLine?: string;
 		/** The page's own empty state (an "Add person" button) when nothing is on and nothing is filtered. */
 		empty?: Snippet;
 	} = $props();
@@ -824,7 +827,7 @@
 	{:else if rows.ready && rows.items.length === 0}
 		<div class="empty" data-testid="table-empty">
 			{#if nFilters}
-				<EmptyState line="Nothing matches these filters." action={{ label: 'Clear filters', onclick: () => (onviewchange(clearFilters(view)), focusFilters()) }} />
+				<EmptyState line={filteredLine} action={{ label: 'Clear filters', onclick: () => (onviewchange(clearFilters(view)), focusFilters()) }} />
 			{:else if empty}
 				{@render empty()}
 			{:else}

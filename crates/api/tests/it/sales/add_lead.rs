@@ -184,6 +184,16 @@ async fn a_lead_added_by_hand_says_so_and_the_sales_leads_own_goes_to_the_pool(p
     assert_eq!(st, StatusCode::CREATED, "{b}");
     let s = saved(&h, &id_of(&b)).await;
     assert_eq!((s.0, s.2.as_deref()), (None, Some("Added by hand")));
+    // A new lead starts at FU, never UNKNOWN (owner, 22 Dec).
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.sales_people where name in ('Anita Rao', 'Pool Lead') \
+             and status = 'FU' and follow_up_on is null"
+        )
+        .await,
+        2
+    );
     assert!(
         history(&h, &id_of(&b))
             .await

@@ -106,7 +106,7 @@ async fn the_morning_job_fills_each_rep_to_target(pool_: PgPool) {
     run_jobs(&h).await;
     assert_eq!(owned(&h, w.rep_a).await, 3, "1 due + 2 fresh");
     assert_eq!(owned(&h, w.rep_b).await, 3);
-    assert_eq!(owned(&h, w.lead).await, 0, "the sales lead gets none");
+    assert_eq!(owned(&h, w.lead).await, 0, "the sales manager gets none");
     // The hot list went first.
     let hot_owned: i64 = sqlx::query_scalar(
         "select count(*) from app.sales_people where name like 'Hot%' and owner_id is not null",

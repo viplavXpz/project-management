@@ -15,7 +15,8 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { WEEKDAYS, parseCountries, repLine } from './repday';
+	import Combobox from '$lib/ui/Combobox.svelte';
+	import { WEEKDAYS, countryChoices, repLine } from './repday';
 	import type { RepView } from './types';
 
 	let { reps, onchanged, showList = true }: { reps: RepView[]; onchanged: () => void | Promise<void>; showList?: boolean } = $props();
@@ -30,7 +31,8 @@
 	let target = $state(50);
 	let days = $state<number[]>([]);
 	let zone = $state('');
-	let countries = $state('');
+	let countries = $state<string[]>([]);
+	const countryList = $derived(countryChoices(editing?.takes.countries ?? []));
 	let away = $state<{ from: string; to: string }[]>([]);
 	let awayFrom = $state('');
 	let awayTo = $state('');
@@ -40,7 +42,7 @@
 		target = r.day.target;
 		days = [...r.day.working_days];
 		zone = r.day.time_zone;
-		countries = r.takes.countries.join(', ');
+		countries = [...r.takes.countries];
 		away = r.away.map((a) => ({ ...a }));
 		awayFrom = '';
 		awayTo = '';
@@ -61,7 +63,7 @@
 		const r = editing;
 		const body = {
 			day: { target: Number(target), working_days: [...days].sort((a, b) => a - b), time_zone: zone.trim() },
-			takes: { ...r.takes, countries: parseCountries(countries) },
+			takes: { ...r.takes, countries: [...countries] },
 			away
 		};
 		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/sales/reps/${r.user_id}/day`, body), {
@@ -124,8 +126,19 @@
 		<Field label="Time zone" width="full">
 			{#snippet children(a)}<input class="input" type="text" bind:value={zone} placeholder="Asia/Kolkata" {...a.input} />{/snippet}
 		</Field>
-		<Field label="Only takes leads from these countries (empty takes all)" width="full">
-			{#snippet children(a)}<input class="input" type="text" bind:value={countries} placeholder="IN, AE" {...a.input} />{/snippet}
+		<Field
+			label="Only takes leads from these countries"
+			hint="Leave empty to take leads from every country. With a list, leads with no country are left out."
+			width="full"
+		>
+			{#snippet children(a)}<Combobox
+					multiple
+					bind:values={countries}
+					options={countryList}
+					id={a.kit.id}
+					describedBy={a.kit.describedBy}
+					placeholder="Type a country or code…"
+				/>{/snippet}
 		</Field>
 		<fieldset class="away">
 			<legend>Away</legend>

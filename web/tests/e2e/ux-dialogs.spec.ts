@@ -54,6 +54,7 @@
  * | lib/sales/people/PersonForm.svelte | people and admin: person form |
  * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client) | people and admin: add client |
  * | lib/sales/google/BookMeeting.svelte | sales: book meeting |
+ * | lib/sales/google/AddLink.svelte | sales: add link |
  * | lib/sales/lead/OnboardDialog.svelte | sales: onboard |
  * | lib/sales/day/CoverDialog.svelte | sales: cover |
  * | lib/sales/day/HandOverDialog.svelte | sales: hand over |
@@ -813,7 +814,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'people and admin',
 		key: 'move',
 		file: 'lib/sales/people/MoveDialog.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		// Leads is a table since 13 Dec (its bulk "Change rep" is not this dialog): the lead page's
 		// "…" menu opens it.
 		where: 'a lead\'s page, "…" > "Move to…"',
@@ -835,7 +836,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'people and admin',
 		key: 'person form',
 		file: 'lib/sales/people/PersonForm.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/sales/people, "Add lead"',
 		shell: 'sidebar',
 		mainName: 'Add lead (new-save)',
@@ -868,7 +869,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'book meeting',
 		file: 'lib/sales/google/BookMeeting.svelte',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, "…" > Book meeting',
 		shell: 'sidebar',
 		mainName: 'Book (meeting-book), or Connect Google while the rep has not connected',
@@ -882,9 +883,27 @@ export const DIALOGS: DialogRow[] = [
 	},
 	{
 		family: 'sales',
+		key: 'add link',
+		file: 'lib/sales/google/AddLink.svelte',
+		who: 'Sales manager',
+		// Also under a message on the lead page's Email, which needs Google connected.
+		where: '/settings/sales/email, "Add a template" > Add link',
+		shell: 'sidebar',
+		mainName: 'Add link (link-add)',
+		open: async (c) => {
+			await signInAs(c.page, c.world.people.sales_lead.email);
+			await go(c.page, '/settings/sales/email');
+			await c.page.getByTestId('email-add').click();
+			return press(c.page.getByTestId('add-link'));
+		},
+		dialog: dialogNamed('Add a link'),
+		main: (d) => d.getByTestId('link-add')
+	},
+	{
+		family: 'sales',
 		key: 'onboard',
 		file: 'lib/sales/lead/OnboardDialog.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/companies/{Tidal Watches} once a person had the discovery call, "Mark onboarded"',
 		shell: 'sidebar',
 		mainName: 'Mark onboarded',
@@ -903,7 +922,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'cover',
 		file: 'lib/sales/day/CoverDialog.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/sales/team, Ravi Rep\'s "…" > Cover for leave',
 		shell: 'sidebar',
 		mainName: 'Start cover (cover-save)',
@@ -919,7 +938,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'hand over',
 		file: 'lib/sales/day/HandOverDialog.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/sales/team, Ravi Rep\'s "…" > Move their leads to…',
 		shell: 'sidebar',
 		mainName: 'Move their leads (hand-over-confirm)',
@@ -935,7 +954,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'rep settings',
 		file: 'lib/sales/day/RepTable.svelte (R19)',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		// UX 7.7: a rep's set-up is on Sales team (was The day).
 		where: '/settings/sales/team, Ravi Rep\'s "…" > Change their day…',
 		shell: 'sidebar',
@@ -952,7 +971,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'status edit',
 		file: 'lib/sales/people/StatusSettings.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/settings/sales/statuses, Not contactable\'s "…" > Edit…',
 		shell: 'sidebar',
 		mainName: 'Done (status-panel-done)',
@@ -968,7 +987,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'status delete',
 		file: 'lib/sales/people/StatusSettings.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/settings/sales/statuses, Not contactable\'s "…" > Delete…',
 		shell: 'sidebar',
 		mainName: 'Delete (status-delete-confirm)',
@@ -984,7 +1003,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'move',
 		file: 'lib/sales/people/MoveDialog.svelte',
-		who: 'Sales lead',
+		who: 'Sales manager',
 		where: '/sales/people/{lead}, "…" > Move to…',
 		shell: 'sidebar',
 		mainName: 'Move (move-save)',
@@ -1000,7 +1019,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'add number',
 		file: 'lib/sales/people/PersonHeader.svelte (R19)',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, the number\'s menu > Add a number…',
 		shell: 'sidebar',
 		mainName: 'Add number (add-number-save)',
@@ -1016,7 +1035,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'edit details',
 		file: 'routes/(app)/sales/people/[id]/+page.svelte (the Edit dialog, 16 Dec)',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, the brief\'s Edit',
 		shell: 'sidebar',
 		mainName: 'Done (edit-done)',
@@ -1032,7 +1051,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'correct number',
 		file: 'lib/sales/people/PersonHeader.svelte (R19)',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, the number\'s menu > Correct the number…',
 		shell: 'sidebar',
 		mainName: 'Save number (correct-number-save)',
@@ -1048,7 +1067,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'sales',
 		key: 'outcome sheet',
 		file: 'routes/(app)/sales/people/[id]/+page.svelte',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, "Log an outcome"',
 		shell: 'sidebar',
 		mainName: 'Save and next (wrapup-save)',
@@ -1126,7 +1145,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'shared',
 		key: 'confirm',
 		file: 'lib/ui/ConfirmHost.svelte',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, the number\'s menu > Remove the number…',
 		shell: 'sidebar',
 		mainName: "the confirm's own label (danger)",
@@ -1142,7 +1161,7 @@ export const DIALOGS: DialogRow[] = [
 		family: 'shared',
 		key: 'inline edit sheet',
 		file: 'lib/ui/InlineEdit.svelte',
-		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: "/sales/people/{lead}, the brief's Edit, Job title",
 		shell: 'sidebar',
 		mainName: 'Save',

@@ -15,13 +15,19 @@ use axum::{
 };
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
-use db::sales::lead::{board as db_board, numbers as db_numbers, onboard as db_onboard};
+use db::sales::lead::{
+    board as db_board, mine as db_mine, numbers as db_numbers, onboard as db_onboard,
+};
 use db::tx::with_user;
 use domain::capability::Cap;
 use domain::sales::lead::days::{
     day_bounds, is_away, local_today, week_start, working_window_start, zone,
 };
 use domain::sales::lead::flags::{Alert, RepFlag, RepStats, TeamStats, alerts, rate, rep_flags};
+use domain::sales::lead::mine::{
+    CallTotals, DEFAULT_TARGET, DayCalls, PeriodKind, StatusCount, StatusName, by_day, by_status,
+    call_totals, period_start, previous_period,
+};
 use domain::sales::lead::numbers::{
     By, Counts, NumbersRow, Per100, check_range, totals, week_label,
 };
@@ -47,6 +53,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/board", get(board))
         .route("/api/sales/numbers", get(numbers))
         .route("/api/sales/numbers.csv", get(numbers_csv))
+        .route("/api/sales/numbers/rep", get(rep_numbers))
         .route("/api/sales/onboard/{company_id}/check", get(onboard_check))
         .route("/api/sales/onboard", post(onboard))
 }
@@ -520,6 +527,189 @@ async fn numbers(
     Ok(Json(make_numbers(&state, &p, &r).await?))
 }
 
+// ---------------------------------------------------------------------------------------------
+// One rep's numbers ("My numbers")
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+struct RepNumbersQuery {
+    /// Whose numbers; only for `sales.numbers` / `sales.see_all` (anyone else gets their own).
+    rep_id: Option<Uuid>,
+    /// The day of the report card; default today in the rep's zone.
+    day: Option<NaiveDate>,
+    /// The period below it: `today`, `week` (from Monday, the default) or `month`, in the
+    /// rep's zone. `from` / `to` choose the dates instead.
+    period: Option<String>,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+}
+
+/// The end-of-day report: the day's calls and how many ended in each status.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct DayReport {
+    pub day: NaiveDate,
+    pub dials: i64,
+    pub connected: i64,
+    /// Calls of the day with no outcome saved yet (in no status line).
+    pub unsaved: i64,
+    /// Every status that is not hidden, in the studio's order.
+    pub statuses: Vec<StatusCount>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RepResults {
+    pub meetings_booked: i64,
+    pub discovery_done: i64,
+    pub onboarded: i64,
+    pub no_shows: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RepPeriod {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub totals: CallTotals,
+    pub results: RepResults,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RepNumbers {
+    pub rep_id: Uuid,
+    pub rep_name: String,
+    /// Today in the rep's zone.
+    pub today: NaiveDate,
+    pub report: DayReport,
+    pub period: RepPeriod,
+    /// The same length of time just before the period.
+    pub previous: RepPeriod,
+    /// Statuses the period's calls ended in (none with 0).
+    pub outcomes: Vec<StatusCount>,
+    pub by_day: Vec<DayCalls>,
+    pub today_calls: i64,
+    /// Calls a day the rep aims for.
+    pub target: u32,
+    /// Next actions of the rep's leads: due today, and overdue.
+    pub due_today: i64,
+    pub overdue: i64,
+}
+
+async fn rep_period(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+    rep: Uuid,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<(RepPeriod, Vec<domain::sales::lead::mine::RepCall>), sqlx::Error> {
+    let calls = db_mine::calls(c, studio, rep, from, to).await?;
+    let r = db_mine::results(c, studio, rep, from, to).await?;
+    let period = RepPeriod {
+        from,
+        to,
+        totals: call_totals(&calls),
+        results: RepResults {
+            meetings_booked: r.meetings_booked,
+            discovery_done: r.discovery_done,
+            onboarded: r.onboarded,
+            no_shows: r.no_shows,
+        },
+    };
+    Ok((period, calls))
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/numbers/rep", tag = "sales",
+    security(("session" = [])),
+    params(RepNumbersQuery),
+    responses((status = 200, body = RepNumbers), (status = 404), (status = 422))
+)]
+async fn rep_numbers(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Query(q): Query<RepNumbersQuery>,
+) -> Result<Json<RepNumbers>, ApiError> {
+    let sees_team = domain::can::can(&p, Cap::SalesNumbers, None)
+        || domain::can::can(&p, Cap::SalesSeeAll, None);
+    let me = p.user_id.as_uuid();
+    let rep = if sees_team {
+        q.rep_id.unwrap_or(me)
+    } else {
+        me
+    };
+    let now = state.clock.now();
+    let studio = p.studio_id;
+    let out = with_user(&state.db, p.user_id, async |c| {
+        let name: Option<String> =
+            sqlx::query_scalar("select display_name from app.users where id = $1")
+                .bind(rep)
+                .fetch_optional(&mut *c)
+                .await?;
+        let day = db_mine::rep_day(c, studio, rep).await?;
+        let (Some(rep_name), Some((tz, target))) = (name, day) else {
+            return Err(ApiError::NotFound);
+        };
+        let today = domain::sales::day::local_day(
+            now,
+            domain::sales::day::zone_or_default(Some(&tz), None),
+        );
+        let day = q.day.unwrap_or(today);
+        let to = q.to.unwrap_or(today);
+        let (kind, from) = match q.from {
+            Some(from) => (PeriodKind::Custom, from),
+            None => PeriodKind::named(q.period.as_deref())
+                .and_then(|kind| Some((kind, period_start(kind, to)?)))
+                .ok_or(ApiError::Unprocessable("invalid_period"))?,
+        };
+        check_range(from, to).map_err(ApiError::Unprocessable)?;
+
+        let names = db::sales::people::status_names(c).await?;
+        let statuses: Vec<StatusName> = db::sales::people::statuses(c)
+            .await?
+            .into_iter()
+            .map(|s| StatusName {
+                code: names.code(&s.code),
+                label: s.label,
+                hidden: s.hidden,
+                key: s.code,
+            })
+            .collect();
+
+        let day_calls = db_mine::calls(c, studio, rep, day, day).await?;
+        let totals = call_totals(&day_calls);
+        let report = DayReport {
+            day,
+            dials: totals.calls,
+            connected: totals.connected,
+            unsaved: day_calls.iter().filter(|x| x.outcome.is_none()).count() as i64,
+            statuses: by_status(&statuses, &day_calls),
+        };
+        let (period, calls) = rep_period(c, studio, rep, from, to).await?;
+        let (before_from, before_to) = previous_period(kind, from, to);
+        let (previous, _) = rep_period(c, studio, rep, before_from, before_to).await?;
+        let today_calls = db_mine::calls(c, studio, rep, today, today).await?.len() as i64;
+        let (due_today, overdue) = db_mine::due(c, studio, rep, today).await?;
+        let mut outcomes = by_status(&statuses, &calls);
+        outcomes.retain(|s| s.count > 0);
+        Ok::<_, ApiError>(RepNumbers {
+            rep_id: rep,
+            rep_name,
+            today,
+            report,
+            by_day: by_day(&calls, from, to),
+            period,
+            previous,
+            outcomes,
+            today_calls,
+            target: target
+                .and_then(|t| u32::try_from(t).ok())
+                .unwrap_or(DEFAULT_TARGET),
+            due_today,
+            overdue,
+        })
+    })
+    .await?;
+    Ok(Json(out))
+}
+
 fn cut_name(by: By) -> &'static str {
     match by {
         By::Rep => "Rep",
@@ -821,6 +1011,7 @@ async fn onboard(
         board,
         numbers,
         numbers_csv,
+        rep_numbers,
         onboard_check,
         onboard
     ),
@@ -836,6 +1027,13 @@ async fn onboard(
         Per100,
         By,
         ReasonCount,
+        RepNumbers,
+        DayReport,
+        RepPeriod,
+        RepResults,
+        CallTotals,
+        StatusCount,
+        DayCalls,
         ClientRef,
         SalesContactView,
         SalesOnboardCheck,

@@ -205,6 +205,32 @@ test('the rep adds a phone in Settings and {{rep_phone}} then goes out filled @i
 	await expect(page.getByTestId('activity').locator('[data-kind="email"]')).toContainText('Sales lead, +91 98765 43210');
 });
 
+test('a link is added to an email, a bad one stops Send, and it shows as a link @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await page.getByTestId('compose-email').click();
+	const tab = page.getByTestId('email-tab');
+	const body = tab.getByTestId('email-body');
+	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
+	await body.fill('See our portfolio');
+	// "portfolio" selected: the box starts with it.
+	await body.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(8, 17));
+	await tab.getByTestId('add-link').click();
+	await expect(page.getByTestId('link-words')).toHaveValue('portfolio');
+	await page.getByTestId('link-address').fill('https://xperie.nz/work');
+	await page.getByTestId('link-add').click();
+	await expect(body).toHaveValue('See our [portfolio](https://xperie.nz/work)');
+	await body.fill('See our [portfolio](javascript:alert(1))');
+	await expect(tab.getByTestId('email-send')).toBeDisabled();
+	await expect(tab.getByTestId('email-send-why')).toContainText('The link “portfolio” cannot be sent');
+	await body.fill('See our [portfolio](https://xperie.nz/work)');
+	await tab.getByTestId('email-send').click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+	const sent = page.getByTestId('activity').locator('[data-kind="email"]');
+	await expect(sent.getByRole('link', { name: 'portfolio' })).toHaveAttribute('href', 'https://xperie.nz/work');
+});
+
 test('a reply appears in the Inbox @integration', async ({ page, request }) => {
 	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);

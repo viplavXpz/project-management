@@ -304,7 +304,7 @@ describe('the words', () => {
 			'QC optional'
 		]);
 		expect(settingsLines({ round_limit: 2, round_mode: 'milestone', feedback_send_mode: 'any_member', share_by: 'artist', qc_required: false }).map((l) => l.text)[0]).toBe(
-			'2 review rounds on each review step'
+			'2 review rounds on each review milestone'
 		);
 		expect(settingsLines({ round_limit: 0, round_mode: 'project', feedback_send_mode: 'client_lead_only', share_by: 'lead', qc_required: true, job_type: 'Turntable' }).map((l) => l.text)).toEqual([
 			'No review rounds included',

@@ -82,7 +82,8 @@ pub async fn provisioned(
         "insert into app.sales_softphones (user_id, studio_id, provider_user, sip_id, warning, updated_at) \
          values ($1, $2, $3, $4, $5, $6) \
          on conflict (user_id) do update set provider_user = excluded.provider_user, \
-           sip_id = coalesce(excluded.sip_id, app.sales_softphones.sip_id), \
+           sip_id = case when excluded.provider_user is distinct from app.sales_softphones.provider_user \
+             then excluded.sip_id else coalesce(excluded.sip_id, app.sales_softphones.sip_id) end, \
            warning = excluded.warning, updated_at = excluded.updated_at \
          returning {COLS}"
     ))

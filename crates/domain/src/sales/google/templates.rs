@@ -193,8 +193,21 @@ pub struct Rendered {
     pub empty: Vec<String>,
 }
 
+/// A merge value as it goes into a message's body: lead data must never become a link. Square
+/// brackets would let it write `[words](address)`, so they become round ones; where the value is
+/// itself a link's address (`[x]({{company_website}})`, the template's own link) they are encoded.
+fn no_links(value: &str, is_address: bool) -> String {
+    let (open, close) = if is_address {
+        ("%5B", "%5D")
+    } else {
+        ("(", ")")
+    };
+    value.replace('[', open).replace(']', close)
+}
+
 fn fill(
     text: &str,
+    body: bool,
     vars: &TemplateVars,
     unknown: &mut Vec<String>,
     empty: &mut Vec<String>,
@@ -214,7 +227,23 @@ fn fill(
             None => (inner.trim(), None),
         };
         match vars.get(name) {
-            Some(Some(value)) => out.push_str(value),
+            Some(Some(value)) => {
+                // A website is often kept without its scheme ("brightleaf.example"): as a
+                // link's address it gets one (`[our site]({{company_website}})`).
+                let is_address = out.trim_end().ends_with("](");
+                if name == "company_website"
+                    && is_address
+                    && !value.contains(':')
+                    && value.contains('.')
+                {
+                    out.push_str("https://");
+                }
+                if body {
+                    out.push_str(&no_links(value, is_address));
+                } else {
+                    out.push_str(value);
+                }
+            }
             // A fallback, even an empty one, says what to write when there is nothing.
             Some(None) if fallback.is_some() => out.push_str(fallback.unwrap_or("")),
             Some(None) => {
@@ -240,8 +269,8 @@ fn fill(
 pub fn render(subject: &str, body: &str, vars: &TemplateVars) -> Rendered {
     let mut unknown = Vec::new();
     let mut empty = Vec::new();
-    let subject = fill(subject, vars, &mut unknown, &mut empty);
-    let body = fill(body, vars, &mut unknown, &mut empty);
+    let subject = fill(subject, false, vars, &mut unknown, &mut empty);
+    let body = fill(body, true, vars, &mut unknown, &mut empty);
     Rendered {
         subject,
         body,
@@ -304,6 +333,29 @@ mod tests {
     }
 
     #[test]
+    fn a_leads_data_never_becomes_a_link() {
+        let v = TemplateVars {
+            first_name: Some("[click](https://evil.test)".into()),
+            company: Some("Acme [India]".into()),
+            company_website: Some("x.test/?a[]=1".into()),
+            ..TemplateVars::default()
+        };
+        let r = render(
+            "{{company}}",
+            "Hi {{first_name}}, [{{company}}]({{company_website}})",
+            &v,
+        );
+        assert_eq!(
+            r.subject, "Acme [India]",
+            "a subject is never read as links"
+        );
+        assert_eq!(
+            r.body,
+            "Hi (click)(https://evil.test), [Acme (India)](https://x.test/?a%5B%5D=1)"
+        );
+    }
+
+    #[test]
     fn a_missing_value_uses_the_fallback() {
         let r = render(
             "",
@@ -351,6 +403,27 @@ mod tests {
         assert_eq!(r.body, "Hi Anita {{deal_size}} {{oops");
         assert_eq!(r.unknown, vec!["deal_size"]);
         assert!(r.empty.is_empty());
+    }
+
+    #[test]
+    fn a_website_used_as_a_links_address_gets_a_scheme() {
+        let r = render(
+            "",
+            "[our site]({{company_website}}) at {{company_website}} [b]({{company_website|x}})",
+            &vars(),
+        );
+        assert_eq!(
+            r.body,
+            "[our site](https://brightleaf.in) at brightleaf.in [b](https://brightleaf.in)"
+        );
+        let v = TemplateVars {
+            company_website: Some("javascript:alert(1)".into()),
+            ..vars()
+        };
+        assert_eq!(
+            render("", "[a]({{company_website}})", &v).body,
+            "[a](javascript:alert(1))"
+        );
     }
 
     #[test]

@@ -70,7 +70,7 @@
 	const current = $derived(views.find((v) => v.id === currentId));
 	const mineViews = $derived(views.filter((v) => !v.team));
 	const teamViews = $derived(views.filter((v) => v.team));
-	const saveReason = $derived(!current ? undefined : current.can_edit ? undefined : 'Only the sales lead can save over a team view.');
+	const saveReason = $derived(!current ? undefined : current.can_edit ? undefined : 'Only the sales manager can save over a team view.');
 
 	function begin(m: typeof mode, text = '') {
 		mode = m;
@@ -137,7 +137,7 @@
 				{/each}
 			</ul>
 			{#if teamViews.length === 0}
-				<p class="help">{nothingSaved ? 'Save a filter you use often and it is here in one click. Team views are shared by your sales lead.' : 'Nothing is shared with the team yet.'}</p>
+				<p class="help">{nothingSaved ? 'Save a filter you use often and it is here in one click. Team views are shared by your sales manager.' : 'Nothing is shared with the team yet.'}</p>
 			{/if}
 			{#if starters.length}
 				<p class="group" id="views-quick">Quick views</p>

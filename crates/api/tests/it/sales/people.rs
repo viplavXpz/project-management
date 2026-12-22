@@ -712,6 +712,37 @@ async fn a_company_moved_while_the_page_was_open_makes_the_next_save_404(pool: P
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn fu_is_saved_without_a_date(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NR",
+        "+919876501234",
+    )
+    .await;
+    let (st, d) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "FU" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{d}");
+    let (status, on): (String, Option<String>) =
+        sqlx::query_as("select status, follow_up_on::text from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), on), ("FU", None));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn status_cb_without_a_date_is_422_and_changes_nothing(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_of(

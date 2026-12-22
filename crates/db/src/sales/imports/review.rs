@@ -542,7 +542,12 @@ async fn take_status(
     row: &MappedRow,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    let Some(code) = row.status.clone() else {
+    // FU (and the old UNKNOWN) only says the lead is fresh: it never replaces a status.
+    let Some(code) = row
+        .status
+        .clone()
+        .filter(|c| !matches!(c.as_str(), "FU" | "UNKNOWN"))
+    else {
         return Ok(());
     };
     let zone: Option<String> =

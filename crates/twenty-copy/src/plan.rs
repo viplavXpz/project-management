@@ -349,10 +349,15 @@ pub fn person_plan(
             .or_else(|| phones.first().map(|ph| ph.e164.clone()))
             .unwrap_or_else(|| "No name".to_owned());
     }
-    let (status, status_unknown_code) = match p.status.as_deref() {
-        None => ("UNKNOWN".to_owned(), false),
+    // UNFIT was merged into IRRELEVANT.
+    let said = p
+        .status
+        .as_deref()
+        .map(|c| if c == "UNFIT" { "IRRELEVANT" } else { c });
+    let (status, status_unknown_code) = match said {
+        None | Some("UNKNOWN") => ("FU".to_owned(), false),
         Some(code) if lookups.statuses.contains_key(code) => (code.to_owned(), false),
-        Some(_) => ("UNKNOWN".to_owned(), true),
+        Some(_) => ("FU".to_owned(), true),
     };
     let lane = lookups
         .statuses

@@ -363,7 +363,8 @@ const STATUS_ALIASES: &[(&str, &str)] = &[
     ("irrelevant", "IRRELEVANT"),
     ("lo", "LO"),
     ("left org", "LO"),
-    ("unfit", "UNFIT"),
+    // UNFIT was merged into Irrelevant.
+    ("unfit", "IRRELEVANT"),
     ("re", "RE"),
     ("repetitive entry", "RE"),
     ("dc irrelevant", "DC_IRRELEVANT"),
@@ -628,6 +629,7 @@ mod tests {
         assert_eq!(normalize_status("Call  back"), Some("CB"));
         assert_eq!(normalize_status("Future_Prospect"), Some("FP"));
         assert_eq!(normalize_status("DC - irrelevant"), Some("DC_IRRELEVANT"));
+        assert_eq!(normalize_status("Unfit"), Some("IRRELEVANT"));
         assert_eq!(normalize_status("whatever"), None);
     }
 

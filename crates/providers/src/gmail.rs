@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeZone, Utc};
+use domain::sales::google::links;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -163,6 +164,31 @@ fn wrap76(b64: &str) -> String {
 
 /// A boundary that cannot occur in base64 content (`_` is not in its alphabet).
 const BOUNDARY: &str = "=_xp_sales_part_boundary";
+/// The same for the text and HTML forms of one body.
+const ALT_BOUNDARY: &str = "=_xp_sales_alt_boundary";
+
+/// One text part: its headers and its base64 content.
+fn text_part(subtype: &str, text: &str) -> String {
+    format!(
+        "Content-Type: text/{subtype}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
+        wrap76(&STANDARD.encode(text.as_bytes()))
+    )
+}
+
+/// The body's headers and content. Without a link it is plain text as written; with one
+/// (`[words](https://address)`, `domain::sales::google::links`) it is `multipart/alternative`:
+/// the text with `words (address)`, then the HTML with the words linked.
+fn body_entity(body: &str) -> String {
+    if !links::has_links(body) {
+        return text_part("plain", body);
+    }
+    format!(
+        "Content-Type: multipart/alternative; boundary=\"{ALT_BOUNDARY}\"\r\n\r\n\
+         --{ALT_BOUNDARY}\r\n{}--{ALT_BOUNDARY}\r\n{}--{ALT_BOUNDARY}--\r\n",
+        text_part("plain", &links::plain_text(body)),
+        text_part("html", &links::html(body))
+    )
+}
 
 /// The RFC 5322 message for `mail` (bodies base64, UTF-8).
 pub fn build_rfc822(mail: &OutMail) -> String {
@@ -189,10 +215,8 @@ pub fn build_rfc822(mail: &OutMail) -> String {
         h.push_str(&format!("In-Reply-To: {r}\r\nReferences: {r}\r\n"));
     }
     h.push_str("MIME-Version: 1.0\r\n");
-    let body = wrap76(&STANDARD.encode(mail.body_text.as_bytes()));
+    let body = body_entity(&mail.body_text);
     if mail.attachments.is_empty() {
-        h.push_str("Content-Type: text/plain; charset=UTF-8\r\n");
-        h.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
         h.push_str(&body);
         return h;
     }
@@ -200,8 +224,6 @@ pub fn build_rfc822(mail: &OutMail) -> String {
         "Content-Type: multipart/mixed; boundary=\"{BOUNDARY}\"\r\n\r\n"
     ));
     h.push_str(&format!("--{BOUNDARY}\r\n"));
-    h.push_str("Content-Type: text/plain; charset=UTF-8\r\n");
-    h.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
     h.push_str(&body);
     for a in &mail.attachments {
         let name = encode_word(&a.file_name).replace('"', "'");
@@ -879,6 +901,77 @@ mod tests {
         assert!(raw.contains("filename=\"brochure.pdf\""));
         assert!(raw.contains(&STANDARD.encode(b"%PDF-1.4")));
         assert!(raw.trim_end().ends_with(&format!("--{BOUNDARY}--")));
+    }
+
+    /// The text of every part, decoded, in order.
+    fn parts_of(raw: &str) -> String {
+        raw.split("Content-Transfer-Encoding: base64\r\n\r\n")
+            .skip(1)
+            .map(|p| {
+                let b64: String = p.lines().take_while(|l| !l.starts_with("--")).collect();
+                String::from_utf8(STANDARD.decode(b64).unwrap()).unwrap()
+            })
+            .collect::<Vec<_>>()
+            .join("\n=====\n")
+    }
+
+    #[test]
+    fn a_body_without_links_stays_plain_text() {
+        let raw = build_rfc822(&mail());
+        assert!(raw.contains("Content-Type: text/plain; charset=UTF-8"));
+        assert!(!raw.contains("multipart/"));
+        assert!(!raw.contains("text/html"));
+    }
+
+    #[test]
+    fn a_body_with_a_link_is_sent_as_text_and_html() {
+        let mut m = mail();
+        m.body_text = "Hi <Anita>,\nSee our [portfolio](https://xperie.nz/w?a=1&b=2).".into();
+        let raw = build_rfc822(&m);
+        assert!(raw.contains("In-Reply-To: <abc@mail>\r\n"));
+        assert!(raw.contains(&format!(
+            "Content-Type: multipart/alternative; boundary=\"{ALT_BOUNDARY}\""
+        )));
+        assert!(!raw.contains("multipart/mixed"));
+        assert!(raw.find("text/plain").unwrap() < raw.find("text/html").unwrap());
+        assert!(raw.trim_end().ends_with(&format!("--{ALT_BOUNDARY}--")));
+        let parts = parts_of(&raw);
+        assert!(parts.contains("See our portfolio (https://xperie.nz/w?a=1&b=2)."));
+        assert!(parts.contains("white-space:pre-wrap\">Hi &lt;Anita&gt;,\r\n"));
+        assert!(parts.contains("<a href=\"https://xperie.nz/w?a=1&amp;b=2\">portfolio</a>"));
+    }
+
+    #[test]
+    fn links_and_files_are_an_alternative_inside_mixed() {
+        let mut m = mail();
+        m.body_text = "[Our work](https://xperie.nz)".into();
+        m.attachments = vec![OutAttachment {
+            file_name: "brochure.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: b"%PDF-1.4".to_vec(),
+        }];
+        let raw = build_rfc822(&m);
+        let mixed = raw.find("multipart/mixed").unwrap();
+        let alt = raw.find("multipart/alternative").unwrap();
+        let alt_end = raw.find(&format!("--{ALT_BOUNDARY}--")).unwrap();
+        let file = raw.find("filename=\"brochure.pdf\"").unwrap();
+        assert!(mixed < alt && alt < alt_end && alt_end < file);
+        assert!(raw.contains(&STANDARD.encode(b"%PDF-1.4")));
+        assert!(raw.trim_end().ends_with(&format!("--{BOUNDARY}--")));
+    }
+
+    #[test]
+    fn a_javascript_address_is_never_linked() {
+        let mut m = mail();
+        m.body_text = "[click](javascript:alert(1))".into();
+        assert!(links::problem(&m.body_text).is_some());
+        let raw = build_rfc822(&m);
+        assert!(!raw.contains("text/html"));
+        // Beside a good link it stays words, not a link.
+        m.body_text.push_str(" [ok](https://xperie.nz)");
+        let parts = parts_of(&build_rfc822(&m));
+        assert!(!parts.contains("href=\"javascript"));
+        assert!(parts.contains("[click](javascript:alert(1))"));
     }
 
     #[test]

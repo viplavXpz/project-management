@@ -76,6 +76,9 @@
 	const today = () => repZone.today();
 
 	let adding = $state(false);
+	// "Booked by me": the leads this rep booked, now with the sales manager. Read only.
+	let booked = $state(false);
+	const NO_BOOKED_MATCH = 'No booked lead matches these filters.';
 	let triesMax = $state<number | null>(null);
 	let unsupported = $state<ReturnType<typeof toLegacyQuery>['unsupported']>([]);
 
@@ -136,6 +139,7 @@
 		view = copy(r.view);
 		droppedCount = start.dropped + r.dropped.length;
 		q = qText = searchOf(params);
+		booked = !seeAll && params.get('booked_by_me') === 'true';
 	}
 
 	// First look: the address over the person's last view, over the team's start, over the built-in one.
@@ -265,7 +269,7 @@
 		if (answer.tries_max) triesMax = answer.tries_max;
 		return answer;
 	});
-	const query = $derived(peopleQuery(view, q));
+	const query = $derived([peopleQuery(view, q), booked ? 'booked_by_me=true' : ''].filter(Boolean).join('&'));
 	$effect(() => void rows.reset(query));
 
 	// The address follows the sort, the filters and the search, so a link can be sent; an address
@@ -367,7 +371,7 @@
 	const bulkCount = $derived(allMatching ? (rows.matching ?? selected.length) : selected.length);
 
 	const bulkFields = $derived.by<BulkField[]>(() => {
-		if (preview) return [];
+		if (preview || booked) return [];
 		const owner: BulkField[] = canMove
 			? [
 					{
@@ -507,6 +511,8 @@
 	{/snippet}
 </PageHeader>
 
+{#if booked}<p class="note booked" role="status">Leads you booked. You can open and read them, not change or call them.</p>{/if}
+
 <DataTable
 	rowNoun="lead"
 	{columns}
@@ -520,17 +526,21 @@
 	selectable={bulkFields.length > 0}
 	bind:selected
 	bind:allMatching
-	editable={!preview}
+	editable={!preview && !booked}
 	{onedit}
 	{phoneRow}
 	{menu}
 	{toolbar}
 	viewbar={changed ? viewbar : undefined}
-	emptyLine={q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
+	emptyLine={booked ? (q.trim() ? NO_BOOKED_MATCH : 'No lead you booked yet.') : q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
+	filteredLine={booked ? NO_BOOKED_MATCH : undefined}
 >
 </DataTable>
 
 {#snippet toolbar()}
+	{#if !seeAll && !legacy}
+		<button type="button" class="btn quiet choice" aria-pressed={booked} onclick={() => ((booked = !booked), (selected = []), (allMatching = false))} data-testid="booked-by-me">Booked by me</button>
+	{/if}
 	<label class="search">
 		<span class="sr-only">Search leads</span>
 		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
@@ -596,5 +606,8 @@
 	.note {
 		margin: 0;
 		color: var(--text-2);
+	}
+	.booked {
+		margin-bottom: var(--space-3);
 	}
 </style>

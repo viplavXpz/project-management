@@ -132,6 +132,8 @@ test('a rep sees only their own numbers, without a cut', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
 	await expect(page.getByRole('group', { name: 'Cut by' })).toHaveCount(0);
 	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
+	await expect(page.getByTestId('report-text')).toContainText('Calls Dialed : 0');
+	await expect(page.getByTestId('report-copy')).toBeVisible();
 });
 
 test('a rep cannot open Team', async ({ page }) => {
@@ -184,6 +186,8 @@ test('at phone width the total carries its labels', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 	expect(set.ok(), await set.text()).toBeTruthy();
+	// The table is the sales manager's; a rep has their own dashboard.
+	await signInAs(page, f.lead.email);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/sales/numbers');
 	await hydrated(page);
