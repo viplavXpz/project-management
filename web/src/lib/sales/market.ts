@@ -51,11 +51,6 @@ export function countriesFor<T extends { value: string }>(market: Market | null 
 	return choices.filter((c) => marketOfCountry(c.value) === market);
 }
 
-/** "No fresh International leads left": Today's words when the hand-out found none. */
-export function noneLeftText(m: Market): string {
-	return `No fresh ${marketLabel(m)} leads left`;
-}
-
 /** A rep as a picker shows them. */
 export interface MarketRep {
 	user_id: string;
@@ -74,6 +69,23 @@ export function repWithMarket(r: MarketRep): string {
 export function repsForMarket<T extends MarketRep>(reps: T[], market: Market | null | undefined): T[] {
 	const rank = (r: T) => (r.is_lead || !r.market ? 1 : !market || r.market === market ? 0 : 2);
 	return [...reps].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** The SDR choices of a picker (value: the user id) labelled with each SDR's market, "Rina Rep ·
+ *  International". With `market` (one lead's), that market's SDRs come first, then the sales
+ *  manager and Admins, then the other market's (`repsForMarket`); the order is kept otherwise. */
+export function ownerOptions<O extends { value: string; label: string }>(options: O[], reps: MarketRep[], market?: Market | null): O[] {
+	const byId = new Map(reps.map((r) => [r.user_id, r]));
+	const labelled = options.map((o) => {
+		const r = byId.get(o.value);
+		return r ? { ...o, label: repWithMarket({ ...r, name: o.label }) } : o;
+	});
+	if (market === undefined) return labelled;
+	const rank = (o: O) => {
+		const r = byId.get(o.value);
+		return !r || r.is_lead || !r.market ? 1 : !market || r.market === market ? 0 : 2;
+	};
+	return labelled.map((o, i) => ({ o, i, k: rank(options[i]) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.o);
 }
 
 /** Giving a lead of `leadMarket` to `rep` needs the confirm: an SDR of the other market. */

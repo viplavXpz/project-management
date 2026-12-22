@@ -32,6 +32,8 @@
 	import FollowUpCell from '$lib/sales/people/table/FollowUpCell.svelte';
 	import NumbersCell from '$lib/sales/people/table/NumbersCell.svelte';
 	import OwnerCell from '$lib/sales/people/table/OwnerCell.svelte';
+	import { loadMarketReps } from '$lib/sales/people/market-reps';
+	import type { MarketRep } from '$lib/sales/market';
 	import StatusCell from '$lib/sales/people/table/StatusCell.svelte';
 	import { assignPerson, patchPerson, postStatus } from '$lib/sales/people/table/api';
 	import { type Choices, type CompanyValue, type FollowUpValue, type PersonRow, type StatusValue, nextActionPatch, patchField } from '$lib/sales/people/table/columns';
@@ -96,6 +98,11 @@
 	});
 	const columns = $derived(todayColumns(ctx, () => localTime(zone)).map((c) => ({ ...c, ...(drawn[c.id] ?? {}) })));
 	const repOptions = $derived((choices.owner ?? []).filter((o) => !o.disabled));
+	// The SDRs' markets, for the Owner cell's labels (only who may move leads edits it).
+	let marketReps = $state<MarketRep[]>([]);
+	$effect(() => {
+		if (editable && ctx.canMove) void loadMarketReps().then((r) => (marketReps = r));
+	});
 	const views = new TodayViews(plain);
 
 	// ---- The rows: Today's own answer, or the answer to the filters -----------------------------
@@ -262,7 +269,7 @@
 	<StatusCell row={c.row as unknown as PersonRow} {statuses} {lostReasons} today={repZone.today()} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet ownerEditor(c: EditorContext<TodayRow>)}
-	<OwnerCell row={c.row as unknown as PersonRow} options={repOptions} editor={{ save: c.save, cancel: c.cancel }} />
+	<OwnerCell row={c.row as unknown as PersonRow} options={repOptions} reps={marketReps} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet companyEditor(c: EditorContext<TodayRow>)}
 	<CompanyCell row={c.row as unknown as PersonRow} canSeeAll={seeAll} editor={{ save: c.save, cancel: c.cancel }} />

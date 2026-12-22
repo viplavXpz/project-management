@@ -24,6 +24,20 @@ export interface SaveRequest<V> {
 	showBefore?: string;
 }
 
+/** A save the person called off (a question answered "no"): the cell goes back, with no error
+ *  and no toast. */
+export class Declined extends Error {
+	readonly declined = true;
+	constructor() {
+		super('Not changed');
+	}
+}
+
+/** Called off by the person, not refused (`Declined`, or anything marked so). */
+export function isDeclined(e: unknown): boolean {
+	return e instanceof Declined || (typeof e === 'object' && e !== null && (e as { declined?: unknown }).declined === true);
+}
+
 export type ToastFn = (text: string, how?: 'error' | 'ok' | ToastOptions) => void;
 
 export class Saves {
@@ -71,6 +85,10 @@ export class Saves {
 			await req.write(req.after);
 		} catch (e) {
 			req.apply(req.before);
+			if (isDeclined(e)) {
+				this.release(req.key);
+				return false;
+			}
 			const sentence = e instanceof Error && e.message ? e.message : 'That could not be saved. Try again.';
 			this.errors = { ...this.errors, [req.key]: sentence };
 			this.toast(`${req.label} was not changed. ${sentence}`, 'error');
@@ -91,6 +109,10 @@ export class Saves {
 			await req.write(req.before);
 		} catch (e) {
 			req.apply(req.after);
+			if (isDeclined(e)) {
+				this.release(req.key);
+				return false;
+			}
 			const sentence = e instanceof Error && e.message ? e.message : 'That could not be undone.';
 			this.errors = { ...this.errors, [req.key]: sentence };
 			this.toast(`${req.label} could not be put back. ${sentence}`, 'error');
