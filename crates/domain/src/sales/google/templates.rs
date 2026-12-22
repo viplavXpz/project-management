@@ -214,7 +214,18 @@ fn fill(
             None => (inner.trim(), None),
         };
         match vars.get(name) {
-            Some(Some(value)) => out.push_str(value),
+            Some(Some(value)) => {
+                // A website is often kept without its scheme ("brightleaf.example"): as a
+                // link's address it gets one (`[our site]({{company_website}})`).
+                if name == "company_website"
+                    && out.trim_end().ends_with("](")
+                    && !value.contains(':')
+                    && value.contains('.')
+                {
+                    out.push_str("https://");
+                }
+                out.push_str(value);
+            }
             // A fallback, even an empty one, says what to write when there is nothing.
             Some(None) if fallback.is_some() => out.push_str(fallback.unwrap_or("")),
             Some(None) => {
@@ -351,6 +362,27 @@ mod tests {
         assert_eq!(r.body, "Hi Anita {{deal_size}} {{oops");
         assert_eq!(r.unknown, vec!["deal_size"]);
         assert!(r.empty.is_empty());
+    }
+
+    #[test]
+    fn a_website_used_as_a_links_address_gets_a_scheme() {
+        let r = render(
+            "",
+            "[our site]({{company_website}}) at {{company_website}} [b]({{company_website|x}})",
+            &vars(),
+        );
+        assert_eq!(
+            r.body,
+            "[our site](https://brightleaf.in) at brightleaf.in [b](https://brightleaf.in)"
+        );
+        let v = TemplateVars {
+            company_website: Some("javascript:alert(1)".into()),
+            ..vars()
+        };
+        assert_eq!(
+            render("", "[a]({{company_website}})", &v).body,
+            "[a](javascript:alert(1))"
+        );
     }
 
     #[test]
