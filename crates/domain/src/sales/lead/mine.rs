@@ -352,4 +352,56 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_period_before_across_months_and_years() {
+        use PeriodKind::{Custom, Month, Today, Week};
+        let y = |y: i32, m: u32, n: u32| NaiveDate::from_ymd_opt(y, m, n).unwrap();
+        let jan = |n| y(2027, 1, n);
+        assert_eq!(
+            previous_period(Month, jan(1), jan(5)),
+            (y(2026, 12, 1), y(2026, 12, 5))
+        );
+        assert_eq!(
+            previous_period(Today, jan(1), jan(1)),
+            (y(2026, 12, 31), y(2026, 12, 31))
+        );
+        assert_eq!(
+            previous_period(Week, y(2026, 12, 28), jan(3)),
+            (y(2026, 12, 21), y(2026, 12, 27))
+        );
+        // March against a short February, in a leap year too.
+        assert_eq!(
+            previous_period(Month, y(2028, 3, 1), y(2028, 3, 31)),
+            (y(2028, 2, 1), y(2028, 2, 29))
+        );
+        // Chosen days from a Monday: a week or less by the week, longer by its own length.
+        assert_eq!(
+            previous_period(Custom, d(12, 14), d(12, 20)),
+            (d(12, 7), d(12, 13))
+        );
+        assert_eq!(
+            previous_period(Custom, d(12, 14), d(12, 21)),
+            (d(12, 6), d(12, 13))
+        );
+        // Chosen days from the 1st into the next month go by their length.
+        assert_eq!(
+            previous_period(Custom, d(11, 1), d(12, 2)),
+            (d(9, 30), d(10, 31))
+        );
+        assert_eq!(
+            previous_period(Custom, d(12, 1), d(12, 1)),
+            (d(11, 30), d(11, 30))
+        );
+    }
+
+    #[test]
+    fn a_week_and_a_month_start_on_their_first_day() {
+        let monday = d(12, 21);
+        assert_eq!(period_start(PeriodKind::Week, monday), Some(monday));
+        assert_eq!(period_start(PeriodKind::Week, d(12, 27)), Some(monday));
+        assert_eq!(period_start(PeriodKind::Month, d(12, 1)), Some(d(12, 1)));
+        assert_eq!(PeriodKind::named(Some("")), Some(PeriodKind::Week));
+        assert_eq!(PeriodKind::named(Some("custom")), None);
+    }
 }

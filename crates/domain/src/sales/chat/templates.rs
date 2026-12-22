@@ -403,4 +403,38 @@ mod tests {
             Err(TemplateError::BadParamName)
         );
     }
+
+    #[test]
+    fn reminder_params_in_another_order_with_nothing_to_say() {
+        let p = FillPerson {
+            name: "",
+            company: Some(" "),
+            email: Some("  "),
+            rep_email: None,
+        };
+        let m = FillMeeting {
+            when: "today at 3:00 pm IST",
+            at: "Tuesday, 29 December at 3:00 pm IST",
+            link: None,
+        };
+        let params = s(&[
+            "meet_link",
+            "meeting_when",
+            "rep_email",
+            "lead_email",
+            "company",
+            "first_name",
+        ]);
+        assert_eq!(
+            fill_reminder(&params, &p, "", &m),
+            s(&[
+                "the link in your invitation",
+                "today at 3:00 pm IST",
+                "our team email",
+                "your email",
+                "your company",
+                "there"
+            ])
+        );
+    }
 }

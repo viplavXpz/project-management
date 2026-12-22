@@ -30,3 +30,33 @@ describe('the end-of-day report', () => {
 		expect([change(5, 2), change(2, 5), change(4, 4)]).toEqual(['+3', '-3', 'same']);
 	});
 });
+
+describe('the report to the letter', () => {
+	it('gives every day of a month its ordinal', () => {
+		const suffix = (n: number) => ordinal(n).slice(String(n).length);
+		const st = [1, 21, 31];
+		const nd = [2, 22];
+		const rd = [3, 23];
+		for (let n = 1; n <= 31; n++) {
+			expect(suffix(n), String(n)).toBe(st.includes(n) ? 'st' : nd.includes(n) ? 'nd' : rd.includes(n) ? 'rd' : 'th');
+		}
+		expect([111, 112, 113, 101].map(ordinal)).toEqual(['111th', '112th', '113th', '101st']);
+	});
+
+	it('writes each month, without reading the date in the browser’s zone', () => {
+		expect(Array.from({ length: 12 }, (_, m) => reportDate(`2027-${String(m + 1).padStart(2, '0')}-01`).split(' ')[1])).toEqual([
+			'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'
+		]);
+		expect(reportDate('2026-12-31')).toBe('31st December 2026');
+	});
+
+	it('is exactly the five-part text for a day with no calls, codes as the studio shows them', () => {
+		const text = reportText({ day: '2027-03-03', dials: 0, connected: 0, statuses: [{ code: 'DC_IRREL', count: 0 }] });
+		expect(text).toBe('3rd March 2027 Report:\nCalls Dialed : 0\nConnected Calls: 0\nDC_IRREL: 0');
+	});
+
+	it('rounds talk time and shares at their edges', () => {
+		expect([duration(0), duration(59), duration(60), duration(3570), duration(3600)]).toEqual(['0 sec', '59 sec', '1 min', '1 h 00 min', '1 h 00 min']);
+		expect([share(1, 3), share(2, 3), share(3, 3), share(0, 5)]).toEqual(['33%', '67%', '100%', '0%']);
+	});
+});

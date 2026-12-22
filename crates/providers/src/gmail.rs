@@ -961,6 +961,25 @@ mod tests {
     }
 
     #[test]
+    fn unicode_long_lines_and_several_links_survive_both_parts() {
+        let long = "é日✨".repeat(2000);
+        let mut m = mail();
+        m.body_text = format!(
+            "Zoë,\n> [theirs](https://a.test)\n{long} [café](https://x.test/é) [b](http://b.test)"
+        );
+        let raw = build_rfc822(&m);
+        assert!(
+            raw.lines().all(|l| l.len() <= 998),
+            "a line too long to send"
+        );
+        let parts = parts_of(&raw);
+        assert!(parts.contains(&format!("{long} café (https://x.test/é) b (http://b.test)")));
+        assert!(parts.contains("> theirs (https://a.test)"));
+        assert!(parts.contains("<a href=\"https://x.test/é\">café</a>"));
+        assert!(parts.contains("&gt; <a href=\"https://a.test\">theirs</a>"));
+    }
+
+    #[test]
     fn a_javascript_address_is_never_linked() {
         let mut m = mail();
         m.body_text = "[click](javascript:alert(1))".into();

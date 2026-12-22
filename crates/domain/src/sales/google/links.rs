@@ -281,4 +281,36 @@ mod tests {
         );
         assert!(!h.contains("<b>"));
     }
+
+    /// The same cases run in the web (`links.cases.test.ts`): the two validators must agree.
+    #[test]
+    fn the_cases_shared_with_the_web() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("link_cases.json")).unwrap();
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let text = case["text"].as_str().unwrap();
+            let links: Vec<(&str, &str)> = pieces(text)
+                .into_iter()
+                .filter_map(|p| match p {
+                    Piece::Link { words, address } => Some((words, address)),
+                    Piece::Text(_) => None,
+                })
+                .collect();
+            let want: Vec<(&str, &str)> = case["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| (l[0].as_str().unwrap(), l[1].as_str().unwrap()))
+                .collect();
+            assert_eq!(links, want, "{name}");
+            match case["problem"].as_str() {
+                None => assert_eq!(problem(text), None, "{name}"),
+                Some(says) => {
+                    let p = problem(text).unwrap_or_default();
+                    assert!(p.contains(says), "{name}: {p}");
+                }
+            }
+        }
+    }
 }
