@@ -20,8 +20,11 @@ export const load: PageServerLoad = async ({ fetch, request, params, url, depend
 		if (r.status === 404) error(404, 'Not found');
 		if (!r.ok) error(500, await errorText(r));
 	}
+	const detail = (await person.json()) as PersonDetail;
+	// A lead the caller booked but no longer holds has its own page, with nothing to press.
+	if (detail.read_only) redirect(303, `/sales/booked/${params.id}`);
 	return {
-		person: (await person.json()) as PersonDetail,
+		person: detail,
 		timeline: (await timeline.json()) as TimelinePage,
 		width: 'table' as const
 	};

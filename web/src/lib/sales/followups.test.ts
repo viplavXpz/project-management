@@ -48,10 +48,10 @@ describe('later today', () => {
 describe('after the tries run out', () => {
 	it('says the lead moves on instead of being parked', () => {
 		expect(comesBackText({ next_try_at: null, parked: true, moving_on: true })).toBe(
-			'Tries used up. The lead goes to another rep, or to the sales lead if nobody is free.'
+			'Tries used up. The lead goes to another rep, or to the sales manager if nobody is free.'
 		);
 		expect(comesBackText({ next_try_at: null, parked: true, moving_on: false })).toBe(
-			'Parked: too many tries. The sales lead decides what happens next.'
+			'Parked: too many tries. The sales manager decides what happens next.'
 		);
 	});
 });

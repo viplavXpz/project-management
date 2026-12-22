@@ -49,8 +49,8 @@ export function comesBackText(
 	res: Pick<WrapUpResult, 'next_try_at' | 'parked'> & { moving_on?: boolean },
 	zone = 'Asia/Kolkata'
 ): string {
-	if (res.parked && res.moving_on) return 'Tries used up. The lead goes to another rep, or to the sales lead if nobody is free.';
-	if (res.parked) return 'Parked: too many tries. The sales lead decides what happens next.';
+	if (res.parked && res.moving_on) return 'Tries used up. The lead goes to another rep, or to the sales manager if nobody is free.';
+	if (res.parked) return 'Parked: too many tries. The sales manager decides what happens next.';
 	if (!res.next_try_at) return '';
 	const day = new Date(res.next_try_at).toLocaleDateString('en-GB', { weekday: 'long', timeZone: zone });
 	return `Comes back to your list on ${day} morning.`;

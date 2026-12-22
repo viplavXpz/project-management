@@ -333,7 +333,7 @@ async fn an_admin_takes_leads_from_sales_settings(pool: PgPool) {
             ),
             (
                 "Lata Lead".into(),
-                json!("Sales lead"),
+                json!("Sales manager"),
                 json!("sales"),
                 Value::Null
             ),

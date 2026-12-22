@@ -19,6 +19,9 @@ The words people read on screen. Code identifiers and API fields keep their old 
 | Giving a milestone or task to someone else | **Reassign** | Give a job away / to someone else | Home, Schedule |
 | Writing down what the client decided | **Record the client's answer** | Record client reply | Project, review room, Final delivery |
 | QC's approve button | **Pass** | Passed | Review room's QC bar |
+| A milestone where the client gives feedback | **Review milestone** (22 Dec) | Review step | Create project, project Details, the rounds lines, the AI helper |
+| The role that runs the reps | **Sales manager** (22 Dec) | Sales lead (a lead is a person being sold to) | Settings (Staff and Roles), messages that send a rep to them |
+| A new lead nobody has qualified yet | Status **Fresh Unqualified Lead** (FU), no date | New lead, Unknown, Follow up | The status picker, Leads, imports |
 | How many review rounds a project includes (studio side) | **Review rounds** | Feedback rounds | New project, project Details, Review rounds panel |
 | Where a new project's milestones come from | **Plan template** | Template, Plan | New project |
 | A project's type ("Product film") | **Kind of project** | Kind of job | New project, project Details |

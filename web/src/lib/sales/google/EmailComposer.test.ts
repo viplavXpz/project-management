@@ -137,3 +137,11 @@ describe('the draft the rep typed (review, 17 Dec)', () => {
 		expect(overwritesDraft({ subject: 'Films', body: 'Hi Anita, see you' }, { subject: 'Films', body: 'Hi Anita' })).toBe(true);
 	});
 });
+
+describe('a link in the draft', () => {
+	const view = { can_send: true, empty_fields: [] };
+	it('stops Send with the problem named, and a good one goes', () => {
+		expect(sendBlock(view, { subject: 'Hi', body: 'See [our work]()' })).toBe('The link “our work” has no address. Add one starting with https://, or remove the link.');
+		expect(sendBlock(view, { subject: 'Hi', body: 'See [our work](https://xperie.nz)' })).toBeNull();
+	});
+});

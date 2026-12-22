@@ -80,6 +80,8 @@ test('Numbers: heading with a count pill, and the column words are on the page f
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await page.setViewportSize({ width: 390, height: 844 });
+	// The table is the sales manager's; a rep has their own dashboard.
+	await signInAs(page, f.lead.email);
 	await open(page, '/sales/numbers');
 	const head = page.getByTestId('numbers-count');
 	await expect(head).toBeVisible();

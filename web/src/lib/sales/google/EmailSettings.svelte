@@ -31,6 +31,9 @@
 	import CodeEditor from './CodeEditor.svelte';
 	import CodeInserts from './CodeInserts.svelte';
 	import CodeText from './CodeText.svelte';
+	import AddLink from './AddLink.svelte';
+	import LinkedText from './LinkedText.svelte';
+	import { linkProblem } from './links';
 	import { ACCEPT, UPLOAD_MESSAGES, fileHref, fileLabel, fileProblem } from './files';
 	import { INSERTS, SAMPLE, codesWithoutFallback, fillSample, normalizeCodes } from './template-codes';
 	import type { TemplateFile, TemplateRow } from './types';
@@ -56,6 +59,8 @@
 	/** The codes of this template with no fallback (a cheap check: they are fine, but a lead with
 	 *  nothing for one cannot be emailed with it). */
 	const bare = $derived(codesWithoutFallback(draft.subject, draft.body));
+	/** A link that would stop an email made from this template. */
+	const badLink = $derived(linkProblem(draft.body));
 	const canEdit = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
 
 	// The insert chips write into the box the person was last in (the message unless it was the
@@ -270,7 +275,7 @@
 			{#each templates as t, i (t.id)}
 				<ListRow name={t.name} onopen={() => openAt(i)} selected={at === i} statusWidth="9rem" menu={menuFor(t, i)} testid="email-template-row">
 					{#snippet detail()}
-						<span class="two"><span>{kindLine(t)}</span>{#if firstLine(t.subject || t.body)}<span class="says"><CodeText text={firstLine(t.subject || t.body)} /></span>{/if}</span>
+						<span class="two"><span>{kindLine(t)}</span>{#if firstLine(t.subject || t.body)}<span class="says"><CodeText text={firstLine(t.subject || t.body)} links={!t.subject} /></span>{/if}</span>
 					{/snippet}
 					{#snippet status()}{#if t.active}<span class="yes">Yes</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
 				</ListRow>
@@ -291,6 +296,10 @@
 		<Field label="Message" hint={MESSAGE_HINT} width="full">
 			{#snippet children(a)}<CodeEditor bind:this={bodyEd} bind:value={draft.body} label="Message" rows={8} onfocus={() => (last = 'body')} {...a.input} testid="email-body" />{/snippet}
 		</Field>
+		<AddLink selection={() => bodyEd?.selected() ?? ''} oninsert={(link) => bodyEd?.insert(link)} />
+		{#if badLink}
+			<p class="muted" role="status" data-testid="email-bad-link">{badLink}</p>
+		{/if}
 		<CodeInserts codes={INSERTS} label="Insert into the {last === 'subject' ? 'subject' : 'message'}" oninsert={(code) => (last === 'subject' ? subjectEd : bodyEd)?.insert(code)} />
 		{#if bare.length > 0}
 			<p class="muted" data-testid="email-no-fallback">
@@ -300,7 +309,7 @@
 		<div class="preview" data-testid="email-preview">
 			<p class="lbl">Preview for Anita at Brightleaf Appliances, from {me}</p>
 			<p class="subject">{fillSample(draft.subject, sample) || 'No subject yet'}</p>
-			<p class="msg">{fillSample(draft.body, sample) || 'No message yet'}</p>
+			<p class="msg">{#if draft.body}<LinkedText text={fillSample(draft.body, sample)} />{:else}No message yet{/if}</p>
 		</div>
 		<div class="files" role="group" aria-label="Files sent with it" data-testid="template-files">
 			<p class="lbl">Files sent with it</p>

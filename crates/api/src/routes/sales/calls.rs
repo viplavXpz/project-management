@@ -126,9 +126,13 @@ fn provider_error(e: CallError) -> Response {
         CallError::Refused(m) => tracing::warn!(reason = %m, "calling provider refused"),
         CallError::Transient(m) => tracing::warn!(reason = %m, "calling provider unavailable"),
         CallError::NotConfigured => {}
+        CallError::StaleUser => tracing::warn!("calling provider has a stale user mapping"),
     }
     match e {
         CallError::Refused(m) => refusal(StatusCode::BAD_GATEWAY, "provider_refused", &m),
+        CallError::StaleUser => {
+            refusal(StatusCode::BAD_GATEWAY, "provider_refused", &e.to_string())
+        }
         CallError::Transient(_) => {
             refusal(StatusCode::BAD_GATEWAY, "provider_unavailable", UNAVAILABLE)
         }
@@ -966,7 +970,15 @@ async fn provision(
     .await?
     .and_then(|r| r.provider_user);
     let exotel_user = existing.unwrap_or(email);
-    let made = match provider.provision_user(&exotel_user, &rep.name).await {
+    let mut set_up = provider.provision_user(&exotel_user, &rep.name).await;
+    // Exotel's mapping for the id points at a deleted user and cannot be removed (its DELETE
+    // answers 410): set the rep up once more under their `+calls` address.
+    if set_up == Err(CallError::StaleUser)
+        && let Some(alias) = calls_alias(&exotel_user)
+    {
+        set_up = provider.provision_user(&alias, &rep.name).await;
+    }
+    let made = match set_up {
         Ok(m) => m,
         Err(e) => return Ok(provider_error(e)),
     };
@@ -1000,6 +1012,12 @@ async fn provision(
     })
     .await?;
     Ok(Json(calling_user(&rep, Some(&row), now)).into_response())
+}
+
+/// `name+calls@domain` for `name@domain`; none when `user` is that already, or no address.
+fn calls_alias(user: &str) -> Option<String> {
+    let (local, domain) = user.split_once('@')?;
+    (!local.ends_with("+calls")).then(|| format!("{local}+calls@{domain}"))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

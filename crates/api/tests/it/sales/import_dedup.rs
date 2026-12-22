@@ -688,10 +688,7 @@ async fn a_person_at_another_company_in_the_file_waits_for_a_decision(pool: PgPo
         person_text(&l, r, "owner_id").await,
         Some(l.w.rep_a.to_string())
     );
-    assert_eq!(
-        person_text(&l, r, "status").await.as_deref(),
-        Some("UNKNOWN")
-    );
+    assert_eq!(person_text(&l, r, "status").await.as_deref(), Some("FU"));
     assert_eq!(
         person_text(&l, r, "job_title").await.as_deref(),
         Some("Buyer")

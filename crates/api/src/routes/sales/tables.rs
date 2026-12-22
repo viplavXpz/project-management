@@ -64,6 +64,7 @@ pub(super) struct Params {
     pub table: Option<String>,
     pub column: Option<String>,
     pub rep_id: Option<Uuid>,
+    pub booked_by_me: Option<bool>,
 }
 
 fn bad_request() -> Fail {
@@ -106,6 +107,7 @@ pub(super) fn params(raw: Option<String>) -> Result<Params, Fail> {
             "table" => p.table = Some(v),
             "column" => p.column = Some(v),
             "rep_id" => p.rep_id = Some(v.parse().map_err(|_| bad_request())?),
+            "booked_by_me" => p.booked_by_me = Some(flag(&v)?),
             _ => {}
         }
     }
@@ -176,6 +178,11 @@ fn no_value(column: &str) -> Filter {
 }
 
 /// The old People parameters as filters (contract 2.4).
+/// "Booked by me": the leads whose `sdr_id` is `me`.
+pub(super) fn booked_by(me: Uuid) -> Filter {
+    any_of("booked_by", me.to_string())
+}
+
 pub(super) fn legacy_people(p: &Params, today: NaiveDate) -> Result<Vec<Filter>, Fail> {
     let mut out = Vec::new();
     if let Some(s) = p.status.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -397,7 +404,7 @@ async fn choices(
             "Booked by"
         };
         return Err(invalid_filter(&format!(
-            "{what} is only for the sales lead."
+            "{what} is only for the sales manager."
         )));
     }
     let out = with_user_read_only(&state.db, p.user_id, async |c| {

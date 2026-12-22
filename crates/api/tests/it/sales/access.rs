@@ -223,7 +223,7 @@ async fn the_roles_admin_lists_the_sales_roles_read_only(pool: PgPool) {
         tail,
         [
             ("Sales rep".to_string(), "sales".to_string(), true),
-            ("Sales lead".to_string(), "sales".to_string(), true),
+            ("Sales manager".to_string(), "sales".to_string(), true),
         ]
     );
     assert!(rows.contains(&("Lead Artist".to_string(), "studio".to_string(), false)));

@@ -1380,7 +1380,7 @@ impl Builder<'_> {
                 parts.push(
                     match mode {
                         domain::review::RoundMode::Project => "rounds shared across the project",
-                        domain::review::RoundMode::Milestone => "rounds on each review step",
+                        domain::review::RoundMode::Milestone => "rounds on each review milestone",
                     }
                     .to_string(),
                 );

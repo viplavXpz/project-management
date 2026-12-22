@@ -266,8 +266,8 @@ pub async fn create_person(
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_people (studio_id, company_id, owner_id, name, job_title, email, \
            linkedin_url, location, country, time_zone, data_source, list_id, created_at, \
-           updated_at) \
-         values ($1, $2, $3, $4, $5, $6::public.citext, $7, $8, $9, $10, $12, $13, $11, $11) \
+           updated_at, status) \
+         values ($1, $2, $3, $4, $5, $6::public.citext, $7, $8, $9, $10, $12, $13, $11, $11, 'FU') \
          returning id",
     )
     .bind(actor.studio.as_uuid())

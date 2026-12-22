@@ -22,7 +22,7 @@ describe('who may change which line', () => {
 	it('uses Create\'s words, with the round mode', () => {
 		const lines = projectSettingLines(project, null, settingsRights([], false));
 		expect(lines.map((l) => l.text)).toEqual([
-			'3 review rounds on each review step',
+			'3 review rounds on each review milestone',
 			'Only client leads send feedback',
 			'The Lead Artist shares versions',
 			'QC by a colleague first',

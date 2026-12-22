@@ -13,6 +13,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import EmailComposer from './EmailComposer.svelte';
+	import LinkedText from './LinkedText.svelte';
 	import { WHY_NOT } from './composer';
 	import type { EmailView } from './types';
 
@@ -90,7 +91,8 @@
 										<time datetime={m.at}>{when(m.at)}</time>
 										{#if m.has_attachments}<span>· with a file</span>{/if}
 									</p>
-									<p class="text">{m.body_text || m.snippet}</p>
+									<!-- Only what we sent is read for links; a received email shows as it came. -->
+									<p class="text">{#if m.direction === 'out'}<LinkedText text={m.body_text || m.snippet} skipQuoted />{:else}{m.body_text || m.snippet}{/if}</p>
 								</li>
 							{/each}
 						</ol>

@@ -495,7 +495,7 @@ async fn users_manage_alone_cannot_give_sales_lead(pool: PgPool) {
     assert_eq!(
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
-        "nor turn a Sales lead into a rep"
+        "nor turn a Sales manager into a rep"
     );
     assert_eq!(role_of(&h, w.lead).await.as_deref(), Some("sales_lead"));
 }

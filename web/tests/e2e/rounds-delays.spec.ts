@@ -1,5 +1,5 @@
 /**
- * Review rounds on each review step, delays and pausing (owner decision, 18 Dec 2026;
+ * Review rounds on each review milestone, delays and pausing (owner decision, 18 Dec 2026;
  * docs/superpowers/specs/2026-12-18-rounds-and-delays-design.md). Each flow runs on a laptop and
  * on a 390 px phone, from the review fixture (`POST /api/test/review-fixture`).
  *
@@ -53,7 +53,7 @@ for (const [width, viewport] of [
 	test.describe(`on ${width}`, () => {
 		test.use({ viewport });
 
-		test('rounds counted on each review step name the step', async ({ page }) => {
+		test('rounds counted on each review milestone name the step', async ({ page }) => {
 			const f = await fixture(page, { state: 'shared', round_limit: 1, round_mode: 'milestone' });
 			await signInAs(page, f.client_lead!.email);
 			const draft = await page.request.post(`/api/projects/${f.project_id}/versions/${f.version_id}/comments`, {
@@ -75,7 +75,7 @@ for (const [width, viewport] of [
 			// The studio reads the mode too, and it is fixed only once a round is sent.
 			await signInAs(page, f.lead.email);
 			await go(page, `/projects/${f.project_id}`);
-			await expect(page.getByTestId('rounds-used')).toContainText('Review rounds: 1 on each review step');
+			await expect(page.getByTestId('rounds-used')).toContainText('Review rounds: 1 on each review milestone');
 		});
 
 		test('a project put on hold says so to the client, and comes back', async ({ page }) => {
@@ -165,15 +165,15 @@ for (const [width, viewport] of [
 			await expect(group).toHaveCount(0);
 		});
 
-		test('Create offers rounds on each review step, and the plan rows say them', async ({ page, request }) => {
+		test('Create offers rounds on each review milestone, and the plan rows say them', async ({ page, request }) => {
 			const seed = await request.post(`${API}/api/test/seed`);
 			expect(seed.ok()).toBeTruthy();
 			const { lead_email } = (await seed.json()) as { lead_email: string };
 			await signInAs(page, lead_email);
 			await go(page, '/projects/new');
 			await page.getByTestId('draft-settings').getByRole('button', { name: /^Change/ }).click();
-			await pickOption(page.getByLabel('How review rounds are counted'), 'On each review step');
-			await expect(page.getByTestId('draft-settings')).toContainText('3 review rounds on each review step');
+			await pickOption(page.getByLabel('How review rounds are counted'), 'On each review milestone');
+			await expect(page.getByTestId('draft-settings')).toContainText('3 review rounds on each review milestone');
 			await expect(page.getByTestId('row-rounds').first()).toContainText('3 review rounds');
 			await fitsTheScreen(page);
 		});

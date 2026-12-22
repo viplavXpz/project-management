@@ -16,7 +16,7 @@ pub fn refusal_message(code: Option<i64>) -> &'static str {
             "WhatsApp does not accept this template. Check that it is approved."
         }
         Some(131049) => "WhatsApp chose not to deliver this message to protect the person.",
-        Some(190 | 10 | 200) => "WhatsApp did not accept our sign-in. Tell the sales lead.",
+        Some(190 | 10 | 200) => "WhatsApp did not accept our sign-in. Tell the sales manager.",
         _ => "WhatsApp did not accept the message.",
     }
 }

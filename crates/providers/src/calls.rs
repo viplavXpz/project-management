@@ -121,6 +121,13 @@ pub enum CallError {
     /// Worth trying again (network trouble, a 5xx, a timeout).
     #[error("{0}")]
     Transient(String),
+    /// The provider's mapping for this user id points at a user deleted from the account. It
+    /// cannot be deleted or relinked through the API: set the rep up under another address.
+    #[error(
+        "This rep's Exotel user was deleted at Exotel, and a second address is tied to a deleted \
+         user too. Ask Exotel support to delete or relink it."
+    )]
+    StaleUser,
 }
 
 #[async_trait]
@@ -154,6 +161,8 @@ pub struct ExotelConfig {
     pub wss_host: String,
     /// Voice API v1, default `https://api.in.exotel.com`.
     pub voice_base_url: String,
+    /// The account's users (v2), default `https://ccm-api.in.exotel.com`.
+    pub ccm_base_url: String,
 }
 
 impl std::fmt::Debug for ExotelConfig {
@@ -168,6 +177,10 @@ impl std::fmt::Debug for ExotelConfig {
 pub const DEFAULT_BASE_URL: &str = "https://integrationscore.mum1.exotel.com";
 pub const DEFAULT_WSS_HOST: &str = "voip.in1.exotel.com:443";
 pub const DEFAULT_VOICE_BASE_URL: &str = "https://api.in.exotel.com";
+pub const DEFAULT_CCM_BASE_URL: &str = "https://ccm-api.in.exotel.com";
+/// Exotel's largest page of users, and how many pages are read before giving up.
+const USERS_PAGE: usize = 50;
+const USERS_PAGES: usize = 200;
 
 /// Turns the SIP secret Exotel returns into the one the SDK needs (Exotel's own SDK decrypts it
 /// with a key published in its package; the API supplies the function).
@@ -261,6 +274,29 @@ fn exotel_reason(body: &Value) -> String {
     raw.chars().take(300).collect()
 }
 
+/// The name Exotel gets for a rep. Exotel refuses a last name of one letter ("Eisha s" gives
+/// 400 "last_name too short", 22 Dec), and a name with no last name. So words shorter than two
+/// letters are dropped, and a lone first name is said twice ("Eisha Eisha"), as set up by hand.
+/// With no such word, the email's first such part stands in, else "Rep".
+fn exotel_name(name: &str, email: &str) -> String {
+    let words: Vec<&str> = name
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
+        .collect();
+    let first = words.first().copied().unwrap_or_else(|| {
+        let local = email.split('@').next().unwrap_or_default();
+        local
+            .split(['+', '.'])
+            .find(|s| s.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
+            .unwrap_or("Rep")
+    });
+    if words.len() >= 2 {
+        words.join(" ")
+    } else {
+        format!("{first} {first}")
+    }
+}
+
 /// Plain words for the admin when Exotel refuses to set a rep up (guide §4.1).
 fn provision_refusal(status: u16, body: &Value) -> Option<String> {
     Some(match status {
@@ -283,6 +319,7 @@ impl ExotelCalls {
             base_url: trim_url(&cfg.base_url, DEFAULT_BASE_URL),
             voice_base_url: trim_url(&cfg.voice_base_url, DEFAULT_VOICE_BASE_URL),
             wss_host: trim_url(&cfg.wss_host, DEFAULT_WSS_HOST),
+            ccm_base_url: trim_url(&cfg.ccm_base_url, DEFAULT_CCM_BASE_URL),
             ..cfg
         };
         ExotelCalls {
@@ -393,6 +430,62 @@ impl ExotelCalls {
             )
             .await?;
         Ok(v.get("Data").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Whether `id` is a user of the Exotel account. `None` when that cannot be told (the list
+    /// is refused or reads as empty): a mapping is only called stale on a list that was read.
+    async fn account_has_user(&self, id: &str) -> Result<Option<bool>, CallError> {
+        let mut offset = 0;
+        for _ in 0..USERS_PAGES {
+            let res = self
+                .http
+                .get(format!(
+                    "{}/v2/accounts/{}/users?fields=devices&limit={USERS_PAGE}&offset={offset}",
+                    self.cfg.ccm_base_url,
+                    enc(&self.cfg.account_sid)
+                ))
+                .timeout(self.timeout)
+                .header("Authorization", self.basic())
+                .send()
+                .await
+                .map_err(|e| CallError::Transient(e.without_url().to_string()))?;
+            let status = res.status().as_u16();
+            if status >= 500 || status == 429 {
+                return Err(CallError::Transient(format!("Exotel answered {status}")));
+            }
+            if !(200..300).contains(&status) {
+                tracing::warn!(status, "exotel would not list the account's users");
+                return Ok(None);
+            }
+            // "Not in the list" is believed only of a list read to the total Exotel states: a
+            // wrong "no" makes a second user, which can never be deleted.
+            let body: Value = res.json().await.unwrap_or(Value::Null);
+            let page = body.get("response").and_then(Value::as_array);
+            let total = body
+                .get("metadata")
+                .and_then(|m| m.get("total"))
+                .and_then(Value::as_u64);
+            let (Some(page), Some(total)) = (page, total) else {
+                return Ok(None);
+            };
+            if page
+                .iter()
+                .any(|u| text(u.get("data").and_then(|d| d.get("id"))).as_deref() == Some(id))
+            {
+                return Ok(Some(true));
+            }
+            let readable = page
+                .iter()
+                .all(|u| text(u.get("data").and_then(|d| d.get("id"))).is_some());
+            if page.is_empty() || !readable {
+                return Ok(None);
+            }
+            offset += page.len();
+            if offset as u64 >= total {
+                return Ok(Some(false));
+            }
+        }
+        Ok(None)
     }
 
     fn transient(e: HttpError) -> CallError {
@@ -577,6 +670,7 @@ impl CallProvider for ExotelCalls {
 
     async fn provision_user(&self, email: &str, name: &str) -> Result<ProvisionedUser, CallError> {
         let token = self.app_token().await?;
+        let name = exotel_name(name, email);
         // No AgentNumber: it would add a phone device (old decision D-014).
         let body = json!([{
             "AppUserId": email,
@@ -597,6 +691,7 @@ impl CallProvider for ExotelCalls {
             .await;
         // The mapping read back after a create, or after a 400/409 ("rep exists already").
         let mut mapping: Option<Value> = None;
+        let mut unchecked = false;
         if let Err(e) = created {
             match e {
                 HttpError::Network(e) => return Err(CallError::Transient(e)),
@@ -614,10 +709,18 @@ impl CallProvider for ExotelCalls {
                         .await
                         .ok()
                         .filter(|d| text(d.get("SipId")).is_some());
-                    if mapping.is_none() {
+                    let Some(found) = &mapping else {
                         return Err(CallError::Refused(
                             provision_refusal(f.status, &f.body).unwrap_or_default(),
                         ));
+                    };
+                    // A mapping outlives its user: linking a deleted one gives a dead phone.
+                    if let Some(id) = text(found.get("ExotelUserId")) {
+                        match self.account_has_user(&id).await? {
+                            Some(true) => {}
+                            Some(false) => return Err(CallError::StaleUser),
+                            None => unchecked = true,
+                        }
                     }
                 }
                 HttpError::Status(f) => {
@@ -687,6 +790,15 @@ impl CallProvider for ExotelCalls {
                 None
             };
             (browser_only, warning)
+        };
+        let warning = if unchecked {
+            let first = "Could not check that this rep's Exotel user still exists.";
+            Some(match warning {
+                Some(more) => format!("{first} {more}"),
+                None => first.to_string(),
+            })
+        } else {
+            warning
         };
         Ok(ProvisionedUser {
             provider_user: email.to_string(),
@@ -867,6 +979,17 @@ impl CallProvider for FakeCalls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exotel_name_never_sends_a_short_last_name() {
+        assert_eq!(exotel_name("Riya Rep", "riya@x.nz"), "Riya Rep");
+        assert_eq!(exotel_name("Eisha s", "eisha@x.nz"), "Eisha Eisha");
+        assert_eq!(exotel_name("Devyani P.", "devyani@x.nz"), "Devyani Devyani");
+        assert_eq!(exotel_name("Simran", "simran@x.nz"), "Simran Simran");
+        assert_eq!(exotel_name("  ", "asha+calls@x.nz"), "asha asha");
+        assert_eq!(exotel_name("S", "r.kumar@x.nz"), "kumar kumar");
+        assert_eq!(exotel_name("S", "s@x.nz"), "Rep Rep");
+    }
     use axum::{
         Router,
         body::Bytes,
@@ -966,6 +1089,7 @@ mod tests {
             base_url: base.into(),
             wss_host: String::new(),
             voice_base_url: base.into(),
+            ccm_base_url: base.into(),
         };
         // The test decoder reverses the text, so the test sees it was called.
         ExotelCalls::new(cfg, Arc::new(|s: &str| Ok(s.chars().rev().collect())))
@@ -1308,6 +1432,102 @@ mod tests {
             .filter(|s| s.method == "GET")
             .count();
         assert_eq!(reads, 1);
+    }
+
+    /// A rep Exotel already has (409), mapped to `user`; the account lists `u1` then `u2`, one
+    /// to a page.
+    fn mapped_to(user: &'static str) -> impl Fn(&str, &str) -> Reply {
+        move |m: &str, p: &str| {
+            if p == "/v2/integrations/token" {
+                return ok(json!({ "Data": "t" }));
+            }
+            if m == "POST" {
+                return Some((StatusCode::CONFLICT, vec![], b"{}".to_vec()));
+            }
+            if p.starts_with("/v2/integrations/usermapping") {
+                return ok(json!({ "Data": { "SipId": "sip:ravi1", "SipDeviceID": "d2",
+                                            "ActiveDeviceId": "d2", "ExotelUserId": user } }));
+            }
+            let id = if p.ends_with("offset=0") { "u1" } else { "u2" };
+            ok(json!({ "metadata": { "total": 2 },
+                       "response": [{ "code": 200, "data": { "id": id } }] }))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mapping_to_a_user_on_a_later_page_is_live() {
+        let (base, seen) = mock(|m, p| mapped_to("u2")(m, p)).await;
+        let user = client(&base)
+            .provision_user("r@x.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        assert_eq!(user.sip_id.as_deref(), Some("sip:ravi1"));
+        assert_eq!(user.warning, None);
+        let lists: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.path_and_query.starts_with("/v2/accounts/"))
+            .map(|s| s.path_and_query.clone())
+            .collect();
+        assert_eq!(
+            lists,
+            [
+                "/v2/accounts/xplo1/users?fields=devices&limit=50&offset=0",
+                "/v2/accounts/xplo1/users?fields=devices&limit=50&offset=1"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mapping_to_a_deleted_user_is_stale() {
+        let (base, seen) = mock(|m, p| mapped_to("gone")(m, p)).await;
+        assert_eq!(
+            client(&base).provision_user("r@x.nz", "Ravi Rep").await,
+            Err(CallError::StaleUser)
+        );
+        assert!(!seen.lock().unwrap().iter().any(|s| s.method == "PUT"));
+    }
+
+    #[tokio::test]
+    async fn a_user_list_that_cannot_be_read_is_only_a_warning() {
+        let (base, _) = mock(|m, p| {
+            if p.starts_with("/v2/accounts/") {
+                return Some((StatusCode::FORBIDDEN, vec![], b"{}".to_vec()));
+            }
+            mapped_to("gone")(m, p)
+        })
+        .await;
+        let user = client(&base)
+            .provision_user("r@x.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        assert!(user.warning.unwrap().contains("Could not check"));
+    }
+
+    #[tokio::test]
+    async fn a_list_cut_short_never_calls_a_user_stale_and_both_warnings_show() {
+        let (base, _) = mock(|m, p| {
+            // The second page comes back unreadable, and the device call fails too.
+            if p.ends_with("offset=1") {
+                return Some((StatusCode::OK, vec![], b"not json".to_vec()));
+            }
+            if p.ends_with("/devices") {
+                return Some((StatusCode::NOT_FOUND, vec![], b"{}".to_vec()));
+            }
+            if m == "GET" && p.starts_with("/v2/integrations/usermapping") {
+                return ok(json!({ "Data": { "SipId": "sip:ravi1", "ExotelUserId": "u2" } }));
+            }
+            mapped_to("u2")(m, p)
+        })
+        .await;
+        let user = client(&base)
+            .provision_user("r@x.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        let warning = user.warning.unwrap();
+        assert!(warning.contains("still exists"), "{warning}");
+        assert!(warning.contains("Could not confirm"), "{warning}");
     }
 
     #[tokio::test]

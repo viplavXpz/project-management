@@ -126,6 +126,8 @@ export interface LeadCompany {
 }
 
 export interface PersonDetail extends PersonItem {
+	/** Booked by the caller and no longer theirs: read only. */
+	read_only?: boolean;
 	email: string | null;
 	linkedin_url: string | null;
 	location: string | null;

@@ -16,12 +16,12 @@ use uuid::Uuid;
 
 // ---------------------------------------------------------------- "New lead" (0091)
 
-fn url_with_db(base: &str, db: &str) -> String {
+pub(crate) fn url_with_db(base: &str, db: &str) -> String {
     let (head, _) = base.rsplit_once('/').expect("a database URL");
     format!("{head}/{db}")
 }
 
-async fn migrate(url: &str, keep: impl Fn(i64) -> bool) {
+pub(crate) async fn migrate(url: &str, keep: impl Fn(i64) -> bool) {
     let subset: Vec<Migration> = db::MIGRATOR
         .iter()
         .filter(|m| keep(m.version))
@@ -38,7 +38,7 @@ async fn migrate(url: &str, keep: impl Fn(i64) -> bool) {
 }
 
 /// A studio with the seeded statuses (as the owner).
-async fn seeded_studio(conn: &mut PgConnection, name: &str) -> Uuid {
+pub(crate) async fn seeded_studio(conn: &mut PgConnection, name: &str) -> Uuid {
     let id: Uuid = sqlx::query_scalar("insert into app.studios (name) values ($1) returning id")
         .bind(name)
         .fetch_one(&mut *conn)
@@ -52,7 +52,7 @@ async fn seeded_studio(conn: &mut PgConnection, name: &str) -> Uuid {
     id
 }
 
-async fn label(conn: &mut PgConnection, studio: Uuid, code: &str) -> String {
+pub(crate) async fn label(conn: &mut PgConnection, studio: Uuid, code: &str) -> String {
     sqlx::query_scalar("select label from app.sales_statuses where studio_id = $1 and code = $2")
         .bind(studio)
         .bind(code)

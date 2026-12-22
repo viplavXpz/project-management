@@ -175,7 +175,7 @@ pub async fn unknown_caller(
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_people (studio_id, name, status, lane, country, time_zone, \
            data_source, unknown_caller, created_at, updated_at) \
-         values ($1, $2, 'UNKNOWN', 'working', $3, $4, 'Incoming call', true, $5, $5) \
+         values ($1, $2, 'FU', 'working', $3, $4, 'Incoming call', true, $5, $5) \
          returning id",
     )
     .bind(studio.as_uuid())

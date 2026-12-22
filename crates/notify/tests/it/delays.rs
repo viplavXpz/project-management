@@ -464,7 +464,7 @@ async fn a_round_not_counted_on_a_step_is_numbered_on_that_step(pool: PgPool) {
     fanout(&w, t0()).await;
     assert_eq!(
         titles(&w, w.riya, "round_not_counted").await,
-        vec!["Kestrel film: round 2 on Lighting won't count toward your 2 rounds for this step"]
+        vec!["Kestrel film: round 2 on Lighting won't count toward your 2 rounds"]
     );
 }
 

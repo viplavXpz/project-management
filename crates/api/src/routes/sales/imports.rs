@@ -962,7 +962,7 @@ fn consequence(issue: &str) -> &'static str {
     } else if issue == "Not a phone number" {
         "the number is left out; a person with no other number follows the choice about people without a number"
     } else if issue == "Unknown status" {
-        "the status is left out; the person starts as a new lead"
+        "a new lead starts as Fresh Unqualified Lead (FU), with a note of what the file said"
     } else if issue.ends_with("is not a time") {
         "the time is left out; the person is still added"
     } else if issue.ends_with("is not a date") {

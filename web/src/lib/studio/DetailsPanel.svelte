@@ -23,7 +23,7 @@
 
 	const ROUND_MODES = [
 		{ value: 'project', label: 'Shared across the project', hint: 'One count for the whole project' },
-		{ value: 'milestone', label: 'On each review step', hint: 'Every review step gets the same number' }
+		{ value: 'milestone', label: 'On each review milestone', hint: 'Every review milestone gets the same number' }
 	];
 	/** 0125: the way rounds are counted is fixed once the client has sent one. */
 	const modeFixed = $derived(!!project.round_mode_fixed);
@@ -114,7 +114,7 @@
 	</Field>
 	{#if modeFixed}
 		<p class="fixed" data-testid="round-mode-fixed">
-			Review rounds: {project.round_mode === 'milestone' ? 'on each review step' : 'shared across the project'}. Set when the first round was sent.
+			Review rounds: {project.round_mode === 'milestone' ? 'on each review milestone' : 'shared across the project'}. Set when the first round was sent.
 		</p>
 	{:else}
 		<Field label="How review rounds are counted" width="full">
@@ -124,7 +124,7 @@
 		</Field>
 	{/if}
 	<Field
-		label={f.roundMode === 'milestone' ? 'Review rounds on each step' : 'Review rounds included'}
+		label={f.roundMode === 'milestone' ? 'Review rounds on each milestone' : 'Review rounds included'}
 		width="date"
 		error={tried && !roundsOk ? 'Review rounds must be a whole number from 0 to 20.' : ''}
 		hint={f.rounds === 0

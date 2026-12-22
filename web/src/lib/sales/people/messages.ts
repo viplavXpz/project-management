@@ -3,10 +3,10 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	// The next action (CRM feedback, 14 Dec).
 	waiting_for_too_long: 'Keep what we are waiting for under 200 characters.',
 	lead_closed: 'This lead is closed, so it has no next action.',
-	lead_parked: 'This lead is parked. The sales lead decides what happens next.',
+	lead_parked: 'This lead is parked. The sales manager decides what happens next.',
 	duplicate: 'You already have this lead.',
 	// A new person's number or email is someone else's lead (review 9.2): the server names nobody.
-	with_sales_team: 'This number or email is already with the sales team. Ask the sales lead.',
+	with_sales_team: 'This number or email is already with the sales team. Ask the sales manager.',
 	phone_not_valid: 'This does not look like a valid phone number. Check it, or press Add anyway.',
 	stale: 'Someone changed this meanwhile. The page now shows the latest. Try again.',
 	not_found: 'This is no longer yours, or it does not exist.',
@@ -45,5 +45,5 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 export const PHONE_MESSAGES: Record<string, string> = {
 	...PEOPLE_MESSAGES,
 	duplicate: 'Another of your leads has this number. Open them instead.',
-	with_sales_team: 'This number is already with the sales team. Ask the sales lead.'
+	with_sales_team: 'This number is already with the sales team. Ask the sales manager.'
 };

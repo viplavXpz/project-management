@@ -52,7 +52,7 @@
 					value={roundMode}
 					options={[
 						{ value: 'project', label: 'Shared across the project', hint: 'One count for the whole project' },
-						{ value: 'milestone', label: 'On each review step', hint: 'Every review step gets the same number' }
+						{ value: 'milestone', label: 'On each review milestone', hint: 'Every review milestone gets the same number' }
 					]}
 					onValueChange={(v) => editor.change({ ...editor.draft, round_mode: v })}
 					{...a.kit}
@@ -60,13 +60,13 @@
 			{/snippet}
 		</Field>
 		<Field
-			label={roundMode === 'milestone' ? 'Review rounds on each step' : 'Review rounds included'}
+			label={roundMode === 'milestone' ? 'Review rounds on each milestone' : 'Review rounds included'}
 			width="date"
 			error={roundsError}
 			hint={rounds === 0
 				? 'Every review round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
 				: roundMode === 'milestone'
-					? `Each review step${steps > 0 ? ` (${steps} in this plan, ${steps * rounds} rounds in all)` : ''} gets ${rounds}. Past that, a send on that step arrives as an extra round for a Lead Artist to accept or decline.`
+					? `Each review milestone${steps > 0 ? ` (${steps} in this plan, ${steps * rounds} rounds in all)` : ''} gets ${rounds}. Past that, a send on that milestone arrives as an extra round for a Lead Artist to accept or decline.`
 					: 'Past this, a send arrives as an extra round for a Lead Artist to accept or decline.'}
 		>
 			{#snippet children(a)}

@@ -405,6 +405,81 @@ async fn a_refused_set_up_says_why(pool: PgPool) {
     assert_eq!(b["message"], "Exotel refused: the account is a trial.");
 }
 
+/// The user ids Exotel was asked to set up, in order.
+fn asked(fake: &FakeCalls) -> Vec<String> {
+    fake.requests()
+        .into_iter()
+        .filter_map(|r| match r {
+            FakeRequest::Provision { email, .. } => Some(email),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The stored Exotel user and SIP id of `user`.
+async fn stored(t: &Calling, user: UserId) -> (Option<String>, Option<String>) {
+    sqlx::query_as("select provider_user, sip_id from app.sales_softphones where user_id = $1")
+        .bind(user.as_uuid())
+        .fetch_one(&t.h.db.admin)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_stale_exotel_user_is_set_up_again_under_the_calls_address(pool: PgPool) {
+    let t = calling(pool).await;
+    let uri = format!("/api/sales/calling/users/{}/provision", t.w.rep_b);
+    // A live mapping: the rep's own address, asked once.
+    let (s, b) = t.call(Method::POST, &uri, &t.lead, None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let own = asked(&t.fake).pop().unwrap();
+    assert_eq!(stored(&t, t.w.rep_b).await.0.as_deref(), Some(own.as_str()));
+    assert_eq!(asked(&t.fake).len(), 1);
+    // Exotel's user behind that address is deleted: the alias is used and kept.
+    t.fake.script_provision(Err(CallError::StaleUser));
+    let (s, b) = t.call(Method::POST, &uri, &t.lead, None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (local, domain) = own.split_once('@').unwrap();
+    let alias = format!("{local}+calls@{domain}");
+    assert_eq!(asked(&t.fake)[1..], [own.clone(), alias.clone()]);
+    assert_eq!(
+        stored(&t, t.w.rep_b).await,
+        (Some(alias.clone()), Some(format!("sip:{local}+calls")))
+    );
+    // The alias is stale too: refused with the reason, asked once, nothing changed.
+    t.fake.script_provision(Err(CallError::StaleUser));
+    let (s, b) = t.call(Method::POST, &uri, &t.lead, None).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{b}");
+    assert_eq!(b["code"], "provider_refused");
+    assert!(
+        b["message"].as_str().unwrap().contains("deleted at Exotel"),
+        "{b}"
+    );
+    assert_eq!(asked(&t.fake).len(), 4);
+    assert_eq!(stored(&t, t.w.rep_b).await.0, Some(alias));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_stale_alias_on_the_first_retry_is_refused(pool: PgPool) {
+    let t = calling(pool).await;
+    t.fake.script_provision(Err(CallError::StaleUser));
+    t.fake.script_provision(Err(CallError::StaleUser));
+    let (s, b) = t
+        .call(
+            Method::POST,
+            &format!("/api/sales/calling/users/{}/provision", t.w.rep_b),
+            &t.lead,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{b}");
+    assert!(
+        b["message"].as_str().unwrap().contains("deleted at Exotel"),
+        "{b}"
+    );
+    assert_eq!(asked(&t.fake).len(), 2);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn every_why_not_answers_409_with_its_code(pool: PgPool) {
     let t = calling(pool).await;
