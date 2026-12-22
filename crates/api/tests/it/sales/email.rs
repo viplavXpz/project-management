@@ -1504,3 +1504,39 @@ async fn a_rep_sets_only_their_own_job_title_and_phone(pool: PgPool) {
         json!({ "job_title": null, "phone": null })
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_template_of_the_other_market_is_not_sent(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let id = template_id(&g, "Brochure").await;
+    // Anita is an International lead; the template is India's only.
+    sqlx::query("update app.sales_people set market = 'international' where id = $1")
+        .bind(anita.as_uuid())
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_email_templates set market = 'india' where name = 'Brochure'")
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let body = json!({ "subject": "Brochure", "body": "Here it is.", "template_id": id });
+    let (status, b) = g.send(&s, anita, body.clone(), None).await;
+    assert_eq!(
+        (status, &b["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("template_not_for_market")
+        ),
+        "{b}"
+    );
+    assert!(g.mail.sent().is_empty());
+    // Marked for both: it goes.
+    sqlx::query("update app.sales_email_templates set market = 'both' where name = 'Brochure'")
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let (status, b) = g.send(&s, anita, body, None).await;
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+}

@@ -20,9 +20,14 @@ use uuid::Uuid;
 use super::{access, people};
 use crate::audit::{self, AuditEntry};
 
-/// A lead not worked yet: fresh (FU, or the retired UNKNOWN), never called, no tries.
-pub const NOT_WORKED: &str =
-    "(p.status in ('UNKNOWN', 'FU') and p.last_call_at is null and p.tries = 0)";
+/// A lead not worked yet: fresh (FU, or the retired UNKNOWN), never called, no tries, and its
+/// owner never gave it an outcome, a note, a message or a next action without a call (what
+/// `today::worked_since` counts as worked). SQL over the alias `p`.
+pub const NOT_WORKED: &str = "(p.status in ('UNKNOWN', 'FU') and p.last_call_at is null and p.tries = 0 \
+     and not exists (select 1 from app.sales_timeline wt \
+                     where wt.person_id = p.id and wt.actor_id = p.owner_id \
+                       and wt.kind in ('note', 'status', 'meeting', 'whatsapp', 'email', 'call', \
+                                       'next_action')))";
 
 /// Every SDR's market in the context's studio (SDRs with none are absent).
 pub async fn rep_markets(
@@ -100,7 +105,7 @@ pub async fn import_misfits(conn: &mut PgConnection, job: Uuid) -> Result<i64, s
         "select count(*) from app.sales_people_imports i \
          join app.sales_people p on p.id = i.person_id \
          left join app.companies c on c.id = p.company_id \
-         left join lateral (select ph.e164 from app.sales_phones ph \
+         left join lateral (select ph.e164, ph.valid from app.sales_phones ph \
                             where ph.person_id = p.id and ph.is_main limit 1) mp on true \
          where i.job_id = $1 and not {}",
         crate::sales::table::query::MARKET_FIT
@@ -110,12 +115,44 @@ pub async fn import_misfits(conn: &mut PgConnection, job: Uuid) -> Result<i64, s
     .await
 }
 
+/// Does a lead's country (else its company's) and valid main number fit its market? The lead
+/// page's flag, by the same SQL as the Leads table. `None` when the context does not see it.
+pub async fn person_fits(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "select {} from app.sales_people p \
+         left join app.companies c on c.id = p.company_id \
+         left join lateral (select ph.e164, ph.valid from app.sales_phones ph \
+                            where ph.person_id = p.id and ph.is_main limit 1) mp on true \
+         where p.id = $1",
+        crate::sales::table::query::MARKET_FIT
+    ))
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
 /// What setting an SDR's market did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepMarketSet {
     pub market: Market,
     /// Fresh leads not yet called that went back to the old market's pool.
     pub returned: usize,
+}
+
+/// Hold `rep`'s hand-out until the transaction ends: the top-up takes it before it reads the
+/// SDR's market, and a change of market takes it first, so a hand-out running at the same time
+/// never gives fresh leads of the market the SDR just left.
+pub async fn lock_rep_hand_out(conn: &mut PgConnection, rep: UserId) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('sales_rep_hand_out:' || $1::text, 0))",
+    )
+    .bind(rep.as_uuid())
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Set `rep`'s market (needs `sales.settings`). When it changes from another market, their fresh
@@ -128,6 +165,7 @@ pub async fn set_rep_market(
     market: Market,
     now: DateTime<Utc>,
 ) -> Result<RepMarketSet, sqlx::Error> {
+    lock_rep_hand_out(conn, rep).await?;
     let before = rep_market(conn, rep).await?;
     if before == Some(market) {
         return Ok(RepMarketSet {
@@ -182,26 +220,36 @@ pub async fn set_rep_market(
     Ok(RepMarketSet { market, returned })
 }
 
-/// Who a lead may be given to in `market`: SDRs of that market and the sales manager or Admins
-/// who take leads (they take any lead). `None` when `user` is not a rep.
-pub async fn takes_market(
-    conn: &mut PgConnection,
-    studio: StudioId,
-    user: Uuid,
-    market: Market,
-) -> Result<Option<bool>, sqlx::Error> {
-    let reps = access::sales_reps(conn, studio).await?;
-    let Some(rep) = reps.iter().find(|r| r.user_id.as_uuid() == user) else {
-        return Ok(None);
-    };
-    if rep.is_lead {
-        return Ok(Some(true));
+/// Which markets' leads someone takes from a cover or a hand-over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taker {
+    /// The sales manager or an Admin: any market.
+    Any,
+    /// An SDR: their own.
+    Only(Market),
+    /// An SDR with no market yet: none.
+    Nothing,
+}
+
+impl Taker {
+    pub fn takes(self, m: Market) -> bool {
+        match self {
+            Taker::Any => true,
+            Taker::Only(o) => o == m,
+            Taker::Nothing => false,
+        }
     }
-    Ok(Some(
-        rep_market(conn, rep.user_id)
-            .await?
-            .is_none_or(|m| m == market),
-    ))
+}
+
+/// What `rep` takes: any market for the sales manager or an Admin, else their market's.
+pub async fn takes_of(conn: &mut PgConnection, rep: &access::RepRef) -> Result<Taker, sqlx::Error> {
+    if rep.is_lead {
+        return Ok(Taker::Any);
+    }
+    Ok(match rep_market(conn, rep.user_id).await? {
+        Some(m) => Taker::Only(m),
+        None => Taker::Nothing,
+    })
 }
 
 /// Why a market change was refused.
@@ -291,7 +339,8 @@ fn check_taker(
     let Some(rep) = reps.iter().find(|r| r.user_id.as_uuid() == to) else {
         return Err(MarketFail::NotInMarket);
     };
-    if !rep.is_lead && markets.get(&to).is_some_and(|m| *m != market) {
+    // An SDR with no market yet works none (the sales manager and Admins take any).
+    if !rep.is_lead && markets.get(&to) != Some(&market) {
         return Err(MarketFail::NotInMarket);
     }
     Ok(())
@@ -382,11 +431,58 @@ pub struct ListMarketSet {
     pub ask_who: usize,
     /// Of those: given to the SDR chosen.
     pub given: usize,
+    /// Of those: they stay with whoever has them (closed, at the meeting stage (MS, DC), with
+    /// an SDR who works the new market or the sales manager, or nobody's).
+    pub kept: usize,
+}
+
+/// (id, owner, worked, closed or at the meeting stage)
+type ListLeadRow = (Uuid, Option<Uuid>, bool, bool);
+
+/// The list's leads of another market than `market`, and what each would do. `lock`: the rows
+/// are locked (the real run); a dry run reads without locks.
+async fn list_moves(
+    conn: &mut PgConnection,
+    list: Uuid,
+    market: Market,
+    lock: bool,
+    reps: &[access::RepRef],
+    markets: &HashMap<Uuid, Market>,
+) -> Result<Vec<(Uuid, Option<Uuid>, LeadMoved)>, sqlx::Error> {
+    let rows: Vec<ListLeadRow> = sqlx::query_as(&format!(
+        "select p.id, p.owner_id, not {NOT_WORKED}, \
+                (p.lane in ('closed', 'meeting') or p.status in ('MS', 'DC')) \
+         from app.sales_people p where p.list_id = $1 and p.market <> $2 order by p.id{}",
+        if lock { " for update" } else { "" }
+    ))
+    .bind(list)
+    .bind(market.as_str())
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, owner, worked, settled)| {
+            let (has_owner, owner_market, keeps) = owner_facts(owner, reps, markets);
+            let moved = if settled {
+                LeadMoved::Stays
+            } else {
+                match market_move(market, worked, has_owner, owner_market, keeps) {
+                    MarketMove::Stays => LeadMoved::Stays,
+                    MarketMove::ToPool => LeadMoved::ToPool,
+                    MarketMove::AskWho => LeadMoved::AskWho,
+                }
+            };
+            (id, owner, moved)
+        })
+        .collect())
 }
 
 /// Change a list's market (who may import), and with `move_leads` its leads of the other market
-/// too, each as [`set_person_market`]. `to`: who in the new market takes the worked leads whose
-/// SDR is of the other market (asked once for all of them).
+/// too: a lead never called goes back to the new market's fresh pool, a worked one stays with
+/// its SDR when they work the new market, else goes to `to` (asked once for all of them);
+/// closed leads and leads at the meeting stage (MS, DC) keep their SDR. Set-based: one update
+/// for the market, one for the pool and one for `to`, then the timeline and audit rows. A dry
+/// run takes no locks and writes nothing.
 #[allow(clippy::too_many_arguments)]
 pub async fn set_list_market(
     conn: &mut PgConnection,
@@ -407,37 +503,19 @@ pub async fn set_list_market(
     if let Some(to) = to {
         check_taker(&reps, &markets, to.as_uuid(), market)?;
     }
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "select id from app.sales_people where list_id = $1 and market <> $2 order by id",
-    )
-    .bind(list)
-    .bind(market.as_str())
-    .fetch_all(&mut *conn)
-    .await?;
+    let moves = list_moves(conn, list, market, !dry_run && move_leads, &reps, &markets).await?;
     let mut out = ListMarketSet {
-        leads: ids.len(),
+        leads: moves.len(),
         ..ListMarketSet::default()
     };
-    // Who would need asking (always counted, so the confirm can say so).
-    for id in &ids {
-        match move_one(
-            conn,
-            actor,
-            SalesPersonId(*id),
-            market,
-            None,
-            true,
-            now,
-            &reps,
-            &markets,
-        )
-        .await?
-        {
+    for (_, _, m) in &moves {
+        match m {
             LeadMoved::ToPool => out.to_pool += 1,
             LeadMoved::AskWho => out.ask_who += 1,
             _ => {}
         }
     }
+    out.kept = moves.len() - out.to_pool - out.ask_who;
     if dry_run {
         return Ok(out);
     }
@@ -468,25 +546,150 @@ pub async fn set_list_market(
         )
         .await?;
     }
-    if move_leads {
-        for id in &ids {
-            let moved = move_one(
-                conn,
-                actor,
-                SalesPersonId(*id),
-                market,
-                to,
-                false,
-                now,
-                &reps,
-                &markets,
-            )
-            .await?;
-            out.moved += 1;
-            if let LeadMoved::To(_) = moved {
-                out.given += 1;
-            }
+    if !move_leads || moves.is_empty() {
+        return Ok(out);
+    }
+    let ids: Vec<Uuid> = moves.iter().map(|(id, _, _)| *id).collect();
+    let befores: Vec<String> = sqlx::query_scalar(
+        "select p.market from unnest($1::uuid[]) with ordinality x(id, n) \
+         join app.sales_people p on p.id = x.id order by x.n",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query(
+        "update app.sales_people set market = $2, market_from = 'hand', updated_at = $3 \
+         where id = any($1)",
+    )
+    .bind(&ids)
+    .bind(market.as_str())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    // Who changes hands: (lead, from, to).
+    let mut changed: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = Vec::new();
+    for (id, owner, m) in &moves {
+        let new_owner = match m {
+            LeadMoved::ToPool => None,
+            LeadMoved::AskWho => to.map(|t| t.as_uuid()),
+            _ => continue,
+        };
+        if *owner != new_owner {
+            changed.push((*id, *owner, new_owner));
         }
+        if matches!(m, LeadMoved::AskWho) {
+            out.given += 1;
+        }
+    }
+    out.moved = ids.len();
+    let pool_ids: Vec<Uuid> = changed
+        .iter()
+        .filter(|(_, _, t)| t.is_none())
+        .map(|(id, _, _)| *id)
+        .collect();
+    let given_ids: Vec<Uuid> = changed
+        .iter()
+        .filter(|(_, _, t)| t.is_some())
+        .map(|(id, _, _)| *id)
+        .collect();
+    if !pool_ids.is_empty() {
+        sqlx::query(
+            "update app.sales_people set owner_id = null, updated_at = $2 where id = any($1)",
+        )
+        .bind(&pool_ids)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    if let Some(t) = to
+        && !given_ids.is_empty()
+    {
+        sqlx::query(
+            "update app.sales_people set owner_id = $2, updated_at = $3 where id = any($1)",
+        )
+        .bind(&given_ids)
+        .bind(t.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    if !changed.is_empty() {
+        let c_ids: Vec<Uuid> = changed.iter().map(|x| x.0).collect();
+        let c_from: Vec<Option<Uuid>> = changed.iter().map(|x| x.1).collect();
+        let c_to: Vec<Option<Uuid>> = changed.iter().map(|x| x.2).collect();
+        // The Owner entries assign_person writes, one per lead, and its audit rows.
+        sqlx::query(
+            "insert into app.sales_timeline \
+               (studio_id, person_id, at, actor_id, kind, summary, data, ref_id) \
+             select p.studio_id, p.id, $4, $5, 'owner', '', \
+                    jsonb_build_object('from', x.from_id, 'to', x.to_id, 'company_id', p.company_id), \
+                    p.company_id \
+             from unnest($1::uuid[], $2::uuid[], $3::uuid[]) x(id, from_id, to_id) \
+             join app.sales_people p on p.id = x.id",
+        )
+        .bind(&c_ids)
+        .bind(&c_from)
+        .bind(&c_to)
+        .bind(now)
+        .bind(actor.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "update app.sales_people set last_activity_at = greatest(last_activity_at, $2) \
+             where id = any($1)",
+        )
+        .bind(&c_ids)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "insert into app.audit_events \
+               (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+             select app.current_studio_id(), $4, 'sales.owner_changed', 'sales_person', x.id, \
+                    jsonb_build_object('from', x.from_id, 'to', x.to_id), $5 \
+             from unnest($1::uuid[], $2::uuid[], $3::uuid[]) x(id, from_id, to_id)",
+        )
+        .bind(&c_ids)
+        .bind(&c_from)
+        .bind(&c_to)
+        .bind(actor.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query(
+        "insert into app.audit_events \
+           (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+         select app.current_studio_id(), $3, 'sales.market_changed', 'sales_person', x.id, \
+                jsonb_build_object('from', x.before, 'to', $4::text), $5 \
+         from unnest($1::uuid[], $2::text[]) x(id, before)",
+    )
+    .bind(&ids)
+    .bind(&befores)
+    .bind(actor.as_uuid())
+    .bind(market.as_str())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    // Today and the Team board of everyone who lost or got a lead.
+    let mut owners: Vec<Uuid> = changed
+        .iter()
+        .flat_map(|(_, f, t)| f.iter().chain(t.iter()).copied())
+        .collect();
+    owners.sort();
+    owners.dedup();
+    for o in owners {
+        super::live::hint_user(
+            conn,
+            studio,
+            UserId(o),
+            domain::sales::live::SalesTopic::Today,
+            None,
+        )
+        .await?;
+    }
+    if !changed.is_empty() {
+        super::live::hint_all(conn, studio, domain::sales::live::SalesTopic::Board, None).await?;
     }
     Ok(out)
 }

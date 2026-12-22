@@ -69,10 +69,12 @@ pub async fn top_up(
     reps.dedup();
     let mut needs = Vec::new();
     let mut days = Vec::new();
-    let rep_markets = markets::rep_markets(conn, studio).await?;
     for rep in reps {
-        // No market, no hand-out (the Team page warns).
-        let Some(market) = rep_markets.get(&rep.as_uuid()).copied() else {
+        // The SDR's market is read under their hand-out lock, which a change of market takes
+        // too: a hand-out never runs on the market they just left. No market, no hand-out (the
+        // Team page warns).
+        markets::lock_rep_hand_out(conn, rep).await?;
+        let Some(market) = markets::rep_market(conn, rep).await? else {
             continue;
         };
         let rep_day = settings::rep_get::<RepDayKey>(conn, rep).await?;
@@ -125,8 +127,7 @@ pub async fn top_up(
     }
     // Each market's pool on its own, so one market's long pool never hides the other's.
     let mut pool_all = Vec::new();
-    let mut empty_now: Vec<Market> = Vec::new();
-    let mut found: Vec<Market> = Vec::new();
+    let mut asked: Vec<Market> = Vec::new();
     for m in Market::ALL {
         let wanted: i64 = needs
             .iter()
@@ -136,18 +137,37 @@ pub async fn top_up(
         if wanted == 0 {
             continue;
         }
-        let got = pool(conn, studio, m, (wanted * 4 + 50).min(5000)).await?;
-        if got.is_empty() {
-            empty_now.push(m);
-        } else {
-            found.push(m);
-        }
-        pool_all.extend(got);
+        asked.push(m);
+        pool_all.extend(pool(conn, studio, m, (wanted * 4 + 50).min(5000)).await?);
     }
-    mark_empty(conn, studio, &empty_now, &found, now).await?;
     let pool = pool_all;
     let at_company = people_at_companies(conn, &pool).await?;
     let shares = plan(&needs, &pool, &at_company);
+    // A market has leads when this run gave some to its SDRs; it is empty when its pool holds
+    // none any of its short SDRs takes, read without locks (rows another run holds are still
+    // there). Leads their Lead preferences leave out are not leads for them.
+    let mut empty_now: Vec<Market> = Vec::new();
+    let mut found: Vec<Market> = Vec::new();
+    for m in asked {
+        let gave = shares
+            .iter()
+            .any(|s| needs.iter().any(|n| n.rep == s.rep && n.market == m));
+        if gave {
+            found.push(m);
+            continue;
+        }
+        let mut any = false;
+        for n in needs.iter().filter(|n| n.market == m && n.need > 0) {
+            if pool_has(conn, studio, m, &n.takes).await? {
+                any = true;
+                break;
+            }
+        }
+        if !any {
+            empty_now.push(m);
+        }
+    }
+    mark_empty(conn, studio, &empty_now, &found, now).await?;
     let mut given: Vec<Given> = needs
         .iter()
         .map(|n| Given {
@@ -277,6 +297,48 @@ async fn pool(
             market: Market::parse(&m).unwrap_or(market),
         })
         .collect())
+}
+
+/// Is there a lead in `market`'s unassigned pool that `takes` (an SDR's Lead preferences)
+/// allows? The pool's own rules, read without locks: a lead another run holds still counts.
+async fn pool_has(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    market: Market,
+    takes: &domain::sales::day::settings::Takes,
+) -> Result<bool, sqlx::Error> {
+    let countries: Vec<String> = takes
+        .countries
+        .iter()
+        .map(|c| c.trim().to_ascii_lowercase())
+        .collect();
+    let segments: Vec<String> = takes
+        .segments
+        .iter()
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_people p \
+         left join app.companies c on c.id = p.company_id \
+         left join app.company_sales s on s.company_id = p.company_id \
+         where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
+           and p.market = $2 \
+           and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
+           and not p.unknown_caller \
+           and exists (select 1 from app.sales_phones ph \
+                       where ph.person_id = p.id and ph.is_main and ph.valid) \
+           and (cardinality($3::text[]) = 0 \
+                or lower(btrim(coalesce(p.country, c.country)::text)) = any($3)) \
+           and (cardinality($4::text[]) = 0 or lower(btrim(s.segment)) = any($4)) \
+           and (cardinality($5::uuid[]) = 0 or p.list_id = any($5)))",
+    )
+    .bind(studio.as_uuid())
+    .bind(market.as_str())
+    .bind(&countries)
+    .bind(&segments)
+    .bind(&takes.list_ids)
+    .fetch_one(conn)
+    .await
 }
 
 /// How many people each rep already has at each company of the pool.

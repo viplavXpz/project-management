@@ -1196,3 +1196,85 @@ async fn the_settings_say_the_whatsapp_state_and_refuse_bad_schedules(pool: PgPo
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Markets (22 Dec 2026): a reminder's template is for both markets
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_template_of_the_other_market_is_not_sent_and_says_why(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    // Anita is an International lead; the reminder templates were made India's only.
+    sql(&r.g, "update app.sales_people set market = 'international'").await;
+    sql(
+        &r.g,
+        "update app.sales_wa_templates set market = 'india' where name like 'meeting_reminder%'",
+    )
+    .await;
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'india' where name = 'Meeting reminder'",
+    )
+    .await;
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert!(mails(&r.g).is_empty());
+    let mut said = activity(&r.g, r.anita).await;
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "Meeting reminder not sent by email (the email template Meeting reminder is for India leads only)",
+            "Meeting reminder not sent on WhatsApp (the WhatsApp template meeting_reminder is for India leads only)",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reminder_and_follow_up_templates_must_be_for_both_markets(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'india' where name = 'Meeting reminder'",
+    )
+    .await;
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_email_templates where name = 'Meeting reminder'",
+    )
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    let one = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                       "whatsapp": false, "email": true, "on": true, "email_template_id": id }]);
+    let (status, body) = put_schedule(&r.g, &lead, one.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "template_must_be_both", "{body}");
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'both' where name = 'Meeting reminder'",
+    )
+    .await;
+    let (status, body) = put_schedule(&r.g, &lead, one).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The WhatsApp after an email with files goes to any lead: Both only.
+    sql(
+        &r.g,
+        "update app.sales_wa_templates set market = 'international' where name = 'cgi_call_followup'",
+    )
+    .await;
+    let follow_ups = |template: &str| json!({ "later_today_hours": 3, "whatsapp_template": template, "closer_id": null });
+    let res =
+        r.g.req(
+            Method::PUT,
+            "/api/sales/settings/follow-ups",
+            &lead,
+            None,
+            Some(follow_ups("cgi_call_followup")),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "template_must_be_both");
+}

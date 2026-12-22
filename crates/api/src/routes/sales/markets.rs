@@ -61,14 +61,20 @@ pub struct OtherMarket {
     pub count: usize,
     /// Their market (the first one's, when they differ).
     pub lead_market: Market,
-    pub rep_market: Market,
+    /// `None`: an SDR with no market yet, who takes no market's leads without the confirm.
+    pub rep_market: Option<Market>,
     pub rep_name: String,
 }
 
 impl OtherMarket {
-    /// "This lead is International. Give it to Simran (India)?"
+    /// "This lead is International. Give it to Simran (India)?"; "(no market yet)" for an SDR
+    /// with none.
     pub fn question(&self, total: usize) -> String {
-        let rep = format!("{} ({})", self.rep_name, self.rep_market.label());
+        let rep = format!(
+            "{} ({})",
+            self.rep_name,
+            self.rep_market.map_or("no market yet", Market::label)
+        );
         if total <= 1 {
             format!(
                 "This lead is {}. Give it to {rep}?",
@@ -104,8 +110,9 @@ impl OtherMarket {
     }
 }
 
-/// Are any of `people` (ids the context sees) of another market than `to`, an SDR with a market?
-/// The sales manager, an Admin or an SDR with no market takes any lead without a question.
+/// Are any of `people` (ids the context sees) of another market than `to`'s? The sales manager
+/// or an Admin takes any lead without a question; an SDR with no market yet matches no market,
+/// so every lead given to them asks.
 pub async fn other_market(
     c: &mut PgConnection,
     studio: StudioId,
@@ -119,14 +126,12 @@ pub async fn other_market(
     if rep.is_lead {
         return Ok(None);
     }
-    let Some(rep_market) = dbm::rep_market(c, UserId(to)).await? else {
-        return Ok(None);
-    };
+    let rep_market = dbm::rep_market(c, UserId(to)).await?;
     let markets = dbm::people_markets(c, people).await?;
     let mut others: Vec<Market> = people
         .iter()
         .filter_map(|p| markets.get(p).copied())
-        .filter(|m| *m != rep_market)
+        .filter(|m| Some(*m) != rep_market)
         .collect();
     if others.is_empty() {
         return Ok(None);
@@ -251,6 +256,9 @@ pub struct ListMarketResult {
     pub ask_who: usize,
     /// Given to the SDR chosen.
     pub given: usize,
+    /// Staying with whoever has them: closed, at the meeting stage (MS, DC), with an SDR who
+    /// works the new market or the sales manager, or nobody's.
+    pub kept: usize,
 }
 
 #[utoipa::path(
@@ -298,6 +306,7 @@ async fn list_market(
         to_pool: out.to_pool,
         ask_who: out.ask_who,
         given: out.given,
+        kept: out.kept,
     }))
 }
 

@@ -145,7 +145,8 @@ pub struct BulkResponse {
 pub struct OtherMarketView {
     pub count: usize,
     pub lead_market: domain::sales::market::Market,
-    pub rep_market: domain::sales::market::Market,
+    /// Null: an SDR with no market yet (they take no market's leads without the confirm).
+    pub rep_market: Option<domain::sales::market::Market>,
     /// "These 3 leads are International. Give them to Simran (India)?"
     pub message: String,
 }

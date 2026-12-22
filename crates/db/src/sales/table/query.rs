@@ -61,13 +61,14 @@ pub struct TablePerson {
     pub sort_val: Option<String>,
 }
 
-/// Does a lead's country (else its company's) and main number fit its market? SQL over the
-/// People aliases `p`, `c` and `mp` (`domain::sales::market::fits`).
+/// Does a lead's country (else its company's) and main number fit its market? Only a valid main
+/// number counts. SQL over the People aliases `p`, `c` and `mp` (`mp.e164`, `mp.valid`;
+/// `domain::sales::market::fits`).
 pub const MARKET_FIT: &str = "(case when p.market = 'india' \
        then coalesce(coalesce(p.country, c.country)::text = 'IN', true) \
-            and coalesce(mp.e164 like '+91%', true) \
+            and coalesce(mp.e164 like '+91%' or not mp.valid, true) \
        else coalesce(coalesce(p.country, c.country)::text <> 'IN', true) \
-            and coalesce(mp.e164 not like '+91%', true) end)";
+            and coalesce(mp.e164 not like '+91%' or not mp.valid, true) end)";
 
 /// One row of the Companies table.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -101,9 +102,9 @@ const PERSON_SELECT: &str = "select p.id, p.name, p.job_title, p.company_id, c.n
      p.whatsapp_opt_out, p.email_opt_out, p.market, \
      (case when p.market = 'india' \
        then coalesce(coalesce(p.country, c.country)::text = 'IN', true) \
-            and coalesce(mp.e164 like '+91%', true) \
+            and coalesce(mp.e164 like '+91%' or not mp.valid, true) \
        else coalesce(coalesce(p.country, c.country)::text <> 'IN', true) \
-            and coalesce(mp.e164 not like '+91%', true) end) as market_fit";
+            and coalesce(mp.e164 not like '+91%' or not mp.valid, true) end) as market_fit";
 
 const COMPANY_SELECT: &str = "select c.id, c.name, c.website, c.location, c.country::text as country, \
      s.segment, s.sub_segment, c.client_since, coalesce(agg.reps, 0) as rep_count, \
@@ -150,7 +151,7 @@ pub fn push_people_from(q: &mut QueryBuilder<'_, Postgres>, j: Joins) {
         " from app.sales_people p \
          left join app.companies c on c.id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
-         left join lateral (select ph.e164 from app.sales_phones ph \
+         left join lateral (select ph.e164, ph.valid from app.sales_phones ph \
                             where ph.person_id = p.id and ph.is_main limit 1) mp on true",
     );
     if j.status {

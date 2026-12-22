@@ -320,6 +320,12 @@ async fn prepare(
                 job.skip_quietly(c, ctx, &why).await?;
                 return Ok(Go::Nothing);
             };
+            // A template for the other market is not this lead's (22 Dec 2026).
+            if let Some(why) = not_for_market(&t.market, &person.market, "WhatsApp template", name)
+            {
+                job.skip(c, ctx, &why).await?;
+                return Ok(Go::Nothing);
+            }
             // Meta refuses an empty parameter, and the message says the invitation went there.
             let email = person
                 .email
@@ -420,6 +426,15 @@ async fn prepare(
             };
             if !template.active {
                 let why = format!("the email template {} is switched off", template.name);
+                job.skip(c, ctx, &why).await?;
+                return Ok(Go::Nothing);
+            }
+            if let Some(why) = not_for_market(
+                &template.market,
+                &person.market,
+                "email template",
+                &template.name,
+            ) {
                 job.skip(c, ctx, &why).await?;
                 return Ok(Go::Nothing);
             }
@@ -687,4 +702,19 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
     })
     .await
     .map_err(retry)
+}
+
+/// Why a template is not for the lead: "the email template Meeting reminder is for India leads
+/// only" when it is for the other market than the lead's. `None`: it is for them.
+fn not_for_market(template: &str, lead: &str, what: &str, name: &str) -> Option<String> {
+    use domain::sales::market::{Market, TemplateMarket};
+    let lead = Market::parse(lead).unwrap_or(Market::India);
+    let t = TemplateMarket::parse(template).unwrap_or_default();
+    if t.offers(lead) {
+        return None;
+    }
+    Some(format!(
+        "the {what} {name} is for {} leads only",
+        lead.other().label()
+    ))
 }

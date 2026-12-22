@@ -248,6 +248,8 @@ async fn put_rep_day(
     let saved = with_user(&state.db, p.user_id, async |c| {
         let r = require_rep(c, p.studio_id, id).await?;
         let rep = r.user_id;
+        // Before the market is read: a hand-out running now waits, or is waited for.
+        db::sales::markets::lock_rep_hand_out(c, rep).await?;
         let before = db::sales::markets::rep_market(c, rep).await?;
         let market = match body.market {
             None => before,
@@ -422,6 +424,11 @@ pub struct ParkedBringBackBody {
     /// Another rep to give them to (with their whole company).
     #[serde(default)]
     pub to: Option<Uuid>,
+    /// Giving them to an SDR of the other market (or one with no market yet) needs this (the
+    /// confirm "This lead is International. Give it to Simran (India)?"); without it the answer
+    /// is `409 other_market`.
+    #[serde(default)]
+    pub other_market_ok: bool,
 }
 
 /// Parked leads to close with a closed-lane status.
@@ -445,6 +452,7 @@ const MAX_BULK: usize = 500;
     responses(
         (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
+        (status = 409, description = "other_market: some leads are of the other market than the SDR (`count`, `lead_market`, `rep_market`, `message`); send again with `other_market_ok`"),
         (status = 422, description = "too_many")
     )
 )]
@@ -452,12 +460,12 @@ async fn bring_back(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<ParkedBringBackBody>, JsonRejection>,
-) -> Result<Json<ParkedCount>, ApiError> {
+) -> Result<Json<ParkedCount>, super::people::Fail> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
     if body.person_ids.len() > MAX_BULK {
-        return Err(ApiError::Unprocessable("too_many"));
+        return Err(ApiError::Unprocessable("too_many").into());
     }
     let now = state.clock.now();
     let count = with_user(&state.db, p.user_id, async |c| {
@@ -465,9 +473,20 @@ async fn bring_back(
             Some(to) => Some(require_rep(c, p.studio_id, to).await?.user_id),
             None => None,
         };
+        // A lead stays in its market unless the manager confirms (22 Dec 2026).
+        if let Some(to) = to
+            && !body.other_market_ok
+        {
+            let ids = dbretry::parked_ids(c, &body.person_ids).await?;
+            if let Some(o) =
+                super::markets::other_market(c, p.studio_id, to.as_uuid(), &ids).await?
+            {
+                return Err(o.fail(ids.len()));
+            }
+        }
         let back =
             dbretry::bring_back(c, p.studio_id, p.user_id, &body.person_ids, to, now).await?;
-        Ok::<_, ApiError>(back.len())
+        Ok::<_, super::people::Fail>(back.len())
     })
     .await?;
     Ok(Json(ParkedCount { count }))
@@ -801,7 +820,7 @@ fn shape_today(
                         reason.push_str(&format!(" · covering for {who}"));
                     }
                     let lead_zone = db::sales::day::today::row_zone(r);
-                    let calls_from = domain::sales::day::today::calls_from(now, lead_zone);
+                    let calls_from = data.calls_from(key, r, now);
                     if let Some(at) = calls_from {
                         reason.push_str(&format!(
                             " · {}",
@@ -1213,14 +1232,16 @@ async fn create_cover(
         let covering = require_rep(c, p.studio_id, body.covering_rep).await?;
         // Cover for leave stays in the market (22 Dec 2026): an SDR of the other market may not
         // cover. The sales manager or an Admin with no market may cover anyone.
+        // An SDR with no market yet covers nobody.
         let covered_market = db::sales::markets::rep_market(c, covered).await?;
-        let covering_market = db::sales::markets::rep_market(c, covering.user_id).await?;
-        if let (Some(a), Some(b)) = (covered_market, covering_market)
-            && a != b
-        {
-            return Err(ApiError::Unprocessable("other_market"));
-        }
-        if covering_market.is_none() && !covering.is_lead && covered_market.is_some() {
+        let covers = db::sales::markets::takes_of(c, &covering).await?;
+        let fits = match (covers, covered_market) {
+            (db::sales::markets::Taker::Any, _) => true,
+            (db::sales::markets::Taker::Nothing, _) => false,
+            (db::sales::markets::Taker::Only(m), Some(cm)) => m == cm,
+            (db::sales::markets::Taker::Only(_), None) => true,
+        };
+        if !fits {
             return Err(ApiError::Unprocessable("other_market"));
         }
         let covering = covering.user_id;
@@ -1271,10 +1292,21 @@ async fn end_cover(
     }
 }
 
+/// Who takes a leaver's book. Each lead goes only to a taker of its market (22 Dec 2026): list
+/// one SDR per market the leaver holds leads in (an India SDR and an International SDR), or
+/// several of a market to share that market's leads evenly. The sales manager or an Admin takes
+/// leads of any market; an SDR with no market yet takes none. Leads whose market nobody listed
+/// works stay with the leaver (`kept`).
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct BookHandOverBody {
-    /// One rep takes the whole book; several share it evenly (whole companies).
+    /// The takers, of one market or of both (at most 20).
+    #[serde(default)]
     pub to: Vec<Uuid>,
+    /// Nothing is moved: the answer says who would get how many, and what would stay. With
+    /// `to` empty, `kept` lists every market the leaver holds leads in, with how many (what the
+    /// dialog asks a taker for).
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -1317,9 +1349,14 @@ async fn hand_over(
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
-    let mut to_ids = body.to.clone();
-    to_ids.dedup();
-    if to_ids.is_empty() || to_ids.len() > 20 {
+    // Each taker once, in the order given (the first gets the larger share).
+    let mut to_ids: Vec<Uuid> = Vec::new();
+    for t in &body.to {
+        if !to_ids.contains(t) {
+            to_ids.push(*t);
+        }
+    }
+    if (to_ids.is_empty() && !body.dry_run) || to_ids.len() > 20 {
         return Err(ApiError::Unprocessable("no_one_to_take_it"));
     }
     if to_ids.contains(&id) {
@@ -1331,15 +1368,13 @@ async fn hand_over(
         let mut to = Vec::new();
         for t in &to_ids {
             let r = require_rep(c, p.studio_id, *t).await?;
-            // The sales manager or an Admin takes any market; an SDR only their own.
-            let m = if r.is_lead {
-                None
-            } else {
-                db::sales::markets::rep_market(c, r.user_id).await?
-            };
-            to.push((r.user_id, m));
+            // The sales manager or an Admin takes any market; an SDR only their own, and an
+            // SDR with no market yet none.
+            let takes = db::sales::markets::takes_of(c, &r).await?;
+            to.push((r.user_id, takes));
         }
-        let got = db::sales::day::cover::hand_over(c, p.user_id, from, &to, now).await?;
+        let got =
+            db::sales::day::cover::hand_over(c, p.user_id, from, &to, body.dry_run, now).await?;
         Ok::<_, ApiError>(got)
     })
     .await?;

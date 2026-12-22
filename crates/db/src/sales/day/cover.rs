@@ -229,13 +229,16 @@ pub struct HandedOver {
     pub kept: Vec<(Market, u32)>,
 }
 
-/// Give `from`'s whole book to `to`, evenly, each lead only to a taker of its market. A taker
-/// with no market (`None`: the sales manager, an Admin) takes any lead. Audited.
+/// Give `from`'s whole book to `to`, evenly, each lead only to a taker of its market: the sales
+/// manager or an Admin takes any lead, an SDR their market's, an SDR with no market yet none.
+/// Audited. `dry_run`: nothing is written, the answer says what would happen (with nobody in
+/// `to`, every market `from` holds leads in, as kept).
 pub async fn hand_over(
     conn: &mut PgConnection,
     actor: UserId,
     from: UserId,
-    to: &[(UserId, Option<Market>)],
+    to: &[(UserId, crate::sales::markets::Taker)],
+    dry_run: bool,
     now: DateTime<Utc>,
 ) -> Result<HandedOver, sqlx::Error> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
@@ -256,9 +259,7 @@ pub async fn hand_over(
         if people.is_empty() {
             continue;
         }
-        let takers: Vec<usize> = (0..to.len())
-            .filter(|i| to[*i].1.is_none_or(|tm| tm == m))
-            .collect();
+        let takers: Vec<usize> = (0..to.len()).filter(|i| to[*i].1.takes(m)).collect();
         if takers.is_empty() {
             kept.push((m, u32::try_from(people.len()).unwrap_or(u32::MAX)));
             continue;
@@ -267,6 +268,10 @@ pub async fn hand_over(
         let picks = domain::sales::day::cover::split_evenly(&sizes, takers.len());
         for (person, pick) in people.iter().zip(picks.iter()) {
             let i = takers[*pick];
+            got[i].1 += 1;
+            if dry_run {
+                continue;
+            }
             people::assign_person(
                 conn,
                 Some(actor),
@@ -275,8 +280,10 @@ pub async fn hand_over(
                 now,
             )
             .await?;
-            got[i].1 += 1;
         }
+    }
+    if dry_run {
+        return Ok(HandedOver { got, kept });
     }
     audit::record(
         conn,

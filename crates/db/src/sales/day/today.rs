@@ -72,6 +72,9 @@ pub struct TodayData {
     pub hours: Hours,
     /// With filters: people in each section before them, by section key. `None` without.
     pub all_totals: Option<std::collections::HashMap<String, i64>>,
+    /// Calling hours are kept (9:00 to 19:00 in the lead's time): always, but in the browser
+    /// tests that switch them off ([`domain::sales::day::today::CallingHoursOffKey`]).
+    pub calling_hours: bool,
 }
 
 impl TodayData {
@@ -370,6 +373,7 @@ ranked as (
         q.build_query_as().fetch_all(&mut *conn).await?
     };
     let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
+    let calling_hours = calling_hours_kept(conn, studio).await?;
     let mut sections: Vec<Section> = SectionKey::ALL
         .iter()
         .map(|k| Section {
@@ -394,7 +398,20 @@ ranked as (
         rule,
         hours,
         all_totals,
+        calling_hours,
     })
+}
+
+/// Are calling hours kept in the studio? Always, but in the browser tests that switch them off.
+pub async fn calling_hours_kept(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<bool, sqlx::Error> {
+    Ok(
+        !settings::get::<domain::sales::day::today::CallingHoursOffKey>(conn, studio)
+            .await?
+            .0,
+    )
 }
 
 /// How many people on `rep`'s Today (as `data` was built) the rep has neither called nor worked
@@ -487,17 +504,33 @@ impl TodayData {
     /// people outside calling hours (9:00 to 19:00 their time, 22 Dec 2026) held back to the end
     /// of their section; the order otherwise kept.
     pub fn ordered(&self, now: DateTime<Utc>) -> Vec<(SectionKey, i64, Vec<&TodayRow>)> {
-        use domain::sales::day::today::{calls_from, inside_first};
+        use domain::sales::day::today::inside_first;
         self.sections
             .iter()
             .map(|s| {
                 let rows = inside_first(s.rows.iter().collect(), |r| {
                     row_inside_hours(r, now, &self.hours)
                 });
-                let rows = inside_first(rows, |r| calls_from(now, row_zone(r)).is_none());
+                let rows = inside_first(rows, |r| self.calls_from(s.key, r, now).is_none());
                 (s.key, s.total, rows)
             })
             .collect()
+    }
+
+    /// When a row's call may go, when it is held back now: only a row whose next thing is a
+    /// call (not a reply to answer, an email or a WhatsApp), outside 9:00 to 19:00 in the
+    /// lead's time.
+    pub fn calls_from(
+        &self,
+        key: SectionKey,
+        r: &TodayRow,
+        now: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        use domain::sales::day::today::{calls_from, is_call};
+        if !self.calling_hours || !is_call(key, r.follow_up_action.as_deref()) {
+            return None;
+        }
+        calls_from(now, row_zone(r))
     }
 
     /// Every listed person, in walking order.

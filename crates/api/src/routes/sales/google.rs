@@ -1074,6 +1074,19 @@ async fn deliver(
         if let Some(code) = person_block(&p) {
             return Ok(Before::Refuse(code));
         }
+        // A template for the other market is not this lead's to send (22 Dec 2026), as on
+        // WhatsApp.
+        if let Some(t) = out.template {
+            let lead = domain::sales::market::Market::parse(&p.market)
+                .unwrap_or(domain::sales::market::Market::India);
+            if templates::get(c, t).await?.is_some_and(|t| {
+                !domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead)
+            }) {
+                return Err(ApiError::Unprocessable("template_not_for_market"));
+            }
+        }
         let row = connections::get(c, me).await?;
         if let Some(code) = connection_block(state, row.as_ref()) {
             return Ok(Before::Refuse(code));
@@ -1451,7 +1464,8 @@ async fn fill_for_send(
 /// `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
 /// `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
 /// and `message` say which), `invalid_link` (a `[words](address)` of the message without words
-/// or without a full `http`/`https` address; `message` says which).
+/// or without a full `http`/`https` address; `message` says which), `template_not_for_market`
+/// (`template_id` is a template for the other market than the lead's).
 #[utoipa::path(
     post, path = "/api/sales/email/{person_id}/send", tag = "sales",
     security(("session" = [])),

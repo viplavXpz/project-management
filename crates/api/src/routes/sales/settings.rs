@@ -30,6 +30,7 @@ use domain::sales::followups::{
     WhatsAppFollowUpKey, check_later_today,
 };
 use domain::sales::live::SalesTopic;
+use domain::sales::market::TemplateMarket;
 use domain::sales::reminders::{
     EMAIL_TEMPLATE_NAME, Reminder, Schedule, ScheduleKey, WA_TEMPLATE, WA_TEMPLATE_NO_LINK, When,
 };
@@ -434,7 +435,7 @@ async fn get_follow_ups(
     responses(
         (status = 200, body = FollowUpSettings),
         (status = 404),
-        (status = 422, description = "later_today_out_of_range, unknown_template or closer_not_in_sales")
+        (status = 422, description = "later_today_out_of_range, unknown_template, template_must_be_both (the template is for one market only) or closer_not_in_sales")
     )
 )]
 async fn put_follow_ups(
@@ -452,11 +453,15 @@ async fn put_follow_ups(
     check_later_today(&later).map_err(refuse)?;
     let template = b.whatsapp_template.trim().to_string();
     let out = with_user(&state.db, p.user_id, async |c| {
-        if db::sales::chat::templates::active_by_name(c, &template)
+        let Some(t) = db::sales::chat::templates::active_by_name(c, &template)
             .await?
-            .is_none_or(|t| is_reminder_template(&t.params))
-        {
+            .filter(|t| !is_reminder_template(&t.params))
+        else {
             return Err(refuse(FollowUpSettingError::Template));
+        };
+        // It goes to leads of both markets (22 Dec 2026).
+        if TemplateMarket::parse(&t.market).unwrap_or_default() != TemplateMarket::Both {
+            return Err(unprocessable("template_must_be_both"));
         }
         let reps = db::sales::access::sales_reps(c, p.studio_id).await?;
         for closer in [b.closer_id, b.international_closer_id.flatten()]
@@ -588,7 +593,7 @@ async fn get_reminders(
     responses(
         (status = 200, body = MeetingReminderSettings),
         (status = 404),
-        (status = 422, description = "too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel or unknown_template")
+        (status = 422, description = "too_many_reminders, bad_reminder_id, bad_days, bad_time, bad_minutes, no_channel, unknown_template or template_must_be_both (an email template for one market only)")
     )
 )]
 async fn put_reminders(
@@ -609,8 +614,12 @@ async fn put_reminders(
             .iter()
             .filter_map(|r| r.email_template_id)
         {
-            if db::sales::google::templates::get(c, id).await?.is_none() {
+            let Some(t) = db::sales::google::templates::get(c, id).await? else {
                 return Err(unprocessable("unknown_template"));
+            };
+            // Reminders go to leads of both markets (22 Dec 2026).
+            if TemplateMarket::parse(&t.market).unwrap_or_default() != TemplateMarket::Both {
+                return Err(unprocessable("template_must_be_both"));
             }
         }
         db::sales::settings::put::<ScheduleKey>(c, p.studio_id, p.user_id, &schedule).await?;
