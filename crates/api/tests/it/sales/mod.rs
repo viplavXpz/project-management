@@ -50,6 +50,8 @@ mod one_role;
 mod edits;
 mod next_action;
 mod rep_screens;
+// A sales rep's whole working day, end to end (22 Dec 2026).
+mod rep_day;
 mod settings_needs;
 mod statuses;
 // UI redesign A3: the setup checklist (uses the lanes' helpers above).
