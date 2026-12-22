@@ -8963,6 +8963,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             keep_without_number: boolean;
+            /**
+             * Format: uuid
+             * @description The import's list: Leads filtered by it (with "Fits its market: No") show its misfits.
+             */
+            list_id?: string | null;
             list_name?: string | null;
             market?: null | components["schemas"]["Market"];
             /**

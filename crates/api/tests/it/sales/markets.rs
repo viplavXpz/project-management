@@ -1214,8 +1214,17 @@ async fn an_import_chooses_its_lists_market_and_apollo_suggests_one(pool: PgPool
     let (_, v) = l.get(&format!("/api/sales/imports/{token}"), &l.lead).await;
     assert_eq!(v["state"], "done", "{v}");
     assert_eq!(v["market"], "international");
-    // The +91 lead in the UK list is flagged on the import's page, not moved.
+    // The +91 lead in the UK list is flagged on the import's page, not moved; the import names its
+    // list, so "See them" opens only that list's misfits.
     assert_eq!(v["market_misfits"], 1, "{v}");
+    let list_id = v["list_id"].as_str().expect("the import names its list").to_string();
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_lists where id = '{list_id}' and name = 'UK retail'"
+        ))
+        .await,
+        1
+    );
     assert_eq!(
         l.count("select count(*) from app.sales_people where market = 'international'")
             .await,

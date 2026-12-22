@@ -29023,6 +29023,14 @@
           "keep_without_number": {
             "type": "boolean"
           },
+          "list_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The import's list: Leads filtered by it (with \"Fits its market: No\") show its misfits."
+          },
           "list_name": {
             "type": [
               "string",

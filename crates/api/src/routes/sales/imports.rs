@@ -157,6 +157,8 @@ pub struct ImportView {
     /// `running`, `done`, `failed` or `undone`.
     pub state: String,
     pub list_name: Option<String>,
+    /// The import's list: Leads filtered by it (with "Fits its market: No") show its misfits.
+    pub list_id: Option<Uuid>,
     pub file_name: Option<String>,
     pub total: i32,
     pub done: i32,
@@ -356,6 +358,7 @@ fn view(job: &ImportJob, review_open: i64) -> ImportView {
         source: job.source.clone(),
         state: job.state.clone(),
         list_name: job.list_name.clone(),
+        list_id: job.list_id,
         file_name: job.file_name.clone(),
         total: job.total,
         done: job.done,
