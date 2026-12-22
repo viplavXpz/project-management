@@ -785,7 +785,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		await expect(form).toHaveCount(0);
 		await page.goto(`/sales/people/${person.id}`);
 		await hydrated(page);
-		await expect(page.getByTestId('timeline').getByText(/→ Meeting scheduled/)).toBeVisible();
+		await expect(page.getByTestId('timeline').locator('li').filter({ hasText: 'Answered' }).first()).toContainText('Meeting scheduled');
 		await rec.shot(page, 'ms-saved');
 	});
 

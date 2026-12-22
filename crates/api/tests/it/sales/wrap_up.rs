@@ -738,3 +738,226 @@ async fn a_wrap_up_at_co_after_onboarding_is_saved(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(state(&h, co).await.0, "CO");
 }
+
+async fn by_hand(h: &Harness, who: domain::ids::UserId, p: SalesPersonId, body: Value) {
+    let (st, b) = send(
+        h,
+        who,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+}
+
+/// (tries, has a next try, parked)
+async fn retry(h: &Harness, p: SalesPersonId) -> (i32, bool, bool) {
+    sqlx::query_as(
+        "select tries, next_try_at is not null, parked_at is not null \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// The lead's calls: (source, direction, result, wrapped up onto a call entry that names it).
+async fn call_rows(h: &Harness, p: SalesPersonId) -> Vec<(String, String, String, bool)> {
+    sqlx::query_as(
+        "select c.source, c.direction, c.result, \
+           coalesce(c.wrapped_up_at = c.started_at and c.ended_at = c.started_at \
+             and t.kind = 'call' and t.ref_id = c.id, false) \
+         from app.sales_calls c left join app.sales_timeline t on t.id = c.timeline_id \
+         where c.person_id = $1 order by c.started_at",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+fn row(result: &str) -> (String, String, String, bool) {
+    ("phone".into(), "out".into(), result.into(), true)
+}
+
+async fn lead_of_rep_a(h: &Harness, w: &fx::SalesWorld, status: &str) -> SalesPersonId {
+    person_of(
+        h,
+        w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        status,
+        "+919876501234",
+    )
+    .await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_no_answer_status_set_by_hand_is_a_call_and_a_try(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    // The same rule as the wrap-up: compare with a second lead wrapped up at the same time.
+    let q = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "UNKNOWN",
+        "+919876501235",
+    )
+    .await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let same: bool = sqlx::query_scalar(
+        "select a.next_try_at = b.next_try_at and a.last_try_at = b.last_try_at \
+           and a.last_call_at = a.last_try_at \
+         from app.sales_people a, app.sales_people b where a.id = $1 and b.id = $2",
+    )
+    .bind(p.as_uuid())
+    .bind(q.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(same);
+    let summary: String =
+        sqlx::query_scalar("select summary from app.sales_timeline where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(summary, "No response. No answer, attempt 1.");
+    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(call_rows(&h, p).await, vec![row("no_answer")]);
+
+    // The same status again says nothing new.
+    h.clock.set(h.clock.now() + chrono::Duration::days(2));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(call_rows(&h, p).await.len(), 1);
+
+    // The tries go on across NR and NC, and the fifth parks and asks for a move.
+    for (n, code) in [(2, "NC"), (3, "NR"), (4, "NC"), (5, "NR")] {
+        h.clock.set(h.clock.now() + chrono::Duration::days(2));
+        by_hand(&h, w.rep_a, p, json!({ "code": code })).await;
+        assert_eq!(retry(&h, p).await, (n, n < 5, n == 5), "{code}");
+    }
+    assert_eq!(call_rows(&h, p).await.len(), 5);
+    let (jobs, handed_on): (i64, bool) = sqlx::query_as(
+        "select (select count(*) from app.sales_jobs where kind = 'day.reshuffle'), \
+           (select data->>'handed_on' = 'true' from app.sales_timeline \
+             where person_id = $1 order by at desc limit 1)",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((jobs, handed_on), (1, true));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn any_other_status_set_by_hand_is_an_answered_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "CB", "follow_up_on": "2026-12-20" }),
+    )
+    .await;
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(
+        call_rows(&h, p).await,
+        vec![row("no_answer"), row("answered")]
+    );
+    // NI is a call too; the lead closes as before.
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NI" })).await;
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(call_rows(&h, p).await.len(), 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(10));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(call_rows(&h, p).await.len(), 1);
+    // Said to be unanswered after an answered one: no second call, but it still comes back.
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": true, "status": { "code": "DC" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(call_rows(&h, p).await.len(), 2);
+    // Half an hour on it is another call.
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    assert_eq!(retry(&h, p).await, (2, true, false));
+    assert_eq!(call_rows(&h, p).await.len(), 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_call_is_made_up_without_a_main_number_and_undo_takes_the_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    let entry: uuid::Uuid =
+        sqlx::query_scalar("select id from app.sales_timeline where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let uri = format!("/api/sales/timeline/{entry}");
+    // Changed to an answered status: the call follows.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::PATCH,
+        &uri,
+        Some(json!({ "connected": true, "status": { "code": "DC" } })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(call_rows(&h, p).await, vec![row("answered")]);
+    let (st, b) = send(&h, w.rep_a, Method::DELETE, &uri, None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(call_rows(&h, p).await.len(), 0);
+
+    sqlx::query("update app.sales_phones set valid = false where person_id = $1")
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(call_rows(&h, p).await.len(), 0);
+}

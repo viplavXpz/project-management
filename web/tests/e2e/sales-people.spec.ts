@@ -206,7 +206,7 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	await expect(form).toHaveCount(0);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await expect(page.getByTestId('timeline').getByText('New lead → Call back')).toBeVisible();
+	await expect(page.getByTestId('timeline').locator('li').filter({ hasText: 'Answered' }).first()).toContainText('Call back');
 	await expect(page.getByTestId('person-contact')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 	// Without a date nothing is saved: Save and next is dimmed (aria-disabled, still pressable) and,
@@ -249,7 +249,7 @@ test.describe('a rep in London', () => {
 		await expect(form).toHaveCount(0);
 		await page.goto(`/sales/people/${p.id}`);
 		await hydrated(page);
-		await expect(page.getByTestId('timeline').getByText('New lead → Meeting scheduled')).toBeVisible();
+		await expect(page.getByTestId('timeline').locator('li').filter({ hasText: 'Answered' }).first()).toContainText('Meeting scheduled');
 		const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { meeting_at: string };
 		expect(Date.parse(person.meeting_at)).toBe(Date.parse('2027-06-10T14:00:00Z'));
 	});
