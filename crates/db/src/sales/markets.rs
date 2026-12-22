@@ -134,6 +134,33 @@ pub async fn person_fits(
     .await
 }
 
+/// SDRs whose saved Lead preferences reach outside their market (countries or lists of the other
+/// market, kept by the move to markets rather than widened to "any"): the Team page lists them
+/// for the sales manager to decide.
+pub async fn preferences_outside_market(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select m.user_id from app.sales_rep_markets m \
+         join app.sales_rep_settings s on s.user_id = m.user_id and s.key = 'day.takes' \
+         where m.studio_id = $1 and jsonb_typeof(s.value) = 'object' and ( \
+           exists (select 1 from jsonb_array_elements_text( \
+                     case when jsonb_typeof(s.value -> 'countries') = 'array' \
+                          then s.value -> 'countries' else '[]'::jsonb end) c(v) \
+                   where (upper(btrim(c.v)) = 'IN') <> (m.market = 'india')) \
+           or exists (select 1 from jsonb_array_elements_text( \
+                        case when jsonb_typeof(s.value -> 'list_ids') = 'array' \
+                             then s.value -> 'list_ids' else '[]'::jsonb end) l(v) \
+                      join app.sales_lists sl on sl.id::text = l.v \
+                      where sl.market <> m.market)) \
+         order by m.user_id",
+    )
+    .bind(studio.as_uuid())
+    .fetch_all(conn)
+    .await
+}
+
 /// What setting an SDR's market did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepMarketSet {
@@ -195,8 +222,34 @@ pub async fn set_rep_market(
         .bind(old.as_str())
         .fetch_all(&mut *conn)
         .await?;
+        // Those the hand-out gave them today no longer count against today's hand-out: the
+        // top-up then fills their day from the new market (the caller asks for it).
+        let rep_day =
+            super::settings::rep_get::<domain::sales::settings::RepDayKey>(conn, rep).await?;
+        let zone = domain::sales::day::zone_or_default(Some(&rep_day.time_zone), None);
+        let day = domain::sales::day::local_day(now, zone);
+        let (day_start, _) = domain::sales::day::day_bounds(day, zone);
+        let given_today: i64 = sqlx::query_scalar(
+            "select count(distinct t.person_id) from app.sales_timeline t \
+             where t.person_id = any($1) and t.kind = 'owner' and t.actor_id is null \
+               and t.summary = $2 and t.at >= $3 and (t.data ->> 'to')::uuid = $4",
+        )
+        .bind(&fresh)
+        .bind(super::day::topup::SHARED_OUT)
+        .bind(day_start)
+        .bind(rep.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
         for id in &fresh {
             people::assign_person(conn, Some(actor), SalesPersonId(*id), None, now).await?;
+        }
+        if given_today > 0 {
+            sqlx::query("select app.sales_topup_given_back($1, $2, $3)")
+                .bind(rep.as_uuid())
+                .bind(day)
+                .bind(i32::try_from(given_today).unwrap_or(i32::MAX))
+                .execute(&mut *conn)
+                .await?;
         }
         returned = fresh.len();
     }

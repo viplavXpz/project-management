@@ -222,6 +222,17 @@ pub struct BoardResponse {
     /// Each market's fresh pool and the people a day its SDRs are given (22 Dec 2026): "pool
     /// low" is told per market in `alerts`.
     pub fresh_pools: Vec<FreshPool>,
+    /// SDRs whose saved Lead preferences reach outside their market (countries or lists of the
+    /// other market, kept by the move to markets rather than widened to "any"), for the sales
+    /// manager to decide: "2 SDRs have Lead preferences outside their market: Ravi, Rina".
+    pub preferences_outside_market: Vec<BoardRepRef>,
+}
+
+/// An SDR, by name.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct BoardRepRef {
+    pub rep_id: Uuid,
+    pub name: String,
 }
 
 fn small(n: i64) -> u32 {
@@ -298,12 +309,25 @@ async fn board(
         }
         let last: std::collections::HashMap<Uuid, DateTime<Utc>> = last.into_iter().collect();
         let markets = db::sales::markets::rep_markets(c, studio).await?;
+        let outside = db::sales::markets::preferences_outside_market(c, studio).await?;
         Ok::<_, ApiError>((
-            meta, counts, pool, pools, parked, rules, health, last, expected, markets,
+            meta, counts, pool, pools, parked, rules, health, last, expected, markets, outside,
         ))
     })
     .await?;
-    let (meta, counts, pool, pools, parked, rules, health, last, expected, markets) = out;
+    let (meta, counts, pool, pools, parked, rules, health, last, expected, markets, outside) = out;
+    // SDRs whose Lead preferences reach outside their market, by name.
+    let preferences_outside_market: Vec<BoardRepRef> = outside
+        .iter()
+        .filter_map(|id| {
+            meta.iter()
+                .find(|(r, _, _)| r.user_id.as_uuid() == *id)
+                .map(|(r, _, _)| BoardRepRef {
+                    rep_id: *id,
+                    name: r.name.clone(),
+                })
+        })
+        .collect();
     // Each market's pool against its own SDRs' targets (22 Dec 2026): the people a day the
     // hand-out gives those of that market who are not away (the sales manager or an Admin
     // only when given a market). No SDR with a market: the whole team's, as before.
@@ -420,6 +444,7 @@ async fn board(
         alerts: alerts(&alert_pools, small(parked), &health, &rules),
         fresh_pool: small(pool),
         fresh_pools,
+        preferences_outside_market,
     }))
 }
 
@@ -459,25 +484,27 @@ pub struct NumbersResponse {
     /// The day of the first call the caller may count (IST; this rep's when `rep_id` is
     /// asked), so a page can say "No calls before 7 Dec". Null when there is none.
     pub first_call_on: Option<NaiveDate>,
-    /// Cut by rep over the whole team: one section per market, each with the numbers of that
-    /// market's leads by rep and its total; `totals` is the line for everyone (22 Dec 2026).
+    /// Any cut over the whole team (by rep, week, list, segment or country; not one SDR's): one
+    /// section per market, each with the numbers of that market's leads by the same cut and its
+    /// total; `totals` is the line for everyone (22 Dec 2026).
     pub sections: Vec<NumbersSection>,
     /// The market filter used.
     pub market: Option<domain::sales::market::Market>,
 }
 
 /// One market's part of a report that covers several SDRs: the numbers of that market's leads
-/// (22 Dec 2026), by rep. A rep who worked leads of both markets is in both sections, each with
-/// that market's part.
+/// (22 Dec 2026), by the report's cut. A rep (or week, list...) with leads of both markets is in
+/// both sections, each with that market's part.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct NumbersSection {
     /// The market (always set now; kept optional for the release before).
     pub market: Option<domain::sales::market::Market>,
     /// "India" or "International".
     pub label: String,
-    /// The `key`s (rep ids) of this section's rows.
+    /// The `key`s of this section's rows (rep ids by rep, week starts by week...).
     pub keys: Vec<String>,
-    /// Each rep's numbers on this market's leads (the SDRs of the market with none, at zero).
+    /// This market's leads' numbers by the cut (by rep, the SDRs of the market with none at
+    /// zero).
     pub rows: Vec<NumbersRow>,
     pub totals: NumbersRow,
 }
@@ -530,8 +557,10 @@ async fn make_numbers(
     r: &Resolved,
 ) -> Result<NumbersResponse, ApiError> {
     let studio = p.studio_id;
-    let by_rep_all = r.by == By::Rep && r.rep.is_none();
-    let (cuts, reasons, first_call_on, sections) = with_user(&state.db, p.user_id, async |c| {
+    // A view over the whole team (not one SDR's) is also split by market (22 Dec 2026).
+    let team = r.rep.is_none();
+    let by_rep = r.by == By::Rep;
+    let (cuts, reasons, first_call_on, parts) = with_user(&state.db, p.user_id, async |c| {
         let markets = db::sales::markets::rep_markets(c, studio).await?;
         // A market's numbers are those of its leads, whoever worked them and whatever market
         // the SDR works now (a lead keeps its market).
@@ -550,35 +579,44 @@ async fn make_numbers(
             counts: Counts::default(),
             people: None,
         };
-        if !by_rep_all {
+        if !team {
             let cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep, r.market).await?;
             return Ok::<_, ApiError>((cuts, reasons, first, Vec::new()));
         }
-        // By rep over the whole team, in one pass split by the leads' market: each rep's line
-        // (all of it), and a section per market, each of its leads' numbers by rep (an SDR who
-        // changed market can be in both), then the total line (`totals`).
-        let split = db_numbers::cuts_by_rep_market(c, studio, r.from, r.to, r.market).await?;
+        // The whole team, in one pass split by the leads' market: each line (all of it), and a
+        // part per market, each of its leads' numbers by the same cut (an SDR who changed
+        // market can be in both), then the total line (`totals`).
+        let split = db_numbers::cuts_by_market(c, studio, r.from, r.to, r.by, r.market).await?;
         let mut cuts: Vec<db_numbers::Cut> = Vec::new();
         for (cut, _) in &split {
             match cuts.iter_mut().find(|x| x.key == cut.key) {
-                Some(x) => x.counts.add(&cut.counts),
+                Some(x) => {
+                    x.counts.add(&cut.counts);
+                    x.people = match (x.people, cut.people) {
+                        (Some(a), Some(b)) => Some(a + b),
+                        (a, b) => a.or(b),
+                    };
+                }
                 None => cuts.push(cut.clone()),
             }
         }
-        // Everyone who takes leads is listed, with zeros when they made no calls (UX review
-        // 7.2): a missing row would hide exactly the rep doing nothing. With a market, its SDRs.
-        for rep in &reps {
-            if r.market
-                .is_some_and(|m| markets.get(&rep.user_id.as_uuid()) != Some(&m))
-            {
-                continue;
-            }
-            let key = rep.user_id.as_uuid().to_string();
-            if !cuts.iter().any(|cut| cut.key == key) {
-                cuts.push(zero(key, rep.name.clone()));
+        // By rep, everyone who takes leads is listed, with zeros when they made no calls (UX
+        // review 7.2): a missing row would hide exactly the rep doing nothing. With a market,
+        // its SDRs.
+        if by_rep {
+            for rep in &reps {
+                if r.market
+                    .is_some_and(|m| markets.get(&rep.user_id.as_uuid()) != Some(&m))
+                {
+                    continue;
+                }
+                let key = rep.user_id.as_uuid().to_string();
+                if !cuts.iter().any(|cut| cut.key == key) {
+                    cuts.push(zero(key, rep.name.clone()));
+                }
             }
         }
-        let mut sections = Vec::new();
+        let mut parts = Vec::new();
         for m in domain::sales::market::Market::ALL {
             if r.market.is_some_and(|f| f != m) {
                 continue;
@@ -588,51 +626,53 @@ async fn make_numbers(
                 .filter(|(_, cm)| *cm == Some(m))
                 .map(|(cut, _)| cut.clone())
                 .collect();
-            // An SDR of the market with nothing yet is listed in it, with zeros.
-            for rep in &reps {
-                if markets.get(&rep.user_id.as_uuid()) != Some(&m) {
-                    continue;
-                }
-                let key = rep.user_id.as_uuid().to_string();
-                if !part.iter().any(|cut| cut.key == key) {
-                    part.push(zero(key, rep.name.clone()));
+            // By rep, an SDR of the market with nothing yet is listed in it, with zeros.
+            if by_rep {
+                for rep in &reps {
+                    if markets.get(&rep.user_id.as_uuid()) != Some(&m) {
+                        continue;
+                    }
+                    let key = rep.user_id.as_uuid().to_string();
+                    if !part.iter().any(|cut| cut.key == key) {
+                        part.push(zero(key, rep.name.clone()));
+                    }
                 }
             }
-            if part.is_empty() {
-                continue;
+            if !part.is_empty() {
+                parts.push((m, part));
             }
+        }
+        Ok::<_, ApiError>((cuts, reasons, first, parts))
+    })
+    .await?;
+    let row_of = |cut: db_numbers::Cut| -> NumbersRow {
+        let label = if r.by == By::Week {
+            cut.key
+                .parse::<NaiveDate>()
+                .map_or_else(|_| cut.label.clone(), week_label)
+        } else {
+            cut.label
+        };
+        let people = if r.by == By::List { cut.people } else { None };
+        NumbersRow::new(cut.key, label, &cut.counts, people)
+    };
+    let sections: Vec<NumbersSection> = parts
+        .into_iter()
+        .map(|(m, part)| {
             let counts: Vec<Counts> = part.iter().map(|cut| cut.counts).collect();
             let mut t = totals(&counts);
             t.label = format!("{} total", m.label());
-            sections.push(NumbersSection {
+            NumbersSection {
                 market: Some(m),
                 label: m.label().to_string(),
                 keys: part.iter().map(|cut| cut.key.clone()).collect(),
-                rows: part
-                    .into_iter()
-                    .map(|cut| NumbersRow::new(cut.key, cut.label, &cut.counts, None))
-                    .collect(),
+                rows: part.into_iter().map(row_of).collect(),
                 totals: t,
-            });
-        }
-        Ok::<_, ApiError>((cuts, reasons, first, sections))
-    })
-    .await?;
-    let all: Vec<Counts> = cuts.iter().map(|c| c.counts).collect();
-    let rows = cuts
-        .into_iter()
-        .map(|cut| {
-            let label = if r.by == By::Week {
-                cut.key
-                    .parse::<NaiveDate>()
-                    .map_or_else(|_| cut.label.clone(), week_label)
-            } else {
-                cut.label
-            };
-            let people = if r.by == By::List { cut.people } else { None };
-            NumbersRow::new(cut.key, label, &cut.counts, people)
+            }
         })
         .collect();
+    let all: Vec<Counts> = cuts.iter().map(|c| c.counts).collect();
+    let rows = cuts.into_iter().map(row_of).collect();
     Ok(NumbersResponse {
         from: r.from,
         to: r.to,
@@ -1162,6 +1202,7 @@ async fn onboard(
         RepFlag,
         Alert,
         FreshPool,
+        BoardRepRef,
         NumbersResponse,
         NumbersRow,
         Per100,
