@@ -8,7 +8,7 @@
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
-	// The rep rows of the whole team come grouped by market.
+	// A team view comes grouped by market, whatever the cut (by rep, week, list, segment, country).
 	const sections = $derived(numbers.sections ?? []);
 	const groups = $derived(rowGroups(numbers.rows, sections));
 	// With one row the Total would repeat it: it is not drawn.
@@ -16,7 +16,7 @@
 	const span = $derived(COLUMNS.length + 1 + (numbers.by === 'list' ? 1 : 0));
 
 	async function copy() {
-		const text = teamReportText(daysLabel(numbers.from, numbers.to), reportSections(numbers.rows, sections), numbers.totals);
+		const text = teamReportText(daysLabel(numbers.from, numbers.to), reportSections(numbers.rows, sections, numbers.by), numbers.totals);
 		try {
 			await navigator.clipboard.writeText(text);
 			toast('Report copied');
@@ -105,7 +105,7 @@
 			</tfoot>
 		{/if}
 	</table>
-	{#if numbers.by === 'rep' && sections.length > 0}
+	{#if sections.length > 0}
 		<p><button type="button" class="btn quiet" onclick={copy} data-testid="team-report-copy">Copy team report for WhatsApp</button></p>
 	{/if}
 	<p class="all-toggle"><button type="button" class="btn text" aria-pressed={showAll} onclick={() => (showAll = !showAll)} data-testid="numbers-show-all">{showAll ? 'Show fewer numbers' : 'Show all numbers'}</button></p>

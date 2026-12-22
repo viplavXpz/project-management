@@ -201,8 +201,10 @@ export function daysLabel(from: string, to: string): string {
 	return from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`;
 }
 
-/** The sections of the sales manager's WhatsApp report. */
-export function reportSections(rows: NumbersRow[], sections: NumbersSection[]): ReportSection[] {
-	return rowGroups(rows, sections).flatMap((g) => (g.section ? [{ label: g.section.label, rows: g.rows, totals: g.section.totals }] : []));
+/** The sections of the sales manager's WhatsApp report, on any team view (by rep, week, list,
+ *  segment or country), each row named as the table names it ("Week of 7 Dec"). */
+export function reportSections(rows: NumbersRow[], sections: NumbersSection[], by?: By): ReportSection[] {
+	const named = (r: NumbersRow) => (by ? { ...r, label: rowLabel(by, r) } : r);
+	return rowGroups(rows, sections).flatMap((g) => (g.section ? [{ label: g.section.label, rows: g.rows.map(named), totals: g.section.totals }] : []));
 }
 

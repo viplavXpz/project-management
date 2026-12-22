@@ -114,6 +114,9 @@ describe('numbers by market', () => {
 			[null, ['c:' + (rows[2] as { dials: number }).dials]]
 		]);
 		expect(reportSections(rows, both)[1].rows.map((r: { dials: number }) => r.dials)).toEqual([1, 2]);
+		// By week too, each row named as the table names it.
+		const weeks = [{ label: 'India', market: 'india', keys: ['2026-W50'], rows: [row({ key: '2026-W50', label: '2026-W50' })], totals: row({ label: 'India total' }) }] as never;
+		expect(reportSections([], weeks, 'week')[0].rows.map((r: { label: string }) => r.label)).toEqual(['Week of 7 Dec']);
 	});
 	it('puts the market in the query and names the days', () => {
 		expect(query({ from: 'a', to: 'b', by: 'rep', market: 'india' })).toContain('market=india');
