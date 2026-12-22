@@ -20,6 +20,8 @@
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, parkedCloseChoice } from '../lead/onboard';
 	import { PEOPLE_MESSAGES } from '../people/messages';
+	import { giveAnyway, otherMarketAsked } from '../other-market';
+	import { repWithMarket } from '../market';
 	import { closedOptions, parkedWhy } from './closed';
 	import type { ParkedItem, RepView } from './types';
 
@@ -61,14 +63,23 @@
 		if (none) return;
 		const body = { person_ids: picked, to: to || null };
 		const name = reps.find((r) => r.user_id === to)?.name;
-		const result = await mutator.run<{ count: number }>(() => postJson(fetch, '/api/sales/parked/bring-back', body), {
-			done: (d) => `${plural(d?.count ?? 0)} back on ${name ? `${name}'s` : 'their'} list tomorrow`,
-			invalidate: false,
-			onOk: async () => {
-				picked = [];
-				await invalidate('app:sales_today');
-			}
-		});
+		const send = (otherMarketOk: boolean) =>
+			mutator.run<{ count: number }>(() => postJson(fetch, '/api/sales/parked/bring-back', { ...body, ...(otherMarketOk ? { other_market_ok: true } : {}) }), {
+				done: (d) => `${plural(d?.count ?? 0)} back on ${name ? `${name}'s` : 'their'} list tomorrow`,
+				invalidate: false,
+				onOk: async () => {
+					picked = [];
+					await invalidate('app:sales_today');
+				}
+			});
+		let result = await send(false);
+		// An SDR of the other market (or none yet): the server's question, then again with the yes.
+		const question = result.status === 'error' ? await otherMarketAsked(result.res) : null;
+		if (question) {
+			message = '';
+			if (!(await giveAnyway(question))) return;
+			result = await send(true);
+		}
 		message = messageOf(result);
 		if (result.status === 'error') attempt++;
 	}
@@ -159,7 +170,7 @@
 				<div class="pick">
 					<label for="parked-to">Bring back to</label>
 					<div class="with">
-						<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
+						<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: repWithMarket(r) }))]} testid="parked-to" />
 						<button type="button" class="btn" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
 					</div>
 				</div>

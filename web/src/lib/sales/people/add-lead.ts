@@ -3,6 +3,7 @@
  * and the words of Apollo's cost. Pure, so it runs in the unit tests.
  */
 import type { Option } from '$lib/ui/types';
+import { repWithMarket, type MarketRep } from '../market';
 import type { NextAction } from './next-action';
 
 /** The Rep choice that leaves the lead in the unassigned pool (the default). */
@@ -31,8 +32,9 @@ export function addLeadPowers(me: { sales_caps?: string[] } | null | undefined):
 }
 
 /** The Rep select: "Nobody yet" first (the default), then the reps as Move to… lists them. */
-export function repOptions(reps: { user_id: string; name: string }[]): Option[] {
-	return [{ value: REP_POOL, label: 'Nobody yet: shared out with the fresh leads' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))];
+export function repOptions(reps: MarketRep[]): Option[] {
+	// Each SDR with their market ("Rina Rep · International"): a lead of the other market asks first.
+	return [{ value: REP_POOL, label: 'Nobody yet: shared out with the fresh leads' }, ...reps.map((r) => ({ value: r.user_id, label: repWithMarket(r) }))];
 }
 
 export interface ApolloRates {
