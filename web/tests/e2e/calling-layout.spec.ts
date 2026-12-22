@@ -518,12 +518,15 @@ test('the open lead no longer in the list: the page says so and Save and next go
 	await openList(page);
 	await expect(rowOf(page, ids[1])).toHaveAttribute('aria-current', 'true');
 	await closeList(page);
-	// The same rep in another tab sets a call-back in a week: the lead leaves Today meanwhile.
+	// Meanwhile the sales manager moves the lead to another SDR in another tab: it leaves this
+	// SDR's Today. (A status set by hand would now count as a call and keep it listed as done.)
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
-	await signInAs(other, f.rep_a.email);
-	const week = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
-	const set = await other.request.post(`/api/sales/people/${ids[1]}/status`, { data: { code: 'CB', follow_up_on: week } });
+	await signInAs(other, f.lead.email);
+	const detail = await (await other.request.get(`/api/sales/people/${ids[1]}`)).json();
+	const set = await other.request.patch(`/api/sales/people/${ids[1]}`, {
+		data: { updated_at: detail.updated_at, owner_id: f.rep_b.id }
+	});
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await ctx.close();
 	await expect(page.getByTestId('queue-gone')).toHaveText("This lead is no longer in today's list.", { timeout: 15_000 });
