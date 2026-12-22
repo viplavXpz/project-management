@@ -294,6 +294,22 @@
 		manual = false;
 		changing = null;
 	}
+	// The form goes (closed, "Didn't call", saved) and takes the focused control with it: the
+	// focus goes to Log outcome, where the next one starts, never to <body> (sales crawl, 22 Dec).
+	// Not when it moved on by itself (Save and next opens the next lead; a phone sheet's Dialog
+	// gives it back to its own opener).
+	let formWasOpen = false;
+	$effect(() => {
+		const open = formOpen;
+		if (formWasOpen && !open) {
+			void tick().then(() => {
+				const at = document.activeElement;
+				if (at && at !== document.body) return;
+				document.querySelector<HTMLElement>('[data-testid="log-outcome"]')?.focus();
+			});
+		}
+		formWasOpen = open;
+	});
 	/** The outcome card fits the window from where it stands (1366 x 768 with Save in view): its
 	 *  middle scrolls if it must. Followed as the page scrolls (the card holds at the top). */
 	function fitToWindow(node: HTMLElement) {

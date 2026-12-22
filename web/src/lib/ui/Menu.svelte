@@ -23,6 +23,7 @@
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { CHEVRON_DOWN } from './icons';
+	import { noteMenuChoice } from './menu-opener';
 	import type { MenuEntry } from './types';
 
 	let {
@@ -52,36 +53,53 @@
 		/** Draws the button yourself: spread `props` onto a `<button>`. */
 		trigger?: Snippet<[{ props: Record<string, unknown> }]>;
 	} = $props();
+
+	let button = $state<HTMLElement | null>(null);
+
+	// Escape (or a choice) gives the focus back to the button. Bits UI does that only for a button
+	// in the Tab order; a table heading's menu button is reached by the arrow keys (tabindex -1),
+	// and its focus fell to <body> (sales crawl, 22 Dec). So it is done here for those.
+	function closeAutoFocus(event: Event) {
+		if (event.defaultPrevented || !button?.isConnected || button.tabIndex >= 0) return;
+		event.preventDefault();
+		button.focus();
+	}
+
+	// A dialog an item opens gives the focus back to this button when it closes (menu-opener.ts).
+	function choose(onselect: (() => void) | undefined) {
+		noteMenuChoice(button);
+		onselect?.();
+	}
 </script>
 
 <DropdownMenu.Root bind:open>
 	{#if trigger}
-		<DropdownMenu.Trigger {disabled}>
+		<DropdownMenu.Trigger {disabled} bind:ref={button}>
 			{#snippet child({ props })}
 				{@render trigger({ props: { ...props, 'aria-label': label } })}
 			{/snippet}
 		</DropdownMenu.Trigger>
 	{:else}
-		<DropdownMenu.Trigger {disabled} class="btn quiet" aria-label={label}>
+		<DropdownMenu.Trigger {disabled} class="btn quiet" aria-label={label} bind:ref={button}>
 			{triggerText}
 			<Icon path={CHEVRON_DOWN} size={18} />
 		</DropdownMenu.Trigger>
 	{/if}
 	<DropdownMenu.Portal>
-		<DropdownMenu.Content class="ui-panel ui-menu" {sideOffset} {side} {align} collisionPadding={8}>
+		<DropdownMenu.Content class="ui-panel ui-menu" {sideOffset} {side} {align} collisionPadding={8} onCloseAutoFocus={closeAutoFocus}>
 			{#each items as entry, i (i)}
 				{#if entry.type === 'separator'}
 					<DropdownMenu.Separator class="ui-sep" />
 				{:else if entry.type === 'label'}
 					<p class="ui-menu__label">{entry.label}</p>
 				{:else if entry.href}
-					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={entry.onselect}>
+					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={() => choose(entry.onselect)}>
 						{#snippet child({ props })}
 							<a {...props} href={entry.href}>{entry.label}</a>
 						{/snippet}
 					</DropdownMenu.Item>
 				{:else}
-					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={entry.onselect}>
+					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={() => choose(entry.onselect)}>
 						{entry.label}
 					</DropdownMenu.Item>
 				{/if}

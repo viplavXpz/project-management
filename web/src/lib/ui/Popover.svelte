@@ -25,6 +25,7 @@
 	import Icon from './Icon.svelte';
 	import { CLOSE } from './icons';
 	import { loopTab } from './keyboard';
+	import { menuOpener } from './menu-opener';
 
 	let {
 		open = $bindable(false),
@@ -79,19 +80,30 @@
 
 	// Where focus was when it opened, for return on close (needed when there is no trigger).
 	let returnTo: HTMLElement | null = null;
+	// Opened by a menu item ("Filter by this column"): the item is gone when this closes, so the
+	// focus goes to the menu's button (menu-opener.ts; sales crawl, 22 Dec).
+	let fromMenu: HTMLElement | null = null;
 	$effect.pre(() => {
-		if (open && typeof document !== 'undefined') returnTo = document.activeElement as HTMLElement | null;
+		if (open && typeof document !== 'undefined') {
+			returnTo = document.activeElement as HTMLElement | null;
+			fromMenu = menuOpener(returnTo);
+		}
 	});
 	function keepOpen(event: Event) {
 		const target = event.target;
 		if (keepOpenWithin && target instanceof Element && target.closest(keepOpenWithin)) event.preventDefault();
 	}
 	function closeAutoFocus(event: Event) {
-		if (!trigger && returnTo?.isConnected) {
+		const gone = !returnTo || returnTo === document.body || !returnTo.isConnected;
+		if (gone && fromMenu?.isConnected) {
+			event.preventDefault();
+			fromMenu.focus();
+		} else if (!trigger && returnTo?.isConnected) {
 			event.preventDefault();
 			returnTo.focus();
 		}
 		returnTo = null;
+		fromMenu = null;
 	}
 </script>
 
