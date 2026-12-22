@@ -23,6 +23,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
@@ -34,6 +35,7 @@
 	import AddLink from './AddLink.svelte';
 	import LinkedText from './LinkedText.svelte';
 	import { linkProblem } from './links';
+	import { templateMarketLabel, templateMarketOptions, type TemplateMarket } from '../market';
 	import { ACCEPT, UPLOAD_MESSAGES, fileHref, fileLabel, fileProblem } from './files';
 	import { INSERTS, SAMPLE, codesWithoutFallback, fillSample, normalizeCodes } from './template-codes';
 	import type { TemplateFile, TemplateRow } from './types';
@@ -70,7 +72,7 @@
 	let last = $state<'subject' | 'body'>('body');
 
 	function blank(): TemplateRow {
-		return { id: '', name: '', subject: '', body: '', active: true, files: [], for_follow_ups: false };
+		return { id: '', name: '', subject: '', body: '', active: true, files: [], for_follow_ups: false, market: 'both' };
 	}
 
 	/** What the panel can change (the files are saved on their own, at once). */
@@ -141,7 +143,8 @@
 					subject: t.subject,
 					body: t.body,
 					active: t.active,
-					for_follow_ups: !!t.for_follow_ups
+					for_follow_ups: !!t.for_follow_ups,
+					market: t.market ?? 'both'
 				}
 			]
 		};
@@ -203,7 +206,8 @@
 
 	function kindLine(t: TemplateRow): string {
 		const files = t.files.length === 0 ? '' : t.files.length === 1 ? t.files[0].file_name : `${t.files.length} files`;
-		return ['Email', files, t.for_follow_ups ? 'used for follow-ups' : ''].filter(Boolean).join(' · ');
+		const market = t.market && t.market !== 'both' ? templateMarketLabel(t.market) : '';
+		return ['Email', market, files, t.for_follow_ups ? 'used for follow-ups' : ''].filter(Boolean).join(' · ');
 	}
 
 	/** Each chosen file to the template, one after the other; a refused one says why. */
@@ -289,6 +293,9 @@
 		<FormMessage {message} {attempt} />
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={draft.name} {...a.input} data-testid="email-name" />{/snippet}
+		</Field>
+		<Field label="For">
+			{#snippet children(a)}<Select value={draft.market ?? 'both'} options={templateMarketOptions()} onValueChange={(v) => (draft.market = v as TemplateMarket)} {...a.kit} testid="email-market" />{/snippet}
 		</Field>
 		<Field label="Subject" width="full">
 			{#snippet children(a)}<CodeEditor bind:this={subjectEd} bind:value={draft.subject} label="Subject" multiline={false} maxlength={300} onfocus={() => (last = 'subject')} {...a.input} testid="email-subject" />{/snippet}

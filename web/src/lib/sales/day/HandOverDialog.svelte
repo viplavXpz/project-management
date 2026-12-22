@@ -9,11 +9,13 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { keptText, nobodyElseText, sameMarket } from './team';
 	import type { RepView } from './types';
+	import type { components } from '$lib/api/schema';
 
 	let { open = $bindable(false), leaving, owned = null, reps, onsaved }: {
 		open?: boolean;
-		leaving: { user_id: string; name: string };
+		leaving: { user_id: string; name: string; market?: RepView['market'] };
 		/** Everyone they own and those people's companies, from the board; null when not known. */
 		owned?: { people: number; companies: number } | null;
 		reps: RepView[];
@@ -24,7 +26,7 @@
 	let message = $state('');
 	let attempt = $state(0);
 	const mutator = createMutator();
-	const others = $derived(reps.filter((r) => r.user_id !== leaving.user_id));
+	const others = $derived(sameMarket(reps, leaving));
 	const lines = $derived(handOverLines(leaving.name, owned, others.filter((r) => to.includes(r.user_id)).map((r) => r.name)));
 
 	$effect(() => {
@@ -36,14 +38,17 @@
 
 	async function confirm() {
 		if (to.length === 0) return;
-		const result = await mutator.run<{ moved: { rep_id: string; people: number }[] }>(
+		const result = await mutator.run<components['schemas']['BookHandOverResponse']>(
 			() => postJson(fetch, `/api/sales/reps/${leaving.user_id}/hand-over`, { to }),
 			{
 				done: (d) => {
 					const n = (d?.moved ?? []).reduce((s, m) => s + m.people, 0);
-					return `${leaving.name}'s ${n === 1 ? '1 lead' : `${n} leads`} moved`;
+					const moved = `${leaving.name}'s ${n === 1 ? '1 lead' : `${n} leads`} moved`;
+					const kept = keptText(d?.kept ?? []);
+					return kept ? `${moved}. ${kept}` : moved;
 				},
 				invalidate: false,
+				messages: { other_market: 'Cover must come from the same market.' },
 				onOk: async () => {
 					open = false;
 					await onsaved();
@@ -59,6 +64,7 @@
 	description="All their leads move now, closed ones too. With several reps the leads are split evenly.">
 	<FormMessage {message} {attempt} />
 	{#if lines.owns}<p class="said" data-testid="hand-over-owns">{lines.owns}</p>{/if}
+	{#if others.length === 0}<p class="said" data-testid="hand-over-nobody">{nobodyElseText(leaving.market)}</p>{/if}
 	<fieldset class="checks to">
 		<legend>To</legend>
 		{#each others as r (r.user_id)}

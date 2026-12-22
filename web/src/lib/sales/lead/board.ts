@@ -2,6 +2,7 @@
  * The team board's words and rules (design §9.4). Pure, so they are tested without a page.
  */
 import type { components } from '$lib/api/schema';
+import { marketLabel, type Market } from '../market';
 
 export type BoardRep = components['schemas']['BoardRep'];
 export type BoardResponse = components['schemas']['BoardResponse'];
@@ -191,4 +192,22 @@ export function handOverLines(
 	const parts = to.map((name, i) => `${name} gets ${word}${each + (i < extra ? 1 : 0)}`);
 	const list = parts.length === 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 	return { owns, split: `${list}.` };
+}
+
+/** The board's groups: India, International, then no market; empty groups are left out and the
+ *  server's order is kept inside each. */
+export function groupByMarket<T extends { market?: Market | null }>(reps: T[]): { market: Market | null; label: string; reps: T[] }[] {
+	return (['india', 'international', null] as const)
+		.map((market) => ({ market, label: marketLabel(market), reps: reps.filter((r) => (r.market ?? null) === market) }))
+		.filter((g) => g.reps.length > 0);
+}
+
+/** SDRs with no market: they get no hand-out. The sales manager and Admins may have none. */
+export function sdrsWithoutMarket<T extends { is_lead?: boolean; market?: Market | null }>(reps: T[]): T[] {
+	return reps.filter((r) => !r.is_lead && !r.market);
+}
+
+/** Leads whose number or country does not fit their market. */
+export function misfitLine(n: number): string {
+	return n === 1 ? '1 lead has a number or country outside its market.' : `${n} leads have a number or country outside their market.`;
 }

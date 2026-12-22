@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { countryChoices, daysText, parseCountries, repLine } from './repday';
+import {
+	countryChoices,
+	daySavedText,
+	daysText,
+	keepCountries,
+	marketChoice,
+	marketProblem,
+	parseCountries,
+	repLine
+} from './repday';
 
 describe('a rep day in words', () => {
 	it('says a run of days as a range', () => {
@@ -58,5 +67,32 @@ describe('saved country codes', () => {
 
 	it('hints only the code where there is no other short name', () => {
 		expect(countryChoices().find((c) => c.value === 'IN')?.hint).toBe('IN');
+	});
+});
+
+describe("a rep's market in the day dialog", () => {
+	it('starts on the saved market; none only for the sales manager and Admins', () => {
+		expect(marketChoice({ market: 'international', is_lead: false })).toBe('international');
+		expect(marketChoice({ market: null, is_lead: false })).toBe('');
+		expect(marketChoice({ market: null, is_lead: true })).toBe('none');
+	});
+
+	it('asks an SDR for a market', () => {
+		expect(marketProblem('', false)).toBe("Choose the SDR's market.");
+		expect(marketProblem('none', false)).toBe("Choose the SDR's market.");
+		expect(marketProblem('none', true)).toBe('');
+		expect(marketProblem('india', false)).toBe('');
+	});
+
+	it('drops the countries that no longer fit', () => {
+		expect(keepCountries('india', ['IN', 'GB'])).toEqual(['IN']);
+		expect(keepCountries('international', ['IN', 'GB'])).toEqual(['GB']);
+		expect(keepCountries('none', ['IN', 'GB'])).toEqual(['IN', 'GB']);
+	});
+
+	it('says how many fresh leads went back to the old pool', () => {
+		expect(daySavedText('Rina Rep', 'india', 3)).toBe("Rina Rep's day saved. 3 fresh leads went back to the India pool.");
+		expect(daySavedText('Rina Rep', 'international', 1)).toBe("Rina Rep's day saved. 1 fresh lead went back to the International pool.");
+		expect(daySavedText('Rina Rep', 'india', 0)).toBe("Rina Rep's day saved");
 	});
 });

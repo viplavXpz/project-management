@@ -26,6 +26,8 @@ export type WaTemplate = {
 	params: string[];
 	param_names: string[];
 	active: boolean;
+	/** Which leads it is for; absent means both. */
+	market?: 'india' | 'international' | 'both';
 	/** The message filled in for this person (a thread's templates only). */
 	filled?: string | null;
 };

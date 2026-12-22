@@ -24,6 +24,7 @@
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { templateMarketOptions, type TemplateMarket } from '../market';
 	import CodeEditor from '../google/CodeEditor.svelte';
 	import CodeInserts from '../google/CodeInserts.svelte';
 	import CodeText from '../google/CodeText.svelte';
@@ -203,6 +204,9 @@
 		</Field>
 		<Field label="What the team sees">
 			{#snippet children(a)}<input class="input" bind:value={draft.label} {...a.input} data-testid="wa-label" />{/snippet}
+		</Field>
+		<Field label="For">
+			{#snippet children(a)}<Select value={draft.market ?? 'both'} options={templateMarketOptions()} onValueChange={(v) => (draft.market = v as TemplateMarket)} {...a.kit} testid="wa-market" />{/snippet}
 		</Field>
 		<Field label="What it says" hint="For the team's eyes: the wording WhatsApp approved. An empty first name is sent as “there”." width="full">
 			{#snippet children(a)}<CodeEditor bind:this={says} bind:value={draft.preview} label="What it says" rows={3} maxlength={1024} codes={WHATSAPP_CODE_NAMES} {...a.input} testid="wa-preview" />{/snippet}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { teamMenu } from './team';
+import { keptText, nobodyElseText, sameMarket, teamMenu } from './team';
 
 describe('a team row menu', () => {
 	const act = { cover: () => {}, move: () => {} };
@@ -30,5 +30,31 @@ describe('a team row menu', () => {
 		expect(seen).toBe('cover abc');
 		run('Move their leads to…');
 		expect(seen).toBe('move abc');
+	});
+});
+
+describe('cover and hand-over stay in the market', () => {
+	const reps = [
+		{ user_id: 'ravi', market: 'india' as const, is_lead: false },
+		{ user_id: 'rina', market: 'india' as const, is_lead: false },
+		{ user_id: 'tom', market: 'international' as const, is_lead: false },
+		{ user_id: 'lata', market: null, is_lead: true },
+		{ user_id: 'new', market: null, is_lead: false }
+	];
+	const ids = (person: (typeof reps)[number]) => sameMarket(reps, person).map((r) => r.user_id);
+
+	it('offers the same market and the sales manager', () => {
+		expect(ids(reps[0])).toEqual(['rina', 'lata']);
+		expect(ids(reps[2])).toEqual(['lata']);
+	});
+
+	it('offers everyone else when the person has no market', () => {
+		expect(ids(reps[3])).toEqual(['ravi', 'rina', 'tom', 'new']);
+	});
+
+	it('says when nobody is left, and which leads stayed', () => {
+		expect(nobodyElseText('india')).toBe('Nobody else works India.');
+		expect(keptText([{ market: 'international', people: 2 }])).toBe('2 International leads stayed: nobody chosen works International.');
+		expect(keptText([])).toBe('');
 	});
 });

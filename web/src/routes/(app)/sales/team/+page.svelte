@@ -10,7 +10,7 @@
 	import HandOverDialog from '$lib/sales/day/HandOverDialog.svelte';
 	import AlertList from '$lib/sales/lead/AlertList.svelte';
 	import TeamBoard from '$lib/sales/lead/TeamBoard.svelte';
-	import { makeThrottle, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
+	import { makeThrottle, misfitLine, sdrsWithoutMarket, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
@@ -30,6 +30,22 @@
 	}
 
 	$effect(() => onLive(['sales_board'], makeThrottle(() => void refetch(), REFETCH_EVERY_MS)));
+
+	// Leads whose number or country does not fit their market; the line is left out if unread.
+	let misfits = $state(0);
+	$effect(() => {
+		void (async () => {
+			try {
+				const res = await api(fetch, '/api/sales/people?f=market_fit:no&limit=1');
+				if (res.ok) {
+					const page = (await res.json()) as { matching?: number | null; total?: number | null };
+					misfits = page.matching ?? 0;
+				}
+			} catch {
+				/* nothing to say */
+			}
+		})();
+	});
 
 	// Cover for leave and Move their leads to…: from a rep's "…" menu.
 	let covering = $state<string | null>(null);
@@ -94,6 +110,14 @@
 <PageHeader title="Team board" meta="How each rep's day is going." />
 <AlertList alerts={board.alerts} />
 <FormMessage message={problem} {attempt} />
+{#each sdrsWithoutMarket(data.reps) as r (r.user_id)}
+	<p class="warn" data-testid="no-market">
+		{r.name} has no market, so gets no hand-out. <a href="/settings/sales/team">Set it in Settings › Sales team</a>
+	</p>
+{/each}
+{#if misfits > 0}
+	<p class="warn" data-testid="market-misfits">{misfitLine(misfits)} <a href="/sales/people?f=market_fit:no">Check them</a></p>
+{/if}
 <TeamBoard reps={board.reps} pickupDays={(board as BoardResponse & { pickup_days?: number }).pickup_days} oncover={(id) => open(id, 'cover')} onmove={(id) => open(id, 'move')} />
 <CoverList covers={data.covers} onchanged={changed} />
 
@@ -103,3 +127,10 @@
 {#if leaving}
 	<HandOverDialog bind:open={moveOpen} {leaving} {owned} reps={data.reps} onsaved={changed} />
 {/if}
+
+<style>
+	.warn {
+		margin: 0 0 var(--space-3);
+		color: var(--warning);
+	}
+</style>

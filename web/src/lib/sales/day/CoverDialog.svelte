@@ -11,6 +11,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { nobodyElseText, sameMarket } from './team';
 	import type { RepView } from './types';
 
 	let { open = $bindable(false), covered, reps, onsaved }: {
@@ -26,7 +27,7 @@
 	let message = $state('');
 	let attempt = $state(0);
 	const mutator = createMutator();
-	const others = $derived(reps.filter((r) => r.user_id !== covered.user_id));
+	const others = $derived(sameMarket(reps, covered));
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
@@ -49,6 +50,7 @@
 				invalidate: false,
 				messages: {
 					same_rep: 'A rep cannot cover for themself.',
+					other_market: 'Cover must come from the same market.',
 					dates_invalid: 'The last day must be on or after the first, within a year.'
 				},
 				onOk: async () => {
@@ -65,6 +67,7 @@
 <Dialog bind:open title="Cover for {covered.name}" description="Their leads stay theirs. The leads due come back to them after the last day.">
 	<form class="ui-form" onsubmit={save} novalidate>
 		<FormMessage {message} {attempt} />
+		{#if others.length === 0}<p data-testid="cover-nobody">{nobodyElseText(covered.market)}</p>{/if}
 		<Field label="Who covers">
 			{#snippet children(a)}<Select bind:value={covering} placeholder="Choose a rep" options={others.map((r) => ({ value: r.user_id, label: r.name }))} testid="cover-by" {...a.kit} />{/snippet}
 		</Field>

@@ -1,4 +1,42 @@
 /** Words and checks for a rep's day settings. */
+import { marketLabel, marketOfCountry, type Market } from '../market';
+
+/** The dialog's Market choice: nothing chosen yet, a market, or none (no hand-out). */
+export type MarketChoice = Market | 'none' | '';
+
+/** Where the choice starts: the saved market; the sales manager and Admins may have none. */
+export function marketChoice(r: { market?: Market | null; is_lead?: boolean }): MarketChoice {
+	return r.market ?? (r.is_lead ? 'none' : '');
+}
+
+/** An SDR must work a market: what Save says, or '' when the choice is fine. */
+export function marketProblem(choice: MarketChoice, isLead: boolean): string {
+	return choice === '' || (choice === 'none' && !isLead) ? "Choose the SDR's market." : '';
+}
+
+/** Lead preferences narrow only within the market: the chosen countries that still fit. */
+export function keepCountries(choice: MarketChoice, countries: string[]): string[] {
+	if (choice !== 'india' && choice !== 'international') return countries;
+	return countries.filter((c) => marketOfCountry(c) === choice);
+}
+
+/** The toast after a save; says so when fresh leads went back to the old market's pool. */
+export function daySavedText(name: string, before: Market | null | undefined, returned: number): string {
+	const saved = `${name}'s day saved`;
+	if (returned <= 0 || !before) return saved;
+	const leads = returned === 1 ? '1 fresh lead' : `${returned} fresh leads`;
+	return `${saved}. ${leads} went back to the ${marketLabel(before)} pool.`;
+}
+
+export const DAY_MESSAGES: Record<string, string> = {
+	target_out_of_range: 'The target must be between 1 and 500.',
+	working_days_invalid: 'Choose at least one working day.',
+	time_zone_invalid: 'Use a time zone such as Asia/Kolkata or Europe/London.',
+	away_dates_invalid: 'Each away period must end on or after its first day.',
+	market_required: "Choose the SDR's market.",
+	country_not_in_market: "A country in Lead preferences is not in the SDR's market.",
+	list_not_in_market: "A list in Lead preferences is not in the SDR's market."
+};
 
 export const WEEKDAYS: [number, string, string][] = [
 	[1, 'Mon', 'Monday'],

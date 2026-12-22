@@ -3,8 +3,8 @@
 	 * Sales settings section: the follow-ups (the sales lead, Dec 2026). How many hours "Later
 	 * today" puts a call-back ahead and the WhatsApp template sent after an email with files (the
 	 * Brochure template's PDF, 17 Dec). Who closes deals after a meeting is a per-person setting
-	 * and is chosen in Settings > Team (UX review 7.7); this form sends the saved closer back
-	 * unchanged.
+	 * (one per market) and is chosen in Settings > Team (UX review 7.7); this form sends the saved
+	 * closers back unchanged.
 	 */
 	import { api, sendJson } from '$lib/api/client';
 	import SettingRow from './settings/SettingRow.svelte';
@@ -20,6 +20,7 @@
 		later_today_hours: number;
 		whatsapp_template: string;
 		closer_id: string | null;
+		international_closer_id?: string | null;
 	}
 	interface Template {
 		name: string;
@@ -30,6 +31,7 @@
 	let hours = $state(3);
 	let template = $state('');
 	let closer = $state(NOBODY);
+	let abroadCloser = $state(NOBODY);
 	let templates = $state<Template[]>([]);
 	let loaded = $state(false);
 	let failed = $state(false);
@@ -42,6 +44,7 @@
 		hours = s.later_today_hours;
 		template = s.whatsapp_template;
 		closer = s.closer_id ?? NOBODY;
+		abroadCloser = s.international_closer_id ?? NOBODY;
 		baseline = snapshot(values());
 	}
 
@@ -81,7 +84,12 @@
 			attempt++;
 			return false;
 		}
-		const body = { later_today_hours: Number(hours), whatsapp_template: template, closer_id: closerBody(closer) };
+		const body = {
+			later_today_hours: Number(hours),
+			whatsapp_template: template,
+			closer_id: closerBody(closer),
+			international_closer_id: closerBody(abroadCloser)
+		};
 		const result = await mutator.run<Settings>(() => sendJson(fetch, 'PUT', '/api/sales/settings/follow-ups', body), {
 			done: 'Follow-up settings saved',
 			invalidate: false,

@@ -27,7 +27,7 @@ export function takesLine(p: Who): string {
 	return p.role_area === 'sales' ? 'Takes leads (by role)' : '';
 }
 
-/** The closer line under the team: "Closer after a meeting: Nobody." */
-export function closerLine(name: string | null): string {
-	return `Closer after a meeting: ${name ?? 'nobody'}.`;
+/** The closer line under the team, one closer per market. */
+export function closerLine(india: string | null, international: string | null): string {
+	return `Closer after a meeting: India ${india ?? 'nobody'}, International ${international ?? 'nobody'}.`;
 }

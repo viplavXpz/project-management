@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
+import { groupByMarket, misfitLine, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -100,5 +100,33 @@ describe('the Check column says why (screen review 09, Team 1)', () => {
 		expect(lastCallText('2026-12-01T11:48:00Z', now)).toBe('12 min ago');
 		expect(lastCallText('2026-11-30T09:00:00Z', now)).toBe('yesterday');
 		expect(lastCallText(null, now)).toBe('');
+	});
+});
+
+describe('the board by market', () => {
+	const reps = [
+		{ name: 'Ravi', market: 'india' as const, is_lead: false },
+		{ name: 'Tom', market: 'international' as const, is_lead: false },
+		{ name: 'Lata', market: null, is_lead: true },
+		{ name: 'Rina', market: 'india' as const, is_lead: false },
+		{ name: 'New', market: null, is_lead: false }
+	];
+
+	it('groups India, International, then no market, keeping the order inside', () => {
+		expect(groupByMarket(reps).map((g) => [g.label, g.reps.map((r) => r.name)])).toEqual([
+			['India', ['Ravi', 'Rina']],
+			['International', ['Tom']],
+			['No market', ['Lata', 'New']]
+		]);
+		expect(groupByMarket(reps.slice(0, 1))).toHaveLength(1);
+	});
+
+	it('warns only about SDRs with no market', () => {
+		expect(sdrsWithoutMarket(reps).map((r) => r.name)).toEqual(['New']);
+	});
+
+	it('counts the leads outside their market', () => {
+		expect(misfitLine(1)).toBe('1 lead has a number or country outside its market.');
+		expect(misfitLine(12)).toBe('12 leads have a number or country outside their market.');
 	});
 });

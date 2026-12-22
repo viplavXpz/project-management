@@ -6,7 +6,7 @@
 	 * `edit(rep)`), so every per-person setting sits on one page (UX review 7.7). The dialog's
 	 * Save saves that rep's day at once (ruling 1.2: a list page).
 	 */
-	import { sendJson } from '$lib/api/client';
+	import { api, sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -15,9 +15,21 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { countriesFor, marketOptions, repWithMarket } from '../market';
 	import Combobox from '$lib/ui/Combobox.svelte';
-	import { WEEKDAYS, countryChoices, repLine } from './repday';
+	import {
+		DAY_MESSAGES,
+		WEEKDAYS,
+		countryChoices,
+		daySavedText,
+		keepCountries,
+		marketChoice,
+		marketProblem,
+		repLine,
+		type MarketChoice
+	} from './repday';
 	import type { RepView } from './types';
+	import type { components } from '$lib/api/schema';
 
 	let { reps, onchanged, showList = true }: { reps: RepView[]; onchanged: () => void | Promise<void>; showList?: boolean } = $props();
 
@@ -32,7 +44,10 @@
 	let days = $state<number[]>([]);
 	let zone = $state('');
 	let countries = $state<string[]>([]);
-	const countryList = $derived(countryChoices(editing?.takes.countries ?? []));
+	let market = $state<MarketChoice>('');
+	const countryList = $derived(
+		countriesFor(market === 'none' || market === '' ? null : market, countryChoices(editing?.takes.countries ?? []))
+	);
 	let away = $state<{ from: string; to: string }[]>([]);
 	let awayFrom = $state('');
 	let awayTo = $state('');
@@ -43,11 +58,30 @@
 		days = [...r.day.working_days];
 		zone = r.day.time_zone;
 		countries = [...r.takes.countries];
+		market = marketChoice(r);
 		away = r.away.map((a) => ({ ...a }));
 		awayFrom = '';
 		awayTo = '';
 		message = '';
 		editOpen = true;
+	}
+
+	function chooseMarket(m: MarketChoice) {
+		market = m;
+		countries = keepCountries(m, countries);
+	}
+
+	/** The lists in Lead preferences that are in the market; as they are when it cannot be read. */
+	async function listsIn(ids: string[]): Promise<string[]> {
+		if (ids.length === 0 || (market !== 'india' && market !== 'international')) return ids;
+		try {
+			const res = await api(fetch, '/api/sales/lists');
+			if (!res.ok) return ids;
+			const lists = ((await res.json()) as { items: { id: string; market: string }[] }).items;
+			return ids.filter((id) => lists.find((l) => l.id === id)?.market !== (market === 'india' ? 'international' : 'india'));
+		} catch {
+			return ids;
+		}
 	}
 
 	function addAway() {
@@ -61,20 +95,27 @@
 		event.preventDefault();
 		if (!editing) return;
 		const r = editing;
+		const problem = marketProblem(market, r.is_lead);
+		if (problem) {
+			message = problem;
+			attempt++;
+			return;
+		}
 		const body = {
+			market: market === 'none' ? null : market,
 			day: { target: Number(target), working_days: [...days].sort((a, b) => a - b), time_zone: zone.trim() },
-			takes: { ...r.takes, countries: [...countries] },
+			takes: {
+				...r.takes,
+				countries: [...countries],
+				list_ids: market === r.market ? r.takes.list_ids : await listsIn(r.takes.list_ids)
+			},
 			away
 		};
-		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/sales/reps/${r.user_id}/day`, body), {
-			done: `${r.name}'s day saved`,
+		type Saved = components['schemas']['RepDaySaved'];
+		const result = await mutator.run<Saved>(() => sendJson(fetch, 'PUT', `/api/sales/reps/${r.user_id}/day`, body), {
+			done: (d) => daySavedText(r.name, r.market, d?.returned_to_pool ?? 0),
 			invalidate: false,
-			messages: {
-				target_out_of_range: 'The target must be between 1 and 500.',
-				working_days_invalid: 'Choose at least one working day.',
-				time_zone_invalid: 'Use a time zone such as Asia/Kolkata or Europe/London.',
-				away_dates_invalid: 'Each away period must end on or after its first day.'
-			},
+			messages: DAY_MESSAGES,
 			onOk: async () => {
 				editOpen = false;
 				await onchanged();
@@ -107,6 +148,21 @@
 <Dialog bind:open={editOpen} title={editing ? `${editing.name}'s day` : 'Rep day'} size="lg">
 	<form class="ui-form" onsubmit={save} novalidate>
 		<FormMessage {message} {attempt} />
+		<fieldset class="days checks">
+			<legend>Market</legend>
+			{#each marketOptions() as o (o.value)}
+				<label class="check">
+					<input type="radio" name="rep-market" checked={market === o.value} onchange={() => chooseMarket(o.value)} />
+					{o.label}
+				</label>
+			{/each}
+			{#if editing?.is_lead}
+				<label class="check">
+					<input type="radio" name="rep-market" checked={market === 'none'} onchange={() => chooseMarket('none')} />
+					None: no hand-out
+				</label>
+			{/if}
+		</fieldset>
 		<Field label="Leads to call a day" width="date">
 			{#snippet children(a)}<input class="input" type="number" min="1" max="500" bind:value={target} {...a.input} data-testid="rep-target" />{/snippet}
 		</Field>
