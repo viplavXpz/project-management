@@ -14,7 +14,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { isDirty, snapshot } from './settings/dirty';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { NOBODY, closerBody, hoursProblem, templateOptions } from './followups';
+	import { BOTH_ONLY, NOBODY, TEMPLATE_MUST_BE_BOTH, closerBody, hoursProblem, templateOptions } from './followups';
 
 	interface Settings {
 		later_today_hours: number;
@@ -26,6 +26,7 @@
 		name: string;
 		label: string;
 		active: boolean;
+		market?: 'india' | 'international' | 'both';
 	}
 
 	let hours = $state(3);
@@ -96,6 +97,7 @@
 			messages: {
 				later_today_out_of_range: 'Use 1 to 8 hours.',
 				unknown_template: 'Choose a WhatsApp template that is switched on.',
+				template_must_be_both: TEMPLATE_MUST_BE_BOTH,
 				closer_not_in_sales: 'Choose someone who works in sales.'
 			},
 			onOk: (data) => {
@@ -118,7 +120,7 @@
 			<SettingRow label="“Later today” calls back after this many hours" hint="1 to 8. Past the rep's working hours, it is the next working morning.">
 				{#snippet children(a)}<UnitBox unit={Number(hours) === 1 ? 'hour' : 'hours'} min={1} max={8} bind:value={hours} {...a.input} data-testid="later-today-hours" />{/snippet}
 			</SettingRow>
-			<SettingRow label="WhatsApp sent after an email with files" hint="Such as the Brochure template with its PDF. The rep sends it with one click.">
+			<SettingRow label="WhatsApp sent after an email with files" hint="Such as the Brochure template with its PDF. The rep sends it with one click. {BOTH_ONLY}">
 				{#snippet children(a)}<Select bind:value={template} options={templateOptions(templates, template)} {...a.kit} testid="follow-up-template" />{/snippet}
 			</SettingRow>
 			<FormMessage {message} {attempt} />

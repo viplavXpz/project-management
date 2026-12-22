@@ -62,11 +62,20 @@ export function closerOptions(people: { user_id: string; name: string; is_lead?:
 
 /** The templates to choose the follow-up from: the active ones, and the chosen one even when it
  *  has been switched off since (so the screen shows what is set). */
-export function templateOptions(templates: { name: string; label: string; active: boolean }[], chosen: string): Option[] {
+export function templateOptions(templates: { name: string; label: string; active: boolean; market?: string | null }[], chosen: string): Option[] {
+	// Only templates for both markets (22 Dec 2026): the follow-up goes to every lead. One saved
+	// before that stays listed, said so, until another is chosen.
+	const both = (t: { market?: string | null }) => !t.market || t.market === 'both';
 	return templates
-		.filter((t) => t.active || t.name === chosen)
-		.map((t) => ({ value: t.name, label: t.active ? t.label : `${t.label} (switched off)` }));
+		.filter((t) => (t.active && both(t)) || t.name === chosen)
+		.map((t) => ({ value: t.name, label: !t.active ? `${t.label} (switched off)` : !both(t) ? `${t.label} (one market only)` : t.label }));
 }
+
+/** Said under a template picker in Settings: only templates marked Both are offered. */
+export const BOTH_ONLY = 'Only templates marked Both are offered: this goes to leads of both markets.';
+
+/** The refusal of a template marked for one market only. */
+export const TEMPLATE_MUST_BE_BOTH = 'Choose a template marked Both: this one is for one market only.';
 
 /** "Meeting booked by Ravi Rep" once the lead went to the closer; empty otherwise. */
 export function sdrText(p: { sdr_name?: string | null }): string {

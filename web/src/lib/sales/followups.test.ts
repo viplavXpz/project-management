@@ -100,6 +100,14 @@ describe('follow-up settings', () => {
 		];
 		expect(templateOptions(t, 'intro').map((o) => o.value)).toEqual(['intro', 'cgi_call_followup']);
 		expect(templateOptions(t, 'old')).toContainEqual({ value: 'old', label: 'Old (switched off)' });
+		// Only Both templates are offered; one saved for one market stays, said so.
+		const m = [
+			{ name: 'both', label: 'Both', active: true, market: 'both' },
+			{ name: 'in', label: 'India only', active: true, market: 'india' },
+			{ name: 'plain', label: 'Plain', active: true }
+		];
+		expect(templateOptions(m, 'plain').map((o) => o.value)).toEqual(['both', 'plain']);
+		expect(templateOptions(m, 'in')).toContainEqual({ value: 'in', label: 'India only (one market only)' });
 	});
 });
 
