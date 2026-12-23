@@ -126,6 +126,8 @@ export interface LeadCompany {
 }
 
 export interface PersonDetail extends PersonItem {
+	/** Only in the answer to a status change: it closed the lead as No number found (no mobile). */
+	closed_no_mobile?: boolean;
 	/** The lead's own time zone (IANA), by Today's rule (22 Dec 2026). */
 	zone?: string;
 	/** Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then). Null
@@ -148,7 +150,11 @@ export interface PersonDetail extends PersonItem {
 	lead_category: string | null;
 	list_name: string | null;
 	updated_at: string;
+	/** The numbers a rep may see: never a landline, toll-free or company number (the owner,
+	 *  23 Dec: those are kept so the lead is found by them, but hidden). */
 	phones: PhoneView[];
+	/** How many such hidden numbers the lead has. Absent from an older API. */
+	hidden_phones?: number;
 	colleagues: Colleague[];
 	counts: { calls: number };
 	/** The switched-on "Brochure" email template, for "Email the brochure" (17 Dec: the brochure
@@ -164,6 +170,8 @@ export interface PersonDetail extends PersonItem {
 	/** "Find numbers and emails" (Apollo): `waiting` while a number is on its way, `none` when
 	 *  Apollo found none (and the lead still has no valid number). */
 	apollo_number?: 'waiting' | 'none' | null;
+	/** Someone who rang us, not yet a lead: taking away their last number leaves them open. */
+	unknown_caller?: boolean;
 	/** The lead page's brief (16 Dec). Optional: an older API sends none of them. */
 	headline?: string | null;
 	/** When the lead was added here. */
@@ -254,6 +262,9 @@ export interface SetStatusBody {
 	waiting_for?: string;
 	/** A status that needs no follow-up: keep (true) or remove (false) the lead's next action. */
 	keep_next_action?: boolean;
+	/** The client's email, saved to the lead with the change (Mail brochure and Meeting scheduled
+	 *  need one, 23 Dec). */
+	email?: string;
 }
 
 /** What the wrap-up answers. */
@@ -267,4 +278,6 @@ export interface WrapUpResult {
 	/** The follow-up after the call ("Later today" chose it), on the rep's clock. */
 	follow_up_on?: string | null;
 	follow_up_time?: string | null;
+	/** The lead has no mobile number, so this outcome closed it as No number found. */
+	closed_no_mobile?: boolean;
 }

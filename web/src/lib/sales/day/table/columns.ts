@@ -1,14 +1,18 @@
 /**
  * The columns of Today's table (sales tables, Lane E; contract 1.3): Lane C's People columns
  * (`peopleColumns`, the same ids, kinds, filters and rights), made unsortable (Today keeps its own
- * order), with Today's own default set and Why now. The Call button is not a column: `DataTable`
- * draws it last, outside the view. A Today row has the People row's fields, so the People column
+ * order), with Today's own default set. The Call button is not a column: `DataTable` draws it
+ * last, outside the view. A Today row has the People row's fields, so the People column
  * definitions read it as they read a person.
+ *
+ * Why now is gone (the owner's rule C, 23 Dec 2026): Status stands in its place, and the reason
+ * ("2 days late", "15:30", "try 2 of 5") is a muted second line under the lead's name
+ * (`reasonLine`). A saved view that still names `why_now` opens with Status (`renamedColumn`).
  */
 import { dayAndClock } from '$lib/format';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import { type PersonRow, type PeopleContext, peopleColumns } from '$lib/sales/people/table/columns';
-import { showTheirTime, splitCalls } from '../today';
+import { showTheirTime, splitCalls, todayStatus } from '../today';
 import { waitingWords } from '$lib/sales/people/next-action';
 import type { TodayRow } from './rows';
 
@@ -21,11 +25,15 @@ export function whyNow(reason: string): string {
 	return [word, splitCalls(covering ?? '').rest, calls].filter(Boolean).join(' · ');
 }
 
-/** The Why now cell (review 8.8): the reason, then what the follow-up is (Email, WhatsApp) and
- *  what it waits for, as the phone's rows say it: "Today · Email · waiting for a reply to my
- *  email". A reply says only itself. */
-export function whyNowCell(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'waiting_for' | 'replied_on'>): string {
-	const parts = [whyNow(r.reason)];
+/** The line under a Today row's name (review 8.8, then rule C of 23 Dec 2026): the reason, then
+ *  what the follow-up is (Email, WhatsApp) and what it waits for, as the phone's rows say it:
+ *  "Today · Email · waiting for a reply to my email". A reply says only itself; a new lead says
+ *  nothing more than its status does ("New lead"), so only who the rep covers for or when it may
+ *  be called is left. A done row says what it was set to ("Called 14:10"). */
+export function reasonLine(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'waiting_for' | 'replied_on'> & { done?: boolean }): string {
+	if (r.done) return r.reason;
+	const said = whyNow(r.reason);
+	const parts = [said === 'New lead' ? '' : said.replace(/^New lead · /, '')];
 	if (!r.replied_on) {
 		if (r.follow_up_action === 'email') parts.push('Email');
 		else if (r.follow_up_action === 'whatsapp') parts.push('WhatsApp');
@@ -33,6 +41,22 @@ export function whyNowCell(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'wa
 		if (w) parts.push(`waiting for ${waitingWords(w)}`);
 	}
 	return parts.filter(Boolean).join(' · ');
+}
+
+/** The column a saved view's old id means now: Why now is Status (23 Dec 2026). */
+export function renamedColumn(id: string): string {
+	return id === 'why_now' ? 'status' : id;
+}
+
+/** A stored view with its old column ids under their new names (Why now is Status, 23 Dec 2026;
+ *  the server says the same, this covers a view read before it did). A column listed twice that
+ *  way is kept once. */
+export function renamed<V extends { columns: { id: string; width?: number }[] }>(view: V): V {
+	const seen = new Set<string>();
+	const columns = view.columns
+		.map((c) => ({ ...c, id: renamedColumn(c.id) }))
+		.filter((c) => !seen.has(c.id) && (seen.add(c.id), true));
+	return { ...view, columns };
 }
 
 /** Their clock, only when it is not the rep's own; "outside working hours" says so. */
@@ -46,31 +70,20 @@ export function followUpText(on: string | null | undefined, time?: string | null
 	return dayAndClock(on, time);
 }
 
-/** The columns a person starts with (screen review 07, ruling 4): who, where, why now and the last
- *  note; Job title and Their time are in Columns. */
-export const DEFAULT_IDS = ['name', 'company', 'why_now', 'last_note'];
+/** The columns a person starts with (screen review 07, ruling 4; rule C of 23 Dec 2026): who
+ *  (with the reason under the name), where, the status and the last note; Job title and Their
+ *  time are in Columns. */
+export const DEFAULT_IDS = ['name', 'company', 'status', 'last_note'];
 
 export function todayColumns(ctx: PeopleContext, mine: () => string): ColumnDef<TodayRow>[] {
 	const people = peopleColumns(ctx) as unknown as ColumnDef<TodayRow>[];
 	const list: ColumnDef<TodayRow>[] = people.map((c) => ({ ...c, sortable: false, defaultShown: DEFAULT_IDS.includes(c.id) }));
-	const why: ColumnDef<TodayRow> = {
-		id: 'why_now',
-		label: 'Why now',
-		kind: 'text',
-		width: 240,
-		minWidth: 100,
-		sortable: false,
-		filterable: false,
-		editable: false,
-		defaultShown: true,
-		field: 'reason',
-		text: (r) => whyNowCell(r)
-	};
-	const at = list.findIndex((c) => c.id === 'last_note');
-	list.splice(at < 0 ? list.length : at, 0, why);
-	return list.map((c) =>
-		c.id === 'their_time' ? { ...c, label: 'Their time', field: 'local_time', text: (r: TodayRow) => theirTime(r, mine()) } : c
-	);
+	return list.map((c) => {
+		if (c.id === 'their_time') return { ...c, label: 'Their time', field: 'local_time', text: (r: TodayRow) => theirTime(r, mine()) };
+		// Where Why now stood (rule C, 23 Dec 2026); a new lead reads "New lead".
+		if (c.id === 'status') return { ...c, text: (r: TodayRow) => todayStatus(r.status, c.text ? c.text(r) : r.status_label || r.status) };
+		return c;
+	});
 }
 
 export type { PersonRow };

@@ -45,25 +45,21 @@ export const previewFile = (f: Fetch, file: File) =>
 export const previewApollo = (f: Fetch, apolloListId: string) =>
 	postJson(f, '/api/sales/imports/preview', { apollo_list_id: apolloListId });
 
-export const recount = (f: Fetch, token: string, mapping: Mapping | null, keepWithoutNumber: boolean) =>
-	postJson(f, `/api/sales/imports/${token}/recount`, {
-		mapping,
-		keep_without_number: keepWithoutNumber
-	});
+/** A row with no mobile is always left out (the owner, 23 Dec): there is no switch to keep it. */
+export const recount = (f: Fetch, token: string, mapping: Mapping | null) =>
+	postJson(f, `/api/sales/imports/${token}/recount`, { mapping });
 
 export const startImport = (
 	f: Fetch,
 	token: string,
 	listName: string,
 	mapping: Mapping | null,
-	keepWithoutNumber: boolean,
 	market: Market
 ) =>
 	postJson(f, '/api/sales/imports', {
 		token,
 		list_name: listName.trim() || null,
 		mapping,
-		keep_without_number: keepWithoutNumber,
 		market
 	});
 

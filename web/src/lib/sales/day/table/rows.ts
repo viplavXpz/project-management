@@ -3,21 +3,17 @@
  *
  * The page keeps reading Today's own answer (`GET /api/sales/today`): its sections in Today's
  * order, then the people called today. Here that answer becomes one flat list of rows, each
- * marked with its section, which `DataTable` draws as group rows ("Next actions due", ...). The
+ * marked with its section, which `DataTable` draws as group rows ("Priority", ...). The
  * order is the server's and is never changed here: there is no sort.
  */
-import { doneLine } from '../today';
+import { HEADINGS, doneLine } from '../today';
 import { toAddress, type View } from '$lib/ui/table/view';
 import type { DoneItem, Today, TodayItem } from '../types';
 
-/** The headings of the groups, as the rep reads them (the server's own labels differ). */
+/** The headings of the groups, as the rep reads them: the queue's (`HEADINGS`; D1, owner 16
+ *  Dec: people who wrote back first; rule B, 23 Dec: Priority and New leads), then Done today. */
 export const SECTION_LABELS: Record<string, string> = {
-	// D1 (owner, 16 Dec): people who wrote back, first.
-	replied: 'Replied',
-	due: 'Next actions due',
-	timed: 'Timed call-backs',
-	retry: 'Try again',
-	fresh: 'Fresh',
+	...HEADINGS,
 	done: 'Done today'
 };
 export const DONE_KEY = 'done';
@@ -138,7 +134,7 @@ export function rowsOf(today: Pick<Today, 'sections'> & { done_today?: DoneItem[
 	return out;
 }
 
-/** "Fresh: the first 100 of 240 are shown." for each section with more people than it lists. */
+/** "New leads: the first 100 of 240 are shown." for each section with more people than it lists. */
 export function moreNotes(sections: { key: string; label: string; total: number; items: unknown[] }[]): string[] {
 	return sections
 		.filter((s) => s.total > s.items.length)

@@ -17,7 +17,7 @@ use super::jobs::ImportJob;
 use super::stage::Staged;
 use super::write::{
     CompanyCache, Ctx, create_person, ensure_company, load_index, lock_imports, map_staged,
-    merge_into,
+    merge_fill, merge_into, settle_merged,
 };
 use crate::sales::{people, timeline};
 
@@ -112,6 +112,10 @@ pub enum ReviewError {
     /// The row's values cannot be saved (answer 422 `cannot_save`): add the lead by hand.
     #[error("cannot save")]
     CannotSave,
+    /// "Add as new" on a row with no mobile (answer 422 `no_mobile`): a lead is never made
+    /// without one (the owner, 23 Dec).
+    #[error("no mobile")]
+    NoMobile,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -182,9 +186,12 @@ pub async fn decide(
     let (new_outcome, person, created) = match decision {
         Decision::Skip => ("skipped", None, false),
         Decision::Create => {
+            if row.main_phone().is_none() {
+                return Err(ReviewError::NoMobile);
+            }
             use sqlx::Connection as _;
             let mut sp = conn.begin().await?;
-            match create_person(&mut sp, &ctx, &mut index, &mut companies, &row, false).await {
+            match create_person(&mut sp, &ctx, &mut index, &mut companies, &row).await {
                 Ok(id) => {
                     sp.commit().await?;
                     ("created", Some(id), true)
@@ -198,9 +205,14 @@ pub async fn decide(
         }
         Decision::Merge => {
             let target = people_ids[0];
-            merge_into(conn, &ctx, &mut index, &mut companies, target, &row).await?;
             if reason == ReviewReason::StatusWouldChange {
+                // The file's status first, then the numbers: a lead left with only office
+                // lines ends NNF, whatever status the file gave it.
+                merge_fill(conn, &ctx, &mut index, &mut companies, target, &row).await?;
                 take_status(conn, actor, target, &row, now).await?;
+                settle_merged(conn, &ctx, &mut index, target).await?;
+            } else {
+                merge_into(conn, &ctx, &mut index, &mut companies, target, &row).await?;
             }
             ("merged", Some(target), false)
         }
@@ -464,7 +476,7 @@ async fn safe_rows(
         };
         let people = index.review_matches(row);
         let still_safe = people == matches
-            && match plan(row, &index, true) {
+            && match plan(row, &index) {
                 Plan::Review(r) => r == ReviewReason::StatusWouldChange,
                 Plan::Merge { person, .. } => people == [person],
                 _ => false,

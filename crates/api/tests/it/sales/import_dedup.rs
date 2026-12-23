@@ -147,14 +147,34 @@ async fn people_without_a_number_are_not_doubled_by_a_second_import(pool: PgPool
         // A switchboard only: it does not say who she is either.
         "Kiran Das,,,Acme Pvt Ltd,,,Owner,+91 20 4000 5555,",
     ]);
-    let first = l.import("nonumber.csv", file, "One", true).await;
-    assert_eq!(first["created"], 2, "{first}");
+    // Rows with no mobile are left out (the owner, 23 Dec)...
+    let first = l.import("nonumber.csv", file, "One", false).await;
+    assert_eq!(
+        (
+            first["created"].as_i64(),
+            first["skipped_no_number"].as_i64()
+        ),
+        (Some(0), Some(2)),
+        "{first}"
+    );
+    // ...but an import before that brought them in as "No number found".
+    let mut c = l.h.db.admin.acquire().await.unwrap();
+    let acme = fx::company(&mut c, l.w.studio, None, "Acme Pvt Ltd")
+        .await
+        .unwrap();
+    fx::person(&mut c, acme, "Nisha Rao", "NNF", None)
+        .await
+        .unwrap();
+    fx::person(&mut c, acme, "Kiran Das", "NNF", Some("+912040005555"))
+        .await
+        .unwrap();
+    drop(c);
     // The same people, their names written a little differently.
     let again = csv(&[
         "Nisha  Rao,,,Acme Pvt. Ltd.,,,Buyer,,",
         "Kiran Das.,,,ACME,,,Owner,+91 20 4000 5555,",
     ]);
-    let second = l.import("nonumber.csv", again, "Two", true).await;
+    let second = l.import("nonumber.csv", again, "Two", false).await;
     assert_eq!(
         (second["created"].as_i64(), second["merged"].as_i64()),
         (Some(0), Some(2)),
@@ -310,8 +330,8 @@ async fn decisions_are_remembered_by_the_next_import_of_the_same_rows(pool: PgPo
     let file = csv(&[
         // The number is Dev's, the name is not: the lead says they are two people.
         "Zed Quartz,98765 00777,,,,,,,",
-        // Not a number: the lead leaves it out.
-        "Badnumber Person,12345,bad@remember.example,,,,,,",
+        // An email that is no email: the lead leaves it out.
+        "Bademail Person,98765 00778,not-an-email,,,,,,",
     ]);
     let v = l.import("remember.csv", file.clone(), "Once", false).await;
     assert_eq!(v["review"], 2, "{v}");
@@ -607,7 +627,8 @@ async fn a_person_at_another_company_in_the_file_waits_for_a_decision(pool: PgPo
         "Anita Rao,,anita@moved.example,Beta Works,,,CEO,,",
         // Only LinkedIn knows him; the status differs too.
         "Ravi Iyer,,ravi@beta.example,Beta Works,in.linkedin.com/in/ravi-iyer/,,CEO,,Not interested",
-        "Meera Nair,,meera@moved.example,Beta Works,,,,,",
+        // A new number of her own: "a new lead" can make her one (a lead needs a mobile).
+        "Meera Nair,98765 00699,meera@moved.example,Beta Works,,,,,",
         // The same company written another way is no move.
         "Nisha Das,,nisha@moved.example,ACME Private Limited,,,Head of Sales,,",
     ]);

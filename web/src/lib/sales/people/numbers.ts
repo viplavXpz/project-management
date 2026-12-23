@@ -16,6 +16,40 @@ export function numberEditItems(
 	];
 }
 
+/** Beside the numbers, when the lead has numbers we hide (the owner, 23 Dec): landlines,
+ *  toll-free and company numbers are kept so the lead is found by them, never shown or called.
+ *  Short, so it never squeezes the name ([`HIDDEN_WHY`] is its tooltip). */
+export function hiddenLine(hidden: number | null | undefined): string {
+	if (!hidden) return '';
+	return hidden === 1 ? '1 office number hidden' : `${hidden} office numbers hidden`;
+}
+
+/** Why they are hidden, in full. */
+export const HIDDEN_WHY = 'Landline, toll-free and company numbers are hidden: they cannot be called.';
+
+/** Where the lead stands, for what removing a number does to it. */
+export interface RemoveContext {
+	lane: string;
+	/** Someone who rang us, not yet a lead. */
+	unknownCaller?: boolean;
+	/** "waiting" while Apollo's numbers are on their way. */
+	apolloNumber?: string | null;
+}
+
+/** What "Remove the number…" asks. Removing the last number we can show closes an open lead as
+ *  No number found (the owner, 23 Dec), so the question says so first; as the server rules, a
+ *  lead in a meeting, a closed one, an unknown caller and one waiting for Apollo's numbers stay
+ *  as they are. */
+export function removeBody(id: string, phones: PhoneRef[], at: RemoveContext): string {
+	const rest = phones.filter((p) => p.id !== id);
+	const closes = at.lane === 'working' && !at.unknownCaller && at.apolloNumber !== 'waiting';
+	if (rest.length === 0 && closes) {
+		return 'It is the lead’s last number, so the lead closes as No number found. Calls already made keep it.';
+	}
+	const wasMain = phones.find((p) => p.id === id)?.is_main;
+	return wasMain && rest.length > 0 ? 'Another number becomes the main one.' : 'Calls already made keep it.';
+}
+
 /** The zones to choose from: every zone the browser knows, India and the person's own included. */
 export function zoneOptions(current: string | null | undefined): Option[] {
 	return zoneNames(current ?? 'Asia/Kolkata', null).map((z) => ({ value: z, label: z }));

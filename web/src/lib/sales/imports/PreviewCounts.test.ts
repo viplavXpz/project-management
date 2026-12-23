@@ -4,10 +4,10 @@ import { countsSentence, percent, resultLines, undoText } from './counts';
 describe('what a preview says', () => {
 	it('the_sentence_of_the_four_counts', () => {
 		expect(countsSentence({ new: 1240, repeats: 86, no_number: 31, review: 12 })).toBe(
-			'1,240 new, 86 already here, 31 without a number, 12 to review'
+			'1,240 new, 86 already here, 31 skipped (no mobile), 12 to review'
 		);
 		expect(countsSentence({ new: 0, repeats: 0, no_number: 0, review: 0 })).toBe(
-			'0 new, 0 already here, 0 without a number, 0 to review'
+			'0 new, 0 already here, 0 skipped (no mobile), 0 to review'
 		);
 	});
 
@@ -17,7 +17,6 @@ describe('what a preview says', () => {
 		).toEqual([
 			'1,240 added',
 			'0 already here and updated',
-			'31 left out for having no number',
 			'12 waiting for you'
 		]);
 		expect(

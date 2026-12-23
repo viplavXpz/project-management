@@ -58,7 +58,8 @@ impl Change {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LeftOut {
-    /// `not_yours`, `already_so` or `needs_date`.
+    /// `not_yours`, `already_so`, `needs_date` or `needs_email` (Mail brochure or Meeting
+    /// scheduled on a lead with no email: set one by one, with the email).
     pub reason: &'static str,
     pub count: usize,
 }
@@ -113,13 +114,15 @@ struct Row {
     parked_at: Option<DateTime<Utc>>,
     list_id: Option<Uuid>,
     owner_id: Option<Uuid>,
+    /// The client's email is missing (`app.sales_email_missing`).
+    email_missing: bool,
 }
 
 async fn load_rows(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Row>, sqlx::Error> {
     sqlx::query_as(
         "select id, status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
                 meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, list_id, \
-                owner_id \
+                owner_id, app.sales_email_missing(email, email_bounced) as email_missing \
          from app.sales_people where id = any($1) order by id for update",
     )
     .bind(ids)
@@ -265,6 +268,7 @@ pub async fn apply(
 
     let mut already = 0usize;
     let mut needs_date = 0usize;
+    let mut needs_email = 0usize;
     let mut todo: Vec<&Row> = Vec::new();
 
     // The whole-request rules first: they do not depend on the person (a status needing a
@@ -313,6 +317,10 @@ pub async fn apply(
                     && (w.lost_reason.is_none() || w.lost_reason == r.lost_reason);
                 if same {
                     already += 1;
+                } else if r.email_missing && domain::sales::email::needs_email(&w.code) {
+                    // Mail brochure and Meeting scheduled need the client's email (owner's
+                    // decision, 23 Dec): such a lead is left out and counted, the rest change.
+                    needs_email += 1;
                 } else {
                     todo.push(r);
                 }
@@ -353,6 +361,7 @@ pub async fn apply(
             ("not_yours", not_yours),
             ("already_so", already),
             ("needs_date", needs_date),
+            ("needs_email", needs_email),
         ]),
         undo_id: None,
         undo_until: None,
@@ -417,9 +426,17 @@ pub async fn apply(
         let person = SalesPersonId(r.id);
         match change {
             Change::Status(req) => {
-                let change = change_status(conn, actor.user, person, req, now).await?;
+                // An email is one lead's: never written to many at once.
+                let req = SetStatus {
+                    email: None,
+                    ..req.clone()
+                };
+                let change = change_status(conn, actor.user, person, &req, now).await?;
                 // A change of many at once is no call with anyone (My numbers).
                 people::mark_no_call(conn, change.timeline_id).await?;
+                // To an untouched status with only office lines: the no-mobile rule closes it.
+                crate::sales::crm::numbers::settle(conn, Some(actor.user), person, false, now)
+                    .await?;
                 written.insert(r.id);
             }
             Change::FollowUp { on, time } => {
@@ -449,6 +466,7 @@ pub async fn apply(
             ("not_yours", not_yours + not_writable),
             ("already_so", already),
             ("needs_date", needs_date),
+            ("needs_email", needs_email),
         ];
         counts.retain(|(_, n)| *n > 0);
         outcome.left_out = summarize(&counts);
@@ -691,6 +709,8 @@ pub async fn undo(
                         },
                     )
                     .await?;
+                    crate::sales::crm::numbers::settle(conn, Some(actor.user), person, false, now)
+                        .await?;
                     restored += 1;
                 } else if let Some(f) = &p.follow_up {
                     write::set_follow_up(conn, actor.user, person, f.on, f.time, now).await?;

@@ -69,9 +69,12 @@ async function callAnswered(page: Page) {
 	await form(page).getByTestId('toggle-connected').click();
 }
 
-/** What a chosen status still needs: a day for the next action, or the meeting's day and time. */
+/** What a chosen status still needs: a day for the next action, the meeting's day and time, or
+ *  the client's email (Mail brochure and Meeting scheduled on a lead with none, 23 Dec). */
 async function fillDetails(page: Page) {
 	const f0 = form(page);
+	const email = f0.getByTestId('outcome-email-input');
+	if (await email.isVisible()) await email.fill('client@example.test');
 	const tomorrow = f0.getByTestId('chip-Tomorrow');
 	if (await tomorrow.isVisible()) await tomorrow.click();
 	const time = f0.getByTestId('meeting-time');
@@ -244,7 +247,7 @@ test('Change an outcome from Activity: the form opens with it and saves the new 
 
 test('Book a meeting at an odd hour (Book anyway), move it, and cancel it', async ({ page, request }) => {
 	const p = mine()[2];
-	// The lead is invited by email: it needs an address (else Book asks to book without inviting).
+	// The lead is invited by email: it needs an address (else Book asks for one first).
 	const addr = await request.post(`${API}/api/dev/sales/google`, { data: { set_email: { person_id: p.id, email: 'priya.nair@brightleaf.example' } } });
 	expect(addr.status(), await addr.text()).toBe(200);
 	await signInAs(page, f.rep_a.email);

@@ -267,7 +267,7 @@ async fn pool(
            and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
            and not p.unknown_caller \
            and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid) \
+                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
          order by coalesce(l.priority, 2147483647), p.lead_date nulls last, p.id \
          limit $2 \
          for update of p skip locked",
@@ -317,7 +317,7 @@ async fn pool_has(
            and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
            and not p.unknown_caller \
            and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid) \
+                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
            and (cardinality($3::text[]) = 0 \
                 or lower(btrim(coalesce(p.country, c.country)::text)) = any($3)) \
            and (cardinality($4::text[]) = 0 or lower(btrim(s.segment)) = any($4)) \

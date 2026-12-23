@@ -82,6 +82,21 @@
 	// The banner: an outcome waits and this page is not its lead (Today has its own line).
 	const pending = $derived(wrapUp.pending);
 	const leadHref = $derived(pending ? `/sales/people/${pending.personId}` : '');
+	/** The banner's height and its gap on `<html>` (`--wrapup-space`), so the needs-email card in
+	 *  the same corner stands above it, however many lines it takes (UI review, 23 Dec). */
+	function room(node: HTMLElement) {
+		const root = document.documentElement;
+		const write = () => root.style.setProperty('--wrapup-space', `${Math.ceil(node.getBoundingClientRect().height) + 8}px`);
+		const sizes = new ResizeObserver(write);
+		sizes.observe(node);
+		write();
+		return {
+			destroy() {
+				sizes.disconnect();
+				root.style.removeProperty('--wrapup-space');
+			}
+		};
+	}
 	const shown = $derived(
 		ready &&
 			pending !== null &&
@@ -92,7 +107,7 @@
 </script>
 
 {#if shown && pending}
-	<p class="waiting" role="status" data-testid="wrapup-banner">
+	<p class="waiting" role="status" use:room data-testid="wrapup-banner">
 		{pending.name ? `Your call to ${pending.name} is not logged yet.` : 'A call is not logged yet.'}
 		<a href={leadHref} data-testid="wrapup-banner-open">Log it now</a>
 	</p>
@@ -110,6 +125,9 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1) var(--space-3);
+		/* Its own width, not what is left right of the middle (on a phone it was squeezed into three
+		   lines, UI review 23 Dec). */
+		width: max-content;
 		max-width: min(36rem, calc(100vw - 2 * var(--space-4)));
 		margin: 0;
 		padding: var(--space-2) var(--space-4);

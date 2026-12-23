@@ -55,6 +55,100 @@ pub fn parse_phone(raw: &str, default_country: Option<&str>) -> Result<Phone, Ph
     })
 }
 
+/// What kind of line a stored number is (migration 0137): what decides whether reps may call it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneKind {
+    /// A mobile, or a number the plan does not tell from one (US and Canada).
+    Mobile,
+    /// A fixed line: an Indian STD number, a UK or UAE landline.
+    Landline,
+    /// 1800 in India, and the like elsewhere.
+    TollFree,
+    /// 1860 in India, and the like elsewhere.
+    SharedCost,
+    Premium,
+    /// The company's number (Apollo's work_hq, corporate or the organisation's switchboard, the
+    /// import's "Corporate Ph no"), even when it is a mobile.
+    Corporate,
+    /// Anything else: valid but of no known kind (callable), a pager, a VoIP or personal number
+    /// (not callable), or a number that is not a number at all.
+    Other,
+}
+
+impl PhoneKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PhoneKind::Mobile => "mobile",
+            PhoneKind::Landline => "landline",
+            PhoneKind::TollFree => "toll_free",
+            PhoneKind::SharedCost => "shared_cost",
+            PhoneKind::Premium => "premium",
+            PhoneKind::Corporate => "corporate",
+            PhoneKind::Other => "other",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<PhoneKind> {
+        Some(match s {
+            "mobile" => PhoneKind::Mobile,
+            "landline" => PhoneKind::Landline,
+            "toll_free" => PhoneKind::TollFree,
+            "shared_cost" => PhoneKind::SharedCost,
+            "premium" => PhoneKind::Premium,
+            "corporate" => PhoneKind::Corporate,
+            "other" => PhoneKind::Other,
+            _ => return None,
+        })
+    }
+}
+
+/// A stored number's kind and whether a rep may call it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhoneClass {
+    pub kind: PhoneKind,
+    /// A rep may call it, WhatsApp it, and it may be the main number.
+    pub usable: bool,
+}
+
+/// Whether a number is worth calling (the owner, 23 Dec): landlines, toll-free, shared-cost and
+/// premium numbers, and every company number, are of no use to us; mobiles are, and so is a
+/// valid number the plan cannot place. The `phonenumber` plan decides, never the first digit:
+/// STD codes start with 6, 7 or 8 too (Bangalore is +91 80). `valid` false: a number that is
+/// not a number, never callable. `corporate`: the number came in as the company's.
+pub fn classify_phone(e164: &str, valid: bool, corporate: bool) -> PhoneClass {
+    let class = |kind, usable| PhoneClass { kind, usable };
+    if !valid {
+        return class(PhoneKind::Other, false);
+    }
+    if corporate {
+        return class(PhoneKind::Corporate, false);
+    }
+    let Ok(n) = phonenumber::parse(None, e164.trim()) else {
+        return class(PhoneKind::Other, true);
+    };
+    use phonenumber::Type;
+    match n.number_type(&phonenumber::metadata::DATABASE) {
+        Type::Mobile | Type::FixedLineOrMobile => class(PhoneKind::Mobile, true),
+        Type::FixedLine => class(PhoneKind::Landline, false),
+        Type::TollFree => class(PhoneKind::TollFree, false),
+        Type::SharedCost => class(PhoneKind::SharedCost, false),
+        Type::PremiumRate => class(PhoneKind::Premium, false),
+        // Not a person's mobile: a UAN is a company's one number for all its lines, a VoIP
+        // number rings a computer or a desk, a pager takes no call, and a "personal number" is a
+        // forwarding number of no one line. The owner wants mobiles only (23 Dec).
+        Type::Uan | Type::Voip | Type::Pager | Type::PersonalNumber => {
+            class(PhoneKind::Other, false)
+        }
+        _ => class(PhoneKind::Other, true),
+    }
+}
+
+/// A valid number in international form that a rep may call (not the company's).
+pub fn is_usable(e164: &str) -> bool {
+    classify_phone(e164, true, false).usable
+}
+
 /// `+44 07911…` → `+447911…`: drop one `0` right after a 1–3 digit country code.
 fn without_trunk_zero(raw: &str) -> Option<String> {
     let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -303,6 +397,86 @@ mod tests {
         let gb = parse_phone("+44 7400 123456", None).unwrap();
         assert_eq!(gb.e164, "+447400123456");
         assert_eq!(gb.country_str(), Some("GB"));
+    }
+
+    #[test]
+    fn mobiles_are_usable_and_office_lines_are_not() {
+        let kind = |raw: &str, country: Option<&str>| {
+            let p = parse_phone(raw, country).unwrap();
+            classify_phone(&p.e164, true, false)
+        };
+        let usable = |k: PhoneKind| PhoneClass {
+            kind: k,
+            usable: true,
+        };
+        let useless = |k: PhoneKind| PhoneClass {
+            kind: k,
+            usable: false,
+        };
+        // An Indian mobile, and one starting with 6.
+        assert_eq!(kind("98765 01234", Some("IN")), usable(PhoneKind::Mobile));
+        assert_eq!(kind("+91 63000 12345", None), usable(PhoneKind::Mobile));
+        // A Bangalore landline: its STD code starts with 8, like a mobile.
+        assert_eq!(kind("+91 80 4123 4567", None), useless(PhoneKind::Landline));
+        assert_eq!(
+            kind("020 2553 1234", Some("IN")),
+            useless(PhoneKind::Landline)
+        );
+        // Toll-free 1800 and shared-cost 1860.
+        assert_eq!(
+            kind("1800 123 4567", Some("IN")),
+            useless(PhoneKind::TollFree)
+        );
+        assert_eq!(
+            kind("1860 123 4567", Some("IN")),
+            useless(PhoneKind::SharedCost)
+        );
+        // A UK landline, a UK mobile, a UAE landline and mobile.
+        assert_eq!(kind("+44 20 7946 0958", None), useless(PhoneKind::Landline));
+        assert_eq!(kind("+44 7400 123456", None), usable(PhoneKind::Mobile));
+        assert_eq!(kind("+971 4 234 5678", None), useless(PhoneKind::Landline));
+        assert_eq!(kind("+971 50 123 4567", None), usable(PhoneKind::Mobile));
+        // A US number: the plan cannot tell a mobile from a landline, so it may be called.
+        assert_eq!(kind("+1 212 555 0100", None), usable(PhoneKind::Mobile));
+    }
+
+    #[test]
+    fn a_company_number_is_never_usable_even_a_mobile() {
+        assert_eq!(
+            classify_phone("+919876501234", true, true),
+            PhoneClass {
+                kind: PhoneKind::Corporate,
+                usable: false
+            }
+        );
+        assert!(is_usable("+919876501234"));
+    }
+
+    #[test]
+    fn a_number_that_is_no_number_is_not_usable() {
+        assert_eq!(
+            classify_phone("12345", false, false),
+            PhoneClass {
+                kind: PhoneKind::Other,
+                usable: false
+            }
+        );
+    }
+
+    #[test]
+    fn kinds_read_back() {
+        for k in [
+            PhoneKind::Mobile,
+            PhoneKind::Landline,
+            PhoneKind::TollFree,
+            PhoneKind::SharedCost,
+            PhoneKind::Premium,
+            PhoneKind::Corporate,
+            PhoneKind::Other,
+        ] {
+            assert_eq!(PhoneKind::parse(k.as_str()), Some(k));
+        }
+        assert_eq!(PhoneKind::parse("fax"), None);
     }
 
     #[test]

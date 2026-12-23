@@ -105,14 +105,36 @@ fn name_first(cols: &mut Vec<ViewColumn>) {
     cols.insert(0, name);
 }
 
+/// The columns with an old id under its new name (Today's `why_now` is `status` since 23 Dec
+/// 2026). An old id whose new column is listed too is left out, so no column is listed twice.
+fn renamed_columns(table: Table, cols: &[ViewColumn]) -> Vec<ViewColumn> {
+    let named: HashSet<&str> = cols
+        .iter()
+        .filter(|c| columns::renamed(table, &c.id).is_none())
+        .map(|c| c.id.as_str())
+        .collect();
+    let mut taken = HashSet::new();
+    cols.iter()
+        .filter_map(|c| match columns::renamed(table, &c.id) {
+            None => Some(c.clone()),
+            Some(new) if named.contains(new) || !taken.insert(new) => None,
+            Some(new) => Some(ViewColumn {
+                id: new.into(),
+                width: c.width,
+            }),
+        })
+        .collect()
+}
+
 /// Check a view for a write: unknown or not-visible columns, a bad width, a sort or filter the
 /// parsers refuse are all refused. `name` is put first when it is missing or elsewhere.
 pub fn check_view(table: Table, sees_all: bool, doc: &ViewDoc) -> Result<ViewDoc, ViewError> {
     if doc.columns.len() > MAX_COLUMNS {
         return Err(refuse(format!("At most {MAX_COLUMNS} columns.")));
     }
+    let cols = renamed_columns(table, &doc.columns);
     let mut seen = HashSet::new();
-    for c in &doc.columns {
+    for c in &cols {
         let Some(col) = columns::find(table, &c.id).filter(|x| x.is_column) else {
             return Err(refuse(format!("'{}' is not a column of this table.", c.id)));
         };
@@ -138,7 +160,7 @@ pub fn check_view(table: Table, sees_all: bool, doc: &ViewDoc) -> Result<ViewDoc
         }
     };
     filter::parse_filters(table, sees_all, &doc.filters).map_err(|e| refuse(e.message))?;
-    let mut columns = doc.columns.clone();
+    let mut columns = cols;
     name_first(&mut columns);
     Ok(ViewDoc {
         columns,
@@ -189,7 +211,10 @@ pub fn clean_view(
     let mut out = Vec::new();
     let mut cols: Vec<ViewColumn> = Vec::new();
     let mut seen = HashSet::new();
-    for c in doc.columns.iter().take(MAX_COLUMNS) {
+    for c in renamed_columns(table, &doc.columns)
+        .iter()
+        .take(MAX_COLUMNS)
+    {
         match columns::find(table, &c.id).filter(|x| x.is_column) {
             None => out.push(dropped("column", &c.id, "unknown_column")),
             Some(col) if !columns::visible(&col, sees_all) => {
@@ -333,14 +358,39 @@ mod tests {
         };
         assert!(check_view(t, true, &d).is_err());
         assert!(check_view(Table::Today, true, &doc(&["name"], Some("name:asc"), &[])).is_err());
-        assert!(
-            check_view(
-                Table::Today,
-                true,
-                &doc(&["name", "why_now"], None, &["tries:gte:1"])
-            )
-            .is_ok()
+        // Why now is Status now (23 Dec 2026): an older view still saves, under the new id.
+        let saved = check_view(
+            Table::Today,
+            true,
+            &doc(&["name", "why_now"], None, &["tries:gte:1"]),
+        )
+        .unwrap();
+        assert_eq!(ids(&saved), ["name", "status"]);
+        let both = check_view(Table::Today, true, &doc(&["why_now", "status"], None, &[])).unwrap();
+        assert_eq!(ids(&both), ["name", "status"]);
+        assert!(check_view(Table::People, true, &doc(&["name", "why_now"], None, &[])).is_err());
+    }
+
+    fn ids(d: &ViewDoc) -> Vec<&str> {
+        d.columns.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_read_shows_why_now_as_status() {
+        let mut d = doc(&["name", "why_now", "last_note"], None, &[]);
+        d.columns[1].width = Some(240);
+        let (clean, dropped) = clean_view(Table::Today, false, &d, &Known::default());
+        assert!(dropped.is_empty(), "{dropped:?}");
+        assert_eq!(ids(&clean), ["name", "status", "last_note"]);
+        assert_eq!(clean.columns[1].width, Some(240));
+        let (clean, dropped) = clean_view(
+            Table::Today,
+            false,
+            &doc(&["name", "status", "why_now"], None, &[]),
+            &Known::default(),
         );
+        assert!(dropped.is_empty());
+        assert_eq!(ids(&clean), ["name", "status"]);
     }
 
     #[test]

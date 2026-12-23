@@ -183,6 +183,7 @@ fn phone_fail(e: PhoneError) -> Fail {
             json!({ "error": "duplicate", "code": "duplicate", "id": id }),
         ),
         PhoneError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        PhoneError::NotMobile => unprocessable("not_a_mobile"),
         PhoneError::Db(d) => d.into(),
     }
 }
@@ -216,6 +217,8 @@ fn status_sentence(code: &str) -> &'static str {
         "follow_up_date_required" => "This status needs a next action day.",
         "meeting_time_required" => "A meeting needs a time.",
         "onboard_instead" => "Company onboarded is set by onboarding the company.",
+        "email_required" => domain::sales::email::EMAIL_REQUIRED,
+        "invalid_email" => domain::sales::email::INVALID_EMAIL,
         _ => "That change could not be made.",
     }
 }
@@ -238,7 +241,7 @@ fn query_of<T>(q: Result<Query<T>, QueryRejection>) -> Result<T, Fail> {
         .map_err(|e| Fail::Api(ApiError::from_serde_message(&e.body_text())))
 }
 
-fn actor_of(p: &Principal) -> Actor {
+pub(crate) fn actor_of(p: &Principal) -> Actor {
     Actor {
         user: p.user_id,
         studio: p.studio_id,
@@ -531,7 +534,11 @@ pub struct PersonDetail {
     pub list_name: Option<String>,
     /// Send back with an edit: a changed person answers `409 stale`.
     pub updated_at: DateTime<Utc>,
+    /// The numbers a rep may see: never a landline, toll-free or company number (kept, hidden:
+    /// the owner, 23 Dec).
     pub phones: Vec<PhoneView>,
+    /// How many such hidden numbers the lead has.
+    pub hidden_phones: u32,
     pub colleagues: Vec<ColleagueView>,
     pub counts: PersonCounts,
     /// The switched-on email template named "Brochure", for "Email the brochure" (17 Dec: the
@@ -541,6 +548,12 @@ pub struct PersonDetail {
     /// ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
     /// number); null otherwise.
     pub apollo_number: Option<String>,
+    /// Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number
+    /// does not close them.
+    pub unknown_caller: bool,
+    /// Only in the answer to a status change: the lead has no mobile number, so the change closed
+    /// it as No number found. False everywhere else.
+    pub closed_no_mobile: bool,
     /// The person's own one-line summary (Apollo's headline).
     pub headline: Option<String>,
     /// When the lead was added here.
@@ -634,6 +647,12 @@ async fn person_detail(
     detail.brochure_template_id = db::sales::google::templates::brochure_template_id(c).await?;
     detail.apollo_number =
         db::sales::imports::apollo_fetch::number_wait(c, id.as_uuid(), now).await?;
+    detail.unknown_caller =
+        sqlx::query_scalar("select unknown_caller from app.sales_people where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?
+            .unwrap_or(false);
     detail.last_call = list::last_call(c, id).await?.map(|k| LastCallView {
         at: k.at,
         connected: k.connected,
@@ -747,8 +766,9 @@ fn detail_of(
     let main_phone = phones.iter().find(|p| p.is_main).map(|p| p.e164.clone());
     let main_phone_of = phones
         .iter()
-        .find(|p| p.is_main && p.valid)
+        .find(|p| p.is_main && p.callable())
         .map(|p| p.e164.clone());
+    let hidden_phones = phones.iter().filter(|p| p.hidden()).count() as u32;
     let (company_name, list_name, calls, headline, added_at) = extras
         .map(|e| {
             (
@@ -803,11 +823,18 @@ fn detail_of(
         list_id: row.list_id,
         list_name,
         updated_at: row.updated_at,
-        phones: phones.into_iter().map(Into::into).collect(),
+        phones: phones
+            .into_iter()
+            .filter(|p| !p.hidden())
+            .map(Into::into)
+            .collect(),
+        hidden_phones,
         colleagues: Vec::new(),
         counts: PersonCounts { calls },
         brochure_template_id: None,
         apollo_number: None,
+        unknown_caller: false,
+        closed_no_mobile: false,
         headline,
         added_at,
         last_call: None,
@@ -1162,7 +1189,7 @@ fn new_country(phones: &[record::ParsedPhone], location: Option<&str>) -> Option
     responses((status = 201, body = IdResponse),
               (status = 404, description = "the company or list is gone, or owner_id / list_id without sales.assign"),
               (status = 409, description = "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"),
-              (status = 422, description = "invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long"))
+              (status = 422, description = "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long"))
 )]
 async fn create_person(
     State(state): State<AppState>,
@@ -1197,6 +1224,10 @@ async fn create_person(
         })
         .collect();
     let phones = record::parse_phones(&inputs, Some(DEFAULT_COUNTRY));
+    // A landline or toll-free number is no use to sales: never added by hand (the owner, 23 Dec).
+    if phones.iter().any(|p| p.hidden()) {
+        return Err(unprocessable("not_a_mobile"));
+    }
     if b.check_phones && phones.iter().any(|p| !p.valid) {
         return Err(unprocessable("phone_not_valid"));
     }
@@ -1484,6 +1515,9 @@ fn one_phone(b: &PhoneBody) -> Result<record::ParsedPhone, Fail> {
         Some(DEFAULT_COUNTRY),
     );
     let mut one = parsed.pop().ok_or_else(|| unprocessable("invalid_phone"))?;
+    if one.hidden() {
+        return Err(unprocessable("not_a_mobile"));
+    }
     one.is_main = b.is_main;
     Ok(one)
 }
@@ -1496,7 +1530,7 @@ fn one_phone(b: &PhoneBody) -> Result<record::ParsedPhone, Fail> {
     responses(
         (status = 201, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422)
+        (status = 422, description = "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales)")
     )
 )]
 async fn add_phone(
@@ -1510,7 +1544,7 @@ async fn add_phone(
         require_visible(c, person).await?;
         let b = json_body(body)?;
         let parsed = one_phone(&b)?;
-        write::add_phone(c, person, &parsed)
+        write::add_phone(c, p.user_id, person, &parsed, state.clock.now())
             .await
             .map_err(phone_fail)
     })
@@ -1535,7 +1569,7 @@ pub struct PatchPhone {
     responses(
         (status = 200, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422)
+        (status = 422, description = "invalid_phone, not_a_mobile (into such a number, or making one main)")
     )
 )]
 async fn update_phone(
@@ -1555,9 +1589,17 @@ async fn update_phone(
                 is_main: false,
             })?),
         };
-        write::update_phone(c, person, phone_id, new.as_ref(), b.is_main == Some(true))
-            .await
-            .map_err(phone_fail)
+        write::update_phone(
+            c,
+            p.user_id,
+            person,
+            phone_id,
+            new.as_ref(),
+            b.is_main == Some(true),
+            state.clock.now(),
+        )
+        .await
+        .map_err(phone_fail)
     })
     .await?;
     Ok(Json(row.into()))
@@ -1567,7 +1609,7 @@ async fn update_phone(
     delete, path = "/api/sales/people/{id}/phones/{phone_id}", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path), ("phone_id" = Uuid, Path)),
-    responses((status = 204), (status = 404))
+    responses((status = 204, description = "removed; an open lead left with no number to call is closed as NNF"), (status = 404))
 )]
 async fn delete_phone(
     State(state): State<AppState>,
@@ -1577,7 +1619,7 @@ async fn delete_phone(
     let person = SalesPersonId(id);
     with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
-        write::delete_phone(c, person, phone_id)
+        write::delete_phone(c, p.user_id, person, phone_id, state.clock.now())
             .await
             .map_err(phone_fail)
     })
@@ -1591,7 +1633,7 @@ async fn delete_phone(
     params(("id" = Uuid, Path)),
     request_body = SetStatus,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email"))
 )]
 async fn set_status(
     State(state): State<AppState>,
@@ -1604,12 +1646,14 @@ async fn set_status(
     let detail = with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
         let req = json_body(body)?;
-        db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
+        let closed = db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
             .await
             .map_err(wrap_up_fail)?;
-        person_detail(c, &p, person, now)
+        let mut d = person_detail(c, &p, person, now)
             .await?
-            .ok_or_else(not_found)
+            .ok_or_else(not_found)?;
+        d.closed_no_mobile = closed;
+        Ok::<_, Fail>(d)
     })
     .await?;
     Ok(Json(detail))
@@ -1822,6 +1866,12 @@ fn edit_fail(e: db::sales::crm::edits::EditFail) -> Fail {
         E::NotYours => coded(StatusCode::FORBIDDEN, "not_your_entry"),
         E::CannotEdit => coded(StatusCode::CONFLICT, "cannot_edit"),
         E::RealCall => coded(StatusCode::CONFLICT, "real_call"),
+        E::ClosedByRule => coded_msg(
+            StatusCode::CONFLICT,
+            "closed_by_rule",
+            "This lead was closed because it has no mobile number, so it cannot be undone. \
+             Add a mobile number and it comes back.",
+        ),
         E::Status(s) => status_fail(s),
         E::Db(d) => d.into(),
     }
@@ -1832,7 +1882,7 @@ fn edit_fail(e: db::sales::crm::edits::EditFail) -> Fail {
     security(("session" = [])),
     params(("entry_id" = Uuid, Path)),
     request_body = EntryEdit,
-    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit"), (status = 422))
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit or closed_by_rule"), (status = 422))
 )]
 async fn edit_entry(
     State(state): State<AppState>,
@@ -1880,7 +1930,7 @@ async fn edit_entry(
     delete, path = "/api/sales/timeline/{entry_id}", tag = "sales",
     security(("session" = [])),
     params(("entry_id" = Uuid, Path)),
-    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit or real_call"))
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit, real_call or closed_by_rule"))
 )]
 async fn delete_entry(
     State(state): State<AppState>,
@@ -1975,6 +2025,9 @@ pub struct WrapUpResponse {
     pub follow_up_time: Option<NaiveTime>,
     /// The same "Call from my phone" press saved again: the first save stands, nothing new.
     pub replayed: bool,
+    /// The lead has no mobile number, so this outcome closed it as No number found (New, Fresh
+    /// or No response with only office lines).
+    pub closed_no_mobile: bool,
 }
 
 #[utoipa::path(
@@ -2014,6 +2067,7 @@ async fn wrap_up(
         follow_up_on: done.follow_up_on,
         follow_up_time: done.follow_up_time,
         replayed: done.replayed,
+        closed_no_mobile: done.closed_no_mobile,
     }))
 }
 

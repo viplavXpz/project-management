@@ -11,6 +11,7 @@
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
+	import Status from '$lib/ui/Status.svelte';
 	import { BACK, CHECK, CHEVRON_DOWN, CHEVRON_RIGHT } from '$lib/ui/icons';
 	import { repZone } from '../rep-zone';
 	import { finished, heldUntil, position, queueHref, type QueueRow } from './calling-queue';
@@ -96,7 +97,7 @@
 										data-done={r.done ? 'true' : 'false'}
 									>
 										<span class="mark" aria-hidden="true">{#if r.done}<Icon path={CHECK} size={16} />{/if}</span>
-										<span class="name">{r.name}</span>
+										<span class="who"><span class="name">{r.name}</span>{#if r.status}<span class="st" data-testid="queue-status"><Status kind="neutral" text={r.status} /></span>{/if}</span>
 										{#if r.company}<span class="co">{r.company}</span>{/if}
 										{#if r.id === waiting}<span class="waiting">No outcome yet</span>{:else if r.reason}<span class="co">{r.reason}</span>{/if}
 										{#if r.done}<span class="sr-only">, called</span>{/if}
@@ -190,11 +191,15 @@
 	.qbar :global(.btn.small) {
 		gap: var(--space-1);
 	}
+	/* The list stands in a popover outside the bar, so it says nowrap itself: each row is one line
+	   and its parts are cut with "…" (a long name or company wrapped word by word and made the
+	   current row taller than the list, UI review 23 Dec). */
 	.list {
 		width: min(22rem, 80vw);
 		max-height: min(60vh, 32rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		white-space: nowrap;
 	}
 	.section {
 		margin: var(--space-2) 0 var(--space-1);
@@ -237,6 +242,20 @@
 	.name {
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	/* The name and its status (23 Dec 2026): the name gives way first, the status keeps a short
+	   width of its own ("Call Back", "New lead"), cut with "…" past it. */
+	.who {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.st {
+		display: inline-flex;
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: 9rem;
 	}
 	.co {
 		overflow: hidden;

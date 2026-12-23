@@ -12,13 +12,14 @@ pub enum SectionKey {
     /// People who wrote back (WhatsApp or email) and wait for an answer: first, because a reply
     /// is the warmest lead (D1, owner 16 Dec).
     Replied,
-    /// Late and due follow-ups (no time, or a time on an earlier day).
+    /// Priority: late and due follow-ups (no time, or a time on an earlier day), by status
+    /// (MS, CB, MB, FP, then the rest) and then most overdue first.
     Due,
     /// Call-backs with a time today.
     Timed,
     /// People to try again (retry date before the end of today).
     Retry,
-    /// Fresh leads never called.
+    /// New leads never called (the old "Fresh").
     Fresh,
 }
 
@@ -44,10 +45,10 @@ impl SectionKey {
     pub fn label(self) -> &'static str {
         match self {
             SectionKey::Replied => "Replied",
-            SectionKey::Due => "Next actions due",
-            SectionKey::Timed => "Call back at a set time",
+            SectionKey::Due => "Priority",
+            SectionKey::Timed => "Timed call-backs",
             SectionKey::Retry => "Try again",
-            SectionKey::Fresh => "Fresh leads",
+            SectionKey::Fresh => "New leads",
         }
     }
 }
@@ -219,6 +220,25 @@ mod tests {
 
     fn t(h: u32, m: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn the_sections_keep_their_keys_under_the_owners_names() {
+        // Rule B (23 Dec 2026): Priority and New leads; the keys stay.
+        let named: Vec<(&str, &str)> = SectionKey::ALL
+            .iter()
+            .map(|k| (k.as_str(), k.label()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("replied", "Replied"),
+                ("due", "Priority"),
+                ("timed", "Timed call-backs"),
+                ("retry", "Try again"),
+                ("fresh", "New leads")
+            ]
+        );
     }
 
     #[test]

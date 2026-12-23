@@ -13844,7 +13844,7 @@
             "description": "already_decided"
           },
           "422": {
-            "description": "not_allowed | cannot_save"
+            "description": "not_allowed | cannot_save | no_mobile"
           }
         },
         "security": [
@@ -14317,6 +14317,34 @@
         ]
       }
     },
+    "/api/sales/me/needs-email": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "needs_email",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedsEmail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no sales access"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/meetings": {
       "get": {
         "tags": [
@@ -14360,7 +14388,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep\nalready has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing\nchanges), `no_email` when the lead's address is missing or bounced and none is sent as\n`email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the\nrep already has a meeting with the person coming (move it instead). `422\nclient_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -15302,7 +15330,7 @@
             "description": "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"
           },
           "422": {
-            "description": "invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long"
+            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long"
           }
         },
         "security": [
@@ -15794,6 +15822,86 @@
         ]
       }
     },
+    "/api/sales/people/{id}/email": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "add_email",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "saved: as an email edit, and the lead leaves the reminder"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_email (with `message`)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/people/{id}/email-wont-share": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "wont_share",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "recorded on the lead's history; the reminder stops for it until an email is added"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "not_needed (with `message`): the lead has an email, or is not at a status the reminder covers; nothing is written"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/{id}/market": {
       "post": {
         "tags": [
@@ -15943,7 +16051,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": ""
+            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales)"
           }
         },
         "security": [
@@ -15981,7 +16089,7 @@
         ],
         "responses": {
           "204": {
-            "description": ""
+            "description": "removed; an open lead left with no number to call is closed as NNF"
           },
           "404": {
             "description": ""
@@ -16046,7 +16154,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": ""
+            "description": "invalid_phone, not_a_mobile (into such a number, or making one main)"
           }
         },
         "security": [
@@ -16098,7 +16206,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"
+            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email"
           }
         },
         "security": [
@@ -16978,7 +17086,7 @@
             "description": ""
           },
           "409": {
-            "description": "cannot_edit or real_call"
+            "description": "cannot_edit, real_call or closed_by_rule"
           }
         },
         "security": [
@@ -17024,7 +17132,7 @@
             "description": ""
           },
           "409": {
-            "description": "cannot_edit"
+            "description": "cannot_edit or closed_by_rule"
           },
           "422": {
             "description": ""
@@ -18075,6 +18183,19 @@
             "format": "uuid"
           }
         }
+      },
+      "AddEmail": {
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The client's email address."
+          }
+        },
+        "additionalProperties": false
       },
       "AddressCandidate": {
         "type": "object",
@@ -29129,7 +29250,8 @@
           },
           "skipped_no_number": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Rows left out with no mobile: no number, or only landline, toll-free or company numbers."
           },
           "skipped_other": {
             "type": "integer",
@@ -30016,7 +30138,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_yours`, `already_so` or `needs_date`."
+            "description": "`not_yours`, `already_so`, `needs_date` or `needs_email`."
           }
         }
       },
@@ -31062,9 +31184,19 @@
             "format": "date-time",
             "description": "The instant it starts."
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's email, when the lead has none (or it bounced): checked, saved to the lead\nas an edit of its email, and invited, in the same request."
+          },
           "invite_person": {
-            "type": "boolean",
-            "description": "Send the person a calendar invitation (default true). With `false` a person with no\naddress can still have a meeting."
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Kept for older screens: the person is always invited (23 Dec), so only `true` is\naccepted; `false` is refused (422 `client_must_be_invited`)."
           },
           "minutes": {
             "type": "integer",
@@ -31092,9 +31224,34 @@
         },
         "additionalProperties": false
       },
+      "MeetingGuest": {
+        "type": "object",
+        "description": "One guest of a meeting.",
+        "required": [
+          "name",
+          "role"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "description": "`client`, `organizer` (the rep whose calendar holds it) or `team`."
+          }
+        }
+      },
       "MeetingList": {
         "type": "object",
         "required": [
+          "person_name",
+          "person_opted_out",
           "meetings",
           "team"
         ],
@@ -31104,6 +31261,21 @@
             "items": {
               "$ref": "#/components/schemas/MeetingOut"
             }
+          },
+          "person_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The lead's address the invitation goes to; none when it is missing or bounced (the\nbooking window then asks for it)."
+          },
+          "person_name": {
+            "type": "string",
+            "description": "The lead's name, for the booking window's guest list."
+          },
+          "person_opted_out": {
+            "type": "boolean",
+            "description": "The lead asked not to be contacted, or not to be emailed: no invitation can go, so the\nbooking window says so before Book (and booking is refused, `409 opted_out`)."
           },
           "person_time_zone": {
             "type": [
@@ -31151,6 +31323,7 @@
           "minutes",
           "state",
           "attendees",
+          "guests",
           "mine",
           "rep_time_zone",
           "copy_text",
@@ -31165,11 +31338,19 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The invited addresses, as sent to Google."
           },
           "copy_text": {
             "type": "string",
             "description": "Ready to paste into WhatsApp."
+          },
+          "guests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingGuest"
+            },
+            "description": "Who the invitation went to, named: the client, the rep (organizer) and the colleagues."
           },
           "id": {
             "type": "string",
@@ -32186,6 +32367,61 @@
           "decide_date_change",
           "review"
         ]
+      },
+      "NeedsEmail": {
+        "type": "object",
+        "description": "The rep's own open leads at Call back, Mail brochure, Meeting scheduled, Discovery call done\nor Future prospect whose email is missing (none, or bounced), not marked \"won't share\".",
+        "required": [
+          "total",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedsEmailItem"
+            },
+            "description": "The first 20: meetings first, then Mail brochure, Call back, Discovery call done, Future\nprospect; by the next action day within each."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all."
+          }
+        }
+      },
+      "NeedsEmailItem": {
+        "type": "object",
+        "description": "One lead of the reminder.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "status_label"
+        ],
+        "properties": {
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The status key."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "Its name (\"Call back\")."
+          }
+        }
       },
       "NewCommentBody": {
         "type": "object",
@@ -34215,8 +34451,11 @@
           "email_bounced",
           "updated_at",
           "phones",
+          "hidden_phones",
           "colleagues",
           "counts",
+          "unknown_caller",
+          "closed_no_mobile",
           "added_at",
           "sent",
           "read_only",
@@ -34252,6 +34491,10 @@
             ],
             "format": "date-time",
             "description": "Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then), as on\nToday. Null inside calling hours."
+          },
+          "closed_no_mobile": {
+            "type": "boolean",
+            "description": "Only in the answer to a status change: the lead has no mobile number, so the change closed\nit as No number found. False everywhere else."
           },
           "colleagues": {
             "type": "array",
@@ -34339,6 +34582,12 @@
               "null"
             ],
             "description": "The person's own one-line summary (Apollo's headline)."
+          },
+          "hidden_phones": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many such hidden numbers the lead has.",
+            "minimum": 0
           },
           "id": {
             "type": "string",
@@ -34484,7 +34733,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PhoneView"
-            }
+            },
+            "description": "The numbers a rep may see: never a landline, toll-free or company number (kept, hidden:\nthe owner, 23 Dec)."
           },
           "read_only": {
             "type": "boolean",
@@ -34538,6 +34788,10 @@
             "format": "int32",
             "description": "The studio's try limit (the retry rule), for \"2 of 5\".",
             "minimum": 0
+          },
+          "unknown_caller": {
+            "type": "boolean",
+            "description": "Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number\ndoes not close them."
           },
           "updated_at": {
             "type": "string",
@@ -37337,7 +37591,8 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "description": "Ignored since 23 Dec: a row with no mobile is always left out (the owner)."
           },
           "mapping": {
             "type": [
@@ -40514,6 +40769,13 @@
           "code": {
             "type": "string"
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's email, saved to the lead with this change (the outcome form's email box: Mail\nbrochure and Meeting scheduled need one). Checked like an email\nedit; blank is none. Only a change of one lead uses it (never a bulk change)."
+          },
           "follow_up_action": {
             "oneOf": [
               {
@@ -41016,7 +41278,8 @@
         ],
         "properties": {
           "keep_without_number": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Ignored since 23 Dec: a row with no mobile is always left out (the owner)."
           },
           "list_name": {
             "type": [
@@ -45325,9 +45588,14 @@
           "tries",
           "parked",
           "moving_on",
-          "replayed"
+          "replayed",
+          "closed_no_mobile"
         ],
         "properties": {
+          "closed_no_mobile": {
+            "type": "boolean",
+            "description": "The lead has no mobile number, so this outcome closed it as No number found (New, Fresh\nor No response with only office lines)."
+          },
           "follow_up_on": {
             "type": [
               "string",

@@ -492,9 +492,11 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
         "no_whatsapp" => push_yes_no(q, "p.whatsapp_opt_out", c),
         "no_email" => push_yes_no(q, "p.email_opt_out", c),
         "has_email" => push_yes_no(q, "coalesce(btrim(p.email::text), '') <> ''", c),
+        "needs_email" => push_yes_no(q, crate::sales::email::NEEDS_EMAIL_SQL, c),
         "has_number" => push_yes_no(
             q,
-            "exists (select 1 from app.sales_phones hp where hp.person_id = p.id)",
+            "exists (select 1 from app.sales_phones hp where hp.person_id = p.id \
+             and (hp.usable or not hp.valid))",
             c,
         ),
         "market" => push_choice_of(q, "p.market", Ids::Text, c),

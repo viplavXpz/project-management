@@ -668,9 +668,13 @@ test('the call card on a laptop sits at the bottom right of the page area and le
 	expect(c.x, 'inside the page area').toBeGreaterThanOrEqual(m.x);
 	expect(c.x + c.width, 'at its right').toBeGreaterThan((await innerWidth(page)) - 40);
 	expect(c.y + c.height, 'at its bottom').toBeGreaterThan(DESKTOP.height - 40);
+	// To the end: Today's grid is its own scroller (its rows, two lines each, can run past its foot),
+	// then the window, by the room the page keeps for the card.
+	const list = page.getByTestId('today-list');
+	await list.getByRole('grid').evaluate((g) => (g.scrollTop = g.scrollHeight));
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-	const last = page.getByTestId('today-list').locator('a[href], button').filter({ visible: true }).last();
-	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
+	const last = list.locator('a[href], button').filter({ visible: true }).last();
+	await expect.poll(() => reachable(last), { message: 'the last row, scrolled to the end' }).toBe(true);
 });
 
 test("the loading bar runs across the top of the page area, from the sidebar's edge", async ({ page }) => {

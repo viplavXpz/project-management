@@ -301,7 +301,7 @@ async fn thread(
         let has_main = people::phones(c, person)
             .await?
             .iter()
-            .any(|ph| ph.is_main && ph.valid);
+            .any(|ph| ph.is_main && ph.callable());
         let block = check_send(
             row.do_not_contact,
             row.whatsapp_opt_out,
@@ -503,7 +503,7 @@ async fn deliver(
         let main = people::phones(c, person)
             .await?
             .into_iter()
-            .find(|ph| ph.is_main && ph.valid);
+            .find(|ph| ph.is_main && ph.callable());
         let last_in = messages::last_inbound_at(c, person).await?;
         if let Err(b) = check_send(
             row.do_not_contact,

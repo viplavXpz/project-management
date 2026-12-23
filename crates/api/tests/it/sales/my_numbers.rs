@@ -97,7 +97,7 @@ async fn the_day_report_counts_each_call_and_lists_every_status(pool: PgPool) {
         w.rep_a,
         Method::POST,
         &format!("/api/sales/people/{p}/status"),
-        Some(json!({ "code": "MB", "follow_up_on": "2026-12-31" })),
+        Some(json!({ "code": "MB", "email": "client@example.test", "follow_up_on": "2026-12-31" })),
     )
     .await;
     assert!(st.is_success(), "{r}");
@@ -143,7 +143,7 @@ async fn a_status_changed_without_a_call_record_counts_as_a_call(pool: PgPool) {
             who,
             Method::POST,
             &format!("/api/sales/people/{p}/status"),
-            Some(json!({ "code": code, "follow_up_on": "2026-12-31" })),
+            Some(json!({ "code": code, "follow_up_on": "2026-12-31", "email": "client@example.test" })),
         )
         .await;
         assert!(st.is_success(), "{r}");
@@ -736,9 +736,9 @@ async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
     // A meeting set, taken back and set again is one meeting booked.
     let meeting = "2026-12-30T09:30:00Z";
     for body in [
-        json!({ "code": "MS", "meeting_at": meeting }),
+        json!({ "code": "MS", "email": "client@example.test", "meeting_at": meeting }),
         json!({ "code": "CB", "follow_up_on": "2026-12-31" }),
-        json!({ "code": "MS", "meeting_at": meeting }),
+        json!({ "code": "MS", "email": "client@example.test", "meeting_at": meeting }),
     ] {
         let (st, r) = send(
             &h,

@@ -243,9 +243,11 @@ async fn a_bad_view_is_refused_on_write_with_words(pool: PgPool) {
     let cols: Vec<Value> = (0..41).map(|_| json!({ "id": "name" })).collect();
     let (st, _) = post(json!({ "columns": cols }), "people").await;
     assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
-    // Today: columns and filters, no sort, Why now is a column.
+    // Today: columns and filters, no sort. Why now became Status (23 Dec 2026): an older page
+    // that still sends it saves Status.
     let (st, b) = post(json!({ "columns": [{ "id": "name" }, { "id": "why_now" }], "sort": null, "filters": ["tries:gte:2"] }), "today").await;
     assert_eq!(st, StatusCode::CREATED, "{b}");
+    assert_eq!(b["view"]["columns"][1]["id"], "status", "{b}");
     // The lead may use their own columns.
     let (st, _) = req(&h, w.lead, Method::POST, "/api/sales/views",
         Some(json!({ "table": "people", "name": "Owners", "view": { "columns": [{ "id": "owner" }], "sort": "owner:asc", "filters": [] } }))).await;
@@ -530,6 +532,38 @@ async fn the_view_last_used_is_remembered_and_a_deleted_one_reads_as_none(pool: 
     )
     .await;
     assert!(list(&h, w.rep_a, "people").await["last_view_id"].is_null());
+}
+
+/// The owner's rule C (23 Dec 2026): Today's Why now column became Status. A view saved with it
+/// opens with Status in its place, its width kept, and nothing said to be dropped.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_today_view_with_why_now_opens_with_status(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let stored = json!({
+        "columns": [{ "id": "name" }, { "id": "company" }, { "id": "why_now", "width": 260 }, { "id": "last_note" }],
+        "sort": null,
+        "filters": ["tries:gte:1"]
+    });
+    sqlx::query(
+        "insert into app.sales_views (studio_id, owner_id, table_name, name, view) values ($1, $2, 'today', 'Old', $3)",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(&stored)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let l = list(&h, w.rep_a, "today").await;
+    let v = &l["views"][0];
+    let cols: Vec<&str> = v["view"]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(cols, ["name", "company", "status", "last_note"], "{v}");
+    assert_eq!(v["view"]["columns"][2]["width"], 260);
+    assert!(v["dropped"].as_array().unwrap().is_empty(), "{v}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

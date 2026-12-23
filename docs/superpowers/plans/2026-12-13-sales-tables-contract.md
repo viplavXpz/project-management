@@ -91,6 +91,8 @@ Default: `name`, `people`, `open_leads`, `owner` (see-all only), `country`. `nam
 
 ### 1.3 Today (`table=today`)
 
+> **Changed 23 Dec 2026 (owner's rule C):** `why_now` is gone; Status (`status`) takes its place in the default set, and the reason text is a second line under the lead's name. A view that still names `why_now` is read and saved as `status` (its width kept; a view that has both keeps one). The sections are now labelled Replied, Priority, Timed call-backs, Try again, New leads (keys unchanged), and Priority (`due`) is ordered by status MS, CB, MB, FP, then the rest, then most overdue first.
+
 Default: `name`, `company`, `job_title`, `why_now`, `last_note`, `their_time`; the Call button column is always last and is not a column of the view. Today has no `sort`: a request that sends `sort` answers 422 `invalid_sort` ("Today keeps its own order."). Sections and their order are unchanged.
 
 Columns: all of the People columns above, with the same ids, kinds, filters, edit endpoints and see-all rule, **plus** `why_now`. Differences:

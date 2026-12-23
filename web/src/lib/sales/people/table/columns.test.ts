@@ -57,11 +57,11 @@ describe('peopleColumns', () => {
 		const ids = peopleColumns(ctx()).map((c) => c.id);
 		expect(ids).not.toContain('owner');
 		expect(ids).not.toContain('booked_by');
-		expect(ids).toHaveLength(29);
+		expect(ids).toHaveLength(30);
 	});
-	it('someone who sees the whole team has all 28 columns (and 3 filter-only filters, 31 in all), Owner in the default view', () => {
+	it('someone who sees the whole team has all 28 columns (and 4 filter-only filters, 32 in all), Owner in the default view', () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
-		expect(cols).toHaveLength(31);
+		expect(cols).toHaveLength(32);
 		expect(cols.filter((c) => !c.filterOnly)).toHaveLength(28);
 		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note', 'owner']);
 	});
@@ -126,9 +126,9 @@ describe('peopleColumns', () => {
 });
 
 describe('filter-only columns', () => {
-	it('Has email and Has number are yes/no filters, not sortable', () => {
+	it('Has email, Has number and Needs email are yes/no filters, not sortable', () => {
 		const cols = peopleColumns(ctx());
-		for (const id of ['has_email', 'has_number']) {
+		for (const id of ['has_email', 'has_number', 'needs_email']) {
 			const c = byId(cols, id);
 			expect(c.filterOnly).toBe(true);
 			expect(c.filterable).toBe(true);

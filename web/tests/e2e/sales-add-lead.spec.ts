@@ -59,13 +59,14 @@ test('a rep adds a whole lead, with a new company, in one go', async ({ page }) 
 	await dialog.getByTestId('new-company-website').fill('nordwind-e2e.example');
 	await dialog.getByTestId('new-company-location').fill('Hamburg, Germany');
 	await dialog.getByLabel('Job title').fill('Head of Marketing');
-	await dialog.getByTestId('new-phone').fill('+49 40 1234 5678');
+	// A mobile: a landline is refused since 23 Dec (only mobiles can be called).
+	await dialog.getByTestId('new-phone').fill('+49 151 2345 6789');
 	await dialog.getByTestId('add-another-number').click();
 	await dialog.getByTestId('new-phone-more').fill('98765 07777');
 	await dialog.getByTestId('new-email').fill('priya@nordwind-e2e.example');
 	await dialog.getByTestId('new-linkedin').fill('https://www.linkedin.com/in/priya-e2e');
 	// Next action: Do and Waiting for appear once there is a day.
-	await expect(dialog.getByText('With no next action they join Fresh in Today.')).toBeVisible();
+	await expect(dialog.getByText('With no next action they join New leads in Today.')).toBeVisible();
 	await pickDate(dialog.getByLabel('Next action day').first(), LATER);
 	await dialog.getByTestId('next-do-email').click();
 	await expect(dialog.getByTestId('next-do-email')).toHaveAttribute('aria-pressed', 'true');

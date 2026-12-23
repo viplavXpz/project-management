@@ -605,7 +605,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await page.getByTestId('import-file').setInputFiles(SHEET);
 		await page.getByTestId('import-check').click();
 		await expect(page.getByTestId('import-check-step')).toBeVisible();
-		await expect.soft(page.getByTestId('preview-counts')).toContainText('25 new, 1 already here, 2 without a number, 2 to review');
+		await expect.soft(page.getByTestId('preview-counts')).toContainText('25 new, 1 already here, 3 skipped (no mobile), 1 to review');
 		await rec.shot(page, 'import-check');
 		await rec.check(page, 'Imports, check step');
 		await page.getByTestId('import-list-name').fill('Autumn sheet');
@@ -621,10 +621,8 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 	await test.step('the review queue', async () => {
 		const queue = page.getByTestId('review-queue');
 		// The seed's Anita Rao at Brightleaf waits too (same name at the same company, 18 Dec).
-		await expect(queue).toContainText('2 rows need a decision');
-		await rec.shot(page, 'review-queue');
-		await page.getByTestId('review-skip').click();
 		await expect(queue).toContainText('1 row needs a decision');
+		await rec.shot(page, 'review-queue');
 		await page.getByTestId('review-skip').click();
 		await expect(queue).toHaveCount(0);
 		await rec.shot(page, 'review-done');
@@ -778,6 +776,8 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		const form = page.getByTestId('outcome-form');
 		await form.getByTestId('status-MS').click();
 		await expect(form.getByTestId('status-detail')).toBeVisible();
+		// The fixture lead has no email: Meeting scheduled needs one (23 Dec).
+		await form.getByTestId('outcome-email-input').fill('client@example.test');
 		await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
 		await pickOption(form.getByTestId('meeting-time'), '15:00');
 		await rec.shot(page, 'ms-detail');

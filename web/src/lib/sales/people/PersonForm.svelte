@@ -175,7 +175,7 @@
 		if (code === 'invalid_name') return 'name';
 		if (code === 'invalid_company_name' || code === 'one_company') return 'company';
 		if (code === 'invalid_email') return 'email';
-		if (code === 'invalid_phone' || code === 'phone_not_valid' || code === 'too_many_phones') return 'phone';
+		if (code === 'invalid_phone' || code === 'phone_not_valid' || code === 'not_a_mobile' || code === 'too_many_phones') return 'phone';
 		if (code === 'invalid_linkedin_url') return 'linkedin';
 		if (code === 'invalid_note') return 'note';
 		if (code === 'invalid_data_source') return 'source';
@@ -412,7 +412,7 @@
 			legend="Next action"
 			optional
 			always={false}
-			hint="With no next action they join Fresh in Today."
+			hint="With no next action they join New leads in Today."
 		/>
 		<Field label="Note" width="full" optional error={errors.note} hint="The first note on the lead.">
 			{#snippet children(a)}<textarea class="input" rows="3" bind:value={note} placeholder="What you know: how you met, what they need." {...a.input} data-testid="new-note"></textarea>{/snippet}

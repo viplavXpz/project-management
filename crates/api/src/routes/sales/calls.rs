@@ -256,7 +256,7 @@ async fn start_call(
             },
             &CallPhone {
                 e164: phone.e164.clone(),
-                valid: phone.valid,
+                valid: phone.callable(),
             },
             &countries,
             &rep,

@@ -1,5 +1,6 @@
 /** Plain sentences for the codes the people, company and wrap-up routes refuse with. */
 export const PEOPLE_MESSAGES: Record<string, string> = {
+	closed_by_rule: 'This lead was closed because it has no mobile number, so it cannot be undone. Add a mobile number and it comes back.',
 	// The next action (CRM feedback, 14 Dec).
 	waiting_for_too_long: 'Keep what we are waiting for under 200 characters.',
 	lead_closed: 'This lead is closed, so it has no next action.',
@@ -8,6 +9,8 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	// A new person's number or email is someone else's lead (review 9.2): the server names nobody.
 	with_sales_team: 'This number or email is already with the sales team. Ask the sales manager.',
 	phone_not_valid: 'This does not look like a valid phone number. Check it, or press Add anyway.',
+	// The owner, 23 Dec: landlines, toll-free and company numbers are of no use to sales.
+	not_a_mobile: 'This is a landline, toll-free or office number, which we cannot use. Add the person’s mobile number.',
 	stale: 'Someone changed this meanwhile. The page now shows the latest. Try again.',
 	not_found: 'This is no longer yours, or it does not exist.',
 	phone_exists: 'This number is already on this lead.',
@@ -27,6 +30,8 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	status_gone: 'That status was removed. Pick another.',
 	onboard_instead: 'Use Mark onboarded on the company: it makes the client and the project.',
 	status_required: 'Choose a status first.',
+	// Mail brochure and Meeting scheduled need the client's email (23 Dec).
+	email_required: "Add the client's email first: Mail brochure and Meeting scheduled need it.",
 	remark_too_long: 'That remark is too long.',
 	already_wrapped_up: 'This call was already wrapped up.',
 	call_required: 'This call could not be found. Call again.',

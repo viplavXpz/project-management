@@ -19,6 +19,11 @@
 	 *   pinned at the foot.
 	 * - If the status was removed meanwhile the server refuses; the sentence shows and what was
 	 *   typed stays (review focus 2).
+	 * - Mail brochure and Meeting scheduled need the client's email (23 Dec): on a lead with none (or
+	 *   a bounced one) the form asks for it and Save waits for a valid one; it is saved with the
+	 *   outcome, in the same request. Book meeting starts from the address typed here, and once
+	 *   booked the address it invited counts as the lead's: the box goes, Save is ready, and the
+	 *   save sends no email of its own over the one the invitation went to.
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -38,6 +43,8 @@
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import { whenText } from '../google/book-meeting';
 	import { emailBrochure } from '../google/brochure';
+	import EmailNeeded from '../EmailNeeded.svelte';
+	import { emailLabel, emailStep } from '../email-rule';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
@@ -74,7 +81,7 @@
 		type StatusInput
 	} from './status-picker';
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
-	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+	import { closedNoMobileText, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
 	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, onemailbrochure, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
 		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
@@ -145,11 +152,20 @@
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	/** The meeting booked from this form (its instant): its day and time are then fixed here. */
 	let bookedAt = $state<string | null>(null);
+	/** The client's address that booking invited (saved to the lead with it): the form asks no
+	 *  more, and sends no email of its own over it. */
+	let bookedEmail = $state<string | null>(null);
 	let later = $state(false);
 	let remark = $state('');
 	let callBackOpen = $state(false);
 	let callBackDay = $state('');
 	let error = $state('');
+	/** The client's email typed into the form's email box (Mail brochure, Meeting scheduled). */
+	let emailTyped = $state('');
+	/** The server said the lead has no email (its copy is newer than this page's). */
+	let emailRefused = $state(false);
+	/** Save was pressed while the email box still waited: the box is marked. */
+	let emailPressed = $state(false);
 	let saving = $state(false);
 	let moreValue = $state('');
 	let onboarding = $state<string | null>(null);
@@ -180,11 +196,15 @@
 		chosen = null;
 		input = { ...EMPTY_INPUT };
 		bookedAt = null;
+		bookedEmail = null;
 		later = false;
 		remark = '';
 		callBackOpen = false;
 		callBackDay = '';
 		error = '';
+		emailTyped = '';
+		emailRefused = false;
+		emailPressed = false;
 		untrack(() => (picked = firstPick()));
 		void tick().then(() => heading?.focus());
 	});
@@ -219,7 +239,7 @@
 	});
 	/** What the form held right after "Change" filled it in: only a change from that is unsaved
 	 *  (integration of lane A's prefill with lane E's guard). */
-	const snapshotNow = () => JSON.stringify([chosen?.code ?? null, $state.snapshot(input), remark.trim(), later, picked]);
+	const snapshotNow = () => JSON.stringify([chosen?.code ?? null, $state.snapshot(input), remark.trim(), later, picked, emailTyped.trim()]);
 	let filledAs = $state<string | null>(null);
 	$effect(() => {
 		const e = editing;
@@ -240,19 +260,31 @@
 	const quick = $derived(quickStatuses(defs));
 	const more = $derived(moreStatuses(defs).filter((d) => !quick.some((q) => q.code === d.code)));
 	const keys = $derived(statusKeys(quick.length));
+	// The More list says the status chosen from it ("Mail brochure"), so the rep sees what Save
+	// sets; a status from the buttons leaves it on "More…" (UI review, 23 Dec).
+	$effect(() => {
+		const code = chosen?.code;
+		moreValue = code && more.some((d) => d.code === code) ? code : '';
+	});
 	const needsDetail = $derived(
 		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting')
 	);
 	const isCallBack = $derived(chosen?.code === 'CB');
 	const built = $derived(chosen ? buildStatusBody(chosen, $state.snapshot(input), person.status, zone) : null);
-	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? built.body : null);
+	// Mail brochure and Meeting scheduled need the client's email: asked here when the lead has none.
+	const email = $derived(
+		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused, booked: bookedEmail })
+	);
+	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
-	const ready = $derived(!undecided && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
+	const ready = $derived(!undecided && email.ok && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
 	// The words beside a greyed Save and next. Not drawn while the same sentence is the error under
 	// the form (pressing the greyed button says it there), so it is never twice on the page.
 	const why = $derived(
-		undecided && !saving ? 'Say how the call went first.' : saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : null })
+		undecided && !saving
+			? 'Say how the call went first.'
+			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : null })
 	);
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
@@ -324,18 +356,28 @@
 
 	/** Booked from this form: the meeting status with the booking's day and time (the chosen
 	 *  meeting status is kept), fixed from now on. */
-	function booked(m: { at: string }) {
+	function booked(m: { at: string; email?: string | null }) {
 		bookedAt = m.at;
+		bookedEmail = m.email ?? null;
+		emailRefused = false;
 		const b = bookedMeeting(defs, input, m.at, zone, chosen);
 		if (b) {
 			chosen = b.def;
 			input = b.input;
 		}
 	}
+	/** Save pressed while the email box still waits: the box is marked and the focus (and the view)
+	 *  goes to it; the reason stays beside Save, read with the box. No message at the form's foot:
+	 *  it scrolled the form down, away from the box (UI review, 23 Dec). */
+	function toEmailBox() {
+		emailPressed = true;
+		document.getElementById(`outcome-email-${person.id}`)?.focus();
+	}
 	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
-		moreValue = '';
 		if (def) pick(def);
+		// Not taken (Company onboarded opens onboarding instead): the list goes back to "More…".
+		if (chosen?.code !== code) moreValue = '';
 	}
 	/** T and L work before any status is chosen: they mean a call-back on that day. */
 	function followStatus(): boolean {
@@ -365,12 +407,17 @@
 		}
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
+			else if (!email.ok) toEmailBox();
 			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
 		error = '';
 		if (built && !built.ok && !laterNow) {
 			error = MISSING_TEXT[built.error];
+			return;
+		}
+		if (!email.ok) {
+			toEmailBox();
 			return;
 		}
 		saving = true;
@@ -409,11 +456,12 @@
 				() => sendJson(fetch, 'POST', `/api/sales/people/${pending.personId}/wrap-up`, plan.body),
 				{
 					done: (d) =>
-						laterNow && d
+						closedNoMobileText(d) ??
+						(laterNow && d
 							? laterTodayText({ follow_up_on: d.follow_up_on ?? null, follow_up_time: d.follow_up_time ?? null }, new Date(), zone)
 							: form === 'no_answer' && d
 								? comesBackText(d, zone) || 'Call saved'
-								: 'Call saved',
+								: 'Call saved'),
 					messages: PEOPLE_MESSAGES,
 					onOk: (d) => {
 						to = d?.next_person_id ? `/sales/people/${d.next_person_id}` : null;
@@ -427,8 +475,8 @@
 		} else if (plan.kind === 'manual') {
 			ok = true;
 			if (plan.status) {
-				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/status`, plan.status), {
-					done: 'Outcome saved',
+				const r = await mutator.run<PersonDetail>(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/status`, plan.status), {
+					done: (d) => closedNoMobileText(d) ?? 'Outcome saved',
 					messages: PEOPLE_MESSAGES
 				});
 				ok = r.status === 'ok';
@@ -463,6 +511,8 @@
 
 	function failed(code: string, message: string) {
 		error = refusalText(code) ?? message;
+		// The lead has no email on the server's side: the box shows, what was chosen stays.
+		if (code === 'email_required') emailRefused = true;
 		const d = afterRefusal(
 			{ code: chosen?.code ?? null, remark, followOn: input.followUpOn, followTime: input.followUpTime, later },
 			code
@@ -628,6 +678,9 @@
 			{#if chosen && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
+			{#if email.ask}
+				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} label={emailLabel(chosen?.label)} invalid={emailPressed && !email.ok} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
+			{/if}
 
 			{#if chosen && needsDetail}
 				<div class="detail" data-testid="status-detail">
@@ -672,7 +725,7 @@
 								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
 								<!-- Mounted while the meeting status is chosen, so its "Meeting booked" window stays
 								     open after booking; its button goes once booked. -->
-								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} onbooked={booked} />
+								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} email={emailTyped} onbooked={booked} />
 							</div>
 						</div>
 					{/if}
@@ -704,7 +757,7 @@
 				{/if}
 				<!-- Always mounted (its window outlives the switch to the meeting status a booking makes);
 				     its button steps aside while a meeting status waits for its own Book meeting. -->
-				<BookMeeting personId={person.id} button={extrasBook(chosen, bookedAt, person.meeting_id)} onbooked={booked} />
+				<BookMeeting personId={person.id} button={extrasBook(chosen, bookedAt, person.meeting_id)} email={emailTyped} onbooked={booked} />
 			</div>
 		{/if}
 		{#if error}<FormMessage message={error} />{/if}

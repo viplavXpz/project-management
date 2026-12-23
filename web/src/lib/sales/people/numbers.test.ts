@@ -1,11 +1,39 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
-import { numberEditItems, zoneOptions } from './numbers';
+import { hiddenLine, numberEditItems, removeBody, zoneOptions } from './numbers';
 
 // A person's numbers are added, corrected, removed and made main on the person page, and the
 // time zone corrected (design §6.1, §7.2; review P3).
 
 const phone = (is_main: boolean) => ({ id: 'ph1', e164: '+919876501234', is_main, valid: true });
+
+describe('numbers we hide (the owner, 23 Dec)', () => {
+	it('the_line_under_the_numbers_counts_them', () => {
+		expect(hiddenLine(0)).toBe('');
+		expect(hiddenLine(undefined)).toBe('');
+		expect(hiddenLine(1)).toBe('1 office number hidden');
+		expect(hiddenLine(2)).toBe('2 office numbers hidden');
+	});
+
+	it('removing_the_last_number_says_the_lead_closes', () => {
+		const a = { id: 'a', e164: '+919876501234', is_main: true, valid: true };
+		const b = { id: 'b', e164: '+919876501235', is_main: false, valid: true };
+		const working = { lane: 'working' };
+		expect(removeBody('a', [a], working)).toContain('closes as No number found');
+		// A closed lead, or one in a meeting, stays as it is.
+		expect(removeBody('a', [a], { lane: 'closed' })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'meeting' })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a, b], working)).toBe('Another number becomes the main one.');
+		expect(removeBody('b', [a, b], working)).toBe('Calls already made keep it.');
+	});
+
+	it('an_unknown_caller_or_a_lead_waiting_for_apollo_does_not_close', () => {
+		const a = { id: 'a', e164: '+919876501234', is_main: true, valid: true };
+		expect(removeBody('a', [a], { lane: 'working', unknownCaller: true })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'working', apolloNumber: 'waiting' })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'working', apolloNumber: 'none' })).toContain('closes as No number found');
+	});
+});
 
 describe('editing a number', () => {
 	it('another_number_can_be_made_main_corrected_or_removed', () => {

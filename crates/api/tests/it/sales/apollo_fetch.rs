@@ -59,8 +59,10 @@ fn fake() -> FakeApollo {
     f
 }
 
-/// A lane whose Apollo is `fake`, with the test list imported (people without a number kept),
-/// on a public https address (Apollo can reach its webhook there).
+/// A lane whose Apollo is `fake`, with the test list imported, on a public https address (Apollo
+/// can reach its webhook there). The import brings in the twelve with a mobile; the twelve
+/// without one are left out (the owner, 23 Dec), so they are added as an import kept them
+/// before: "No number found", closed, the import's.
 async fn imported(pool: PgPool, fake: &FakeApollo) -> (Lane, Uuid) {
     imported_on(pool, fake, "https://portal.example.com").await
 }
@@ -80,12 +82,39 @@ async fn imported_on(pool: PgPool, fake: &FakeApollo, origin: &str) -> (Lane, Uu
     let (st, p) = l.preview_apollo(&l.lead, "l1").await;
     assert_eq!(st, StatusCode::OK, "{p}");
     let token = p["token"].as_str().unwrap().to_string();
-    let (st, s) = l.start(&token, "Fetch list", true).await;
+    let (st, s) = l.start(&token, "Fetch list", false).await;
     assert_eq!(st, StatusCode::ACCEPTED, "{s}");
     l.run_jobs().await;
     let (_, v) = l.get(&format!("/api/sales/imports/{token}"), &l.lead).await;
-    assert_eq!(v["created"], 24, "{v}");
-    (l, Uuid::parse_str(&token).unwrap())
+    assert_eq!(
+        (v["created"].as_i64(), v["skipped_no_number"].as_i64()),
+        (Some(12), Some(12)),
+        "{v}"
+    );
+    let job = Uuid::parse_str(&token).unwrap();
+    for i in (0..24).filter(|i| i % 2 == 0) {
+        let email = (i >= 13).then(|| format!("lead{i}@fetchco.example"));
+        sqlx::query(
+            "with p as ( \
+               insert into app.sales_people (studio_id, name, email, status, lane, apollo_id, \
+                 apollo_person_id, data_source, list_id) \
+               select j.studio_id, $2, $3::text::public.citext, 'NNF', 'closed', $4, $5, 'Apollo', \
+                 (select list_id from app.sales_people where apollo_person_id = 'ap1') \
+               from app.sales_import_jobs j where j.id = $1 \
+               returning id, studio_id) \
+             insert into app.sales_people_imports (person_id, job_id, studio_id, created) \
+             select id, $1, studio_id, true from p",
+        )
+        .bind(job)
+        .bind(format!("Lead{i:02} Fetch"))
+        .bind(email)
+        .bind(format!("c{i}"))
+        .bind(format!("ap{i}"))
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    }
+    (l, job)
 }
 
 async fn pid(l: &Lane, apollo_id: &str) -> Uuid {
@@ -974,5 +1003,153 @@ async fn a_lead_added_by_hand_is_found_by_its_linkedin(pool: PgPool) {
             ..MatchDetail::default()
         }],
         "only the LinkedIn address, and only the lead that has one"
+    );
+}
+
+/// (status, lane, why) of a lead.
+async fn status_of(l: &Lane, person: Uuid) -> (String, String, Option<String>) {
+    sqlx::query_as("select status, lane, lost_reason from app.sales_people where id = $1")
+        .bind(person)
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// ap0 open at FU (as a lead added by hand with a LinkedIn address would be), pressed for
+/// numbers; returns the webhook address of its request.
+async fn ap0_waiting(l: &Lane, f: &FakeApollo, import: Uuid) -> String {
+    sqlx::query(
+        "update app.sales_people set status = 'FU', lane = 'working' where apollo_person_id = 'ap0'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    press(l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    f.take_webhooks()[0].0.clone()
+}
+
+fn office_lines() -> Value {
+    json!({"people": [{"id": "person-ap0", "phone_numbers": [
+        {"sanitized_number": "+918041234567", "type_cd": "work_direct"},
+        {"sanitized_number": "+919876229999", "type_cd": "work_hq"}
+    ]}]})
+}
+
+fn a_mobile() -> Value {
+    json!({"people": [{"id": "person-ap0", "phone_numbers": [
+        {"sanitized_number": "+919876220000", "type_cd": "mobile"}
+    ]}]})
+}
+
+/// Office lines from Apollo (the owner, 23 Dec): a landline, or a number Apollo calls the
+/// company's (work_hq), is kept but never main; a lead waiting for its numbers is not closed
+/// while it waits. A mobile that comes later is its main number, and the lead stays open.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn office_lines_from_apollo_are_kept_hidden_and_the_lead_waits_open(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let url = ap0_waiting(&l, &f, import).await;
+    assert_eq!(deliver(&l, &url, &office_lines()).await, StatusCode::OK);
+    let kinds: Vec<(String, bool, bool, Option<String>)> = sqlx::query_as(
+        "select ph.e164, ph.is_main, ph.usable, ph.kind from app.sales_phones ph \
+         join app.sales_people p on p.id = ph.person_id where p.apollo_person_id = 'ap0' \
+         order by ph.created_at, ph.id",
+    )
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        kinds,
+        vec![
+            (
+                "+918041234567".into(),
+                false,
+                false,
+                Some("landline".into())
+            ),
+            (
+                "+919876229999".into(),
+                false,
+                false,
+                Some("corporate".into())
+            )
+        ]
+    );
+    let ap0 = pid(&l, "ap0").await;
+    assert_eq!(
+        status_of(&l, ap0).await,
+        ("FU".into(), "working".into(), None),
+        "not closed while it waits"
+    );
+    assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
+    let (_, p) = l.get(&format!("/api/sales/people/{ap0}"), &l.lead).await;
+    assert_eq!(p["phones"], json!([]), "{p}");
+    assert_eq!(p["hidden_phones"], 2);
+    // Apollo's mobile, in a later call: it is the main number, and the lead stays open.
+    assert_eq!(deliver(&l, &url, &a_mobile()).await, StatusCode::OK);
+    assert!(
+        phones_of(&l, "ap0")
+            .await
+            .contains(&("+919876220000".into(), true, true))
+    );
+    assert_eq!(
+        status_of(&l, ap0).await,
+        ("FU".into(), "working".into(), None)
+    );
+}
+
+/// The wait ends with only office lines: the lead closes as NNF then (the 15-minute job). A
+/// mobile from a later press puts it back as it was, with its history entry.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wait_ending_with_only_office_lines_closes_and_a_mobile_reopens(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let url = ap0_waiting(&l, &f, import).await;
+    assert_eq!(deliver(&l, &url, &office_lines()).await, StatusCode::OK);
+    let ap0 = pid(&l, "ap0").await;
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::hours(24) + chrono::Duration::minutes(1));
+    api::sales_jobs::ensure_periodic(
+        &l.h.state,
+        &api::sales_jobs::apollo::periodic(),
+        l.h.clock.now(),
+    )
+    .await
+    .unwrap();
+    l.run_jobs().await;
+    assert_eq!(
+        status_of(&l, ap0).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    assert_eq!(number_line(&l, &l.lead, "ap0").await, "none");
+
+    // Pressed again: Apollo's mobile comes, and the lead is back at FU.
+    let (st, b) = press(&l, json!({ "person_ids": [ap0], "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+    l.run_jobs().await;
+    let hooks = f.take_webhooks();
+    assert_eq!(deliver(&l, &hooks[0].0, &a_mobile()).await, StatusCode::OK);
+    assert_eq!(
+        status_of(&l, ap0).await,
+        ("FU".into(), "working".into(), None)
+    );
+    assert!(
+        phones_of(&l, "ap0")
+            .await
+            .contains(&("+919876220000".into(), true, true))
+    );
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_timeline where person_id = '{ap0}' \
+             and kind = 'status' and summary = 'A mobile number was added: back in play' \
+             and data ->> 'to' = 'FU'"
+        ))
+        .await,
+        1
     );
 }

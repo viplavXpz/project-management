@@ -48,6 +48,9 @@ pub const SWEEP: &str = "meeting.reminder_sweep";
 /// The job runner's last try (`sales_jobs.max_attempts`).
 const LAST_ATTEMPT: i32 = 4;
 
+/// Why a WhatsApp reminder is not sent to a lead with only office lines (kept on the reminder).
+pub const NO_MOBILE_FOR_WHATSAPP: &str = "the lead has no mobile number, only office lines";
+
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![(SEND_JOB, send as Handler), (SWEEP, sweep as Handler)]
 }
@@ -346,9 +349,13 @@ async fn prepare(
                 .map(|g| g.email)
                 .or_else(|| rep_ref.as_ref().and_then(|r| r.email.clone()));
             let phones = people::phones(c, person_id).await?;
-            let Some(main) = phones.iter().find(|p| p.is_main && p.valid) else {
+            let Some(main) = phones.iter().find(|p| p.is_main && p.callable()) else {
                 if phones.is_empty() {
                     job.skip(c, ctx, "the lead has no phone number").await?;
+                } else if phones.iter().all(|p| p.hidden()) {
+                    // Only office lines: nothing is wrong, the rep follows up by email (a
+                    // lead moved on stays open with them: the owner, 23 Dec).
+                    job.skip_quietly(c, ctx, NO_MOBILE_FOR_WHATSAPP).await?;
                 } else {
                     job.fail(c, ctx, "the lead's main number is not a valid number")
                         .await?;

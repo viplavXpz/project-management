@@ -4231,6 +4231,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/me/needs-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["needs_email"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/meetings": {
         parameters: {
             query?: never;
@@ -4248,8 +4264,11 @@ export interface paths {
          * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
          *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
          *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
-         *     text to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep
-         *     already has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).
+         *     text to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing
+         *     changes), `no_email` when the lead's address is missing or bounced and none is sent as
+         *     `email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the
+         *     rep already has a meeting with the person coming (move it instead). `422
+         *     client_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.
          */
         post: operations["book_meeting"];
         delete?: never;
@@ -4553,6 +4572,38 @@ export interface paths {
         get: operations["person_calls"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/email-wont-share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["wont_share"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5200,6 +5251,10 @@ export interface components {
             name: string;
             /** Format: uuid */
             user_id?: string | null;
+        };
+        AddEmail: {
+            /** @description The client's email address. */
+            email: string;
         };
         AddressCandidate: {
             assigned_to_me: boolean;
@@ -9011,7 +9066,10 @@ export interface components {
              * @description Rows still waiting for one.
              */
             review_open: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Rows left out with no mobile: no number, or only landline, toll-free or company numbers.
+             */
             skipped_no_number: number;
             /** Format: int32 */
             skipped_other: number;
@@ -9315,7 +9373,7 @@ export interface components {
             count: number;
             /** @description The ending of "N people ...": "are not yours". */
             message: string;
-            /** @description `not_yours`, `already_so` or `needs_date`. */
+            /** @description `not_yours`, `already_so`, `needs_date` or `needs_email`. */
             reason: string;
         };
         /**
@@ -9640,10 +9698,15 @@ export interface components {
              */
             at: string;
             /**
-             * @description Send the person a calendar invitation (default true). With `false` a person with no
-             *     address can still have a meeting.
+             * @description The client's email, when the lead has none (or it bounced): checked, saved to the lead
+             *     as an edit of its email, and invited, in the same request.
              */
-            invite_person?: boolean;
+            email?: string | null;
+            /**
+             * @description Kept for older screens: the person is always invited (23 Dec), so only `true` is
+             *     accepted; `false` is refused (422 `client_must_be_invited`).
+             */
+            invite_person?: boolean | null;
             /**
              * Format: int32
              * @description Length in minutes (the screen offers 30, 45 and 60).
@@ -9655,8 +9718,27 @@ export interface components {
             /** @description Sales colleagues who join. */
             team_user_ids?: string[];
         };
+        /** @description One guest of a meeting. */
+        MeetingGuest: {
+            email?: string | null;
+            name: string;
+            /** @description `client`, `organizer` (the rep whose calendar holds it) or `team`. */
+            role: string;
+        };
         MeetingList: {
             meetings: components["schemas"]["MeetingOut"][];
+            /**
+             * @description The lead's address the invitation goes to; none when it is missing or bounced (the
+             *     booking window then asks for it).
+             */
+            person_email?: string | null;
+            /** @description The lead's name, for the booking window's guest list. */
+            person_name: string;
+            /**
+             * @description The lead asked not to be contacted, or not to be emailed: no invitation can go, so the
+             *     booking window says so before Book (and booking is refused, `409 opted_out`).
+             */
+            person_opted_out: boolean;
             /**
              * @description The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
              *     Canadian or Australian number, else the country's (the lead's or its number's) main zone.
@@ -9674,9 +9756,12 @@ export interface components {
         MeetingOut: {
             /** Format: date-time */
             at: string;
+            /** @description The invited addresses, as sent to Google. */
             attendees: string[];
             /** @description Ready to paste into WhatsApp. */
             copy_text: string;
+            /** @description Who the invitation went to, named: the client, the rep (organizer) and the colleagues. */
+            guests: components["schemas"]["MeetingGuest"][];
             /** Format: uuid */
             id: string;
             meet_url?: string | null;
@@ -10065,6 +10150,33 @@ export interface components {
          * @enum {string}
          */
         NeedKind: "confirm_plan" | "decide_date_change" | "review";
+        /**
+         * @description The rep's own open leads at Call back, Mail brochure, Meeting scheduled, Discovery call done
+         *     or Future prospect whose email is missing (none, or bounced), not marked "won't share".
+         */
+        NeedsEmail: {
+            /**
+             * @description The first 20: meetings first, then Mail brochure, Call back, Discovery call done, Future
+             *     prospect; by the next action day within each.
+             */
+            people: components["schemas"]["NeedsEmailItem"][];
+            /**
+             * Format: int64
+             * @description How many there are in all.
+             */
+            total: number;
+        };
+        /** @description One lead of the reminder. */
+        NeedsEmailItem: {
+            company_name?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The status key. */
+            status: string;
+            /** @description Its name ("Call back"). */
+            status_label: string;
+        };
         NewCommentBody: {
             anchor: components["schemas"]["AnchorBody"];
             /** @description 1–4000 characters after trimming. */
@@ -10777,6 +10889,11 @@ export interface components {
              *     Today. Null inside calling hours.
              */
             calls_from?: string | null;
+            /**
+             * @description Only in the answer to a status change: the lead has no mobile number, so the change closed
+             *     it as No number found. False everywhere else.
+             */
+            closed_no_mobile: boolean;
             colleagues: components["schemas"]["ColleagueView"][];
             company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
@@ -10799,6 +10916,11 @@ export interface components {
             follow_up_time?: string | null;
             /** @description The person's own one-line summary (Apollo's headline). */
             headline?: string | null;
+            /**
+             * Format: int32
+             * @description How many such hidden numbers the lead has.
+             */
+            hidden_phones: number;
             /** Format: uuid */
             id: string;
             job_title?: string | null;
@@ -10837,6 +10959,10 @@ export interface components {
             owner_id?: string | null;
             owner_name?: string | null;
             parked: boolean;
+            /**
+             * @description The numbers a rep may see: never a landline, toll-free or company number (kept, hidden:
+             *     the owner, 23 Dec).
+             */
             phones: components["schemas"]["PhoneView"][];
             /** @description The caller booked this lead and it is no longer theirs: it may be read, not changed. */
             read_only: boolean;
@@ -10863,6 +10989,11 @@ export interface components {
              * @description The studio's try limit (the retry rule), for "2 of 5".
              */
             tries_max: number;
+            /**
+             * @description Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number
+             *     does not close them.
+             */
+            unknown_caller: boolean;
             /**
              * Format: date-time
              * @description Send back with an edit: a changed person answers `409 stale`.
@@ -11799,6 +11930,7 @@ export interface components {
             url: string;
         };
         RecountBody: {
+            /** @description Ignored since 23 Dec: a row with no mobile is always left out (the owner). */
             keep_without_number?: boolean | null;
             /** @description One entry per column; `null` ignores a column. */
             mapping?: (null | components["schemas"]["Target"])[] | null;
@@ -12903,6 +13035,12 @@ export interface components {
         /** @description A status change asked for by a person (or by the tool for its few mechanical ones). */
         SetStatus: {
             code: string;
+            /**
+             * @description The client's email, saved to the lead with this change (the outcome form's email box: Mail
+             *     brochure and Meeting scheduled need one). Checked like an email
+             *     edit; blank is none. Only a change of one lead uses it (never a bulk change).
+             */
+            email?: string | null;
             follow_up_action?: null | components["schemas"]["FollowUpAction"];
             /** Format: date */
             follow_up_on?: string | null;
@@ -13098,6 +13236,7 @@ export interface components {
         /** @enum {string} */
         Stage: "setting_up" | "in_production" | "with_client" | "delivered";
         StartBody: {
+            /** @description Ignored since 23 Dec: a row with no mobile is always left out (the owner). */
             keep_without_number?: boolean;
             list_name?: string | null;
             mapping?: (null | components["schemas"]["Target"])[] | null;
@@ -14637,6 +14776,11 @@ export interface components {
         };
         /** @description What the wrap-up answers (contract C5.1). */
         WrapUpResponse: {
+            /**
+             * @description The lead has no mobile number, so this outcome closed it as No number found (New, Fresh
+             *     or No response with only office lines).
+             */
+            closed_no_mobile: boolean;
             /**
              * Format: date
              * @description The follow-up after the call (with "Later today", the day and time it chose, on the rep's
@@ -25158,7 +25302,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_allowed | cannot_save */
+            /** @description not_allowed | cannot_save | no_mobile */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25497,6 +25641,32 @@ export interface operations {
             };
             /** @description choose_sdr | not_in_market */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    needs_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeedsEmail"];
+                };
+            };
+            /** @description no sales access */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26118,7 +26288,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long */
+            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26419,6 +26589,76 @@ export interface operations {
             };
         };
     };
+    add_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddEmail"];
+            };
+        };
+        responses: {
+            /** @description saved: as an email edit, and the lead leaves the reminder */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_email (with `message`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    wont_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description recorded on the lead's history; the reminder stops for it until an email is added */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_needed (with `message`): the lead has an email, or is not at a status the reminder covers; nothing is written */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     person_market: {
         parameters: {
             query?: never;
@@ -26531,6 +26771,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26551,6 +26792,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description removed; an open lead left with no number to call is closed as NNF */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -26602,6 +26844,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description invalid_phone, not_a_mobile (into such a number, or making one main) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26639,7 +26882,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding) */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27378,7 +27621,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description cannot_edit or real_call */
+            /** @description cannot_edit, real_call or closed_by_rule */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -27421,7 +27664,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description cannot_edit */
+            /** @description cannot_edit or closed_by_rule */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -5,6 +5,7 @@
 pub mod brief;
 pub mod dupe;
 pub mod industry;
+pub mod numbers;
 pub mod record;
 pub mod search;
 pub mod wrapup;

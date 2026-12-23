@@ -3,7 +3,8 @@
  * Kept free of Svelte so the unit tests run them.
  */
 import { clockAt } from '$lib/format';
-import type { MeetingList } from './types';
+import type { MeetingList, TeamMember } from './types';
+import { EMAIL_INVALID } from '../email-rule';
 
 /** Working hours in the person's own time (design §7.1 default). */
 export const DAY_START = 9 * 60;
@@ -95,29 +96,77 @@ export function defaultStart(now: Date, personZone: string | null | undefined, m
 export const EARLIEST_UNASKED = 8 * 60;
 export const LATEST_UNASKED = 20 * 60;
 
-/** The question to ask before booking a meeting at an odd hour for the lead (an AM/PM slip sends
- *  the invitation at once), or null. The hour is the lead's, or the rep's when the lead's zone is
- *  unknown. Never a refusal: leads abroad are real. */
-export function oddHour(at: Date, leadZone: string | null | undefined, repZone: string | null | undefined): string | null {
+/** The question to ask before booking (or moving) a meeting at an odd hour, or null. The rep's
+ *  own hour comes first (23 Dec: 03:00 typed for 3 pm, an AM/PM slip that sends the invitation at
+ *  once); then the lead's, when their zone is known. Never a refusal: leads abroad are real. */
+export function oddHour(
+	at: Date,
+	leadZone: string | null | undefined,
+	repZone: string | null | undefined,
+	verb: 'Book' | 'Move' = 'Book'
+): string | null {
+	const mine = partsIn(at, zoneOrLocal(repZone));
+	const myMinute = mine.h * 60 + mine.min;
+	if (myMinute < EARLIEST_UNASKED || myMinute > LATEST_UNASKED) {
+		// Twelve-hour on purpose ("3:00 at night"): it is the slip being caught.
+		const part = mine.h >= 5 && mine.h < 12 ? 'in the morning' : 'at night';
+		return `That's ${mine.h % 12 || 12}:${pad(mine.min)} ${part} for you. ${verb} anyway?`;
+	}
 	let lead: string | null = null;
 	if (leadZone) {
 		try {
 			new Intl.DateTimeFormat('en-GB', { timeZone: leadZone });
 			lead = leadZone;
 		} catch {
-			// Unknown zone: the rep's.
+			// Unknown zone: the rep's hour was enough.
 		}
 	}
-	const zone = lead ?? zoneOrLocal(repZone);
-	const p = partsIn(at, zone);
+	if (!lead) return null;
+	const p = partsIn(at, lead);
 	const minute = p.h * 60 + p.min;
 	if (minute >= EARLIEST_UNASKED && minute <= LATEST_UNASKED) return null;
-	// Twelve-hour with am/pm on purpose: it is the slip being caught.
 	const time = `${p.h % 12 || 12}:${pad(p.min)} ${p.h < 12 ? 'am' : 'pm'}`;
-	const name = new Intl.DateTimeFormat('en-IN', { timeZone: zone, timeZoneName: 'short' })
+	const name = new Intl.DateTimeFormat('en-IN', { timeZone: lead, timeZoneName: 'short' })
 		.formatToParts(at)
 		.find((part) => part.type === 'timeZoneName')?.value;
-	return `${time} ${lead ? 'for the lead' : 'for you'}${name ? ` (${name})` : ''}: is that right?`;
+	return `${time} for the lead${name ? ` (${name})` : ''}: is that right?`;
+}
+
+/** An address the server takes (its `clean_email`): one `@`, a dot in the domain, no spaces or
+ *  commas. */
+export function emailOk(raw: string): boolean {
+	const e = raw.trim();
+	if (!e || e.length > 254 || /[\s,]/.test(e)) return false;
+	const at = e.split('@');
+	if (at.length !== 2) return false;
+	const [local, domain] = at;
+	return local.length > 0 && domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.');
+}
+
+/** One guest of a meeting, as the booking window and the meeting line show it. */
+export type Guest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | string; optedOut?: boolean };
+
+/** Who the invitation goes to, before booking: the client, the rep (organizer), then the
+ *  colleagues ticked, in the order they are listed. */
+export function guestsBefore(
+	client: { name: string; email: string | null; optedOut?: boolean },
+	team: TeamMember[],
+	chosen: string[]
+): Guest[] {
+	return [
+		client.optedOut ? { name: client.name, email: null, role: 'client', optedOut: true } : { name: client.name, email: client.email, role: 'client' },
+		{ name: 'You', role: 'organizer' },
+		...team.filter((m) => chosen.includes(m.id)).map((m) => ({ name: m.name, role: 'team' }))
+	];
+}
+
+/** A guest's words: "Anita Rao, anita@brightleaf.example", "you, organizer", "Rina". The client's
+ *  address is shown (it is where the invitation went); colleagues by name. */
+export function guestText(g: Guest, mine = true): string {
+	if (g.role === 'organizer') return mine ? 'you, organizer' : `${g.name}, organizer`;
+	if (g.role === 'client' && g.optedOut) return `${g.name}, opted out of email: not invited`;
+	if (g.role === 'client') return g.email ? `${g.name}, ${g.email}` : `${g.name}, no email yet`;
+	return g.name;
 }
 
 /** The day and time already chosen for the meeting (the outcome form's, or the lead's Meeting
@@ -163,12 +212,20 @@ export function clockIn(at: Date, zone?: string | null): string {
 }
 
 /** What the result view shows after booking. */
-export function resultOf(m: { meet_url?: string | null; copy_text: string; at: string; [k: string]: unknown }): {
+export function resultOf(m: { meet_url?: string | null; copy_text: string; at: string; guests?: Guest[]; [k: string]: unknown }): {
 	meetUrl: string | null;
 	copyText: string;
 	at: string;
+	guests: Guest[];
 } {
-	return { meetUrl: m.meet_url ?? null, copyText: m.copy_text, at: m.at };
+	return { meetUrl: m.meet_url ?? null, copyText: m.copy_text, at: m.at, guests: m.guests ?? [] };
+}
+
+/** The client's address the invitation went to (the first guest who is the client, else the
+ *  first address sent to Google), so the outcome form knows the lead has an email now. */
+export function invitedClient(m: { guests?: Guest[]; attendees?: string[] }): string | null {
+	const client = m.guests?.find((g) => g.role === 'client' && g.email);
+	return client?.email ?? m.attendees?.[0] ?? null;
 }
 
 /** `onbooked` at most once, whatever happens after (a double click, a second success). */
@@ -192,6 +249,8 @@ export type ShownMeeting = {
 	remarks: string | null;
 	/** Reminders still to go (booked meetings only). */
 	reminders?: MeetingList['meetings'][number]['reminders'];
+	/** Who was invited (booked meetings only). */
+	guests?: Guest[];
 };
 
 /** The meetings the person page shows: the booked calendar meetings; else the meeting time set
@@ -202,7 +261,7 @@ export function shownMeetings(
 ): ShownMeeting[] {
 	const booked = (list?.meetings ?? [])
 		.filter((m) => m.state === 'booked')
-		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}) }));
+		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}), ...(m.guests?.length ? { guests: m.guests } : {}) }));
 	if (booked.length > 0 || !fromStatus) return booked;
 	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, remarks: fromStatus.remarks ?? null }];
 }
@@ -213,4 +272,16 @@ export const GOOGLE_REFUSALS: Record<string, string> = {
 	calendar_refused: 'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.',
 	google_unavailable: 'Google Calendar did not answer. The meeting was not booked. Try again in a moment.',
 	already_booked: 'This lead already has a meeting booked. Move it from the meeting line instead.'
+};
+
+/** Book meeting's sentences about the client's email (23 Dec: no booking without the client). */
+export const EMAIL_NEEDED = 'The invite goes to the client, so their email is needed.';
+/** Said before Book when the lead opted out of email (or asked not to be contacted). */
+export const OPTED_OUT = "This client opted out of email, so an invite can't be sent.";
+export const EMAIL_REFUSALS: Record<string, string> = {
+	no_email: EMAIL_NEEDED,
+	invalid_email: EMAIL_INVALID,
+	has_email: 'This lead has an email on file now. It is shown in the guests; book again.',
+	client_must_be_invited: 'The client is always invited to the meeting.',
+	opted_out: OPTED_OUT
 };

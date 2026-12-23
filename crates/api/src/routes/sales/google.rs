@@ -18,6 +18,7 @@ use axum::{
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
+use db::sales::access::RepRef;
 use db::sales::attachments::{self, AttachmentKind};
 use db::sales::google::connections::{self, ConnectionRow, NewConnection};
 use db::sales::google::meetings::{self, MeetingRow};
@@ -1964,10 +1965,14 @@ pub struct MeetingBookBody {
     /// Sales colleagues who join.
     #[serde(default)]
     pub team_user_ids: Vec<Uuid>,
-    /// Send the person a calendar invitation (default true). With `false` a person with no
-    /// address can still have a meeting.
-    #[serde(default = "yes")]
-    pub invite_person: bool,
+    /// Kept for older screens: the person is always invited (23 Dec), so only `true` is
+    /// accepted; `false` is refused (422 `client_must_be_invited`).
+    #[serde(default)]
+    pub invite_person: Option<bool>,
+    /// The client's email, when the lead has none (or it bounced): checked, saved to the lead
+    /// as an edit of its email, and invited, in the same request.
+    #[serde(default)]
+    pub email: Option<String>,
     #[serde(default)]
     pub remarks: Option<String>,
 }
@@ -1991,7 +1996,10 @@ pub struct MeetingOut {
     pub meet_url: Option<String>,
     /// `booked` or `cancelled`.
     pub state: String,
+    /// The invited addresses, as sent to Google.
     pub attendees: Vec<String>,
+    /// Who the invitation went to, named: the client, the rep (organizer) and the colleagues.
+    pub guests: Vec<MeetingGuest>,
     /// On the caller's own calendar (they can move or cancel it).
     pub mine: bool,
     /// The rep's zone, in which the copy text is written.
@@ -2000,6 +2008,92 @@ pub struct MeetingOut {
     pub copy_text: String,
     /// The reminders the lead will get, soonest first (those still to go).
     pub reminders: Vec<MeetingReminderOut>,
+}
+
+/// One guest of a meeting.
+#[derive(Debug, Serialize, utoipa::ToSchema, PartialEq, Eq)]
+pub struct MeetingGuest {
+    pub name: String,
+    pub email: Option<String>,
+    /// `client`, `organizer` (the rep whose calendar holds it) or `team`.
+    pub role: String,
+}
+
+/// The guests of a meeting: the client first, then the organizer, then the colleagues. An
+/// address that is not a sales colleague's is the client's (an old address stays a guest).
+fn guests_of(
+    attendees: &[String],
+    person: &PersonRow,
+    reps: &[RepRef],
+    organizer: Uuid,
+) -> Vec<MeetingGuest> {
+    let rep_of = |e: &str| {
+        reps.iter().find(|r| {
+            r.email
+                .as_deref()
+                .is_some_and(|x| x.eq_ignore_ascii_case(e))
+        })
+    };
+    let mut clients = Vec::new();
+    let mut team = Vec::new();
+    for a in attendees {
+        match rep_of(a) {
+            Some(r) if r.user_id.as_uuid() == organizer => {}
+            Some(r) => team.push(MeetingGuest {
+                name: r.name.clone(),
+                email: Some(a.clone()),
+                role: "team".into(),
+            }),
+            None => clients.push(MeetingGuest {
+                name: person.name.clone(),
+                email: Some(a.clone()),
+                role: "client".into(),
+            }),
+        }
+    }
+    let organizer = reps
+        .iter()
+        .find(|r| r.user_id.as_uuid() == organizer)
+        .map(|r| MeetingGuest {
+            name: r.name.clone(),
+            email: r.email.clone(),
+            role: "organizer".into(),
+        });
+    clients.into_iter().chain(organizer).chain(team).collect()
+}
+
+/// The guests of a moved meeting: the colleagues (and the organizer) as they were, and the
+/// client's address as it is now (`client`) in place of any other client address (one that
+/// changed, or bounced and was replaced), first. With no address to invite now, the guests stay
+/// as they were.
+fn guests_after_move(before: &[String], client: Option<&str>, reps: &[RepRef]) -> Vec<String> {
+    let Some(client) = client else {
+        return before.to_vec();
+    };
+    let is_rep = |a: &str| {
+        reps.iter().any(|r| {
+            r.email
+                .as_deref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(a))
+        })
+    };
+    let mut out = vec![client.to_string()];
+    out.extend(
+        before
+            .iter()
+            .filter(|a| is_rep(a) && !a.eq_ignore_ascii_case(client))
+            .cloned(),
+    );
+    out
+}
+
+/// The lead's address to invite: none when it is blank or has bounced (D, 23 Dec: missing).
+fn invitable_email(p: &PersonRow) -> Option<String> {
+    p.email
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && !p.email_bounced)
+        .map(str::to_lowercase)
 }
 
 /// One reminder still to go.
@@ -2038,6 +2132,14 @@ pub struct MeetingList {
     /// The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
     /// Canadian or Australian number, else the country's (the lead's or its number's) main zone.
     pub person_time_zone: Option<String>,
+    /// The lead's name, for the booking window's guest list.
+    pub person_name: String,
+    /// The lead's address the invitation goes to; none when it is missing or bounced (the
+    /// booking window then asks for it).
+    pub person_email: Option<String>,
+    /// The lead asked not to be contacted, or not to be emailed: no invitation can go, so the
+    /// booking window says so before Book (and booking is refused, `409 opted_out`).
+    pub person_opted_out: bool,
     pub meetings: Vec<MeetingOut>,
     /// Colleagues who can be invited (the sales team, without the caller).
     pub team: Vec<MeetingTeamMember>,
@@ -2062,6 +2164,7 @@ fn meeting_out(
     rep_name: &str,
     rep_tz: &str,
     reminders: &[ReminderRow],
+    reps: &[RepRef],
 ) -> MeetingOut {
     let copy_text = copy_text(
         first_name(&person.name).as_deref(),
@@ -2071,6 +2174,7 @@ fn meeting_out(
         m.meet_url.as_deref(),
         rep_name,
     );
+    let attendees: Vec<String> = serde_json::from_value(m.attendees).unwrap_or_default();
     MeetingOut {
         id: m.id,
         person_id: m.person_id,
@@ -2079,7 +2183,8 @@ fn meeting_out(
         minutes: m.minutes,
         meet_url: m.meet_url,
         state: m.state,
-        attendees: serde_json::from_value(m.attendees).unwrap_or_default(),
+        guests: guests_of(&attendees, person, reps, m.rep_id),
+        attendees,
         mine: m.rep_id == me.as_uuid(),
         rep_time_zone: rep_tz.to_string(),
         copy_text,
@@ -2120,8 +2225,11 @@ fn event_for(
 /// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
 /// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
 /// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
-/// text to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep
-/// already has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).
+/// text to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing
+/// changes), `no_email` when the lead's address is missing or bounced and none is sent as
+/// `email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the
+/// rep already has a meeting with the person coming (move it instead). `422
+/// client_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.
 #[utoipa::path(
     post, path = "/api/sales/meetings", tag = "sales",
     security(("session" = [])),
@@ -2145,6 +2253,17 @@ async fn book_meeting(
     if body.team_user_ids.len() > TEAM_MAX {
         return Err(ApiError::Unprocessable("unknown_team_member"));
     }
+    // An older screen's "book without inviting them": no booking without the client (23 Dec).
+    if body.invite_person == Some(false) {
+        return Err(ApiError::Unprocessable("client_must_be_invited"));
+    }
+    let given_email = match body.email.as_deref() {
+        None => None,
+        Some(raw) => match domain::sales::crm::record::clean_email(raw) {
+            Ok(Some(e)) => Some(e),
+            _ => return Err(ApiError::Unprocessable("invalid_email")),
+        },
+    };
     let remarks = body
         .remarks
         .as_deref()
@@ -2164,6 +2283,9 @@ async fn book_meeting(
         attendees: Vec<String>,
         my_name: String,
         zone: String,
+        reps: Vec<RepRef>,
+        /// The address sent with the booking, to save to the lead once Google has the event.
+        save_email: Option<String>,
     }
     enum Pre {
         Refuse(&'static str),
@@ -2177,22 +2299,24 @@ async fn book_meeting(
             Some(co) => people::company(c, SalesCompanyId(co)).await?,
             None => None,
         };
-        if body.invite_person
-            && let Some(code) = person_block(&person)
-        {
-            return Ok(Pre::Refuse(code));
+        // No invitation can go to a client who opted out, whatever address is typed.
+        if person.do_not_contact || person.email_opt_out {
+            return Ok(Pre::Refuse("opted_out"));
         }
+        // The client's address: the lead's own, else the one sent with the booking (saved to
+        // the lead below). A bounced address counts as missing; typed again, it is confirmed.
+        let (client, save_email) = match (invitable_email(&person), &given_email) {
+            (Some(own), Some(given)) if own != *given => return Ok(Pre::Refuse("has_email")),
+            (Some(own), _) => (own, None),
+            (None, Some(given)) => (given.clone(), Some(given.clone())),
+            (None, None) => return Ok(Pre::Refuse("no_email")),
+        };
         let row = connections::get(c, me).await?;
         if let Some(code) = connection_block(&state, row.as_ref()) {
             return Ok(Pre::Refuse(code));
         }
         let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
-        let mut attendees = Vec::new();
-        if body.invite_person
-            && let Some(e) = &person.email
-        {
-            attendees.push(e.to_lowercase());
-        }
+        let mut attendees = vec![client];
         for id in &body.team_user_ids {
             if *id == me.as_uuid() {
                 continue;
@@ -2201,7 +2325,7 @@ async fn book_meeting(
                 return Err(ApiError::Unprocessable("unknown_team_member"));
             };
             if let Some(e) = &rep.email
-                && !attendees.contains(e)
+                && !attendees.iter().any(|a| a.eq_ignore_ascii_case(e))
             {
                 attendees.push(e.clone());
             }
@@ -2219,6 +2343,8 @@ async fn book_meeting(
             attendees,
             my_name,
             zone,
+            reps,
+            save_email,
         })))
     })
     .await?;
@@ -2228,6 +2354,8 @@ async fn book_meeting(
         attendees,
         my_name,
         zone,
+        reps,
+        save_email,
     } = match pre {
         Pre::Refuse(code) => return Ok(refused(code)),
         Pre::Go(x) => *x,
@@ -2280,6 +2408,33 @@ async fn book_meeting(
     };
     let studio = StudioId(person.studio_id);
     let saved = with_user(&state.db, me, async |c| {
+        // The address typed in the booking window: saved as the lead's email, the same edit as
+        // the lead page's (it counts as typed by hand, and a new address is no longer bounced).
+        if let Some(email) = &save_email {
+            let now_row = people::person(c, person_id)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            db::sales::crm::write::patch_person(
+                c,
+                &super::people::actor_of(&user.0),
+                person_id,
+                now_row.updated_at,
+                &db::sales::crm::write::PersonPatch {
+                    email: Some(Some(email.clone())),
+                    ..Default::default()
+                },
+                now,
+            )
+            .await
+            .map_err(|e| match e {
+                db::sales::crm::write::PatchError::NotFound => ApiError::NotFound,
+                db::sales::crm::write::PatchError::Db(e) => e.into(),
+                other => {
+                    tracing::warn!(reason = %other, "saving the booking's email failed");
+                    ApiError::Unprocessable("invalid_email")
+                }
+            })?;
+        }
         let m = meetings::create(
             c,
             &meetings::NewMeeting {
@@ -2346,7 +2501,7 @@ async fn book_meeting(
         cancel_if_failed(saved, &*state.sales.google.calendar, &token, &made.id).await?;
     Ok((
         StatusCode::CREATED,
-        Json(meeting_out(row, me, &person, &my_name, &zone, &due)),
+        Json(meeting_out(row, me, &person, &my_name, &zone, &due, &reps)),
     )
         .into_response())
 }
@@ -2386,7 +2541,7 @@ async fn list_meetings(
                 .find(|r| r.user_id == rep)
                 .map(|r| r.time_zone.clone())
                 .unwrap_or_else(|| "Asia/Kolkata".into());
-            out.push(meeting_out(m, me, &person, &name, &zone, &due));
+            out.push(meeting_out(m, me, &person, &name, &zone, &due, &reps));
         }
         // The lead's own zone by Today's rule (the area code of a US number settles it), for
         // the warning outside 08:00 to 20:00 their time.
@@ -2402,6 +2557,9 @@ async fn list_meetings(
         );
         Ok::<_, ApiError>(MeetingList {
             person_time_zone: Some(theirs.name().to_string()),
+            person_name: person.name.clone(),
+            person_email: invitable_email(&person),
+            person_opted_out: person.do_not_contact || person.email_opt_out,
             meetings: out,
             team: reps
                 .iter()
@@ -2478,25 +2636,41 @@ async fn move_meeting(
         Err(GoogleAuthError::Unavailable(_)) => return Ok(unavailable()),
         Err(e) => return Ok(refused(e.code())),
     };
-    let company = with_user(&state.db, me, async |c| match person.company_id {
-        Some(co) => people::company(c, SalesCompanyId(co)).await,
-        None => Ok(None),
+    let (company, reps) = with_user(&state.db, me, async |c| {
+        let company = match person.company_id {
+            Some(co) => people::company(c, SalesCompanyId(co)).await?,
+            None => None,
+        };
+        let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
+        Ok::<_, sqlx::Error>((company, reps))
     })
     .await?;
-    let attendees: Vec<String> = serde_json::from_value(m.attendees.clone()).unwrap_or_default();
-    let ev = event_for(
-        &person,
-        company.as_ref(),
-        at,
-        minutes,
-        &zone,
-        attendees,
-        None,
-    );
+    let before: Vec<String> = serde_json::from_value(m.attendees.clone()).unwrap_or_default();
+    // The client's address as it is now (23 Dec): added when they were missing, and in place of
+    // an old one (changed, or bounced and typed anew). The move sends them the invitation.
+    let client = if person_block(&person).is_none() {
+        invitable_email(&person)
+    } else {
+        None
+    };
+    let wanted = guests_after_move(&before, client.as_deref(), &reps);
+    // Google's copy of the event decides: the guests are kept as they are when there is no event
+    // to update (none, or deleted there), so the meeting never claims an invitation not sent.
+    let mut sent = false;
     if let Some(event) = &m.calendar_event_id {
+        let ev = event_for(
+            &person,
+            company.as_ref(),
+            at,
+            minutes,
+            &zone,
+            wanted.clone(),
+            None,
+        );
         match state.sales.google.calendar.update(&token, event, &ev).await {
+            Ok(()) => sent = true,
             // Gone from the calendar (deleted there): the tool keeps its own time.
-            Ok(()) | Err(CalError::NotFound) => {}
+            Err(CalError::NotFound) => {}
             Err(CalError::Unauthorized) => {
                 mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
                 return Ok(refused("needs_reconnect"));
@@ -2507,10 +2681,11 @@ async fn move_meeting(
             }
         }
     }
+    let attendees = if sent { wanted } else { before };
     let person_id = SalesPersonId(m.person_id);
     let studio = StudioId(m.studio_id);
     let row = with_user(&state.db, me, async |c| {
-        let moved = meetings::move_to(c, id, at, minutes)
+        let moved = meetings::move_to(c, id, at, minutes, &attendees)
             .await?
             .ok_or(ApiError::NotFound)?;
         meetings::follow_move(c, person_id, m.at, at, now).await?;
@@ -2535,7 +2710,7 @@ async fn move_meeting(
     })
     .await?;
     let (row, due) = row;
-    Ok(Json(meeting_out(row, me, &person, &name, &zone, &due)).into_response())
+    Ok(Json(meeting_out(row, me, &person, &name, &zone, &due, &reps)).into_response())
 }
 
 /// `DELETE /api/sales/meetings/{id}`: cancel the caller's own meeting; the calendar event is
@@ -2694,6 +2869,7 @@ async fn cancel_reminder(
         MeetingMoveBody,
         MeetingOut,
         MeetingReminderOut,
+        MeetingGuest,
         MeetingList,
         MeetingTeamMember
     ))

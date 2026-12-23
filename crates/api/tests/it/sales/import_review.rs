@@ -9,6 +9,8 @@ use uuid::Uuid;
 use super::imports::{Lane, main_phone, person_text, setup};
 
 /// An import in which four rows wait for the sales lead, one of each kind, and one row is fine.
+/// The fourth has an email that is no email and only a landline: it waits for the email, and
+/// can never be added (no mobile, the owner, 23 Dec).
 struct Raised {
     l: Lane,
     /// Anita Rao, at CB, found by email (the file says Not interested).
@@ -25,7 +27,7 @@ const REVIEW_CSV: &str = "KDM Name,Contact No,Email Id,Status,Company name\n\
 Anita Rao,98765 00999,anita@review.example,Not interested,Review Co\n\
 Zed Quartz,98765 00777,,,\n\
 Meera Nair,98765 00888,meera@review.example,,\n\
-Badnumber Person,12345,bad@review.example,,\n\
+Landline Person,080 4123 4567,not-an-email,,\n\
 Fine Person,98765 00555,fine@review.example,,\n";
 
 async fn existing(
@@ -140,7 +142,7 @@ async fn each_review_reason_is_raised_by_its_case(pool: PgPool) {
             "status_would_change",
             "name_differs_on_phone_match",
             "matches_two_people",
-            "bad_number"
+            "bad_email"
         ]
     );
     let ns: Vec<i64> = items.iter().map(|i| i["n"].as_i64().unwrap()).collect();
@@ -184,7 +186,7 @@ async fn each_review_reason_is_raised_by_its_case(pool: PgPool) {
     assert_eq!(choices(two), ["merge", "create", "mark_repeat", "skip"]);
 
     let bad = &items[3];
-    assert_eq!(bad["incoming"]["raw_phone"], "12345");
+    assert_eq!(bad["incoming"]["raw_email"], "not-an-email");
     assert!(bad["matches"].as_array().unwrap().is_empty());
     assert_eq!(choices(bad), ["create", "skip"]);
 
@@ -271,35 +273,34 @@ async fn merge_create_and_skip_each_do_what_they_say(pool: PgPool) {
         before
     );
 
-    // A number that is no number, created: the person is made and the text is kept as written.
-    let (st, d) = r.decide(5, "create").await;
+    // Only a landline: it cannot be added (the owner, 23 Dec), and still waits.
+    let (st, e) = r.decide(5, "create").await;
     assert_eq!(
-        (st, d["outcome"].as_str()),
-        (StatusCode::OK, Some("created"))
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("no_mobile"))
     );
-    let (e164, valid): (String, bool) = sqlx::query_as(
-        "select ph.e164, ph.valid from app.sales_phones ph \
-         join app.sales_people p on p.id = ph.person_id where p.email = 'bad@review.example'",
-    )
-    .fetch_one(&r.l.h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!((e164.as_str(), valid), ("12345", false));
+    assert_eq!(
+        r.l.count("select count(*) from app.sales_people where name = 'Landline Person'")
+            .await,
+        0
+    );
+    let (st, _) = r.decide(5, "skip").await;
+    assert_eq!(st, StatusCode::OK);
 
     let v = r.view().await;
     assert_eq!(v["review_open"], 0);
-    // Fine Person, then the two created and one merged by decision; one skipped.
+    // Fine Person, then the one created and one merged by decision; two skipped.
     assert_eq!(
         (v["created"].as_i64(), v["merged"].as_i64()),
-        (Some(3), Some(1)),
+        (Some(2), Some(1)),
         "{v}"
     );
-    assert_eq!(v["skipped_other"], 1);
+    assert_eq!(v["skipped_other"], 2);
     // The people the decisions made are the import's people (so an undo reaches them).
     let (_, created) =
         r.l.get(&format!("/api/sales/imports/{}/people", r.token), &r.l.lead)
             .await;
-    assert_eq!(created["items"].as_array().unwrap().len(), 3);
+    assert_eq!(created["items"].as_array().unwrap().len(), 2);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -364,7 +365,7 @@ async fn a_decided_row_cannot_be_decided_again(pool: PgPool) {
         (st, e["error"].as_str()),
         (StatusCode::CONFLICT, Some("already_decided"))
     );
-    // A bad number has nobody to merge into.
+    // A row of nobody known has nobody to merge into.
     let (st, e) = r.decide(5, "merge").await;
     assert_eq!(
         (st, e["error"].as_str()),
@@ -400,4 +401,58 @@ async fn a_decided_row_cannot_be_decided_again(pool: PgPool) {
         )
         .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+/// "Merge" taking the file's status, on a lead the row gives only a landline (review, 23 Dec):
+/// the status is written first and the numbers settled after, so the lead ends NNF, not open at
+/// the file's status with no number to call.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_merge_that_takes_the_files_status_still_closes_a_lead_with_no_mobile(pool: PgPool) {
+    let l = setup(pool).await;
+    let ravi = existing(&l, "Ravi Office", "FU", Some("ravi@review.example"), None).await;
+    let v = l
+        .import(
+            "office.csv",
+            b"KDM Name,Contact No,Email Id,Status,Company name\n\
+Ravi Office,080 4123 4567,ravi@review.example,No response,\n"
+                .to_vec(),
+            "Office list",
+            false,
+        )
+        .await;
+    assert_eq!(v["review_open"], 1, "{v}");
+    let token = v["id"].as_str().unwrap().to_string();
+    let (st, d) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/review/2"),
+            &l.lead,
+            Some(json!({ "decision": "merge" })),
+        )
+        .await;
+    assert_eq!(
+        (st, d["outcome"].as_str()),
+        (StatusCode::OK, Some("merged")),
+        "{d}"
+    );
+    let (status, lane, why): (String, String, Option<String>) =
+        sqlx::query_as("select status, lane, lost_reason from app.sales_people where id = $1")
+            .bind(ravi)
+            .fetch_one(&l.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), lane.as_str(), why.as_deref()),
+        ("NNF", "closed", Some("No mobile number to call"))
+    );
+    // The file's status, then the close: the history says both, in that order.
+    let tos: Vec<Option<String>> = sqlx::query_scalar(
+        "select data ->> 'to' from app.sales_timeline where person_id = $1 and kind = 'status' \
+         order by at, id",
+    )
+    .bind(ravi)
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(tos, vec![Some("NR".into()), Some("NNF".into())]);
 }

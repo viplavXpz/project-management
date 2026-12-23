@@ -6,8 +6,10 @@
 import { api, postJson, sendJson } from '$lib/api/client';
 import type { PersonDetail, SetStatusBody } from '../types';
 import { Declined, isDeclined } from '$lib/ui/table/edit/saves.svelte';
+import { toast } from '$lib/ui/toast.svelte';
 import { bulkChange, refusalSentence } from './query';
 import type { PersonRow } from './columns';
+import { closedNoMobileText } from '../wrapup-form';
 
 export const SERVER_OLD = 'This change cannot be saved yet: the server has not been updated for it.';
 const NETWORK = 'We could not reach the server. Check your connection and try again.';
@@ -93,10 +95,30 @@ export async function patchPerson(row: PersonRow, fields: Record<string, unknown
 	return answer;
 }
 
-/** `POST /api/sales/people/{id}/status`: the same body and rules as the lead's page. */
+/** `POST /api/sales/people/{id}/status`: the same body and rules as the lead's page. Mail
+ *  brochure or Meeting scheduled on a lead with no email (23 Dec) is refused with a link to the
+ *  lead, where the outcome form asks for the email: the cell goes back without a second message. */
 export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<Partial<PersonRow>> {
-	const answer = rowFields(await expectOk<PersonDetail>(() => postJson(fetch, `/api/sales/people/${row.id}/status`, body)));
+	let res: Response;
+	try {
+		res = await postJson(fetch, `/api/sales/people/${row.id}/status`, body);
+	} catch {
+		throw new Error(NETWORK);
+	}
+	if (!res.ok) {
+		const refusal = await res.json().catch(() => null);
+		if ((refusal as { code?: string } | null)?.code === 'email_required') {
+			toast(refusalSentence(refusal), { tone: 'error', link: { label: `Open ${row.name}`, href: `/sales/people/${row.id}` } });
+			throw new Declined();
+		}
+		throw new Error(refusalSentence(refusal));
+	}
+	const detail = (await res.json().catch(() => undefined)) as PersonDetail | undefined;
+	const answer = rowFields(detail);
 	if (answer.updated_at) stamps.set(row.id, answer.updated_at);
+	// An untouched lead with only office lines: the change closed it (the owner, 23 Dec).
+	const closed = closedNoMobileText(detail);
+	if (closed) toast(closed);
 	return answer;
 }
 

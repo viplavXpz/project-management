@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { bodyFor, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+import { CLOSED_NO_MOBILE, bodyFor, closedNoMobileText, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+
+describe('a lead closed for having no mobile', () => {
+	it('says so only when the server closed it', () => {
+		expect(closedNoMobileText({ closed_no_mobile: true })).toBe(CLOSED_NO_MOBILE);
+		expect(CLOSED_NO_MOBILE).toBe('No mobile number, so this lead is closed as No number found.');
+		expect(closedNoMobileText({ closed_no_mobile: false })).toBeNull();
+		expect(closedNoMobileText({})).toBeNull();
+		expect(closedNoMobileText(null)).toBeNull();
+	});
+});
 
 describe('which form', () => {
 	it('is the no-answer form when the call did not connect, the status form when it did, both while unknown', () => {

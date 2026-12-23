@@ -8,6 +8,13 @@
 	 * The meeting's day and time are asked once (17 Dec): when the outcome form (or the lead's
 	 * Meeting scheduled) already has them, they come in here as `day` and `time`, shown as one line
 	 * with Change, not asked again. The outcome's meeting remarks go on the calendar event.
+	 *
+	 * The client is always invited (23 Dec): with no email on file (or a bounced one) the window
+	 * asks for it first and saves it to the lead with the booking. The guests are listed before
+	 * Book and on the result. A time outside 08:00 to 20:00 on the rep's clock is asked about.
+	 * The outcome form's typed email comes in as `email` (asked once, review 23 Dec), and the address
+	 * the invitation went to goes back with `onbooked`. A lead who opted out of email is said so up
+	 * front, with Book greyed: no invitation can go.
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -23,12 +30,14 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, givenStart, inputsFor, instantOf, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
+	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText, type Guest } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
+	import { EMAIL_INVALID } from '../email-rule';
 
-	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '' }: {
+	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '', email: givenEmail = '' }: {
 		personId: string;
-		onbooked?: (m: { at: string }) => void;
+		/** Booked: its instant, and the client's address the invitation went to. */
+		onbooked?: (m: { at: string; email?: string | null }) => void;
 		/** Whether the window is open: the "…" menu of the lead page opens it. */
 		open?: boolean;
 		/** Draw the Book meeting button (false when a menu opens the window instead). */
@@ -41,25 +50,37 @@
 		time?: string;
 		/** The meeting's remarks, for the calendar event. */
 		remarks?: string;
+		/** The client's email already typed (the outcome form's box): fills the window's own. */
+		email?: string;
 	} = $props();
 
 	let date = $state('');
 	let time = $state('');
 	let minutes = $state<number>(30);
 	let team = $state<string[]>([]);
-	let invitePerson = $state(true);
 	let personZone = $state<string | null>(null);
+	/** The lead's name and the address the invitation goes to; `loaded` once they are known. */
+	let clientName = $state('');
+	let clientEmail = $state<string | null>(null);
+	/** The lead opted out of email: no invitation can go, so no booking. */
+	let optedOut = $state(false);
+	let loaded = $state(false);
+	/** The lead's email is known (the meetings list answered); else the server decides. */
+	let listed = $state(false);
+	/** The client's email typed here, when the lead has none. */
+	let typedEmail = $state('');
+	let emailTouched = $state(false);
 	let members = $state<TeamMember[]>([]);
 	let google = $state<GoogleStatus | null>(null);
 	let message = $state('');
 	let result = $state<ReturnType<typeof resultOf> | null>(null);
-	let noEmail = $state(false);
 	/** The day and time came from the outcome: one line with Change, not the fields. */
 	let fixed = $state(false);
 	/** The time (ISO) whose odd hour the rep has been asked about: Book again goes ahead. */
 	let asked = $state('');
 	const mutator = createMutator();
-	let finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
+	type Booked = { at: string; email?: string | null };
+	let finish = onceOnly<Booked>((m) => onbooked?.(m));
 
 	// Typed in the rep's own zone, the same as the status picker's meeting time (review P10).
 	const zone = $derived(repZone.zone);
@@ -69,6 +90,11 @@
 	const sameTime = $derived(at && personZone ? clockIn(at, zone) === clockIn(at, personZone) : true);
 	const odd = $derived(at ? oddHour(at, personZone, zone) : null);
 	const confirming = $derived(!!odd && asked === at?.toISOString());
+	const needsEmail = $derived(loaded && listed && !clientEmail && !optedOut);
+	const emailValid = $derived(emailOk(typedEmail));
+	const emailError = $derived(needsEmail && emailTouched && typedEmail.trim() && !emailValid ? EMAIL_INVALID : null);
+	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : clientEmail, optedOut }, members, team));
+	const bookBlocked = $derived(!loaded || optedOut || (needsEmail && !emailValid));
 
 	async function prepare() {
 		// The day and time already chosen show at once; the default waits for the person's zone.
@@ -80,9 +106,26 @@
 			api(fetch, '/api/sales/google').then((r) => (r.ok ? (r.json() as Promise<GoogleStatus>) : null))
 		]).catch(() => [null, null] as const);
 		personZone = list?.person_time_zone ?? null;
+		clientName = list?.person_name ?? '';
+		clientEmail = list?.person_email ?? null;
+		optedOut = !!list?.person_opted_out;
+		listed = list !== null;
+		loaded = true;
 		members = list?.team ?? [];
 		google = status;
 		if (!given) ({ date, time } = inputsFor(defaultStart(new Date(), personZone, minutes), zone));
+	}
+
+	/** The lead's email as it is on file now (it changed while the window was open). */
+	async function refreshClient() {
+		const list = await api(fetch, `/api/sales/meetings?person_id=${personId}`)
+			.then((r) => (r.ok ? (r.json() as Promise<MeetingList>) : null))
+			.catch(() => null);
+		if (!list) return;
+		clientName = list.person_name ?? clientName;
+		clientEmail = list.person_email ?? null;
+		optedOut = !!list.person_opted_out;
+		listed = true;
 	}
 
 	$effect(() => {
@@ -91,10 +134,13 @@
 			message = '';
 			result = null;
 			team = [];
-			noEmail = false;
 			asked = '';
-			invitePerson = true;
-			finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
+			loaded = false;
+			listed = false;
+			typedEmail = givenEmail.trim();
+			emailTouched = false;
+			optedOut = false;
+			finish = onceOnly<Booked>((m) => onbooked?.(m));
 			prepare();
 		});
 	});
@@ -104,6 +150,16 @@
 		message = '';
 		if (!at) {
 			message = 'Pick a date and a time.';
+			return;
+		}
+		if (!loaded) return;
+		if (optedOut) {
+			message = OPTED_OUT;
+			return;
+		}
+		if (needsEmail && !emailValid) {
+			emailTouched = true;
+			message = EMAIL_NEEDED;
 			return;
 		}
 		if (odd && asked !== at.toISOString()) {
@@ -117,19 +173,20 @@
 					at: at.toISOString(),
 					minutes,
 					team_user_ids: team,
-					invite_person: invitePerson,
+					...(needsEmail ? { email: typedEmail.trim() } : {}),
 					...(remarks.trim() ? { remarks: remarks.trim() } : {})
 				}),
 			{
 				messages: {
 					...WHY_NOT,
 					...GOOGLE_REFUSALS,
-					no_email: 'This person has no email address, so they cannot be invited. Book it without inviting them, or add their address first.',
+					...EMAIL_REFUSALS,
 					in_the_past: 'That time has already passed.',
 					unknown_team_member: 'One of the people chosen is not on the sales team.'
 				},
 				onSettled: (res) => {
-					if (res.status === 'error' && res.code === 'no_email') noEmail = true;
+					// The lead's email changed under the window: show what is on file now.
+					if (res.status === 'error' && (res.code === 'no_email' || res.code === 'has_email' || res.code === 'opted_out')) refreshClient();
 					if (res.status === 'error' && (res.code === 'not_connected' || res.code === 'needs_reconnect'))
 						google = { state: res.code, email: google?.email ?? null };
 				}
@@ -137,10 +194,16 @@
 		);
 		if (r.status === 'ok' && r.data) {
 			result = resultOf(r.data);
-			finish({ at: r.data.at });
+			finish({ at: r.data.at, email: invitedClient(r.data) });
 		} else {
 			message = messageOf(r);
 		}
+	}
+
+	/** The odd-hour question, brought into view as it shows: on a phone it stood under the
+	 *  window's pinned buttons (UI review, 23 Dec). */
+	function seen(node: HTMLElement) {
+		node.scrollIntoView?.({ block: 'nearest' });
 	}
 
 	async function copy() {
@@ -154,6 +217,12 @@
 	}
 </script>
 
+<!-- A guest: the client's address on its own muted line under the name (a long one wrapped
+     mid-name, UI review 23 Dec); anyone else as one line. -->
+{#snippet guest(g: Guest)}
+	{#if g.role === 'client' && g.email && !g.optedOut}<span>{g.name},</span> <span class="mail">{g.email}</span>{:else}{guestText(g)}{/if}
+{/snippet}
+
 {#if button}
 	<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">{label}</button>
 {/if}
@@ -163,6 +232,16 @@
 		<div class="result" data-testid="meeting-result">
 			{#if result.meetUrl}
 				<p>Google Meet: <a href={result.meetUrl} target="_blank" rel="noopener noreferrer" data-testid="meet-link">{result.meetUrl}</a></p>
+			{/if}
+			{#if result.guests.length > 0}
+				<div class="guests" data-testid="meeting-result-guests">
+					<span class="copy-label">Invited</span>
+					<ul>
+						{#each result.guests as g, i (i)}
+							<li>{@render guest(g)}</li>
+						{/each}
+					</ul>
+				</div>
 			{/if}
 			<label class="copy-label" for="meeting-copy-text">Text to send</label>
 			<textarea id="meeting-copy-text" class="input" rows="4" readonly value={result.copyText} data-testid="meeting-copy-text"></textarea>
@@ -175,6 +254,16 @@
 		<ConnectGoogle status={google} returnTo={page.url.pathname} compact />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
+			{#if optedOut}
+				<p class="ask" id="meeting-opted-out" data-testid="meeting-opted-out">{OPTED_OUT}</p>
+			{:else if needsEmail}
+				<div class="ask-email" data-testid="meeting-email-ask">
+					<p class="ask">{EMAIL_NEEDED}</p>
+					<Field label="Client's email" error={emailError}>
+						{#snippet children(a)}<input class="input" type="email" bind:value={typedEmail} onblur={() => (emailTouched = true)} autocomplete="off" placeholder="name@company.com" {...a.input} data-testid="meeting-email" />{/snippet}
+					</Field>
+				</div>
+			{/if}
 			{#if fixed}
 				<p class="fixed" data-testid="meeting-when">
 					<span>{whenText(date, time)}{theirTime && !sameTime ? ` (${theirTime} their time)` : ''}</span>
@@ -204,16 +293,23 @@
 					{/each}
 				</fieldset>
 			{/if}
-			{#if noEmail}
-				<label class="invite"><input type="checkbox" bind:checked={invitePerson} data-testid="meeting-invite-person" /> Invite the person by email</label>
+			{#if listed}
+				<div class="guests" data-testid="meeting-guests">
+					<span class="copy-label">Guests</span>
+					<ul>
+						{#each guests as g, i (i)}
+							<li class:missing={g.role === 'client' && !g.email}>{@render guest(g)}</li>
+						{/each}
+					</ul>
+				</div>
 			{/if}
 			{#if confirming}
-				<p class="odd" role="alert" data-testid="meeting-odd-hour">{odd}</p>
+				<p class="odd" role="alert" use:seen data-testid="meeting-odd-hour">{odd}</p>
 			{/if}
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
+				<button type="submit" class="btn" aria-disabled={mutator.busy || bookBlocked ? 'true' : undefined} aria-describedby={optedOut ? 'meeting-opted-out' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
 			</div>
 		</form>
 	{/if}
@@ -261,6 +357,36 @@
 		overflow-wrap: anywhere;
 	}
 	.copy-label {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.ask-email {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.ask {
+		margin: 0;
+		color: var(--text-strong);
+	}
+	.guests {
+		display: grid;
+		gap: var(--space-1);
+	}
+	.guests ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 2px;
+	}
+	.guests li {
+		overflow-wrap: anywhere;
+	}
+	.guests li.missing {
+		color: var(--text-2);
+	}
+	.guests .mail {
+		display: block;
 		font: var(--t-label);
 		color: var(--text-2);
 	}

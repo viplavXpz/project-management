@@ -68,7 +68,7 @@ async fn the_sales_lead_adds_a_whole_lead_for_a_rep_in_one_go(pool: PgPool) {
         "company_name": "Nordwind Studio",
         "company": { "website": "nordwind.de", "location": "Hamburg, Germany" },
         "job_title": "Head of Marketing",
-        "phones": [{ "raw": "+49 40 1234 5678", "is_main": true }, { "raw": "98765 01234" }],
+        "phones": [{ "raw": "+49 151 2345 6789", "is_main": true }, { "raw": "98765 01234" }],
         "email": "priya@nordwind.example",
         "linkedin_url": "https://www.linkedin.com/in/priya-shah-nordwind",
         "location": "Hamburg, Germany",

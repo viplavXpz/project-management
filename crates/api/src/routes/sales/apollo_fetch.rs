@@ -506,6 +506,7 @@ async fn numbers(
             } else {
                 tracing::info!(
                     found = a.found,
+                    reopened = a.reopened,
                     still_waiting = a.still_waiting,
                     "apollo numbers received"
                 );

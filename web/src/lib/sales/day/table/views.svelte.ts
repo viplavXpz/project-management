@@ -8,6 +8,7 @@ import { sendJson } from '$lib/api/client';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import { addressKeeper } from '$lib/sales/people/table/query';
 import type { TodayRow } from './rows';
+import { renamed } from './columns';
 import { toast } from '$lib/ui/toast.svelte';
 import {
 	type View,
@@ -47,6 +48,8 @@ async function sentence(res: Response): Promise<string> {
 	}
 }
 
+const storedView = (v: ViewRow): View => renamed(fromDocument(v.name, v.view));
+
 export class TodayViews {
 	rows = $state<ViewRow[]>([]);
 	currentId = $state<string | null>(null);
@@ -82,7 +85,7 @@ export class TodayViews {
 			startId = answer.last_view_id ?? answer.team_start_id;
 		}
 		const stored = this.rows.find((v) => v.id === startId);
-		const savedView = stored ? fromDocument(stored.name, stored.view) : null;
+		const savedView = stored ? storedView(stored) : null;
 		const address = hasAddressView(params) ? fromAddress(params) : null;
 		const { view } = merge(this.base, savedView, address && { sort: undefined, filters: address.filters });
 		const r = clean(view, this.#columns, addressKeeper({ filters: address?.filters }));
@@ -95,7 +98,7 @@ export class TodayViews {
 	/** null: the built-in view. */
 	async pick(id: string | null, read = true): Promise<void> {
 		const stored = this.rows.find((v) => v.id === id);
-		const r = clean(stored ? fromDocument(stored.name, stored.view) : this.base, this.#columns);
+		const r = clean(stored ? storedView(stored) : this.base, this.#columns);
 		this.currentId = stored?.id ?? null;
 		this.droppedCount = r.dropped.length + (stored?.dropped?.length ?? 0);
 		this.saved = r.view;

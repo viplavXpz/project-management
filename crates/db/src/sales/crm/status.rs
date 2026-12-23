@@ -5,8 +5,8 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::crm::reason_needed;
 use domain::sales::ids::SalesPersonId;
 use domain::sales::status::{
-    Lane, SetStatus, StatusDef, StatusError, StatusWrite, is_system, key_for, plain_change,
-    set_one_by_one, valid_short_code,
+    Lane, SetStatus, StatusDef, StatusError, StatusWrite, apply_status, is_system, key_for,
+    plain_change, set_one_by_one, valid_short_code,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -32,6 +32,15 @@ pub enum StatusFail {
     ReasonRequired,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+}
+
+impl From<crate::sales::email::EmailFail> for StatusFail {
+    fn from(e: crate::sales::email::EmailFail) -> Self {
+        match e {
+            crate::sales::email::EmailFail::Status(s) => StatusFail::Status(s),
+            crate::sales::email::EmailFail::Db(d) => StatusFail::Db(d),
+        }
+    }
 }
 
 impl From<SetStatusError> for StatusFail {
@@ -88,8 +97,9 @@ pub fn with_reason(from: &str, def: &StatusDef, req: &SetStatus) -> Result<SetSt
     Ok(out)
 }
 
-/// A status change by a person on the person page: the rules of design §6.2 and the "why" rule.
-/// Nothing is written when a rule refuses it.
+/// A status change by a person on the person page: the rules of design §6.2, the "why" rule and
+/// the email rule (Mail brochure and Meeting scheduled need the client's email; an email sent with
+/// the change is saved first, `email::take_email`). Nothing is written when a rule refuses it.
 pub async fn change_status(
     conn: &mut PgConnection,
     actor: UserId,
@@ -106,6 +116,9 @@ pub async fn change_status(
         .await?
         .ok_or(StatusError::UnknownStatus)?;
     let req = with_reason(&from, &def, req)?;
+    // The status's own rules first (a meeting's time), so their sentence is the one shown.
+    apply_status(&def, &req)?;
+    crate::sales::email::take_email(conn, person, &req, now).await?;
     Ok(people::set_status_by(conn, Some(actor), person, &req, now).await?)
 }
 

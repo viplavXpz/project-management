@@ -130,10 +130,14 @@ sectioned as (
     };
 }
 
-/// The order of the rows inside a section (the same for every section's own key).
+/// The order of the rows inside a section (the same for every section's own key). Priority
+/// (`due`) goes by status first, MS, CB, MB, FP, then every other status (the owner's rule B,
+/// 23 Dec 2026), and most overdue first inside each status.
 macro_rules! rank_order {
     () => {
         "case when s.section = 'replied' then least(s.needs_whatsapp_at, s.needs_email_at) end,
+                        case when s.section = 'due' then case s.status when 'MS' then 0 when 'CB' then 1
+                             when 'MB' then 2 when 'FP' then 3 else 4 end end,
                         case when s.section = 'due' then s.follow_up_on end,
                         case when s.section = 'timed' then s.follow_up_time end,
                         case when s.section = 'retry' then s.next_try_at end,

@@ -39,6 +39,8 @@ export type Meeting = {
 	meet_url?: string | null;
 	state: 'booked' | 'cancelled' | string;
 	attendees: string[];
+	/** Who was invited, named: the client, the organizer (the rep) and the colleagues. */
+	guests?: MeetingGuest[];
 	mine: boolean;
 	rep_time_zone: string;
 	copy_text: string;
@@ -50,7 +52,18 @@ export type MeetingReminder = { id: string; at: string; channel: 'whatsapp' | 'e
 
 export type TeamMember = { id: string; name: string };
 
-export type MeetingList = { person_time_zone?: string | null; meetings: Meeting[]; team: TeamMember[] };
+export type MeetingGuest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | string };
+
+export type MeetingList = {
+	person_time_zone?: string | null;
+	/** The lead's name and the address the invitation goes to (none: missing or bounced). */
+	person_name?: string;
+	person_email?: string | null;
+	/** The lead opted out of email or asked not to be contacted: no invitation can go. */
+	person_opted_out?: boolean;
+	meetings: Meeting[];
+	team: TeamMember[];
+};
 
 /** One file of an email template (17 Dec: the brochure is the "Brochure" template's PDF). */
 export type TemplateFile = { id: string; file_name: string; content_type: string; bytes: number };

@@ -36,6 +36,7 @@
 	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
 	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
 	import Reminders from '$lib/sales/day/Reminders.svelte';
+	import NeedsEmailCard from '$lib/sales/day/NeedsEmailCard.svelte';
 	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
 	// R16: the Inbox's toast, tab title and browser notification, on every page.
 	import InboxWatch from '$lib/sales/whatsapp/InboxWatch.svelte';
@@ -463,6 +464,7 @@
 {#if usesSales(data.me)}
 	<PhoneDock />
 	<Reminders />
+	<NeedsEmailCard />
 	<WrapUpHost />
 	<InboxWatch />
 {/if}
@@ -580,14 +582,15 @@
 		}
 	}
 
-	/* The call card's room at the foot of the page (`--call-space`, written by the card), so the
-	   last row's buttons can scroll clear of it. */
+	/* The call card's room at the foot of the page (`--call-space`, written by the card), and the
+	   needs-email card's (`--needs-email-space`), so the last row's buttons can scroll clear of
+	   them. */
 	.content {
-		padding-bottom: calc(var(--space-8) + var(--call-space));
+		padding-bottom: calc(var(--space-8) + var(--call-space) + var(--needs-email-space, 0px));
 	}
 	@media (max-width: 767px) {
 		.content {
-			padding-bottom: calc(var(--space-7) + var(--call-space));
+			padding-bottom: calc(var(--space-7) + var(--call-space) + var(--needs-email-space, 0px));
 		}
 	}
 

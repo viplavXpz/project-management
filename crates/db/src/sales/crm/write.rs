@@ -16,6 +16,7 @@ use serde_json::json;
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use crate::sales::crm::numbers;
 use crate::sales::people::{self, PHONE_COLS, PersonRow, PhoneRow};
 use crate::sales::timeline;
 
@@ -320,15 +321,18 @@ pub async fn create_person(
     }
     for p in &new.phones {
         sqlx::query(
-            "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid) \
-             values ($1, $2, $3, $4, $5, $6)",
+            "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid, \
+               usable, kind) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(actor.studio.as_uuid())
         .bind(id)
         .bind(&p.e164)
-        .bind(p.is_main)
+        .bind(p.is_main && !p.hidden())
         .bind(&p.raw)
         .bind(p.valid)
+        .bind(p.usable)
+        .bind(p.kind.as_str())
         .execute(&mut *conn)
         .await?;
     }
@@ -793,6 +797,14 @@ pub async fn patch_person(
     }
     set_text(&mut q, "job_title", &patch.job_title, "");
     set_text(&mut q, "email", &patch.email, "::public.citext");
+    // An email saved by the rep is one they confirm, even the same address that bounced, typed
+    // again; and the client did share one (the email rules, 23 Dec): the reminder lets the lead go.
+    if let Some(new) = &patch.email {
+        q.push(", email_bounced = false");
+        if new.is_some() {
+            q.push(", email_wont_share_at = null");
+        }
+    }
     set_text(&mut q, "linkedin_url", &patch.linkedin_url, "");
     set_text(&mut q, "location", &patch.location, "");
     set_text(&mut q, "country", &patch.country, "");
@@ -1247,6 +1259,10 @@ pub enum PhoneError {
     /// Someone the caller does not see has this number (409 `with_sales_team`, names nothing).
     #[error("with_sales_team")]
     WithSalesTeam,
+    /// A landline, toll-free or other number of no use to sales (422 `not_a_mobile`): a rep
+    /// cannot add one or make one main (the owner, 23 Dec).
+    #[error("not_a_mobile")]
+    NotMobile,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -1342,12 +1358,19 @@ pub async fn mark_hand_edited(
     Ok(())
 }
 
-/// Add a number. It becomes the main one when the person has none, or when `p.is_main`.
+/// Add a number. It becomes the main one when the person has none, or when `p.is_main`. A
+/// landline or toll-free number is refused ([`PhoneError::NotMobile`]). A lead the rule closed
+/// for having no mobile is back in play with it ([`numbers::settle`]).
 pub async fn add_phone(
     conn: &mut PgConnection,
+    actor: UserId,
     person: SalesPersonId,
     p: &ParsedPhone,
+    now: DateTime<Utc>,
 ) -> Result<PhoneRow, PhoneError> {
+    if p.hidden() {
+        return Err(PhoneError::NotMobile);
+    }
     let (studio, owner) = lock_person(conn, person).await?;
     let same: bool = sqlx::query_scalar(
         "select exists (select 1 from app.sales_phones where person_id = $1 and e164 = $2)",
@@ -1361,7 +1384,8 @@ pub async fn add_phone(
     }
     number_free(conn, studio, person, p).await?;
     let has_main: bool = sqlx::query_scalar(
-        "select exists (select 1 from app.sales_phones where person_id = $1 and is_main)",
+        "select exists (select 1 from app.sales_phones \
+                        where person_id = $1 and is_main and (usable or not valid))",
     )
     .bind(person.as_uuid())
     .fetch_one(&mut *conn)
@@ -1371,8 +1395,9 @@ pub async fn add_phone(
         demote_main(conn, person).await?;
     }
     let row: PhoneRow = sqlx::query_as(&format!(
-        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid) \
-         values ($1, $2, $3, $4, $5, $6) returning {PHONE_COLS}"
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid, usable, \
+           kind) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8) returning {PHONE_COLS}"
     ))
     .bind(studio.as_uuid())
     .bind(person.as_uuid())
@@ -1380,21 +1405,31 @@ pub async fn add_phone(
     .bind(main)
     .bind(&p.raw)
     .bind(p.valid)
+    .bind(p.usable)
+    .bind(p.kind.as_str())
     .fetch_one(&mut *conn)
     .await?;
     mark_hand_edited(conn, person, &["phones"], None).await?;
+    numbers::settle(conn, Some(actor), person, false, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(row)
 }
 
-/// Change a number (`new`) and/or make it the main one.
+/// Change a number (`new`) and/or make it the main one. Never into a landline or toll-free
+/// number, and never such a number main ([`PhoneError::NotMobile`]). A lead the rule closed for
+/// having no mobile is back in play with one ([`numbers::settle`]).
 pub async fn update_phone(
     conn: &mut PgConnection,
+    actor: UserId,
     person: SalesPersonId,
     phone: Uuid,
     new: Option<&ParsedPhone>,
     make_main: bool,
+    now: DateTime<Utc>,
 ) -> Result<PhoneRow, PhoneError> {
+    if new.is_some_and(ParsedPhone::hidden) {
+        return Err(PhoneError::NotMobile);
+    }
     let (studio, owner) = lock_person(conn, person).await?;
     let current: Option<PhoneRow> = sqlx::query_as(&format!(
         "select {PHONE_COLS} from app.sales_phones where id = $1 and person_id = $2"
@@ -1404,6 +1439,9 @@ pub async fn update_phone(
     .fetch_optional(&mut *conn)
     .await?;
     let current = current.ok_or(PhoneError::NotFound)?;
+    if make_main && new.is_none() && current.hidden() {
+        return Err(PhoneError::NotMobile);
+    }
     if let Some(p) = new {
         let clash: bool = sqlx::query_scalar(
             "select exists (select 1 from app.sales_phones \
@@ -1421,13 +1459,18 @@ pub async fn update_phone(
         if p.e164 != current.e164 {
             number_free(conn, studio, person, p).await?;
         }
-        sqlx::query("update app.sales_phones set e164 = $2, raw = $3, valid = $4 where id = $1")
-            .bind(phone)
-            .bind(&p.e164)
-            .bind(&p.raw)
-            .bind(p.valid)
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "update app.sales_phones set e164 = $2, raw = $3, valid = $4, usable = $5, kind = $6 \
+             where id = $1",
+        )
+        .bind(phone)
+        .bind(&p.e164)
+        .bind(&p.raw)
+        .bind(p.valid)
+        .bind(p.usable)
+        .bind(p.kind.as_str())
+        .execute(&mut *conn)
+        .await?;
         // The number it was is one the rep took away.
         let removed = (p.e164 != current.e164 && current.valid).then_some(current.e164.as_str());
         mark_hand_edited(conn, person, &["phones"], removed).await?;
@@ -1439,6 +1482,7 @@ pub async fn update_phone(
             .execute(&mut *conn)
             .await?;
     }
+    numbers::settle(conn, Some(actor), person, false, now).await?;
     let row: PhoneRow = sqlx::query_as(&format!(
         "select {PHONE_COLS} from app.sales_phones where id = $1"
     ))
@@ -1449,12 +1493,16 @@ pub async fn update_phone(
     Ok(row)
 }
 
-/// Remove a number. When it was the main one, the best other number takes over.
+/// Remove a number. When it was the main one, the best other number takes over; an open lead
+/// left with no number to call is closed as NNF (the owner, 23 Dec: see
+/// [`numbers::settle`]). True when the lead was closed.
 pub async fn delete_phone(
     conn: &mut PgConnection,
+    actor: UserId,
     person: SalesPersonId,
     phone: Uuid,
-) -> Result<(), PhoneError> {
+    now: DateTime<Utc>,
+) -> Result<bool, PhoneError> {
     let (studio, owner) = lock_person(conn, person).await?;
     let gone: Option<(bool, String, bool)> = sqlx::query_as(
         "delete from app.sales_phones where id = $1 and person_id = $2 \
@@ -1464,22 +1512,18 @@ pub async fn delete_phone(
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((was_main, e164, valid)) = gone else {
+    let Some((_, e164, valid)) = gone else {
         return Err(PhoneError::NotFound);
     };
     mark_hand_edited(conn, person, &["phones"], valid.then_some(e164.as_str())).await?;
-    if was_main {
-        sqlx::query(
-            "update app.sales_phones set is_main = true where id = \
-             (select id from app.sales_phones where person_id = $1 \
-              order by valid desc, created_at, id limit 1)",
-        )
-        .bind(person.as_uuid())
-        .execute(&mut *conn)
-        .await?;
-    }
+    let left: bool =
+        sqlx::query_scalar("select exists (select 1 from app.sales_phones where person_id = $1)")
+            .bind(person.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    let settled = numbers::settle(conn, Some(actor), person, !left, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
-    Ok(())
+    Ok(settled == numbers::Settled::Closed)
 }
 
 /// A note on the person's timeline. `NotFound` when the person is not visible.

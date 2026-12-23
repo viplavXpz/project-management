@@ -582,7 +582,8 @@ pub fn names_agree(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipReason {
-    /// No number at all (and the import was not told to keep such people).
+    /// No mobile: no number at all, or only landline, toll-free and company numbers (the owner,
+    /// 23 Dec: such rows are left out, never brought in as "No number found").
     NoNumber,
     /// Nothing in the row that identifies anyone.
     Empty,
@@ -604,10 +605,8 @@ impl SkipReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
     Skip(SkipReason),
-    /// Make a person; `no_number` marks one kept without a number (status NNF).
-    Create {
-        no_number: bool,
-    },
+    /// Make a person (always with a mobile).
+    Create,
     Merge {
         person: Uuid,
         by: By,
@@ -615,23 +614,18 @@ pub enum Plan {
     Review(ReviewReason),
 }
 
-/// [`decide`] plus the rows that never get that far.
-pub fn plan(row: &MappedRow, index: &LookupIndex, keep_without_number: bool) -> Plan {
+/// [`decide`] plus the rows that never get that far. A new person needs a mobile: a row with
+/// none, or whose only number is not a number, is left out (the owner, 23 Dec).
+pub fn plan(row: &MappedRow, index: &LookupIndex) -> Plan {
     if row.is_empty() {
         return Plan::Skip(SkipReason::Empty);
     }
     match decide(row, index) {
+        Match::Review(ReviewReason::BadNumber) => Plan::Skip(SkipReason::NoNumber),
         Match::Review(r) => Plan::Review(r),
         Match::Repeat { person, by } => Plan::Merge { person, by },
-        Match::New => {
-            if row.main_phone().is_some() {
-                Plan::Create { no_number: false }
-            } else if keep_without_number {
-                Plan::Create { no_number: true }
-            } else {
-                Plan::Skip(SkipReason::NoNumber)
-            }
-        }
+        Match::New if row.main_phone().is_some() => Plan::Create,
+        Match::New => Plan::Skip(SkipReason::NoNumber),
     }
 }
 
@@ -869,23 +863,33 @@ mod tests {
         let mut r = row("Anita", None, None);
         r.raw_phone = Some("12345".into());
         assert_eq!(decide(&r, &i), Match::Review(ReviewReason::BadNumber));
-        // With a good company number the row is fine.
+        // With a good company number the row is no doubt (and is left out: no mobile).
         r.corporate_phone = Some("+912040001234".into());
         assert_eq!(decide(&r, &i), Match::New);
+        assert_eq!(plan(&r, &i), Plan::Skip(SkipReason::NoNumber));
     }
 
     #[test]
     fn the_plan_skips_empty_rows_and_rows_without_a_number() {
         let i = LookupIndex::new();
         assert_eq!(
-            plan(&MappedRow::default(), &i, false),
+            plan(&MappedRow::default(), &i),
             Plan::Skip(SkipReason::Empty)
         );
         let nameonly = row("Anita", Some("a@x.example"), None);
-        assert_eq!(plan(&nameonly, &i, false), Plan::Skip(SkipReason::NoNumber));
-        assert_eq!(plan(&nameonly, &i, true), Plan::Create { no_number: true });
+        assert_eq!(plan(&nameonly, &i), Plan::Skip(SkipReason::NoNumber));
         let full = row("Anita", None, Some("+919876501234"));
-        assert_eq!(plan(&full, &i, false), Plan::Create { no_number: false });
+        assert_eq!(plan(&full, &i), Plan::Create);
+        // A landline, or only the company's number, is no mobile (the owner, 23 Dec).
+        let land = row("Anita", None, Some("+918041234567"));
+        assert_eq!(plan(&land, &i), Plan::Skip(SkipReason::NoNumber));
+        let mut corp = row("Anita", None, None);
+        corp.corporate_phone = Some("+919876501234".into());
+        assert_eq!(plan(&corp, &i), Plan::Skip(SkipReason::NoNumber));
+        // A number that is not a number is left out too, not asked about.
+        let mut bad = row("Anita", None, None);
+        bad.raw_phone = Some("12345".into());
+        assert_eq!(plan(&bad, &i), Plan::Skip(SkipReason::NoNumber));
     }
 
     #[test]

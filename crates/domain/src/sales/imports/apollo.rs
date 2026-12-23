@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::rows::{CompanyFacts, MappedRow, clean_email, country_from_location};
-use crate::sales::phone::parse_phone;
+use crate::sales::phone::{is_usable, parse_phone};
 
 /// A contact of a saved Apollo list. Every field is optional: Apollo's answers vary.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -122,19 +122,29 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
             .filter(|p| p.kind_has(word) && !p.kind_has("hq"))
             .find_map(ApolloPhone::text)
     };
-    let corporate_text = c
+    // The company's numbers: Apollo's work_hq or corporate lines, and the organisation's phone as
+    // written and as sanitized. Compared as numbers (E.164), never as text: "(212) 555-0100" and
+    // "+12125550100" are one number.
+    let corporate_texts: Vec<String> = c
         .phone_numbers
         .iter()
         .filter(|p| p.kind_has("corporate") || p.kind_has("hq"))
-        .find_map(ApolloPhone::text)
-        .or_else(|| clean(&org.phone))
-        .or_else(|| clean(&org.sanitized_phone));
+        .filter_map(ApolloPhone::text)
+        .chain(clean(&org.phone))
+        .chain(clean(&org.sanitized_phone))
+        .collect();
+    let corporate_text = corporate_texts.first().cloned();
+    let corporate: Vec<_> = corporate_texts
+        .iter()
+        .filter_map(|t| parse_phone(t, Some(default_country)).ok())
+        .collect();
+    let is_corporate = |e164: &str| corporate.iter().any(|p| p.e164 == e164);
     let personal: Vec<String> = [
         typed("mobile"),
         clean(&c.mobile_phone),
         typed("work"),
         typed("direct"),
-        clean(&c.sanitized_phone).filter(|s| Some(s) != corporate_text.as_ref()),
+        clean(&c.sanitized_phone),
     ]
     .into_iter()
     .flatten()
@@ -168,20 +178,27 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
             }
         }
     }
-    for text in &personal {
-        if let Ok(p) = parse_phone(text, Some(default_country)) {
-            row.phone_country = p.country_str().map(str::to_string);
-            row.phone = Some(p.e164);
-            break;
-        }
-    }
-    if let Some(text) = &corporate_text
-        && let Ok(p) = parse_phone(text, Some(default_country))
+    // The first mobile among them, else the first that reads as a number (a landline: kept so
+    // the lead is known by it, never called; the owner, 23 Dec). One that is the company's
+    // number is the company's, even a mobile, and stays out.
+    let read: Vec<_> = personal
+        .iter()
+        .filter_map(|t| parse_phone(t, Some(default_country)).ok())
+        .filter(|p| !is_corporate(&p.e164))
+        .collect();
+    if let Some(p) = read
+        .iter()
+        .find(|p| is_usable(&p.e164))
+        .or_else(|| read.first())
     {
+        row.phone_country = p.country_str().map(str::to_string);
+        row.phone = Some(p.e164.clone());
+    }
+    if let Some(p) = corporate.first() {
         if row.phone.is_none() {
             row.phone_country = p.country_str().map(str::to_string);
         }
-        row.corporate_phone = Some(p.e164);
+        row.corporate_phone = Some(p.e164.clone());
     }
     if row.phone.is_none() && row.corporate_phone.is_none() {
         // Written but not readable: kept as written, never dropped.
@@ -339,14 +356,39 @@ mod tests {
     }
 
     #[test]
-    fn a_contact_with_only_a_company_number_keeps_it_as_the_main_number() {
+    fn a_contact_with_only_a_company_number_has_no_number_to_call() {
         let row = from_contact(&contact(serde_json::json!({
             "id": "ap3", "first_name": "Ravi", "country": "India",
             "organization": {"name": "Acme", "phone": "+91 20 4000 1234"}
         })));
         assert_eq!(row.phone, None);
         assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
-        assert_eq!(row.main_phone(), Some("+912040001234"));
+        assert_eq!(row.main_phone(), None);
+    }
+
+    /// A work_hq or corporate number is the company's, even a mobile; a direct landline is the
+    /// person's but not one to call; a later mobile wins over it (the owner, 23 Dec).
+    #[test]
+    fn company_numbers_and_landlines_are_no_number_to_call() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap6", "first_name": "Ravi", "country": "India",
+            "phone_numbers": [
+                {"type": "work_hq", "sanitized_number": "+919876501234"},
+                {"type": "work_direct", "sanitized_number": "+918041234567"}
+            ]
+        })));
+        assert_eq!(row.corporate_phone.as_deref(), Some("+919876501234"));
+        assert_eq!(row.phone.as_deref(), Some("+918041234567"));
+        assert_eq!(row.main_phone(), None);
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap7", "first_name": "Ravi", "country": "India",
+            "phone_numbers": [
+                {"type": "work_direct", "sanitized_number": "+918041234567"},
+                {"type": "other", "sanitized_number": "+919876501234"}
+            ],
+            "sanitized_phone": "+919876501234"
+        })));
+        assert_eq!(row.main_phone(), Some("+919876501234"));
     }
 
     #[test]
@@ -357,6 +399,41 @@ mod tests {
         })));
         assert_eq!(row.phone, None);
         assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
+    }
+
+    /// The organisation's phone written one way and the contact's sanitized phone the other are
+    /// one number: the company's, even an Indian mobile (review, 23 Dec).
+    #[test]
+    fn the_companys_number_written_another_way_is_still_the_companys() {
+        for (country, written, sanitized) in [
+            ("United States", "(212) 555-0100", "+12125550100"),
+            ("India", "+91 98765 00401", "+919876500401"),
+        ] {
+            for org in [
+                serde_json::json!({"name": "Acme", "phone": written}),
+                serde_json::json!({"name": "Acme", "sanitized_phone": sanitized}),
+                serde_json::json!({"name": "Acme", "phone": written, "sanitized_phone": sanitized}),
+            ] {
+                let row = from_contact(&contact(serde_json::json!({
+                    "id": "ap8", "first_name": "Ravi", "country": country,
+                    "sanitized_phone": sanitized,
+                    "phone_numbers": [{"type": "other", "sanitized_number": sanitized}],
+                    "organization": org
+                })));
+                assert_eq!(row.phone, None, "{country} {org}");
+                assert_eq!(row.corporate_phone.as_deref(), Some(sanitized), "{org}");
+                assert_eq!(row.main_phone(), None);
+            }
+            // The contact's own mobile beside it is theirs.
+            let row = from_contact(&contact(serde_json::json!({
+                "id": "ap9", "first_name": "Ravi", "country": country,
+                "sanitized_phone": sanitized,
+                "mobile_phone": "+91 98765 00499",
+                "organization": {"name": "Acme", "phone": written}
+            })));
+            assert_eq!(row.main_phone(), Some("+919876500499"));
+            assert_eq!(row.corporate_phone.as_deref(), Some(sanitized));
+        }
     }
 
     #[test]

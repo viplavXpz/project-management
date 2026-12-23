@@ -15,8 +15,11 @@ import {
 	showTheirTime,
 	statusName,
 	toCallLine,
-	triesLine
+	todayStatus,
+	triesLine,
+	HEADINGS
 } from './today';
+import { SECTION_LABELS } from './table/rows';
 
 const section = (key: string, n: number, total = n) => ({
 	key,
@@ -27,9 +30,17 @@ const section = (key: string, n: number, total = n) => ({
 
 describe('Today as one queue', () => {
 	it('keeps the call order and names the sections the way the rep says them', () => {
-		// D1: leads who replied come first; review 8.8: Today's table and the queue share "Follow-ups due".
+		// D1: leads who replied come first; rule B (23 Dec 2026): Priority and New leads, the keys kept.
 		const q = queueSections([section('replied', 1), section('due', 2), section('timed', 1), section('retry', 3), section('fresh', 4)]);
-		expect(q.map((s) => s.heading)).toEqual(['Replied', 'Next actions due', 'Timed call-backs', 'Try again', 'Fresh']);
+		expect(q.map((s) => s.heading)).toEqual(['Replied', 'Priority', 'Timed call-backs', 'Try again', 'New leads']);
+	});
+	it("shares its headings with Today's table, and its words for a status", () => {
+		expect(HEADINGS).toEqual({ replied: 'Replied', due: 'Priority', timed: 'Timed call-backs', retry: 'Try again', fresh: 'New leads' });
+		expect(Object.keys(HEADINGS).map((k) => SECTION_LABELS[k])).toEqual(Object.values(HEADINGS));
+		expect(SECTION_LABELS.done).toBe('Done today');
+		expect(todayStatus('FU', 'Fresh Unqualified Lead')).toBe('New lead');
+		expect(todayStatus('UNKNOWN', 'Unknown')).toBe('New lead');
+		expect(todayStatus('CB', 'Call Back')).toBe('Call Back');
 	});
 	it('leaves out a section with nobody in it (no empty boxes)', () => {
 		const q = queueSections([section('due', 0), section('timed', 1), section('retry', 0), section('fresh', 2)]);
