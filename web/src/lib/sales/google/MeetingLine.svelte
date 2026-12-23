@@ -121,8 +121,7 @@
 			{@const at = new Date(m.at)}
 			<div class="meeting">
 				<p>
-					Meeting {day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}
-						({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes} · {m.minutes} min{/if}{#if m.remarks} · {m.remarks}{/if}
+					Meeting {day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}{' '}({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes}{' · '}{m.minutes} min{/if}{#if m.remarks}{' · '}{m.remarks}{/if}
 					{#if m.meetUrl}· <a href={m.meetUrl} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
 				</p>
 				{#if m.id && m.mine}

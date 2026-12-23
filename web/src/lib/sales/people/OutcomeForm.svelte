@@ -44,7 +44,7 @@
 	import { whenText } from '../google/book-meeting';
 	import { emailBrochure } from '../google/brochure';
 	import EmailNeeded from '../EmailNeeded.svelte';
-	import { emailStep } from '../email-rule';
+	import { emailLabel, emailStep } from '../email-rule';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
@@ -164,6 +164,8 @@
 	let emailTyped = $state('');
 	/** The server said the lead has no email (its copy is newer than this page's). */
 	let emailRefused = $state(false);
+	/** Save was pressed while the email box still waited: the box is marked. */
+	let emailPressed = $state(false);
 	let saving = $state(false);
 	let moreValue = $state('');
 	let onboarding = $state<string | null>(null);
@@ -202,6 +204,7 @@
 		error = '';
 		emailTyped = '';
 		emailRefused = false;
+		emailPressed = false;
 		untrack(() => (picked = firstPick()));
 		void tick().then(() => heading?.focus());
 	});
@@ -257,6 +260,12 @@
 	const quick = $derived(quickStatuses(defs));
 	const more = $derived(moreStatuses(defs).filter((d) => !quick.some((q) => q.code === d.code)));
 	const keys = $derived(statusKeys(quick.length));
+	// The More list says the status chosen from it ("Mail brochure"), so the rep sees what Save
+	// sets; a status from the buttons leaves it on "More…" (UI review, 23 Dec).
+	$effect(() => {
+		const code = chosen?.code;
+		moreValue = code && more.some((d) => d.code === code) ? code : '';
+	});
 	const needsDetail = $derived(
 		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting')
 	);
@@ -357,10 +366,18 @@
 			input = b.input;
 		}
 	}
+	/** Save pressed while the email box still waits: the box is marked and the focus (and the view)
+	 *  goes to it; the reason stays beside Save, read with the box. No message at the form's foot:
+	 *  it scrolled the form down, away from the box (UI review, 23 Dec). */
+	function toEmailBox() {
+		emailPressed = true;
+		document.getElementById(`outcome-email-${person.id}`)?.focus();
+	}
 	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
-		moreValue = '';
 		if (def) pick(def);
+		// Not taken (Company onboarded opens onboarding instead): the list goes back to "More…".
+		if (chosen?.code !== code) moreValue = '';
 	}
 	/** T and L work before any status is chosen: they mean a call-back on that day. */
 	function followStatus(): boolean {
@@ -390,7 +407,7 @@
 		}
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
-			else if (!email.ok) error = email.why;
+			else if (!email.ok) toEmailBox();
 			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
@@ -400,7 +417,7 @@
 			return;
 		}
 		if (!email.ok) {
-			error = email.why;
+			toEmailBox();
 			return;
 		}
 		saving = true;
@@ -662,7 +679,7 @@
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
-				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
+				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} label={emailLabel(chosen?.label)} invalid={emailPressed && !email.ok} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
 			{/if}
 
 			{#if chosen && needsDetail}

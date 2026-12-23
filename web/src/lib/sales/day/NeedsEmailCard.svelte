@@ -9,12 +9,14 @@
 	 * - Mounted once in the signed-in layout for people in sales; drawn on /sales pages only, and
 	 *   only while leads remain.
 	 * - Three ways it stands: the card (one line, the default), the list ("Show"), folded to a pill
-	 *   ("Hide"). It "comes back on the next page or day": a fold holds on its page only; the list
-	 *   or the one line holds for the session and the day. The day is read again each minute and
-	 *   when the window comes back (the layout never unmounts it).
+	 *   ("Hide"). It "comes back on the next page or day": the list and a fold hold on their page
+	 *   only (the open list stood over the lead page's work, UI review 23 Dec), so the next page
+	 *   shows the one line. The day is read again each minute and when the window comes back (the
+	 *   layout never unmounts it).
 	 * - It keeps clear of the outcome form (hidden while one is open, so its Save is never under the
 	 *   card), a call (the call card, an incoming call, the calling layout's dock), the table's bulk
-	 *   bar, the not-logged-call banner (it stands above it), and dialogs (they are above it). The
+	 *   bar, the not-logged-call banner (it stands above it, by the banner's own height,
+	 *   `--wrapup-space`), and dialogs (they are above it). The
 	 *   toasts stand above it (`data-toast-above`), and the page keeps its height free at its foot
 	 *   (`--needs-email-space`), so the last row's buttons scroll clear of it.
 	 * - After a save or "won't share" the focus goes to the next lead's email box, else the heading.
@@ -29,11 +31,10 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import { MAIL } from '$lib/ui/icons';
 	import { toast } from '$lib/ui/toast.svelte';
-	import { cleanEmail } from '../email-rule';
+	import { EMAIL_INVALID, cleanEmail } from '../email-rule';
 	import LeadStatus from '../people/table/LeadStatus.svelte';
 	import { refusalSentence } from '../people/table/query';
 	import { repZone } from '../rep-zone';
-	import { wrapUp } from '../wrapup.svelte';
 	import { headline, keepMode, moreText, nextFocus, onSalesPage, pillText, readMode, without, type Mode, type NeedsEmail } from './needs-email';
 
 	let list = $state<NeedsEmail>({ total: 0, people: [] });
@@ -139,7 +140,7 @@
 	async function save(id: string, name: string) {
 		const email = cleanEmail(typed[id]);
 		if (!email) {
-			rowError = { ...rowError, [id]: 'Type a full email address, like name@company.com.' };
+			rowError = { ...rowError, [id]: EMAIL_INVALID };
 			return;
 		}
 		busy = id;
@@ -195,7 +196,7 @@
 </script>
 
 {#if shown}
-	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} class:lifted={!!wrapUp.pending} aria-labelledby="needs-email-h" data-toast-above use:room data-testid="needs-email">
+	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} aria-labelledby="needs-email-h" data-toast-above use:room data-testid="needs-email">
 		{#if mode === 'folded'}
 			<h2 id="needs-email-h" class="sr-only" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 			<button type="button" class="btn quiet small pill" bind:this={toggle} aria-expanded="false" onclick={() => setMode('card')} data-testid="needs-email-pill">
@@ -204,7 +205,7 @@
 			</button>
 		{:else}
 			<div class="head">
-				<Icon path={MAIL} />
+				<span class="mail" aria-hidden="true"><Icon path={MAIL} /></span>
 				<h2 id="needs-email-h" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 				<div class="tools">
 					<button type="button" class="btn quiet small" bind:this={toggle} aria-expanded={mode === 'open'} aria-controls="needs-email-list" onclick={() => setMode(mode === 'open' ? 'card' : 'open')} data-testid="needs-email-show">
@@ -221,7 +222,7 @@
 								<a href="/sales/people/{p.id}" class="name" data-testid="needs-email-name">{p.name}</a>
 								<LeadStatus label={p.status_label} />
 							</div>
-							{#if p.company_name}<p class="company">{p.company_name}</p>{/if}
+							{#if p.company_name}<p class="company" title={p.company_name}>{p.company_name}</p>{/if}
 							<div class="add">
 								<label class="sr-only" for="needs-email-{p.id}">Email for {p.name}</label>
 								<input
@@ -261,9 +262,11 @@
 	.needs-email {
 		position: fixed;
 		left: calc(var(--page-left) + var(--space-4));
-		bottom: calc(var(--page-bottom, 0px) + var(--space-4));
+		/* Above the "Your call is not logged yet" banner while it shows (its height, written by it). */
+		bottom: calc(var(--page-bottom, 0px) + var(--space-4) + var(--wrapup-space, 0px));
 		z-index: calc(var(--z-panel) - 10);
-		width: min(22rem, calc(100vw - var(--page-left) - 2 * var(--space-4)));
+		/* Wide enough for "44 leads need an email" beside Show and Hide on one line. */
+		width: min(24rem, calc(100vw - var(--page-left) - 2 * var(--space-4)));
 		display: grid;
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-3);
@@ -280,10 +283,6 @@
 		background: transparent;
 		box-shadow: none;
 	}
-	/* Above the "Your call is not logged yet" banner while it shows. */
-	.needs-email.lifted {
-		bottom: calc(var(--page-bottom, 0px) + var(--space-4) + 3.5rem);
-	}
 	/* Out of the way while an outcome is logged, a call is docked in the queue's column, or rows
 	   are selected for a bulk change: their buttons stand where the card would. */
 	:global(html:has([data-testid='outcome-form'])) .needs-email,
@@ -292,6 +291,11 @@
 	:global(html:has([data-testid='incoming-card'])) .needs-email,
 	:global(html:has([data-testid='bulk-bar'])) .needs-email {
 		display: none;
+	}
+	.mail {
+		display: inline-flex;
+		flex: none;
+		color: var(--text-2);
 	}
 	.head {
 		display: flex;
@@ -359,6 +363,13 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
+	/* One line, cut with "…" (the whole name is its tooltip). */
+	.company {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
 	.add {
 		display: flex;
 		gap: var(--space-2);
@@ -367,8 +378,10 @@
 		flex: 1 1 auto;
 		min-width: 0;
 	}
+	/* The text button's words line up with the email box above it. */
 	.wont {
 		justify-self: start;
+		margin-inline-start: calc(-1 * var(--space-2));
 	}
 	.err {
 		margin: 0;
@@ -384,6 +397,15 @@
 		}
 		.list {
 			max-height: min(45vh, 22rem);
+		}
+		/* The heading and Show and Hide keep one line on a phone: the icon steps aside and the
+		   heading takes the small buttons' size. */
+		.head .mail {
+			display: none;
+		}
+		h2 {
+			font: var(--t-label);
+			font-weight: 600;
 		}
 	}
 </style>

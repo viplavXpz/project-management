@@ -41,23 +41,23 @@ export type Mode = 'card' | 'open' | 'folded';
 const KEY = 'xp.needs-email';
 
 /** The stored choice on `day` and page `path`. The card "comes back on the next page or day"
- *  (plan, 23 Dec): a fold holds on the page it was made on only, and any choice made on another
- *  day is forgotten. Open or one line holds across pages for the day. */
+ *  (plan, 23 Dec): the list ("Show") and a fold hold on the page they were made on only, and any
+ *  choice made on another day is forgotten. The open list held across pages stood over the lead
+ *  page's own work (UI review, 23 Dec), so the next page shows the one line again. */
 export function modeFor(stored: string | null, day: string, path: string): Mode {
 	if (!stored) return 'card';
 	try {
 		const v = JSON.parse(stored) as { day?: unknown; mode?: unknown; path?: unknown };
-		if (v.day !== day) return 'card';
-		if (v.mode === 'folded') return v.path === path ? 'folded' : 'card';
-		return v.mode === 'open' ? 'open' : 'card';
+		if (v.day !== day || v.path !== path) return 'card';
+		return v.mode === 'open' || v.mode === 'folded' ? v.mode : 'card';
 	} catch {
 		return 'card';
 	}
 }
 
-/** The value kept in the session for `mode` on `day` (a fold names its page). */
+/** The value kept in the session for `mode` on `day` and page `path`. */
 export function stored(mode: Mode, day: string, path: string): string {
-	return JSON.stringify(mode === 'folded' ? { day, mode, path } : { day, mode });
+	return JSON.stringify({ day, mode, path });
 }
 
 /** Read the session's choice (none in a private window or when storage is blocked). */

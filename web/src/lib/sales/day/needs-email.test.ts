@@ -18,7 +18,7 @@ describe('the needs-email card', () => {
 		for (const p of ['/', '/projects', '/settings/sales', '/salesy']) expect(onSalesPage(p), p).toBe(false);
 	});
 
-	it('keeps a fold on its page only, and is a card again on the next page or day', () => {
+	it('keeps a fold or the open list on its page only, and is a card again on the next page or day', () => {
 		const day = '2026-12-23';
 		expect(modeFor(null, day, '/sales/today')).toBe('card');
 		expect(modeFor(stored('folded', day, '/sales/today'), day, '/sales/today')).toBe('folded');
@@ -26,8 +26,9 @@ describe('the needs-email card', () => {
 		expect(modeFor(stored('folded', day, '/sales/today'), day, '/sales/people')).toBe('card');
 		// The next day: back too.
 		expect(modeFor(stored('folded', '2026-12-22', '/sales/today'), day, '/sales/today')).toBe('card');
-		// Open or one line holds across pages for the day.
-		expect(modeFor(stored('open', day, '/sales/today'), day, '/sales/people')).toBe('open');
+		// The open list holds on its page too: the next page shows the one line (UI review, 23 Dec).
+		expect(modeFor(stored('open', day, '/sales/today'), day, '/sales/today')).toBe('open');
+		expect(modeFor(stored('open', day, '/sales/today'), day, '/sales/people')).toBe('card');
 		expect(modeFor(stored('open', '2026-12-22', '/sales/today'), day, '/sales/today')).toBe('card');
 		expect(modeFor('not json', day, '/sales')).toBe('card');
 		expect(modeFor(JSON.stringify({ day, mode: 'odd' }), day, '/sales')).toBe('card');

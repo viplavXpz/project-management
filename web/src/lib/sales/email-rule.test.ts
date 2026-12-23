@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanEmail, emailMissing, emailStep, needsEmail } from './email-rule';
+import { EMAIL_INVALID, cleanEmail, emailLabel, emailMissing, emailStep, emailWhy, needsEmail } from './email-rule';
 
 describe('the client email rule', () => {
 	it('only Mail brochure and Meeting scheduled need an email', () => {
@@ -53,5 +53,12 @@ describe('the email step of a status form', () => {
 		expect(emailStep({ code: 'MS', email: 'old@b.in', bounced: true, typed: 'anit', booked: 'anita@b.in' }).send).toBeNull();
 		// Even after a refusal: the booking saved the address.
 		expect(emailStep({ ...base, code: 'MB', refused: true, booked: 'anita@b.in' }).ok).toBe(true);
+	});
+
+	it('the box says which status needs the email, on one short line', () => {
+		expect(emailLabel('Mail brochure')).toBe("Client's email, needed for Mail brochure");
+		expect(emailLabel(null)).toBe("Client's email");
+		expect(emailWhy('')).toBe("Type the client's email first.");
+		expect(emailWhy('client@')).toBe(EMAIL_INVALID);
 	});
 });
