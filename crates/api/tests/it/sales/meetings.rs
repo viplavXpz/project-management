@@ -641,3 +641,184 @@ async fn a_calendar_outage_is_503_google_unavailable(pool: PgPool) {
     assert_eq!(body["error"], "google_unavailable");
     assert!(g.cal.events().is_empty());
 }
+
+impl G {
+    async fn move_meeting(&self, s: &str, id: &str, when: DateTime<Utc>) -> Value {
+        let res = self
+            .req(
+                Method::PATCH,
+                &format!("/api/sales/meetings/{id}"),
+                s,
+                None,
+                Some(json!({ "at": when })),
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        body_json(res).await
+    }
+
+    async fn stored_attendees(&self, id: &str) -> Value {
+        sqlx::query_scalar("select attendees from app.sales_meetings where id = $1")
+            .bind(uuid::Uuid::parse_str(id).unwrap())
+            .fetch_one(&self.h.db.admin)
+            .await
+            .unwrap()
+    }
+
+    async fn meeting_list(&self, s: &str, p: SalesPersonId) -> Value {
+        let res = self
+            .req(
+                Method::GET,
+                &format!("/api/sales/meetings?person_id={p}"),
+                s,
+                None,
+                None,
+            )
+            .await;
+        body_json(res).await
+    }
+
+    async fn set_person(&self, p: SalesPersonId, sql: &str) {
+        sqlx::query(&format!("update app.sales_people set {sql} where id = $1"))
+            .bind(p.as_uuid())
+            .execute(&self.h.db.admin)
+            .await
+            .unwrap();
+    }
+}
+
+/// Review of 23 Dec: the bounced address typed again in the booking window is the rep confirming
+/// it: the booking goes, the client is invited, and the address is no longer bounced.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_bounced_address_typed_in_the_booking_is_confirmed(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.set_person(anita, "email_bounced = true").await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "email": ANITA.to_uppercase() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(g.cal.events()[0].event.attendees, vec![ANITA]);
+    let (email, bounced, _) = g.email_row(anita).await;
+    assert_eq!(email.as_deref(), Some(ANITA));
+    assert!(!bounced, "confirmed by the rep");
+}
+
+/// A lead who opted out of email (or asked not to be contacted): the booking window is told up
+/// front, and the booking is refused even with an address typed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_opted_out_lead_is_flagged_and_cannot_be_booked(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", None).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    assert_eq!(g.meeting_list(&s, anita).await["person_opted_out"], false);
+    for flag in ["email_opt_out", "do_not_contact"] {
+        g.set_person(
+            anita,
+            "email_opt_out = false, do_not_contact = false, email = null",
+        )
+        .await;
+        g.set_person(anita, &format!("{flag} = true")).await;
+        assert_eq!(
+            g.meeting_list(&s, anita).await["person_opted_out"],
+            true,
+            "{flag}"
+        );
+        let (status, body) = g
+            .book(
+                &s,
+                json!({ "person_id": anita, "at": at(), "minutes": 30, "email": "anita@x.example" }),
+            )
+            .await;
+        assert_eq!(
+            (status, body["code"].clone()),
+            (StatusCode::CONFLICT, json!("opted_out")),
+            "{flag}"
+        );
+        // Nothing saved: not the address, not a meeting.
+        assert_eq!(g.email_row(anita).await.0, None, "{flag}");
+    }
+    assert!(g.cal.events().is_empty());
+}
+
+/// Moving a meeting after the client's address changed: the old address leaves the guests and the
+/// new one is invited; the colleagues stay.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_replaces_the_clients_old_address(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (_, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "team_user_ids": [g.w.rep_b] }),
+        )
+        .await;
+    let id = m["id"].as_str().unwrap().to_string();
+    assert_eq!(m["attendees"], json!([ANITA, "rina@xperie.nz"]));
+    // The old address bounced; the rep typed a new one.
+    g.set_person(
+        anita,
+        "email = 'anita.rao@brightleaf.example', email_bounced = false",
+    )
+    .await;
+    let moved = g
+        .move_meeting(&s, &id, at() + chrono::Duration::hours(1))
+        .await;
+    let want = json!(["anita.rao@brightleaf.example", "rina@xperie.nz"]);
+    assert_eq!(moved["attendees"], want);
+    assert_eq!(
+        g.cal.events()[0].event.attendees,
+        vec!["anita.rao@brightleaf.example", "rina@xperie.nz"]
+    );
+    assert_eq!(g.stored_attendees(&id).await, want);
+    // Bounced with no new address: the guests stay as they were.
+    g.set_person(anita, "email_bounced = true").await;
+    let moved = g
+        .move_meeting(&s, &id, at() + chrono::Duration::hours(2))
+        .await;
+    assert_eq!(moved["attendees"], want);
+}
+
+/// With no event on Google's side (none kept, or deleted there), a move keeps the guests as they
+/// were: no invitation was sent, so none is claimed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_without_a_calendar_event_keeps_the_guests(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (_, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    let id = m["id"].as_str().unwrap().to_string();
+    let uid = uuid::Uuid::parse_str(&id).unwrap();
+    g.set_person(anita, "email = 'anita.new@brightleaf.example'")
+        .await;
+    for (n, event) in [(1, Some("gone-from-google")), (2, None)] {
+        sqlx::query("update app.sales_meetings set calendar_event_id = $2 where id = $1")
+            .bind(uid)
+            .bind(event)
+            .execute(&g.h.db.admin)
+            .await
+            .unwrap();
+        let moved = g
+            .move_meeting(&s, &id, at() + chrono::Duration::hours(n))
+            .await;
+        assert_eq!(moved["attendees"], json!([ANITA]), "{event:?}");
+        assert_eq!(g.stored_attendees(&id).await, json!([ANITA]), "{event:?}");
+        // The time still moves.
+        assert_eq!(
+            g.person_row(anita).await.1,
+            Some(at() + chrono::Duration::hours(n))
+        );
+    }
+    assert_eq!(
+        g.cal.events()[0].updates_sent,
+        1,
+        "Google was never updated"
+    );
+}

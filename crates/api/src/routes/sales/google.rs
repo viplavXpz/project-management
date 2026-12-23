@@ -2062,6 +2062,31 @@ fn guests_of(
     clients.into_iter().chain(organizer).chain(team).collect()
 }
 
+/// The guests of a moved meeting: the colleagues (and the organizer) as they were, and the
+/// client's address as it is now (`client`) in place of any other client address (one that
+/// changed, or bounced and was replaced), first. With no address to invite now, the guests stay
+/// as they were.
+fn guests_after_move(before: &[String], client: Option<&str>, reps: &[RepRef]) -> Vec<String> {
+    let Some(client) = client else {
+        return before.to_vec();
+    };
+    let is_rep = |a: &str| {
+        reps.iter().any(|r| {
+            r.email
+                .as_deref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(a))
+        })
+    };
+    let mut out = vec![client.to_string()];
+    out.extend(
+        before
+            .iter()
+            .filter(|a| is_rep(a) && !a.eq_ignore_ascii_case(client))
+            .cloned(),
+    );
+    out
+}
+
 /// The lead's address to invite: none when it is blank or has bounced (D, 23 Dec: missing).
 fn invitable_email(p: &PersonRow) -> Option<String> {
     p.email
@@ -2112,6 +2137,9 @@ pub struct MeetingList {
     /// The lead's address the invitation goes to; none when it is missing or bounced (the
     /// booking window then asks for it).
     pub person_email: Option<String>,
+    /// The lead asked not to be contacted, or not to be emailed: no invitation can go, so the
+    /// booking window says so before Book (and booking is refused, `409 opted_out`).
+    pub person_opted_out: bool,
     pub meetings: Vec<MeetingOut>,
     /// Colleagues who can be invited (the sales team, without the caller).
     pub team: Vec<MeetingTeamMember>,
@@ -2271,17 +2299,18 @@ async fn book_meeting(
             Some(co) => people::company(c, SalesCompanyId(co)).await?,
             None => None,
         };
+        // No invitation can go to a client who opted out, whatever address is typed.
+        if person.do_not_contact || person.email_opt_out {
+            return Ok(Pre::Refuse("opted_out"));
+        }
         // The client's address: the lead's own, else the one sent with the booking (saved to
-        // the lead below). A bounced address counts as missing.
+        // the lead below). A bounced address counts as missing; typed again, it is confirmed.
         let (client, save_email) = match (invitable_email(&person), &given_email) {
             (Some(own), Some(given)) if own != *given => return Ok(Pre::Refuse("has_email")),
             (Some(own), _) => (own, None),
             (None, Some(given)) => (given.clone(), Some(given.clone())),
             (None, None) => return Ok(Pre::Refuse("no_email")),
         };
-        if person.do_not_contact || person.email_opt_out {
-            return Ok(Pre::Refuse("opted_out"));
-        }
         let row = connections::get(c, me).await?;
         if let Some(code) = connection_block(&state, row.as_ref()) {
             return Ok(Pre::Refuse(code));
@@ -2530,6 +2559,7 @@ async fn list_meetings(
             person_time_zone: Some(theirs.name().to_string()),
             person_name: person.name.clone(),
             person_email: invitable_email(&person),
+            person_opted_out: person.do_not_contact || person.email_opt_out,
             meetings: out,
             team: reps
                 .iter()
@@ -2615,29 +2645,32 @@ async fn move_meeting(
         Ok::<_, sqlx::Error>((company, reps))
     })
     .await?;
-    let mut attendees: Vec<String> =
-        serde_json::from_value(m.attendees.clone()).unwrap_or_default();
-    // The client joins the guests when they were missing (no email at booking, or a new one
-    // since): the move sends them the invitation (23 Dec).
-    if person_block(&person).is_none()
-        && let Some(e) = invitable_email(&person)
-        && !attendees.iter().any(|a| a.eq_ignore_ascii_case(&e))
-    {
-        attendees.insert(0, e);
-    }
-    let ev = event_for(
-        &person,
-        company.as_ref(),
-        at,
-        minutes,
-        &zone,
-        attendees.clone(),
-        None,
-    );
+    let before: Vec<String> = serde_json::from_value(m.attendees.clone()).unwrap_or_default();
+    // The client's address as it is now (23 Dec): added when they were missing, and in place of
+    // an old one (changed, or bounced and typed anew). The move sends them the invitation.
+    let client = if person_block(&person).is_none() {
+        invitable_email(&person)
+    } else {
+        None
+    };
+    let wanted = guests_after_move(&before, client.as_deref(), &reps);
+    // Google's copy of the event decides: the guests are kept as they are when there is no event
+    // to update (none, or deleted there), so the meeting never claims an invitation not sent.
+    let mut sent = false;
     if let Some(event) = &m.calendar_event_id {
+        let ev = event_for(
+            &person,
+            company.as_ref(),
+            at,
+            minutes,
+            &zone,
+            wanted.clone(),
+            None,
+        );
         match state.sales.google.calendar.update(&token, event, &ev).await {
+            Ok(()) => sent = true,
             // Gone from the calendar (deleted there): the tool keeps its own time.
-            Ok(()) | Err(CalError::NotFound) => {}
+            Err(CalError::NotFound) => {}
             Err(CalError::Unauthorized) => {
                 mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
                 return Ok(refused("needs_reconnect"));
@@ -2648,6 +2681,7 @@ async fn move_meeting(
             }
         }
     }
+    let attendees = if sent { wanted } else { before };
     let person_id = SalesPersonId(m.person_id);
     let studio = StudioId(m.studio_id);
     let row = with_user(&state.db, me, async |c| {
