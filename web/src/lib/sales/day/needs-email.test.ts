@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { headline, modeFor, moreText, onSalesPage, pillText, stored, without } from './needs-email';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { headline, modeFor, moreText, nextFocus, onSalesPage, pillText, stored, without } from './needs-email';
 
 describe('the needs-email card', () => {
 	it('says how many', () => {
@@ -16,13 +18,39 @@ describe('the needs-email card', () => {
 		for (const p of ['/', '/projects', '/settings/sales', '/salesy']) expect(onSalesPage(p), p).toBe(false);
 	});
 
-	it('keeps a fold for the day, and is a card again the next day', () => {
-		expect(modeFor(null, '2026-12-23')).toBe('card');
-		expect(modeFor(stored('folded', '2026-12-23'), '2026-12-23')).toBe('folded');
-		expect(modeFor(stored('open', '2026-12-23'), '2026-12-23')).toBe('open');
-		expect(modeFor(stored('folded', '2026-12-22'), '2026-12-23')).toBe('card');
-		expect(modeFor('not json', '2026-12-23')).toBe('card');
-		expect(modeFor(JSON.stringify({ day: '2026-12-23', mode: 'odd' }), '2026-12-23')).toBe('card');
+	it('keeps a fold on its page only, and is a card again on the next page or day', () => {
+		const day = '2026-12-23';
+		expect(modeFor(null, day, '/sales/today')).toBe('card');
+		expect(modeFor(stored('folded', day, '/sales/today'), day, '/sales/today')).toBe('folded');
+		// The next page: the card is back.
+		expect(modeFor(stored('folded', day, '/sales/today'), day, '/sales/people')).toBe('card');
+		// The next day: back too.
+		expect(modeFor(stored('folded', '2026-12-22', '/sales/today'), day, '/sales/today')).toBe('card');
+		// Open or one line holds across pages for the day.
+		expect(modeFor(stored('open', day, '/sales/today'), day, '/sales/people')).toBe('open');
+		expect(modeFor(stored('open', '2026-12-22', '/sales/today'), day, '/sales/today')).toBe('card');
+		expect(modeFor('not json', day, '/sales')).toBe('card');
+		expect(modeFor(JSON.stringify({ day, mode: 'odd' }), day, '/sales')).toBe('card');
+	});
+
+	it('moves the focus to the next lead after a save, else the one before, else the heading', () => {
+		const p = (id: string) => ({ id, name: id, company_name: null, status: 'CB', status_label: 'Call back' });
+		const list = { total: 3, people: [p('a'), p('b'), p('c')] };
+		expect(nextFocus(list, 'a')).toBe('b');
+		expect(nextFocus(list, 'b')).toBe('c');
+		expect(nextFocus(list, 'c')).toBe('b');
+		expect(nextFocus({ total: 1, people: [p('a')] }, 'a')).toBeNull();
+		expect(nextFocus(list, 'zz')).toBeNull();
+	});
+
+	it('the card: Enter waits for a save in flight, the day is read again, the toasts stand above it', () => {
+		const card = readFileSync(fileURLToPath(new URL('./NeedsEmailCard.svelte', import.meta.url)), 'utf8');
+		expect(card).toMatch(/if \(e\.key === 'Enter'\) \{\s*e\.preventDefault\(\);\s*if \(busy\) return;/);
+		expect(card).toContain('data-toast-above');
+		expect(card).toContain('--needs-email-space');
+		expect(card).not.toMatch(/const day = \$derived\(repZone\.today\(\)\)/);
+		const toaster = readFileSync(fileURLToPath(new URL('../../ui/Toaster.svelte', import.meta.url)), 'utf8');
+		expect(toaster).toContain('[data-toast-above]');
 	});
 
 	it('drops a lead once its email is added or it is marked', () => {

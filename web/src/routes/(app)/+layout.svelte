@@ -582,14 +582,15 @@
 		}
 	}
 
-	/* The call card's room at the foot of the page (`--call-space`, written by the card), so the
-	   last row's buttons can scroll clear of it. */
+	/* The call card's room at the foot of the page (`--call-space`, written by the card), and the
+	   needs-email card's (`--needs-email-space`), so the last row's buttons can scroll clear of
+	   them. */
 	.content {
-		padding-bottom: calc(var(--space-8) + var(--call-space));
+		padding-bottom: calc(var(--space-8) + var(--call-space) + var(--needs-email-space, 0px));
 	}
 	@media (max-width: 767px) {
 		.content {
-			padding-bottom: calc(var(--space-7) + var(--call-space));
+			padding-bottom: calc(var(--space-7) + var(--call-space) + var(--needs-email-space, 0px));
 		}
 	}
 

@@ -6,7 +6,10 @@
 	import { toastCorner, toastLift, toastText } from './toast-rules';
 
 	// QA-5: bars at the bottom of the screen (`data-bottom-bar`: the phone's bottom bar, an action
-	// bar, the settings Save bar, the call card) must stay usable, so the stack sits above them.
+	// bar, the settings Save bar, the call card) must stay usable, so the stack sits above them;
+	// so does a card floating at the foot that is not a bar (`data-toast-above`: the needs-email
+	// card), where it stands in the stack's column.
+	const BARS = '[data-bottom-bar], [data-toast-above]';
 	let lift = $state(0);
 	// A form the rep fills in (`data-toast-clear`, the outcome form) is never covered: the stack
 	// moves beside it, or to the top over a phone's sheet.
@@ -17,7 +20,7 @@
 			form: document.querySelector('[data-toast-clear]') !== null,
 			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
 		});
-		const bars = [...document.querySelectorAll<HTMLElement>('[data-bottom-bar]')]
+		const bars = [...document.querySelectorAll<HTMLElement>(BARS)]
 			.map((el) => {
 				const r = el.getBoundingClientRect();
 				return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, floating: getComputedStyle(el).position === 'fixed' };
@@ -39,7 +42,7 @@
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			for (const el of document.querySelectorAll<HTMLElement>('[data-bottom-bar]')) sizes.observe(el);
+			for (const el of document.querySelectorAll<HTMLElement>(BARS)) sizes.observe(el);
 			measure();
 		};
 		const added = new MutationObserver(watch);

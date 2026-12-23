@@ -40,40 +40,50 @@ export type Mode = 'card' | 'open' | 'folded';
 
 const KEY = 'xp.needs-email';
 
-/** The stored choice of `day`: a choice made on another day is forgotten (folded today, the card
- *  is back tomorrow). */
-export function modeFor(stored: string | null, day: string): Mode {
+/** The stored choice on `day` and page `path`. The card "comes back on the next page or day"
+ *  (plan, 23 Dec): a fold holds on the page it was made on only, and any choice made on another
+ *  day is forgotten. Open or one line holds across pages for the day. */
+export function modeFor(stored: string | null, day: string, path: string): Mode {
 	if (!stored) return 'card';
 	try {
-		const v = JSON.parse(stored) as { day?: unknown; mode?: unknown };
+		const v = JSON.parse(stored) as { day?: unknown; mode?: unknown; path?: unknown };
 		if (v.day !== day) return 'card';
-		return v.mode === 'open' || v.mode === 'folded' ? v.mode : 'card';
+		if (v.mode === 'folded') return v.path === path ? 'folded' : 'card';
+		return v.mode === 'open' ? 'open' : 'card';
 	} catch {
 		return 'card';
 	}
 }
 
-/** The value kept in the session for `mode` on `day`. */
-export function stored(mode: Mode, day: string): string {
-	return JSON.stringify({ day, mode });
+/** The value kept in the session for `mode` on `day` (a fold names its page). */
+export function stored(mode: Mode, day: string, path: string): string {
+	return JSON.stringify(mode === 'folded' ? { day, mode, path } : { day, mode });
 }
 
 /** Read the session's choice (none in a private window or when storage is blocked). */
-export function readMode(day: string): Mode {
+export function readMode(day: string, path: string): Mode {
 	try {
-		return modeFor(sessionStorage.getItem(KEY), day);
+		return modeFor(sessionStorage.getItem(KEY), day, path);
 	} catch {
 		return 'card';
 	}
 }
 
-/** Keep the choice for this session and day. */
-export function keepMode(mode: Mode, day: string): void {
+/** Keep the choice for this session, day and page. */
+export function keepMode(mode: Mode, day: string, path: string): void {
 	try {
-		sessionStorage.setItem(KEY, stored(mode, day));
+		sessionStorage.setItem(KEY, stored(mode, day, path));
 	} catch {
 		// Storage blocked: the card simply starts as a card next time.
 	}
+}
+
+/** Where the focus goes once lead `id` left the list: the next lead's email box, else the one
+ *  before, else none (the card's heading, or nothing once the card is gone). */
+export function nextFocus(list: NeedsEmail, id: string): string | null {
+	const i = list.people.findIndex((p) => p.id === id);
+	if (i < 0) return null;
+	return list.people[i + 1]?.id ?? list.people[i - 1]?.id ?? null;
 }
 
 /** The list after one lead left it (an email added, or "won't share"). */

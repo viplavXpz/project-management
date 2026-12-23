@@ -104,6 +104,8 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	await rowA.getByLabel(`Email for ${a.name}`).fill('first@example.test');
 	await rowA.getByLabel(`Email for ${a.name}`).press('Enter');
 	await expect(rows).toHaveCount(2);
+	// The focus goes on to the next lead's email box.
+	await expect(card.getByLabel(`Email for ${b.name}`)).toBeFocused();
 	await expect(page.getByRole('region', { name: '2 leads need an email' })).toBeVisible();
 	expect((await person(page, a.id)).email).toBe('first@example.test');
 
@@ -114,12 +116,31 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	const tl = (await (await page.request.get(`/api/sales/people/${b.id}/timeline`)).json()) as { items: { summary: string }[] };
 	expect(tl.items.map((i) => i.summary)).toContain("Client won't share an email");
 
-	// Folded: a pill, kept on the next page in this session.
-	await card.getByTestId('needs-email-hide').click();
-	await expect(card.getByTestId('needs-email-pill')).toHaveText(/1 needs an email/);
+	// "Won't share" moves the focus on the same way.
+	await expect(card.getByLabel(`Email for ${c.name}`)).toBeFocused();
+
+	// The list stays open on the next page for the day.
 	await page.goto('/sales/today');
 	await hydrated(page);
+	await expect(page.getByTestId('needs-email-list')).toBeVisible();
+
+	// Folded: a pill on this page only. The card "comes back on the next page or day".
+	await page.getByTestId('needs-email-hide').click();
+	await expect(page.getByTestId('needs-email-pill')).toHaveText(/1 needs an email/);
+	await page.reload();
+	await hydrated(page);
 	await expect(page.getByTestId('needs-email-pill')).toBeVisible();
+	// A page change inside the app (the layout, and the card, stay mounted).
+	await page.locator('a[href="/sales/people"]').first().click();
+	await expect(page).toHaveURL(/\/sales\/people$/);
+	await expect(page.getByRole('region', { name: '1 lead needs an email' })).toBeVisible();
+	await expect(page.getByTestId('needs-email-pill')).toHaveCount(0);
+	await expect(page.getByTestId('needs-email-show')).toBeVisible();
+	// Back on the page it was folded on: the fold is gone too.
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByTestId('needs-email-show')).toBeVisible();
+	await page.getByTestId('needs-email-hide').click();
 	await page.getByTestId('needs-email-pill').click();
 	await expect(page.getByRole('region', { name: '1 lead needs an email' })).toBeVisible();
 	await expect(page.getByTestId('needs-email-show')).toBeFocused();
@@ -133,22 +154,56 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 });
 
 test('the card fits a phone, over the bottom bar, with no sideways scroll @integration', async ({ page }) => {
-	const p = mine()[0];
+	const [p, q] = mine();
 	await signInAs(page, f.rep_a.email);
-	const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
-	expect(res.ok(), await res.text()).toBeTruthy();
+	for (const one of [p, q]) {
+		const res = await page.request.post(`/api/sales/people/${one.id}/status`, { data: { code: 'DC' } });
+		expect(res.ok(), await res.text()).toBeTruthy();
+	}
 	await page.setViewportSize({ width: 375, height: 812 });
 	await page.goto('/sales/today');
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');
 	await expect(card).toBeVisible();
 	await card.getByTestId('needs-email-show').click();
-	await expect(card.getByTestId('needs-email-row')).toHaveCount(1);
+	await expect(card.getByTestId('needs-email-row')).toHaveCount(2);
 	const box = (await card.boundingBox())!;
 	expect(box.x).toBeGreaterThanOrEqual(0);
 	expect(box.x + box.width).toBeLessThanOrEqual(375);
+	await expect(page.getByTestId('bottom-bar')).toBeVisible();
 	const bar = await page.getByTestId('bottom-bar').boundingBox();
-	if (bar) expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 1);
+	expect(bar, 'the phone has its bottom bar').not.toBeNull();
+	expect(box.y + box.height).toBeLessThanOrEqual(bar!.y + 1);
+	// The page keeps the card's room at its foot: the last row's Call scrolls clear of the card.
+	// Rep A's other leads are still new leads on Today, each with its Call.
+	const call = page.getByTestId('row-call').last();
+	expect(await page.getByTestId('row-call').count()).toBeGreaterThan(0);
+	await call.evaluate((el) => {
+		// Scroll every scroller round the last row to its very end.
+		for (let n: Element | null = el; n; n = n.parentElement) n.scrollTop = n.scrollHeight;
+		document.scrollingElement?.scrollTo(0, document.scrollingElement.scrollHeight);
+	});
+	await expect
+		.poll(async () => {
+			const c = (await call.boundingBox())!;
+			const now = (await card.boundingBox())!;
+			return c.y + c.height <= now.y + 1;
+		}, { message: "the last row's Call is above the card" })
+		.toBe(true);
+	// A toast stands above the card, not over it.
+	const first = card.getByTestId('needs-email-row').first();
+	await first.getByTestId('needs-email-input').fill('phone@example.test');
+	await first.getByTestId('needs-email-save').click();
+	await expect(card.getByTestId('needs-email-row')).toHaveCount(1);
+	const t = page.getByTestId('toast').first();
+	await expect(t).toBeVisible();
+	await expect
+		.poll(async () => {
+			const tb = (await t.boundingBox())!;
+			const cb = (await card.boundingBox())!;
+			return tb.y + tb.height <= cb.y + 1;
+		}, { message: 'the toast is above the card' })
+		.toBe(true);
 	const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 	expect(sideways).toBe(false);
 });

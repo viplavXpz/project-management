@@ -9,10 +9,16 @@
 	 * - Mounted once in the signed-in layout for people in sales; drawn on /sales pages only, and
 	 *   only while leads remain.
 	 * - Three ways it stands: the card (one line, the default), the list ("Show"), folded to a pill
-	 *   ("Hide"). The choice holds for the session and the day: tomorrow the card is back.
+	 *   ("Hide"). It "comes back on the next page or day": a fold holds on its page only; the list
+	 *   or the one line holds for the session and the day. The day is read again each minute and
+	 *   when the window comes back (the layout never unmounts it).
 	 * - It keeps clear of the outcome form (hidden while one is open, so its Save is never under the
 	 *   card), a call (the call card, an incoming call, the calling layout's dock), the table's bulk
-	 *   bar, the not-logged-call banner (it stands above it), toasts and dialogs (they are above it).
+	 *   bar, the not-logged-call banner (it stands above it), and dialogs (they are above it). The
+	 *   toasts stand above it (`data-toast-above`), and the page keeps its height free at its foot
+	 *   (`--needs-email-space`), so the last row's buttons scroll clear of it.
+	 * - After a save or "won't share" the focus goes to the next lead's email box, else the heading.
+	 *   Enter while a save is in flight does nothing.
 	 * - Read again on a `sales_today` live hint (an email added anywhere, a status changed).
 	 */
 	import { browser } from '$app/env';
@@ -28,7 +34,7 @@
 	import { refusalSentence } from '../people/table/query';
 	import { repZone } from '../rep-zone';
 	import { wrapUp } from '../wrapup.svelte';
-	import { headline, keepMode, moreText, onSalesPage, pillText, readMode, without, type Mode, type NeedsEmail } from './needs-email';
+	import { headline, keepMode, moreText, nextFocus, onSalesPage, pillText, readMode, without, type Mode, type NeedsEmail } from './needs-email';
 
 	let list = $state<NeedsEmail>({ total: 0, people: [] });
 	let mode = $state<Mode>('card');
@@ -36,9 +42,13 @@
 	let busy = $state<string | null>(null);
 	let rowError = $state<Record<string, string>>({});
 	let toggle: HTMLButtonElement | undefined = $state();
+	let heading: HTMLElement | undefined = $state();
+	/** Now, read again each minute and when the window comes back, so a new day is seen. */
+	let clock = $state(Date.now());
 
-	const here = $derived(onSalesPage(page.url.pathname));
-	const day = $derived(repZone.today());
+	const path = $derived(page.url.pathname);
+	const here = $derived(onSalesPage(path));
+	const day = $derived(repZone.today(new Date(clock)));
 	const shown = $derived(here && list.total > 0);
 
 	let seq = 0;
@@ -71,15 +81,59 @@
 			clearTimeout(soon);
 		};
 	});
-	// The choice of the day (a new day brings the card back).
+	// The clock: a minute's tick, and at once when the window is shown again.
 	$effect(() => {
-		if (browser) mode = readMode(day);
+		if (!browser) return;
+		const now = () => (clock = Date.now());
+		const every = setInterval(now, 60_000);
+		const back = () => document.visibilityState === 'visible' && now();
+		document.addEventListener('visibilitychange', back);
+		return () => {
+			clearInterval(every);
+			document.removeEventListener('visibilitychange', back);
+		};
+	});
+	// The choice of this page and day: the next page or a new day brings the card back (and the
+	// fold is forgotten, so coming back to its page shows the card too).
+	$effect(() => {
+		if (!browser) return;
+		const m = readMode(day, path);
+		mode = m;
+		keepMode(m, day, path);
 	});
 
 	function setMode(m: Mode) {
 		mode = m;
-		keepMode(m, day);
+		keepMode(m, day, path);
 		void tick().then(() => toggle?.focus());
+	}
+
+	/** The lead `id` left the list: the focus goes to the next one's email box, else the heading. */
+	async function left(id: string) {
+		const next = nextFocus(list, id);
+		list = without(list, id);
+		await tick();
+		const box = next ? document.getElementById(`needs-email-${next}`) : null;
+		(box ?? heading)?.focus();
+	}
+
+	/** The card's height and its gap on `<html>` (`--needs-email-space`), so the page keeps that
+	 *  much room at its foot; 0 while it is out of the way (hidden) and once it is gone. */
+	function room(node: HTMLElement) {
+		const root = document.documentElement;
+		const write = () => {
+			const h = Math.ceil(node.getBoundingClientRect().height);
+			root.style.setProperty('--needs-email-space', h > 0 ? `${h + 16}px` : '0px');
+		};
+		const sizes = new ResizeObserver(write);
+		sizes.observe(node);
+		write();
+		return {
+			destroy() {
+				sizes.disconnect();
+				root.style.removeProperty('--needs-email-space');
+			}
+		};
 	}
 
 	async function save(id: string, name: string) {
@@ -95,7 +149,7 @@
 				rowError = { ...rowError, [id]: refusalSentence(await res.json().catch(() => null)) };
 				return;
 			}
-			list = without(list, id);
+			await left(id);
 			toast(`Email added for ${name}`);
 			loadSoon();
 		} catch {
@@ -110,10 +164,18 @@
 		try {
 			const res = await postJson(fetch, `/api/sales/people/${id}/email-wont-share`, {});
 			if (!res.ok) {
-				rowError = { ...rowError, [id]: refusalSentence(await res.json().catch(() => null)) };
+				const body = (await res.json().catch(() => null)) as { code?: string } | null;
+				// The lead no longer needs one (an email added, or its status moved on elsewhere): it
+				// simply leaves the card.
+				if (res.status === 409 && body?.code === 'not_needed') {
+					await left(id);
+					loadSoon();
+					return;
+				}
+				rowError = { ...rowError, [id]: refusalSentence(body) };
 				return;
 			}
-			list = without(list, id);
+			await left(id);
 			toast(`Noted: ${name} won't share an email`);
 			loadSoon();
 		} catch {
@@ -126,15 +188,16 @@
 	function onkey(e: KeyboardEvent, id: string, name: string) {
 		if (e.key === 'Enter') {
 			e.preventDefault();
+			if (busy) return;
 			void save(id, name);
 		}
 	}
 </script>
 
 {#if shown}
-	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} class:lifted={!!wrapUp.pending} aria-labelledby="needs-email-h" data-testid="needs-email">
+	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} class:lifted={!!wrapUp.pending} aria-labelledby="needs-email-h" data-toast-above use:room data-testid="needs-email">
 		{#if mode === 'folded'}
-			<h2 id="needs-email-h" class="sr-only">{headline(list.total)}</h2>
+			<h2 id="needs-email-h" class="sr-only" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 			<button type="button" class="btn quiet small pill" bind:this={toggle} aria-expanded="false" onclick={() => setMode('card')} data-testid="needs-email-pill">
 				<Icon path={MAIL} />
 				{pillText(list.total)}
@@ -142,7 +205,7 @@
 		{:else}
 			<div class="head">
 				<Icon path={MAIL} />
-				<h2 id="needs-email-h">{headline(list.total)}</h2>
+				<h2 id="needs-email-h" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 				<div class="tools">
 					<button type="button" class="btn quiet small" bind:this={toggle} aria-expanded={mode === 'open'} aria-controls="needs-email-list" onclick={() => setMode(mode === 'open' ? 'card' : 'open')} data-testid="needs-email-show">
 						{mode === 'open' ? 'Less' : 'Show'}
@@ -177,10 +240,10 @@
 									onkeydown={(e) => onkey(e, p.id, p.name)}
 									data-testid="needs-email-input"
 								/>
-								<button type="button" class="btn quiet small" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => busy !== p.id && save(p.id, p.name)} data-testid="needs-email-save">Save</button>
+								<button type="button" class="btn quiet small" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && save(p.id, p.name)} data-testid="needs-email-save">Save</button>
 							</div>
 							{#if rowError[p.id]}<p class="err" id="needs-email-err-{p.id}" role="alert">{rowError[p.id]}</p>{/if}
-							<button type="button" class="btn text small wont" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => busy !== p.id && wontShare(p.id, p.name)} data-testid="needs-email-wont-share">
+							<button type="button" class="btn text small wont" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && wontShare(p.id, p.name)} data-testid="needs-email-wont-share">
 								Client won't share an email
 							</button>
 						</li>
@@ -237,6 +300,7 @@
 		min-height: 32px;
 	}
 	h2 {
+		outline-offset: 2px;
 		flex: 1 1 auto;
 		min-width: 0;
 		margin: 0;
