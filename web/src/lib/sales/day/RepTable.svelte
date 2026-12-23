@@ -29,6 +29,8 @@
 		marketChoice,
 		marketProblem,
 		repLine,
+		switchMarket,
+		takenOutText,
 		type MarketChoice
 	} from './repday';
 	import type { RepView } from './types';
@@ -61,13 +63,21 @@
 	let awayFrom = $state('');
 	let awayTo = $state('');
 
-	/** Lead preferences saved before they were outside the SDR's market (review, 23 Dec): kept as
-	 *  they were, and said, so the manager decides. */
+	/** Lead preferences outside the market (review, 23 Dec). The market unchanged: those saved
+	 *  before are kept as they were, and said, so the manager decides. A change of market: those
+	 *  of the old market are taken out (countries unticked, lists dropped), and said. */
 	let outsideLists = $state<string[]>([]);
+	let listIds = $state<string[]>([]);
+	let removedCountries = $state<string[]>([]);
+	const changed = $derived(!!editing && marketOf(market) !== null && marketOf(market) !== (editing.market ?? null));
 	const outsideCountries = $derived(
 		(editing?.takes.countries ?? []).filter((c) => countries.includes(c) && keepCountries(market, [c]).length === 0).map((c) => countryNameOf(c) || c)
 	);
-	const outside = $derived(outsideText([...outsideCountries, ...outsideLists], market));
+	const outside = $derived(
+		changed
+			? takenOutText([...removedCountries.map((c) => countryNameOf(c) || c), ...outsideLists], market)
+			: outsideText(outsideCountries, outsideLists, market)
+	);
 	let listsAsked = 0;
 
 	export function edit(r: RepView) {
@@ -82,12 +92,20 @@
 		awayTo = '';
 		message = '';
 		outsideLists = [];
+		listIds = [...r.takes.list_ids];
+		removedCountries = [];
 		readLists();
 		editOpen = true;
 	}
 
 	function chooseMarket(m: MarketChoice) {
 		market = m;
+		const r = editing;
+		if (r) {
+			const next = switchMarket(r.market, m, r.takes.countries, countries);
+			countries = next.countries;
+			removedCountries = next.removed;
+		}
 		readLists();
 	}
 
@@ -98,13 +116,18 @@
 		const mine = ++listsAsked;
 		if (!r || r.takes.list_ids.length === 0 || !marketOf(choice)) {
 			outsideLists = [];
+			listIds = r ? [...r.takes.list_ids] : [];
 			return;
 		}
 		void api(fetch, '/api/sales/lists')
 			.then(async (res) => {
 				if (!res.ok) return;
 				const lists = ((await res.json()) as { items: { id: string; name?: string | null; market?: Market | null }[] }).items;
-				if (mine === listsAsked) outsideLists = listsInMarket(choice, r.takes.list_ids, lists).dropped;
+				if (mine !== listsAsked) return;
+				const split = listsInMarket(choice, r.takes.list_ids, lists);
+				outsideLists = split.dropped;
+				// A change of market drops the old market's lists; the same market keeps them.
+				listIds = marketOf(choice) !== (r.market ?? null) ? split.kept : [...r.takes.list_ids];
 			})
 			.catch(() => {});
 	}
@@ -129,9 +152,10 @@
 		const body = {
 			market: market === 'none' ? null : market,
 			day: { target: Number(target), working_days: [...days].sort((a, b) => a - b), time_zone: zone.trim() },
-			// Saved Lead preferences outside the market go back as they were (the server keeps them;
-			// the picker offers no new one).
-			takes: { ...r.takes, countries: [...countries] },
+			// The same market: saved Lead preferences outside it go back as they were (the server
+			// keeps them; the picker offers no new one). A change of market: the old market's are
+			// left out (the server takes them out too).
+			takes: { ...r.takes, countries: [...countries], list_ids: [...listIds] },
 			away
 		};
 		type Saved = components['schemas']['RepDaySaved'];

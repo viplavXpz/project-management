@@ -219,6 +219,16 @@ pub struct RepDaySaved {
     /// Fresh leads not yet called that went back to the old market's pool when the market
     /// changed.
     pub returned_to_pool: usize,
+    /// Lead preferences taken out because they are outside the new market (a change of market
+    /// only; `takes` is what was saved).
+    pub preferences_dropped: PreferencesDropped,
+}
+
+/// Lead preferences outside the SDR's new market, taken out when the market changed.
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
+pub struct PreferencesDropped {
+    pub countries: Vec<String>,
+    pub list_ids: Vec<Uuid>,
 }
 
 #[utoipa::path(
@@ -259,10 +269,37 @@ async fn put_rep_day(
         if market.is_none() && !r.is_lead {
             return Err(ApiError::Unprocessable("market_required"));
         }
-        // Lead preferences narrow only within the market (decision 17). Those saved before
-        // markets may lie outside it (the move left them, never widened to "any"): they stay
-        // until the sales manager changes them; only a newly added one is refused.
-        if let Some(m) = market {
+        // Lead preferences narrow only within the market (decision 17).
+        // - A change of market takes out those of the old one (they would match no lead of the
+        //   new market), and says so.
+        // - The same market: those saved before markets may lie outside it (kept as they were,
+        //   never widened to "any") and stay until the sales manager changes them; only a newly
+        //   added one is refused.
+        let mut takes = body.takes.clone();
+        let mut dropped = PreferencesDropped::default();
+        if let Some(m) = market
+            && before != Some(m)
+        {
+            let (keep, out): (Vec<String>, Vec<String>) = takes
+                .countries
+                .iter()
+                .cloned()
+                .partition(|ct| allows_country(m, ct));
+            takes.countries = keep;
+            dropped.countries = out;
+            let mut lists = Vec::new();
+            for l in &takes.list_ids {
+                if db::sales::markets::list_market(c, *l)
+                    .await?
+                    .is_some_and(|lm| lm != m)
+                {
+                    dropped.list_ids.push(*l);
+                } else {
+                    lists.push(*l);
+                }
+            }
+            takes.list_ids = lists;
+        } else if let Some(m) = market {
             let saved = settings::rep_get::<TakesKey>(c, rep).await?;
             let had = |ct: &str| {
                 saved
@@ -293,7 +330,7 @@ async fn put_rep_day(
             }
         }
         settings::rep_put::<RepDayKey>(c, p.studio_id, rep, &body.day).await?;
-        settings::rep_put::<TakesKey>(c, p.studio_id, rep, &body.takes).await?;
+        settings::rep_put::<TakesKey>(c, p.studio_id, rep, &takes).await?;
         settings::rep_put::<AwayKey>(c, p.studio_id, rep, &body.away).await?;
         let mut returned = 0;
         match market {
@@ -331,10 +368,11 @@ async fn put_rep_day(
         }
         Ok::<_, ApiError>(RepDaySaved {
             day: body.day.clone(),
-            takes: body.takes.clone(),
+            takes,
             away: body.away.clone(),
             market,
             returned_to_pool: returned,
+            preferences_dropped: dropped,
         })
     })
     .await?;
@@ -1335,7 +1373,7 @@ async fn end_cover(
 ///   them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an
 ///   Admin may be in either group, or both.
 /// - `to` (the older form, still taken): takers of any market; each lead goes to those who work
-///   its market, the sales manager or an Admin taking any.
+///   its market, the sales manager or an Admin taking any. Not with `by_market` (`422 invalid`).
 ///
 /// An SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the
 /// leaver (`kept`).
@@ -1392,7 +1430,7 @@ pub struct BookHandOverResponse {
     responses(
         (status = 200, body = BookHandOverResponse),
         (status = 404, description = "not_found"),
-        (status = 422, description = "no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work)")
+        (status = 422, description = "no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work) | invalid (`to` and `by_market` together)")
     )
 )]
 async fn hand_over(
@@ -1406,6 +1444,10 @@ async fn hand_over(
     let body = json_body(body)?;
     // Each taker once per group, in the order given (the first gets the larger share): (taker,
     // the market chosen for, or `None` for `to`).
+    // One form or the other, not both.
+    if body.by_market.is_some() && !body.to.is_empty() {
+        return Err(ApiError::Unprocessable("invalid"));
+    }
     let mut chosen: Vec<(Uuid, Option<Market>)> = Vec::new();
     let by = body.by_market.clone().unwrap_or_default();
     for (ids, m) in [
@@ -1600,6 +1642,7 @@ async fn put_takes_leads(
         SalesRepsResponse,
         RepDayBody,
         RepDaySaved,
+        PreferencesDropped,
         Market,
         BookKept,
         RepDay,

@@ -9,7 +9,9 @@ import {
 	marketChoice,
 	marketProblem,
 	parseCountries,
-	repLine
+	repLine,
+	switchMarket,
+	takenOutText
 } from './repday';
 
 describe('a rep day in words', () => {
@@ -101,10 +103,22 @@ describe("a rep's market in the day dialog", () => {
 
 describe('Lead preferences outside the market', () => {
 	it('saved ones are kept as they were, and said', () => {
-		expect(outsideText(['United Arab Emirates'], 'india')).toBe("United Arab Emirates is outside India: kept as it was. Remove it if it's no longer needed.");
-		expect(outsideText(['India', 'Cold list'], 'international')).toBe("India and Cold list are outside International: kept as they were. Remove them if they're no longer needed.");
-		expect(outsideText([], 'india')).toBe('');
-		expect(outsideText(['A'], 'none')).toBe('');
+		expect(outsideText(['United Arab Emirates'], [], 'india')).toBe("United Arab Emirates is outside India: kept as it was. Remove it if it's no longer needed.");
+		expect(outsideText(['India', 'Nepal'], [], 'international')).toBe("India and Nepal are outside International: kept as they were. Remove them if they're no longer needed.");
+		// A list has no control in the dialog: only said to be kept.
+		expect(outsideText([], ['Cold list'], 'international')).toBe('The list Cold list is outside International: kept as it was.');
+		expect(outsideText([], [], 'india')).toBe('');
+		expect(outsideText(['A'], [], 'none')).toBe('');
+	});
+
+	it('untick the old market\'s countries when the market changes, and say what was taken out', () => {
+		expect(switchMarket('india', 'international', ['IN'], ['IN'])).toEqual({ countries: [], removed: ['IN'] });
+		expect(switchMarket('india', 'international', ['IN'], ['IN', 'GB'])).toEqual({ countries: ['GB'], removed: ['IN'] });
+		// Back on the saved market, the saved ones come back.
+		expect(switchMarket('india', 'india', ['IN', 'AE'], [])).toEqual({ countries: ['IN', 'AE'], removed: [] });
+		expect(switchMarket('india', 'none', ['IN'], ['IN'])).toEqual({ countries: ['IN'], removed: [] });
+		expect(takenOutText(['India', 'Hot list'], 'international')).toBe('Taken out of Lead preferences, outside International: India and Hot list.');
+		expect(takenOutText([], 'international')).toBe('');
 	});
 
 	it('drop the lists of the other market, and keep a list that cannot be read', () => {

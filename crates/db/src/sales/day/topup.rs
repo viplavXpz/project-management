@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
-use domain::sales::day::settings::{TakesKey, is_away};
+use domain::sales::day::settings::{Takes as TakesAll, TakesKey, is_away};
 use domain::sales::day::topup::{PoolLead, RepNeed, need, plan};
 use domain::sales::day::{local_day, zone_or_default};
 use domain::sales::ids::SalesPersonId;
@@ -143,27 +143,18 @@ pub async fn top_up(
     let pool = pool_all;
     let at_company = people_at_companies(conn, &pool).await?;
     let shares = plan(&needs, &pool, &at_company);
-    // A market has leads when this run gave some to its SDRs; it is empty when its pool holds
-    // none any of its short SDRs takes, read without locks (rows another run holds are still
-    // there). Leads their Lead preferences leave out are not leads for them.
     let mut empty_now: Vec<Market> = Vec::new();
     let mut found: Vec<Market> = Vec::new();
     for m in asked {
         let gave = shares
             .iter()
             .any(|s| needs.iter().any(|n| n.rep == s.rep && n.market == m));
-        if gave {
+        // The market has fresh leads when the run gave some, or its pool still holds any (read
+        // without locks: rows another run holds still count). An SDR whose Lead preferences match
+        // none of them does not make the market empty.
+        if gave || pool_has(conn, studio, m, &TakesAll::default()).await? {
             found.push(m);
-            continue;
-        }
-        let mut any = false;
-        for n in needs.iter().filter(|n| n.market == m && n.need > 0) {
-            if pool_has(conn, studio, m, &n.takes).await? {
-                any = true;
-                break;
-            }
-        }
-        if !any {
+        } else {
             empty_now.push(m);
         }
     }

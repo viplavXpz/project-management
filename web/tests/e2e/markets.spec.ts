@@ -542,30 +542,31 @@ test("Move their leads: each market's leads go only to that market's takers, and
 	for (const p of cold) await expect.poll(async () => (await person(page, p.id)).owner_id).toBe(f.rep_b.id);
 });
 
-test('Lead preferences saved before a market change are kept, said in the day and on the Team page', async ({ page }) => {
+test('a change of market takes the old market\'s Lead preferences out, and says so', async ({ page }) => {
 	await signInAs(page, f.lead.email);
-	const day = (market: string) => ({
+	const r = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, {
 		day: { target: 50, working_days: [1, 2, 3, 4, 5], time_zone: 'Asia/Kolkata' },
 		takes: { countries: ['IN'] },
 		away: [],
-		market
+		market: 'india'
 	});
-	let r = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, day('india'));
-	expect(r.status, r.text).toBe(200);
-	// Ravi moves to International: India stays in his Lead preferences, as it was.
-	r = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, day('international'));
 	expect(r.status, r.text).toBe(200);
 
 	await open(page, '/settings/sales/team');
 	await page.getByTestId('team-settings').getByRole('button', { name: 'More for Ravi Rep' }).click();
 	await page.getByRole('menuitem', { name: 'Change their day…' }).click();
 	const dialog = page.getByRole('dialog', { name: "Ravi Rep's day" });
-	await expect(dialog.getByTestId('prefs-outside')).toHaveText("India is outside International: kept as it was. Remove it if it's no longer needed.");
 	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toBeVisible();
-	// Saved unchanged, it is taken as it was.
+	// Ravi moves to International: India is unticked, and the dialog says so.
+	await dialog.getByRole('radio', { name: 'International', exact: true }).check();
+	await expect(dialog.getByTestId('prefs-outside')).toHaveText('Taken out of Lead preferences, outside International: India.');
+	await expect(dialog.getByRole('button', { name: /^India\b.*remove$/ })).toHaveCount(0);
 	await dialog.getByTestId('rep-save').click();
 	await expect(page.getByText(/Ravi Rep's day saved/).first()).toBeVisible();
-
-	await open(page, '/sales/team');
-	await expect(page.getByTestId('prefs-outside-market')).toContainText('Lead preferences outside their market: Ravi Rep');
+	await expect
+		.poll(async () => {
+			const reps = (await call(page, 'GET', '/api/sales/reps')).json?.reps as { user_id: string; takes: { countries: string[] } }[];
+			return reps.find((x) => x.user_id === f.rep_a.id)?.takes.countries;
+		})
+		.toEqual([]);
 });

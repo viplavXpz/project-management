@@ -232,12 +232,12 @@ pub async fn set_rep_market(
         let given_today: i64 = sqlx::query_scalar(
             "select count(distinct t.person_id) from app.sales_timeline t \
              where t.person_id = any($1) and t.kind = 'owner' and t.actor_id is null \
-               and t.summary = $2 and t.at >= $3 and (t.data ->> 'to')::uuid = $4",
+               and t.summary = $2 and t.at >= $3 and t.data ->> 'to' = $4::text",
         )
         .bind(&fresh)
         .bind(super::day::topup::SHARED_OUT)
         .bind(day_start)
-        .bind(rep.as_uuid())
+        .bind(rep.as_uuid().to_string())
         .fetch_one(&mut *conn)
         .await?;
         for id in &fresh {

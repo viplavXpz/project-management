@@ -38,15 +38,42 @@ export function listsInMarket(
 	return { kept, dropped };
 }
 
-/** What the dialog says of saved Lead preferences outside the SDR's market: "United Arab
- *  Emirates is outside India: kept as it was. Remove it if it's no longer needed." */
-export function outsideText(names: string[], choice: MarketChoice): string {
+const listOf = (names: string[]) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** What the dialog says of saved Lead preferences outside the SDR's market, the market unchanged:
+ *  kept as they were. A country can be removed in the picker; a list has no control here, so it
+ *  is only said to be kept. "United Arab Emirates is outside India: kept as it was. Remove it if
+ *  it's no longer needed." */
+export function outsideText(countries: string[], lists: string[], choice: MarketChoice): string {
+	if (choice !== 'india' && choice !== 'international') return '';
+	const out: string[] = [];
+	const m = marketLabel(choice);
+	if (countries.length === 1) out.push(`${countries[0]} is outside ${m}: kept as it was. Remove it if it's no longer needed.`);
+	else if (countries.length > 1) out.push(`${listOf(countries)} are outside ${m}: kept as they were. Remove them if they're no longer needed.`);
+	if (lists.length === 1) out.push(`The list ${lists[0]} is outside ${m}: kept as it was.`);
+	else if (lists.length > 1) out.push(`The lists ${listOf(lists)} are outside ${m}: kept as they were.`);
+	return out.join(' ');
+}
+
+/** A change of market: the chosen countries of the old market are unticked. Back on the saved
+ *  market, the saved ones come back. */
+export function switchMarket(
+	saved: Market | null | undefined,
+	choice: MarketChoice,
+	savedCountries: string[],
+	current: string[]
+): { countries: string[]; removed: string[] } {
+	if (choice !== 'india' && choice !== 'international') return { countries: current, removed: [] };
+	if (saved === choice) return { countries: [...savedCountries], removed: [] };
+	const countries = keepCountries(choice, current);
+	return { countries, removed: current.filter((c) => !countries.includes(c)) };
+}
+
+/** What the dialog says when a change of market takes Lead preferences out: "Taken out of Lead
+ *  preferences, outside International: India and Hot list." */
+export function takenOutText(names: string[], choice: MarketChoice): string {
 	if (names.length === 0 || (choice !== 'india' && choice !== 'international')) return '';
-	const one = names.length === 1;
-	const list = one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-	return one
-		? `${list} is outside ${marketLabel(choice)}: kept as it was. Remove it if it's no longer needed.`
-		: `${list} are outside ${marketLabel(choice)}: kept as they were. Remove them if they're no longer needed.`;
+	return `Taken out of Lead preferences, outside ${marketLabel(choice)}: ${listOf(names)}.`;
 }
 
 /** The toast after a save; says so when fresh leads went back to the old market's pool. */
