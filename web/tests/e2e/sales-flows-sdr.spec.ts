@@ -69,9 +69,12 @@ async function callAnswered(page: Page) {
 	await form(page).getByTestId('toggle-connected').click();
 }
 
-/** What a chosen status still needs: a day for the next action, or the meeting's day and time. */
+/** What a chosen status still needs: a day for the next action, the meeting's day and time, or
+ *  the client's email (Mail brochure and Meeting scheduled on a lead with none, 23 Dec). */
 async function fillDetails(page: Page) {
 	const f0 = form(page);
+	const email = f0.getByTestId('outcome-email-input');
+	if (await email.isVisible()) await email.fill('client@example.test');
 	const tomorrow = f0.getByTestId('chip-Tomorrow');
 	if (await tomorrow.isVisible()) await tomorrow.click();
 	const time = f0.getByTestId('meeting-time');

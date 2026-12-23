@@ -36,6 +36,7 @@
 	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
 	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
 	import Reminders from '$lib/sales/day/Reminders.svelte';
+	import NeedsEmailCard from '$lib/sales/day/NeedsEmailCard.svelte';
 	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
 	// R16: the Inbox's toast, tab title and browser notification, on every page.
 	import InboxWatch from '$lib/sales/whatsapp/InboxWatch.svelte';
@@ -463,6 +464,7 @@
 {#if usesSales(data.me)}
 	<PhoneDock />
 	<Reminders />
+	<NeedsEmailCard />
 	<WrapUpHost />
 	<InboxWatch />
 {/if}

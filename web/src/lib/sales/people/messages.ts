@@ -27,6 +27,8 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	status_gone: 'That status was removed. Pick another.',
 	onboard_instead: 'Use Mark onboarded on the company: it makes the client and the project.',
 	status_required: 'Choose a status first.',
+	// Mail brochure and Meeting scheduled need the client's email (23 Dec).
+	email_required: "Add the client's email first: Mail brochure and Meeting scheduled need it.",
 	remark_too_long: 'That remark is too long.',
 	already_wrapped_up: 'This call was already wrapped up.',
 	call_required: 'This call could not be found. Call again.',

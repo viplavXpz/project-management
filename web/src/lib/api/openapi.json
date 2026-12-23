@@ -14317,6 +14317,34 @@
         ]
       }
     },
+    "/api/sales/me/needs-email": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "needs_email",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedsEmail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no sales access"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/meetings": {
       "get": {
         "tags": [
@@ -15794,6 +15822,83 @@
         ]
       }
     },
+    "/api/sales/people/{id}/email": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "add_email",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "saved: as an email edit, and the lead leaves the reminder"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_email (with `message`)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/people/{id}/email-wont-share": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "wont_share",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "recorded on the lead's history; the reminder stops for it until an email is added"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/{id}/market": {
       "post": {
         "tags": [
@@ -16098,7 +16203,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"
+            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email"
           }
         },
         "security": [
@@ -18075,6 +18180,19 @@
             "format": "uuid"
           }
         }
+      },
+      "AddEmail": {
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The client's email address."
+          }
+        },
+        "additionalProperties": false
       },
       "AddressCandidate": {
         "type": "object",
@@ -30016,7 +30134,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_yours`, `already_so` or `needs_date`."
+            "description": "`not_yours`, `already_so`, `needs_date` or `needs_email`."
           }
         }
       },
@@ -32240,6 +32358,61 @@
           "decide_date_change",
           "review"
         ]
+      },
+      "NeedsEmail": {
+        "type": "object",
+        "description": "The rep's own open leads at Call back, Mail brochure, Meeting scheduled, Discovery call done\nor Future prospect whose email is missing (none, or bounced), not marked \"won't share\".",
+        "required": [
+          "total",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedsEmailItem"
+            },
+            "description": "The first 20: meetings first, then Mail brochure, Call back, Discovery call done, Future\nprospect; by the next action day within each."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all."
+          }
+        }
+      },
+      "NeedsEmailItem": {
+        "type": "object",
+        "description": "One lead of the reminder.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "status_label"
+        ],
+        "properties": {
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The status key."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "Its name (\"Call back\")."
+          }
+        }
       },
       "NewCommentBody": {
         "type": "object",
@@ -40567,6 +40740,13 @@
         "properties": {
           "code": {
             "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's email, saved to the lead with this change (the outcome form's email box: Mail\nbrochure and Meeting scheduled need one). Checked like an email\nedit; blank is none. Only a change of one lead uses it (never a bulk change)."
           },
           "follow_up_action": {
             "oneOf": [

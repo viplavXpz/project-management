@@ -4231,6 +4231,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/me/needs-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["needs_email"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/meetings": {
         parameters: {
             query?: never;
@@ -4556,6 +4572,38 @@ export interface paths {
         get: operations["person_calls"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/email-wont-share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["wont_share"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5203,6 +5251,10 @@ export interface components {
             name: string;
             /** Format: uuid */
             user_id?: string | null;
+        };
+        AddEmail: {
+            /** @description The client's email address. */
+            email: string;
         };
         AddressCandidate: {
             assigned_to_me: boolean;
@@ -9318,7 +9370,7 @@ export interface components {
             count: number;
             /** @description The ending of "N people ...": "are not yours". */
             message: string;
-            /** @description `not_yours`, `already_so` or `needs_date`. */
+            /** @description `not_yours`, `already_so`, `needs_date` or `needs_email`. */
             reason: string;
         };
         /**
@@ -10090,6 +10142,33 @@ export interface components {
          * @enum {string}
          */
         NeedKind: "confirm_plan" | "decide_date_change" | "review";
+        /**
+         * @description The rep's own open leads at Call back, Mail brochure, Meeting scheduled, Discovery call done
+         *     or Future prospect whose email is missing (none, or bounced), not marked "won't share".
+         */
+        NeedsEmail: {
+            /**
+             * @description The first 20: meetings first, then Mail brochure, Call back, Discovery call done, Future
+             *     prospect; by the next action day within each.
+             */
+            people: components["schemas"]["NeedsEmailItem"][];
+            /**
+             * Format: int64
+             * @description How many there are in all.
+             */
+            total: number;
+        };
+        /** @description One lead of the reminder. */
+        NeedsEmailItem: {
+            company_name?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The status key. */
+            status: string;
+            /** @description Its name ("Call back"). */
+            status_label: string;
+        };
         NewCommentBody: {
             anchor: components["schemas"]["AnchorBody"];
             /** @description 1–4000 characters after trimming. */
@@ -12928,6 +13007,12 @@ export interface components {
         /** @description A status change asked for by a person (or by the tool for its few mechanical ones). */
         SetStatus: {
             code: string;
+            /**
+             * @description The client's email, saved to the lead with this change (the outcome form's email box: Mail
+             *     brochure and Meeting scheduled need one). Checked like an email
+             *     edit; blank is none. Only a change of one lead uses it (never a bulk change).
+             */
+            email?: string | null;
             follow_up_action?: null | components["schemas"]["FollowUpAction"];
             /** Format: date */
             follow_up_on?: string | null;
@@ -25529,6 +25614,32 @@ export interface operations {
             };
         };
     };
+    needs_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NeedsEmail"];
+                };
+            };
+            /** @description no sales access */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_meetings: {
         parameters: {
             query: {
@@ -26444,6 +26555,69 @@ export interface operations {
             };
         };
     };
+    add_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddEmail"];
+            };
+        };
+        responses: {
+            /** @description saved: as an email edit, and the lead leaves the reminder */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_email (with `message`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    wont_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description recorded on the lead's history; the reminder stops for it until an email is added */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     person_market: {
         parameters: {
             query?: never;
@@ -26664,7 +26838,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding) */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email */
             422: {
                 headers: {
                     [name: string]: unknown;

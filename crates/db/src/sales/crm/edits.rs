@@ -330,7 +330,15 @@ pub async fn change_outcome(
                 .ok_or(StatusError::UnknownStatus)?;
             plain_change(&before.status, &req.code)?;
             let req = with_reason(&before.status, &def, req)?;
-            Some(apply_status(&def, &req)?)
+            let w = apply_status(&def, &req)?;
+            // A status chosen in the change: Mail brochure and Meeting scheduled need the client's
+            // email, and an email typed with it is saved (owner's decision, 23 Dec).
+            if ch.status.is_some() {
+                crate::sales::email::take_email(conn, person, &req, now)
+                    .await
+                    .map_err(StatusFail::from)?;
+            }
+            Some(w)
         }
         None => None,
     };

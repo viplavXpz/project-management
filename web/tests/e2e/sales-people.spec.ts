@@ -243,6 +243,8 @@ test.describe('a rep in London', () => {
 		await page.getByTestId('log-outcome').click();
 		const form = page.getByTestId('outcome-form');
 		await form.getByTestId('status-MS').click();
+		// The fixture lead has no email: Meeting scheduled needs one (23 Dec).
+		await form.getByTestId('outcome-email-input').fill('client@example.test');
 		await pickDate(form.getByRole('button', { name: /^Meeting day/ }), '2027-06-10');
 		await pickOption(form.getByTestId('meeting-time'), '15:00');
 		await form.getByTestId('wrapup-save').click();

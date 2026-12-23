@@ -109,7 +109,7 @@ pub struct BulkRequest {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct LeftOutView {
-    /// `not_yours`, `already_so` or `needs_date`.
+    /// `not_yours`, `already_so`, `needs_date` or `needs_email`.
     pub reason: String,
     pub count: usize,
     /// The ending of "N people ...": "are not yours".
@@ -160,6 +160,7 @@ fn left_out_message(reason: &str) -> &'static str {
         "not_yours" => "are not yours",
         "already_so" => "already have that",
         "needs_date" => "need a next action day",
+        "needs_email" => "have no email (Mail brochure and Meeting scheduled need one)",
         _ => "were left as they are",
     }
 }

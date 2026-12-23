@@ -717,7 +717,7 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
         &h,
         w.rep_a,
         anita,
-        json!({ "code": "MS", "meeting_at": ist((2026, 12, 10), 15, 0) }),
+        json!({ "code": "MS", "email": "client@example.test", "meeting_at": ist((2026, 12, 10), 15, 0) }),
     )
     .await;
     // The meeting happened; Ravi marks the discovery call done.

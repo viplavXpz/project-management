@@ -646,7 +646,7 @@ async fn booking_a_meeting_from_the_wrap_up_sets_ms_once(pool: PgPool) {
         anita,
         json!({
             "source": "phone", "connected": true, "remark": "Demo booked",
-            "status": { "code": "MS", "meeting_at": at },
+            "status": { "code": "MS", "email": "client@example.test", "meeting_at": at },
         }),
     )
     .await;
@@ -876,7 +876,7 @@ async fn onboarding_after_a_meeting_counts_in_the_numbers(pool: PgPool) {
         p,
         json!({
             "source": "phone", "connected": true, "remark": "Demo on Thursday",
-            "status": { "code": "MS", "meeting_at": "2026-12-03T05:00:00Z" },
+            "status": { "code": "MS", "email": "client@example.test", "meeting_at": "2026-12-03T05:00:00Z" },
         }),
     )
     .await;
@@ -971,7 +971,7 @@ async fn a_meeting_set_on_the_wrap_up_card_counts_on_the_board(pool: PgPool) {
         p,
         json!({
             "source": "phone", "connected": true,
-            "status": { "code": "MS", "meeting_at": "2026-12-03T05:00:00Z" },
+            "status": { "code": "MS", "email": "client@example.test", "meeting_at": "2026-12-03T05:00:00Z" },
         }),
     )
     .await;
@@ -985,7 +985,7 @@ async fn a_meeting_set_on_the_wrap_up_card_counts_on_the_board(pool: PgPool) {
         p,
         json!({
             "source": "phone", "connected": true, "remark": "Confirmed",
-            "status": { "code": "MS", "meeting_at": "2026-12-03T05:00:00Z" },
+            "status": { "code": "MS", "email": "client@example.test", "meeting_at": "2026-12-03T05:00:00Z" },
         }),
     )
     .await;

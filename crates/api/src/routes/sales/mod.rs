@@ -8,6 +8,7 @@ pub mod apollo_fetch;
 pub mod bulk;
 pub mod calls;
 pub mod day;
+pub mod email_rules;
 pub mod google;
 pub mod imports;
 pub mod inbox;
@@ -72,6 +73,7 @@ pub fn router() -> Router<AppState> {
         .merge(apollo_fetch::router())
         .merge(lead::router())
         .merge(markets::router())
+        .merge(email_rules::router())
 }
 
 /// Every lane's slice of the OpenAPI contract, merged.
@@ -91,6 +93,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         apollo_fetch::Doc::openapi(),
         lead::Doc::openapi(),
         markets::Doc::openapi(),
+        email_rules::Doc::openapi(),
     ] {
         doc.merge(part);
     }

@@ -19,6 +19,9 @@
 	 *   pinned at the foot.
 	 * - If the status was removed meanwhile the server refuses; the sentence shows and what was
 	 *   typed stays (review focus 2).
+	 * - Mail brochure and Meeting scheduled need the client's email (23 Dec): on a lead with none (or
+	 *   a bounced one) the form asks for it and Save waits for a valid one; it is saved with the
+	 *   outcome, in the same request.
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -38,6 +41,8 @@
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import { whenText } from '../google/book-meeting';
 	import { emailBrochure } from '../google/brochure';
+	import EmailNeeded from '../EmailNeeded.svelte';
+	import { emailStep } from '../email-rule';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
@@ -150,6 +155,10 @@
 	let callBackOpen = $state(false);
 	let callBackDay = $state('');
 	let error = $state('');
+	/** The client's email typed into the form's email box (Mail brochure, Meeting scheduled). */
+	let emailTyped = $state('');
+	/** The server said the lead has no email (its copy is newer than this page's). */
+	let emailRefused = $state(false);
 	let saving = $state(false);
 	let moreValue = $state('');
 	let onboarding = $state<string | null>(null);
@@ -185,6 +194,8 @@
 		callBackOpen = false;
 		callBackDay = '';
 		error = '';
+		emailTyped = '';
+		emailRefused = false;
 		untrack(() => (picked = firstPick()));
 		void tick().then(() => heading?.focus());
 	});
@@ -219,7 +230,7 @@
 	});
 	/** What the form held right after "Change" filled it in: only a change from that is unsaved
 	 *  (integration of lane A's prefill with lane E's guard). */
-	const snapshotNow = () => JSON.stringify([chosen?.code ?? null, $state.snapshot(input), remark.trim(), later, picked]);
+	const snapshotNow = () => JSON.stringify([chosen?.code ?? null, $state.snapshot(input), remark.trim(), later, picked, emailTyped.trim()]);
 	let filledAs = $state<string | null>(null);
 	$effect(() => {
 		const e = editing;
@@ -245,14 +256,20 @@
 	);
 	const isCallBack = $derived(chosen?.code === 'CB');
 	const built = $derived(chosen ? buildStatusBody(chosen, $state.snapshot(input), person.status, zone) : null);
-	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? built.body : null);
+	// Mail brochure and Meeting scheduled need the client's email: asked here when the lead has none.
+	const email = $derived(
+		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused })
+	);
+	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
-	const ready = $derived(!undecided && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
+	const ready = $derived(!undecided && email.ok && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
 	// The words beside a greyed Save and next. Not drawn while the same sentence is the error under
 	// the form (pressing the greyed button says it there), so it is never twice on the page.
 	const why = $derived(
-		undecided && !saving ? 'Say how the call went first.' : saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : null })
+		undecided && !saving
+			? 'Say how the call went first.'
+			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : null })
 	);
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
@@ -365,12 +382,17 @@
 		}
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
+			else if (!email.ok) error = email.why;
 			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
 		error = '';
 		if (built && !built.ok && !laterNow) {
 			error = MISSING_TEXT[built.error];
+			return;
+		}
+		if (!email.ok) {
+			error = email.why;
 			return;
 		}
 		saving = true;
@@ -463,6 +485,8 @@
 
 	function failed(code: string, message: string) {
 		error = refusalText(code) ?? message;
+		// The lead has no email on the server's side: the box shows, what was chosen stays.
+		if (code === 'email_required') emailRefused = true;
 		const d = afterRefusal(
 			{ code: chosen?.code ?? null, remark, followOn: input.followUpOn, followTime: input.followUpTime, later },
 			code
@@ -627,6 +651,9 @@
 			{/if}
 			{#if chosen && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
+			{/if}
+			{#if email.ask}
+				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
 			{/if}
 
 			{#if chosen && needsDetail}

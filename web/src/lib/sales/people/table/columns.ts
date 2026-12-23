@@ -371,6 +371,9 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 		base({ id: 'market', label: 'Market', kind: 'choice', width: 130, minWidth: 100, options: marketOptions(), value: (r) => r.market ?? '', text: (r) => (r.market ? marketLabel(r.market) : '') }),
 		// Filter-only (contract 1.1): offered in "Filter by…", never a column.
 		base({ id: 'has_email', label: 'Has email', kind: 'yes_no', width: 120, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: (r) => (r.email ? 'Yes' : '') }),
+		// The email reminder's leads (23 Dec): no email or a bounced one, at Call back, Mail brochure,
+		// Meeting scheduled, Discovery call done or Future prospect, not marked "won't share".
+		base({ id: 'needs_email', label: 'Needs email', kind: 'yes_no', width: 130, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: () => '' }),
 		base({ id: 'has_number', label: 'Has number', kind: 'yes_no', width: 120, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: (r) => (r.main_phone ? 'Yes' : '') }),
 		base({ id: 'market_fit', label: 'Fits its market', kind: 'yes_no', width: 140, minWidth: 100, sortable: false, filterable: true, filterOnly: true, text: (r) => yesNo(r.market_fit ?? undefined) })
 	);

@@ -778,6 +778,8 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		const form = page.getByTestId('outcome-form');
 		await form.getByTestId('status-MS').click();
 		await expect(form.getByTestId('status-detail')).toBeVisible();
+		// The fixture lead has no email: Meeting scheduled needs one (23 Dec).
+		await form.getByTestId('outcome-email-input').fill('client@example.test');
 		await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
 		await pickOption(form.getByTestId('meeting-time'), '15:00');
 		await rec.shot(page, 'ms-detail');
