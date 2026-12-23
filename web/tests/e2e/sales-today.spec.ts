@@ -162,7 +162,10 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 		.poll(async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { owner_id: string | null }).owner_id, { timeout: 30_000 })
 		.toBe(f.rep_b.id);
 	await signInAs(page, f.rep_b.email);
-	await lastMiss(p.phone);
+	// Another of her numbers: the same number again within a minute is the same click (Ruling A4).
+	const more = await page.request.post(`/api/sales/people/${p.id}/phones`, { data: { raw: '+919811100001' } });
+	expect(more.ok(), await more.text()).toBeTruthy();
+	await lastMiss('+919811100001');
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/parked');
 	await hydrated(page);
