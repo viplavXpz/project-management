@@ -453,9 +453,13 @@ async function openBooking(page: Page) {
 
 test('no email: Book asks for the client’s email, lists the guests, and saves the email @integration', async ({ page, request }) => {
 	// 23 Dec: no booking without the client as a guest; the window asks for the address.
-	const p = await lead(request, '');
+	// Connected while the lead has an address (the email box shows), then the address goes.
+	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
+	await lead(request, '');
+	await page.reload();
+	await hydrated(page);
 	const dialog = await openBooking(page);
 	await expect(dialog.getByTestId('meeting-email-ask')).toContainText('The invite goes to the client, so their email is needed.');
 	await expect(dialog.getByText('Invite the person by email')).toHaveCount(0);
