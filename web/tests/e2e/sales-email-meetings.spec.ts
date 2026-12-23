@@ -61,7 +61,7 @@ async function dev(request: APIRequestContext, body: Record<string, unknown>) {
 	expect(res.status(), await res.text()).toBe(200);
 }
 
-/** The rep's first person, with an address. */
+/** The rep's first person, with an address (`''`: none). */
 async function lead(request: APIRequestContext, email = 'anita@brightleaf.example') {
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
 	await dev(request, { set_email: { person_id: p.id, email } });
@@ -441,3 +441,90 @@ for (const [name, width] of [
 		}
 	});
 }
+
+/** The Book meeting window from the lead page's "…" menu. */
+async function openBooking(page: Page) {
+	await page.getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: 'Book meeting' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
+	await expect(dialog).toBeVisible();
+	return dialog;
+}
+
+test('no email: Book asks for the client’s email, lists the guests, and saves the email @integration', async ({ page, request }) => {
+	// 23 Dec: no booking without the client as a guest; the window asks for the address.
+	// Connected while the lead has an address (the email box shows), then the address goes.
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await lead(request, '');
+	await page.reload();
+	await hydrated(page);
+	const dialog = await openBooking(page);
+	await expect(dialog.getByTestId('meeting-email-ask')).toContainText('The invite goes to the client, so their email is needed.');
+	await expect(dialog.getByText('Invite the person by email')).toHaveCount(0);
+	const bookButton = dialog.getByTestId('meeting-book');
+	await expect(bookButton).toHaveAttribute('aria-disabled', 'true');
+	const guests = dialog.getByTestId('meeting-guests');
+	await expect(guests).toContainText(`${p.name}, no email yet`);
+	await expect(guests).toContainText('you, organizer');
+	const email = dialog.getByTestId('meeting-email');
+	await email.fill('not an address');
+	await email.blur();
+	await expect(dialog.getByText('That email address does not look right.')).toBeVisible();
+	await expect(bookButton).toHaveAttribute('aria-disabled', 'true');
+	await email.fill('Kiran@Shah.example');
+	await expect(guests).toContainText(`${p.name}, kiran@shah.example`);
+	// A colleague ticked joins the guests, by name.
+	const colleague = dialog.locator('fieldset.team label').first();
+	const colleagueName = (await colleague.textContent())?.trim() ?? '';
+	expect(colleagueName).not.toBe('');
+	await colleague.getByRole('checkbox').check();
+	await expect(guests).toContainText(colleagueName);
+	await expect(bookButton).not.toHaveAttribute('aria-disabled', 'true');
+	await bookButton.click();
+	const done = page.getByRole('dialog', { name: 'Meeting booked' });
+	const invited = done.getByTestId('meeting-result-guests');
+	await expect(invited).toContainText(`${p.name}, kiran@shah.example`);
+	await expect(invited).toContainText('you, organizer');
+	await expect(invited).toContainText(colleagueName);
+	await done.getByRole('button', { name: 'Close' }).click();
+	// The meeting line on the lead page shows who was invited; the lead keeps the address.
+	await expect(page.getByTestId('meeting-line').getByTestId('meeting-guests-line')).toContainText(`${p.name}, kiran@shah.example`);
+	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { email: string | null };
+	expect(after.email).toBe('kiran@shah.example');
+});
+
+test('with an email on file the guests are listed and nothing is asked @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	const dialog = await openBooking(page);
+	await expect(dialog.getByTestId('meeting-guests')).toContainText(`${p.name}, anita@brightleaf.example`);
+	await expect(dialog.getByTestId('meeting-email-ask')).toHaveCount(0);
+	await expect(dialog.getByTestId('meeting-book')).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a time at night on the rep’s clock is asked about before booking @integration', async ({ page, request }) => {
+	// 23 Dec: 03:00 IST was booked meaning 3 pm.
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	const booked = async () =>
+		((await (await page.request.get(`/api/sales/meetings?person_id=${p.id}`)).json()) as { meetings: { at: string; state: string }[] }).meetings.filter((m) => m.state === 'booked');
+	const dialog = await openBooking(page);
+	const day = dayIn('Asia/Kolkata', 2);
+	await pickDate(dialog.getByTestId('meeting-date'), day);
+	await pickOption(dialog.getByTestId('meeting-time'), '03:00');
+	await dialog.getByTestId('meeting-book').click();
+	await expect(dialog.getByTestId('meeting-odd-hour')).toHaveText("That's 3:00 at night for you. Book anyway?");
+	await expect(dialog.getByTestId('meeting-book')).toHaveText('Book anyway');
+	expect(await booked(), 'nothing is booked before Book anyway').toHaveLength(0);
+	// The rep meant 3 pm: no question, and it books.
+	await pickOption(dialog.getByTestId('meeting-time'), '15:00');
+	await expect(dialog.getByTestId('meeting-odd-hour')).toHaveCount(0);
+	await expect(dialog.getByTestId('meeting-book')).toHaveText('Book');
+	await dialog.getByTestId('meeting-book').click();
+	await expect(page.getByRole('dialog', { name: 'Meeting booked' }).getByTestId('meet-link')).toBeVisible();
+	expect((await booked()).map((m) => Date.parse(m.at))).toEqual([Date.parse(`${day}T09:30:00Z`)]);
+});

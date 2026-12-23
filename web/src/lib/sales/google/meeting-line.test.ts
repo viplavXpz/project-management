@@ -51,24 +51,38 @@ describe('a meeting at an odd hour is asked about', () => {
 	/** A clock time in India on 29 Dec. */
 	const inIndia = (time: string) => new Date(`2026-12-29T${time}:00+05:30`);
 
-	it('asks outside 08:00 to 20:00 for the lead', () => {
-		expect(oddHour(inIndia('03:00'), ist, ist)).toBe('3:00 am for the lead (IST): is that right?');
-		expect(oddHour(inIndia('07:30'), ist, ist)).toContain('7:30 am');
-		expect(oddHour(inIndia('20:30'), ist, ist)).toContain('8:30 pm');
-		expect(oddHour(inIndia('00:00'), ist, ist)).toContain('12:00 am');
+	it('asks outside 08:00 to 20:00 on the rep’s clock first (23 Dec: 03:00 meant 3 pm)', () => {
+		expect(oddHour(inIndia('03:00'), ist, ist)).toBe("That's 3:00 at night for you. Book anyway?");
+		expect(oddHour(inIndia('07:30'), ist, ist)).toBe("That's 7:30 in the morning for you. Book anyway?");
+		expect(oddHour(inIndia('20:30'), ist, ist)).toBe("That's 8:30 at night for you. Book anyway?");
+		expect(oddHour(inIndia('00:00'), ist, ist)).toContain('12:00 at night');
+		expect(oddHour(inIndia('03:00'), ist, ist, 'Move')).toBe("That's 3:00 at night for you. Move anyway?");
 		for (const fine of ['08:00', '12:00', '15:00', '20:00']) expect(oddHour(inIndia(fine), ist, ist), fine).toBeNull();
 	});
 
-	it('goes by the lead’s clock, not the rep’s', () => {
-		// 3 pm in India is 4:30 am in New York; 8 pm there is 6:30 am the next day in India.
+	it('then asks about the lead’s clock', () => {
+		// 3 pm in India is 4:30 am in New York.
 		expect(oddHour(inIndia('15:00'), 'America/New_York', ist)).toContain('4:30 am for the lead');
-		expect(oddHour(new Date('2026-12-30T01:00:00Z'), 'America/New_York', ist)).toBeNull();
+		// 8 pm in New York is 6:30 am the next day in India: the rep's own odd hour is asked.
+		expect(oddHour(new Date('2026-12-30T01:00:00Z'), 'America/New_York', ist)).toBe("That's 6:30 in the morning for you. Book anyway?");
+		// 11 am in New York is 9:30 pm in India: asked, for the rep.
+		expect(oddHour(new Date('2026-12-29T16:00:00Z'), 'America/New_York', ist)).toContain('at night for you');
+		// 10 am in Dubai is 11:30 in India: fine for both.
+		expect(oddHour(new Date('2026-12-29T06:00:00Z'), 'Asia/Dubai', ist)).toBeNull();
 	});
 
-	it('uses the rep’s clock when the lead’s zone is unknown', () => {
+	it('uses the rep’s clock alone when the lead’s zone is unknown', () => {
 		for (const unknown of [null, undefined, 'No/Where']) {
-			expect(oddHour(inIndia('03:00'), unknown, ist)).toBe('3:00 am for you (IST): is that right?');
+			expect(oddHour(inIndia('03:00'), unknown, ist)).toBe("That's 3:00 at night for you. Book anyway?");
 			expect(oddHour(inIndia('15:00'), unknown, ist)).toBeNull();
 		}
+	});
+});
+
+describe('the meeting line shows who was invited (23 Dec)', () => {
+	it('carries the guests of a booked meeting', () => {
+		const m = { ...booked('m1', '2026-12-12T09:30:00Z'), guests: [{ name: 'Anita Rao', email: 'anita@brightleaf.example', role: 'client' }] };
+		expect(shownMeetings({ meetings: [m], team: [] }, null)[0].guests).toEqual(m.guests);
+		expect(shownMeetings({ meetings: [booked('m2', '2026-12-12T09:30:00Z')], team: [] }, null)[0].guests).toBeUndefined();
 	});
 });

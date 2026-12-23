@@ -8,6 +8,10 @@
 	 * The meeting's day and time are asked once (17 Dec): when the outcome form (or the lead's
 	 * Meeting scheduled) already has them, they come in here as `day` and `time`, shown as one line
 	 * with Change, not asked again. The outcome's meeting remarks go on the calendar event.
+	 *
+	 * The client is always invited (23 Dec): with no email on file (or a bounced one) the window
+	 * asks for it first and saves it to the lead with the booking. The guests are listed before
+	 * Book and on the result. A time outside 08:00 to 20:00 on the rep's clock is asked about.
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -23,7 +27,7 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, givenStart, inputsFor, instantOf, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
+	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 
 	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '' }: {
@@ -47,13 +51,20 @@
 	let time = $state('');
 	let minutes = $state<number>(30);
 	let team = $state<string[]>([]);
-	let invitePerson = $state(true);
 	let personZone = $state<string | null>(null);
+	/** The lead's name and the address the invitation goes to; `loaded` once they are known. */
+	let clientName = $state('');
+	let clientEmail = $state<string | null>(null);
+	let loaded = $state(false);
+	/** The lead's email is known (the meetings list answered); else the server decides. */
+	let listed = $state(false);
+	/** The client's email typed here, when the lead has none. */
+	let typedEmail = $state('');
+	let emailTouched = $state(false);
 	let members = $state<TeamMember[]>([]);
 	let google = $state<GoogleStatus | null>(null);
 	let message = $state('');
 	let result = $state<ReturnType<typeof resultOf> | null>(null);
-	let noEmail = $state(false);
 	/** The day and time came from the outcome: one line with Change, not the fields. */
 	let fixed = $state(false);
 	/** The time (ISO) whose odd hour the rep has been asked about: Book again goes ahead. */
@@ -69,6 +80,11 @@
 	const sameTime = $derived(at && personZone ? clockIn(at, zone) === clockIn(at, personZone) : true);
 	const odd = $derived(at ? oddHour(at, personZone, zone) : null);
 	const confirming = $derived(!!odd && asked === at?.toISOString());
+	const needsEmail = $derived(loaded && listed && !clientEmail);
+	const emailValid = $derived(emailOk(typedEmail));
+	const emailError = $derived(needsEmail && emailTouched && typedEmail.trim() && !emailValid ? 'That email address does not look right.' : null);
+	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : clientEmail }, members, team));
+	const bookBlocked = $derived(!loaded || (needsEmail && !emailValid));
 
 	async function prepare() {
 		// The day and time already chosen show at once; the default waits for the person's zone.
@@ -80,9 +96,24 @@
 			api(fetch, '/api/sales/google').then((r) => (r.ok ? (r.json() as Promise<GoogleStatus>) : null))
 		]).catch(() => [null, null] as const);
 		personZone = list?.person_time_zone ?? null;
+		clientName = list?.person_name ?? '';
+		clientEmail = list?.person_email ?? null;
+		listed = list !== null;
+		loaded = true;
 		members = list?.team ?? [];
 		google = status;
 		if (!given) ({ date, time } = inputsFor(defaultStart(new Date(), personZone, minutes), zone));
+	}
+
+	/** The lead's email as it is on file now (it changed while the window was open). */
+	async function refreshClient() {
+		const list = await api(fetch, `/api/sales/meetings?person_id=${personId}`)
+			.then((r) => (r.ok ? (r.json() as Promise<MeetingList>) : null))
+			.catch(() => null);
+		if (!list) return;
+		clientName = list.person_name ?? clientName;
+		clientEmail = list.person_email ?? null;
+		listed = true;
 	}
 
 	$effect(() => {
@@ -91,9 +122,11 @@
 			message = '';
 			result = null;
 			team = [];
-			noEmail = false;
 			asked = '';
-			invitePerson = true;
+			loaded = false;
+			listed = false;
+			typedEmail = '';
+			emailTouched = false;
 			finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
 			prepare();
 		});
@@ -104,6 +137,12 @@
 		message = '';
 		if (!at) {
 			message = 'Pick a date and a time.';
+			return;
+		}
+		if (!loaded) return;
+		if (needsEmail && !emailValid) {
+			emailTouched = true;
+			message = EMAIL_NEEDED;
 			return;
 		}
 		if (odd && asked !== at.toISOString()) {
@@ -117,19 +156,20 @@
 					at: at.toISOString(),
 					minutes,
 					team_user_ids: team,
-					invite_person: invitePerson,
+					...(needsEmail ? { email: typedEmail.trim() } : {}),
 					...(remarks.trim() ? { remarks: remarks.trim() } : {})
 				}),
 			{
 				messages: {
 					...WHY_NOT,
 					...GOOGLE_REFUSALS,
-					no_email: 'This person has no email address, so they cannot be invited. Book it without inviting them, or add their address first.',
+					...EMAIL_REFUSALS,
 					in_the_past: 'That time has already passed.',
 					unknown_team_member: 'One of the people chosen is not on the sales team.'
 				},
 				onSettled: (res) => {
-					if (res.status === 'error' && res.code === 'no_email') noEmail = true;
+					// The lead's email changed under the window: show what is on file now.
+					if (res.status === 'error' && (res.code === 'no_email' || res.code === 'has_email')) refreshClient();
 					if (res.status === 'error' && (res.code === 'not_connected' || res.code === 'needs_reconnect'))
 						google = { state: res.code, email: google?.email ?? null };
 				}
@@ -164,6 +204,16 @@
 			{#if result.meetUrl}
 				<p>Google Meet: <a href={result.meetUrl} target="_blank" rel="noopener noreferrer" data-testid="meet-link">{result.meetUrl}</a></p>
 			{/if}
+			{#if result.guests.length > 0}
+				<div class="guests" data-testid="meeting-result-guests">
+					<span class="copy-label">Invited</span>
+					<ul>
+						{#each result.guests as g, i (i)}
+							<li>{guestText(g)}</li>
+						{/each}
+					</ul>
+				</div>
+			{/if}
 			<label class="copy-label" for="meeting-copy-text">Text to send</label>
 			<textarea id="meeting-copy-text" class="input" rows="4" readonly value={result.copyText} data-testid="meeting-copy-text"></textarea>
 			<div class="ui-dialog__actions">
@@ -175,6 +225,14 @@
 		<ConnectGoogle status={google} returnTo={page.url.pathname} compact />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
+			{#if needsEmail}
+				<div class="ask-email" data-testid="meeting-email-ask">
+					<p class="ask">{EMAIL_NEEDED}</p>
+					<Field label="Client's email" error={emailError}>
+						{#snippet children(a)}<input class="input" type="email" bind:value={typedEmail} onblur={() => (emailTouched = true)} autocomplete="off" placeholder="name@company.com" {...a.input} data-testid="meeting-email" />{/snippet}
+					</Field>
+				</div>
+			{/if}
 			{#if fixed}
 				<p class="fixed" data-testid="meeting-when">
 					<span>{whenText(date, time)}{theirTime && !sameTime ? ` (${theirTime} their time)` : ''}</span>
@@ -204,8 +262,15 @@
 					{/each}
 				</fieldset>
 			{/if}
-			{#if noEmail}
-				<label class="invite"><input type="checkbox" bind:checked={invitePerson} data-testid="meeting-invite-person" /> Invite the person by email</label>
+			{#if listed}
+				<div class="guests" data-testid="meeting-guests">
+					<span class="copy-label">Guests</span>
+					<ul>
+						{#each guests as g, i (i)}
+							<li class:missing={g.role === 'client' && !g.email}>{guestText(g)}</li>
+						{/each}
+					</ul>
+				</div>
 			{/if}
 			{#if confirming}
 				<p class="odd" role="alert" data-testid="meeting-odd-hour">{odd}</p>
@@ -213,7 +278,7 @@
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
+				<button type="submit" class="btn" aria-disabled={mutator.busy || bookBlocked ? 'true' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
 			</div>
 		</form>
 	{/if}
@@ -262,6 +327,31 @@
 	}
 	.copy-label {
 		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.ask-email {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.ask {
+		margin: 0;
+		color: var(--text-strong);
+	}
+	.guests {
+		display: grid;
+		gap: var(--space-1);
+	}
+	.guests ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 2px;
+	}
+	.guests li {
+		overflow-wrap: anywhere;
+	}
+	.guests li.missing {
 		color: var(--text-2);
 	}
 </style>

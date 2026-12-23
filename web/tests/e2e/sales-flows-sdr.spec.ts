@@ -244,7 +244,7 @@ test('Change an outcome from Activity: the form opens with it and saves the new 
 
 test('Book a meeting at an odd hour (Book anyway), move it, and cancel it', async ({ page, request }) => {
 	const p = mine()[2];
-	// The lead is invited by email: it needs an address (else Book asks to book without inviting).
+	// The lead is invited by email: it needs an address (else Book asks for one first).
 	const addr = await request.post(`${API}/api/dev/sales/google`, { data: { set_email: { person_id: p.id, email: 'priya.nair@brightleaf.example' } } });
 	expect(addr.status(), await addr.text()).toBe(200);
 	await signInAs(page, f.rep_a.email);

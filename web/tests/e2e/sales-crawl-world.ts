@@ -338,7 +338,10 @@ export async function crawlWorld(page: Page, request: APIRequestContext, needs: 
 	}
 	if (need('meeting')) {
 		const at = istInstant(istDay(1), '11:00');
-		const r = await call(page, 'POST', '/api/sales/meetings', { person_id: leads.meeting, at, minutes: 30, team_user_ids: [], invite_person: false });
+		// The client is always invited (23 Dec): a lead with no email gets one with the booking.
+		const before = await call(page, 'GET', `/api/sales/meetings?person_id=${leads.meeting}`);
+		const hasEmail = !!(before.json as { person_email?: string | null } | null)?.person_email;
+		const r = await call(page, 'POST', '/api/sales/meetings', { person_id: leads.meeting, at, minutes: 30, team_user_ids: [], ...(hasEmail ? {} : { email: 'meeting.lead@lead.example' }) });
 		step('booking the meeting', r.ok ? null : `${r.status} ${r.text.slice(0, 160)}`);
 		const p = await person(page, leads.meeting);
 		if (p?.status !== 'MS') step('Meeting scheduled', await setStatus(page, leads.meeting, { code: 'MS', meeting_at: at }));

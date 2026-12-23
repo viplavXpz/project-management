@@ -5,7 +5,8 @@
 	 * time: a change made in Google Calendar itself is not read back, and the line says so.
 	 * A meeting set with the status only (MS in the status picker) shows its time, with nothing to
 	 * move or cancel. `version` reloads the line (a meeting was just booked). Under a booked
-	 * meeting, the reminders the lead will get; the sales manager and admins can cancel one.
+	 * meeting, who was invited (the client with their address, the organizer, the colleagues) and
+	 * the reminders the lead will get; the sales manager and admins can cancel one.
 	 */
 	import { page } from '$app/state';
 	import { dayAt } from '$lib/format';
@@ -19,7 +20,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
-	import { clockIn, inputsFor, instantOf, oddHour, shownMeetings } from './book-meeting';
+	import { clockIn, guestText, inputsFor, instantOf, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import type { MeetingList } from './types';
 
@@ -86,7 +87,7 @@
 		event.preventDefault();
 		const at = instantOf(date, time, zone);
 		if (!at) return;
-		const odd = oddHour(at, list?.person_time_zone, zone);
+		const odd = oddHour(at, list?.person_time_zone, zone, 'Move');
 		if (odd && !(await confirmAction({ title: odd, body: 'Google sends the new time to everyone invited.', confirmLabel: 'Move anyway', cancelLabel: 'Change the time' })))
 			return;
 		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
@@ -140,6 +141,11 @@
 						<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
 					{/if}
 				{/if}
+				{#if m.guests?.length}
+					<p class="guests" data-testid="meeting-guests-line">
+						Invited: {m.guests.map((g) => guestText(g, m.mine)).join(' · ')}
+					</p>
+				{/if}
 				{#if m.id && m.reminders?.length}
 					{@const id = m.id}
 					<ul class="reminders" aria-label="Reminders to the lead" data-testid="meeting-reminders">
@@ -174,6 +180,12 @@
 	.meeting p,
 	.note {
 		margin: 0;
+	}
+	.guests {
+		flex: 1 1 100%;
+		color: var(--text-2);
+		font-size: 0.875rem;
+		overflow-wrap: anywhere;
 	}
 	.note {
 		color: var(--text-2);
