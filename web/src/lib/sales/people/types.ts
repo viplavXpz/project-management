@@ -126,6 +126,8 @@ export interface LeadCompany {
 }
 
 export interface PersonDetail extends PersonItem {
+	/** Only in the answer to a status change: it closed the lead as No number found (no mobile). */
+	closed_no_mobile?: boolean;
 	/** The lead's own time zone (IANA), by Today's rule (22 Dec 2026). */
 	zone?: string;
 	/** Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then). Null
@@ -276,4 +278,6 @@ export interface WrapUpResult {
 	/** The follow-up after the call ("Later today" chose it), on the rep's clock. */
 	follow_up_on?: string | null;
 	follow_up_time?: string | null;
+	/** The lead has no mobile number, so this outcome closed it as No number found. */
+	closed_no_mobile?: boolean;
 }

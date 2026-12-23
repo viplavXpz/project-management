@@ -17086,7 +17086,7 @@
             "description": ""
           },
           "409": {
-            "description": "cannot_edit or real_call"
+            "description": "cannot_edit, real_call or closed_by_rule"
           }
         },
         "security": [
@@ -17132,7 +17132,7 @@
             "description": ""
           },
           "409": {
-            "description": "cannot_edit"
+            "description": "cannot_edit or closed_by_rule"
           },
           "422": {
             "description": ""
@@ -34455,6 +34455,7 @@
           "colleagues",
           "counts",
           "unknown_caller",
+          "closed_no_mobile",
           "added_at",
           "sent",
           "read_only",
@@ -34490,6 +34491,10 @@
             ],
             "format": "date-time",
             "description": "Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then), as on\nToday. Null inside calling hours."
+          },
+          "closed_no_mobile": {
+            "type": "boolean",
+            "description": "Only in the answer to a status change: the lead has no mobile number, so the change closed\nit as No number found. False everywhere else."
           },
           "colleagues": {
             "type": "array",
@@ -45583,9 +45588,14 @@
           "tries",
           "parked",
           "moving_on",
-          "replayed"
+          "replayed",
+          "closed_no_mobile"
         ],
         "properties": {
+          "closed_no_mobile": {
+            "type": "boolean",
+            "description": "The lead has no mobile number, so this outcome closed it as No number found (New, Fresh\nor No response with only office lines)."
+          },
           "follow_up_on": {
             "type": [
               "string",

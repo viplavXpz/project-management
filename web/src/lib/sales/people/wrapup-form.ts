@@ -39,6 +39,15 @@ export function bodyFor(
 	return body;
 }
 
+/** The toast after an outcome that closed the lead for having no mobile number (an untouched
+ *  lead with only office lines, the owner's rule of 23 Dec). */
+export const CLOSED_NO_MOBILE = 'No mobile number, so this lead is closed as No number found.';
+
+/** That toast when the server says the save closed the lead (`closed_no_mobile`), else null. */
+export function closedNoMobileText(res: { closed_no_mobile?: boolean } | null | undefined): string | null {
+	return res?.closed_no_mobile ? CLOSED_NO_MOBILE : null;
+}
+
 /** "No answer · Sana Iqbal · attempt 3". */
 export function noAnswerHeading(name: string, tries: number | null): string {
 	return tries && tries > 0 ? `No answer · ${name} · attempt ${tries}` : `No answer · ${name}`;

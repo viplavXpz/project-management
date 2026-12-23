@@ -1,5 +1,6 @@
 /** Plain sentences for the codes the people, company and wrap-up routes refuse with. */
 export const PEOPLE_MESSAGES: Record<string, string> = {
+	closed_by_rule: 'This lead was closed because it has no mobile number, so it cannot be undone. Add a mobile number and it comes back.',
 	// The next action (CRM feedback, 14 Dec).
 	waiting_for_too_long: 'Keep what we are waiting for under 200 characters.',
 	lead_closed: 'This lead is closed, so it has no next action.',

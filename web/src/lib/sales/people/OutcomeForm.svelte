@@ -81,7 +81,7 @@
 		type StatusInput
 	} from './status-picker';
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
-	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+	import { closedNoMobileText, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
 	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, onemailbrochure, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
 		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
@@ -439,11 +439,12 @@
 				() => sendJson(fetch, 'POST', `/api/sales/people/${pending.personId}/wrap-up`, plan.body),
 				{
 					done: (d) =>
-						laterNow && d
+						closedNoMobileText(d) ??
+						(laterNow && d
 							? laterTodayText({ follow_up_on: d.follow_up_on ?? null, follow_up_time: d.follow_up_time ?? null }, new Date(), zone)
 							: form === 'no_answer' && d
 								? comesBackText(d, zone) || 'Call saved'
-								: 'Call saved',
+								: 'Call saved'),
 					messages: PEOPLE_MESSAGES,
 					onOk: (d) => {
 						to = d?.next_person_id ? `/sales/people/${d.next_person_id}` : null;
@@ -457,8 +458,8 @@
 		} else if (plan.kind === 'manual') {
 			ok = true;
 			if (plan.status) {
-				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/status`, plan.status), {
-					done: 'Outcome saved',
+				const r = await mutator.run<PersonDetail>(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/status`, plan.status), {
+					done: (d) => closedNoMobileText(d) ?? 'Outcome saved',
 					messages: PEOPLE_MESSAGES
 				});
 				ok = r.status === 'ok';

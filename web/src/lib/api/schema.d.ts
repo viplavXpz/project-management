@@ -10889,6 +10889,11 @@ export interface components {
              *     Today. Null inside calling hours.
              */
             calls_from?: string | null;
+            /**
+             * @description Only in the answer to a status change: the lead has no mobile number, so the change closed
+             *     it as No number found. False everywhere else.
+             */
+            closed_no_mobile: boolean;
             colleagues: components["schemas"]["ColleagueView"][];
             company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
@@ -14771,6 +14776,11 @@ export interface components {
         };
         /** @description What the wrap-up answers (contract C5.1). */
         WrapUpResponse: {
+            /**
+             * @description The lead has no mobile number, so this outcome closed it as No number found (New, Fresh
+             *     or No response with only office lines).
+             */
+            closed_no_mobile: boolean;
             /**
              * Format: date
              * @description The follow-up after the call (with "Later today", the day and time it chose, on the rep's
@@ -27611,7 +27621,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description cannot_edit or real_call */
+            /** @description cannot_edit, real_call or closed_by_rule */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -27654,7 +27664,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description cannot_edit */
+            /** @description cannot_edit or closed_by_rule */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -9,6 +9,7 @@ import { Declined, isDeclined } from '$lib/ui/table/edit/saves.svelte';
 import { toast } from '$lib/ui/toast.svelte';
 import { bulkChange, refusalSentence } from './query';
 import type { PersonRow } from './columns';
+import { closedNoMobileText } from '../wrapup-form';
 
 export const SERVER_OLD = 'This change cannot be saved yet: the server has not been updated for it.';
 const NETWORK = 'We could not reach the server. Check your connection and try again.';
@@ -112,8 +113,12 @@ export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<P
 		}
 		throw new Error(refusalSentence(refusal));
 	}
-	const answer = rowFields((await res.json().catch(() => undefined)) as PersonDetail);
+	const detail = (await res.json().catch(() => undefined)) as PersonDetail | undefined;
+	const answer = rowFields(detail);
 	if (answer.updated_at) stamps.set(row.id, answer.updated_at);
+	// An untouched lead with only office lines: the change closed it (the owner, 23 Dec).
+	const closed = closedNoMobileText(detail);
+	if (closed) toast(closed);
 	return answer;
 }
 
