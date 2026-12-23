@@ -8,6 +8,8 @@
 //! would do. Prints counts only, never a name or a number. Safe to run again: a second run
 //! changes nothing.
 //!
+//! Run outside calling hours (before 09:00 or after 19:00 IST).
+//!
 //! Reads `APP_DATABASE_URL` (the API's own role) and works in the sales system context of the
 //! studio, in one transaction.
 
@@ -16,7 +18,9 @@ use std::process::ExitCode;
 use chrono::Utc;
 use domain::ids::StudioId;
 
-const USAGE: &str = "usage: phones-tidy --dry-run | --apply";
+const USAGE: &str = "usage: phones-tidy --dry-run | --apply\n\
+Run outside calling hours (before 09:00 or after 19:00 IST).\n\
+Check \"numbers hidden because they equal the company's phone\" on the dry run before --apply.";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -24,6 +28,10 @@ async fn main() -> ExitCode {
     let dry_run = match args.as_slice() {
         [a] if a == "--dry-run" => true,
         [a] if a == "--apply" => false,
+        [a] if a == "--help" || a == "-h" => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

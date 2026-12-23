@@ -546,6 +546,9 @@ pub struct PersonDetail {
     /// ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
     /// number); null otherwise.
     pub apollo_number: Option<String>,
+    /// Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number
+    /// does not close them.
+    pub unknown_caller: bool,
     /// The person's own one-line summary (Apollo's headline).
     pub headline: Option<String>,
     /// When the lead was added here.
@@ -639,6 +642,12 @@ async fn person_detail(
     detail.brochure_template_id = db::sales::google::templates::brochure_template_id(c).await?;
     detail.apollo_number =
         db::sales::imports::apollo_fetch::number_wait(c, id.as_uuid(), now).await?;
+    detail.unknown_caller =
+        sqlx::query_scalar("select unknown_caller from app.sales_people where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?
+            .unwrap_or(false);
     detail.last_call = list::last_call(c, id).await?.map(|k| LastCallView {
         at: k.at,
         connected: k.connected,
@@ -819,6 +828,7 @@ fn detail_of(
         counts: PersonCounts { calls },
         brochure_template_id: None,
         apollo_number: None,
+        unknown_caller: false,
         headline,
         added_at,
         last_call: None,
@@ -1528,7 +1538,7 @@ async fn add_phone(
         require_visible(c, person).await?;
         let b = json_body(body)?;
         let parsed = one_phone(&b)?;
-        write::add_phone(c, person, &parsed)
+        write::add_phone(c, p.user_id, person, &parsed, state.clock.now())
             .await
             .map_err(phone_fail)
     })
@@ -1573,9 +1583,17 @@ async fn update_phone(
                 is_main: false,
             })?),
         };
-        write::update_phone(c, person, phone_id, new.as_ref(), b.is_main == Some(true))
-            .await
-            .map_err(phone_fail)
+        write::update_phone(
+            c,
+            p.user_id,
+            person,
+            phone_id,
+            new.as_ref(),
+            b.is_main == Some(true),
+            state.clock.now(),
+        )
+        .await
+        .map_err(phone_fail)
     })
     .await?;
     Ok(Json(row.into()))

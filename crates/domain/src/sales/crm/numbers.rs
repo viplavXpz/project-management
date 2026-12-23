@@ -13,10 +13,22 @@ use crate::sales::phone::{PhoneClass, PhoneKind, classify_phone};
 /// The "why" of a lead closed as NNF for having no number to call.
 pub const NO_MOBILE: &str = "No mobile number to call";
 
+/// The marker (`data.rule`) on the history entry of a lead [`closes_for_no_number`] closed: only
+/// such a lead is put back when a mobile comes ([`reopens`]); NNF set by a person or an import
+/// never is.
+pub const RULE_NO_MOBILE: &str = "no_mobile";
+
+/// The history entry of a lead the rule closed, put back by a mobile number.
+pub const BACK_IN_PLAY: &str = "A mobile number was added: back in play";
+
+/// Its why.
+pub const BACK_WHY: &str = "A mobile number was added";
+
 /// Whether a lead is closed as NNF after a write to its numbers: it is open in the working lane
 /// (a meeting or discovery call is never closed by a number; an unknown caller waits in the
 /// Inbox), it has no number to call and none that is unreadable (a rep may still correct that
-/// one), and it has hidden numbers, or `emptied`: the write took its last number away. Reps
+/// one), it does not wait for Apollo's "Find numbers" (closed only when the wait ends with no
+/// mobile), and it has hidden numbers, or `emptied`: the write took its last number away. Reps
 /// cannot keep such a lead open by saying a number works (the owner, 23 Dec).
 pub fn closes_for_no_number(
     lane: &str,
@@ -25,8 +37,16 @@ pub fn closes_for_no_number(
     unreadable: bool,
     any: bool,
     emptied: bool,
+    waiting: bool,
 ) -> bool {
-    lane == "working" && !unknown_caller && !callable && !unreadable && (any || emptied)
+    lane == "working" && !unknown_caller && !callable && !unreadable && !waiting && (any || emptied)
+}
+
+/// Whether a lead is put back in play after a write to its numbers: it has a number to call
+/// now, and it is still at NNF as the rule closed it (`closed_by_rule`: its latest outcome is the
+/// rule's close, marked [`RULE_NO_MOBILE`]).
+pub fn reopens(status: &str, lane: &str, callable: bool, closed_by_rule: bool) -> bool {
+    callable && closed_by_rule && status == "NNF" && lane == "closed"
 }
 
 /// One stored number, as the tidy reads it.
@@ -42,6 +62,9 @@ pub struct StoredPhone {
     pub created_at: DateTime<Utc>,
     /// It came in as the company's number, as far as can be known (see `db`).
     pub corporate: bool,
+    /// Of those, it is known only because it equals the company's own phone (a guess the server
+    /// operator checks on the dry run before `--apply`).
+    pub company_match: bool,
 }
 
 /// A lead with numbers, as the tidy reads it.
@@ -51,6 +74,8 @@ pub struct LeadState {
     pub status: String,
     pub lane: String,
     pub unknown_caller: bool,
+    /// It waits for a number from Apollo's "Find numbers": not closed yet.
+    pub waiting: bool,
 }
 
 /// What the tidy changes. Counts only in [`TidyCounts`]; ids so the writer can apply it.
@@ -79,6 +104,10 @@ pub struct TidyCounts {
     /// Numbers called corporate because they came in as the company's (an import row, the
     /// company's own number) though not stored as such.
     pub corporate_found: usize,
+    /// Of those, the numbers hidden only because they equal the company's phone, and of those
+    /// the ones that are mobiles (worth a look before `--apply`).
+    pub company_phone_hidden: usize,
+    pub company_phone_mobiles: usize,
     pub mains_removed: usize,
     pub mains_set: usize,
     /// Open leads closed as NNF, by their status before.
@@ -88,6 +117,7 @@ pub struct TidyCounts {
     pub left_closed: usize,
     pub left_meeting: usize,
     pub left_unknown_caller: usize,
+    pub left_waiting: usize,
 }
 
 impl TidyCounts {
@@ -108,6 +138,16 @@ impl TidyCounts {
             "company numbers found (import rows, company's number): {}",
             self.corporate_found
         ));
+        out.push(format!(
+            "numbers hidden because they equal the company's phone: {}",
+            self.company_phone_hidden
+        ));
+        if self.company_phone_mobiles > 0 {
+            out.push(format!(
+                "  of them mobiles (check before --apply): {}",
+                self.company_phone_mobiles
+            ));
+        }
         out.push(format!("main numbers removed: {}", self.mains_removed));
         out.push(format!("main numbers set: {}", self.mains_set));
         out.push(format!("open leads closed as NNF: {}", self.closed()));
@@ -116,8 +156,8 @@ impl TidyCounts {
         }
         out.push(format!(
             "leads with only hidden numbers left as they are: {} closed already, {} in a meeting \
-             or discovery call, {} unknown callers",
-            self.left_closed, self.left_meeting, self.left_unknown_caller
+             or discovery call, {} unknown callers, {} waiting for Apollo's numbers",
+            self.left_closed, self.left_meeting, self.left_unknown_caller, self.left_waiting
         ));
         out
     }
@@ -137,6 +177,12 @@ pub fn plan_tidy(phones: &[StoredPhone], leads: &[LeadState]) -> TidyPlan {
         let class = classify_phone(&p.e164, p.valid, corporate);
         if corporate && p.kind != Some(PhoneKind::Corporate) && p.valid {
             c.corporate_found += 1;
+            if p.company_match {
+                c.company_phone_hidden += 1;
+                if classify_phone(&p.e164, true, false).usable {
+                    c.company_phone_mobiles += 1;
+                }
+            }
         }
         let label = if p.valid {
             class.kind.as_str()
@@ -189,13 +235,23 @@ pub fn plan_tidy(phones: &[StoredPhone], leads: &[LeadState]) -> TidyPlan {
         if !only_hidden {
             continue;
         }
-        if closes_for_no_number(&lead.lane, lead.unknown_caller, false, false, true, false) {
+        if closes_for_no_number(
+            &lead.lane,
+            lead.unknown_caller,
+            false,
+            false,
+            true,
+            false,
+            lead.waiting,
+        ) {
             plan.close.push(lead.person);
             *c.closed_by_status.entry(lead.status.clone()).or_default() += 1;
         } else if lead.lane == "closed" {
             c.left_closed += 1;
         } else if lead.unknown_caller {
             c.left_unknown_caller += 1;
+        } else if lead.waiting && lead.lane == "working" {
+            c.left_waiting += 1;
         } else {
             c.left_meeting += 1;
         }
@@ -223,6 +279,7 @@ mod tests {
             is_main: main,
             created_at: at(n as i64),
             corporate: false,
+            company_match: false,
         }
     }
 
@@ -232,6 +289,7 @@ mod tests {
             status: status.into(),
             lane: lane.into(),
             unknown_caller: false,
+            waiting: false,
         }
     }
 
@@ -342,31 +400,66 @@ mod tests {
 
     #[test]
     fn the_close_rule() {
-        assert!(closes_for_no_number(
-            "working", false, false, false, true, false
-        ));
-        assert!(closes_for_no_number(
-            "working", false, false, false, false, true
-        ));
+        let close = |lane, unknown, callable, unreadable, any, emptied, waiting| {
+            closes_for_no_number(lane, unknown, callable, unreadable, any, emptied, waiting)
+        };
+        assert!(close("working", false, false, false, true, false, false));
+        assert!(close("working", false, false, false, false, true, false));
         // A lead added with no number at all, never touched: left for Find number.
-        assert!(!closes_for_no_number(
-            "working", false, false, false, false, false
-        ));
-        assert!(!closes_for_no_number(
-            "working", false, true, false, true, false
-        ));
-        assert!(!closes_for_no_number(
-            "working", false, false, true, true, false
-        ));
-        assert!(!closes_for_no_number(
-            "meeting", false, false, false, true, false
-        ));
-        assert!(!closes_for_no_number(
-            "closed", false, false, false, true, false
-        ));
-        assert!(!closes_for_no_number(
-            "working", true, false, false, true, false
-        ));
+        assert!(!close("working", false, false, false, false, false, false));
+        assert!(!close("working", false, true, false, true, false, false));
+        assert!(!close("working", false, false, true, true, false, false));
+        assert!(!close("meeting", false, false, false, true, false, false));
+        assert!(!close("closed", false, false, false, true, false, false));
+        assert!(!close("working", true, false, false, true, false, false));
+        // Waiting for Apollo's numbers: closed only when the wait ends with none.
+        assert!(!close("working", false, false, false, true, true, true));
+    }
+
+    #[test]
+    fn only_a_lead_the_rule_closed_comes_back_and_only_with_a_mobile() {
+        assert!(reopens("NNF", "closed", true, true));
+        assert!(!reopens("NNF", "closed", false, true), "no mobile yet");
+        assert!(
+            !reopens("NNF", "closed", true, false),
+            "NNF set by a person or an import"
+        );
+        assert!(!reopens("FU", "working", true, true), "open already");
+    }
+
+    #[test]
+    fn a_waiting_lead_is_left_for_the_wait() {
+        let mut waiting = lead(10, "FU", "working");
+        waiting.waiting = true;
+        let plan = plan_tidy(&[phone(1, 10, BANGALORE, true)], &[waiting]);
+        assert!(plan.close.is_empty());
+        assert_eq!(plan.counts.left_waiting, 1);
+    }
+
+    #[test]
+    fn numbers_hidden_for_equalling_the_companys_phone_are_counted_apart() {
+        let mut guess = phone(1, 10, MOBILE, true);
+        guess.corporate = true;
+        guess.company_match = true;
+        let mut land = phone(2, 11, BANGALORE, true);
+        land.corporate = true;
+        land.company_match = true;
+        let mut column = phone(3, 12, "+919876501299", true);
+        column.corporate = true;
+        let plan = plan_tidy(
+            &[guess, land, column],
+            &[
+                lead(10, "FU", "working"),
+                lead(11, "FU", "working"),
+                lead(12, "FU", "working"),
+            ],
+        );
+        assert_eq!(plan.counts.corporate_found, 3);
+        assert_eq!(plan.counts.company_phone_hidden, 2);
+        assert_eq!(plan.counts.company_phone_mobiles, 1);
+        let text = plan.counts.lines().join("\n");
+        assert!(text.contains("numbers hidden because they equal the company's phone: 2"));
+        assert!(text.contains("of them mobiles (check before --apply): 1"));
     }
 
     #[test]

@@ -2,39 +2,66 @@
 //! lead's numbers, closing a lead left with no number to call, and the one-off tidy of the
 //! numbers stored before the rule (`phones-tidy`). The rules are `domain::sales::crm::numbers`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::numbers::{
-    LeadState, NO_MOBILE, StoredPhone, TidyCounts, closes_for_no_number, plan_tidy,
+    BACK_IN_PLAY, BACK_WHY, LeadState, NO_MOBILE, RULE_NO_MOBILE, StoredPhone, TidyCounts,
+    closes_for_no_number, plan_tidy, reopens,
 };
 use domain::sales::ids::SalesPersonId;
 use domain::sales::imports::headers::Mapping;
 use domain::sales::imports::rows::map_row;
 use domain::sales::phone::{PhoneKind, parse_phone};
-use domain::sales::status::SetStatus;
+use domain::sales::status::{Lane, SetStatus};
+use domain::sales::timeline::{EntryKind, NewEntry};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::sales::imports::stage::Staged;
-use crate::sales::people::{self, SetStatusError};
+use crate::sales::people::{self, Before, SetStatusError};
+use crate::sales::timeline;
 
 /// The country a number without `+` is read in.
 const DEFAULT_COUNTRY: &str = "IN";
 
-/// After a write to a lead's numbers: a hidden number is never main; with no main, the first
-/// number to call becomes it (else the first unreadable one, which a rep may correct); and an
-/// open lead left with no number to call is closed as NNF, with its history entry and why
-/// ([`closes_for_no_number`]). `emptied`: the write took the lead's last number away. True when
-/// the lead was closed.
+/// What [`settle`] did to the lead.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Settled {
+    #[default]
+    Unchanged,
+    /// Closed as NNF: no number to call is left.
+    Closed,
+    /// The rule had closed it, and a mobile came: back as it was before ([`reopen`]).
+    Reopened,
+}
+
+/// After a write to a lead's numbers, in the writer's transaction: a hidden number is never
+/// main; with no main, the first number to call becomes it (else the first unreadable one, which
+/// a rep may correct); an open lead left with no number to call is closed as NNF, with its
+/// history entry and why ([`closes_for_no_number`]), unless it waits for Apollo's numbers; and a
+/// lead the rule closed that has a number to call again is put back ([`reopens`]). `emptied`:
+/// the write took the lead's last number away.
+///
+/// The lead's row is locked first, so the decision sees every number a concurrent write
+/// committed.
 pub async fn settle(
     conn: &mut PgConnection,
     actor: Option<UserId>,
     person: SalesPersonId,
     emptied: bool,
     now: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Settled, sqlx::Error> {
+    let locked: Option<Uuid> =
+        sqlx::query_scalar("select id from app.sales_people where id = $1 for update")
+            .bind(person.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    if locked.is_none() {
+        return Ok(Settled::Unchanged);
+    }
     sqlx::query(
         "update app.sales_phones set is_main = false \
          where person_id = $1 and is_main and valid and not usable",
@@ -51,28 +78,51 @@ pub async fn settle(
     .bind(person.as_uuid())
     .execute(&mut *conn)
     .await?;
-    let state: Option<(String, bool, bool, bool, bool)> = sqlx::query_as(
-        "select p.lane, p.unknown_caller, \
+    let state: Option<(String, String, bool, bool, bool, bool, bool)> = sqlx::query_as(
+        "select p.status, p.lane, p.unknown_caller, \
            exists (select 1 from app.sales_phones ph \
                    where ph.person_id = p.id and ph.valid and ph.usable), \
            exists (select 1 from app.sales_phones ph where ph.person_id = p.id and not ph.valid), \
-           exists (select 1 from app.sales_phones ph where ph.person_id = p.id) \
+           exists (select 1 from app.sales_phones ph where ph.person_id = p.id), \
+           exists (select 1 from app.sales_apollo_fetch_people fp \
+                   where fp.person_id = p.id and fp.phone_state = 'waiting' \
+                     and fp.phone_until > $2) \
          from app.sales_people p where p.id = $1",
     )
     .bind(person.as_uuid())
+    .bind(now)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((lane, unknown_caller, callable, unreadable, any)) = state else {
-        return Ok(false);
+    let Some((status, lane, unknown_caller, callable, unreadable, any, waiting)) = state else {
+        return Ok(Settled::Unchanged);
     };
-    if !closes_for_no_number(&lane, unknown_caller, callable, unreadable, any, emptied) {
-        return Ok(false);
+    if callable {
+        if status == "NNF" && lane == "closed" {
+            return reopen(conn, actor, person, now).await;
+        }
+        return Ok(Settled::Unchanged);
     }
-    close_no_number(conn, actor, person, now).await
+    if !closes_for_no_number(
+        &lane,
+        unknown_caller,
+        callable,
+        unreadable,
+        any,
+        emptied,
+        waiting,
+    ) {
+        return Ok(Settled::Unchanged);
+    }
+    Ok(if close_no_number(conn, actor, person, now).await? {
+        Settled::Closed
+    } else {
+        Settled::Unchanged
+    })
 }
 
 /// Close a lead as NNF for having no number to call (the normal status write: history entry,
-/// why, hints).
+/// why, hints). The entry is marked as the rule's ([`RULE_NO_MOBILE`]: only such a close is put
+/// back by a mobile) and as no call (My numbers does not count it).
 async fn close_no_number(
     conn: &mut PgConnection,
     actor: Option<UserId>,
@@ -85,11 +135,107 @@ async fn close_no_number(
         ..SetStatus::default()
     };
     match people::set_status_by(conn, actor, person, &req, now).await {
-        Ok(_) => Ok(true),
+        Ok(change) => {
+            sqlx::query("update app.sales_timeline set data = data || $2 where id = $1")
+                .bind(change.timeline_id)
+                .bind(json!({ "rule": RULE_NO_MOBILE, "no_call": true }))
+                .execute(&mut *conn)
+                .await?;
+            Ok(true)
+        }
         Err(SetStatusError::Db(e)) => Err(e),
         // Not there, or a studio without NNF: nothing to close.
         Err(_) => Ok(false),
     }
+}
+
+/// Put back a lead at NNF that now has a number to call, when the rule closed it: its latest
+/// outcome is the rule's close (marked [`RULE_NO_MOBILE`]) and its why still the rule's. It goes
+/// back as that close found it (the entry's `before`; FU when there is none, or its status is
+/// gone), with a history entry "A mobile number was added: back in play". NNF set by a person or
+/// an import stays.
+async fn reopen(
+    conn: &mut PgConnection,
+    actor: Option<UserId>,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<Settled, sqlx::Error> {
+    let latest: Option<(Uuid, Option<Uuid>, Option<String>, serde_json::Value)> = sqlx::query_as(
+        "select p.studio_id, p.owner_id, p.lost_reason, \
+           coalesce((select t.data from app.sales_timeline t \
+                     where t.person_id = p.id and t.kind in ('status', 'call') \
+                     order by t.at desc, t.id desc limit 1), '{}'::jsonb) \
+         from app.sales_people p where p.id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((studio, owner, why, entry)) = latest else {
+        return Ok(Settled::Unchanged);
+    };
+    let by_rule =
+        entry["rule"].as_str() == Some(RULE_NO_MOBILE) && why.as_deref() == Some(NO_MOBILE);
+    if !reopens("NNF", "closed", true, by_rule) {
+        return Ok(Settled::Unchanged);
+    }
+    let defs = people::statuses(conn).await?;
+    let open = |code: &str| {
+        defs.iter()
+            .find(|d| d.code == code && d.lane != Lane::Closed)
+            .cloned()
+    };
+    let before: Option<Before> = serde_json::from_value(entry["before"].clone()).ok();
+    let back = match before {
+        Some(b) if b.lane != "closed" && open(&b.status).is_some() => b,
+        _ => {
+            let Some(fu) = open("FU") else {
+                // A studio with no FU: left closed.
+                return Ok(Settled::Unchanged);
+            };
+            Before {
+                status: fu.code,
+                lane: fu.lane.as_str().into(),
+                follow_up_on: None,
+                follow_up_time: None,
+                follow_up_action: None,
+                waiting_for: None,
+                meeting_at: None,
+                meeting_remarks: None,
+                lost_reason: None,
+                tries: 0,
+                next_try_at: None,
+                parked_at: None,
+                last_try_at: None,
+            }
+        }
+    };
+    people::restore(conn, person, &back, now).await?;
+    let names = people::status_names(conn).await?;
+    let studio = StudioId(studio);
+    timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor,
+            kind: EntryKind::Status,
+            summary: BACK_IN_PLAY.into(),
+            data: json!({
+                "from": "NNF",
+                "to": back.status,
+                "from_label": names.label("NNF"),
+                "to_label": names.label(&back.status),
+                "why": BACK_WHY,
+                "reopened": true,
+                "no_call": true,
+            }),
+            ref_id: None,
+        },
+    )
+    .await?;
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(Settled::Reopened)
 }
 
 #[derive(sqlx::FromRow)]
@@ -104,16 +250,32 @@ struct PhoneLine {
     created_at: DateTime<Utc>,
 }
 
-/// The numbers known to have come in as a company's, as `(person, e164)`: the "Corporate Ph no"
-/// of a file row or Apollo's company number, on the rows of every import that made or matched
-/// the person (unless the same row also gave it as the person's own), and the company's own
-/// number (`companies.phone`) on the people who work there. A number typed by a rep, copied from
-/// Twenty or found by Apollo's "Find numbers" before this release says nothing of where it came
-/// from.
+/// One number of a person, as E.164 when it reads as one (stored rows may hold it as written).
+fn e164_of(text: &str) -> String {
+    parse_phone(text, Some(DEFAULT_COUNTRY)).map_or_else(|_| text.trim().to_string(), |p| p.e164)
+}
+
+/// The numbers known to have come in as a company's, as `(person, e164)` → whether that is
+/// known only because the number equals the company's own phone (a guess, counted apart on the
+/// dry run):
+/// - the "Corporate Ph no" of a file row, unless the same row also gave it as the person's own;
+/// - Apollo's company number on an Apollo row, and the person's number on it when it is the
+///   company's (compared as numbers: an import before 23 Dec took the organisation's phone
+///   written another way for the person's; a guess);
+/// - the company's own number (`companies.phone`) on the people who work there (a guess);
+///
+/// on the rows of every import that made or matched the person. A number typed by a rep,
+/// copied from Twenty or found by Apollo's "Find numbers" before this release says nothing of
+/// where it came from.
 async fn corporate_numbers(
     conn: &mut PgConnection,
-) -> Result<HashSet<(Uuid, String)>, sqlx::Error> {
-    let mut out = HashSet::new();
+) -> Result<HashMap<(Uuid, String), bool>, sqlx::Error> {
+    let mut out: HashMap<(Uuid, String), bool> = HashMap::new();
+    // A number known for sure stays known for sure.
+    let mut note = |person: Uuid, e164: String, guess: bool| {
+        let g = out.entry((person, e164)).or_insert(guess);
+        *g = *g && guess;
+    };
     let companies: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
         "select p.id, c.phone, coalesce(p.country, c.country)::text \
          from app.sales_people p join app.companies c on c.id = p.company_id \
@@ -124,7 +286,7 @@ async fn corporate_numbers(
     for (person, phone, country) in companies {
         let country = country.as_deref().unwrap_or(DEFAULT_COUNTRY);
         if let Ok(p) = parse_phone(&phone, Some(country)) {
-            out.insert((person, p.e164));
+            note(person, p.e164, true);
         }
     }
     let jobs: Vec<(Uuid, Option<serde_json::Value>)> =
@@ -143,15 +305,19 @@ async fn corporate_numbers(
         .fetch_all(&mut *conn)
         .await?;
         for (person, data) in rows {
-            let row = match Staged::from_json(&data) {
-                Some(Staged::Cells(cells)) => map_row(&cells, &mapping, DEFAULT_COUNTRY),
-                Some(Staged::Mapped(m)) => *m,
+            let (row, apollo) = match Staged::from_json(&data) {
+                Some(Staged::Cells(cells)) => (map_row(&cells, &mapping, DEFAULT_COUNTRY), false),
+                Some(Staged::Mapped(m)) => (*m, true),
                 None => continue,
             };
-            if let Some(corp) = row.corporate_phone
-                && row.phone.as_ref() != Some(&corp)
-            {
-                out.insert((person, corp));
+            let Some(corp) = row.corporate_phone.as_deref().map(e164_of) else {
+                continue;
+            };
+            let own = row.phone.as_deref().map(e164_of);
+            if own.as_deref() != Some(corp.as_str()) {
+                note(person, corp, false);
+            } else if apollo {
+                note(person, corp, true);
             }
         }
     }
@@ -179,7 +345,11 @@ pub async fn tidy(
     let phones: Vec<StoredPhone> = lines
         .into_iter()
         .map(|l| StoredPhone {
-            corporate: corporate.contains(&(l.person_id, l.e164.clone())),
+            corporate: corporate.contains_key(&(l.person_id, l.e164.clone())),
+            company_match: corporate
+                .get(&(l.person_id, l.e164.clone()))
+                .copied()
+                .unwrap_or(false),
             id: l.id,
             person: l.person_id,
             e164: l.e164,
@@ -190,22 +360,30 @@ pub async fn tidy(
             created_at: l.created_at,
         })
         .collect();
-    let leads: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
-        "select p.id, p.status, p.lane, p.unknown_caller from app.sales_people p \
+    let leads: Vec<(Uuid, String, String, bool, bool)> = sqlx::query_as(
+        "select p.id, p.status, p.lane, p.unknown_caller, \
+           exists (select 1 from app.sales_apollo_fetch_people fp \
+                   where fp.person_id = p.id and fp.phone_state = 'waiting' \
+                     and fp.phone_until > $2) \
+         from app.sales_people p \
          where p.studio_id = $1 \
            and exists (select 1 from app.sales_phones ph where ph.person_id = p.id)",
     )
     .bind(studio.as_uuid())
+    .bind(now)
     .fetch_all(&mut *conn)
     .await?;
     let leads: Vec<LeadState> = leads
         .into_iter()
-        .map(|(person, status, lane, unknown_caller)| LeadState {
-            person,
-            status,
-            lane,
-            unknown_caller,
-        })
+        .map(
+            |(person, status, lane, unknown_caller, waiting)| LeadState {
+                person,
+                status,
+                lane,
+                unknown_caller,
+                waiting,
+            },
+        )
         .collect();
     let plan = plan_tidy(&phones, &leads);
     if dry_run {

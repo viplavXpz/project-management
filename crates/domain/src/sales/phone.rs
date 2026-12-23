@@ -134,6 +134,9 @@ pub fn classify_phone(e164: &str, valid: bool, corporate: bool) -> PhoneClass {
         Type::TollFree => class(PhoneKind::TollFree, false),
         Type::SharedCost => class(PhoneKind::SharedCost, false),
         Type::PremiumRate => class(PhoneKind::Premium, false),
+        // Not a person's mobile: a UAN is a company's one number for all its lines, a VoIP
+        // number rings a computer or a desk, a pager takes no call, and a "personal number" is a
+        // forwarding number of no one line. The owner wants mobiles only (23 Dec).
         Type::Uan | Type::Voip | Type::Pager | Type::PersonalNumber => {
             class(PhoneKind::Other, false)
         }

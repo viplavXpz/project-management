@@ -19,6 +19,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::sales::crm::numbers::{self, Settled};
 use crate::sales::{live, people, timeline};
 
 /// Whose leads a press takes.
@@ -476,6 +477,10 @@ pub async fn record_answer(
         .bind(asked && answer.is_none())
         .execute(&mut *conn)
         .await?;
+        // No number will come: a lead left with only office lines closes now.
+        if asked && answer.is_none() {
+            numbers::settle(conn, None, SalesPersonId(lead.person_id), false, now).await?;
+        }
     }
     sqlx::query(
         "update app.sales_apollo_fetches \
@@ -606,14 +611,14 @@ pub async fn find_request(
     .await
 }
 
-/// What a webhook did: leads given a number, and leads it named that still wait (nothing new or
-/// readable for them, or only office lines), and of those the leads closed as NNF for having no
-/// mobile.
+/// What a webhook did: leads given a number, of those the leads the rule had closed for having
+/// no mobile that are back in play, and leads it named that still wait (nothing new or readable
+/// for them, or only office lines).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NumbersApplied {
     pub found: usize,
+    pub reopened: usize,
     pub still_waiting: usize,
-    pub closed: usize,
 }
 
 #[derive(sqlx::FromRow)]
@@ -632,9 +637,11 @@ struct Waiting {
 /// them: each valid number not already on the lead is added, the first mobile becomes the main
 /// number when the lead has no valid main number (an unreadable main one steps down). A
 /// landline, toll-free or company number is stored as not usable, never main (the owner, 23
-/// Dec): a lead it leaves with only such numbers is closed as NNF. A call is never the whole
-/// answer (Apollo may send one call a person, or again): a lead it does not name, or names
-/// with no mobile, keeps waiting, and "no number" is left to the 24-hour wait.
+/// Dec); a lead it leaves with only such numbers is not closed while it waits ([`end_waits`]
+/// closes it when the wait ends with no mobile). A mobile puts back a lead the rule had closed.
+/// A call is never the whole answer (Apollo may send one call a person, or again): a lead it
+/// does not name, or names with no mobile, keeps waiting, and "no number" is left to the
+/// 24-hour wait.
 pub async fn apply_numbers(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -712,25 +719,15 @@ pub async fn apply_numbers(
             out.still_waiting += 1;
             continue;
         }
-        // Only office lines: kept, and the lead closes as NNF when it has nothing else; it waits
-        // on for a mobile in a later call (the owner, 23 Dec).
+        // Only office lines: kept, hidden; the lead waits on for a mobile in a later call, and
+        // is not closed while it waits (the owner, 23 Dec).
         if usable == 0 {
-            let closed = super::super::crm::numbers::settle(
-                conn,
-                None,
-                SalesPersonId(w.person_id),
-                false,
-                now,
-            )
-            .await?;
+            numbers::settle(conn, None, SalesPersonId(w.person_id), false, now).await?;
             sqlx::query("update app.sales_people set updated_at = $2 where id = $1")
                 .bind(w.person_id)
                 .bind(now)
                 .execute(&mut *conn)
                 .await?;
-            if closed {
-                out.closed += 1;
-            }
             out.still_waiting += 1;
             people::hint_person(
                 conn,
@@ -749,6 +746,12 @@ pub async fn apply_numbers(
         .bind(w.person_id)
         .execute(&mut *conn)
         .await?;
+        // The mobile is main; a lead the rule had closed for having none is back in play.
+        if numbers::settle(conn, None, SalesPersonId(w.person_id), false, now).await?
+            == Settled::Reopened
+        {
+            out.reopened += 1;
+        }
         out.found += 1;
         sqlx::query("update app.sales_people set updated_at = $2 where id = $1")
             .bind(w.person_id)
@@ -858,4 +861,34 @@ pub async fn number_wait(
     .fetch_optional(conn)
     .await?;
     Ok(state.flatten())
+}
+
+/// End the waits for Apollo's numbers that ran out (24 hours, [`NUMBER_WAIT_HOURS`]; Apollo's
+/// webhook address expires with them): each reads "Apollo found no number", and a lead it
+/// leaves with only office lines is closed as NNF (the owner, 23 Dec). In the sales system
+/// context of `studio`, from the recurring job. Returns how many leads were closed.
+pub async fn end_waits(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    now: DateTime<Utc>,
+) -> Result<usize, sqlx::Error> {
+    let mut ended: Vec<Uuid> = sqlx::query_scalar(
+        "update app.sales_apollo_fetch_people set phone_state = 'none' \
+         where studio_id = $1 and phone_state = 'waiting' and phone_until <= $2 \
+         returning person_id",
+    )
+    .bind(studio.as_uuid())
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    ended.sort();
+    ended.dedup();
+    let mut closed = 0;
+    for person in ended {
+        if numbers::settle(conn, None, SalesPersonId(person), false, now).await? == Settled::Closed
+        {
+            closed += 1;
+        }
+    }
+    Ok(closed)
 }
