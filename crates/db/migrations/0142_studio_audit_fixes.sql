@@ -141,14 +141,18 @@ grant execute on function app.current_user_lists_companies() to xp_app;
 grant execute on function app.visible_project_client_ids() to xp_app;
 grant execute on function app.visible_project_company_ids() to xp_app;
 
+-- The owner passes first: the definer functions (app.current_side and the rest) read app.users
+-- as xp_migrator, which these xp_app policies reach too.
 create policy app_client_contacts on app.users as restrictive for select to xp_app
-    using (side = 'studio'
+    using (current_user = 'xp_migrator'
+           or side = 'studio'
            or (select app.current_side()) is distinct from 'studio'
            or (select app.current_user_sees_client_contacts())
            or id in (select app.visible_project_client_ids()));
 
 create policy app_companies_right on app.companies as restrictive for select to xp_app
-    using ((select app.current_side()) is distinct from 'studio'
+    using (current_user = 'xp_migrator'
+           or (select app.current_side()) is distinct from 'studio'
            or (select app.current_user_lists_companies())
            or id in (select app.visible_project_company_ids()));
 
