@@ -8,7 +8,10 @@ import { pickOption } from './controls';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
-test.use({ baseURL: WEB });
+// The reps' browsers are on India's clock, as their day is: on a UTC browser after 18:30 UTC the
+// browser's day and the rep's differ until the rep's zone is read, and the card's choice, kept
+// by day, was read on the wrong one.
+test.use({ baseURL: WEB, timezoneId: 'Asia/Kolkata' });
 
 let f: SalesFixture;
 

@@ -44,11 +44,17 @@ async function toTodayInTheApp(page: Page, waitingId: string) {
 	await hydrated(page);
 }
 
+/** The rep's today (their day is India's): after 18:30 UTC the UTC date is yesterday there, and
+ *  "today" then read "1 day late". */
+function repToday(): string {
+	return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
 /** Rep A's leads, and the first one set to come back today (so Today has two sections). */
 async function twoSections(page: Page) {
 	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id);
 	const due = mine[0];
-	const today = new Date().toISOString().slice(0, 10);
+	const today = repToday();
 	const set = await page.request.post(`/api/sales/people/${due.id}/status`, { data: { code: 'CB', follow_up_on: today } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	return { mine, due };
@@ -286,7 +292,7 @@ test('a live reload keeps the filter the rep chose', async ({ page, browser }) =
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
 	await signInAs(other, f.rep_a.email);
-	const set = await other.request.post(`/api/sales/people/${mine[mine.length - 1].id}/status`, { data: { code: 'CB', follow_up_on: new Date().toISOString().slice(0, 10) } });
+	const set = await other.request.post(`/api/sales/people/${mine[mine.length - 1].id}/status`, { data: { code: 'CB', follow_up_on: repToday() } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await ctx.close();
 	await page.waitForTimeout(2500);
