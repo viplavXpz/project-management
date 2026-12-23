@@ -554,7 +554,9 @@ async fn saving_a_reps_countries_keeps_their_segments_and_lists(pool_: PgPool) {
     let w = world(&h).await;
     let day = json!({ "target": 40, "working_days": [1, 2, 3, 4, 5], "time_zone": "Asia/Kolkata" });
     let path = format!("/api/sales/reps/{}/day", w.rep_a);
-    let mut takes = json!({ "countries": ["GB", "AE", "QQ"], "segments": ["Pharma"],
+    // Lead preferences narrow only within the SDR's market (22 Dec 2026): India's countries and
+    // lists for Ravi.
+    let mut takes = json!({ "countries": ["IN"], "segments": ["Pharma"],
                             "list_ids": [w.list_hot] });
     for _ in 0..2 {
         let body = json!({ "day": day, "takes": takes, "away": [] });
@@ -569,6 +571,6 @@ async fn saving_a_reps_countries_keeps_their_segments_and_lists(pool_: PgPool) {
             .unwrap_or_else(|| panic!("{reps}"));
         assert_eq!(mine["takes"], takes);
         // What the page sends back after changing the countries only.
-        takes["countries"] = json!(["US"]);
+        takes["countries"] = json!([]);
     }
 }

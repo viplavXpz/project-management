@@ -5,7 +5,8 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { refusal, undoImport } from './api';
-	import { finishedLine, n, percent, resultLines, undoLabel, undoText, undoWhy } from './counts';
+	import { marketLabel } from '../market';
+	import { finishedLine, misfitLine, misfitsLink, n, percent, resultLines, undoLabel, undoText, undoWhy } from './counts';
 	import type { ImportView } from './types';
 
 	let { job }: { job: ImportView } = $props();
@@ -58,6 +59,13 @@
 		<p class="line err">{job.error ?? 'This import could not be finished.'}</p>
 	{/if}
 
+	{#if job.market}
+		<p class="market" data-testid="import-market">Market: {marketLabel(job.market)}</p>
+		{#if (job.market_misfits ?? 0) > 0}
+			<p class="market" data-testid="import-misfits">{misfitLine(job.market_misfits ?? 0, job.market)} <a href={misfitsLink(job.list_id).href} data-testid="import-misfits-link">{misfitsLink(job.list_id).label}</a></p>
+		{/if}
+	{/if}
+
 	<!-- The three numbers that matter, large. -->
 	<dl class="tiles" data-testid="import-tiles">
 		<div class="tile"><dt>Added</dt><dd>{n(job.created)}</dd></div>
@@ -103,6 +111,9 @@
 	.line {
 		margin: 0;
 		font-weight: 600;
+	}
+	.market {
+		margin: 0;
 	}
 	.err {
 		color: var(--danger);

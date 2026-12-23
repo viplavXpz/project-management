@@ -559,6 +559,9 @@ fn person_cell(col: &str, r: &TablePerson, x: &PersonCtx<'_>) -> String {
         "linkedin" => r.linkedin_url.clone().unwrap_or_default(),
         "location" => r.location.clone().unwrap_or_default(),
         "time_zone" => r.time_zone.clone().unwrap_or_default(),
+        "market" => domain::sales::market::Market::parse(&r.market)
+            .map(|m| m.label().to_string())
+            .unwrap_or_default(),
         _ => String::new(),
     }
 }

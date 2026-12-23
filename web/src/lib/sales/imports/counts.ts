@@ -1,3 +1,4 @@
+import { marketLabel, type Market } from '../market';
 import type { Counts, Decision, ImportView, IncomingRow, ReviewPerson } from './types';
 
 const number = new Intl.NumberFormat('en-US');
@@ -115,3 +116,34 @@ export function isMainChoice(d: Decision, item: { reason: string; choices: Decis
 	if (d === 'merge') return true;
 	return d === 'create' && !item.choices.includes('merge') && item.reason !== 'client_contact';
 }
+
+// ---- Markets (22 Dec 2026) ----
+
+/** "{n} leads have a number or country outside International. They stay in the list." */
+export function misfitLine(misfits: number, market: Market): string {
+	return misfits === 1
+		? `1 lead has a number or country outside ${marketLabel(market)}. It stays in the list.`
+		: `${n(misfits)} leads have a number or country outside ${marketLabel(market)}. They stay in the list.`;
+}
+
+/** "See them" under an import's misfits: Leads with "Fits its market: No" in that import's list.
+ *  Without the list's id (an import view that does not send it) every misfit is listed, and the
+ *  link says so. */
+export function misfitsLink(listId: string | null | undefined): { href: string; label: string } {
+	if (!listId) return { href: '/sales/people?f=market_fit:no', label: 'See every lead outside its market' };
+	return { href: `/sales/people?f=${encodeURIComponent(`list:any_of:${listId}`)}&f=market_fit:no`, label: 'See them' };
+}
+
+/** Beside a match on the review screen: its market, and what a merge keeps when they differ. */
+export function mergeMarketLine(list: Market | null | undefined, lead: Market | null | undefined): { lead: string; keeps: string } {
+	return {
+		lead: lead ? `This lead: ${marketLabel(lead)}` : '',
+		keeps: list && lead && list !== lead ? `Merged, the lead keeps ${marketLabel(lead)}.` : ''
+	};
+}
+
+/** The hint under the Market choice of an import. */
+export function marketHint(suggested: Market | null | undefined): string {
+	return suggested ? "Suggested from the leads' countries. You can change it." : 'Choose the market of this list.';
+}
+

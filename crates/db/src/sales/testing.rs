@@ -425,6 +425,11 @@ async fn populate_lanes(
             "insert into app.sales_topups (studio_id, rep_id, day) values ($1, $2, '2026-12-01')",
         ),
         (
+            "sales_rep_markets",
+            "insert into app.sales_rep_markets (user_id, studio_id, market) values ($2, $1, 'india') \
+             on conflict (user_id) do nothing",
+        ),
+        (
             "sales_cover",
             "insert into app.sales_cover (studio_id, covered_rep, covering_rep, from_on, to_on, until_at, created_at)           values ($1, $2, (select id from app.users where studio_id = $1 and id <> $2 order by id limit 1),                   '2026-12-01', '2026-12-02', now(), now())",
         ),

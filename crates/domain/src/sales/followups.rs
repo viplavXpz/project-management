@@ -63,12 +63,25 @@ impl SettingKey for WhatsAppFollowUpKey {
     type Value = WhatsAppFollowUp;
 }
 
-/// Studio setting "lead.closer": who closes deals after a meeting. Empty: nobody (off).
+/// Studio setting "lead.closer": who closes deals after a meeting, one per market (22 Dec
+/// 2026; one person may be both). Empty: nobody (off) for that market.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct Closer {
-    /// A sales user of the studio.
+    /// The India closer, a sales user of the studio (the name the release before reads).
     pub user_id: Option<Uuid>,
+    /// The International closer.
+    pub international_id: Option<Uuid>,
+}
+
+impl Closer {
+    /// The closer of a lead of `market`.
+    pub fn for_market(&self, market: crate::sales::market::Market) -> Option<Uuid> {
+        match market {
+            crate::sales::market::Market::India => self.user_id,
+            crate::sales::market::Market::International => self.international_id,
+        }
+    }
 }
 
 pub struct CloserKey;
@@ -227,6 +240,23 @@ mod tests {
         // A stored value with a missing field reads the default.
         let v: LaterToday = serde_json::from_str("{}").unwrap();
         assert_eq!(v.hours, 3);
+    }
+
+    #[test]
+    fn one_closer_per_market_and_the_old_shape_still_reads() {
+        use crate::sales::market::Market;
+        let a = Uuid::now_v7();
+        let b = Uuid::now_v7();
+        let c = Closer {
+            user_id: Some(a),
+            international_id: Some(b),
+        };
+        assert_eq!(c.for_market(Market::India), Some(a));
+        assert_eq!(c.for_market(Market::International), Some(b));
+        // The release before wrote only `user_id`: India's; International has none.
+        let old: Closer = serde_json::from_value(serde_json::json!({ "user_id": a })).unwrap();
+        assert_eq!(old.for_market(Market::India), Some(a));
+        assert_eq!(old.for_market(Market::International), None);
     }
 
     #[test]

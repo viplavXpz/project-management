@@ -22,6 +22,47 @@ pub fn zone_or_default(stored: Option<&str>, country: Option<&str>) -> Tz {
         .unwrap_or(chrono_tz::Asia::Kolkata)
 }
 
+/// A lead's own zone (22 Dec 2026): the zone stored on the lead, else, in the US, Canada and
+/// Australia, the zone of the main number's area code, else the country's main zone, else India.
+/// The country is the lead's, else its main number's. An area code counts only when the number
+/// is of the lead's country (a +1 number for a lead in the UK says nothing of London's clock).
+/// A stored zone that is only the country's main zone (an import fills it from the country)
+/// gives way to a settled area code.
+pub fn lead_zone(stored: Option<&str>, country: Option<&str>, e164: Option<&str>) -> Tz {
+    // The number is read for its country only when the lead has none (a full parse is slow,
+    // and Today works this out for every row).
+    let country = country
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_ascii_uppercase)
+        .or_else(|| {
+            e164.and_then(crate::sales::phone::country_of_phone)
+                .map(str::to_string)
+        });
+    let main = country
+        .as_deref()
+        .and_then(crate::sales::phone::zone_for_country);
+    // An area code counts for a number of the lead's own dialling plan: +1 for the US and
+    // Canada, +61 for Australia.
+    let plan = e164.map(str::trim);
+    let spans = match country.as_deref() {
+        Some("US" | "CA") => plan.is_some_and(|p| p.starts_with("+1")),
+        Some("AU") => plan.is_some_and(|p| p.starts_with("+61")),
+        _ => false,
+    };
+    let by_phone = e164
+        .filter(|_| spans)
+        .and_then(crate::sales::phone::zone_for_phone)
+        .and_then(|z| z.parse::<Tz>().ok());
+    let stored_zone = stored.and_then(|s| s.trim().parse::<Tz>().ok());
+    match (stored_zone, by_phone) {
+        (Some(z), Some(p)) if main == Some(z.name()) => p,
+        (Some(z), _) => z,
+        (None, Some(p)) => p,
+        (None, None) => zone_or_default(None, country.as_deref()),
+    }
+}
+
 /// The instant of `date` at `time` in `zone`: the earlier one when the clock goes back, and an
 /// hour later when the time does not exist that day (clocks going forward).
 pub fn local_instant(zone: Tz, date: NaiveDate, time: NaiveTime) -> DateTime<Utc> {

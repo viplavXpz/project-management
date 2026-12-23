@@ -238,6 +238,9 @@ pub enum EventKey {
     /// Sales onboarded a company: for who may create projects, in the app only (the project is
     /// theirs to set up). Written by the sales lead's views, not by the fan-out.
     SalesOnboarded,
+    /// A market ran out of fresh leads (22 Dec 2026): for the sales manager, in the app only, so
+    /// they bring in a list. Written by the hand-out job, once a day a market.
+    SalesMarketEmpty,
     // Either side.
     Test,
 }
@@ -285,6 +288,7 @@ impl EventKey {
             EventKey::Digest => "digest",
             EventKey::AdminAlert => "admin_alert",
             EventKey::SalesOnboarded => "sales_onboarded",
+            EventKey::SalesMarketEmpty => "sales_market_empty",
             EventKey::Test => "test",
         }
     }
@@ -420,6 +424,8 @@ pub fn spec(k: EventKey) -> EventSpec {
         },
         // "Sales onboarded Brightleaf. Set up the project." In the app only.
         E::SalesOnboarded => row(studio, C::MyWork, false, None),
+        // "No fresh International leads left. Bring in a list." In the app only.
+        E::SalesMarketEmpty => row(studio, C::MyWork, false, None),
         E::Test => EventSpec {
             key: k,
             audience: None,

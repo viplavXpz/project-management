@@ -1,5 +1,6 @@
 /** The items of the menu on every phone number (design §7.2): Call, WhatsApp on the main number,
  *  Copy number. Pure, so it runs in the unit tests; `PhoneMenu.svelte` draws it. */
+import { askingFirst } from '../calls/calling-hours.svelte';
 import { callItem } from '../calls/menu';
 import type { MenuItem, PersonRef, PhoneRef } from '../types';
 import { whatsappItem } from '../whatsapp/menu';
@@ -14,13 +15,15 @@ export function copyItem(phone: PhoneRef): MenuItem {
 	};
 }
 
-/** Call (lane C decides its words), WhatsApp (lane D; the main number only), Copy number. A person
+/** Call (lane C decides its words; outside calling hours it asks first), WhatsApp (lane D; the main number only), Copy number. A person
  *  marked do not contact cannot be called: the item stays, disabled, and says why. */
 export function phoneMenuItems(person: PersonRef, phone: PhoneRef): MenuItem[] {
 	let call = callItem(person, phone);
 	if (person.do_not_contact) {
 		call = { ...call, disabled: true, reason: 'Marked do not contact' };
 	}
+	// Outside the lead's calling hours it asks first, as Call on the lead page does.
+	call = askingFirst(call, { id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
 	const items: MenuItem[] = [call];
 	if (phone.is_main) {
 		const wa = whatsappItem(person, phone);

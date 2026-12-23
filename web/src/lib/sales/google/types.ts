@@ -65,6 +65,8 @@ export type TemplateRow = {
 	files: TemplateFile[];
 	/** The template an Email next action opens with (CRM feedback, 14 Dec). */
 	for_follow_ups?: boolean;
+	/** Which leads it is for; absent means both. */
+	market?: 'india' | 'international' | 'both';
 };
 
 /** Where Connect Google starts, coming back to `returnTo` (a sales page). */

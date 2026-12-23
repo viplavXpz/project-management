@@ -1,6 +1,7 @@
 /** Moving people by hand (design §5, §9.2: the sales lead "can still assign or move people by hand,
  *  singly or in bulk, from People"), and, for the sales lead only, everyone at one company. Pure, so it runs in the unit tests. */
 import type { Option } from '$lib/ui/types';
+import { repWithMarket, repsForMarket, type Market, type MarketRep } from '../market';
 
 /** The choice that gives them back to the unassigned pool. */
 export const POOL = 'pool';
@@ -12,17 +13,21 @@ export function canAssign(me: { sales_caps?: string[] }): boolean {
 	return caps.includes('sales.assign') && caps.includes('sales.see_all');
 }
 
-/** Each rep, then "Nobody (unassigned)". */
-export function moveOptions(reps: { user_id: string; name: string }[]): Option[] {
-	return [...reps.map((r) => ({ value: r.user_id, label: r.name })), { value: POOL, label: 'Nobody (unassigned)' }];
+/** Each SDR with their market (those of the leads' market first), then "Nobody (unassigned)". */
+export function moveOptions(reps: MarketRep[], market?: Market | null): Option[] {
+	const sorted = market ? repsForMarket(reps, market) : reps;
+	return [...sorted.map((r) => ({ value: r.user_id, label: repWithMarket(r) })), { value: POOL, label: 'Nobody (unassigned)' }];
 }
 
 /** The body of `POST /api/sales/assign`. */
 export function assignBody(
 	what: { personIds?: string[]; companyIds?: string[] },
-	choice: string
-): { person_ids: string[]; company_ids: string[]; to: string | null } {
-	return { person_ids: what.personIds ?? [], company_ids: what.companyIds ?? [], to: choice === POOL ? null : choice };
+	choice: string,
+	/** "Give it anyway": the SDR works the other market and the person confirmed. */
+	otherMarketOk = false
+): { person_ids: string[]; company_ids: string[]; to: string | null; other_market_ok?: boolean } {
+	const body = { person_ids: what.personIds ?? [], company_ids: what.companyIds ?? [], to: choice === POOL ? null : choice };
+	return otherMarketOk ? { ...body, other_market_ok: true } : body;
 }
 
 /** "2 leads moved to Asha", "1 lead is unassigned now". Leads only: a company has no rep. */

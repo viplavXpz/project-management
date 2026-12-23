@@ -109,6 +109,24 @@
 		void saveCountries(countries.filter((x) => x !== c));
 	}
 
+	/** The switch saves at once, like the countries. */
+	async function saveAbroad(on: boolean, input: HTMLInputElement) {
+		if (!held || countryBusy) return;
+		countryBusy = true;
+		const res = await putCallingSettings({ ...held, abroad: on });
+		countryBusy = false;
+		if (res.saved) {
+			held = res.saved;
+			if (settings) settings.abroad = res.saved.abroad;
+			error = null;
+			toast('Saved');
+		} else {
+			// The held value did not change, so put the switch back by hand.
+			input.checked = !on;
+			error = res.message ?? 'Not saved.';
+		}
+	}
+
 	function replace(user: CallingUser) {
 		reps = (reps ?? []).map((r) => (r.user_id === user.user_id ? user : r));
 	}
@@ -207,7 +225,8 @@
 		<h2 class="h">Which countries can be called</h2>
 		<div class="chips" role="list" aria-label="Countries for calling in the browser">
 			{#each countries as c (c)}
-				<span class="chip" role="listitem">{countryChip(c)}<button type="button" class="x" aria-label="Remove {countryChip(c)}" disabled={countryBusy} onclick={() => removeCountry(c)}>×</button></span>
+				{@const off = held?.abroad === false && c !== '+91'}
+				<span class="chip" class:off role="listitem">{countryChip(c)}{#if off}{' '}(off while calling abroad is off){/if}<button type="button" class="x" aria-label="Remove {countryChip(c)}" disabled={countryBusy} onclick={() => removeCountry(c)}>×</button></span>
 			{:else}
 				<span class="note">No country is on, so every call uses the rep's own phone.</span>
 			{/each}
@@ -219,6 +238,19 @@
 			<button type="button" class="btn quiet" disabled={countryBusy} onclick={addCountry}>Add</button>
 		</div>
 		<p class="note" id="country-hint">Type its calling code, such as 44 or +44. Numbers in other countries use the rep's own phone.</p>
+		<label class="check">
+			<input
+				type="checkbox"
+				class="switch"
+				role="switch"
+				checked={held?.abroad === true}
+				disabled={countryBusy}
+				onchange={(e) => saveAbroad(e.currentTarget.checked, e.currentTarget)}
+				data-testid="calling-abroad"
+			/>
+			Call numbers abroad from the browser
+		</label>
+		{#if held?.abroad !== true}<p class="note" data-testid="calling-abroad-off">Off: numbers outside India get Call with your phone. Turn it on once Exotel international calling or a foreign number is set up.</p>{/if}
 		{#if error}<p class="warning" role="alert">{error}</p>{/if}
 
 		<h2 class="h">Incoming calls</h2>
@@ -354,6 +386,10 @@
 		border-radius: var(--radius-round);
 		background: var(--surface-2);
 		color: var(--text-strong);
+	}
+	.chip.off {
+		color: var(--text-2);
+		border-style: dashed;
 	}
 	/* An icon-sized target: 32, 44 on touch (review 4.4). */
 	.x {

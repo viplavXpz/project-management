@@ -244,7 +244,7 @@ async fn start_call(
                 provider_call_id: row.provider_call_id,
             });
         }
-        let countries = settings_db::get::<CallingCountriesKey>(c, studio).await?;
+        let countries = effective(c, studio).await?;
         let mut rep = softphones::rep_calling(c, me, now).await?;
         if provider.is_none() {
             rep.enabled = false;
@@ -258,7 +258,7 @@ async fn start_call(
                 e164: phone.e164.clone(),
                 valid: phone.valid,
             },
-            &countries.0,
+            &countries,
             &rep,
         );
         if let Err(w) = check {
@@ -771,7 +771,7 @@ async fn config(
     let studio = p.studio_id;
     let (row, countries) = with_user(&state.db, me, async |c| {
         let row = softphones::get(c, me).await?;
-        let countries = settings_db::get::<CallingCountriesKey>(c, studio).await?;
+        let countries = CallingCountries(effective(c, studio).await?);
         Ok::<_, sqlx::Error>((row, countries))
     })
     .await?;
@@ -1093,11 +1093,30 @@ async fn set_user(
     Ok(Json(calling_user(&rep, Some(&row), now)))
 }
 
+/// The country codes browser calling is on for now: the list, India only while calling abroad
+/// is off (22 Dec 2026).
+async fn effective(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+) -> Result<Vec<String>, sqlx::Error> {
+    let countries = settings_db::get::<CallingCountriesKey>(c, studio).await?;
+    let abroad =
+        settings_db::get::<domain::sales::calling::settings::CallingAbroadKey>(c, studio).await?;
+    Ok(domain::sales::calling::settings::effective_countries(
+        &countries.0,
+        abroad.0,
+    ))
+}
+
 /// The calling settings (studio).
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CallingSettingsView {
     /// Country codes browser calling is on for, each `+<digits>`.
     pub countries: Vec<String>,
+    /// "Call abroad from the browser" (22 Dec 2026): off, a non-Indian number gets "Call with
+    /// your phone" whatever `countries` says. Absent when sent: left as it is.
+    #[serde(default)]
+    pub abroad: Option<bool>,
     /// Recordings are deleted after this many months.
     pub retention_months: u32,
     pub ring: RingSettings,
@@ -1131,6 +1150,11 @@ async fn get_settings(
     let v = with_user(&state.db, user.0.user_id, async |c| {
         Ok::<_, sqlx::Error>(CallingSettingsView {
             countries: settings_db::get::<CallingCountriesKey>(c, studio).await?.0,
+            abroad: Some(
+                settings_db::get::<domain::sales::calling::settings::CallingAbroadKey>(c, studio)
+                    .await?
+                    .0,
+            ),
             retention_months: settings_db::get::<RetentionMonthsKey>(c, studio).await?.0,
             ring: settings_db::get::<RingSettingsKey>(c, studio).await?,
             missing_on_server: missing_on_server(&state),
@@ -1195,9 +1219,20 @@ async fn put_settings(
         .await?;
         settings_db::put::<RetentionMonthsKey>(c, studio, me, &RetentionMonths(b.retention_months))
             .await?;
-        settings_db::put::<RingSettingsKey>(c, studio, me, &b.ring).await
+        if let Some(on) = b.abroad {
+            settings_db::put::<domain::sales::calling::settings::CallingAbroadKey>(
+                c,
+                studio,
+                me,
+                &domain::sales::calling::settings::CallingAbroad(on),
+            )
+            .await?;
+        }
+        settings_db::put::<RingSettingsKey>(c, studio, me, &b.ring).await?;
+        settings_db::get::<domain::sales::calling::settings::CallingAbroadKey>(c, studio).await
     })
-    .await?;
+    .await
+    .map(|a| b.abroad = Some(a.0))?;
     b.missing_on_server = missing_on_server(&state);
     Ok(Json(b))
 }

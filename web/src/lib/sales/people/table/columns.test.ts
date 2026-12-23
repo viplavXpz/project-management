@@ -57,11 +57,12 @@ describe('peopleColumns', () => {
 		const ids = peopleColumns(ctx()).map((c) => c.id);
 		expect(ids).not.toContain('owner');
 		expect(ids).not.toContain('booked_by');
-		expect(ids).toHaveLength(27);
+		expect(ids).toHaveLength(29);
 	});
-	it('someone who sees the whole team has all 27 columns (and 2 filter-only filters, 29 in all), Owner in the default view', () => {
+	it('someone who sees the whole team has all 28 columns (and 3 filter-only filters, 31 in all), Owner in the default view', () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
-		expect(cols).toHaveLength(29);
+		expect(cols).toHaveLength(31);
+		expect(cols.filter((c) => !c.filterOnly)).toHaveLength(28);
 		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note', 'owner']);
 	});
 	it('Name is always shown and first', () => {
@@ -101,6 +102,21 @@ describe('peopleColumns', () => {
 		expect(c.text!(row())).toBe('');
 		expect(c.text!(row({ do_not_contact: true }))).toBe('Yes');
 		expect(c.text!(row({ do_not_contact: false }))).toBe('No');
+	});
+	it('Market sits after Time zone, says India or International and is not edited in a cell', () => {
+		const cols = peopleColumns(ctx());
+		const ids = cols.map((c) => c.id);
+		expect(ids[ids.indexOf('time_zone') + 1]).toBe('market');
+		const market = byId(cols, 'market');
+		expect(market.kind).toBe('choice');
+		expect(market.editable).toBe(false);
+		expect(market.options?.map((o) => o.label)).toEqual(['India', 'International']);
+		expect(market.text!(row({ market: 'international' }))).toBe('International');
+		expect(market.text!(row())).toBe('');
+	});
+	it('Fits its market is a yes/no filter only', () => {
+		const fit = byId(peopleColumns(ctx()), 'market_fit');
+		expect([fit.label, fit.kind, fit.filterOnly]).toEqual(['Fits its market', 'yes_no', true]);
 	});
 	it('LinkedIn writes linkedin_url and No WhatsApp writes whatsapp_opt_out', () => {
 		const cols = peopleColumns(ctx());

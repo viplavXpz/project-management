@@ -80,6 +80,8 @@ export interface RingSettings {
 
 export interface CallingSettings {
 	countries: string[];
+	/** Call numbers abroad from the browser; off, numbers outside India use the rep's phone. */
+	abroad?: boolean | null;
 	retention_months: number;
 	ring: RingSettings;
 	/** Names (never values) of the server settings calling needs and does not have. */

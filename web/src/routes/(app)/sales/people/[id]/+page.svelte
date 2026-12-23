@@ -38,6 +38,9 @@
 	import { canBook, meetingPreset as presetOf } from '$lib/sales/google/book-meeting';
 	import { emailBrochure as brochureState } from '$lib/sales/google/brochure';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
+	import MarketDialog from '$lib/sales/people/MarketDialog.svelte';
+	import { dialText, inBrowserCountries, marketLabel, marketOfPhone } from '$lib/sales/market';
+	import { askCallingHours, noteRead, type HoursTarget } from '$lib/sales/calls/calling-hours.svelte';
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
@@ -88,6 +91,7 @@
 	const canSeeAll = $derived((data.me.sales_caps ?? []).includes('sales.see_all'));
 	const canMove = $derived(canAssign(data.me));
 	let moving = $state(false);
+	let changingMarket = $state(false);
 	let bookOpen = $state(false);
 	let booked = $state(0);
 	let editOpen = $state(false);
@@ -197,7 +201,9 @@
 		name: person.name,
 		company_name: person.company_name,
 		do_not_contact: person.do_not_contact,
-		whatsapp_opt_out: person.whatsapp_opt_out
+		whatsapp_opt_out: person.whatsapp_opt_out,
+		zone: person.zone,
+		calls_from: person.calls_from
 	});
 	const phoneRef = $derived(mainPhone && { id: mainPhone.id, e164: mainPhone.e164, is_main: mainPhone.is_main, valid: mainPhone.valid });
 	const call = $derived(phoneRef ? callItem(personRef, phoneRef) : null);
@@ -214,12 +220,40 @@
 		void personId;
 		untrack(() => (offlineAsked = false));
 	});
+	// "Call with your phone" (22 Dec): a number outside India that the browser cannot call (no
+	// international calling yet, or calling not set up).
+	const OWN_PHONE = 'Call with your phone';
+	const ownPhone = $derived.by(() => {
+		const s = phone.state;
+		if (!s.configKnown || !mainPhone?.valid || person.do_not_contact) return null;
+		const e164 = mainPhone.e164;
+		if (marketOfPhone(e164) === 'india' || (s.calling && inBrowserCountries(e164, s.countries))) return null;
+		return e164;
+	});
+
 	// A greyed Call says why under the header (A11Y-5), never in a title only.
 	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
-	/** "Call", or what Call does instead ("Call from my phone"). */
-	const callWords = $derived(call && call.label !== 'Call' ? call.label : 'Call');
-	function pressCall() {
+	/** "Call", or what Call does instead ("Call from my phone"; "Call with your phone" for a
+	 *  number the browser cannot call, one name with the panel under the header). */
+	const callWords = $derived(call && call.label !== 'Call' ? (ownPhone ? OWN_PHONE : call.label) : 'Call');
+	// The lead's hours for the calling-hours question: the server's zone and calls_from, read with
+	// the lead (noted when, so a page left open is read again before a call).
+	const hoursTarget = $derived<HoursTarget>({ id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
+	$effect(() => {
+		void person;
+		untrack(() => noteRead(person.id, { zone: person.zone, calls_from: person.calls_from }));
+	});
+	/** Ask first outside 9:00 to 19:00 where the lead is; true when the call may go ahead, and
+	 *  the same lead is still open. */
+	async function mayCall(): Promise<boolean> {
+		const id = person.id;
+		const ok = await askCallingHours(hoursTarget);
+		return ok && person.id === id;
+	}
+	// Call, Alt+C, the bar's Call and "Call with your phone" (review, 23 Dec: every way asks).
+	async function pressCall() {
 		cancelAutoCall();
+		if (call && (offline || !call.disabled) && !(await mayCall())) return;
 		if (offline) offlineAsked = true;
 		else call?.run();
 	}
@@ -237,7 +271,7 @@
 		const k = callKey(e);
 		if (k === 'call') {
 			e.preventDefault();
-			if (call) pressCall();
+			if (call) void pressCall();
 		} else if (k === 'outcome') {
 			e.preventDefault();
 			openOutcome();
@@ -252,6 +286,8 @@
 	// "Call" on a row of Today (or "Start calling") opens this page with ?call=1: dial once the
 	// phone knows how (in the browser, or from the rep's own phone). Anything the rep does by hand
 	// first (Call, Call from my phone) takes its place: the page never dials the lead again.
+	// Outside the lead's calling hours it asks first, as Call does; "Not now" leaves the lead open
+	// and calls nobody.
 	let autoCalledFor: string | null = null;
 	function cancelAutoCall() {
 		autoCalledFor = personId;
@@ -270,7 +306,11 @@
 		// first read after the call would list it last, under "Done today".
 		if (!ready || !call || (queued && !feed.ready && !feed.failed)) return;
 		cancelAutoCall();
-		if (!call.disabled) call.run();
+		if (call.disabled) return;
+		const dial = call;
+		void mayCall().then((ok) => {
+			if (ok) dial.run();
+		});
 	});
 
 	// ---- The outcome form ----
@@ -398,7 +438,7 @@
 
 	// The header's meta line: role · company · city, and for the sales lead the rep (and SDR).
 	const city = $derived((person.location ?? '').split(',')[0]?.trim() ?? '');
-	const metaTail = $derived([city, canSeeAll ? `Rep: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	const metaTail = $derived([city, person.market ? marketLabel(person.market) : '', canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -409,7 +449,12 @@
 		...(canBook(person) ? [{ label: 'Book meeting', onselect: () => (bookOpen = true) }] : []),
 		// The brochure is the "Brochure" email template with its PDF (17 Dec).
 		brochure.ready ? { label: 'Email the brochure', onselect: emailBrochure } : { label: 'Email the brochure (no PDF yet)', disabled: true },
-		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
+		...(canMove
+			? [
+					{ label: 'Move to…', onselect: () => (moving = true) },
+					{ label: 'Change market…', onselect: () => (changingMarket = true) }
+				]
+			: []),
 		...(canFind
 			? [
 					apolloSetUp === false
@@ -511,6 +556,34 @@
 		<div class="offline-place">{@render offlineAsk()}</div>
 	{/if}
 	{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
+	{#if person.market && person.market_fit === false}
+		<p class="misfit" data-testid="market-misfit">Number or country outside {marketLabel(person.market)}</p>
+	{/if}
+	{#if ownPhone}
+		<section class="own-phone" aria-labelledby="own-phone-h" data-testid="call-with-phone">
+			<h2 id="own-phone-h">{OWN_PHONE}</h2>
+			<!-- The number to dial, a tap-to-call link on a phone. It is the same action as the
+			     header's Call: it asks outside calling hours, then opens the dialler and the wrap-up,
+			     so "Wrap up the last call first" holds here too. -->
+			<p class="own-number">
+				<a
+					href="tel:{ownPhone}"
+					aria-label="{OWN_PHONE}: {dialText(ownPhone)}"
+					aria-disabled={callReason ? 'true' : undefined}
+					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+					onclick={(e) => {
+						e.preventDefault();
+						void pressCall();
+					}}
+					data-testid="call-with-phone-link">{dialText(ownPhone)}</a
+				>
+			</p>
+			<p class="own-then">Then log how it went.</p>
+			{#if !formOpen}
+				<button type="button" class="btn quiet" onclick={openOutcome} data-testid="call-with-phone-log">Log the outcome</button>
+			{/if}
+		</section>
+	{/if}
 
 	{#if narrow}
 		<div class="ptabs" role="tablist" aria-label="Lead">
@@ -558,7 +631,8 @@
 </div>
 
 {#if canMove}
-	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
+	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} market={person.market ?? null} />
+	<MarketDialog bind:open={changingMarket} personId={person.id} name={person.name} market={person.market ?? null} />
 {/if}
 <BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} remarks={person.meeting_remarks ?? ''} onbooked={() => booked++} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
@@ -768,6 +842,38 @@
 		margin: var(--space-2) 0 0;
 		color: var(--danger);
 		font: var(--t-strong);
+	}
+	.misfit {
+		margin: var(--space-2) 0 0;
+		color: var(--warning);
+		font: var(--t-strong);
+	}
+	.own-phone {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.own-phone h2 {
+		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.own-number,
+	.own-then {
+		margin: 0;
+	}
+	.own-number {
+		font-variant-numeric: tabular-nums;
+		color: var(--text-strong);
+	}
+	.own-then {
+		color: var(--text-2);
 	}
 	/* Body: the brief | Activity. */
 	.cols {

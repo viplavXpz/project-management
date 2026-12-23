@@ -18,10 +18,12 @@
 	let to = $state('');
 	let by = $state<By>('week');
 	let picked = $state('');
+	let market = $state('');
 	$effect(() => {
 		from = data.from;
 		to = data.to;
 		by = data.by;
+		market = data.market;
 		picked = data.repId || 'team';
 	});
 
@@ -38,7 +40,7 @@
 	}
 
 	function apply() {
-		go(Object.fromEntries(new URLSearchParams(query({ from, to, by }))));
+		go({ ...Object.fromEntries(new URLSearchParams(query({ from, to, by }))), market });
 	}
 
 	/** This page with the rep's dashboard back on this week, whatever else is chosen. */
@@ -73,7 +75,7 @@
 {/if}
 
 {#if team}
-	<NumbersFilters bind:from bind:to bind:by repId={data.repId} canCut onchange={apply} />
+	<NumbersFilters bind:from bind:to bind:by bind:market repId={data.repId} canCut onchange={apply} />
 	{#if data.numbers}
 		<NumbersTable numbers={data.numbers} />
 	{:else}

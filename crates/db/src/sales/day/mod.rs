@@ -116,7 +116,8 @@ pub async fn record_attempt(
 }
 
 /// The person after `after` in the rep's Today order (sections in order, inside working hours
-/// first), skipping people already called or wrapped up today. When `after` is no longer on
+/// first), skipping people already called or wrapped up today and calls held back for calling
+/// hours. When `after` is no longer on
 /// the list (the wrap-up just took them off), the first person not yet called.
 pub async fn next_in_today(
     conn: &mut PgConnection,
@@ -135,8 +136,19 @@ pub async fn next_in_today(
         .map(|r| r.person_id)
         .chain(called)
         .collect();
+    // A call held back for calling hours is not the next one to make.
+    let data_ref = &data;
+    let held: std::collections::HashSet<Uuid> = data
+        .ordered(now)
+        .into_iter()
+        .flat_map(|(key, _, rows)| {
+            rows.into_iter()
+                .filter(move |r| data_ref.calls_from(key, r, now).is_some())
+                .map(|r| r.person_id)
+        })
+        .collect();
     let walk = data.walk(now);
-    let open = |id: &&Uuid| **id != after.as_uuid() && !done.contains(*id);
+    let open = |id: &&Uuid| **id != after.as_uuid() && !done.contains(*id) && !held.contains(*id);
     let next = match walk.iter().position(|id| *id == after.as_uuid()) {
         Some(i) => walk[i + 1..]
             .iter()

@@ -12,7 +12,7 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { calledPercent, checkKind, checkReason, checkText, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
+	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
@@ -31,7 +31,9 @@
 	{#snippet empty()}
 		<EmptyState line="No reps yet. Give someone the Sales rep role to start." testid="board-empty" />
 	{/snippet}
-	{#each reps as rep (rep.rep_id)}
+	{#each groupByMarket(reps) as group (group.label)}
+	<li class="market" data-testid="board-market"><h3>{group.label}</h3></li>
+	{#each group.reps as rep (rep.rep_id)}
 		{@const n = repColumns(rep)}
 		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. -->
 		{#snippet detail()}
@@ -70,6 +72,7 @@
 			{/snippet}
 		</ListRow>
 	{/each}
+	{/each}
 </List>
 
 <style>
@@ -78,6 +81,16 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--hit-s);
+	}
+	.market {
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--border);
+		background: var(--surface-2);
+	}
+	.market h3 {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.what {
 		display: none;

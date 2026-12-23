@@ -16,13 +16,14 @@ use domain::sales::followups::{
     pick_rep, reshuffle_text,
 };
 use domain::sales::ids::SalesPersonId;
+use domain::sales::market::Market;
 use domain::sales::settings::RepDayKey;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::day::retry;
-use super::{access, jobs, people, settings};
+use super::{access, jobs, markets, people, settings};
 
 /// The job that moves a person whose tries ran out (payload `{ person_id }`).
 pub const RESHUFFLE_JOB: &str = "day.reshuffle";
@@ -106,13 +107,14 @@ pub async fn ask_reshuffle(
 pub enum Reshuffle {
     /// Moved from one rep to another; tries back to 0.
     Moved { from: UserId, to: UserId },
-    /// Left parked: no other rep qualifies.
+    /// Left parked, which is COLD (glossary, 22 Dec): no other SDR of the lead's market
+    /// qualifies. A lead never crosses to the other market.
     NobodyFits,
     /// Nothing to do any more: no longer parked, closed, moved before, or nobody's.
     NotDue,
 }
 
-/// (owner, company, parked at, lane, reshuffled at, tries, country, segment, list)
+/// (owner, company, parked at, lane, reshuffled at, tries, country, segment, list, market)
 type ReshuffleRow = (
     Option<Uuid>,
     Option<Uuid>,
@@ -123,11 +125,13 @@ type ReshuffleRow = (
     Option<String>,
     Option<String>,
     Option<Uuid>,
+    String,
 );
 
 /// Move a parked person whose tries ran out to another rep (once only), the person alone (15
-/// Dec: people, not companies): a rep with nobody at their company first. Call it in the system
-/// context.
+/// Dec: people, not companies): a rep with nobody at their company first. Only an SDR of the
+/// lead's market (22 Dec 2026); with nobody left there the lead stays parked, COLD. Call it in
+/// the system context.
 pub async fn reshuffle(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -136,7 +140,7 @@ pub async fn reshuffle(
 ) -> Result<Reshuffle, sqlx::Error> {
     let row: Option<ReshuffleRow> = sqlx::query_as(
         "select p.owner_id, p.company_id, p.parked_at, p.lane, p.reshuffled_at, p.tries, \
-                coalesce(p.country, c.country)::text, s.segment, p.list_id \
+                coalesce(p.country, c.country)::text, s.segment, p.list_id, p.market \
          from app.sales_people p left join app.companies c on c.id = p.company_id \
          left join app.company_sales s on s.company_id = p.company_id \
          where p.id = $1 and p.studio_id = $2 for update of p",
@@ -145,10 +149,22 @@ pub async fn reshuffle(
     .bind(studio.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((owner, company, parked_at, lane, reshuffled_at, tries, country, segment, list)) = row
+    let Some((
+        owner,
+        company,
+        parked_at,
+        lane,
+        reshuffled_at,
+        tries,
+        country,
+        segment,
+        list,
+        market,
+    )) = row
     else {
         return Ok(Reshuffle::NotDue);
     };
+    let market = Market::parse(&market).unwrap_or(Market::India);
     let Some(from) = owner else {
         return Ok(Reshuffle::NotDue);
     };
@@ -156,9 +172,14 @@ pub async fn reshuffle(
         return Ok(Reshuffle::NotDue);
     }
     let all_reps = access::sales_reps(conn, studio).await?;
+    let rep_markets = markets::rep_markets(conn, studio).await?;
     let reps: Vec<&access::RepRef> = all_reps
         .iter()
-        .filter(|r| !r.is_lead && r.user_id.as_uuid() != from)
+        .filter(|r| {
+            !r.is_lead
+                && r.user_id.as_uuid() != from
+                && rep_markets.get(&r.user_id.as_uuid()) == Some(&market)
+        })
         .collect();
     let ids: Vec<Uuid> = reps.iter().map(|r| r.user_id.as_uuid()).collect();
     let open: Vec<(Uuid, i64)> = sqlx::query_as(
@@ -295,7 +316,13 @@ pub async fn ask_closer(
     if !goes_to_closer(from, to) {
         return Ok(false);
     }
-    let Some(closer) = settings::get::<CloserKey>(conn, studio).await?.user_id else {
+    let market = markets::person_market(conn, person)
+        .await?
+        .unwrap_or(Market::India);
+    let Some(closer) = settings::get::<CloserKey>(conn, studio)
+        .await?
+        .for_market(market)
+    else {
         return Ok(false);
     };
     let owner: Option<Option<Uuid>> =
@@ -317,7 +344,8 @@ pub async fn ask_closer(
     .await
 }
 
-/// Give a lead at DC (with their company) to the closer. Call it in the system context.
+/// Give a lead at DC (with their company) to the closer of the lead's market (one per market,
+/// 22 Dec 2026). Call it in the system context.
 /// Nothing when no closer is set, the closer is no longer in sales, the lead has left DC, or
 /// the closer owns them already. The rep who booked the meeting (the actor of the latest move
 /// to MS, else the rep who had the lead) is kept as `sdr_id`; the lead is due today on the
@@ -328,7 +356,13 @@ pub async fn to_closer(
     person: SalesPersonId,
     now: DateTime<Utc>,
 ) -> Result<Option<UserId>, sqlx::Error> {
-    let Some(closer) = settings::get::<CloserKey>(conn, studio).await?.user_id else {
+    let market = markets::person_market(conn, person)
+        .await?
+        .unwrap_or(Market::India);
+    let Some(closer) = settings::get::<CloserKey>(conn, studio)
+        .await?
+        .for_market(market)
+    else {
         return Ok(None);
     };
     let Some(rep) = access::sales_reps(conn, studio)

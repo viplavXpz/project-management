@@ -128,6 +128,24 @@ pub async fn fresh_pool(conn: &mut PgConnection, studio: StudioId) -> Result<i64
     .await
 }
 
+/// The fresh pool of each market (as [`fresh_pool`]), by market word.
+pub async fn fresh_pools(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "select p.market, count(*) from app.sales_people p \
+         where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
+           and p.status in ('UNKNOWN', 'FU') \
+           and exists (select 1 from app.sales_phones ph \
+                       where ph.person_id = p.id and ph.is_main and ph.valid) \
+         group by p.market",
+    )
+    .bind(studio.as_uuid())
+    .fetch_all(conn)
+    .await
+}
+
 /// Leads out of tries, waiting for review.
 pub async fn parked(conn: &mut PgConnection, studio: StudioId) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(

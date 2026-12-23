@@ -1196,3 +1196,154 @@ async fn the_settings_say_the_whatsapp_state_and_refuse_bad_schedules(pool: PgPo
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Markets (22 Dec 2026): a reminder's template is for both markets
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_template_of_the_other_market_is_not_sent_and_says_why(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    // Anita is an International lead; the reminder templates were made India's only.
+    sql(&r.g, "update app.sales_people set market = 'international'").await;
+    sql(
+        &r.g,
+        "update app.sales_wa_templates set market = 'india' where name like 'meeting_reminder%'",
+    )
+    .await;
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'india' where name = 'Meeting reminder'",
+    )
+    .await;
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert!(mails(&r.g).is_empty());
+    let mut said = activity(&r.g, r.anita).await;
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "Meeting reminder not sent by email (the email template Meeting reminder is for India leads only)",
+            "Meeting reminder not sent on WhatsApp (the WhatsApp template meeting_reminder is for India leads only)",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reminder_and_follow_up_templates_must_be_for_both_markets(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    // A newly chosen email template for India only: refused.
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'india' where name = 'Brochure'",
+    )
+    .await;
+    let id_of = |name: &'static str| {
+        let db = r.g.h.db.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "select id from app.sales_email_templates where name = $1",
+            )
+            .bind(name)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    let with = |id: uuid::Uuid| {
+        json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                 "whatsapp": false, "email": true, "on": true, "email_template_id": id }])
+    };
+    let brochure = id_of("Brochure").await;
+    let (status, body) = put_schedule(&r.g, &lead, with(brochure)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "template_must_be_both", "{body}");
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'both' where name = 'Brochure'",
+    )
+    .await;
+    let (status, body) = put_schedule(&r.g, &lead, with(brochure)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The template a reminder already uses is not checked again (it was narrowed before the
+    // rule): saving the schedule never fails on it.
+    sql(
+        &r.g,
+        "update app.sales_email_templates set market = 'india' where name = 'Brochure'",
+    )
+    .await;
+    let (status, body) = put_schedule(&r.g, &lead, with(brochure)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The WhatsApp after an email with files goes to any lead: a new choice must be Both.
+    sql(
+        &r.g,
+        "update app.sales_wa_templates set market = 'international' where name = 'intro'",
+    )
+    .await;
+    let follow_ups = |template: &str| json!({ "later_today_hours": 3, "whatsapp_template": template, "closer_id": null });
+    let res =
+        r.g.req(
+            Method::PUT,
+            "/api/sales/settings/follow-ups",
+            &lead,
+            None,
+            Some(follow_ups("intro")),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "template_must_be_both");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_template_counts_as_in_use_only_while_its_channel_is_on(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_email_templates where name = 'Meeting reminder'",
+    )
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    let narrow = |market: &str| {
+        json!({ "templates": [{ "id": id, "name": "Meeting reminder", "subject": "Our meeting",
+                                "body": "Hi", "market": market }] })
+    };
+    // Every reminder goes by email: the template stays for both markets.
+    let res =
+        r.g.req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(narrow("india")),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "template_in_use");
+    // Email switched off on the one reminder: it may be narrowed.
+    let off = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                       "whatsapp": true, "email": false, "on": true }]);
+    let (status, body) = put_schedule(&r.g, &lead, off).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let res =
+        r.g.req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(narrow("india")),
+        )
+        .await;
+    let st = res.status();
+    assert_eq!(st, StatusCode::OK, "{}", body_json(res).await);
+    // A reminder by email with no template chosen falls back to it: refused.
+    let usual = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                         "whatsapp": false, "email": true, "on": true, "email_template_id": null }]);
+    let (status, body) = put_schedule(&r.g, &lead, usual).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "template_must_be_both", "{body}");
+}

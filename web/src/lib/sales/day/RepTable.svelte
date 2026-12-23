@@ -6,7 +6,7 @@
 	 * `edit(rep)`), so every per-person setting sits on one page (UX review 7.7). The dialog's
 	 * Save saves that rep's day at once (ruling 1.2: a list page).
 	 */
-	import { sendJson } from '$lib/api/client';
+	import { api, sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -15,9 +15,26 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { countriesFor, marketOptions, type Market } from '../market';
+	import { countryNameOf } from '../people/local-time';
 	import Combobox from '$lib/ui/Combobox.svelte';
-	import { WEEKDAYS, countryChoices, repLine } from './repday';
+	import {
+		DAY_MESSAGES,
+		WEEKDAYS,
+		countryChoices,
+		daySavedText,
+		outsideText,
+		keepCountries,
+		listsInMarket,
+		marketChoice,
+		marketProblem,
+		repLine,
+		switchMarket,
+		takenOutText,
+		type MarketChoice
+	} from './repday';
 	import type { RepView } from './types';
+	import type { components } from '$lib/api/schema';
 
 	let { reps, onchanged, showList = true }: { reps: RepView[]; onchanged: () => void | Promise<void>; showList?: boolean } = $props();
 
@@ -32,22 +49,87 @@
 	let days = $state<number[]>([]);
 	let zone = $state('');
 	let countries = $state<string[]>([]);
-	const countryList = $derived(countryChoices(editing?.takes.countries ?? []));
+	let market = $state<MarketChoice>('');
+	const marketOf = (m: MarketChoice) => (m === 'india' || m === 'international' ? m : null);
+	/** The countries the picker offers: the market's, and any saved one outside it, still chosen,
+	 *  so it can be seen and removed (the server keeps a saved one; it refuses only a new one). */
+	const countryList = $derived.by(() => {
+		const all = countryChoices(editing?.takes.countries ?? []);
+		const inMarket = countriesFor(marketOf(market), all);
+		const kept = all.filter((c) => countries.includes(c.value) && !inMarket.includes(c));
+		return [...inMarket, ...kept];
+	});
 	let away = $state<{ from: string; to: string }[]>([]);
 	let awayFrom = $state('');
 	let awayTo = $state('');
+
+	/** Lead preferences outside the market (review, 23 Dec). The market unchanged: those saved
+	 *  before are kept as they were, and said, so the manager decides. A change of market: those
+	 *  of the old market are taken out (countries unticked, lists dropped), and said. */
+	let outsideLists = $state<string[]>([]);
+	let listIds = $state<string[]>([]);
+	let removedCountries = $state<string[]>([]);
+	const changed = $derived(!!editing && marketOf(market) !== null && marketOf(market) !== (editing.market ?? null));
+	const outsideCountries = $derived(
+		(editing?.takes.countries ?? []).filter((c) => countries.includes(c) && keepCountries(market, [c]).length === 0).map((c) => countryNameOf(c) || c)
+	);
+	const outside = $derived(
+		changed
+			? takenOutText([...removedCountries.map((c) => countryNameOf(c) || c), ...outsideLists], market)
+			: outsideText(outsideCountries, outsideLists, market)
+	);
+	let listsAsked = 0;
 
 	export function edit(r: RepView) {
 		editing = r;
 		target = r.day.target;
 		days = [...r.day.working_days];
 		zone = r.day.time_zone;
+		market = marketChoice(r);
 		countries = [...r.takes.countries];
 		away = r.away.map((a) => ({ ...a }));
 		awayFrom = '';
 		awayTo = '';
 		message = '';
+		outsideLists = [];
+		listIds = [...r.takes.list_ids];
+		removedCountries = [];
+		readLists();
 		editOpen = true;
+	}
+
+	function chooseMarket(m: MarketChoice) {
+		market = m;
+		const r = editing;
+		if (r) {
+			const next = switchMarket(r.market, m, r.takes.countries, countries);
+			countries = next.countries;
+			removedCountries = next.removed;
+		}
+		readLists();
+	}
+
+	/** The names of the saved lists outside the chosen market. */
+	function readLists() {
+		const r = editing;
+		const choice = market;
+		const mine = ++listsAsked;
+		if (!r || r.takes.list_ids.length === 0 || !marketOf(choice)) {
+			outsideLists = [];
+			listIds = r ? [...r.takes.list_ids] : [];
+			return;
+		}
+		void api(fetch, '/api/sales/lists')
+			.then(async (res) => {
+				if (!res.ok) return;
+				const lists = ((await res.json()) as { items: { id: string; name?: string | null; market?: Market | null }[] }).items;
+				if (mine !== listsAsked) return;
+				const split = listsInMarket(choice, r.takes.list_ids, lists);
+				outsideLists = split.dropped;
+				// A change of market drops the old market's lists; the same market keeps them.
+				listIds = marketOf(choice) !== (r.market ?? null) ? split.kept : [...r.takes.list_ids];
+			})
+			.catch(() => {});
 	}
 
 	function addAway() {
@@ -61,20 +143,26 @@
 		event.preventDefault();
 		if (!editing) return;
 		const r = editing;
+		const problem = marketProblem(market, r.is_lead);
+		if (problem) {
+			message = problem;
+			attempt++;
+			return;
+		}
 		const body = {
+			market: market === 'none' ? null : market,
 			day: { target: Number(target), working_days: [...days].sort((a, b) => a - b), time_zone: zone.trim() },
-			takes: { ...r.takes, countries: [...countries] },
+			// The same market: saved Lead preferences outside it go back as they were (the server
+			// keeps them; the picker offers no new one). A change of market: the old market's are
+			// left out (the server takes them out too).
+			takes: { ...r.takes, countries: [...countries], list_ids: [...listIds] },
 			away
 		};
-		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/sales/reps/${r.user_id}/day`, body), {
-			done: `${r.name}'s day saved`,
+		type Saved = components['schemas']['RepDaySaved'];
+		const result = await mutator.run<Saved>(() => sendJson(fetch, 'PUT', `/api/sales/reps/${r.user_id}/day`, body), {
+			done: (d) => daySavedText(r.name, r.market, d?.returned_to_pool ?? 0),
 			invalidate: false,
-			messages: {
-				target_out_of_range: 'The target must be between 1 and 500.',
-				working_days_invalid: 'Choose at least one working day.',
-				time_zone_invalid: 'Use a time zone such as Asia/Kolkata or Europe/London.',
-				away_dates_invalid: 'Each away period must end on or after its first day.'
-			},
+			messages: DAY_MESSAGES,
 			onOk: async () => {
 				editOpen = false;
 				await onchanged();
@@ -107,6 +195,21 @@
 <Dialog bind:open={editOpen} title={editing ? `${editing.name}'s day` : 'Rep day'} size="lg">
 	<form class="ui-form" onsubmit={save} novalidate>
 		<FormMessage {message} {attempt} />
+		<fieldset class="days checks">
+			<legend>Market</legend>
+			{#each marketOptions() as o (o.value)}
+				<label class="check">
+					<input type="radio" name="rep-market" checked={market === o.value} onchange={() => chooseMarket(o.value)} />
+					{o.label}
+				</label>
+			{/each}
+			{#if editing?.is_lead}
+				<label class="check">
+					<input type="radio" name="rep-market" checked={market === 'none'} onchange={() => chooseMarket('none')} />
+					None: no hand-out
+				</label>
+			{/if}
+		</fieldset>
 		<Field label="Leads to call a day" width="date">
 			{#snippet children(a)}<input class="input" type="number" min="1" max="500" bind:value={target} {...a.input} data-testid="rep-target" />{/snippet}
 		</Field>
@@ -140,6 +243,7 @@
 					placeholder="Type a country or code…"
 				/>{/snippet}
 		</Field>
+		{#if outside}<p class="dropped" role="status" data-testid="prefs-outside">{outside}</p>{/if}
 		<fieldset class="away">
 			<legend>Away</legend>
 			{#if away.length === 0}<p class="none">Not away.</p>{/if}
@@ -187,6 +291,12 @@
 	.none {
 		margin: 0;
 		color: var(--text-2);
+	}
+	.dropped {
+		margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-strong);
 	}
 	.add {
 		display: flex;

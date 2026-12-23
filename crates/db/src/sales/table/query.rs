@@ -53,9 +53,22 @@ pub struct TablePerson {
     pub do_not_contact: bool,
     pub whatsapp_opt_out: bool,
     pub email_opt_out: bool,
+    /// `india` or `international` (22 Dec 2026).
+    pub market: String,
+    /// The lead's country and number fit its market (else flagged, never moved).
+    pub market_fit: bool,
     /// The sort value as text (the next cursor is made from the last row's).
     pub sort_val: Option<String>,
 }
+
+/// Does a lead's country (else its company's) and main number fit its market? Only a valid main
+/// number counts. SQL over the People aliases `p`, `c` and `mp` (`mp.e164`, `mp.valid`;
+/// `domain::sales::market::fits`).
+pub const MARKET_FIT: &str = "(case when p.market = 'india' \
+       then coalesce(coalesce(p.country, c.country)::text = 'IN', true) \
+            and coalesce(mp.e164 like '+91%' or not mp.valid, true) \
+       else coalesce(coalesce(p.country, c.country)::text <> 'IN', true) \
+            and coalesce(mp.e164 not like '+91%' or not mp.valid, true) end)";
 
 /// One row of the Companies table.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -86,7 +99,12 @@ const PERSON_SELECT: &str = "select p.id, p.name, p.job_title, p.company_id, c.n
      p.last_activity_at, p.owner_id, p.sdr_id, p.updated_at, p.last_call_at, \
      p.email::text as email, p.linkedin_url, p.location, p.list_id, l.name as list_name, \
      p.data_source, p.created_at as added_at, p.parked_at, p.do_not_contact, \
-     p.whatsapp_opt_out, p.email_opt_out";
+     p.whatsapp_opt_out, p.email_opt_out, p.market, \
+     (case when p.market = 'india' \
+       then coalesce(coalesce(p.country, c.country)::text = 'IN', true) \
+            and coalesce(mp.e164 like '+91%' or not mp.valid, true) \
+       else coalesce(coalesce(p.country, c.country)::text <> 'IN', true) \
+            and coalesce(mp.e164 not like '+91%' or not mp.valid, true) end) as market_fit";
 
 const COMPANY_SELECT: &str = "select c.id, c.name, c.website, c.location, c.country::text as country, \
      s.segment, s.sub_segment, c.client_since, coalesce(agg.reps, 0) as rep_count, \
@@ -133,7 +151,7 @@ pub fn push_people_from(q: &mut QueryBuilder<'_, Postgres>, j: Joins) {
         " from app.sales_people p \
          left join app.companies c on c.id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
-         left join lateral (select ph.e164 from app.sales_phones ph \
+         left join lateral (select ph.e164, ph.valid from app.sales_phones ph \
                             where ph.person_id = p.id and ph.is_main limit 1) mp on true",
     );
     if j.status {
@@ -479,11 +497,34 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
             "exists (select 1 from app.sales_phones hp where hp.person_id = p.id)",
             c,
         ),
+        "market" => push_choice_of(q, "p.market", Ids::Text, c),
+        "market_fit" => push_yes_no(q, MARKET_FIT, c),
         _ => {
             q.push("true");
         }
     }
     q.push(")");
+}
+
+/// A company has no market (22 Dec 2026): any of the markets is "has a lead the caller sees in
+/// one of them", none of them "has none in any of them".
+fn push_company_market(q: &mut QueryBuilder<'_, Postgres>, c: &Condition) {
+    let (ch, negate) = match c {
+        Condition::AnyOf(ch) => (ch, false),
+        Condition::NoneOf(ch) => (ch, true),
+        _ => {
+            q.push("false");
+            return;
+        }
+    };
+    if negate {
+        q.push("not ");
+    }
+    q.push(
+        "exists (select 1 from app.sales_people pm where pm.company_id = c.id and pm.market = any(",
+    )
+    .push_bind(ch.ids.clone())
+    .push("))");
 }
 
 /// One Companies filter as ` and (...)`.
@@ -507,6 +548,8 @@ pub fn push_company_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: 
         "country" => push_choice_of(q, "nullif(c.country::text, '')", Ids::Text, c),
         "last_activity" => push_date(q, DateExpr::Moment("agg.last_activity"), c, ctx),
         "added_on" => push_date(q, DateExpr::Moment("c.created_at"), c, ctx),
+        // Companies with at least one lead (the caller sees) in the market.
+        "market" => push_company_market(q, c),
         _ => {
             q.push("true");
         }
@@ -624,6 +667,7 @@ pub fn person_sort(column: &str) -> Option<SortSpec> {
         "linkedin" => text_key("p.linkedin_url"),
         "location" => text_key("p.location"),
         "time_zone" => text_key("p.time_zone"),
+        "market" => text_key("p.market"),
         _ => return None,
     })
 }
@@ -981,10 +1025,17 @@ pub async fn choice_counts(
             "nullif(p.country::text, '')",
             "nullif(p.country::text, '')",
         ),
+        (false, "market") => ("app.sales_people p", "p.market", "initcap(p.market)"),
         (true, "stage") => (
             "app.companies p",
             "case when p.client_since is null then 'prospect' else 'client' end",
             "case when p.client_since is null then 'Prospect' else 'Client' end",
+        ),
+        (true, "market") => (
+            "(select distinct company_id, market from app.sales_people \
+              where company_id is not null) p",
+            "p.market",
+            "initcap(p.market)",
         ),
         (true, "country") => (
             "app.companies p",

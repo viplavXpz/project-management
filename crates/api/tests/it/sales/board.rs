@@ -326,7 +326,7 @@ async fn the_board_alerts_on_fresh_leads_parked_leads_and_the_number(pool: PgPoo
     assert_eq!(
         b["alerts"],
         json!([
-            { "kind": "fresh_leads_low", "days_left": 0, "left": 3 },
+            { "kind": "fresh_leads_low", "days_left": 0, "left": 3, "market": "india" },
             { "kind": "parked_waiting", "count": 1 },
             { "kind": "number_rating_dropped", "rating": "RED" }
         ])

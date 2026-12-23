@@ -9,7 +9,9 @@
 import { api } from '$lib/api/client';
 import { onLive } from '$lib/live/connection.svelte';
 import { SvelteSet } from 'svelte/reactivity';
+import { repZone } from '../rep-zone';
 import { mergeQueue, position, queueOf, type QueueRow } from './calling-queue';
+import { atNow, nextWake } from './today';
 
 type Listed = Parameters<typeof queueOf>[0];
 
@@ -18,6 +20,8 @@ export interface FeedDeps {
 	read: () => Promise<Listed | null>;
 	/** Call `fn` on Today's live hints; returns the way to stop. */
 	listen: (fn: () => void) => () => void;
+	/** The rep's calendar day, for whether a next action is due. */
+	day?: () => string;
 }
 
 const live: FeedDeps = {
@@ -25,8 +29,15 @@ const live: FeedDeps = {
 		const res = await api(fetch, '/api/sales/today');
 		return res.ok ? ((await res.json()) as Listed) : null;
 	},
-	listen: (fn) => onLive(['sales_today'], () => fn())
+	listen: (fn) => onLive(['sales_today'], () => fn()),
+	day: () => repZone.today()
 };
+
+/** Read again a moment after a held lead's calling hours begin (the server's clock may be a
+ *  second behind ours). */
+const WAKE_SLACK_MS = 2_000;
+/** setTimeout's longest wait; a later wake is set again when it fires. */
+const MAX_WAIT_MS = 2 ** 31 - 1;
 
 export class QueueFeed {
 	rows = $state<QueueRow[]>([]);
@@ -46,6 +57,11 @@ export class QueueFeed {
 	#listedAtSave = new Map<string, boolean>();
 	#asked = 0;
 	#deps: FeedDeps;
+	/** The read when the first held lead's calling hours begin. */
+	#wake: ReturnType<typeof setTimeout> | null = null;
+	#stopped = false;
+	/** A preview reads once (R15): no wake either. */
+	#preview = false;
 
 	constructor(deps: FeedDeps = live) {
 		this.#deps = deps;
@@ -65,7 +81,9 @@ export class QueueFeed {
 			this.failed = true;
 			return;
 		}
-		const fresh = queueOf(today);
+		const at = atNow(this.#deps.day?.());
+		const fresh = queueOf(today, at);
+		this.#wakeAt(nextWake(today.sections.flatMap((s) => s.items), at), at.now);
 		this.#all = mergeQueue(this.#all, fresh, this.#saved, new Set(this.#all.map((r) => r.id)));
 		this.#listed = new Set(fresh.map((r) => r.id));
 		this.#show();
@@ -80,10 +98,30 @@ export class QueueFeed {
 			.map((r) => (this.#saved.has(r.id) && !r.done ? { ...r, done: true } : r));
 	}
 
+	/** A held lead wakes up when its calling hours begin: Today is read again then, so it is
+	 *  offered next without a hint. */
+	#wakeAt(callsFrom: string | null, now: number) {
+		if (this.#wake !== null) clearTimeout(this.#wake);
+		this.#wake = null;
+		if (callsFrom === null || this.#stopped || this.#preview) return;
+		const wait = Math.min(MAX_WAIT_MS, Math.max(0, Date.parse(callsFrom) - now) + WAKE_SLACK_MS);
+		this.#wake = setTimeout(() => {
+			this.#wake = null;
+			void this.load();
+		}, wait);
+	}
+
 	/** The first read, then on every hint (not in a preview). Returns the way to stop. */
 	start({ preview = false }: { preview?: boolean } = {}): () => void {
+		this.#stopped = false;
+		this.#preview = preview;
 		void this.load();
-		return preview ? () => {} : this.#deps.listen(() => void this.load());
+		const unlisten = preview ? () => {} : this.#deps.listen(() => void this.load());
+		return () => {
+			this.#stopped = true;
+			this.#wakeAt(null, 0);
+			unlisten();
+		};
 	}
 
 	/** The outcome of `id` was saved here: tick it now. */

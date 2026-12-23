@@ -136,6 +136,70 @@ pub fn inside_hours(now: DateTime<Utc>, zone: Tz, hours: &Hours) -> bool {
     hours.start <= local && local < hours.end
 }
 
+/// Calling hours in the lead's own time (22 Dec 2026): 9:00 to 19:00. Today holds back a call
+/// outside them; the Call button still works, with a warning. Separate from the meeting warning
+/// (08:00 to 20:00), which is its own setting.
+pub const CALLING_START: (u32, u32) = (9, 0);
+pub const CALLING_END: (u32, u32) = (19, 0);
+
+fn hm(h: u32, m: u32) -> NaiveTime {
+    NaiveTime::from_hms_opt(h, m, 0).unwrap_or(NaiveTime::MIN)
+}
+
+/// Studio setting "test.calling_hours_off": calling hours are not kept (nothing is held back,
+/// Call never asks). Only the browser tests' fixture (`/api/dev/sales/fixture`, a test build)
+/// writes it, so a test passes whatever the hour; no screen or route of a release sets it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct CallingHoursOff(pub bool);
+
+pub struct CallingHoursOffKey;
+impl crate::sales::settings::SettingKey for CallingHoursOffKey {
+    const KEY: &'static str = "test.calling_hours_off";
+    type Value = CallingHoursOff;
+}
+
+/// Is the next thing to do with a lead a call? Not for a reply waiting for an answer, nor a next
+/// action to email or WhatsApp: calling hours hold back calls only.
+pub fn is_call(key: SectionKey, follow_up_action: Option<&str>) -> bool {
+    key != SectionKey::Replied && follow_up_action.is_none_or(|a| a == "call")
+}
+
+/// When a lead in `zone` can next be called: `None` while it is inside calling hours there now,
+/// else the next 9:00 in their time (today when it is still early there, else tomorrow).
+pub fn calls_from(now: DateTime<Utc>, zone: Tz) -> Option<DateTime<Utc>> {
+    let local = now.with_timezone(&zone);
+    let (start, end) = (
+        hm(CALLING_START.0, CALLING_START.1),
+        hm(CALLING_END.0, CALLING_END.1),
+    );
+    let t = local.time();
+    if start <= t && t < end {
+        return None;
+    }
+    let day = if t < start {
+        local.date_naive()
+    } else {
+        local.date_naive().succ_opt().unwrap_or(local.date_naive())
+    };
+    Some(super::local_instant(zone, day, start))
+}
+
+/// "calls from 14:30 your time": when a held-back lead can be called, on the SDR's clock (with
+/// the day when it is not the SDR's today).
+pub fn calls_from_text(at: DateTime<Utc>, now: DateTime<Utc>, rep_zone: Tz) -> String {
+    let local = at.with_timezone(&rep_zone);
+    let today = now.with_timezone(&rep_zone).date_naive();
+    let time = time_text(local.time());
+    if local.date_naive() == today {
+        format!("calls from {time} your time")
+    } else if Some(local.date_naive()) == today.succ_opt() {
+        format!("calls from {time} tomorrow your time")
+    } else {
+        format!("calls from {time} on {} your time", local.format("%-d %b"))
+    }
+}
+
 /// People inside working hours first; the order is otherwise kept.
 pub fn inside_first<T>(items: Vec<T>, inside: impl Fn(&T) -> bool) -> Vec<T> {
     let (mut first, rest): (Vec<T>, Vec<T>) = items.into_iter().partition(|i| inside(i));
@@ -155,6 +219,104 @@ mod tests {
 
     fn t(h: u32, m: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn only_a_call_is_held_back() {
+        assert!(is_call(SectionKey::Fresh, None));
+        assert!(is_call(SectionKey::Due, Some("call")));
+        assert!(!is_call(SectionKey::Due, Some("email")));
+        assert!(!is_call(SectionKey::Timed, Some("whatsapp")));
+        assert!(!is_call(SectionKey::Replied, None));
+    }
+
+    #[test]
+    fn calling_hours_hold_a_lead_outside_9_to_19_their_time() {
+        use chrono::TimeZone;
+        let london: Tz = "Europe/London".parse().unwrap();
+        let kolkata = chrono_tz::Asia::Kolkata;
+        // 10:00 in India is 04:30 in London (winter): held until 09:00 London, 14:30 India.
+        let now = Utc.with_ymd_and_hms(2026, 12, 21, 4, 30, 0).unwrap();
+        let from = calls_from(now, london).expect("held");
+        assert_eq!(from, Utc.with_ymd_and_hms(2026, 12, 21, 9, 0, 0).unwrap());
+        assert_eq!(
+            calls_from_text(from, now, kolkata),
+            "calls from 14:30 your time"
+        );
+        // Inside: not held.
+        let noon = Utc.with_ymd_and_hms(2026, 12, 21, 12, 0, 0).unwrap();
+        assert_eq!(calls_from(noon, london), None);
+        // 19:00 sharp is outside: tomorrow at 09:00.
+        let seven = Utc.with_ymd_and_hms(2026, 12, 21, 19, 0, 0).unwrap();
+        let next = calls_from(seven, london).unwrap();
+        assert_eq!(next, Utc.with_ymd_and_hms(2026, 12, 22, 9, 0, 0).unwrap());
+        assert_eq!(
+            calls_from_text(next, seven, london),
+            "calls from 09:00 tomorrow your time"
+        );
+    }
+
+    #[test]
+    fn a_leads_zone_follows_the_area_code_in_the_us() {
+        use crate::sales::day::lead_zone;
+        // A US lead whose import stored the country's main zone: the area code wins.
+        assert_eq!(
+            lead_zone(Some("America/New_York"), Some("US"), Some("+14155550100")).name(),
+            "America/Los_Angeles"
+        );
+        // A zone someone chose stays.
+        assert_eq!(
+            lead_zone(Some("America/Denver"), Some("US"), Some("+14155550100")).name(),
+            "America/Denver"
+        );
+        // An area code that does not settle it: the country's main zone.
+        assert_eq!(
+            lead_zone(None, Some("US"), Some("+18505550100")).name(),
+            "America/New_York"
+        );
+        // Other countries: their main zone, whatever the number.
+        assert_eq!(
+            lead_zone(None, Some("GB"), Some("+14155550100")).name(),
+            "Europe/London"
+        );
+        assert_eq!(
+            lead_zone(None, None, Some("+61290000000")).name(),
+            "Australia/Sydney"
+        );
+        assert_eq!(lead_zone(None, None, None).name(), "Asia/Kolkata");
+    }
+
+    #[test]
+    fn a_lead_with_no_country_takes_its_numbers_countrys_zone() {
+        use crate::sales::day::lead_zone;
+        // No country known: the main number's country, not India.
+        assert_eq!(
+            lead_zone(None, None, Some("+447400123456")).name(),
+            "Europe/London"
+        );
+        assert_eq!(
+            lead_zone(None, Some(" "), Some("+971501234567")).name(),
+            "Asia/Dubai"
+        );
+        // A US number and no country: its area code.
+        assert_eq!(
+            lead_zone(None, None, Some("+14155550100")).name(),
+            "America/Los_Angeles"
+        );
+        // An area code only counts for a number of the lead's own country.
+        assert_eq!(
+            lead_zone(None, Some("IN"), Some("+14155550100")).name(),
+            "Asia/Kolkata"
+        );
+        assert_eq!(
+            lead_zone(None, Some("AU"), Some("+14155550100")).name(),
+            "Australia/Sydney"
+        );
+        // A Canadian lead with a US number shares the plan: the area code counts.
+        assert_eq!(
+            lead_zone(None, Some("CA"), Some("+14155550100")).name(),
+            "America/Los_Angeles"
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@ import {
 	actionHref,
 	countLine,
 	finished,
+	heldUntil,
 	inCallingLayout,
 	inQueue,
 	mergeQueue,
@@ -205,5 +206,46 @@ describe('a Today row follows its next action (CRM feedback, 14 Dec)', () => {
 			label: 'Call'
 		});
 		expect(actionHref({ id: 'p1', follow_up_on: null }, today).label).toBe('Call');
+	});
+});
+
+describe('a lead held for calling hours', () => {
+	const at = { day: '2026-12-23', now: Date.parse('2026-12-23T06:00:00Z') };
+	const from = '2026-12-23T09:00:00Z';
+	const listed = today([{ key: 'fresh', items: [item('a'), { ...item('b'), reason: 'new', calls_from: from } as never, item('c')] }]);
+	it('is listed, muted, and never offered next', () => {
+		const q = queueOf(listed, at);
+		expect(q.map((r) => !!r.held)).toEqual([false, true, false]);
+		expect(q[1].calls_from).toBe(from);
+		expect(position(q, 'a').next?.id).toBe('c');
+		expect(position(q, 'c').next?.id).toBe('a');
+	});
+
+	it('is held only for a Call: a reply or a due Email is offered next', () => {
+		const q = queueOf(
+			today([{ key: 'replied', items: [item('a'), { ...item('r'), calls_from: from, replied_on: 'whatsapp' } as never, { ...item('e'), calls_from: from, follow_up_on: '2026-12-23', follow_up_action: 'email' } as never] }]),
+			at
+		);
+		expect(q.map((r) => !!r.held)).toEqual([false, false, false]);
+		expect(position(q, 'a').next?.id).toBe('r');
+	});
+
+	it('wakes up once its calls_from has passed', () => {
+		const q = queueOf(listed, { day: at.day, now: Date.parse(from) + 1 });
+		expect(q.some((r) => r.held)).toBe(false);
+	});
+
+	it('at the end of the queue says when the held leads can be called', () => {
+		const q = queueOf(today([{ key: 'fresh', items: [item('a'), { ...item('b'), calls_from: '2026-12-23T11:00:00Z' } as never, { ...item('c'), calls_from: from } as never] }]), at);
+		// Only "a" is callable: once it is done, nobody else is, and the held ones say from when.
+		const done = q.map((r) => (r.id === 'a' ? { ...r, done: true } : r));
+		expect(finished(done, 'a')).toBe(true);
+		expect(heldUntil(done, 'a')).toBe(from);
+		expect(heldUntil(queueOf(today([{ key: 'fresh', items: [item('a')] }]), at), 'a')).toBeNull();
+	});
+
+	it("keeps calls_from when Today is read again", () => {
+		const q = mergeQueue(queueOf(listed, at), queueOf(listed, at));
+		expect(q.find((r) => r.id === 'b')?.calls_from).toBe(from);
 	});
 });

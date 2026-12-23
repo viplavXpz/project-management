@@ -1,11 +1,13 @@
 <script lang="ts">
 	// Owner: sales redesign, Part 3. Today as one work queue (design §7.1).
+	import { invalidate } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
-	import { firstPerson, isShort, newlyListed, shouldTopUp } from '$lib/sales/day/today';
+	import { earliest, nextCrossing, watchClock } from '$lib/sales/day/clock';
+	import { atNow, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
@@ -15,7 +17,32 @@
 	let { data } = $props();
 
 	const today = $derived(data.today);
-	const first = $derived(firstPerson(today));
+	// Which rows are held for their lead's calling hours moves with the clock (`clock.ts`): `woke`
+	// looks again once a minute, when the tab is shown or focused again (a laptop opened at 09:20)
+	// and when a held row's calls_from passes or a callable row's lead reaches 19:00; past such a
+	// moment Today is read again, so the server's hold is shown.
+	let woke = $state(0);
+	let readAt = $state(Date.now());
+	$effect(() => {
+		void today;
+		untrack(() => (readAt = Date.now()));
+	});
+	const at = $derived.by(() => {
+		void woke;
+		return atNow(repZone.today());
+	});
+	const first = $derived(firstPerson(today, at));
+	const items = $derived(today.sections.flatMap((s) => s.items));
+	const wake = $derived(nextWake(items, at));
+	const dueAt = $derived(earliest(wake, nextCrossing(items, readAt, at)));
+	$effect(() =>
+		watchClock((passed) => {
+			woke++;
+			if (passed) void invalidate('app:sales_today');
+		}, dueAt)
+	);
+	// Every row left is held: the header says until when, in place of "Open first lead".
+	const allHeld = $derived(!first && wake ? heldLine(wake, repZone.zone, new Date(at.now), true) : '');
 	const pending = $derived(wrapUp.pending);
 	// Still listed to call: every section's total (the people already called are not in them).
 	const waitingCount = $derived(today.sections.reduce((n, s) => n + s.total, 0));
@@ -57,13 +84,15 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 <PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} />{/snippet}
+	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
 			<a class="btn" href="/sales/people/{pending.personId}" data-testid="open-outcome">Open the outcome</a>
 		{:else if !data.viewing && first}
 			<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
 			<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>
+		{:else if !data.viewing && allHeld}
+			<p class="all-held" role="status" data-testid="all-held">{allHeld}</p>
 		{/if}
 	{/snippet}
 </PageHeader>
@@ -78,6 +107,7 @@
 
 <TodayQueue
 	{today}
+	{at}
 	{zone}
 	readonly={data.viewing}
 	preview={!!data.me?.preview_of}
@@ -90,6 +120,12 @@
 />
 
 <style>
+	.all-held {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+		max-width: 22rem;
+	}
 	.waiting {
 		margin: 0 0 var(--space-4);
 		padding: var(--space-3) var(--space-4);

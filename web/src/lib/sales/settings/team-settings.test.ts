@@ -22,7 +22,7 @@ describe('the sales team and the others (screen review 11, Team)', () => {
 		expect(splitTeam([a, b, c, d])).toEqual({ sales: [a, b], others: [c, d] });
 		expect(takesLine(a)).toBe('Takes leads (by role)');
 		expect(takesLine(b)).toBe('');
-		expect(closerLine(null)).toBe('Closer after a meeting: nobody.');
-		expect(closerLine('Devyani')).toBe('Closer after a meeting: Devyani.');
+		expect(closerLine(null, null)).toBe('Closer after a meeting: India: nobody · International: nobody');
+		expect(closerLine('Devyani', 'Tom')).toBe('Closer after a meeting: India: Devyani · International: Tom');
 	});
 });

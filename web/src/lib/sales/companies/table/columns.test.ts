@@ -16,7 +16,9 @@ const company: CompanyRow = {
 
 describe('the columns', () => {
 	it('are the contract eleven, in order, with Stage and Reps and no Owner', () => {
-		const ids = companyColumns({}).map((c) => c.id);
+		const ids = companyColumns({})
+			.filter((c) => !c.filterOnly)
+			.map((c) => c.id);
 		expect(ids).toEqual([...COMPANY_COLUMN_IDS]);
 		expect(ids).not.toContain('owner');
 		expect(ids).toHaveLength(11);
@@ -41,7 +43,13 @@ describe('the columns', () => {
 	it('switch sorting and filtering off for the previous server', () => {
 		const cols = companyColumns({ legacy: true });
 		expect(cols.some((c) => c.sortable || c.filterable)).toBe(false);
-		expect(companyColumns({}).every((c) => c.sortable && c.filterable)).toBe(true);
+		expect(companyColumns({}).every((c) => (c.filterOnly || c.sortable) && c.filterable)).toBe(true);
+	});
+
+	it('filter by Market, without a Market column', () => {
+		const market = companyColumns({}).find((c) => c.id === 'market')!;
+		expect([market.label, market.kind, market.filterOnly, market.sortable]).toEqual(['Market', 'choice', true, false]);
+		expect(market.options?.map((o) => o.value)).toEqual(['india', 'international']);
 	});
 
 	it('say Prospect or Client from when it became a client', () => {

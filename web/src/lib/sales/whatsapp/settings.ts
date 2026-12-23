@@ -1,5 +1,6 @@
 /** The WhatsApp settings section: the number's health line and the template editor's rules. */
 import { dayAt } from '$lib/format';
+import { templateMarketLabel } from '../market';
 import { CODE_LABEL, CODES, CONTACT_CODES, REMINDER_CODES } from '../google/template-codes';
 import type { NumberHealth, WaTemplate } from './types';
 
@@ -37,7 +38,7 @@ export function isReminderTemplate(t: Pick<WaTemplate, 'params'>): boolean {
 
 /** A blank template for the editor. */
 export function blankTemplate(): WaTemplate {
-	return { name: '', language: 'en', label: '', preview: '', params: [], param_names: [], active: true };
+	return { name: '', language: 'en', label: '', preview: '', params: [], param_names: [], active: true, market: 'both' };
 }
 
 /** What is wrong with a template in the editor (the server checks again), or null. */
@@ -84,9 +85,10 @@ export function languageOptions(current: string): { value: string; label: string
 }
 
 /** What a template's row says under its name: the language, and the fields it fills. */
-export function rowDetail(t: Pick<WaTemplate, 'language' | 'params'>): string {
+export function rowDetail(t: Pick<WaTemplate, 'language' | 'params' | 'market'>): string {
+	const market = t.market && t.market !== 'both' ? templateMarketLabel(t.market) : '';
 	const fields = t.params.map((p) => (FIELD_LABEL[p] ?? p).toLowerCase());
-	return [languageName(t.language), fields.length ? `fills ${fields.join(', ')}` : ''].filter(Boolean).join(' · ');
+	return [market, languageName(t.language), fields.length ? `fills ${fields.join(', ')}` : ''].filter(Boolean).join(' · ');
 }
 
 /** The first line of what a template says. */

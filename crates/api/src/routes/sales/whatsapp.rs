@@ -104,6 +104,8 @@ pub struct WaTemplate {
     /// What it says once filled in for this person and rep (a thread's templates only), so the
     /// rep reads the message before it goes (review 6.3).
     pub filled: Option<String>,
+    /// Which leads it is for (22 Dec 2026): a lead's thread offers only its market's and both.
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 impl From<TemplateRow> for WaTemplate {
@@ -118,6 +120,7 @@ impl From<TemplateRow> for WaTemplate {
             param_names: t.param_names,
             active: t.active,
             filled: None,
+            market: domain::sales::market::TemplateMarket::parse(&t.market).unwrap_or_default(),
         }
     }
 }
@@ -183,6 +186,9 @@ pub struct WaTemplateIn {
     pub param_names: Vec<String>,
     #[serde(default = "yes")]
     pub active: bool,
+    /// India, International or both (the default).
+    #[serde(default)]
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 fn yes() -> bool {
@@ -318,10 +324,18 @@ async fn thread(
             None => None,
         };
         let rep_email = sender_email(c, p.user_id).await?;
+        // Only the lead's market's templates and those for both (22 Dec 2026).
+        let lead_market = domain::sales::market::Market::parse(&row.market)
+            .unwrap_or(domain::sales::market::Market::India);
         let templates = templates::list(c, true)
             .await?
             .into_iter()
             .filter(|t| !is_reminder_template(&t.params))
+            .filter(|t| {
+                domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead_market)
+            })
             .map(|t| {
                 let values = fill(
                     &t.params,
@@ -518,6 +532,15 @@ async fn deliver(
                 else {
                     return Err(ApiError::Unprocessable("unknown_template"));
                 };
+                // A template of the other market is not this lead's to send (22 Dec 2026).
+                let lead_market = domain::sales::market::Market::parse(&row.market)
+                    .unwrap_or(domain::sales::market::Market::India);
+                if !domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead_market)
+                {
+                    return Err(ApiError::Unprocessable("template_not_for_market"));
+                }
                 let company = match row.company_id {
                     Some(cid) => {
                         people::company(c, domain::sales::ids::SalesCompanyId(cid))
@@ -800,18 +823,22 @@ async fn templates_get(
     put, path = "/api/sales/whatsapp/templates", tag = "sales",
     security(("session" = [])),
     request_body = WaTemplatesIn,
-    responses((status = 200, body = WaTemplates), (status = 404), (status = 422))
+    responses(
+        (status = 200, body = WaTemplates),
+        (status = 404),
+        (status = 422, description = "too_many_templates | duplicate_template | template_in_use (the follow-up or a meeting reminder template narrowed to one market; `setting` says which)")
+    )
 )]
 async fn templates_put(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<WaTemplatesIn>, axum::extract::rejection::JsonRejection>,
-) -> Result<Json<WaTemplates>, ApiError> {
+) -> Result<Json<WaTemplates>, super::people::Fail> {
     user.require(Cap::SalesSettings)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let p = &user.0;
     if body.templates.len() > 50 {
-        return Err(ApiError::Unprocessable("too_many_templates"));
+        return Err(ApiError::Unprocessable("too_many_templates").into());
     }
     let mut seen = std::collections::HashSet::new();
     let mut new = Vec::new();
@@ -822,10 +849,10 @@ async fn templates_put(
             || t.label.chars().count() > 80
             || t.preview.chars().count() > 1024
         {
-            return Err(ApiError::BadBody(Some("templates".into())));
+            return Err(ApiError::BadBody(Some("templates".into())).into());
         }
         if !seen.insert(t.name.clone()) {
-            return Err(ApiError::Unprocessable("duplicate_template"));
+            return Err(ApiError::Unprocessable("duplicate_template").into());
         }
         new.push(NewTemplate {
             name: t.name,
@@ -835,14 +862,49 @@ async fn templates_put(
             params: t.params,
             param_names: t.param_names,
             active: t.active,
+            market: t.market.as_str().to_string(),
         });
     }
     let now = state.clock.now();
     let out = with_user(&state.db, p.user_id, async |c| {
+        // A template a setting sends to every lead stays for both markets (22 Dec 2026).
+        let current = templates::list(c, false).await?;
+        // In use: the follow-up template (when one is chosen), and the reminders' own while a
+        // reminder that is on goes on WhatsApp.
+        let follow = settings::get::<WhatsAppFollowUpKey>(c, p.studio_id)
+            .await?
+            .template;
+        let follow = follow.trim();
+        let reminders_on = settings::get::<domain::sales::reminders::ScheduleKey>(c, p.studio_id)
+            .await?
+            .reminders
+            .iter()
+            .any(|r| r.on && r.whatsapp);
+        for t in new.iter().filter(|t| t.market != "both") {
+            let changed = current
+                .iter()
+                .find(|c| c.name == t.name)
+                .is_none_or(|c| c.market != t.market);
+            if !changed {
+                continue;
+            }
+            if !follow.is_empty() && t.name == follow {
+                return Err(super::markets::template_in_use("follow_up"));
+            }
+            if reminders_on
+                && [
+                    domain::sales::reminders::WA_TEMPLATE,
+                    domain::sales::reminders::WA_TEMPLATE_NO_LINK,
+                ]
+                .contains(&t.name.as_str())
+            {
+                return Err(super::markets::template_in_use("meeting_reminders"));
+            }
+        }
         templates::replace_all(c, p.studio_id, p.user_id, &new, now).await?;
         let list = templates::list(c, false).await?;
         let health = settings::get::<NumberHealthKey>(c, p.studio_id).await?;
-        Ok::<_, ApiError>(WaTemplates {
+        Ok::<_, super::people::Fail>(WaTemplates {
             templates: list.into_iter().map(WaTemplate::from).collect(),
             number_health: health,
         })

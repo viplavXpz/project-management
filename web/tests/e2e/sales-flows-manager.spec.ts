@@ -113,6 +113,7 @@ test('Imports: three rows wait, and are decided Merge, Add as a new lead and Lea
 	await expect(page.getByTestId('import-check-step')).toBeVisible();
 	await expect(page.getByTestId('preview-counts')).toContainText('3 to review');
 	await page.getByTestId('import-list-name').fill('Three to decide');
+	await page.getByLabel('India', { exact: true }).check();
 	await page.getByTestId('import-start').click();
 	await expect(page).toHaveURL(/\/sales\/imports\/[0-9a-f-]{36}$/);
 	const id = page.url().split('/').pop()!;

@@ -609,6 +609,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await rec.shot(page, 'import-check');
 		await rec.check(page, 'Imports, check step');
 		await page.getByTestId('import-list-name').fill('Autumn sheet');
+		await page.getByLabel('India', { exact: true }).check();
 		await page.getByTestId('import-start').click();
 		await expect(page).toHaveURL(/\/sales\/imports\/[0-9a-f-]{36}$/);
 		await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 60_000 });

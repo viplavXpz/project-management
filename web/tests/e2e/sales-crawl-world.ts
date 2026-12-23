@@ -242,7 +242,8 @@ export async function importSheet(page: Page, sheet: Buffer, listName: string): 
 		token: p.token,
 		list_name: listName,
 		mapping: p.columns.map((c) => c.target),
-		keep_without_number: false
+		keep_without_number: false,
+		market: 'india'
 	});
 	const id = (started.json?.id as string | undefined) ?? null;
 	if (!started.ok || !id) return { id: null, problem: `import start: ${started.status} ${started.text.slice(0, 160)}` };

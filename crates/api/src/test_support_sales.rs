@@ -12,6 +12,11 @@
 //! rep sees and claims in the Inbox), answered as `unknown_caller`; both reps' day target is
 //! then 1, so the top-up leaves the caller to be claimed. The fake Gmail's mailboxes are emptied
 //! on every call.
+//!
+//! Calling hours (9:00 to 19:00 in the lead's time) are switched off for the world it makes, so
+//! a browser test reads the same Today at any hour: nothing held back, Call never asks. With
+//! `{"calling_hours": true}`, or later `POST /api/dev/sales/calling-hours {"on": true}`, they
+//! are kept, for the tests of the hold itself.
 
 use axum::{Json, Router, body::Bytes, extract::State, routing::post};
 use db::sales::testing as fx;
@@ -25,7 +30,43 @@ use uuid::Uuid;
 use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/dev/sales/fixture", post(fixture))
+    Router::new()
+        .route("/api/dev/sales/fixture", post(fixture))
+        .route("/api/dev/sales/calling-hours", post(calling_hours))
+}
+
+/// Calling hours on or off for the newest studio (`{"on": true}` keeps them).
+async fn calling_hours(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let options: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::Unprocessable("invalid_body"))?;
+    let on = options["on"]
+        .as_bool()
+        .ok_or(ApiError::Unprocessable("invalid_body"))?;
+    let admin = owner_pool(&state).await?;
+    let studio: Uuid =
+        sqlx::query_scalar("select id from app.studios order by created_at desc, id desc limit 1")
+            .fetch_optional(&admin)
+            .await?
+            .ok_or(ApiError::Unprocessable("no_studio"))?;
+    let mut c = admin.acquire().await?;
+    set_calling_hours(&mut c, StudioId(studio), on).await?;
+    Ok(Json(json!({ "on": on })))
+}
+
+async fn set_calling_hours(
+    c: &mut sqlx::PgConnection,
+    studio: StudioId,
+    on: bool,
+) -> Result<(), sqlx::Error> {
+    db::sales::settings::put_system::<domain::sales::day::today::CallingHoursOffKey>(
+        c,
+        studio,
+        &domain::sales::day::today::CallingHoursOff(!on),
+    )
+    .await
 }
 
 async fn owner_pool(state: &AppState) -> Result<PgPool, ApiError> {
@@ -143,6 +184,13 @@ pub(crate) async fn fixture(
             .await?;
         }
     }
+    // The same Today at any hour, unless the test is about calling hours.
+    set_calling_hours(
+        &mut c,
+        s.id,
+        options["calling_hours"].as_bool().unwrap_or(false),
+    )
+    .await?;
     let hot = fx::list(&mut c, s.id, "Hot list", 10).await?;
     let cold = fx::list(&mut c, s.id, "Cold list", 100).await?;
     let owners: [Option<UserId>; 3] = [Some(rep_a), Some(rep_b), None];

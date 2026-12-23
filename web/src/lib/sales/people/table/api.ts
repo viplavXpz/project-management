@@ -5,7 +5,8 @@
  */
 import { api, postJson, sendJson } from '$lib/api/client';
 import type { PersonDetail, SetStatusBody } from '../types';
-import { refusalSentence } from './query';
+import { Declined, isDeclined } from '$lib/ui/table/edit/saves.svelte';
+import { bulkChange, refusalSentence } from './query';
 import type { PersonRow } from './columns';
 
 export const SERVER_OLD = 'This change cannot be saved yet: the server has not been updated for it.';
@@ -16,7 +17,8 @@ export async function expectOk<T>(run: () => Promise<Response>, fallback?: strin
 	let res: Response;
 	try {
 		res = await run();
-	} catch {
+	} catch (e) {
+		if (isDeclined(e)) throw e;
 		throw new Error(NETWORK);
 	}
 	if (res.ok) return (res.status === 204 ? undefined : await res.json().catch(() => undefined)) as T;
@@ -98,9 +100,44 @@ export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<P
 	return answer;
 }
 
-/** `POST /api/sales/assign`: only the person moves; `to` null is the pool. */
-export async function assignPerson(row: PersonRow, to: string | null): Promise<void> {
-	await expectOk(() => postJson(fetch, '/api/sales/assign', { person_ids: [row.id], company_ids: [], to }));
+/** The market question before one lead is given to `to` (a dry run of the same change, as bulk
+ *  does): "This lead is India. Give it to Rina Rep (International)?", or null when there is none
+ *  (or it cannot be asked: the move then asks itself). */
+export async function marketQuestionFor(rowId: string, to: string | null): Promise<string | null> {
+	if (!to) return null;
+	try {
+		const res = await postJson(fetch, '/api/sales/people/bulk', { ids: [rowId], change: bulkChange('owner', to), dry_run: true });
+		if (!res.ok) return null;
+		const d = (await res.json().catch(() => null)) as { other_market?: { message?: string } | null } | null;
+		return d?.other_market?.message ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** One lead whose market question was answered "Give it" in the cell's one confirm. */
+const marketOk = new Map<string, string | null>();
+/** The cell asked the market question and the person said yes: the move says so to the server. */
+export function marketAnswered(rowId: string, to: string | null): void {
+	marketOk.set(rowId, to);
+}
+
+/** `POST /api/sales/assign`: only the person moves; `to` null is the pool. Giving it to an SDR
+ *  of the other market needs a yes: from the cell's confirm (`marketAnswered`), else asked now
+ *  with the server's question (`askOtherMarket`, an undo for one). "No" is a quiet cancel
+ *  (`Declined`): the cell goes back, with no error. */
+export async function assignPerson(row: PersonRow, to: string | null, askOtherMarket: (question: string) => Promise<boolean>): Promise<void> {
+	const answered = marketOk.has(row.id) && marketOk.get(row.id) === to;
+	marketOk.delete(row.id);
+	const send = (ok: boolean) => postJson(fetch, '/api/sales/assign', { person_ids: [row.id], company_ids: [], to, ...(ok ? { other_market_ok: true } : {}) });
+	await expectOk(async () => {
+		const res = await send(answered);
+		if (res.status !== 409 || answered) return res;
+		const body = (await res.clone().json().catch(() => null)) as { code?: string; message?: string } | null;
+		if (body?.code !== 'other_market' || !body.message) return res;
+		if (!(await askOtherMarket(body.message))) throw new Declined();
+		return send(true);
+	});
 	forgetStamp(row.id);
 }
 

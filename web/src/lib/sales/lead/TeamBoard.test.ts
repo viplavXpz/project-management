@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
+import { groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -100,5 +100,54 @@ describe('the Check column says why (screen review 09, Team 1)', () => {
 		expect(lastCallText('2026-12-01T11:48:00Z', now)).toBe('12 min ago');
 		expect(lastCallText('2026-11-30T09:00:00Z', now)).toBe('yesterday');
 		expect(lastCallText(null, now)).toBe('');
+	});
+});
+
+describe('the board by market', () => {
+	const reps = [
+		{ name: 'Ravi', market: 'india' as const, is_lead: false },
+		{ name: 'Tom', market: 'international' as const, is_lead: false },
+		{ name: 'Lata', market: null, is_lead: true },
+		{ name: 'Rina', market: 'india' as const, is_lead: false },
+		{ name: 'New', market: null, is_lead: false }
+	];
+
+	it('groups India, International, then no market, keeping the order inside', () => {
+		expect(groupByMarket(reps).map((g) => [g.label, g.reps.map((r) => r.name)])).toEqual([
+			['India', ['Ravi', 'Rina']],
+			['International', ['Tom']],
+			['No market', ['Lata', 'New']]
+		]);
+		expect(groupByMarket(reps.slice(0, 1))).toHaveLength(1);
+	});
+
+	it('warns only about SDRs with no market', () => {
+		expect(sdrsWithoutMarket(reps).map((r) => r.name)).toEqual(['New']);
+	});
+
+	it('counts the leads outside their market', () => {
+		expect(misfitLine(1)).toBe('1 lead has a number or country outside its market.');
+		expect(misfitLine(12)).toBe('12 leads have a number or country outside their market.');
+	});
+});
+
+describe("each market's fresh pool", () => {
+	it('is said in market order, with what its SDRs are given a day', () => {
+		const pools = [
+			{ market: 'international' as const, left: 12, daily_target: 20 },
+			{ market: 'india' as const, left: 240, daily_target: 60 }
+		];
+		expect(poolsInOrder(pools).map(poolLine)).toEqual(['India: 240 fresh leads, 60 a day', 'International: 12 fresh leads, 20 a day']);
+		expect(poolLine({ market: 'india', left: 1, daily_target: 0 })).toBe('India: 1 fresh lead');
+		expect(poolsInOrder(undefined)).toEqual([]);
+	});
+});
+
+describe('Lead preferences outside the market', () => {
+	it('are counted and named for the sales manager', () => {
+		expect(outsidePrefsLine([{ name: 'Ravi Rep' }, { name: 'Rina Rep' }])).toBe('2 SDRs have Lead preferences outside their market: Ravi Rep, Rina Rep');
+		expect(outsidePrefsLine([{ name: 'Ravi Rep' }])).toBe('1 SDR has Lead preferences outside their market: Ravi Rep');
+		expect(outsidePrefsLine([])).toBe('');
+		expect(outsidePrefsLine(undefined)).toBe('');
 	});
 });

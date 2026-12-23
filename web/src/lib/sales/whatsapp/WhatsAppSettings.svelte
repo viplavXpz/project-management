@@ -24,6 +24,8 @@
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { templateMarketOptions, type TemplateMarket } from '../market';
+	import { templateInUse } from '../other-market';
 	import CodeEditor from '../google/CodeEditor.svelte';
 	import CodeInserts from '../google/CodeInserts.svelte';
 	import CodeText from '../google/CodeText.svelte';
@@ -42,6 +44,8 @@
 	let draft = $state<WaTemplate>(blankTemplate());
 	let before = '';
 	let message = $state('');
+	/** The server's refusal of the market chosen (the follow-up uses the template). */
+	let marketError = $state('');
 	let attempt = $state(0);
 	let says = $state<ReturnType<typeof CodeEditor>>();
 	/** WhatsApp fills an empty field itself ("there", "your company", "the team"): no fallback. */
@@ -74,6 +78,7 @@
 		draft = $state.snapshot(i === -1 ? blankTemplate() : templates[i]) as WaTemplate;
 		before = JSON.stringify(draft);
 		message = '';
+		marketError = '';
 		at = i;
 	}
 
@@ -112,6 +117,12 @@
 		saving = true;
 		try {
 			const res = await sendJson(fetch, 'PUT', '/api/sales/whatsapp/templates', { templates: next });
+			// Narrowed to one market while the follow-up uses it: said beside the market choice.
+			const inUse = await templateInUse(res);
+			if (inUse) {
+				marketError = inUse;
+				return false;
+			}
 			if (!res.ok) throw new Error('save');
 			const t = (await res.json()) as WaTemplates;
 			templates = t.templates;
@@ -129,6 +140,7 @@
 	async function saveTemplate(event: SubmitEvent) {
 		event.preventDefault();
 		message = '';
+		marketError = '';
 		if (problem) {
 			message = problem;
 			attempt++;
@@ -203,6 +215,9 @@
 		</Field>
 		<Field label="What the team sees">
 			{#snippet children(a)}<input class="input" bind:value={draft.label} {...a.input} data-testid="wa-label" />{/snippet}
+		</Field>
+		<Field label="For" error={marketError || undefined}>
+			{#snippet children(a)}<Select value={draft.market ?? 'both'} options={templateMarketOptions()} onValueChange={(v) => ((draft.market = v as TemplateMarket), (marketError = ''))} {...a.kit} testid="wa-market" />{/snippet}
 		</Field>
 		<Field label="What it says" hint="For the team's eyes: the wording WhatsApp approved. An empty first name is sent as “there”." width="full">
 			{#snippet children(a)}<CodeEditor bind:this={says} bind:value={draft.preview} label="What it says" rows={3} maxlength={1024} codes={WHATSAPP_CODE_NAMES} {...a.input} testid="wa-preview" />{/snippet}

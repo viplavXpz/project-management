@@ -15,6 +15,7 @@
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { isDirty, snapshot } from './dirty';
 	import { fromRow, MAX_REMINDERS, newRow, rowProblem, toRow, UNITS, whatsappLine, type ReminderRow, type Unit } from './reminders';
+	import { BOTH_ONLY, TEMPLATE_MUST_BE_BOTH } from '../followups';
 	import UnitBox from './UnitBox.svelte';
 
 	type Settings = components['schemas']['MeetingReminderSettings'];
@@ -55,8 +56,21 @@
 	});
 
 	const usualTemplate = $derived(templates.find((t) => t.name === 'Meeting reminder')?.id ?? templates[0]?.id ?? '');
+	// Reminders go to leads of both markets (22 Dec 2026): only email templates marked Both are
+	// offered. Each template's market comes from the email templates (absent: both).
+	let markets = $state<Record<string, string>>({});
+	$effect(() => {
+		void api(fetch, '/api/sales/email/templates')
+			.then(async (r) => {
+				if (!r.ok) return;
+				const rows = (await r.json()) as { id: string; market?: string | null }[];
+				markets = Object.fromEntries(rows.map((t) => [t.id, t.market ?? 'both']));
+			})
+			.catch(() => {});
+	});
+	const both = (id: string) => (markets[id] ?? 'both') === 'both';
 	const templateOptions = (chosen: string) => {
-		const options = templates.map((t) => ({ value: t.id, label: t.name }));
+		const options = templates.filter((t) => both(t.id) || t.id === chosen).map((t) => ({ value: t.id, label: both(t.id) ? t.name : `${t.name} (one market only)` }));
 		return chosen && !templates.some((t) => t.id === chosen) ? [...options, { value: chosen, label: 'A template that is switched off' }] : options;
 	};
 
@@ -74,7 +88,7 @@
 		const result = await mutator.run<Settings>(() => sendJson(fetch, 'PUT', '/api/sales/settings/meeting-reminders', body), {
 			done: 'Meeting reminders saved',
 			invalidate: false,
-			messages: { unknown_template: 'Choose an email template from the list.', too_many_reminders: `Up to ${MAX_REMINDERS} reminders.` },
+			messages: { unknown_template: 'Choose an email template from the list.', template_must_be_both: TEMPLATE_MUST_BE_BOTH, too_many_reminders: `Up to ${MAX_REMINDERS} reminders.` },
 			onOk: (data) => {
 				if (data) show(data);
 				saved = true;
@@ -89,7 +103,7 @@
 		<p class="muted">These settings could not be loaded. Reload the page.</p>
 	{:else if baseline !== null}
 		<form onsubmit={save} novalidate>
-			<p class="muted">When a meeting is booked, the lead gets these before it. Times are the lead's own. A reminder whose time has already passed is not sent. Reps are not sent anything: the meeting is in their calendar.</p>
+			<p class="muted">When a meeting is booked, the lead gets these before it. Times are the lead's own. A reminder whose time has already passed is not sent. Reps are not sent anything: the meeting is in their calendar. {BOTH_ONLY}</p>
 			{#if whatsappLine(whatsapp)}<p class="muted" role="status" data-testid="reminder-whatsapp">{whatsappLine(whatsapp)}</p>{/if}
 			<FormMessage {message} />
 			{#if rows.length === 0}<EmptyState line="No reminders. Leads are not reminded of meetings." />{/if}

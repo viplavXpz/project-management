@@ -22,6 +22,11 @@ export type PersonRef = {
 	company_name: string | null;
 	do_not_contact: boolean;
 	whatsapp_opt_out: boolean;
+	/** The lead's zone and, outside calling hours, when a call may go (the server's, on the
+	 *  lead's detail), for the calling-hours question (`askCallingHours`). `calls_from` missing:
+	 *  not known here, so the lead is read first. */
+	zone?: string | null;
+	calls_from?: string | null;
 };
 
 /** One of the person's numbers. */

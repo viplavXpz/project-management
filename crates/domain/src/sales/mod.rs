@@ -5,6 +5,7 @@
 pub mod ids;
 pub mod inbox;
 pub mod live;
+pub mod market;
 pub mod phone;
 pub mod reminders;
 pub mod settings;

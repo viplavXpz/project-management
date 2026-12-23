@@ -1,3 +1,5 @@
+import type { Market } from '../market';
+
 /** What the imports API sends (lane F). Mirrors the `ImportPreview`, `ImportView` and related
  *  schemas of the API contract. */
 
@@ -62,6 +64,8 @@ export interface ImportPreview {
 	problems: string[];
 	suggested_list_name: string;
 	file_name: string | null;
+	/** An Apollo list's market, from its leads' countries; null for a sheet. */
+	suggested_market?: Market | null;
 }
 
 export interface ImportRecount {
@@ -80,6 +84,11 @@ export interface ImportView {
 	source: 'sheet' | 'apollo';
 	state: 'running' | 'done' | 'failed' | 'undone';
 	list_name: string | null;
+	/** The import's list (for "See them"); older servers do not send it. */
+	list_id?: string | null;
+	/** The list's market, and the leads whose number or country does not fit it. */
+	market?: Market | null;
+	market_misfits?: number | null;
 	file_name: string | null;
 	total: number;
 	done: number;
@@ -118,6 +127,8 @@ export interface ReviewPerson {
 	status: string;
 	company_name: string | null;
 	phone: string | null;
+	/** The existing lead's market; merged, the lead keeps it. */
+	market?: Market | null;
 }
 
 export interface IncomingRow {
@@ -154,6 +165,9 @@ export interface ListView {
 	called: number;
 	meetings: number;
 	created_at: string;
+	market?: Market | null;
+	/** Leads of the list that are in the other market. */
+	other_market?: number;
 }
 
 export interface ApolloListView {

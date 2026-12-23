@@ -689,6 +689,8 @@ pub struct EmailTemplateChoice {
     /// The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
     /// for one email.
     pub files: Vec<EmailTemplateFile>,
+    /// Which leads it is for (22 Dec 2026); only the lead's market's and both are offered.
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 /// A merge code that has no value for this person (or for the rep), in the portal's words.
@@ -749,7 +751,18 @@ async fn email_view(
         let threads = threads::threads_for(c, id, THREADS_SHOWN).await?;
         let ids: Vec<Uuid> = threads.iter().map(|t| t.id).collect();
         let mut messages = threads::messages_of(c, &ids, MESSAGES_PER_THREAD).await?;
-        let templates = templates::list(c, true).await?;
+        // Only the lead's market's templates and those for both (22 Dec 2026).
+        let lead_market = domain::sales::market::Market::parse(&person.market)
+            .unwrap_or(domain::sales::market::Market::India);
+        let templates: Vec<_> = templates::list(c, true)
+            .await?
+            .into_iter()
+            .filter(|t| {
+                domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead_market)
+            })
+            .collect();
         let ids: Vec<Uuid> = templates.iter().map(|t| t.id).collect();
         let mut files = templates::files_of(c, &ids).await?;
         let vars = merge_vars(c, me, &person, company.as_ref(), row.as_ref(), now).await?;
@@ -815,6 +828,8 @@ async fn email_view(
                             .extract_if(.., |f| f.template_id == t.id)
                             .map(EmailTemplateFile::from)
                             .collect(),
+                        market: domain::sales::market::TemplateMarket::parse(&t.market)
+                            .unwrap_or_default(),
                     }
                 })
                 .collect(),
@@ -1058,6 +1073,19 @@ async fn deliver(
         };
         if let Some(code) = person_block(&p) {
             return Ok(Before::Refuse(code));
+        }
+        // A template for the other market is not this lead's to send (22 Dec 2026), as on
+        // WhatsApp.
+        if let Some(t) = out.template {
+            let lead = domain::sales::market::Market::parse(&p.market)
+                .unwrap_or(domain::sales::market::Market::India);
+            if templates::get(c, t).await?.is_some_and(|t| {
+                !domain::sales::market::TemplateMarket::parse(&t.market)
+                    .unwrap_or_default()
+                    .offers(lead)
+            }) {
+                return Err(ApiError::Unprocessable("template_not_for_market"));
+            }
         }
         let row = connections::get(c, me).await?;
         if let Some(code) = connection_block(state, row.as_ref()) {
@@ -1436,7 +1464,8 @@ async fn fill_for_send(
 /// `422`: `invalid_subject`, `invalid_body`, `unknown_attachment`, `files_too_large`,
 /// `empty_merge_field` (a code with no value for this person and no fallback; `field`, `label`
 /// and `message` say which), `invalid_link` (a `[words](address)` of the message without words
-/// or without a full `http`/`https` address; `message` says which).
+/// or without a full `http`/`https` address; `message` says which), `template_not_for_market`
+/// (`template_id` is a template for the other market than the lead's).
 #[utoipa::path(
     post, path = "/api/sales/email/{person_id}/send", tag = "sales",
     security(("session" = [])),
@@ -1538,6 +1567,8 @@ pub struct EmailTemplateOut {
     /// Its files, in the order they were added (17 Dec: the brochure is the "Brochure"
     /// template's PDF).
     pub files: Vec<EmailTemplateFile>,
+    /// India, International or both (22 Dec 2026).
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1556,6 +1587,9 @@ pub struct EmailTemplateIn {
     /// Ticking it unticks any other.
     #[serde(default)]
     pub for_follow_ups: bool,
+    /// India, International or both (the default).
+    #[serde(default)]
+    pub market: domain::sales::market::TemplateMarket,
 }
 
 fn yes() -> bool {
@@ -1585,6 +1619,7 @@ async fn templates_out(c: &mut sqlx::PgConnection) -> Result<Vec<EmailTemplateOu
             body: t.body,
             for_follow_ups: t.for_follow_ups,
             active: t.active,
+            market: domain::sales::market::TemplateMarket::parse(&t.market).unwrap_or_default(),
         })
         .collect())
 }
@@ -1622,17 +1657,22 @@ async fn list_templates(
     put, path = "/api/sales/email/templates", tag = "sales",
     security(("session" = [])),
     request_body = EmailTemplatesBody,
-    responses((status = 200, body = Vec<EmailTemplateOut>), (status = 404), (status = 409), (status = 422))
+    responses(
+        (status = 200, body = Vec<EmailTemplateOut>),
+        (status = 404),
+        (status = 409),
+        (status = 422, description = "too_many_templates | invalid_template | template_in_use (a meeting reminders' template narrowed to one market; `setting` says which)")
+    )
 )]
 async fn save_templates(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<EmailTemplatesBody>, JsonRejection>,
-) -> Result<Json<Vec<EmailTemplateOut>>, ApiError> {
+) -> Result<Json<Vec<EmailTemplateOut>>, super::people::Fail> {
     user.require(Cap::SalesSettings)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.templates.len() > 50 {
-        return Err(ApiError::Unprocessable("too_many_templates"));
+        return Err(ApiError::Unprocessable("too_many_templates").into());
     }
     for t in &body.templates {
         let name = t.name.trim();
@@ -1641,13 +1681,42 @@ async fn save_templates(
             || t.subject.chars().count() > SUBJECT_MAX_CHARS
             || t.body.chars().count() > BODY_MAX_CHARS
         {
-            return Err(ApiError::Unprocessable("invalid_template"));
+            return Err(ApiError::Unprocessable("invalid_template").into());
         }
     }
     let me = user.0.user_id;
     let now = state.clock.now();
     let studio = user.0.studio_id;
     let out = with_user(&state.db, me, async |c| {
+        // The meeting reminders' email templates go to every lead: they stay for both markets
+        // (22 Dec 2026).
+        let schedule =
+            db::sales::settings::get::<domain::sales::reminders::ScheduleKey>(c, studio).await?;
+        let all = templates::list(c, false).await?;
+        let usual = all
+            .iter()
+            .find(|t| t.name == domain::sales::reminders::EMAIL_TEMPLATE_NAME)
+            .map(|t| t.id);
+        // In use: a reminder that is on and goes by email.
+        let in_use: Vec<Uuid> = schedule
+            .reminders
+            .iter()
+            .filter(|r| r.on && r.email)
+            .filter_map(|r| r.email_template_id.or(usual))
+            .collect();
+        for t in &body.templates {
+            let Some(id) = t.id else { continue };
+            if t.market == domain::sales::market::TemplateMarket::Both || !in_use.contains(&id) {
+                continue;
+            }
+            if all
+                .iter()
+                .find(|x| x.id == id)
+                .is_some_and(|x| x.market != t.market.as_str())
+            {
+                return Err(super::markets::template_in_use("meeting_reminders"));
+            }
+        }
         for t in &body.templates {
             let saved = templates::save(
                 c,
@@ -1659,18 +1728,19 @@ async fn save_templates(
                     body: &t.body,
                     active: t.active,
                     for_follow_ups: t.for_follow_ups,
+                    market: t.market.as_str(),
                 },
                 now,
             )
             .await;
             match saved {
                 Ok(Some(_)) => {}
-                Ok(None) => return Err(ApiError::NotFound),
-                Err(e) if is_unique(&e) => return Err(ApiError::Conflict("name_taken")),
+                Ok(None) => return Err(ApiError::NotFound.into()),
+                Err(e) if is_unique(&e) => return Err(ApiError::Conflict("name_taken").into()),
                 Err(e) => return Err(e.into()),
             }
         }
-        templates_out(c).await
+        Ok(templates_out(c).await?)
     })
     .await?;
     Ok(Json(out))
@@ -1965,6 +2035,8 @@ pub struct MeetingTeamMember {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct MeetingList {
+    /// The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
+    /// Canadian or Australian number, else the country's (the lead's or its number's) main zone.
     pub person_time_zone: Option<String>,
     pub meetings: Vec<MeetingOut>,
     /// Colleagues who can be invited (the sales team, without the caller).
@@ -2316,8 +2388,20 @@ async fn list_meetings(
                 .unwrap_or_else(|| "Asia/Kolkata".into());
             out.push(meeting_out(m, me, &person, &name, &zone, &due));
         }
+        // The lead's own zone by Today's rule (the area code of a US number settles it), for
+        // the warning outside 08:00 to 20:00 their time.
+        let main = people::phones(c, person_id)
+            .await?
+            .into_iter()
+            .find(|ph| ph.is_main)
+            .map(|ph| ph.e164);
+        let theirs = domain::sales::day::lead_zone(
+            person.time_zone.as_deref(),
+            person.country.as_deref(),
+            main.as_deref(),
+        );
         Ok::<_, ApiError>(MeetingList {
-            person_time_zone: person.time_zone.clone(),
+            person_time_zone: Some(theirs.name().to_string()),
             meetings: out,
             team: reps
                 .iter()

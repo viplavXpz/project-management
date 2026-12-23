@@ -1,4 +1,98 @@
 /** Words and checks for a rep's day settings. */
+import { marketLabel, marketOfCountry, type Market } from '../market';
+
+/** The dialog's Market choice: nothing chosen yet, a market, or none (no hand-out). */
+export type MarketChoice = Market | 'none' | '';
+
+/** Where the choice starts: the saved market; the sales manager and Admins may have none. */
+export function marketChoice(r: { market?: Market | null; is_lead?: boolean }): MarketChoice {
+	return r.market ?? (r.is_lead ? 'none' : '');
+}
+
+/** An SDR must work a market: what Save says, or '' when the choice is fine. */
+export function marketProblem(choice: MarketChoice, isLead: boolean): string {
+	return choice === '' || (choice === 'none' && !isLead) ? "Choose the SDR's market." : '';
+}
+
+/** Lead preferences narrow only within the market: the chosen countries that still fit. */
+export function keepCountries(choice: MarketChoice, countries: string[]): string[] {
+	if (choice !== 'india' && choice !== 'international') return countries;
+	return countries.filter((c) => marketOfCountry(c) === choice);
+}
+
+/** The lists of Lead preferences in the market: those of the other market are dropped. A list
+ *  that cannot be read is kept (the server says no if it must). */
+export function listsInMarket(
+	choice: MarketChoice,
+	ids: string[],
+	lists: { id: string; name?: string | null; market?: Market | null }[]
+): { kept: string[]; dropped: string[] } {
+	if (choice !== 'india' && choice !== 'international') return { kept: ids, dropped: [] };
+	const kept: string[] = [];
+	const dropped: string[] = [];
+	for (const id of ids) {
+		const l = lists.find((x) => x.id === id);
+		if (l?.market && l.market !== choice) dropped.push(l.name || 'A list');
+		else kept.push(id);
+	}
+	return { kept, dropped };
+}
+
+const listOf = (names: string[]) => (names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** What the dialog says of saved Lead preferences outside the SDR's market, the market unchanged:
+ *  kept as they were. A country can be removed in the picker; a list has no control here, so it
+ *  is only said to be kept. "United Arab Emirates is outside India: kept as it was. Remove it if
+ *  it's no longer needed." */
+export function outsideText(countries: string[], lists: string[], choice: MarketChoice): string {
+	if (choice !== 'india' && choice !== 'international') return '';
+	const out: string[] = [];
+	const m = marketLabel(choice);
+	if (countries.length === 1) out.push(`${countries[0]} is outside ${m}: kept as it was. Remove it if it's no longer needed.`);
+	else if (countries.length > 1) out.push(`${listOf(countries)} are outside ${m}: kept as they were. Remove them if they're no longer needed.`);
+	if (lists.length === 1) out.push(`The list ${lists[0]} is outside ${m}: kept as it was.`);
+	else if (lists.length > 1) out.push(`The lists ${listOf(lists)} are outside ${m}: kept as they were.`);
+	return out.join(' ');
+}
+
+/** A change of market: the chosen countries of the old market are unticked. Back on the saved
+ *  market, the saved ones come back. */
+export function switchMarket(
+	saved: Market | null | undefined,
+	choice: MarketChoice,
+	savedCountries: string[],
+	current: string[]
+): { countries: string[]; removed: string[] } {
+	if (choice !== 'india' && choice !== 'international') return { countries: current, removed: [] };
+	if (saved === choice) return { countries: [...savedCountries], removed: [] };
+	const countries = keepCountries(choice, current);
+	return { countries, removed: current.filter((c) => !countries.includes(c)) };
+}
+
+/** What the dialog says when a change of market takes Lead preferences out: "Taken out of Lead
+ *  preferences, outside International: India and Hot list." */
+export function takenOutText(names: string[], choice: MarketChoice): string {
+	if (names.length === 0 || (choice !== 'india' && choice !== 'international')) return '';
+	return `Taken out of Lead preferences, outside ${marketLabel(choice)}: ${listOf(names)}.`;
+}
+
+/** The toast after a save; says so when fresh leads went back to the old market's pool. */
+export function daySavedText(name: string, before: Market | null | undefined, returned: number): string {
+	const saved = `${name}'s day saved`;
+	if (returned <= 0 || !before) return saved;
+	const leads = returned === 1 ? '1 fresh lead' : `${returned} fresh leads`;
+	return `${saved}. ${leads} went back to the ${marketLabel(before)} pool.`;
+}
+
+export const DAY_MESSAGES: Record<string, string> = {
+	target_out_of_range: 'The target must be between 1 and 500.',
+	working_days_invalid: 'Choose at least one working day.',
+	time_zone_invalid: 'Use a time zone such as Asia/Kolkata or Europe/London.',
+	away_dates_invalid: 'Each away period must end on or after its first day.',
+	market_required: "Choose the SDR's market.",
+	country_not_in_market: "A country in Lead preferences is not in the SDR's market.",
+	list_not_in_market: "A list in Lead preferences is not in the SDR's market."
+};
 
 export const WEEKDAYS: [number, string, string][] = [
 	[1, 'Mon', 'Monday'],

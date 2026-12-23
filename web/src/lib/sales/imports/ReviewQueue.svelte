@@ -8,10 +8,11 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { closeSafe, decideRow, refusal } from './api';
-	import { closeSafeText, decisionLabel, isMainChoice, n } from './counts';
+	import { marketLabel, type Market } from '../market';
+	import { closeSafeText, decisionLabel, isMainChoice, mergeMarketLine, n } from './counts';
 	import type { Decision, ReviewItem } from './types';
 
-	let { importId, items, open, safeCount = 0 }: {
+	let { importId, items, open, safeCount = 0, market = null }: {
 		importId: string;
 		/** The first rows waiting (the queue is read from the start each time). */
 		items: ReviewItem[];
@@ -19,6 +20,8 @@
 		open: number;
 		/** Rows "Close safe conflicts" would close now. */
 		safeCount?: number;
+		/** The market of the import's list. */
+		market?: Market | null;
 	} = $props();
 
 	let busy = $state(false);
@@ -103,6 +106,7 @@
 		<div class="sides">
 			<div class="side" data-testid="review-incoming">
 				<h3>In the file (row {item.n})</h3>
+				{#if market}<p class="mkt" data-testid="review-list-market">This list: {marketLabel(market)}</p>{/if}
 				<dl>
 					{#each incoming as r (r.label)}
 						<dt>{r.label}</dt>
@@ -113,6 +117,10 @@
 			{#each item.matches as m (m.id)}
 				<div class="side" data-testid="review-match">
 					<h3>Already here</h3>
+					{#if m.market}
+						{@const line = mergeMarketLine(market, m.market)}
+						<p class="mkt" data-testid="review-lead-market">{line.lead}{#if line.keeps}. <strong>{line.keeps}</strong>{/if}</p>
+					{/if}
 					<dl>
 						<dt>Name</dt>
 						<dd><a href={`/sales/people/${m.id}`}>{m.name}</a></dd>
@@ -162,6 +170,10 @@
 	}
 	.why {
 		margin: 0;
+		color: var(--text-2);
+	}
+	.mkt {
+		margin: var(--space-1) 0 0;
 		color: var(--text-2);
 	}
 	.sides {

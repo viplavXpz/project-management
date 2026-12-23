@@ -9,8 +9,8 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { refusal, saveOrder } from './api';
-	import { n } from './counts';
-	import { move } from './order';
+	import ListMarketDialog from './ListMarketDialog.svelte';
+	import { listDetail, move } from './order';
 	import type { ListView } from './types';
 
 	let { lists }: { lists: ListView[] } = $props();
@@ -20,6 +20,8 @@
 	let message = $state('');
 	let busy = $state(false);
 	let announce = $state('');
+	/** The list whose market is being changed. */
+	let changing = $state<ListView | null>(null);
 
 	const shown = $derived.by(() => {
 		const current = order ?? ids;
@@ -68,7 +70,8 @@
 			<ListRow
 				name={l.name}
 				testid="list-row"
-				detail="{n(l.people)} {l.people === 1 ? 'person' : 'people'}, {n(l.unassigned)} waiting for a rep, {n(l.called)} called, {n(l.meetings)} in meetings"
+				detail={listDetail(l)}
+				menu={[{ label: 'Change market…', onselect: () => (changing = l) }]}
 				statusWidth="5.5rem"
 			>
 				{#snippet lead()}<span class="rank">{i + 1}</span>{/snippet}
@@ -87,6 +90,12 @@
 		{#snippet empty()}<EmptyState line="No lists yet. A list is made by an import." />{/snippet}
 	</List>
 </section>
+
+{#if changing}
+	{#key changing.id}
+		<ListMarketDialog list={changing} onclose={() => (changing = null)} />
+	{/key}
+{/if}
 
 <style>
 	.lists {

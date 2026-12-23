@@ -3,12 +3,16 @@
 //! possible (owner's decision, 15 Dec 2026): among the reps who may take a lead, the one with
 //! the fewest people at that company comes first; among equals, the one given the fewest so far
 //! in this run, then the reps' order (so a short pool is split evenly).
+//!
+//! Markets (22 Dec 2026): an SDR only gets fresh leads of their own market, never the other
+//! market's, even when their market has run out.
 
 use std::collections::HashMap;
 
 use uuid::Uuid;
 
 use super::settings::Takes;
+use crate::sales::market::Market;
 
 /// What a rep still needs today, and what they take.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +20,8 @@ pub struct RepNeed {
     pub rep: Uuid,
     pub need: u32,
     pub takes: Takes,
+    /// The SDR's market: they take only its leads.
+    pub market: Market,
 }
 
 /// One person in the unassigned pool, in pool order (list priority, then lead date, then id).
@@ -26,6 +32,7 @@ pub struct PoolLead {
     pub country: Option<String>,
     pub segment: Option<String>,
     pub list: Option<Uuid>,
+    pub market: Market,
 }
 
 /// One hand-out: `person` goes to `rep`.
@@ -44,7 +51,7 @@ pub fn need(target: u32, listed: i64) -> u32 {
 }
 
 /// Share the pool out, a person at a time in pool order. A lead goes only to a rep who still
-/// needs people and takes its country, segment and list; among those, the rep with the fewest
+/// needs people, works its market and takes its country, segment and list; among those, the rep with the fewest
 /// people at the lead's company (`at_company`: the people each rep already has at a company)
 /// comes first.
 pub fn plan(
@@ -74,6 +81,7 @@ pub fn plan(
         let pick = (0..reps.len())
             .filter(|&i| {
                 left[i] > 0
+                    && reps[i].market == lead.market
                     && reps[i].takes.allows(
                         lead.country.as_deref(),
                         lead.segment.as_deref(),
@@ -108,6 +116,7 @@ mod tests {
             country: Some("IN".into()),
             segment: None,
             list: None,
+            market: Market::India,
         }
     }
 
@@ -116,6 +125,7 @@ mod tests {
             rep: Uuid::now_v7(),
             need,
             takes: Takes::default(),
+            market: Market::India,
         }
     }
 
@@ -199,6 +209,34 @@ mod tests {
             shares.iter().map(|s| s.rep).collect::<Vec<_>>(),
             [b.rep, a.rep, b.rep]
         );
+    }
+
+    #[test]
+    fn an_sdr_only_gets_leads_of_their_market() {
+        let mut intl = rep(5);
+        intl.market = Market::International;
+        let india = rep(5);
+        let mut pool: Vec<PoolLead> = (0..4).map(|_| lead(None)).collect();
+        pool[1].market = Market::International;
+        pool[3].market = Market::International;
+        let shares = plan(&[intl.clone(), india.clone()], &pool, &none());
+        let to = |r: &RepNeed| -> Vec<Uuid> {
+            shares
+                .iter()
+                .filter(|s| s.rep == r.rep)
+                .map(|s| s.person)
+                .collect()
+        };
+        assert_eq!(to(&intl), [pool[1].person, pool[3].person]);
+        assert_eq!(to(&india), [pool[0].person, pool[2].person]);
+    }
+
+    #[test]
+    fn no_borrowing_when_a_market_runs_out() {
+        let mut intl = rep(5);
+        intl.market = Market::International;
+        let pool: Vec<PoolLead> = (0..3).map(|_| lead(None)).collect();
+        assert!(plan(std::slice::from_ref(&intl), &pool, &none()).is_empty());
     }
 
     #[test]

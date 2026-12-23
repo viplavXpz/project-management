@@ -30,6 +30,8 @@
 	import { askToClose } from '$lib/ui/unsaved.svelte';
 	import { fetchRefusal } from '$lib/sales/imports/apollo-fetch';
 	import { repZone } from '../rep-zone';
+	import { giveAnyway, otherMarketAsked } from '../other-market';
+	import type { MarketRep } from '../market';
 	import {
 		ADDED_BY_HAND,
 		MAX_NUMBERS,
@@ -97,7 +99,7 @@
 
 	// What the form offers, read when it opens.
 	let waitingOptions = $state<string[]>([]);
-	let reps = $state<{ user_id: string; name: string }[]>([]);
+	let reps = $state<MarketRep[]>([]);
 	let lists = $state<{ id: string; name: string }[]>([]);
 	let sources = $state<string[]>([]);
 	let rates = $state<ApolloRates | null>(null);
@@ -151,7 +153,7 @@
 			sources = (c?.options ?? []).map((o) => o.label).filter((l) => l && l !== 'manual');
 		});
 		if (powers.assign) {
-			void read<{ reps: { user_id: string; name: string }[] }>('/api/sales/reps').then((r) => (reps = r?.reps ?? []));
+			void read<{ reps: MarketRep[] }>('/api/sales/reps').then((r) => (reps = r?.reps ?? []));
 			void read<{ items: { id: string; name: string }[] }>('/api/sales/lists').then((r) => (lists = r?.items ?? []));
 		}
 		if (powers.apollo) void read<ApolloRates>('/api/sales/apollo/rates').then((r) => (rates = r));
@@ -262,7 +264,14 @@
 				},
 				powers
 			);
-			const res = await postJson(fetch, '/api/sales/people', body);
+			let res = await postJson(fetch, '/api/sales/people', body);
+			// The SDR chosen works the other market (or none yet): the server's question, then the
+			// same lead again with the yes. "No" adds nothing and leaves the form as it is.
+			const question = await otherMarketAsked(res);
+			if (question) {
+				if (!(await giveAnyway(question))) return;
+				res = await postJson(fetch, '/api/sales/people', { ...body, other_market_ok: true });
+			}
 			const data = (await res.json().catch(() => ({}))) as { id?: string; code?: string; error?: string; name?: string };
 			if (res.ok && data.id) {
 				// Apollo finds a lead added by hand by its LinkedIn address alone.

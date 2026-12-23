@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type SaveRequest, Saves } from './saves.svelte';
+import { Declined, type SaveRequest, Saves, isDeclined } from './saves.svelte';
 
 type Said = { text: string; how: unknown };
 function setup(refuse: (value: string, n: number) => string | null = () => null) {
@@ -112,5 +112,31 @@ describe('Saves', () => {
 		};
 		await saves.save(r);
 		expect(said[0].text).toContain('could not be saved');
+	});
+});
+
+describe('a save called off', () => {
+	it('goes back quietly: no error, no toast', async () => {
+		const said: { text: string }[] = [];
+		const saves = new Saves((text) => void said.push({ text }));
+		const screen = { value: 'Ravi Rep' };
+		const ok = await saves.save({
+			key: 'p1:owner',
+			label: 'Rep',
+			before: 'Ravi Rep',
+			after: 'Rina Rep',
+			show: 'Rina Rep',
+			apply: (v) => void (screen.value = v),
+			write: async () => {
+				throw new Declined();
+			}
+		});
+		expect(ok).toBe(false);
+		expect(screen.value).toBe('Ravi Rep');
+		expect(said).toEqual([]);
+		expect(saves.errors['p1:owner']).toBeUndefined();
+		expect(saves.isPending('p1:owner')).toBe(false);
+		expect(isDeclined(new Error('no'))).toBe(false);
+		expect(isDeclined({ declined: true })).toBe(true);
 	});
 });

@@ -13,6 +13,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
         &["patch", "delete"],
     ),
     ("/api/sales/people/{id}/status", &["post"]),
+    // Markets (22 Dec 2026): the sales manager changes a lead's market.
+    ("/api/sales/people/{id}/market", &["post"]),
     ("/api/sales/people/{id}/timeline", &["get"]),
     ("/api/sales/people/{id}/notes", &["post"]),
     // Laid by the foundation (contract C5.1).

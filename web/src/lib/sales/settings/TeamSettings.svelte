@@ -24,12 +24,14 @@
 	import { repLine } from '../day/repday';
 	import type { RepView, TeamMember } from '../day/types';
 	import { NOBODY, closerBody, closerOptions } from '../followups';
+	import { marketLabel } from '../market';
 	import { closerLine, refusedLine, roleLine, splitTeam, takesLine } from './team-settings';
 
 	interface FollowUps {
 		later_today_hours: number;
 		whatsapp_template: string;
 		closer_id: string | null;
+		international_closer_id?: string | null;
 	}
 
 	let people = $state<TeamMember[]>([]);
@@ -45,9 +47,7 @@
 	const split = $derived(splitTeam(people));
 	const canPeople = $derived(!!page.data.me?.studio_caps?.includes('users.manage'));
 	const canTeam = $derived(!!page.data.me?.sales_caps?.includes('sales.see_all'));
-	const closerName = $derived(
-		followUps ? (followUps.closer_id ? (people.find((p) => p.user_id === followUps!.closer_id)?.name ?? 'someone in sales') : null) : undefined
-	);
+	const nameOf = (id: string | null | undefined) => (id ? (people.find((p) => p.user_id === id)?.name ?? 'someone in sales') : null);
 	let repTable = $state<{ edit: (r: RepView) => void }>();
 
 	async function loadPeople() {
@@ -136,16 +136,22 @@
 	// Who closes deals after a meeting: its own small dialog, saved at once.
 	let closerOpen = $state(false);
 	let closerChoice = $state(NOBODY);
+	let abroadCloserChoice = $state(NOBODY);
 	let closerMessage = $state('');
 	function openCloser() {
 		closerChoice = followUps?.closer_id ?? NOBODY;
+		abroadCloserChoice = followUps?.international_closer_id ?? NOBODY;
 		closerMessage = '';
 		closerOpen = true;
 	}
 	async function saveCloser(e: SubmitEvent) {
 		e.preventDefault();
 		if (!followUps) return;
-		const body = { ...followUps, closer_id: closerBody(closerChoice) };
+		const body = {
+			...followUps,
+			closer_id: closerBody(closerChoice),
+			international_closer_id: closerBody(abroadCloserChoice)
+		};
 		const result = await mutator.run<FollowUps>(() => sendJson(fetch, 'PUT', '/api/sales/settings/follow-ups', body), {
 			done: 'Closer saved',
 			invalidate: false,
@@ -165,9 +171,9 @@
 		Roles are changed in
 		{#if canPeople}<a href="/settings/people">Settings &gt; Staff</a>{:else}Settings &gt; Staff{/if}.
 	</p>
-	{#if closerName !== undefined}
+	{#if followUps}
 		<p class="help closer" data-testid="team-closer">
-			<span>{closerLine(closerName)}</span>
+			<span>{closerLine(nameOf(followUps.closer_id), nameOf(followUps.international_closer_id))}</span>
 			<button type="button" class="btn quiet small" onclick={openCloser} data-testid="team-closer-change">Change…</button>
 		</p>
 	{/if}
@@ -179,7 +185,8 @@
 				{#snippet detail()}
 					<span class="detail">
 						<span>{roleLine(p)}{p.email ? ` · ${p.email}` : ''}</span>
-						{#if rep}<span class="day" data-testid="team-day">{repLine(rep)}{rep.away.length ? ` · away ${rep.away.length === 1 ? 'once' : `${rep.away.length} times`}` : ''}</span>{/if}
+						{#if rep}<span class="day" data-testid="team-day">{rep.market ? `${marketLabel(rep.market)} · ` : ''}{repLine(rep)}{rep.away.length ? ` · away ${rep.away.length === 1 ? 'once' : `${rep.away.length} times`}` : ''}</span>{/if}
+						{#if rep && !rep.is_lead && !rep.market}<span class="no-market" data-testid="no-market">No market: no hand-out</span>{/if}
 						{#if refused?.id === p.user_id}
 							<span class="refused" role="alert" data-testid="takes-leads-refused">
 								{refused.text}
@@ -226,8 +233,9 @@
 <Dialog bind:open={closerOpen} title="Who closes deals after a meeting">
 	<form class="ui-form" onsubmit={saveCloser} novalidate>
 		<FormMessage message={closerMessage} />
-		<Select bind:value={closerChoice} label="Closes deals after a meeting" options={closerOptions(reps)} testid="follow-up-closer" />
-		<p class="help">At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit. A change applies from the next time a lead reaches “Discovery call done”.</p>
+		<Select bind:value={closerChoice} label="Closer for India" options={closerOptions(reps)} testid="follow-up-closer" />
+		<Select bind:value={abroadCloserChoice} label="Closer for International" options={closerOptions(reps)} testid="follow-up-closer-international" />
+		<p class="help">At “Discovery call done”, the lead and their company go to the closer of the lead's market. One person may be both. Who booked the meeting stays on the lead and keeps the credit. A change applies from the next time a lead reaches “Discovery call done”.</p>
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (closerOpen = false)}>Cancel</button>
 			<button type="submit" class="btn primary" data-testid="closer-save">Save</button>
@@ -258,6 +266,10 @@
 	.day {
 		font: var(--t-tiny);
 		color: var(--text-2);
+	}
+	.no-market {
+		color: var(--warning);
+		white-space: normal;
 	}
 	.refused {
 		display: flex;

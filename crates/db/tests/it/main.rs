@@ -35,6 +35,7 @@ mod rolling_release;
 mod rounds;
 // Sales CRM
 mod brochure_template;
+mod markets_upgrade;
 mod one_company;
 mod one_role;
 mod sales_core;

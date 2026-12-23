@@ -1,5 +1,6 @@
 /** The Numbers page: the cuts, the columns and the query. Pure, so it is tested without a page. */
 import type { components } from '$lib/api/schema';
+import type { ReportSection } from '../market';
 
 export type NumbersResponse = components['schemas']['NumbersResponse'];
 export type NumbersRow = components['schemas']['NumbersRow'];
@@ -32,9 +33,10 @@ export function groupName(by: By): string {
 }
 
 /** The query string of the page and of its CSV (the same filters). */
-export function query(f: { from: string; to: string; by: By; repId?: string }): string {
+export function query(f: { from: string; to: string; by: By; repId?: string; market?: string }): string {
 	const q = new URLSearchParams({ from: f.from, to: f.to, by: f.by });
 	if (f.repId) q.set('rep_id', f.repId);
+	if (f.market) q.set('market', f.market);
 	return q.toString();
 }
 
@@ -172,3 +174,37 @@ export function presetOf(from: string, to: string, today: string): Preset | null
 		return r.from === from && r.to === to;
 	}) ?? null;
 }
+
+// ---- Markets (22 Dec 2026) ----
+
+export type NumbersSection = components['schemas']['NumbersSection'];
+
+/** The rows under a heading: one group per market section, in the server's order, then any row in
+ *  no section. With no sections, one group with no heading. */
+export function rowGroups(rows: NumbersRow[], sections: NumbersSection[]): { section: NumbersSection | null; rows: NumbersRow[] }[] {
+	if (sections.length === 0) return [{ section: null, rows }];
+	// Each section lists its own rows: a rep's numbers on that market's leads (a rep who worked
+	// both markets is in both). An older server sends only the keys: the rep's whole row.
+	const out: { section: NumbersSection | null; rows: NumbersRow[] }[] = sections.map((section) => {
+		if (section.rows?.length) return { section, rows: section.rows };
+		const keys = new Set(section.keys);
+		return { section, rows: rows.filter((r) => keys.has(r.key)) };
+	});
+	const listed = new Set(sections.flatMap((s) => s.keys));
+	const rest = rows.filter((r) => !listed.has(r.key));
+	if (rest.length) out.push({ section: null, rows: rest });
+	return out;
+}
+
+/** "7 Dec", or "7 Dec to 13 Dec". */
+export function daysLabel(from: string, to: string): string {
+	return from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`;
+}
+
+/** The sections of the sales manager's WhatsApp report, on any team view (by rep, week, list,
+ *  segment or country), each row named as the table names it ("Week of 7 Dec"). */
+export function reportSections(rows: NumbersRow[], sections: NumbersSection[], by?: By): ReportSection[] {
+	const named = (r: NumbersRow) => (by ? { ...r, label: rowLabel(by, r) } : r);
+	return rowGroups(rows, sections).flatMap((g) => (g.section ? [{ label: g.section.label, rows: g.rows.map(named), totals: g.section.totals }] : []));
+}
+

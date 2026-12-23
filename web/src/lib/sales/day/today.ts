@@ -1,6 +1,7 @@
 /** Words of the Today page (design §7.1). */
 import { dayAndClock } from '$lib/format';
 import { localTime } from '../people/local-time';
+import { zonedToday } from '../rep-zone';
 
 /** "18 of 50 called today"; at the target, "50 of 50 called today. Target reached." */
 export function headerLine(called: number, target: number): string {
@@ -14,16 +15,93 @@ export function viewingLine(name: string): string {
 	return `You are viewing ${first}'s day`;
 }
 
+/** What a row of Today says about its next step and its calling hours. */
+export interface RowAction {
+	follow_up_on?: string | null;
+	follow_up_action?: string | null;
+	replied_on?: string | null;
+	/** Outside the lead's calling hours: when they may next be called (an instant). */
+	calls_from?: string | null;
+}
+
+/** When a row is looked at: the rep's calendar day (for "is the next action due") and the instant. */
+export interface At {
+	day: string;
+	now: number;
+}
+
+/** Now, by the browser's clock (the rep's day when the caller knows it better). */
+export function atNow(day?: string, now: number = Date.now()): At {
+	return { day: day ?? new Date(now).toISOString().slice(0, 10), now };
+}
+
+/** A Today row's main button (CRM feedback, 14 Dec): a reply is answered where it came, a due
+ *  Email or WhatsApp next action is written, anything else is a Call. */
+export function actionLabel(row: RowAction, day: string): 'Call' | 'Email' | 'WhatsApp' {
+	if (row.replied_on === 'whatsapp') return 'WhatsApp';
+	if (row.replied_on === 'email') return 'Email';
+	const due = !!row.follow_up_on && row.follow_up_on <= day;
+	if (due && row.follow_up_action === 'email') return 'Email';
+	if (due && row.follow_up_action === 'whatsapp') return 'WhatsApp';
+	return 'Call';
+}
+
+/** Held back for the lead's calling hours: only a row whose action is a Call, and only until its
+ *  `calls_from` passes. A reply, an Email or a WhatsApp is never held. */
+export function isHeld(row: RowAction, at: At): boolean {
+	if (!row.calls_from) return false;
+	const from = Date.parse(row.calls_from);
+	if (!Number.isFinite(from) || from <= at.now) return false;
+	return actionLabel(row, at.day) === 'Call';
+}
+
+/** The first moment a held row wakes up (its `calls_from`), or null when none is held. */
+export function nextWake(rows: Iterable<RowAction & { done?: boolean }>, at: At): string | null {
+	let first: string | null = null;
+	for (const r of rows) {
+		if (r.done || !isHeld(r, at)) continue;
+		if (first === null || Date.parse(r.calls_from!) < Date.parse(first)) first = r.calls_from!;
+	}
+	return first;
+}
+
+/** When the calls that are held can start, in the rep's clock: "No one else can be called now.
+ *  Next calls from 14:30 your time." (`all`: nobody on the list can be called yet, "No one can be
+ *  called now."). "09:00 tomorrow" when it is the rep's next day. */
+export function heldLine(callsFrom: string, zone: string, now: Date = new Date(), all = false): string {
+	const at = new Date(callsFrom);
+	const time = localTime(zone, at);
+	let tomorrow = false;
+	try {
+		tomorrow = zonedToday(zone, at) > zonedToday(zone, now);
+	} catch {
+		tomorrow = false;
+	}
+	const when = time ? ` Next calls from ${time}${tomorrow ? ' tomorrow' : ''} your time.` : '';
+	return `${all ? 'No one can be called now.' : 'No one else can be called now.'}${when}`;
+}
+
 type Listed = {
-	sections: { total: number; items: { person_id: string }[] }[];
+	sections: { total: number; items: ({ person_id: string } & RowAction)[] }[];
 	target: number;
 	called_today?: number;
 };
 
-/** The first person to call ("Start calling"), or null when the day is empty. */
-export function firstPerson(today: Listed): string | null {
-	for (const s of today.sections) if (s.items.length) return s.items[0].person_id;
+/** The first person to call ("Start calling"), or null when the day is empty. A row held back
+ *  for the lead's calling hours is skipped. */
+export function firstPerson(today: Listed, at: At = atNow()): string | null {
+	for (const s of today.sections) {
+		const open = s.items.find((i) => !isHeld(i, at));
+		if (open) return open.person_id;
+	}
 	return null;
+}
+
+/** A reason without the "calls from 14:30 your time" a held row ends with, and that part. */
+export function splitCalls(reason: string): { rest: string; calls: string } {
+	const calls = /calls from [^·]*?your time/.exec(reason)?.[0] ?? '';
+	const rest = calls ? reason.replace(/\s*·?\s*calls from [^·]*?your time/, '').replace(/^\s*·\s*/, '').trim() : reason;
+	return { rest, calls };
 }
 
 /** Fewer people listed (not yet called) plus already called today than the target: time to ask
@@ -147,8 +225,8 @@ export function doneLine(d: { status_label?: string | null; follow_up_on?: strin
 
 /** The first person in the queue other than `current`: where Save and next goes after an outcome
  *  logged by hand (the server only says "next" for the wrap-up of a call). */
-export function nextAfter(today: { sections: { items: { person_id: string }[] }[] }, current: string): string | null {
-	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current) return i.person_id;
+export function nextAfter(today: { sections: { items: ({ person_id: string } & RowAction)[] }[] }, current: string, at: At = atNow()): string | null {
+	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current && !isHeld(i, at)) return i.person_id;
 	return null;
 }
 
@@ -175,7 +253,7 @@ function bareReason(reason: string): string {
 /** The column that says when: "2 days late", "Today", "3:30 pm". Empty for a lead nobody has
  *  called ("new" repeats the heading) and for a try (the detail says "try 2 of 5"). */
 export function rowDate(reason: string): string {
-	const r = bareReason(reason);
+	const r = splitCalls(bareReason(reason)).rest;
 	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r) || r.startsWith('Replied ')) return '';
 	return r === 'today' ? 'Today' : r;
 }
@@ -187,7 +265,7 @@ export function rowDate(reason: string): string {
  * working hours says so. Nothing is invented: what is not known is left out.
  */
 export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()): string {
-	const reason = bareReason(row.reason);
+	const { rest: reason, calls } = splitCalls(bareReason(row.reason));
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(reason);
 	const fresh = reason === 'new';
 	const mine = localTime(repZone, now);
@@ -195,7 +273,7 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		? `${row.local_time} their time${row.inside_hours ? '' : ', outside working hours'}`
 		: '';
 	const note = lastNoteLine(row.last_note, 90);
-	const covering = COVERING.exec(row.reason)?.[1] ?? '';
+	const covering = splitCalls(COVERING.exec(row.reason)?.[1] ?? '').rest;
 	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
 	const replied = reason.startsWith('Replied ') ? reason : '';
 	const parts = replied
@@ -203,7 +281,7 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
-	return parts.filter(Boolean).join(' · ');
+	return [calls, ...parts].filter(Boolean).join(' · ');
 }
 
 /** Whether Today asks for fresh leads when it opens: a rep who takes leads and whose day is short,

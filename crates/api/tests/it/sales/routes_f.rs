@@ -22,6 +22,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/lists", &["get"]),
     ("/api/sales/lists/order", &["put"]),
     ("/api/sales/lists/{id}", &["patch"]),
+    // Markets (22 Dec 2026): a list's market, and its leads with it.
+    ("/api/sales/lists/{id}/market", &["post"]),
 ];
 
 /// (method, path template) that answer without a session (provider callbacks).

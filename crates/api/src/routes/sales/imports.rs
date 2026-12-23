@@ -111,6 +111,10 @@ pub struct ImportPreview {
     pub problems: Vec<String>,
     pub suggested_list_name: String,
     pub file_name: Option<String>,
+    /// The list's market as the leads' countries suggest it (an Apollo list: India when every
+    /// country known is India, else International); null for a sheet, whose market must be
+    /// chosen (22 Dec 2026).
+    pub suggested_market: Option<domain::sales::market::Market>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -132,6 +136,9 @@ pub struct ImportRecount {
 pub struct StartBody {
     pub token: Uuid,
     pub list_name: Option<String>,
+    /// The list's market: required (`422 market_required`). An existing list keeps its own; one
+    /// of the other market is `422 list_in_other_market`.
+    pub market: Option<domain::sales::market::Market>,
     pub mapping: Option<Vec<Option<Target>>>,
     #[serde(default)]
     pub keep_without_number: bool,
@@ -150,6 +157,8 @@ pub struct ImportView {
     /// `running`, `done`, `failed` or `undone`.
     pub state: String,
     pub list_name: Option<String>,
+    /// The import's list: Leads filtered by it (with "Fits its market: No") show its misfits.
+    pub list_id: Option<Uuid>,
     pub file_name: Option<String>,
     pub total: i32,
     pub done: i32,
@@ -170,6 +179,11 @@ pub struct ImportView {
     /// What the import did, in plain sentences (one import only; empty in the list).
     #[serde(default)]
     pub summary: Vec<String>,
+    /// The list's market (one import only).
+    pub market: Option<domain::sales::market::Market>,
+    /// Leads of the import whose number or country does not fit the list's market: flagged,
+    /// never moved (one import only; Leads, "Fits its market: No", lists them).
+    pub market_misfits: Option<i64>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -241,6 +255,8 @@ pub struct ReviewPerson {
     pub status_label: String,
     pub company_name: Option<String>,
     pub phone: Option<String>,
+    /// The lead's market; merged, it keeps it (22 Dec 2026).
+    pub market: Option<domain::sales::market::Market>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -261,6 +277,9 @@ pub struct ReviewItemView {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ReviewPage {
     pub items: Vec<ReviewItemView>,
+    /// The import's list's market: the incoming rows', shown beside each lead's own on the merge
+    /// screen (22 Dec 2026).
+    pub market: Option<domain::sales::market::Market>,
     pub next_cursor: Option<i32>,
     /// Rows "Close safe conflicts" would close now (see [`review_close_safe`]).
     pub safe_count: i64,
@@ -307,6 +326,10 @@ pub struct ListView {
     pub called: i64,
     pub meetings: i64,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// The list's market (22 Dec 2026): its new leads arrive in it.
+    pub market: domain::sales::market::Market,
+    /// Leads in the list of the other market.
+    pub other_market: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -335,6 +358,7 @@ fn view(job: &ImportJob, review_open: i64) -> ImportView {
         source: job.source.clone(),
         state: job.state.clone(),
         list_name: job.list_name.clone(),
+        list_id: job.list_id,
         file_name: job.file_name.clone(),
         total: job.total,
         done: job.done,
@@ -350,6 +374,8 @@ fn view(job: &ImportJob, review_open: i64) -> ImportView {
         error: job.error.clone(),
         undo: None,
         summary: vec![],
+        market: None,
+        market_misfits: None,
     }
 }
 
@@ -811,6 +837,7 @@ async fn preview_file(
         problems,
         suggested_list_name: import_list_name(false, None, None, Some(&file_stem(&file_name))),
         file_name: Some(file_name),
+        suggested_market: None,
     })
 }
 
@@ -843,7 +870,7 @@ async fn preview_apollo(
     })
     .await?;
     let staged = stage_apollo(state, uid, studio, job_id, &list_id).await;
-    let total = match staged {
+    let (total, suggested_market) = match staged {
         Ok(t) => t,
         Err(e) => {
             with_user(&state.db, uid, async |c| {
@@ -869,17 +896,19 @@ async fn preview_apollo(
         problems,
         suggested_list_name: import_list_name(true, Some(&name), Some(&list_id), None),
         file_name: None,
+        suggested_market,
     })
 }
 
-/// Read the list page by page (100 a page, a pause between pages) and stage each contact.
+/// Read the list page by page (100 a page, a pause between pages) and stage each contact. The
+/// count, and the market the contacts' countries suggest.
 async fn stage_apollo(
     state: &AppState,
     uid: UserId,
     studio: StudioId,
     job_id: Uuid,
     list_id: &str,
-) -> Result<i64, ApiError> {
+) -> Result<(i64, Option<domain::sales::market::Market>), ApiError> {
     let deps = state.sales.apollo.clone();
     let client = deps
         .client
@@ -887,6 +916,7 @@ async fn stage_apollo(
         .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
     let mut n = 0i32;
     let mut page = 1u32;
+    let mut countries: Vec<String> = Vec::new();
     loop {
         let got = client.contacts(list_id, page).await.map_err(apollo_error)?;
         let rows: Vec<(i32, Staged)> = got
@@ -895,7 +925,11 @@ async fn stage_apollo(
             .map(|v| {
                 n += 1;
                 let contact: ApolloContact = serde_json::from_value(v).unwrap_or_default();
-                (n, Staged::Mapped(Box::new(from_contact(&contact))))
+                let row = from_contact(&contact);
+                if let Some(c) = row.country() {
+                    countries.push(c);
+                }
+                (n, Staged::Mapped(Box::new(row)))
             })
             .collect();
         with_user(&state.db, uid, async |c| {
@@ -910,7 +944,10 @@ async fn stage_apollo(
             tokio::time::sleep(deps.page_pause).await;
         }
     }
-    Ok(i64::from(n))
+    Ok((
+        i64::from(n),
+        domain::sales::market::suggest(countries.iter().map(String::as_str)),
+    ))
 }
 
 /// Count every staged row as an import would treat it (in chunks, writing nothing).
@@ -1070,7 +1107,7 @@ async fn recount(
         (status = 202, body = StartedImport),
         (status = 404, description = "not_found"),
         (status = 409, description = "already_started"),
-        (status = 422, description = "invalid_mapping")
+        (status = 422, description = "invalid_mapping | market_required | list_in_other_market")
     )
 )]
 async fn start(
@@ -1089,6 +1126,10 @@ async fn start(
     if job.state != "staged" {
         return Err(ApiError::Conflict("already_started"));
     }
+    // Every list belongs to one market, chosen when it is made (22 Dec 2026).
+    let market = body
+        .market
+        .ok_or(ApiError::Unprocessable("market_required"))?;
     let mapping = mapping_for(&job, body.mapping)?;
     if !job.is_apollo() && !mapping.problems().is_empty() {
         return Err(ApiError::Unprocessable("invalid_mapping"));
@@ -1106,7 +1147,9 @@ async fn start(
     let source = if job.is_apollo() { "apollo" } else { "sheet" };
     let id = job.id;
     with_user(&state.db, uid, async |c| {
-        let list_id = db_lists::ensure(c, &list_name, source, now).await?;
+        let list_id = db_lists::ensure(c, &list_name, source, market, now)
+            .await?
+            .ok_or(ApiError::Unprocessable("list_in_other_market"))?;
         let used = jobs::mark_started(
             c,
             id,
@@ -1200,6 +1243,10 @@ async fn get_import(
         }
         if job.state != "staged" {
             v.summary = db_write::result_lines(&db_write::outcome_groups(c, id).await?);
+        }
+        if let Some(list) = job.list_id {
+            v.market = db::sales::markets::list_market(c, list).await?;
+            v.market_misfits = Some(db::sales::markets::import_misfits(c, id).await?);
         }
         Ok(Some(v))
     })
@@ -1362,15 +1409,20 @@ async fn review_page(
         let Some(job) = jobs::get(c, id).await? else {
             return Ok::<_, sqlx::Error>(None);
         };
+        let market = match job.list_id {
+            Some(l) => db::sales::markets::list_market(c, l).await?,
+            None => None,
+        };
         Ok(Some((
             db_review::page(c, &job, q.cursor.unwrap_or(0), LIMIT).await?,
             db::sales::people::status_names(c).await?,
             db_review::safe_count(c, &job).await?,
+            market,
         )))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
-    let (items, names, safe_count) = items;
+    let (items, names, safe_count, market) = items;
     let next_cursor = (items.len() as i64 == LIMIT)
         .then(|| items.last().map(|i| i.n))
         .flatten();
@@ -1395,10 +1447,12 @@ async fn review_page(
                         status: m.status,
                         company_name: m.company_name,
                         phone: m.phone,
+                        market: domain::sales::market::Market::parse(&m.market),
                     })
                     .collect(),
             })
             .collect(),
+        market,
         next_cursor,
         safe_count,
     }))
@@ -1571,6 +1625,9 @@ fn list_view(l: db_lists::ListWithCounts) -> ListView {
         called: l.called,
         meetings: l.meetings,
         created_at: l.created_at,
+        market: domain::sales::market::Market::parse(&l.market)
+            .unwrap_or(domain::sales::market::Market::India),
+        other_market: l.other_market,
     }
 }
 

@@ -16,6 +16,7 @@ pub mod calls;
 pub mod inbox;
 pub mod jobs;
 pub mod live;
+pub mod markets;
 pub mod people;
 pub mod reminders;
 pub mod settings;

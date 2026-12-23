@@ -209,19 +209,19 @@ export function refusalSentence(body: unknown, fallback = 'That could not be sav
 export type BulkChange =
 	| { kind: 'status'; code: string; follow_up_on?: string | null; follow_up_time?: string | null; meeting_at?: string | null; meeting_remarks?: string | null; lost_reason?: string | null }
 	| { kind: 'follow_up'; follow_up_on: string | null; follow_up_time: string | null }
-	| { kind: 'owner'; user_id: string | null }
+	| { kind: 'owner'; user_id: string | null; other_market_ok?: boolean }
 	| { kind: 'list'; list_id: string | null };
 
 /** The change a Bulk field and value mean. `value` is what the field's picker gave: a status body,
  *  a day or null, a user id or '' (nobody), a list id or ''. */
-export function bulkChange(field: string, value: unknown): BulkChange {
+export function bulkChange(field: string, value: unknown, otherMarketOk = false): BulkChange {
 	switch (field) {
 		case 'status':
 			return { kind: 'status', ...(value as { code: string }) };
 		case 'follow_up':
 			return { kind: 'follow_up', follow_up_on: value ? String(value) : null, follow_up_time: null };
 		case 'owner':
-			return { kind: 'owner', user_id: value ? String(value) : null };
+			return { kind: 'owner', user_id: value ? String(value) : null, ...(otherMarketOk ? { other_market_ok: true } : {}) };
 		default:
 			return { kind: 'list', list_id: value ? String(value) : null };
 	}

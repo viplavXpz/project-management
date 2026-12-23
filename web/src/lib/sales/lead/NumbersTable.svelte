@@ -2,12 +2,28 @@
 	/** The numbers of one cut, a total at the foot, and the reasons for "not going ahead". */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { COLUMNS, HELP, cells, cutLabel, groupName, per100, rowLabel, startsLine, type NumbersResponse } from './numbers';
+	import { toast } from '$lib/ui/toast.svelte';
+	import { teamReportText } from '../market';
+	import { COLUMNS, HELP, cells, cutLabel, daysLabel, groupName, per100, reportSections, rowGroups, rowLabel, startsLine, type NumbersResponse, type NumbersRow } from './numbers';
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
+	// A team view comes grouped by market, whatever the cut (by rep, week, list, segment, country).
+	const sections = $derived(numbers.sections ?? []);
+	const groups = $derived(rowGroups(numbers.rows, sections));
 	// With one row the Total would repeat it: it is not drawn.
-	const showTotal = $derived(numbers.rows.length > 1);
+	const showTotal = $derived(numbers.rows.length > 1 || sections.length > 0);
+	const span = $derived(COLUMNS.length + 1 + (numbers.by === 'list' ? 1 : 0));
+
+	async function copy() {
+		const text = teamReportText(daysLabel(numbers.from, numbers.to), reportSections(numbers.rows, sections, numbers.by), numbers.totals);
+		try {
+			await navigator.clipboard.writeText(text);
+			toast('Report copied');
+		} catch {
+			toast('Could not copy. Try again.', 'error');
+		}
+	}
 	const starts = $derived(startsLine(numbers.by, numbers.from, numbers.rows, (numbers as { first_call_on?: string | null }).first_call_on));
 
 	// A phone shows the four numbers that judge a rep; the rest come with "Show all numbers".
@@ -33,6 +49,14 @@
 	}
 </script>
 
+{#snippet total(t: NumbersRow, label: string, testid: string)}
+	<tr class="total" data-testid={testid}>
+		<th scope="row">{label}</th>
+		{#each cells(t) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
+		{#if withList}<td></td>{/if}
+	</tr>
+{/snippet}
+
 {#if numbers.rows.length === 0}
 	<EmptyState line="No calls or meetings in these days." testid="numbers-empty" />
 {:else}
@@ -57,26 +81,33 @@
 				{#if withList}<th scope="col" class="num">Per 100 people</th>{/if}
 			</tr>
 		</thead>
-		<tbody>
-			{#each numbers.rows as r (r.key)}
-				<!-- Cut by rep, everyone who takes leads has a row; one with no calls is dimmed, never left out (7.2). -->
-				<tr data-testid="numbers-row" class:zero={r.dials === 0 && r.meetings === 0}>
-					<th scope="row" data-label={cutLabel(numbers.by)}>{rowLabel(numbers.by, r)}</th>
-					{#each cells(r) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
-					{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
-				</tr>
-			{/each}
-		</tbody>
+		{#each groups as g (g.section?.label ?? '')}
+			<tbody>
+				{#if g.section}
+					<tr class="section" data-testid="numbers-section"><th scope="colgroup" colspan={span}>{g.section.label}</th></tr>
+				{/if}
+				{#each g.rows as r (r.key)}
+					<!-- Cut by rep, everyone who takes leads has a row; one with no calls is dimmed, never left out (7.2). -->
+					<tr data-testid="numbers-row" class:zero={r.dials === 0 && r.meetings === 0}>
+						<th scope="row" data-label={cutLabel(numbers.by)}>{rowLabel(numbers.by, r)}</th>
+						{#each cells(r) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
+						{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
+					</tr>
+				{/each}
+				{#if g.section}
+					{@render total(g.section.totals, `${g.section.label} total`, 'numbers-section-total')}
+				{/if}
+			</tbody>
+		{/each}
 		{#if showTotal}
 			<tfoot>
-				<tr data-testid="numbers-total">
-					<th scope="row">Total</th>
-					{#each cells(numbers.totals) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
-					{#if withList}<td></td>{/if}
-				</tr>
+				{@render total(numbers.totals, 'Total', 'numbers-total')}
 			</tfoot>
 		{/if}
 	</table>
+	{#if sections.length > 0}
+		<p><button type="button" class="btn quiet" onclick={copy} data-testid="team-report-copy">Copy team report for WhatsApp</button></p>
+	{/if}
 	<p class="all-toggle"><button type="button" class="btn text" aria-pressed={showAll} onclick={() => (showAll = !showAll)} data-testid="numbers-show-all">{showAll ? 'Show fewer numbers' : 'Show all numbers'}</button></p>
 	<!-- The column words are on hover for a mouse; this is the same for a finger. -->
 	<details class="means" data-testid="numbers-means" open={meansOpen} ontoggle={meansToggled}>
@@ -151,6 +182,12 @@
 	tfoot th {
 		color: var(--text-strong);
 		font-weight: 600;
+	}
+	tr.total > :global(td),
+	tr.total > :global(th),
+	tr.section > th {
+		font-weight: 600;
+		color: var(--text-strong);
 	}
 	tfoot td,
 	tfoot th {
@@ -251,6 +288,9 @@
 		}
 		.numbers td {
 			border-top: 0;
+		}
+		.numbers tr.section {
+			display: block;
 		}
 		.numbers :global(tbody tr),
 		.numbers :global(tfoot tr) {

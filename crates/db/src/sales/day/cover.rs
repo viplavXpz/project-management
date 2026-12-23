@@ -8,6 +8,7 @@ use domain::sales::day::settings::{Away, AwayKey};
 use domain::sales::day::{day_bounds, local_day, zone_or_default};
 use domain::sales::ids::SalesPersonId;
 use domain::sales::live::SalesTopic;
+use domain::sales::market::Market;
 use domain::sales::settings::RepDayKey;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -219,29 +220,70 @@ pub async fn tick(
     Ok(changed)
 }
 
-/// Hand every person of `from` to the reps `to`, as evenly as people allow (15 Dec: people,
-/// not companies, are handed out). Returns the people each of `to` received. Audited.
+/// What a hand-over did: each taker's count, and the leads that stayed because nobody chosen
+/// works their market (22 Dec 2026: same market only).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandedOver {
+    pub got: Vec<(UserId, u32)>,
+    /// Leads left with the leaver, by market: nobody chosen works it.
+    pub kept: Vec<(Market, u32)>,
+}
+
+/// Give `from`'s whole book to `to`, evenly, each lead only to a taker of its market: the sales
+/// manager or an Admin takes any lead, an SDR their market's, an SDR with no market yet none.
+/// Audited. `dry_run`: nothing is written, the answer says what would happen (with nobody in
+/// `to`, every market `from` holds leads in, as kept).
 pub async fn hand_over(
     conn: &mut PgConnection,
     actor: UserId,
     from: UserId,
-    to: &[UserId],
+    to: &[(UserId, crate::sales::markets::Taker)],
+    dry_run: bool,
     now: DateTime<Utc>,
-) -> Result<Vec<(UserId, u32)>, sqlx::Error> {
-    let people: Vec<Uuid> = sqlx::query_scalar(
-        "select p.id from app.sales_people p where p.owner_id = $1 \
+) -> Result<HandedOver, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select p.id, p.market from app.sales_people p where p.owner_id = $1 \
          order by p.company_id nulls last, p.id",
     )
     .bind(from.as_uuid())
     .fetch_all(&mut *conn)
     .await?;
-    let sizes: Vec<u32> = vec![1; people.len()];
-    let picks = domain::sales::day::cover::split_evenly(&sizes, to.len());
-    let mut got: Vec<(UserId, u32)> = to.iter().map(|t| (*t, 0)).collect();
-    for (person, pick) in people.iter().zip(picks.iter()) {
-        let rep = to[*pick];
-        people::assign_person(conn, Some(actor), SalesPersonId(*person), Some(rep), now).await?;
-        got[*pick].1 += 1;
+    let mut got: Vec<(UserId, u32)> = to.iter().map(|(t, _)| (*t, 0)).collect();
+    let mut kept: Vec<(Market, u32)> = Vec::new();
+    for m in Market::ALL {
+        let people: Vec<Uuid> = rows
+            .iter()
+            .filter(|(_, pm)| Market::parse(pm).unwrap_or(Market::India) == m)
+            .map(|(id, _)| *id)
+            .collect();
+        if people.is_empty() {
+            continue;
+        }
+        let takers: Vec<usize> = (0..to.len()).filter(|i| to[*i].1.takes(m)).collect();
+        if takers.is_empty() {
+            kept.push((m, u32::try_from(people.len()).unwrap_or(u32::MAX)));
+            continue;
+        }
+        let sizes: Vec<u32> = vec![1; people.len()];
+        let picks = domain::sales::day::cover::split_evenly(&sizes, takers.len());
+        for (person, pick) in people.iter().zip(picks.iter()) {
+            let i = takers[*pick];
+            got[i].1 += 1;
+            if dry_run {
+                continue;
+            }
+            people::assign_person(
+                conn,
+                Some(actor),
+                SalesPersonId(*person),
+                Some(to[i].0),
+                now,
+            )
+            .await?;
+        }
+    }
+    if dry_run {
+        return Ok(HandedOver { got, kept });
     }
     audit::record(
         conn,
@@ -253,10 +295,11 @@ pub async fn hand_over(
             target_id: Some(from.as_uuid()),
             data: json!({
                 "to": got.iter().map(|(r, n)| json!({ "rep": r, "people": n })).collect::<Vec<_>>(),
+                "kept": kept.iter().map(|(m, n)| json!({ "market": m.as_str(), "people": n })).collect::<Vec<_>>(),
             }),
             at: now,
         },
     )
     .await?;
-    Ok(got)
+    Ok(HandedOver { got, kept })
 }

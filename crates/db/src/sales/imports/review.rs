@@ -32,6 +32,8 @@ pub struct PersonBrief {
     pub company_name: Option<String>,
     pub phone: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// The lead's market: it keeps it when the row is merged into it (22 Dec 2026).
+    pub market: String,
 }
 
 /// One row waiting for a decision.
@@ -47,7 +49,7 @@ const BRIEF_SELECT: &str = "select p.id, p.name, p.email::text as email, p.statu
        c.name as company_name, \
        (select ph.e164 from app.sales_phones ph where ph.person_id = p.id \
         order by ph.is_main desc, ph.created_at, ph.id limit 1) as phone, \
-       p.created_at \
+       p.created_at, p.market \
      from app.sales_people p left join app.companies c on c.id = p.company_id";
 
 async fn briefs(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<PersonBrief>, sqlx::Error> {
