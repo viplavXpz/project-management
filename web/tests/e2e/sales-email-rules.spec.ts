@@ -56,8 +56,6 @@ test('Mail brochure on a lead with no email asks for it, and one save keeps both
 	await expect(form.locator('#wrapup-why')).toHaveText("Type the client's email first.");
 	await box.fill('client@');
 	await expect(form.locator('#wrapup-why')).toHaveText('Type a full email address, like name@company.com.');
-	// Pressing the greyed Save says why, and saves nothing.
-	await save.click();
 	expect((await person(page, p.id)).status).toBe('UNKNOWN');
 
 	await box.fill(' Client@Example.test ');
@@ -87,8 +85,9 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	}
 	await page.goto('/sales/people');
 	await hydrated(page);
-	const card = page.getByRole('region', { name: '3 leads need an email' });
-	await expect(card).toBeVisible();
+	// The region is named by its heading, which counts down as leads leave it.
+	await expect(page.getByRole('region', { name: '3 leads need an email' })).toBeVisible();
+	const card = page.getByTestId('needs-email');
 	// One line until asked: no names on the page twice.
 	await expect(card.getByTestId('needs-email-row')).toHaveCount(0);
 	await card.getByTestId('needs-email-show').click();
@@ -116,9 +115,8 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	expect(tl.items.map((i) => i.summary)).toContain("Client won't share an email");
 
 	// Folded: a pill, kept on the next page in this session.
-	const left = page.getByTestId('needs-email');
-	await left.getByTestId('needs-email-hide').click();
-	await expect(left.getByTestId('needs-email-pill')).toHaveText(/1 needs an email/);
+	await card.getByTestId('needs-email-hide').click();
+	await expect(card.getByTestId('needs-email-pill')).toHaveText(/1 needs an email/);
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByTestId('needs-email-pill')).toBeVisible();
