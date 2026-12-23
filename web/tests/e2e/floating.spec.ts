@@ -668,41 +668,13 @@ test('the call card on a laptop sits at the bottom right of the page area and le
 	expect(c.x, 'inside the page area').toBeGreaterThanOrEqual(m.x);
 	expect(c.x + c.width, 'at its right').toBeGreaterThan((await innerWidth(page)) - 40);
 	expect(c.y + c.height, 'at its bottom').toBeGreaterThan(DESKTOP.height - 40);
+	// To the end: Today's grid is its own scroller (its rows, two lines each, can run past its foot),
+	// then the window, by the room the page keeps for the card.
+	const list = page.getByTestId('today-list');
+	await list.getByRole('grid').evaluate((g) => (g.scrollTop = g.scrollHeight));
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-	const last = page.getByTestId('today-list').locator('a[href], button').filter({ visible: true }).last();
-	// DIAG (temporary)
-	const diag = await last.evaluate((el) => {
-		const r = el.getBoundingClientRect();
-		const y = r.top + r.height / 2;
-		const pts = [r.left + Math.min(12, r.width / 2), r.left + r.width / 2, r.right - Math.min(12, r.width / 2)];
-		const hits = pts.map((x) => {
-			const h = document.elementFromPoint(x, y);
-			return { x, inside: !!h && (h === el || el.contains(h)), html: h ? h.outerHTML.slice(0, 160) : 'null' };
-		});
-		const rect = (e: Element | null) => (e ? JSON.stringify(e.getBoundingClientRect().toJSON()) : 'none');
-		const card = document.querySelector('[data-testid="call-card"]');
-		const ne = document.querySelector('[data-testid^="needs-email"]');
-		const scroller = el.closest('.scroller') as HTMLElement | null;
-		const content = document.querySelector('.content') ?? document.querySelector('main');
-		const root = getComputedStyle(document.documentElement);
-		return {
-			el: el.outerHTML.slice(0, 160),
-			rect: rect(el),
-			hits,
-			card: rect(card),
-			needsEmail: ne ? ne.outerHTML.slice(0, 120) + ' ' + rect(ne) : 'none',
-			scroller: scroller ? `${rect(scroller)} scrollTop=${scroller.scrollTop} scrollH=${scroller.scrollHeight} clientH=${scroller.clientHeight}` : 'none',
-			pad: content ? getComputedStyle(content).paddingBottom : 'none',
-			docH: document.documentElement.scrollHeight,
-			innerH: innerHeight,
-			scrollY,
-			callSpace: root.getPropertyValue('--call-space'),
-			needsSpace: root.getPropertyValue('--needs-email-space'),
-			rows: Array.from(document.querySelectorAll('[data-testid="today-list"] [data-testid="table-row"]')).map((x) => rect(x)).slice(-4)
-		};
-	});
-	console.log('DIAG ' + JSON.stringify(diag, null, 1));
-	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
+	const last = list.locator('a[href], button').filter({ visible: true }).last();
+	await expect.poll(() => reachable(last), { message: 'the last row, scrolled to the end' }).toBe(true);
 });
 
 test("the loading bar runs across the top of the page area, from the sidebar's edge", async ({ page }) => {
