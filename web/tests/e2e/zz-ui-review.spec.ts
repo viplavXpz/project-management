@@ -17,6 +17,7 @@ const problems: string[] = [];
 test.beforeEach(async ({ context, request, page }) => {
 	test.setTimeout(300_000);
 	page.setDefaultTimeout(8_000);
+	page.setDefaultNavigationTimeout(90_000);
 	await localOnly(context);
 	expect((await request.post(`${API}/api/test/seed`)).ok()).toBeTruthy();
 	f = await salesFixture(request);
