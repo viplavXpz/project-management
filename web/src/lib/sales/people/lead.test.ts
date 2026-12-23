@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callText, callTone, lastNote, nextStep, summaryNext } from './lead';
+import { callText, callTone, lastNote, marketTag, nextStep, placeText, summaryNext } from './lead';
 
 describe('the Call button of the lead page', () => {
 	it('names the number it dials', () => {
@@ -114,5 +114,26 @@ describe('the summary\'s next step', () => {
 	});
 	it('keeps a real next step', () => {
 		expect(summaryNext('Call back today at 15:00', 'Call back')).toBe('Call back today at 15:00');
+	});
+});
+
+describe("the lead page's place and market", () => {
+	it('is the city and the country the location ends with', () => {
+		expect(placeText('Lahore, Punjab, Pakistan')).toBe('Lahore, Pakistan');
+		expect(placeText('San Francisco, California, United States')).toBe('San Francisco, United States');
+	});
+	it('is the location as written when it is short', () => {
+		expect(placeText('Mumbai, India')).toBe('Mumbai, India');
+		expect(placeText(' London ')).toBe('London');
+		expect(placeText('Pune,, India')).toBe('Pune, India');
+	});
+	it('is empty without a location', () => {
+		expect(placeText(null)).toBe('');
+		expect(placeText(' , ')).toBe('');
+	});
+	it('names the market as a market, apart from the place', () => {
+		expect(marketTag('india')).toBe('India market');
+		expect(marketTag('international')).toBe('International market');
+		expect(marketTag(null)).toBe('');
 	});
 });

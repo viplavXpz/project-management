@@ -44,7 +44,7 @@
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
-	import { callTone, lastNote, nextStep, summaryNext } from '$lib/sales/people/lead';
+	import { callTone, lastNote, marketTag, nextStep, placeText, summaryNext } from '$lib/sales/people/lead';
 	import Activity from '$lib/sales/people/Activity.svelte';
 	import type { ComposeMode } from '$lib/sales/people/activity';
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
@@ -454,9 +454,12 @@
 		settingNext = true;
 	}
 
-	// The header's meta line: role · company · city, and for the sales lead the rep (and SDR).
-	const city = $derived((person.location ?? '').split(',')[0]?.trim() ?? '');
-	const metaTail = $derived([city, person.market ? marketLabel(person.market) : '', canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	// The header's meta line: role · company · place, and for the sales lead the rep (and SDR). The
+	// place is the lead's own location ("Lahore, Pakistan"); the market is its own label beside the
+	// name, never joined to the place ("Lahore · India" read as if Lahore were in India, 23 Dec).
+	const place = $derived(placeText(person.location));
+	const market = $derived(marketTag(person.market));
+	const metaTail = $derived([place, canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -526,6 +529,7 @@
 			<div class="title">
 				<h1 tabindex="-1">{person.name}</h1>
 				{#if label}<Status kind="neutral" text={label} />{/if}
+				{#if market}<span class="mkt" data-testid="lead-market">{market}</span>{/if}
 			</div>
 			<p class="meta" data-testid="page-meta">
 				{#if person.job_title}<span>{person.job_title}</span>{/if}
@@ -534,7 +538,7 @@
 				{:else if person.company_name}
 					<span>{person.company_name}</span>
 				{/if}
-				{#each metaTail as m (m)}<span>{m}</span>{/each}
+				{#each metaTail as m (m)}<span data-testid={m === place ? 'lead-place' : undefined}>{m}</span>{/each}
 			</p>
 		</div>
 		<PersonHeader {person} part="main" />
@@ -774,6 +778,17 @@
 	}
 	h1:focus {
 		outline: none;
+	}
+	/* The lead's market, a small label of its own (never part of the place). */
+	.mkt {
+		flex: none;
+		padding: 0 var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input, 4px);
+		font: var(--t-tiny);
+		line-height: 18px;
+		color: var(--text-2);
+		white-space: nowrap;
 	}
 	.meta {
 		margin: 2px 0 0;
