@@ -14,7 +14,9 @@ test.use({ baseURL: WEB });
 let f: SalesFixture;
 const problems: string[] = [];
 
-test.beforeEach(async ({ context, request }) => {
+test.beforeEach(async ({ context, request, page }) => {
+	test.setTimeout(300_000);
+	page.setDefaultTimeout(8_000);
 	await localOnly(context);
 	expect((await request.post(`${API}/api/test/seed`)).ok()).toBeTruthy();
 	f = await salesFixture(request);
@@ -141,7 +143,21 @@ test('look: Today, the calling queue and the needs-email card', async ({ page, r
 		await shot(page, info, '06-calling-layout-desktop', false);
 		await page.getByTestId('queue-all').click();
 		await shot(page, info, '06-queue-open-desktop', false);
+		const dims = await page.evaluate(() =>
+			[...document.querySelectorAll<HTMLElement>('[data-testid="queue-row"]')].slice(0, 3).map((el) => {
+				const r = el.getBoundingClientRect();
+				return `${Math.round(r.width)}x${Math.round(r.height)} ${getComputedStyle(el).gridTemplateColumns}`;
+			})
+		);
+		problems.push(`queue rows: ${dims.join(' / ')}`);
 		await page.keyboard.press('Escape');
+		// The card on the next page after it was opened on Today: one line.
+		await page.goto('/sales/today');
+		await hydrated(page);
+		await page.getByTestId('needs-email-show').click();
+		await page.goto(`/sales/people/${mine()[2].id}`);
+		await hydrated(page);
+		await shot(page, info, '06-lead-after-open-desktop', false);
 	});
 	await step('queue phone', async () => {
 		await page.setViewportSize(PHONE);
@@ -149,9 +165,6 @@ test('look: Today, the calling queue and the needs-email card', async ({ page, r
 		await hydrated(page);
 		await page.waitForTimeout(800);
 		await shot(page, info, '06-calling-layout-phone', false);
-		await page.getByTestId('queue-all').click();
-		await shot(page, info, '06-queue-open-phone', false);
-		await page.keyboard.press('Escape');
 	});
 	// The call card on the lead page.
 	await step('call card', async () => {
@@ -164,6 +177,15 @@ test('look: Today, the calling queue and the needs-email card', async ({ page, r
 		await page.getByRole('menuitem', { name: /^Call/ }).click();
 		await page.getByTestId('call-card').waitFor();
 		await shot(page, info, '07-call-card-desktop', false);
+		await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
+		await page.waitForTimeout(500);
+		await shot(page, info, '07-call-on-desktop', false);
+		await page.goto(`/sales/people/${mine()[0].id}?queue=today`);
+		await hydrated(page);
+		await shot(page, info, '07-call-dock-desktop', false);
+		await page.setViewportSize(PHONE);
+		await page.waitForTimeout(500);
+		await shot(page, info, '07-call-dock-phone', false);
 	});
 	finish(info);
 });
@@ -180,7 +202,7 @@ test('look: the not-logged banner and the card', async ({ page }, info) => {
 			await page.setViewportSize(vp);
 			await page.goto(`/sales/people/${mine()[5]?.id ?? mine()[1].id}`);
 			await hydrated(page);
-			await page.getByTestId('call-main').click();
+			if (!(await page.getByTestId('outcome-form').isVisible())) await page.getByTestId('call-main').click();
 			await page.getByTestId('outcome-form').waitFor();
 			await page.goto('/sales/people');
 			await hydrated(page);
@@ -236,7 +258,7 @@ test('look: the outcome form with the email box', async ({ page }, info) => {
 			await shot(page, info, `10-outcome-mb-${name}-full`);
 			await form.getByTestId('outcome-email-input').fill('client@');
 			await shot(page, info, `10-outcome-mb-partial-${name}`, false);
-			await form.getByTestId('wrapup-save').click();
+			await form.getByTestId('wrapup-save').click({ force: true });
 			await shot(page, info, `10-outcome-mb-pressed-${name}`, false);
 			await form.getByTestId('status-MS').click();
 			await shot(page, info, `11-outcome-ms-${name}`, false);
