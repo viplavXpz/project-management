@@ -494,7 +494,8 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
         "has_email" => push_yes_no(q, "coalesce(btrim(p.email::text), '') <> ''", c),
         "has_number" => push_yes_no(
             q,
-            "exists (select 1 from app.sales_phones hp where hp.person_id = p.id)",
+            "exists (select 1 from app.sales_phones hp where hp.person_id = p.id \
+             and (hp.usable or not hp.valid))",
             c,
         ),
         "market" => push_choice_of(q, "p.market", Ids::Text, c),

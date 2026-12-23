@@ -175,7 +175,7 @@ pub async fn status_by_hand(
     let new_outcome = current != req.code || !connected || booked_now;
     if new_outcome && !called {
         let number: Option<String> = sqlx::query_scalar(
-            "select e164 from app.sales_phones where person_id = $1 and is_main and valid limit 1",
+            "select e164 from app.sales_phones where person_id = $1 and is_main and valid and usable limit 1",
         )
         .bind(person.as_uuid())
         .fetch_optional(&mut *conn)
@@ -300,7 +300,7 @@ pub async fn wrap_up(
 
     // The call.
     let main_phone: Option<String> = sqlx::query_scalar(
-        "select e164 from app.sales_phones where person_id = $1 and is_main and valid limit 1",
+        "select e164 from app.sales_phones where person_id = $1 and is_main and valid and usable limit 1",
     )
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)

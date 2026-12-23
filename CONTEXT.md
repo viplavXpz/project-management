@@ -107,7 +107,7 @@ The same person entered twice; one entry is the repeat.
 _Avoid_: Duplicate, repeat
 
 **NNF, No Number Found**:
-The lead has no number to call.
+The lead has no number to call. A landline, a toll-free number or a company's number (a **useless number**) does not count: it is kept, hidden, so the lead is still found by it, but it is never called (owner, 23 Dec 2026). An import leaves out a row with no mobile instead of making it NNF.
 
 **LO, Left Org**:
 The lead no longer works at the company.

@@ -121,7 +121,7 @@ pub async fn fresh_pool(conn: &mut PgConnection, studio: StudioId) -> Result<i64
          where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
            and p.status in ('UNKNOWN', 'FU') \
            and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid)",
+                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable)",
     )
     .bind(studio.as_uuid())
     .fetch_one(conn)
@@ -138,7 +138,7 @@ pub async fn fresh_pools(
          where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
            and p.status in ('UNKNOWN', 'FU') \
            and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid) \
+                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
          group by p.market",
     )
     .bind(studio.as_uuid())

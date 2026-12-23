@@ -6,6 +6,7 @@
 
 pub mod edits;
 pub mod list;
+pub mod numbers;
 pub mod status;
 pub mod wrapup;
 pub mod write;
