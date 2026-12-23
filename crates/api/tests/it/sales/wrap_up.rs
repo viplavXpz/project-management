@@ -551,7 +551,16 @@ async fn two_phone_calls_with_new_keys_are_both_saved(pool: PgPool) {
         .await;
         assert_eq!(st, StatusCode::OK);
     }
-    assert_eq!(state(&h, p).await, ("NR".into(), 2, None, 2, 2));
+    // Both calls are saved; the second miss in the same half-day is not a second try (D11).
+    assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 2, 2));
+    let counted: Vec<bool> = sqlx::query_scalar(
+        "select counted from app.sales_calls where person_id = $1 order by started_at, id",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(counted.iter().filter(|c| **c).count(), 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -100,11 +100,12 @@ pub async fn list_market(
 
 /// The country a number typed for this lead without its `+` code is read in (sdr #41, 23 Dec):
 /// its country, else its company's, else its market's (India; none for an International lead,
-/// [`domain::sales::phone::typed_country`]). `None` when the lead is not visible.
+/// [`domain::sales::phone::typed_country`]), with its market. `None` when the lead is not
+/// visible.
 pub async fn typed_country_of(
     conn: &mut PgConnection,
     person: SalesPersonId,
-) -> Result<Option<Option<String>>, sqlx::Error> {
+) -> Result<Option<(Option<String>, Market)>, sqlx::Error> {
     let row: Option<(Option<String>, String)> = sqlx::query_as(
         "select coalesce(nullif(btrim(p.country), ''), nullif(btrim(c.country), ''))::text, \
            p.market \
@@ -115,9 +116,10 @@ pub async fn typed_country_of(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|(country, market)| {
-        domain::sales::phone::typed_country(
-            country.as_deref(),
-            Market::parse(&market).unwrap_or(Market::India),
+        let market = Market::parse(&market).unwrap_or(Market::India);
+        (
+            domain::sales::phone::typed_country(country.as_deref(), market),
+            market,
         )
     }))
 }

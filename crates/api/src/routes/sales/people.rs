@@ -1180,7 +1180,7 @@ async fn new_lead_country(
     known: Option<String>,
     list: Option<Uuid>,
     owner: Option<UserId>,
-) -> Result<Option<String>, Fail> {
+) -> Result<(Option<String>, domain::sales::market::Market), Fail> {
     with_user(&state.db, p.user_id, async |c| {
         let country = match (known, company) {
             (Some(k), _) => Some(k),
@@ -1195,8 +1195,8 @@ async fn new_lead_country(
         };
         let market =
             db::sales::markets::arriving_market(c, list, owner.unwrap_or(p.user_id)).await?;
-        Ok::<_, Fail>(domain::sales::phone::typed_country(
-            country.as_deref(),
+        Ok::<_, Fail>((
+            domain::sales::phone::typed_country(country.as_deref(), market),
             market,
         ))
     })
@@ -1300,7 +1300,7 @@ async fn create_person(
             .and_then(record::country_from_location)
             .map(str::to_string)
     });
-    let typed = new_lead_country(
+    let (typed, market) = new_lead_country(
         &state,
         &p,
         &company,
@@ -1315,7 +1315,11 @@ async fn create_person(
     {
         return Err(country_code_needed());
     }
-    let phones = record::parse_phones(&inputs, typed.as_deref());
+    let phones = record::parse_phones_or(
+        &inputs,
+        typed.as_deref(),
+        domain::sales::phone::typed_fallback(market),
+    );
     // A landline or toll-free number is no use to sales: never added by hand (the owner, 23 Dec).
     if phones.iter().any(|p| p.hidden()) {
         return Err(unprocessable("not_a_mobile"));
@@ -1572,16 +1576,20 @@ async fn patch_person(
 
 /// One number typed for a lead whose numbers are read in `country` without `+`
 /// ([`db::sales::markets::typed_country_of`]).
-fn one_phone(b: &PhoneBody, country: Option<&str>) -> Result<record::ParsedPhone, Fail> {
-    if domain::sales::phone::needs_country_code(&b.raw, country) {
+fn one_phone(
+    b: &PhoneBody,
+    (country, market): &(Option<String>, domain::sales::market::Market),
+) -> Result<record::ParsedPhone, Fail> {
+    if domain::sales::phone::needs_country_code(&b.raw, country.as_deref()) {
         return Err(country_code_needed());
     }
-    let mut parsed = record::parse_phones(
+    let mut parsed = record::parse_phones_or(
         &[PhoneInput {
             raw: b.raw.clone(),
             is_main: b.is_main,
         }],
-        country,
+        country.as_deref(),
+        domain::sales::phone::typed_fallback(*market),
     );
     let mut one = parsed.pop().ok_or_else(|| unprocessable("invalid_phone"))?;
     if one.hidden() {
@@ -1615,7 +1623,7 @@ async fn add_phone(
         let country = db::sales::markets::typed_country_of(c, person)
             .await?
             .ok_or_else(not_found)?;
-        let parsed = one_phone(&b, country.as_deref())?;
+        let parsed = one_phone(&b, &country)?;
         write::add_phone(c, p.user_id, person, &parsed, state.clock.now())
             .await
             .map_err(phone_fail)
@@ -1665,7 +1673,7 @@ async fn update_phone(
                         raw: raw.clone(),
                         is_main: false,
                     },
-                    country.as_deref(),
+                    &country,
                 )?)
             }
         };

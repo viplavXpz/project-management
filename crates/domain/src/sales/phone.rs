@@ -75,6 +75,16 @@ pub fn typed_country(
     }
 }
 
+/// The second reading of a typed number for a lead of the India market: India, when the
+/// lead's own country does not read it as a mobile (an Indian mobile typed for a lead whose
+/// company is abroad). None for an International lead: India is never assumed for it.
+pub fn typed_fallback(market: crate::sales::market::Market) -> Option<&'static str> {
+    match market {
+        crate::sales::market::Market::India => Some("IN"),
+        crate::sales::market::Market::International => None,
+    }
+}
+
 /// A number typed with no `+` country code where no country can be assumed (`country` from
 /// [`typed_country`] is `None`): it is refused, never read as Indian. Blank text is not.
 pub fn needs_country_code(raw: &str, country: Option<&str>) -> bool {

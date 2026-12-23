@@ -316,6 +316,14 @@ async fn a_uk_number_typed_without_plus_is_never_read_as_indian(pool: PgPool) {
         "market = 'international', country = null",
     )
     .await;
+    sqlx::query(
+        "update app.companies set country = null \
+         where id = (select company_id from app.sales_people where id = $1)",
+    )
+    .bind(abroad.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     let (st, b) = add(abroad, "07911 123457").await;
     assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     assert_eq!(b["code"], "country_code_needed", "{b}");
@@ -337,6 +345,14 @@ async fn a_uk_number_typed_without_plus_is_never_read_as_indian(pool: PgPool) {
         "market = 'india', country = null",
     )
     .await;
+    sqlx::query(
+        "update app.companies set country = null \
+         where id = (select company_id from app.sales_people where id = $1)",
+    )
+    .bind(home.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     let (st, b) = add(home, "98765 01299").await;
     assert_eq!(st, StatusCode::CREATED, "{b}");
     assert_eq!(b["e164"], "+919876501299");

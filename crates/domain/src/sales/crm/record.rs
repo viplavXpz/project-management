@@ -161,13 +161,34 @@ impl ParsedPhone {
 /// number (a landline, toll-free: [`ParsedPhone::hidden`]) is never main, so a person with only
 /// those has no main number (the owner, 23 Dec).
 pub fn parse_phones(inputs: &[PhoneInput], default_country: Option<&str>) -> Vec<ParsedPhone> {
+    parse_phones_or(inputs, default_country, None)
+}
+
+/// [`parse_phones`], a number typed without `+` that `default_country` does not read as a usable
+/// mobile being read in `fallback` when that does (sdr #41: an India-market lead's Indian
+/// mobile, its own country abroad; [`crate::sales::phone::typed_fallback`]).
+pub fn parse_phones_or(
+    inputs: &[PhoneInput],
+    default_country: Option<&str>,
+    fallback: Option<&str>,
+) -> Vec<ParsedPhone> {
+    let usable = |p: &Phone| classify_phone(&p.e164, true, false).usable;
     let mut out: Vec<ParsedPhone> = Vec::new();
     for input in inputs {
         let raw = input.raw.trim();
         if raw.is_empty() {
             continue;
         }
-        let parsed = match parse_phone(raw, default_country) {
+        let first = parse_phone(raw, default_country);
+        let read = match (&first, fallback) {
+            (Ok(p), _) if usable(p) => first,
+            (_, Some(f)) if Some(f) != default_country => match parse_phone(raw, Some(f)) {
+                Ok(p) if usable(&p) => Ok(p),
+                _ => first,
+            },
+            _ => first,
+        };
+        let parsed = match read {
             Ok(Phone { e164, country }) => {
                 let class = classify_phone(&e164, true, false);
                 ParsedPhone {
@@ -216,6 +237,21 @@ mod tests {
             raw: raw.into(),
             is_main,
         }
+    }
+
+    #[test]
+    fn an_indian_mobile_typed_for_a_lead_abroad_falls_back_to_india_only_when_given() {
+        // A German lead of the India market: the German mobile is German, the Indian one Indian.
+        let p = parse_phones_or(
+            &[input("0151 23456789", true), input("98765 01234", false)],
+            Some("DE"),
+            Some("IN"),
+        );
+        assert_eq!(p[0].e164, "+4915123456789");
+        assert_eq!(p[1].e164, "+919876501234");
+        // No fallback (an International lead): read in its own country only.
+        let p = parse_phones_or(&[input("98765 01234", false)], Some("DE"), None);
+        assert_ne!(p[0].e164, "+919876501234");
     }
 
     #[test]

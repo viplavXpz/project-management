@@ -162,6 +162,10 @@ struct StatusState {
 struct FollowUpState {
     on: Option<NaiveDate>,
     time: Option<NaiveTime>,
+    /// The retry the new date cancelled (sdr #11), put back by Undo; absent in an undo saved
+    /// before 0141.
+    #[serde(default)]
+    retry: Option<(i32, Option<DateTime<Utc>>)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -418,6 +422,7 @@ pub async fn apply(
                 p.follow_up = Some(FollowUpState {
                     on: r.follow_up_on,
                     time: r.follow_up_time,
+                    retry: Some((r.tries, r.next_try_at)),
                 });
             }
             Change::List(_) => p.list = Some(ListState { list_id: r.list_id }),
@@ -732,6 +737,18 @@ pub async fn undo(
                     restored += 1;
                 } else if let Some(f) = &p.follow_up {
                     write::set_follow_up(conn, actor.user, person, f.on, f.time, now).await?;
+                    // The retry the date had cancelled comes back with the old date.
+                    if let Some((tries, next)) = f.retry {
+                        sqlx::query(
+                            "update app.sales_people set tries = $2, next_try_at = $3 \
+                             where id = $1",
+                        )
+                        .bind(p.id)
+                        .bind(tries)
+                        .bind(next)
+                        .execute(&mut *conn)
+                        .await?;
+                    }
                     restored += 1;
                 } else if let Some(l) = &p.list {
                     write::set_list(conn, actor.user, person, l.list_id, now).await?;
