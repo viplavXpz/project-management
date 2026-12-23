@@ -40,7 +40,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/dev/sales/tries", post(tries))
 }
 
-/// A lead's unanswered tries (`{"person_id": uuid, "tries": n}`), for tests of the retry limit.
+/// A lead's unanswered tries (`{"person_id": uuid, "tries": n}`), with no last try, for tests of
+/// the retry limit.
 async fn tries(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
     let options: Value =
         serde_json::from_slice(&body).map_err(|_| ApiError::Unprocessable("invalid_body"))?;
@@ -54,7 +55,8 @@ async fn tries(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>
         .filter(|n| (0..=50).contains(n))
         .ok_or(ApiError::Unprocessable("invalid_body"))?;
     let admin = owner_pool(&state).await?;
-    let done = sqlx::query("update app.sales_people set tries = $2 where id = $1")
+    // No last try either: the half-day rule would not count the next miss after a recent one.
+    let done = sqlx::query("update app.sales_people set tries = $2, last_try_at = null where id = $1")
         .bind(person)
         .bind(tries)
         .execute(&admin)
