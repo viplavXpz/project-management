@@ -104,7 +104,10 @@
 					? 'This upload never finished. Upload the file again.'
 					: 'This file is being prepared. It appears here when it is ready.'
 			: manifest.sources.length === 0
-				? 'There is no preview for this file yet.'
+				? isStudioManifest(manifest)
+					? 'There is no preview for this file yet.'
+					: // A client is told what they can still do (UI audit 23 Dec, 37).
+						'There is no preview for this file yet. You can still write a general comment, or ask the studio for the file.'
 				: ''
 	);
 

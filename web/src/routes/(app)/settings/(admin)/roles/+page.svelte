@@ -56,12 +56,13 @@
 	};
 	const purpose = (r: Role) => (r.builtin_key ? PURPOSE[r.builtin_key] : undefined);
 
+	/** What the role reaches, up to the people: "All projects, 51 permissions, ". */
 	function detailText(r: Role): string {
-		const people = `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
-		if (r.area === 'sales') return `Sales only, ${people}`;
+		if (r.area === 'sales') return 'Sales only, ';
 		const scope = data.side === 'studio' ? `${r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'}, ` : '';
-		return `${scope}${r.caps.length} ${r.caps.length === 1 ? 'permission' : 'permissions'}, ${people}`;
+		return `${scope}${r.caps.length} ${r.caps.length === 1 ? 'permission' : 'permissions'}, `;
 	}
+	const peopleText = (r: Role) => `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
 
 	async function askDelete(r: Role) {
 		if (mutator.busy) return;
@@ -105,12 +106,17 @@
 		<ListRow name={r.name} href={`/settings/roles/${r.id}`} menu={menu(r)} testid="role-row">
 			{#snippet detail()}
 				{#if purpose(r)}<span class="purpose">{purpose(r)}</span>{/if}
-				<span>{detailText(r)}</span>
+				<!-- The count and "See who" never part: a line broke "2 / people" and left the link alone on
+				     the next one (UI audit 23 Dec, 61). -->
+				<span>{detailText(r)}<span class="who"
+						>{peopleText(r)}{#if r.member_count > 0 && data.side === 'studio'}<a
+								class="people-link"
+								href={`/settings/people?role=${r.id}`}
+								aria-label={`See who has ${r.name} (${peopleText(r)})`}>See who</a
+							>{/if}</span
+					></span>
 				<!-- On a phone the tag sits under the title, in the detail; from 768 px it is its own column. -->
 				<span class="tag-phone">{r.is_builtin ? 'Built-in' : 'Custom'}</span>
-				{#if r.member_count > 0 && data.side === 'studio'}
-					<a class="people-link" href={`/settings/people?role=${r.id}`} aria-label={`See who has ${r.name} (${r.member_count} ${r.member_count === 1 ? 'person' : 'people'})`}>See who</a>
-				{/if}
 			{/snippet}
 			{#snippet status()}<span class="tag-wide">{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}</span>{/snippet}
 		</ListRow>
@@ -145,6 +151,9 @@
 		align-items: center;
 		min-height: var(--hit-s);
 		margin-left: var(--space-2);
+	}
+	.who {
+		white-space: nowrap;
 	}
 	.tag-phone {
 		display: none;

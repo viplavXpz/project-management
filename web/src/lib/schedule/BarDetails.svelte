@@ -11,9 +11,12 @@
 		bar,
 		weekdays,
 		holidays,
-		names
+		names,
+		named = true
 	}: {
 		bar: BarModel;
+		/** Say the bar's name: not in the Change dialog, whose title already has it. */
+		named?: boolean;
 		weekdays: readonly number[];
 		holidays: readonly string[];
 		/** People's names by id (empty without people.view_artist_names). */
@@ -31,18 +34,15 @@
 </script>
 
 <div class="details">
-	<p class="title"><strong>{bar.name}</strong></p>
+	{#if named}<p class="title"><strong>{bar.name}</strong></p>{/if}
+	<!-- Two lines (UI audit 23 Dec, 69: five loose lines): what it is and where it stands, then when and who. -->
 	<p class="muted">
 		{bar.kind === 'task' ? `Task of ${bar.milestoneName ?? 'a milestone'}` : KIND[bar.milestoneKind]},
-		{bar.projectName}
+		{bar.projectName} · {STATUS[bar.status]}{bar.datesPlaceholder ? ', dates not set yet (from the template)' : ''}
 	</p>
-	<p>{formatRange(bar.start, bar.end)} ({days} working {days === 1 ? 'day' : 'days'})</p>
-	{#if bar.people.length === 0}
-		<p>Unassigned</p>
-	{:else if people.length}
-		<p>{people.join(', ')}</p>
-	{/if}
-	<p>{STATUS[bar.status]}{bar.datesPlaceholder ? ', dates not set yet (from the template)' : ''}</p>
+	<p>
+		{formatRange(bar.start, bar.end)} ({days} working {days === 1 ? 'day' : 'days'}){#if bar.people.length === 0}{' · '}Unassigned{:else if people.length}{' · '}{people.join(', ')}{/if}
+	</p>
 	{#if bar.doubleBooked}<p class="warn">Double-booked: overlaps other work of the same person.</p>{/if}
 	{#if bar.agreedDate}
 		<p>Client date {formatRange(bar.agreedDate, bar.agreedDate)}: {agreedSentence(bar.agreedHow)}</p>

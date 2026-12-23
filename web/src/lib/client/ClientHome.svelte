@@ -138,11 +138,6 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
-	/* Things of the same project sit closer to the one above, as one group. */
-	.need.together {
-		border-top: 0;
-		margin-top: calc(-1 * var(--space-2));
-	}
 	/* A project row opens: the arrow says so. */
 	.go {
 		display: inline-flex;
@@ -161,6 +156,16 @@
 		margin: 0 0 var(--space-1);
 	}
 	@media (max-width: 767px) {
+		/* The words take the width and the button goes under them, full width, as on the studio's
+		   Home; every row has the same padding (UI audit 23 Dec, 48). */
+		.need {
+			flex-direction: column;
+			align-items: stretch;
+			gap: var(--space-3);
+		}
+		.need .btn {
+			width: 100%;
+		}
 		/* Every row alike: the bar on its own line, the words under it, however many days it has. */
 		.what :global(.daybar) {
 			display: grid;

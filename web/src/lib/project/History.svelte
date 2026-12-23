@@ -88,10 +88,16 @@
 					<div class="when">
 						<time datetime={row.day}>{rowDay(row.day, today)}</time>
 						{#if row.time}<span class="at">{row.time}</span>{/if}
-						{#if row.recorded}<span class="badge">{badge}</span>{/if}
 					</div>
 					<div class="what">
-						{#if row.kind}<p class="kind">{KIND_WORDS[row.kind]}</p>{/if}
+						<!-- The badge stands in the wide column: in the date's it wrapped into an oval that looked
+						     like a button (UI audit 23 Dec, 41). -->
+						{#if row.kind || row.recorded}
+							<p class="kind">
+								{#if row.kind}<span>{KIND_WORDS[row.kind]}</span>{/if}
+								{#if row.recorded}<span class="badge">{badge}</span>{/if}
+							</p>
+						{/if}
 						<p class="line">
 							{#if projects[row.id]}<a class="project" href={projects[row.id].href}>{projects[row.id].name}</a>{': '}{/if}{row.text}
 						</p>
@@ -165,6 +171,10 @@
 		color: var(--text-2);
 	}
 	.kind {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
 		margin: 0;
 		font: var(--t-label);
 		color: var(--text-2);
@@ -184,14 +194,14 @@
 		margin: var(--space-5) 0 0;
 		color: var(--text-2);
 	}
+	/* A tag, not a button: no edge, one line. */
 	.badge {
-		display: inline-block;
 		padding: 0 var(--space-2);
-		border: 1px solid var(--border);
 		border-radius: var(--radius-round);
-		font-size: 0.85em;
-		font-weight: 600;
-		color: var(--text-strong);
+		background: var(--surface-2);
+		font: var(--t-label);
+		color: var(--text);
+		white-space: nowrap;
 	}
 	@media (max-width: 767px) {
 		li:not(.month) {

@@ -303,19 +303,28 @@
 		margin-top: var(--space-2);
 		max-width: 480px;
 	}
+	/* The label is centred in its button; the check mark sits at the left edge, out of the flow, so
+	   an empty slot never pushes the text off centre (UI audit 23 Dec, 47). */
 	.pick {
-		padding: 0 var(--space-2);
-	}
-	.pick {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: var(--space-1);
+		padding: var(--space-1) calc(var(--space-2) + 20px);
+		text-align: center;
 	}
 	.tick {
+		position: absolute;
+		left: var(--space-2);
+		top: 50%;
 		display: inline-flex;
-		width: 16px;
-		flex: none;
+		transform: translateY(-50%);
+	}
+	/* On a phone the two answers stand one under the other, each date on one line. */
+	@media (max-width: 767px) {
+		.two:has(.pick) {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 	/* Chosen: the "on" look of a switch (a strong edge, a lighter fill) and a check mark, so it is
 	   not colour alone. Orange stays the main button's alone (system 3.2). */

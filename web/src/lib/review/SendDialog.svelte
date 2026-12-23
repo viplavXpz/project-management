@@ -152,13 +152,14 @@
 	{#each groups as g, gi (`${gi}:${g.name}`)}
 		<section>
 			<h3>
+				<!-- Whole phrases with the count after ("Yours (2)"), not "By you, 2" (UI audit 23 Dec, 69). -->
 				{g.mine
-					? `By you, ${g.drafts.length}`
+					? `Yours (${g.drafts.length})`
 					: g.done
-						? `By ${firstName(g.name)}, ${g.drafts.length}. Done`
+						? `${firstName(g.name)}'s, done (${g.drafts.length})`
 						: g.name === 'your team'
-							? `New from your team, ${g.drafts.length}`
-							: `${firstName(g.name)} is still writing, ${g.drafts.length}`}
+							? `New from your team (${g.drafts.length})`
+							: `${firstName(g.name)} is still writing (${g.drafts.length})`}
 			</h3>
 			<ul>
 				{#each g.drafts as id (id)}
@@ -203,7 +204,7 @@
 		<p class="cost" data-testid="send-cost">
 			{cost}. You can't change them after this.
 			{#if joins == null && !next.extra && next.number === 1}
-				<span class="where">This is round 1 of {next.limit}: we change what you send, then show you a new version.</span>
+				<span class="where">We change what you send, then show you a new version.</span>
 			{/if}
 		</p>
 	{/if}

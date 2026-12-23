@@ -331,11 +331,12 @@
 	.tone-bad {
 		color: var(--danger);
 	}
+	/* Wrapped buttons keep a gap between their rows: their edges touched (UI audit 23 Dec, 68). */
 	.item-actions {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0 var(--space-3);
+		gap: var(--space-2) var(--space-3);
 	}
 	.exr {
 		display: inline-grid;

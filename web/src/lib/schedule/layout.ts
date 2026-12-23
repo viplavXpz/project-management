@@ -289,7 +289,8 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 		const row = bars.get(p.id) ?? [];
 		const mine = mergePeriods(overbookedOf.get(p.id) ?? []);
 		const lanes = stackLanes(row);
-		// A freelancer's access ends on a day; a job that runs past it cannot be finished by them.
+		// A freelancer's access ends on a day; a job that runs past it cannot be finished by them. The
+		// row says so on two lines of its name column (UI audit 23 Dec, 46: one line cut it).
 		const ends = p.is_freelancer ? (p.access_ends_on ?? undefined) : undefined;
 		let past = 0;
 		if (ends) {
@@ -307,7 +308,7 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 			label: view.names_visible && p.name ? p.name : `Person ${i + 1}`,
 			bars: row,
 			lanes,
-			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0) + (past ? 1 : 0))),
+			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0) + (past ? 2 : 0))),
 			overbooked: mine.map((o) => ({ start: o.start, end: o.end })),
 			busy: mergePeriods(busyOf.get(p.id) ?? []),
 			isFreelancer: p.is_freelancer,

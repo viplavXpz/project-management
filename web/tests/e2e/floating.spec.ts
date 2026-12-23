@@ -893,7 +893,7 @@ test('Escape gives the focus back: the phone outcome sheet, and the consent aske
 	const change = page.getByRole('dialog', { name: /^Change: Client review/ });
 	await change.getByRole('button', { name: 'Move the whole bar 1 day later' }).click();
 	await change.getByRole('button', { name: 'Save' }).click();
-	const consent = page.getByRole('dialog', { name: /^Before this changes/ });
+	const consent = page.getByRole('dialog', { name: /^(Before this changes|Take the plan back to draft)/ });
 	await expect(consent).toBeVisible();
 	await page.waitForTimeout(300);
 	await page.keyboard.press('Escape');

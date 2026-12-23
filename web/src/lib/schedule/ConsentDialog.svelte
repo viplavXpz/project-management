@@ -60,6 +60,9 @@
 			: null
 	);
 
+	/** The plan goes back to draft: the title asks exactly that and the button names it (UI audit 23 Dec, 69). */
+	const reverts = $derived(!!pending?.needs.includes('withdraws_sent_plan'));
+
 	function close() {
 		flow.cancel();
 		open = false;
@@ -69,7 +72,7 @@
 {#if pending}
 	<Dialog
 		bind:open
-		title={removal ? 'Before this changes: access ends' : 'Before this changes'}
+		title={removal ? 'Before this changes: access ends' : reverts ? 'Take the plan back to draft?' : 'Before this changes'}
 		onOpenChange={(o) => {
 			if (!o) flow.cancel();
 		}}
@@ -87,7 +90,7 @@
 				onclick={async () => {
 					open = false;
 					await flow.confirm();
-				}}>{removal ? 'Confirm and end access' : 'Confirm'}</button
+				}}>{removal ? 'Confirm and end access' : reverts ? 'Change it and reopen the plan' : 'Confirm'}</button
 			>
 		</div>
 	</Dialog>

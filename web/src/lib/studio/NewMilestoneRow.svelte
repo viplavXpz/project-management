@@ -166,7 +166,7 @@
 		margin: 0;
 		color: var(--danger);
 	}
-	@container plan (max-width: 56rem) {
+	@container plan (max-width: 60rem) {
 		.new {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		}

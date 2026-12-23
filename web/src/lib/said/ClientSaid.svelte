@@ -646,11 +646,13 @@
 		margin: 0;
 		padding: 0;
 	}
+	/* Padding above and below: two wrapped answers ran together (UI audit 23 Dec, 69). */
 	.choice {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
 		min-height: var(--hit);
+		padding-block: var(--space-2);
 		color: var(--text-strong);
 		cursor: pointer;
 	}
@@ -748,12 +750,12 @@
 		border-top: 1px solid var(--border);
 		background: var(--surface-1);
 	}
+	/* On a phone only the buttons stay in sight: the warning with them took a quarter of the screen
+	   and hid "When" and the note (UI audit 23 Dec, 69). The warning reads last in the form; the kit
+	   keeps the buttons at the sheet's foot. */
 	@media (max-width: 767px) {
 		.foot {
-			bottom: calc(-1 * var(--space-4));
-			margin-inline: calc(-1 * var(--space-4));
-			margin-bottom: calc(-1 * var(--space-4));
-			padding-inline: var(--space-4);
+			display: contents;
 		}
 	}
 	form .ui-dialog__actions {

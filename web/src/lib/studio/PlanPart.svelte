@@ -80,7 +80,8 @@
 	const stands = $derived.by<{ kind: StatusKind; word: string; rest: string }>(() => {
 		const s = plan.snapshot;
 		if (plan.plan_status === 'draft') {
-			if (!plan.ever_sent) return { kind: 'not_started', word: 'Not sent', rest: `${client} sees nothing until you send it` };
+			// Someone who may not send it (a freelancer) is not told to (UI audit 23 Dec, 40).
+			if (!plan.ever_sent) return { kind: 'not_started', word: 'Not sent', rest: `${client} sees nothing until ${has('plan.send') ? 'you send' : 'the studio sends'} it` };
 			return {
 				kind: 'at_risk',
 				word: 'Changed',
@@ -349,7 +350,9 @@
 		margin-top: calc(-1 * var(--space-2));
 	}
 	.plan {
-		--plan-columns: minmax(0, 1fr) 19rem 13rem 10.5rem var(--hit-icon);
+		/* 21rem: a range over two years ("Mon 4 Jan 2027 to Tue 12 Jan 2027") fits its field (UI audit
+		   23 Dec, 38); below 60rem the dates and people take a line of their own. */
+		--plan-columns: minmax(0, 1fr) 21rem 12rem 10.5rem var(--hit-icon);
 		min-width: 0;
 	}
 	.columns {
@@ -382,7 +385,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
-	@container plan (max-width: 56rem) {
+	@container plan (max-width: 60rem) {
 		.columns {
 			display: none;
 		}

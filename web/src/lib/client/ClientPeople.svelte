@@ -186,11 +186,12 @@
 				</div>
 			</form>
 		{:else}
+			<!-- The button first, what it does under it: above it, "They" read as the people listed (UI audit 23 Dec, 49). -->
+			<button type="button" class="btn quiet" disabled={!ready} bind:this={opener} onclick={open} aria-describedby="add-help"><Icon path={PLUS} />Add a colleague</button>
 			<p class="adds" id="add-help">
-				They get an email with an invitation. They can comment{data.people.members_send ? ' and send their own comments' : ''}; you choose if they
+				A colleague you add gets an email with an invitation. They can comment{data.people.members_send ? ' and send their own comments' : ''}; you choose if they
 				can also approve, confirm dates and send everyone's comments.
 			</p>
-			<button type="button" class="btn quiet" disabled={!ready} bind:this={opener} onclick={open} aria-describedby="add-help"><Icon path={PLUS} />Add a colleague</button>
 		{/if}
 	{/if}
 </div>
@@ -212,8 +213,10 @@
 		color: var(--text-2);
 	}
 	.adds {
-		margin: 0 0 var(--space-2);
-		color: var(--text);
+		margin: var(--space-2) 0 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.you {
 		font-style: normal;

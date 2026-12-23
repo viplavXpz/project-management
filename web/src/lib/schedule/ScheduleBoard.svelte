@@ -536,8 +536,16 @@
 	}
 	/* D13: phones get the list. The timeline is not drawn there (it measures zero width). */
 	@media (max-width: 767px) {
+		/* The name, what clashes and the Reassign buttons stand one under the other: three columns
+		   squeezed the text to one letter a line (UI audit 23 Dec, 44). */
 		.clash {
-			grid-template-columns: auto minmax(0, 1fr) auto;
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-1);
+			padding-block: var(--space-2);
+		}
+		.fixes {
+			justify-content: start;
+			padding-top: var(--space-1);
 		}
 		.timeline-only {
 			display: none !important;

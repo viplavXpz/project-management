@@ -263,23 +263,19 @@
 </script>
 
 {#if total === 0}
+	<!-- The one empty line, as on every other page: not a boxed list holding one sentence (UI audit
+	     23 Dec, 34). -->
 	<div data-testid="my-work-empty-wrap">
-		<!-- `count={0}` is what draws the empty line (List shows `empty` at 0); the heading row, its
-		     count included, is hidden with `hideLabel`, so no "0" shows (review 5.8). -->
-		<List label="My work" hideLabel count={0}>
-			{#snippet empty()}
-				{#if hideFinished}
-					<EmptyState line="Nothing left to do: finished work is hidden." />
-				{:else}
-					<EmptyState
-						testid="my-work-empty"
-						line={accessEndsOn
-							? 'Nothing assigned to you right now. The milestones, tasks and client comments your Lead Artist gives you show up here.'
-							: 'Nothing assigned to you right now. Milestones, tasks, client comments and drafts to check that are given to you show up here.'}
-					/>
-				{/if}
-			{/snippet}
-		</List>
+		{#if hideFinished}
+			<EmptyState line="Nothing left to do: finished work is hidden." />
+		{:else}
+			<EmptyState
+				testid="my-work-empty"
+				line={accessEndsOn
+					? 'Nothing assigned to you right now. The milestones, tasks and client comments your Lead Artist gives you show up here.'
+					: 'Nothing assigned to you right now. Milestones, tasks, client comments and drafts to check that are given to you show up here.'}
+			/>
+		{/if}
 	</div>
 {/if}
 {#if hasFinished || hideFinished}

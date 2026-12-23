@@ -384,6 +384,10 @@ describe('the hint over a client\'s comments', () => {
 		expect(commentHint('client', true, 1)).toBe('Tap the picture to add another comment.');
 		expect(commentHint('client', false, 0)).toBe('');
 		expect(commentHint('studio', true, 0)).toBe('');
+		// UI audit 23 Dec, 37: a mouse clicks, and with no picture only a general comment is possible.
+		expect(commentHint('client', true, 0, null, 'Click')).toBe('Click the picture where you want a change, or write a general comment.');
+		expect(commentHint('client', true, 0, null, 'Click', false)).toBe('Write a general comment with the changes you want.');
+		expect(commentHint('client', true, 2, null, 'Tap', false)).toBe('Add a general comment for anything else.');
 	});
 });
 

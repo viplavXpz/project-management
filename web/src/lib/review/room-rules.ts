@@ -647,18 +647,23 @@ export function startTicked(
 
 /**
  * The line over a client's comments: how to make one, and once there are some how to add another.
- * Never for the studio's side, never for someone who may not comment.
+ * Never for the studio's side, never for someone who may not comment. `press` is the device's word
+ * ("Tap" on a touch screen, "Click" with a mouse); with no picture (no preview yet) only a general
+ * comment can be written, so the line says that (UI audit 23 Dec, 37).
  */
 export function commentHint(
 	side: 'client' | 'studio',
 	mayComment: boolean,
 	comments: number,
-	approved?: { contact?: string | null } | null
+	approved?: { contact?: string | null } | null,
+	press: 'Tap' | 'Click' = 'Tap',
+	picture = true
 ): string {
 	// UX review 11.8: an approved version takes no comments here: say who to write to instead.
 	if (side === 'client' && approved) return `Approved. Want a change? Write to ${approved.contact ? firstName(approved.contact) : 'the studio'}.`;
 	if (side !== 'client' || !mayComment) return '';
-	// With comments there, a short line stays: a person who wants a third must know the picture is tappable.
-	if (comments > 0) return 'Tap the picture to add another comment.';
-	return 'Tap the picture where you want a change, or write a general comment.';
+	if (!picture) return comments > 0 ? 'Add a general comment for anything else.' : 'Write a general comment with the changes you want.';
+	// With comments there, a short line stays: a person who wants a third must know the picture is pressable.
+	if (comments > 0) return `${press} the picture to add another comment.`;
+	return `${press} the picture where you want a change, or write a general comment.`;
 }

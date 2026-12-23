@@ -190,14 +190,32 @@
 		.notes thead {
 			display: none;
 		}
+		/* One block per note: the project and its day on the first line, the note, then its button;
+		   a line only between notes (UI audit 23 Dec, 62). */
 		.notes,
-		.notes tbody,
-		.notes tr,
-		.notes th,
-		.notes td {
+		.notes tbody {
 			display: block;
 		}
+		.notes tr {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			gap: var(--space-1) var(--space-3);
+			padding: var(--space-3) 0;
+			border-bottom: 1px solid var(--border);
+		}
+		.notes th,
+		.notes td {
+			padding: 0;
+			border: 0;
+		}
+		.notes td:not(:nth-child(2)) {
+			grid-column: 1 / -1;
+		}
+		.notes tbody td:nth-child(2) {
+			color: var(--text-2);
+		}
 		.notes .act {
+			padding-top: var(--space-1);
 			text-align: left;
 		}
 		.data {

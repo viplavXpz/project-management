@@ -559,7 +559,7 @@
 		}
 	}
 	/* Less room (a tablet): the name and the status first, the dates and the people under them. */
-	@container plan (max-width: 56rem) {
+	@container plan (max-width: 60rem) {
 		@media (min-width: 768px) {
 			.fields {
 				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10.5rem var(--hit-icon);

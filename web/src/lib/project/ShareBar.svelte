@@ -304,11 +304,6 @@
 				/>
 			</div>
 		{/if}
-		{#if actions.remove}
-			<button type="button" class="btn quiet small danger-link" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
-				Delete<span class="sr-only"> {listTitle(version)}</span>
-			</button>
-		{/if}
 	</div>
 	{#if version.visibility === 'shared'}
 		<div class="send-link" data-testid="send-link">
@@ -341,6 +336,13 @@
 		{/if}
 	{/if}
 	<FormMessage {message} />
+	<!-- Last and quiet, named by what goes: a red "Delete" among the sharing buttons was as loud as
+	     "Share with client" and did not say what it deletes (UI audit 23 Dec, 68). -->
+	{#if actions.remove}
+		<button type="button" class="btn text small danger-link remove" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
+			Delete {listTitle(version)}
+		</button>
+	{/if}
 </div>
 
 <QcDialog
@@ -390,6 +392,10 @@
 	}
 	.danger-link {
 		color: var(--danger);
+	}
+	.remove {
+		justify-self: start;
+		padding-inline: 0;
 	}
 	.send-link {
 		display: grid;

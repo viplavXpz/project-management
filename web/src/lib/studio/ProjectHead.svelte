@@ -42,7 +42,7 @@
 		{#if project.archived}<Status kind="not_started" text="Archived" />
 		{:else if project.on_hold}<span data-testid="head-on-hold"><Status kind="on_hold" text="On hold since {rowDay(project.on_hold.since, today)}" /></span>
 		{:else if project.stage === 'delivered'}<span data-testid="head-delivered"><Status kind="done" text={head.deliveredOn ? `Delivered ${rowDay(head.deliveredOn, today)}` : 'Delivered'} /></span>
-		{:else if project.health !== 'on_track'}<span data-testid="health"><Status kind={project.health} text={healthText(project.health, project.health_reason, today)} /></span>{/if}
+		{:else if project.health !== 'on_track'}<span class="health" data-testid="health"><Status kind={project.health} text={healthText(project.health, project.health_reason, today)} /></span>{/if}
 	{/snippet}
 	{#snippet meta()}
 		{project.client_company_name}{#if project.stage !== 'delivered'}{' · '}{project.delivery_date ? `delivery ${rowDay(project.delivery_date, today)}` : 'no delivery date yet'}{/if}{' · '}<span data-testid="rounds-used">{roundsUsedLine(project, stepNames)}</span>{#if head.lead}{' · '}<span data-testid="led-by">led by {head.lead.name}</span>{/if}
@@ -53,3 +53,25 @@
 </PageHeader>
 <ProjectTabs {id} side="studio" {people} />
 <FormMessage {message} />
+
+<style>
+	/* On a phone a long "At risk: ..." reads as a warning line, not a pill blown up into a blob, and
+	   stands clear of the line under it (UI audit 23 Dec, 43). */
+	@media (max-width: 767px) {
+		span.health {
+			display: block;
+			margin-bottom: var(--space-1);
+		}
+		span.health :global(.ui-pill.ui-pill) {
+			align-items: flex-start;
+			height: auto;
+			padding: 0;
+			border-radius: 0;
+			background: none;
+			white-space: normal;
+		}
+		span.health :global(.ui-pill.ui-pill > svg) {
+			margin-top: 3px;
+		}
+	}
+</style>
