@@ -295,7 +295,8 @@ test('Book a meeting at an odd hour (Book anyway), move it, and cancel it', asyn
 	const confirm = page.getByRole('dialog', { name: 'Cancel this meeting?' });
 	await expect(confirm).toBeVisible();
 	await confirm.getByRole('button', { name: 'Cancel meeting' }).click();
-	await expect(page.getByText('Meeting cancelled')).toBeVisible();
+	// Exact: the activity list may already show "Meeting cancelled (Thu 24 Dec …)" too.
+	await expect(page.getByText('Meeting cancelled', { exact: true })).toBeVisible();
 	await expect.poll(async () => (await meetings()).length).toBe(0);
 });
 
@@ -389,6 +390,8 @@ test('Alt+C calls in the browser and Alt+H hangs up; the outcome form follows', 
 		.toBeTruthy();
 	await fake(request, { action: 'details', call_id: callId, status: 'no-answer', talk_s: 0, duration_s: 20 });
 	await page.keyboard.press('Alt+H');
-	await expect(card).toContainText(/Checking result|Call ended/);
+	// The result is already in, so the card can go straight to the outcome form and vanish;
+	// the hang-up is proven by the form and by no card still saying "On call".
 	await expect(form(page)).toBeVisible({ timeout: 15_000 });
+	await expect(card.filter({ hasText: 'On call' })).toHaveCount(0);
 });
