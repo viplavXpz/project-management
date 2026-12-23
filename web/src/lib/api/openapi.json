@@ -16377,7 +16377,7 @@
             "description": "not_found"
           },
           "422": {
-            "description": "no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work)"
+            "description": "no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work) | invalid (`to` and `by_market` together)"
           }
         },
         "security": [
@@ -19956,7 +19956,7 @@
       },
       "BookHandOverBody": {
         "type": "object",
-        "description": "Who takes a leaver's book (22 Dec 2026). Each lead goes only to a taker of its market.\n\n- `by_market`: the takers chosen for each market; that market's leads are shared evenly among\n  them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an\n  Admin may be in either group, or both.\n- `to` (the older form, still taken): takers of any market; each lead goes to those who work\n  its market, the sales manager or an Admin taking any.\n\nAn SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the\nleaver (`kept`).",
+        "description": "Who takes a leaver's book (22 Dec 2026). Each lead goes only to a taker of its market.\n\n- `by_market`: the takers chosen for each market; that market's leads are shared evenly among\n  them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an\n  Admin may be in either group, or both.\n- `to` (the older form, still taken): takers of any market; each lead goes to those who work\n  its market, the sales manager or an Admin taking any. Not with `by_market` (`422 invalid`).\n\nAn SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the\nleaver (`kept`).",
         "properties": {
           "by_market": {
             "oneOf": [
@@ -35565,6 +35565,29 @@
           }
         }
       },
+      "PreferencesDropped": {
+        "type": "object",
+        "description": "Lead preferences outside the SDR's new market, taken out when the market changed.",
+        "required": [
+          "countries",
+          "list_ids"
+        ],
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "list_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "PreviewCounts": {
         "type": "object",
         "description": "What a preview counts: what an import of the staged rows would do.",
@@ -37663,7 +37686,8 @@
           "day",
           "takes",
           "away",
-          "returned_to_pool"
+          "returned_to_pool",
+          "preferences_dropped"
         ],
         "properties": {
           "away": {
@@ -37684,6 +37708,10 @@
                 "$ref": "#/components/schemas/Market"
               }
             ]
+          },
+          "preferences_dropped": {
+            "$ref": "#/components/schemas/PreferencesDropped",
+            "description": "Lead preferences taken out because they are outside the new market (a change of market\nonly; `takes` is what was saved)."
           },
           "returned_to_pool": {
             "type": "integer",

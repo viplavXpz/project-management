@@ -5875,7 +5875,7 @@ export interface components {
          *       them alone. An SDR must work that market (`422 not_in_market`); the sales manager or an
          *       Admin may be in either group, or both.
          *     - `to` (the older form, still taken): takers of any market; each lead goes to those who work
-         *       its market, the sales manager or an Admin taking any.
+         *       its market, the sales manager or an Admin taking any. Not with `by_market` (`422 invalid`).
          *
          *     An SDR with no market yet takes none. Leads whose market nobody chosen takes stay with the
          *     leaver (`kept`).
@@ -11182,6 +11182,11 @@ export interface components {
             channel: string;
             on: boolean;
         };
+        /** @description Lead preferences outside the SDR's new market, taken out when the market changed. */
+        PreferencesDropped: {
+            countries: string[];
+            list_ids: string[];
+        };
         /** @description What a preview counts: what an import of the staged rows would do. */
         PreviewCounts: {
             /**
@@ -11919,6 +11924,11 @@ export interface components {
             away: components["schemas"]["Away"][];
             day: components["schemas"]["RepDay"];
             market?: null | components["schemas"]["Market"];
+            /**
+             * @description Lead preferences taken out because they are outside the new market (a change of market
+             *     only; `takes` is what was saved).
+             */
+            preferences_dropped: components["schemas"]["PreferencesDropped"];
             /**
              * @description Fresh leads not yet called that went back to the old market's pool when the market
              *     changed.
@@ -26835,7 +26845,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work) */
+            /** @description no_one_to_take_it | same_rep | not_in_market (an SDR chosen for a market they do not work) | invalid (`to` and `by_market` together) */
             422: {
                 headers: {
                     [name: string]: unknown;
