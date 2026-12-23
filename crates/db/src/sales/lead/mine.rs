@@ -52,6 +52,24 @@ pub async fn calls(
         .collect())
 }
 
+/// Of the rep's calls on their dates `from..=to`, those made through the portal's own calling
+/// (migration 0141): the rest of [`calls`] were logged by hand (D11).
+pub async fn portal_calls(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: Uuid,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("select app.sales_rep_portal_calls($1, $2, $3, $4)")
+        .bind(studio.as_uuid())
+        .bind(rep)
+        .bind(from)
+        .bind(to)
+        .fetch_one(conn)
+        .await
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, sqlx::FromRow)]
 pub struct Results {
     pub meetings_booked: i64,

@@ -12,7 +12,7 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
+	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
@@ -44,6 +44,7 @@
 					>{#if expectedPercent(rep) !== null}<span class="expected" style:left="{expectedPercent(rep)}%" title="Expected by now"></span>{/if}</span
 				>
 				{#if lastCallText(rep.last_call_at)}<span class="last">Last call {lastCallText(rep.last_call_at)}</span>{/if}
+				{#if dialsLine(rep)}<span class="last" data-testid="board-dials">{dialsLine(rep)}</span>{/if}
 			</span>
 		{/snippet}
 		{#snippet next()}<span class="ui-cell-text"><span class="what">{pickupHeading(pickupDays)} </span>{n.pickup}</span>{/snippet}
@@ -68,6 +69,7 @@
 					<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
 				{/if}
 				{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
+				{#if closesLine(rep)}<span class="why" data-testid="board-closes">{closesLine(rep)}</span>{/if}
 				</span>
 			{/snippet}
 		</ListRow>

@@ -132,10 +132,11 @@ async fn no_answer_on_a_person_at_cb_keeps_cb(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert_eq!(r["tries"], 1);
+    // A lead someone qualified counts no tries (sdr #1, 23 Dec): the call is on record.
+    assert_eq!(r["tries"], 0);
     assert_eq!(
         state(&h, p).await,
-        ("CB".into(), 1, Some("2026-12-04".into()), 1, 1)
+        ("CB".into(), 0, Some("2026-12-04".into()), 1, 1)
     );
     let summary: String =
         sqlx::query_scalar("select summary from app.sales_timeline where person_id = $1")
@@ -143,7 +144,7 @@ async fn no_answer_on_a_person_at_cb_keeps_cb(pool: PgPool) {
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(summary, "Call back. No answer, attempt 1.");
+    assert_eq!(summary, "Call back. No answer.");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -933,10 +934,10 @@ async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
     by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
     assert_eq!(retry(&h, p).await, (1, true, false));
     assert_eq!(call_rows(&h, p).await.len(), 2);
-    // Half an hour on it is another call.
+    // Half an hour on it is another call, but not another try the same half-day (D11, 23 Dec).
     h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
     by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
-    assert_eq!(retry(&h, p).await, (2, true, false));
+    assert_eq!(retry(&h, p).await, (1, true, false));
     assert_eq!(call_rows(&h, p).await.len(), 3);
 }
 

@@ -55,6 +55,33 @@ pub fn parse_phone(raw: &str, default_country: Option<&str>) -> Result<Phone, Ph
     })
 }
 
+/// The country a number typed for a lead without its `+` country code is read in (sdr #41, the
+/// owner, 23 Dec): the lead's own country (else its company's), else its market's, which is India
+/// for the India market. An International lead whose country is not known has none: a UK
+/// "07911 123456" must never become an Indian mobile, so its numbers are typed with their `+`
+/// code ([`needs_country_code`]).
+pub fn typed_country(
+    country: Option<&str>,
+    market: crate::sales::market::Market,
+) -> Option<String> {
+    let known = country
+        .map(str::trim)
+        .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase);
+    match (known, market) {
+        (Some(c), _) => Some(c),
+        (None, crate::sales::market::Market::India) => Some("IN".into()),
+        (None, crate::sales::market::Market::International) => None,
+    }
+}
+
+/// A number typed with no `+` country code where no country can be assumed (`country` from
+/// [`typed_country`] is `None`): it is refused, never read as Indian. Blank text is not.
+pub fn needs_country_code(raw: &str, country: Option<&str>) -> bool {
+    let raw = raw.trim();
+    country.is_none() && !raw.is_empty() && !raw.starts_with('+')
+}
+
 /// What kind of line a stored number is (migration 0137): what decides whether reps may call it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -342,6 +369,36 @@ const ZONES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_uk_number_without_plus_is_read_in_the_leads_country_never_as_indian() {
+        use crate::sales::market::Market;
+        // The lead's country first: a UK mobile typed as at home is the UK's.
+        let gb = typed_country(Some("gb"), Market::International);
+        assert_eq!(gb.as_deref(), Some("GB"));
+        assert_eq!(
+            parse_phone("07911 123456", gb.as_deref()).unwrap().e164,
+            "+447911123456"
+        );
+        // Also on an India lead that is in fact abroad.
+        assert_eq!(
+            typed_country(Some("GB"), Market::India).as_deref(),
+            Some("GB")
+        );
+        // No country: the India market reads it as Indian, as before.
+        assert_eq!(typed_country(None, Market::India).as_deref(), Some("IN"));
+        assert_eq!(
+            typed_country(Some(" "), Market::India).as_deref(),
+            Some("IN")
+        );
+        // An International lead with no country never assumes India: the number needs its +.
+        let none = typed_country(None, Market::International);
+        assert_eq!(none, None);
+        assert!(needs_country_code("07911 123456", none.as_deref()));
+        assert!(!needs_country_code("+44 7911 123456", none.as_deref()));
+        assert!(!needs_country_code("  ", none.as_deref()));
+        assert!(!needs_country_code("98765 01234", Some("IN")));
+    }
 
     #[test]
     fn area_codes_settle_the_zone_in_the_us_canada_and_australia() {

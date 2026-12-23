@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
+import { closesLine, dialsLine, groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -149,5 +149,22 @@ describe('Lead preferences outside the market', () => {
 		expect(outsidePrefsLine([{ name: 'Ravi Rep' }])).toBe('1 SDR has Lead preferences outside their market: Ravi Rep');
 		expect(outsidePrefsLine([])).toBe('');
 		expect(outsidePrefsLine(undefined)).toBe('');
+	});
+});
+
+describe('the board says how calls were made and what was closed (23 Dec audit)', () => {
+	it('splits today’s calls into logged by hand and via the portal (D11)', () => {
+		expect(dialsLine({ dials_today: 14, dials_by_hand_today: 12, dials_via_portal_today: 2 })).toBe('14 calls today: 12 logged by hand, 2 via the portal');
+		expect(dialsLine({ dials_today: 1, dials_by_hand_today: 1, dials_via_portal_today: 0 })).toBe('1 call today: 1 logged by hand, 0 via the portal');
+		expect(dialsLine({ dials_today: 0, dials_by_hand_today: 0, dials_via_portal_today: 0 })).toBe('');
+		// An older server: nothing said.
+		expect(dialsLine({ dials_today: 5 })).toBe('');
+	});
+
+	it('counts the leads a rep closed for no number this week (D13)', () => {
+		expect(closesLine({ no_number_closes_week: 2 })).toBe('2 leads closed this week for no number');
+		expect(closesLine({ no_number_closes_week: 1 })).toBe('1 lead closed this week for no number');
+		expect(closesLine({ no_number_closes_week: 0 })).toBe('');
+		expect(closesLine({})).toBe('');
 	});
 });

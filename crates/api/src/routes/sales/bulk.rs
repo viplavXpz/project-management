@@ -173,7 +173,7 @@ fn left_out_message(reason: &str) -> &'static str {
         (status = 200, body = BulkResponse),
         (status = 403, description = "forbidden (owner needs sales.assign)"),
         (status = 404, description = "not_found (a list that is not there)"),
-        (status = 422, description = "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead")
+        (status = 422, description = "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead, one_by_one (MS, DC and CO are set one lead at a time)")
     )
 )]
 async fn bulk_change(
@@ -397,6 +397,12 @@ fn bulk_fail(e: BulkFail) -> Fail {
     match e {
         BulkFail::Status(s) => status_fail(s),
         BulkFail::ListNotFound => Fail::Api(ApiError::NotFound),
+        BulkFail::OneByOne => coded_msg(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "one_by_one",
+            "Meeting scheduled, Discovery call done and Company onboarded are set one lead at a \
+             time. Open each lead to set it.",
+        ),
         BulkFail::Db(d) => d.into(),
     }
 }

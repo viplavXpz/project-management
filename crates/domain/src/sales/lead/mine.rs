@@ -59,13 +59,34 @@ pub struct CallTotals {
     pub talk_s: i64,
     /// Answered calls with a recorded talk time: what the average talk is over.
     pub timed: i64,
+    /// Different people called, answered or not (D11, the owner, 23 Dec).
+    pub people_called: i64,
+    /// Of `calls`, those made through the portal's own calling (a real dial on record) and those
+    /// logged by hand (a status or an outcome saved for a call made from the rep's phone). The
+    /// two always add up to `calls` ([`CallTotals::with_portal`]).
+    pub via_portal: i64,
+    pub by_hand: i64,
+}
+
+impl CallTotals {
+    /// The totals with `via_portal` of their calls made through the portal: the rest were
+    /// logged by hand.
+    pub fn with_portal(mut self, via_portal: i64) -> CallTotals {
+        self.via_portal = via_portal.clamp(0, self.calls);
+        self.by_hand = self.calls - self.via_portal;
+        self
+    }
 }
 
 pub fn call_totals<'a>(calls: impl IntoIterator<Item = &'a RepCall>) -> CallTotals {
     let mut t = CallTotals::default();
     let mut reached = HashSet::new();
+    let mut called = HashSet::new();
     for c in calls {
         t.calls += 1;
+        if let Some(p) = c.person {
+            called.insert(p);
+        }
         if c.outcome.as_deref() != Some(NOT_CONTACTABLE) {
             t.reachable += 1;
         }
@@ -79,6 +100,8 @@ pub fn call_totals<'a>(calls: impl IntoIterator<Item = &'a RepCall>) -> CallTota
         }
     }
     t.people_reached = reached.len() as i64;
+    t.people_called = called.len() as i64;
+    t.by_hand = t.calls;
     t
 }
 
@@ -251,9 +274,28 @@ mod tests {
                 reachable: 3,
                 people_reached: 1,
                 talk_s: 120,
-                timed: 2
+                timed: 2,
+                people_called: 3,
+                via_portal: 0,
+                by_hand: 4,
             }
         );
+    }
+
+    #[test]
+    fn calls_split_into_via_the_portal_and_logged_by_hand() {
+        let calls = [
+            call(d(12, 21), 1, true, Some("CB")),
+            call(d(12, 21), 2, false, Some("NR")),
+            call(d(12, 21), 2, false, Some("NR")),
+        ];
+        let t = call_totals(&calls).with_portal(1);
+        assert_eq!(
+            (t.calls, t.via_portal, t.by_hand, t.people_called),
+            (3, 1, 2, 2)
+        );
+        // Never more through the portal than there were calls.
+        assert_eq!(call_totals(&calls).with_portal(9).by_hand, 0);
     }
 
     #[test]

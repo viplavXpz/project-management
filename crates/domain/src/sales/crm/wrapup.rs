@@ -108,7 +108,12 @@ pub fn summary_text(code: &str, connected: bool, remark: Option<&str>, attempt: 
             None => format!("{code}."),
         }
     } else {
-        let base = format!("{code}. No answer, attempt {attempt}.");
+        // No attempt number on a lead whose tries do not count (a qualified lead, sdr #1).
+        let base = if attempt > 0 {
+            format!("{code}. No answer, attempt {attempt}.")
+        } else {
+            format!("{code}. No answer.")
+        };
         match remark {
             Some(r) => format!("{base} {r}"),
             None => base,
@@ -213,6 +218,7 @@ mod tests {
             "CB. Liked the film."
         );
         assert_eq!(super::summary_text("DC", true, None, 0), "DC.");
+        assert_eq!(super::summary_text("DC", false, None, 0), "DC. No answer.");
         assert_eq!(
             super::summary_text("NR", false, None, 3),
             "NR. No answer, attempt 3."

@@ -175,6 +175,7 @@ export const TABLE_MESSAGES: Record<string, string> = {
 	meeting_time_required: 'A meeting needs a time.',
 	reason_required: 'Choose why it is not going ahead.',
 	onboard_instead: 'Company onboarded is set by onboarding the company.',
+	one_by_one: 'Meeting scheduled, Discovery call done and Company onboarded are set one lead at a time. Open each lead to set it.',
 	not_a_rep: 'That person does not take leads.',
 	invalid_name: 'That is not a valid name.',
 	invalid_email: 'That is not a valid email address.',

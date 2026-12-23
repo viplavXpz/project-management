@@ -282,6 +282,17 @@ pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "FU")
 }
 
+/// The untouched statuses (sdr #1, the owner, 23 Dec): a lead nobody has qualified yet, or one
+/// that never answers. Only these count tries toward parking, and only these are parked and moved
+/// to another rep. A lead a person qualified (CB, MB, MS, FP, DC, CO or any other status) stays
+/// with its rep however many calls go unanswered: the calls are recorded, the tries are not.
+pub const COUNTS_TRIES: [&str; 4] = ["UNKNOWN", "FU", "NR", "NC"];
+
+/// Does an unanswered call to a lead at `status` count as a try (and can its tries park it)?
+pub fn counts_tries(status: &str) -> bool {
+    COUNTS_TRIES.contains(&status)
+}
+
 /// The nine statuses the tool sets itself or keys a feature off (the fresh list: UNKNOWN, FU;
 /// no answer: NR; imports: RE, NNF; meetings: MS; the closer and "Discovery calls done": DC;
 /// onboarding: CO; "Later today" and its L key: CB): renamed, re-coded and hidden, never removed, their lane fixed. Everything
@@ -670,6 +681,19 @@ mod tests {
         // NC is closed (the owner, 23 Dec): an unanswered call must not reopen it as NR.
         for c in ["NC", "CB", "MS", "DC", "CO", "NI", "FP", "MB"] {
             assert!(!may_auto_no_response(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn only_untouched_leads_count_tries() {
+        for c in ["UNKNOWN", "FU", "NR", "NC"] {
+            assert!(counts_tries(c), "{c}");
+        }
+        // A lead someone qualified is never parked or moved on by unanswered calls (sdr #1).
+        for c in [
+            "CB", "MB", "MS", "FP", "DC", "CO", "NI", "FOK", "LO", "NS", "XX",
+        ] {
+            assert!(!counts_tries(c), "{c}");
         }
     }
 

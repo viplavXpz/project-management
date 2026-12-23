@@ -4,6 +4,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::settings::{RepDay, RepDayKey};
+use domain::sales::status::COUNTS_TRIES;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -23,7 +24,11 @@ pub struct RepWindow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RepCounts {
+    /// Calls counted today (a hand-logged miss repeated in the same half-day is not, D11).
     pub dials_today: i64,
+    /// Of `dials_today`: made through the portal's calling, and logged by hand (D11).
+    pub dials_via_portal_today: i64,
+    pub dials_by_hand_today: i64,
     pub called_today: i64,
     pub dials_window: i64,
     pub answered_window: i64,
@@ -34,9 +39,12 @@ pub struct RepCounts {
     /// Everyone they own, closed included (what "Move their leads" moves), and their companies.
     pub owned_people: i64,
     pub owned_companies: i64,
+    /// Leads they closed as "No number found" this week by taking away the last number to call
+    /// (the no-mobile rule's closes done by them, D13).
+    pub no_number_closes_week: i64,
 }
 
-type CountRow = (Uuid, i64, i64, i64, i64, i64, i64, i64, i64, i64);
+type CountRow = (Uuid, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
 
 /// The counts of each window's rep, in the order given.
 pub async fn rep_counts(
@@ -56,12 +64,17 @@ pub async fn rep_counts(
     let rows: Vec<CountRow> = sqlx::query_as(
         "select r.rep, \
            (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
-              and c.direction = 'out' and c.started_at >= r.today_from and c.started_at < r.today_to), \
+              and c.direction = 'out' and c.counted \
+              and c.started_at >= r.today_from and c.started_at < r.today_to), \
+           (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
+              and c.direction = 'out' and c.counted and c.source = 'browser' \
+              and c.started_at >= r.today_from and c.started_at < r.today_to), \
            (select count(distinct c.person_id) from app.sales_calls c where c.studio_id = $1 \
               and c.rep_id = r.rep and c.direction = 'out' \
               and c.started_at >= r.today_from and c.started_at < r.today_to), \
            (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
-              and c.direction = 'out' and c.started_at >= r.window_from and c.started_at < r.today_to), \
+              and c.direction = 'out' and c.counted \
+              and c.started_at >= r.window_from and c.started_at < r.today_to), \
            (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
               and c.direction = 'out' and c.result = 'answered' \
               and c.started_at >= r.window_from and c.started_at < r.today_to), \
@@ -70,6 +83,7 @@ pub async fn rep_counts(
                 and (t.kind = 'status' \
                      or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC') \
                          and (t.data ->> 'from') is distinct from (t.data ->> 'to'))) \
+                and not (t.data ?| array['bulk', 'undo_of']) \
                 and t.at >= r.week_from and t.at < r.today_to \
                 and coalesce(t.actor_id, p.owner_id) = r.rep), \
            (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep \
@@ -78,7 +92,10 @@ pub async fn rep_counts(
               and p.lane <> 'closed'), \
            (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep), \
            (select count(distinct p.company_id) from app.sales_people p where p.studio_id = $1 \
-              and p.owner_id = r.rep) \
+              and p.owner_id = r.rep), \
+           (select count(*) from app.sales_timeline t where t.studio_id = $1 \
+              and t.kind = 'status' and t.actor_id = r.rep and t.data ->> 'rule' = 'no_mobile' \
+              and t.at >= r.week_from and t.at < r.today_to) \
          from unnest($2::uuid[], $3::date[], $4::timestamptz[], $5::timestamptz[], \
                      $6::timestamptz[], $7::timestamptz[]) \
               as r(rep, today, today_from, today_to, window_from, week_from)",
@@ -94,11 +111,14 @@ pub async fn rep_counts(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(rep, a, b, c, d, e, f, g, h, i)| {
+        .map(|(rep, a, portal, b, c, d, e, f, g, h, i, closes)| {
             (
                 UserId(rep),
                 RepCounts {
                     dials_today: a,
+                    dials_via_portal_today: portal,
+                    dials_by_hand_today: a - portal,
+                    no_number_closes_week: closes,
                     called_today: b,
                     dials_window: c,
                     answered_window: d,
@@ -143,6 +163,34 @@ pub async fn fresh_pools(
     )
     .bind(studio.as_uuid())
     .fetch_all(conn)
+    .await
+}
+
+/// Open leads someone qualified (any status but the untouched ones, [`COUNTS_TRIES`]) whose
+/// last `calls` calls all went unanswered (sdr #1, 23 Dec): they stay with their rep, so the
+/// sales manager is told. A status set by hand is an answered call, so it starts them again.
+pub async fn qualified_unanswered(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    calls: u8,
+) -> Result<i64, sqlx::Error> {
+    if calls == 0 {
+        return Ok(0);
+    }
+    sqlx::query_scalar(
+        "select count(*) from app.sales_people p \
+         where p.studio_id = $1 and p.lane <> 'closed' and p.last_try_at is not null \
+           and p.status <> all($3) \
+           and (select count(*) filter (where x.result is distinct from 'answered') \
+                from (select c.result from app.sales_calls c \
+                      where c.person_id = p.id and c.direction = 'out' and c.counted \
+                        and c.result is not null \
+                      order by c.started_at desc limit $2) x) >= $2",
+    )
+    .bind(studio.as_uuid())
+    .bind(i64::from(calls))
+    .bind(COUNTS_TRIES.to_vec())
+    .fetch_one(conn)
     .await
 }
 

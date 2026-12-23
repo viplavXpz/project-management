@@ -29,7 +29,27 @@ export type BoardRepExtra = {
 	owned_companies?: number;
 	/** The sales lead, or an Admin who takes leads. */
 	is_lead?: boolean;
+	/** Of today's calls: through the portal, and logged by hand (D11, 23 Dec). */
+	dials_via_portal_today?: number;
+	dials_by_hand_today?: number;
+	/** Leads they closed as No number found this week by taking away the last number (D13). */
+	no_number_closes_week?: number;
 };
+
+/** Today's calls, split (D11, the owner, 23 Dec): "14 calls today: 12 logged by hand, 2 via the
+ *  portal". '' before the first call, or when the server does not say. */
+export function dialsLine(rep: { dials_today?: number } & BoardRepExtra): string {
+	const n = rep.dials_today ?? 0;
+	if (n === 0 || rep.dials_by_hand_today == null || rep.dials_via_portal_today == null) return '';
+	return `${n} ${n === 1 ? 'call' : 'calls'} today: ${rep.dials_by_hand_today} logged by hand, ${rep.dials_via_portal_today} via the portal`;
+}
+
+/** "2 leads closed this week for no number" (D13: removing a lead's last number closes it). */
+export function closesLine(rep: BoardRepExtra): string {
+	const n = rep.no_number_closes_week ?? 0;
+	if (n === 0) return '';
+	return `${n} ${n === 1 ? 'lead' : 'leads'} closed this week for no number`;
+}
 
 type Check = Pick<BoardRep, 'away_today'> & { flags: readonly string[]; dials_today?: number; called_today?: number } & Pick<BoardRepExtra, 'expected_called_by_now'>;
 

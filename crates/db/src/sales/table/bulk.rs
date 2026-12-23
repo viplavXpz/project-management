@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
-use domain::sales::status::{SetStatus, StatusDef, StatusError, apply_status, plain_change};
+use domain::sales::status::{
+    SetStatus, StatusDef, StatusError, apply_status, plain_change, set_one_by_one,
+};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -93,6 +95,11 @@ pub enum BulkFail {
     /// `list_id` names no list (404).
     #[error("list not found")]
     ListNotFound,
+    /// Meeting scheduled, Discovery call done and Company onboarded are set one lead at a time,
+    /// never in bulk (sdr #36, 23 Dec): each counts in the team's numbers and a DC goes to the
+    /// closer; the same rule as moving people off a removed status ([`set_one_by_one`]).
+    #[error("one_by_one")]
+    OneByOne,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -275,6 +282,9 @@ pub async fn apply(
     // date), so one refusal reads as one sentence.
     let def: Option<StatusDef> = match change {
         Change::Status(req) => {
+            if set_one_by_one(&req.code) {
+                return Err(BulkFail::OneByOne);
+            }
             let def = people::status_def(conn, &req.code)
                 .await?
                 .ok_or(StatusFail::Status(StatusError::UnknownStatus))?;
@@ -432,8 +442,16 @@ pub async fn apply(
                     ..req.clone()
                 };
                 let change = change_status(conn, actor.user, person, &req, now).await?;
-                // A change of many at once is no call with anyone (My numbers).
+                // A change of many at once is no call with anyone (My numbers), and no outcome
+                // the numbers count (sdr #36): marked as the bulk change's.
                 people::mark_no_call(conn, change.timeline_id).await?;
+                sqlx::query(
+                    "update app.sales_timeline set data = data || '{\"bulk\": true}'::jsonb \
+                     where id = $1",
+                )
+                .bind(change.timeline_id)
+                .execute(&mut *conn)
+                .await?;
                 // To an untouched status with only office lines: the no-mobile rule closes it.
                 crate::sales::crm::numbers::settle(conn, Some(actor.user), person, false, now)
                     .await?;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusDef } from '../types';
-import { type PeopleContext, type PersonRow, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusNeedsMore, statusOptions } from './columns';
+import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusNeedsMore, statusOptions } from './columns';
 
 const def = (code: string, over: Partial<StatusDef> = {}): StatusDef => ({
 	code,
@@ -256,5 +256,12 @@ describe('the next action in the Next action cell (CRM feedback, 14 Dec)', () =>
 	});
 	it('a plain call reads as before', () => {
 		expect(followUpText({ follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'call' }, '2026-12-13')).not.toContain('·');
+	});
+});
+
+describe('the bulk bar’s statuses (sdr #36, 23 Dec)', () => {
+	it('leave out Meeting scheduled, Discovery call done and Company onboarded', () => {
+		const defs = ['FU', 'CB', 'MS', 'DC', 'CO', 'NI'].map((c) => def(c));
+		expect(bulkStatuses(defs).map((o) => o.value)).toEqual(['FU', 'CB', 'NI']);
 	});
 });

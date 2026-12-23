@@ -21,6 +21,11 @@ export function alertText(a: Alert): string {
 				: `${a.count} leads are parked and waiting for review.`;
 		case 'number_rating_dropped':
 			return `The WhatsApp number's quality rating is now ${a.rating.toLowerCase()}.`;
+		case 'qualified_unanswered':
+			// sdr #1 (23 Dec): a qualified lead stays with its rep however many calls go unanswered.
+			return a.count === 1
+				? `1 qualified lead has had its last ${a.calls} calls unanswered. Its rep keeps it.`
+				: `${a.count} qualified leads have had their last ${a.calls} calls unanswered. Their reps keep them.`;
 	}
 }
 

@@ -184,8 +184,15 @@ pub struct BoardRep {
     /// Different people called today.
     pub called_today: i64,
     pub target: u32,
-    /// Calls made today.
+    /// Calls made today (a miss logged by hand again in the same half-day is not counted, D11).
     pub dials_today: i64,
+    /// Of `dials_today`: made through the portal's calling, and logged by hand (D11, the owner,
+    /// 23 Dec). `called_today` is the different people called.
+    pub dials_via_portal_today: i64,
+    pub dials_by_hand_today: i64,
+    /// Leads they closed as "No number found" this week by taking away the last number to call
+    /// (D13).
+    pub no_number_closes_week: i64,
     /// Pick-up rate over the last working days, 0 to 1.
     pub pickup_rate_3d: f64,
     pub team_pickup_rate_3d: f64,
@@ -279,6 +286,11 @@ async fn board(
         let pool = db_board::fresh_pool(c, studio).await?;
         let pools = db_board::fresh_pools(c, studio).await?;
         let parked = db_board::parked(c, studio).await?;
+        let (rule, hours) = db::sales::day::retry::rule_and_hours(c, studio).await?;
+        let unanswered = (
+            db_board::qualified_unanswered(c, studio, rule.max_tries).await?,
+            rule.max_tries,
+        );
         let last: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
             "select rep_id, max(started_at) from app.sales_calls \
              where studio_id = $1 and rep_id is not null group by rep_id",
@@ -286,7 +298,6 @@ async fn board(
         .bind(studio.as_uuid())
         .fetch_all(&mut *c)
         .await?;
-        let hours = db::sales::day::retry::rule_and_hours(c, studio).await?.1;
         // Per rep: the target scaled by the share of their working hours gone.
         let mut expected: std::collections::HashMap<Uuid, u32> = std::collections::HashMap::new();
         for (r, target, away) in &meta {
@@ -311,11 +322,25 @@ async fn board(
         let markets = db::sales::markets::rep_markets(c, studio).await?;
         let outside = db::sales::markets::preferences_outside_market(c, studio).await?;
         Ok::<_, ApiError>((
-            meta, counts, pool, pools, parked, rules, health, last, expected, markets, outside,
+            meta, counts, pool, pools, parked, unanswered, rules, health, last, expected, markets,
+            outside,
         ))
     })
     .await?;
-    let (meta, counts, pool, pools, parked, rules, health, last, expected, markets, outside) = out;
+    let (
+        meta,
+        counts,
+        pool,
+        pools,
+        parked,
+        unanswered,
+        rules,
+        health,
+        last,
+        expected,
+        markets,
+        outside,
+    ) = out;
     // SDRs whose Lead preferences reach outside their market, by name.
     let preferences_outside_market: Vec<BoardRepRef> = outside
         .iter()
@@ -399,6 +424,9 @@ async fn board(
                 called_today: n.called_today,
                 target,
                 dials_today: n.dials_today,
+                dials_via_portal_today: n.dials_via_portal_today,
+                dials_by_hand_today: n.dials_by_hand_today,
+                no_number_closes_week: n.no_number_closes_week,
                 pickup_rate_3d: rate(stats.answered, stats.dials),
                 team_pickup_rate_3d: team_rate,
                 meetings_week: n.meetings_week,
@@ -441,7 +469,13 @@ async fn board(
     Ok(Json(BoardResponse {
         reps,
         pickup_days: rules.pickup_days,
-        alerts: alerts(&alert_pools, small(parked), &health, &rules),
+        alerts: alerts(
+            &alert_pools,
+            small(parked),
+            (small(unanswered.0), unanswered.1),
+            &health,
+            &rules,
+        ),
         fresh_pool: small(pool),
         fresh_pools,
         preferences_outside_market,
@@ -740,6 +774,11 @@ pub struct DayReport {
     pub day: NaiveDate,
     pub dials: i64,
     pub connected: i64,
+    /// Of `dials`: made through the portal's calling, and logged by hand; and the different
+    /// people called (D11, the owner, 23 Dec).
+    pub via_portal: i64,
+    pub by_hand: i64,
+    pub people_called: i64,
     /// Calls of the day with no outcome saved yet (in no status line).
     pub unsaved: i64,
     /// Every status that is not hidden, in the studio's order.
@@ -791,11 +830,12 @@ async fn rep_period(
     to: NaiveDate,
 ) -> Result<(RepPeriod, Vec<domain::sales::lead::mine::RepCall>), sqlx::Error> {
     let calls = db_mine::calls(c, studio, rep, from, to).await?;
+    let portal = db_mine::portal_calls(c, studio, rep, from, to).await?;
     let r = db_mine::results(c, studio, rep, from, to).await?;
     let period = RepPeriod {
         from,
         to,
-        totals: call_totals(&calls),
+        totals: call_totals(&calls).with_portal(portal),
         results: RepResults {
             meetings_booked: r.meetings_booked,
             discovery_done: r.discovery_done,
@@ -864,11 +904,15 @@ async fn rep_numbers(
             .collect();
 
         let day_calls = db_mine::calls(c, studio, rep, day, day).await?;
-        let totals = call_totals(&day_calls);
+        let portal = db_mine::portal_calls(c, studio, rep, day, day).await?;
+        let totals = call_totals(&day_calls).with_portal(portal);
         let report = DayReport {
             day,
             dials: totals.calls,
             connected: totals.connected,
+            via_portal: totals.via_portal,
+            by_hand: totals.by_hand,
+            people_called: totals.people_called,
             unsaved: day_calls.iter().filter(|x| x.outcome.is_none()).count() as i64,
             statuses: by_status(&statuses, &day_calls),
         };
