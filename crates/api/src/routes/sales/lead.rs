@@ -935,13 +935,13 @@ fn csv_body(res: &NumbersResponse) -> Vec<u8> {
         .map(String::from)
         .collect(),
     );
-    let cells = |label: String, r: &NumbersRow| {
+    for r in &res.rows {
         let per = r
             .per_100_people
             .as_ref()
             .map(|p: &Per100| (p.pickups.to_string(), p.meetings.to_string()));
-        vec![
-            label,
+        line(vec![
+            r.label.clone(),
             r.dials.to_string(),
             r.people_called.to_string(),
             r.pickups.to_string(),
@@ -953,23 +953,7 @@ fn csv_body(res: &NumbersResponse) -> Vec<u8> {
             r.not_going_ahead.to_string(),
             per.as_ref().map(|p| p.0.clone()).unwrap_or_default(),
             per.map(|p| p.1).unwrap_or_default(),
-        ]
-    };
-    for r in &res.rows {
-        line(cells(r.label.clone(), r));
-    }
-    // A team view split by market (22 Dec 2026): after the rows for everyone, each market's
-    // heading, its rows and its total, as the page shows them; then the total of all.
-    if !res.sections.is_empty() {
-        line(vec![]);
-        for s in &res.sections {
-            line(vec![s.label.clone()]);
-            for r in &s.rows {
-                line(cells(r.label.clone(), r));
-            }
-            line(cells(format!("{} total", s.label), &s.totals));
-        }
-        line(cells("Total".to_string(), &res.totals));
+        ]);
     }
     out
 }

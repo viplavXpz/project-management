@@ -380,19 +380,8 @@ async fn csv_has_a_header_and_one_line_per_row_and_is_audited(pool: PgPool) {
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     let text = text.trim_start_matches('\u{feff}');
     let lines: Vec<&str> = text.trim_end().split("\r\n").collect();
-    // UX review 7.2: someone in sales with no calls has a row of zeros too. Then, the team split
-    // by market (22 Dec 2026): a blank line, each market's heading, rows and total, and the total.
-    assert!(lines.len() > 4, "{text}");
-    assert_eq!(lines[4], "", "{text}");
-    assert_eq!(lines[5], "\"India\"", "{text}");
-    assert!(
-        lines.iter().any(|l| l.starts_with("\"India total\",\"2\"")),
-        "{text}"
-    );
-    assert!(
-        lines.last().unwrap().starts_with("\"Total\",\"2\",\"2\",\"1\""),
-        "{text}"
-    );
+    // UX review 7.2: someone in sales with no calls has a row of zeros too.
+    assert_eq!(lines.len(), 4, "{text}");
     assert!(
         lines[0].starts_with("\"Rep\",\"Dials\",\"People called\""),
         "{text}"
