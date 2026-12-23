@@ -164,6 +164,8 @@
 	let emailTyped = $state('');
 	/** The server said the lead has no email (its copy is newer than this page's). */
 	let emailRefused = $state(false);
+	/** Save was pressed while the email box still waited: the box is marked. */
+	let emailPressed = $state(false);
 	let saving = $state(false);
 	let moreValue = $state('');
 	let onboarding = $state<string | null>(null);
@@ -202,6 +204,7 @@
 		error = '';
 		emailTyped = '';
 		emailRefused = false;
+		emailPressed = false;
 		untrack(() => (picked = firstPick()));
 		void tick().then(() => heading?.focus());
 	});
@@ -363,9 +366,11 @@
 			input = b.input;
 		}
 	}
-	/** Save pressed while the email box still waits: the focus (and the view) goes to the box, which
-	 *  may stand far above the message at the form's foot (UI review, 23 Dec). */
+	/** Save pressed while the email box still waits: the box is marked and the focus (and the view)
+	 *  goes to it; the reason stays beside Save, read with the box. No message at the form's foot:
+	 *  it scrolled the form down, away from the box (UI review, 23 Dec). */
 	function toEmailBox() {
+		emailPressed = true;
 		document.getElementById(`outcome-email-${person.id}`)?.focus();
 	}
 	function pickMore(code: string) {
@@ -402,10 +407,8 @@
 		}
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
-			else if (!email.ok) {
-				error = email.why;
-				toEmailBox();
-			} else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
+			else if (!email.ok) toEmailBox();
+			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
 		error = '';
@@ -414,7 +417,6 @@
 			return;
 		}
 		if (!email.ok) {
-			error = email.why;
 			toEmailBox();
 			return;
 		}
@@ -676,7 +678,7 @@
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
-				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} label={emailLabel(chosen?.label)} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
+				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} label={emailLabel(chosen?.label)} invalid={emailPressed && !email.ok} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
 			{/if}
 
 			{#if chosen && needsDetail}

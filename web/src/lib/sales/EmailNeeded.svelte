@@ -14,7 +14,8 @@
 		label = EMAIL_LABEL,
 		id = 'email-needed',
 		testid = 'email-needed',
-		describedby
+		describedby,
+		invalid = false
 	}: {
 		/** What is typed (send `cleanEmail(value)`). */
 		value?: string;
@@ -26,6 +27,8 @@
 		testid?: string;
 		/** The id of the form's own "why" line, read with the field. */
 		describedby?: string;
+		/** Save was pressed with no valid email yet: the box is marked. */
+		invalid?: boolean;
 	} = $props();
 
 	const hint = $derived(bounced ? `${id}-hint` : undefined);
@@ -44,6 +47,7 @@
 		placeholder="name@company.com"
 		maxlength="254"
 		aria-describedby={described}
+		aria-invalid={invalid ? 'true' : undefined}
 		bind:value
 		data-testid="{testid}-input"
 	/>
