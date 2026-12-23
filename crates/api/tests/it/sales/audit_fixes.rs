@@ -360,7 +360,8 @@ async fn a_uk_number_typed_without_plus_is_never_read_as_indian(pool: PgPool) {
     // A new lead added by an International SDR, with no country: refused the same way.
     sqlx::query(
         "insert into app.sales_rep_markets (user_id, studio_id, market) \
-         values ($1, $2, 'international')",
+         values ($1, $2, 'international') \
+         on conflict (user_id) do update set market = 'international'",
     )
     .bind(w.rep_b.as_uuid())
     .bind(w.studio.as_uuid())
