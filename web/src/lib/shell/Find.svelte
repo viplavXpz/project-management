@@ -30,6 +30,8 @@
 		flat,
 		hrefOf,
 		places,
+		twinProjects,
+		withStarted,
 		type FindAnswer,
 		type FindResults,
 		type FindRow
@@ -90,7 +92,19 @@
 		async (asked) => {
 			const res = await api(fetch, `/api/find?q=${encodeURIComponent(asked)}`);
 			if (!res.ok) throw new Error(`find ${res.status}`);
-			return (await res.json()) as FindResults;
+			const found = (await res.json()) as FindResults;
+			// Two projects that read alike get the day each was started (the Projects list's own rule).
+			const twins = twinProjects(found);
+			if (twins.length === 0) return found;
+			try {
+				const list = await api(fetch, '/api/projects');
+				if (!list.ok) return found;
+				const all = (await list.json()) as { id: string; created_on?: string | null }[];
+				const started = Object.fromEntries(all.filter((p) => twins.includes(p.id) && p.created_on).map((p) => [p.id, p.created_on as string]));
+				return withStarted(found, started);
+			} catch {
+				return found;
+			}
 		},
 		(a) => (answer = a)
 	);

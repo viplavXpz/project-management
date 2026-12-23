@@ -9,7 +9,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { afterOnboard, canSave, DIFFERENT_COMPANY, existingClient, existingText, ONBOARD_MESSAGES, preselected, requestBody, SAME_COMPANY, type OnboardCheck } from './onboard';
+	import { afterOnboard, canSave, DIFFERENT_COMPANY, existingClient, existingText, missing, ONBOARD_MESSAGES, preselected, requestBody, SAME_COMPANY, type OnboardCheck } from './onboard';
 
 	let {
 		open = $bindable(false),
@@ -50,7 +50,10 @@
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		message = '';
-		if (!ready) return;
+		if (!ready) {
+			message = missing(form, !!existing) ?? '';
+			return;
+		}
 		const result = await mutator.run<{ project_id: string; client_company_id: string }>(
 			() => postJson(fetch, '/api/sales/onboard', requestBody(companyId, form, check)),
 			{
@@ -104,7 +107,7 @@
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-			<button type="submit" class="btn" aria-disabled={!ready || mutator.busy ? 'true' : undefined}>
+			<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>
 				{mutator.busy ? 'Saving' : 'Mark onboarded'}
 			</button>
 		</div>

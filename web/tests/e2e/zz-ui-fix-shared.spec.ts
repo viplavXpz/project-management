@@ -87,6 +87,14 @@ for (const size of SIZES) {
 		const w = new Walk(page, 'admin', size.name);
 		const p = world.detail.project;
 		await w.at('home', '/');
+		await w.step('find', async () => {
+			await page.getByRole('button', { name: /^Find\b/ }).filter({ visible: true }).first().click();
+			await page.keyboard.type('al');
+			await page.waitForTimeout(1500);
+			await w.view('find-results');
+			await w.text('find-rows', '[role="option"]');
+			await page.keyboard.press('Escape');
+		});
 		await w.at('projects', '/projects', async () => w.text('phone-dates', 'main li'));
 		await w.at('project-versions', `/projects/${p}/versions`, async () => w.text('internal', '.empty-name'));
 		await w.at('company-sales', `/companies/${world.detail.sales_company}`);
