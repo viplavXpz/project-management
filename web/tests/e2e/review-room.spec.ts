@@ -411,7 +411,7 @@ test('sixty_comments_fold_by_item_and_filter_and_long_text_folds', async ({ page
 	// Thirty marks on one still overlap where the client put them (the position is essential, WCAG 2.5.8).
 	await axe(page, '[data-testid="marker-layer"]');
 	await page.getByTestId('send-feedback').click();
-	await expect(sendDialog(page)).toContainText('By you, 62');
+	await expect(sendDialog(page)).toContainText('Yours (62)');
 	await expect(page.getByTestId('send-confirm')).toHaveText('Send 62 comments');
 });
 
