@@ -223,6 +223,25 @@ mod tests {
     }
 
     #[test]
+    fn the_sections_keep_their_keys_under_the_owners_names() {
+        // Rule B (23 Dec 2026): Priority and New leads; the keys stay.
+        let named: Vec<(&str, &str)> = SectionKey::ALL
+            .iter()
+            .map(|k| (k.as_str(), k.label()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("replied", "Replied"),
+                ("due", "Priority"),
+                ("timed", "Timed call-backs"),
+                ("retry", "Try again"),
+                ("fresh", "New leads")
+            ]
+        );
+    }
+
+    #[test]
     fn only_a_call_is_held_back() {
         assert!(is_call(SectionKey::Fresh, None));
         assert!(is_call(SectionKey::Due, Some("call")));
