@@ -76,3 +76,23 @@ export function summaryNext(next: string, statusLabel: string): string {
 	if (!next || next.trim().toLowerCase() === statusLabel.trim().toLowerCase()) return 'None set';
 	return next;
 }
+
+/** The header's place, from the lead's own location only (never the market, never the phone):
+ *  "Lahore, Punjab, Pakistan" reads "Lahore, Pakistan" (the city, then the country it ends with);
+ *  "Mumbai, India" and "London" as written. Empty when there is none. */
+export function placeText(location: string | null | undefined): string {
+	const parts = (location ?? '')
+		.split(',')
+		.map((p) => p.trim())
+		.filter(Boolean);
+	if (parts.length <= 2) return parts.join(', ');
+	return `${parts[0]}, ${parts[parts.length - 1]}`;
+}
+
+/** The lead's market as its own label ("India market"), never joined to the place: "Lahore · India"
+ *  read as if Lahore were in India (23 Dec). */
+export function marketTag(market: 'india' | 'international' | null | undefined): string {
+	if (market === 'india') return 'India market';
+	if (market === 'international') return 'International market';
+	return '';
+}

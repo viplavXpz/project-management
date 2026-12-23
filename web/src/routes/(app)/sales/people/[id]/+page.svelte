@@ -44,7 +44,7 @@
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
-	import { callTone, lastNote, nextStep, summaryNext } from '$lib/sales/people/lead';
+	import { callTone, lastNote, marketTag, nextStep, placeText, summaryNext } from '$lib/sales/people/lead';
 	import Activity from '$lib/sales/people/Activity.svelte';
 	import type { ComposeMode } from '$lib/sales/people/activity';
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
@@ -362,21 +362,39 @@
 		}
 		formWasOpen = open;
 	});
-	/** The outcome card fits the window from where it stands (1366 x 768 with Save in view): its
-	 *  middle scrolls if it must. Followed as the page scrolls (the card holds at the top). */
+	/** The outcome card fits the window from where it stands at rest (1366 x 768 with Save in view):
+	 *  its middle scrolls if it must. Its size never follows the page's scroll (23 Dec): sized from
+	 *  its own on-screen top, a resize changed the page's height, the browser clamped the scroll,
+	 *  the sticky card's top moved and it resized again, so Save moved under a click. Now the top it
+	 *  is sized from is where its column starts in the page (the card comes first in it), which the
+	 *  card's own size, and the scroll, never change; or, where the card cannot fit from there (a
+	 *  narrow window puts it under the brief), the sticky top it holds at once scrolled to. The
+	 *  window's height and what stands at its foot (`--page-bottom`) are the CSS's (`.outcome`). */
 	function fitToWindow(node: HTMLElement) {
+		let last = '';
 		const fit = () => {
-			const top = Math.max(0, node.getBoundingClientRect().top);
+			const column = node.parentElement;
+			if (!column) return;
+			const c = getComputedStyle(column);
+			const rest = column.getBoundingClientRect().top + window.scrollY + (parseFloat(c.paddingTop) || 0) + (parseFloat(c.borderTopWidth) || 0);
+			const pinned = parseFloat(getComputedStyle(node).top) || 0;
 			const foot = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-bottom')) || 0;
-			node.style.setProperty('--outcome-max', `${Math.max(320, window.innerHeight - top - 16 - foot)}px`);
+			const top = window.innerHeight - rest - 16 - foot >= 320 ? rest : pinned;
+			const value = `${Math.max(0, Math.round(top))}px`;
+			if (value === last) return;
+			last = value;
+			node.style.setProperty('--outcome-top', value);
 		};
 		fit();
+		// What is above the card can change (the call card's slot in the header, a reason line, the
+		// brief above it on a narrow window): the page area changes size then. Never on scroll.
+		const sizes = new ResizeObserver(fit);
+		sizes.observe(document.getElementById('main') ?? document.body);
 		addEventListener('resize', fit);
-		addEventListener('scroll', fit, { passive: true });
 		return {
 			destroy() {
+				sizes.disconnect();
 				removeEventListener('resize', fit);
-				removeEventListener('scroll', fit);
 			}
 		};
 	}
@@ -436,9 +454,12 @@
 		settingNext = true;
 	}
 
-	// The header's meta line: role · company · city, and for the sales lead the rep (and SDR).
-	const city = $derived((person.location ?? '').split(',')[0]?.trim() ?? '');
-	const metaTail = $derived([city, person.market ? marketLabel(person.market) : '', canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	// The header's meta line: role · company · place, and for the sales lead the rep (and SDR). The
+	// place is the lead's own location ("Lahore, Pakistan"); the market is its own label beside the
+	// name, never joined to the place ("Lahore · India" read as if Lahore were in India, 23 Dec).
+	const place = $derived(placeText(person.location));
+	const market = $derived(marketTag(person.market));
+	const metaTail = $derived([place, canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -508,6 +529,7 @@
 			<div class="title">
 				<h1 tabindex="-1">{person.name}</h1>
 				{#if label}<Status kind="neutral" text={label} />{/if}
+				{#if market}<span class="mkt" data-testid="lead-market">{market}</span>{/if}
 			</div>
 			<p class="meta" data-testid="page-meta">
 				{#if person.job_title}<span>{person.job_title}</span>{/if}
@@ -516,7 +538,7 @@
 				{:else if person.company_name}
 					<span>{person.company_name}</span>
 				{/if}
-				{#each metaTail as m (m)}<span>{m}</span>{/each}
+				{#each metaTail as m (m)}<span data-testid={m === place ? 'lead-place' : undefined}>{m}</span>{/each}
 			</p>
 		</div>
 		<PersonHeader {person} part="main" />
@@ -757,6 +779,17 @@
 	h1:focus {
 		outline: none;
 	}
+	/* The lead's market, a small label of its own (never part of the place). */
+	.mkt {
+		flex: none;
+		padding: 0 var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input, 4px);
+		font: var(--t-tiny);
+		line-height: 18px;
+		color: var(--text-2);
+		white-space: nowrap;
+	}
 	.meta {
 		margin: 2px 0 0;
 		font: var(--t-label);
@@ -896,6 +929,9 @@
 		z-index: 1;
 		min-width: 0;
 		margin-bottom: var(--space-2);
+		/* Its height (OutcomeForm's `.form`): the window below where it is sized from
+		   (`--outcome-top`, fitToWindow), above what stands at the window's foot. */
+		--outcome-max: max(320px, calc(100dvh - var(--outcome-top, 0px) - 16px - var(--page-bottom, 0px)));
 	}
 	:global(html[data-call-card][data-call-head]) .outcome {
 		--call-pin: calc(var(--call-card-h) + var(--space-3));
