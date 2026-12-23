@@ -363,6 +363,11 @@
 			input = b.input;
 		}
 	}
+	/** Save pressed while the email box still waits: the focus (and the view) goes to the box, which
+	 *  may stand far above the message at the form's foot (UI review, 23 Dec). */
+	function toEmailBox() {
+		document.getElementById(`outcome-email-${person.id}`)?.focus();
+	}
 	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
 		if (def) pick(def);
@@ -397,8 +402,10 @@
 		}
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
-			else if (!email.ok) error = email.why;
-			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
+			else if (!email.ok) {
+				error = email.why;
+				toEmailBox();
+			} else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
 		error = '';
@@ -408,6 +415,7 @@
 		}
 		if (!email.ok) {
 			error = email.why;
+			toEmailBox();
 			return;
 		}
 		saving = true;

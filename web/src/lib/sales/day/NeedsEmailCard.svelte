@@ -398,9 +398,14 @@
 		.list {
 			max-height: min(45vh, 22rem);
 		}
-		/* The heading and Show and Hide keep one line on a phone: the icon steps aside. */
+		/* The heading and Show and Hide keep one line on a phone: the icon steps aside and the
+		   heading takes the small buttons' size. */
 		.head .mail {
 			display: none;
+		}
+		h2 {
+			font: var(--t-label);
+			font-weight: 600;
 		}
 	}
 </style>

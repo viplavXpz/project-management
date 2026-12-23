@@ -125,6 +125,9 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1) var(--space-3);
+		/* Its own width, not what is left right of the middle (on a phone it was squeezed into three
+		   lines, UI review 23 Dec). */
+		width: max-content;
 		max-width: min(36rem, calc(100vw - 2 * var(--space-4)));
 		margin: 0;
 		padding: var(--space-2) var(--space-4);
