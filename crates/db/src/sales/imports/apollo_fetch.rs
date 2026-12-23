@@ -421,7 +421,13 @@ pub async fn record_answer(
     let studio = StudioId(fetch.studio_id);
     let mut emails = 0;
     let mut waiting = 0;
-    for (i, lead) in leads.iter().enumerate() {
+    // In id order, each lead's row locked first: the lock order of every write to a lead's
+    // numbers, so two batches (or a batch and a wrap-up) never wait on each other in a ring.
+    let mut order: Vec<usize> = (0..leads.len()).collect();
+    order.sort_by_key(|&i| leads[i].person_id);
+    for i in order {
+        let lead = &leads[i];
+        lock_person(conn, lead.person_id).await?;
         let answer = answers.get(i).cloned().flatten();
         let mut email_found = false;
         if lead.want_email
@@ -656,7 +662,8 @@ pub async fn apply_numbers(
          from app.sales_apollo_fetch_people fp \
          join app.sales_apollo_fetches f on f.id = fp.fetch_id \
          join app.sales_people p on p.id = fp.person_id \
-         where fp.request_id = $1 and fp.phone_state = 'waiting'",
+         where fp.request_id = $1 and fp.phone_state = 'waiting' \
+         order by fp.person_id, fp.fetch_id",
     )
     .bind(request_id)
     .fetch_all(&mut *conn)
@@ -672,6 +679,8 @@ pub async fn apply_numbers(
         if named.is_empty() {
             continue;
         }
+        // The lead's row before its numbers (the order of the wrap-up and the settle).
+        lock_person(conn, w.person_id).await?;
         let theirs: Vec<&FoundNumber> = named.iter().flat_map(|(_, n)| n).collect();
         let (mut added, mut usable) = (0, 0);
         for found in theirs {
@@ -872,23 +881,40 @@ pub async fn end_waits(
     studio: StudioId,
     now: DateTime<Utc>,
 ) -> Result<usize, sqlx::Error> {
-    let mut ended: Vec<Uuid> = sqlx::query_scalar(
-        "update app.sales_apollo_fetch_people set phone_state = 'none' \
+    let ended: Vec<Uuid> = sqlx::query_scalar(
+        "select distinct person_id from app.sales_apollo_fetch_people \
          where studio_id = $1 and phone_state = 'waiting' and phone_until <= $2 \
-         returning person_id",
+         order by person_id",
     )
     .bind(studio.as_uuid())
     .bind(now)
     .fetch_all(&mut *conn)
     .await?;
-    ended.sort();
-    ended.dedup();
     let mut closed = 0;
+    // In id order, each lead's row locked before its waits (the order of a webhook's numbers).
     for person in ended {
+        lock_person(conn, person).await?;
+        sqlx::query(
+            "update app.sales_apollo_fetch_people set phone_state = 'none' \
+             where person_id = $1 and phone_state = 'waiting' and phone_until <= $2",
+        )
+        .bind(person)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
         if numbers::settle(conn, None, SalesPersonId(person), false, now).await? == Settled::Closed
         {
             closed += 1;
         }
     }
     Ok(closed)
+}
+
+/// Lock a lead's row: the first lock any write to its numbers takes.
+async fn lock_person(conn: &mut PgConnection, person: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("select id from app.sales_people where id = $1 for update")
+        .bind(person)
+        .execute(conn)
+        .await?;
+    Ok(())
 }

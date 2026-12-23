@@ -24,13 +24,20 @@ pub const BACK_IN_PLAY: &str = "A mobile number was added: back in play";
 /// Its why.
 pub const BACK_WHY: &str = "A mobile number was added";
 
+/// The statuses of a lead no rep has moved on yet (New, Fresh, No response): the only ones the
+/// rule closes. A lead a rep moved on (call back, brochure, meeting, ...) stays open with only
+/// office lines, and is followed up by email (the owner, 23 Dec).
+pub const UNTOUCHED: [&str; 3] = ["UNKNOWN", "FU", "NR"];
+
 /// Whether a lead is closed as NNF after a write to its numbers: it is open in the working lane
-/// (a meeting or discovery call is never closed by a number; an unknown caller waits in the
-/// Inbox), it has no number to call and none that is unreadable (a rep may still correct that
+/// at an untouched status ([`UNTOUCHED`]; a meeting or discovery call is never closed by a
+/// number; an unknown caller waits in the Inbox), it has no number to call and none that is unreadable (a rep may still correct that
 /// one), it does not wait for Apollo's "Find numbers" (closed only when the wait ends with no
 /// mobile), and it has hidden numbers, or `emptied`: the write took its last number away. Reps
 /// cannot keep such a lead open by saying a number works (the owner, 23 Dec).
+#[allow(clippy::too_many_arguments)]
 pub fn closes_for_no_number(
+    status: &str,
     lane: &str,
     unknown_caller: bool,
     callable: bool,
@@ -39,7 +46,13 @@ pub fn closes_for_no_number(
     emptied: bool,
     waiting: bool,
 ) -> bool {
-    lane == "working" && !unknown_caller && !callable && !unreadable && !waiting && (any || emptied)
+    UNTOUCHED.contains(&status)
+        && lane == "working"
+        && !unknown_caller
+        && !callable
+        && !unreadable
+        && !waiting
+        && (any || emptied)
 }
 
 /// Whether a lead is put back in play after a write to its numbers: it has a number to call
@@ -118,6 +131,8 @@ pub struct TidyCounts {
     pub left_meeting: usize,
     pub left_unknown_caller: usize,
     pub left_waiting: usize,
+    /// Working leads a rep has moved on (not New, Fresh or No response): followed up by email.
+    pub left_moved_on: usize,
 }
 
 impl TidyCounts {
@@ -156,8 +171,13 @@ impl TidyCounts {
         }
         out.push(format!(
             "leads with only hidden numbers left as they are: {} closed already, {} in a meeting \
-             or discovery call, {} unknown callers, {} waiting for Apollo's numbers",
-            self.left_closed, self.left_meeting, self.left_unknown_caller, self.left_waiting
+             or discovery call, {} unknown callers, {} waiting for Apollo's numbers, {} moved on \
+             by a rep (followed up by email)",
+            self.left_closed,
+            self.left_meeting,
+            self.left_unknown_caller,
+            self.left_waiting,
+            self.left_moved_on
         ));
         out
     }
@@ -236,6 +256,7 @@ pub fn plan_tidy(phones: &[StoredPhone], leads: &[LeadState]) -> TidyPlan {
             continue;
         }
         if closes_for_no_number(
+            &lead.status,
             &lead.lane,
             lead.unknown_caller,
             false,
@@ -252,6 +273,8 @@ pub fn plan_tidy(phones: &[StoredPhone], leads: &[LeadState]) -> TidyPlan {
             c.left_unknown_caller += 1;
         } else if lead.waiting && lead.lane == "working" {
             c.left_waiting += 1;
+        } else if lead.lane == "working" {
+            c.left_moved_on += 1;
         } else {
             c.left_meeting += 1;
         }
@@ -401,7 +424,9 @@ mod tests {
     #[test]
     fn the_close_rule() {
         let close = |lane, unknown, callable, unreadable, any, emptied, waiting| {
-            closes_for_no_number(lane, unknown, callable, unreadable, any, emptied, waiting)
+            closes_for_no_number(
+                "FU", lane, unknown, callable, unreadable, any, emptied, waiting,
+            )
         };
         assert!(close("working", false, false, false, true, false, false));
         assert!(close("working", false, false, false, false, true, false));
@@ -414,6 +439,37 @@ mod tests {
         assert!(!close("working", true, false, false, true, false, false));
         // Waiting for Apollo's numbers: closed only when the wait ends with none.
         assert!(!close("working", false, false, false, true, true, true));
+    }
+
+    #[test]
+    fn only_an_untouched_lead_closes() {
+        for status in ["UNKNOWN", "FU", "NR"] {
+            assert!(closes_for_no_number(
+                status, "working", false, false, false, true, false, false
+            ));
+        }
+        for status in ["CB", "MB", "FP", "FOK", "XYZ"] {
+            assert!(
+                !closes_for_no_number(status, "working", false, false, false, true, false, false),
+                "{status} stays open"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tidy_leaves_a_lead_a_rep_moved_on() {
+        let plan = plan_tidy(
+            &[phone(1, 10, BANGALORE, true), phone(2, 11, BANGALORE, true)],
+            &[lead(10, "CB", "working"), lead(11, "MB", "working")],
+        );
+        assert!(plan.close.is_empty());
+        assert_eq!(plan.counts.left_moved_on, 2);
+        assert!(
+            plan.counts
+                .lines()
+                .join("\n")
+                .contains("2 moved on by a rep")
+        );
     }
 
     #[test]

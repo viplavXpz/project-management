@@ -338,6 +338,35 @@ async fn a_lead_with_no_email_gets_no_whatsapp_reminder(pool: PgPool) {
     assert!(activity(&r.g, r.anita).await.is_empty());
 }
 
+/// A meeting lead with only office lines (a lead moved on stays open with them: the owner, 23
+/// Dec) gets no WhatsApp reminder, and nothing is wrong: skipped quietly with the reason, not
+/// failed (review round 2).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_with_only_office_lines_gets_no_whatsapp_reminder_quietly(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sqlx::query(
+        "update app.sales_phones set usable = false, kind = 'landline', is_main = false \
+         where person_id = $1",
+    )
+    .bind(r.anita.as_uuid())
+    .execute(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("delete from app.sales_meeting_reminders where channel = 'email'")
+        .execute(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert_eq!(
+        reasons(&r.g, "skipped").await,
+        [api::sales_jobs::reminders::NO_MOBILE_FOR_WHATSAPP]
+    );
+    assert!(reasons(&r.g, "failed").await.is_empty());
+    assert!(activity(&r.g, r.anita).await.is_empty());
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_lead_who_opted_out_gets_nothing_on_that_channel(pool: PgPool) {
     let r = booked(pool).await;

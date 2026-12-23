@@ -1101,6 +1101,8 @@ pub async fn merge_fill(
     row: &MappedRow,
 ) -> Result<(Vec<String>, bool), sqlx::Error> {
     let studio = ctx.studio();
+    // The lead's row first, before its numbers: the order of the wrap-up and the settle.
+    lock_person(conn, person).await?;
     let existing = match index.person(person) {
         Some(p) => p.clone(),
         None => match existing_person(conn, person).await? {
@@ -1241,6 +1243,16 @@ pub async fn merge_fill(
     )
     .await?;
     Ok((filled, numbers_added))
+}
+
+/// Lock a lead's row (the first lock any write to its numbers takes, so two writes never wait on
+/// each other the other way round).
+async fn lock_person(conn: &mut PgConnection, person: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("select id from app.sales_people where id = $1 for update")
+        .bind(person)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 fn field_name(w: &FieldWrite) -> &'static str {

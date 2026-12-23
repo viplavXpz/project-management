@@ -62,6 +62,25 @@ pub struct WrapUpDone {
     /// The same "Call from my phone" press saved again: nothing was written, this is the lead as
     /// the first save left it.
     pub replayed: bool,
+    /// The lead has no mobile number, so this outcome closed it as No number found (an untouched
+    /// status with only office lines: the owner, 23 Dec).
+    pub closed_no_mobile: bool,
+}
+
+/// The number a call is put on: the main number, else (a lead left with only office lines,
+/// which the rep is not stopped from saving: they reach it through the office) the first number
+/// that reads as one. One query for the wrap-up and a status set by hand.
+async fn call_number(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select e164 from app.sales_phones where person_id = $1 and valid \
+         order by (is_main and usable) desc, usable desc, created_at, id limit 1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await
 }
 
 /// The phone call this press already saved, if any: its key, scoped to the rep.
@@ -90,14 +109,18 @@ async fn replay(
         bool,
         Option<chrono::NaiveDate>,
         Option<chrono::NaiveTime>,
+        bool,
     );
-    let (tries, next_try_at, parked, follow_up_on, follow_up_time): Row = sqlx::query_as(
-        "select tries, next_try_at, parked_at is not null, follow_up_on, follow_up_time \
-         from app.sales_people where id = $1",
-    )
-    .bind(person.as_uuid())
-    .fetch_one(&mut *conn)
-    .await?;
+    let (tries, next_try_at, parked, follow_up_on, follow_up_time, closed_no_mobile): Row =
+        sqlx::query_as(
+            "select tries, next_try_at, parked_at is not null, follow_up_on, follow_up_time, \
+               status = 'NNF' and lost_reason is not distinct from $2 \
+             from app.sales_people where id = $1",
+        )
+        .bind(person.as_uuid())
+        .bind(domain::sales::crm::numbers::NO_MOBILE)
+        .fetch_one(&mut *conn)
+        .await?;
     let next = day::next_in_today(conn, studio, actor, person, now).await?;
     Ok(WrapUpDone {
         next_person: next,
@@ -108,6 +131,7 @@ async fn replay(
         follow_up_on,
         follow_up_time,
         replayed: true,
+        closed_no_mobile,
     })
 }
 
@@ -134,7 +158,8 @@ const SAME_CALL_MINUTES: i64 = 30;
 /// and, in the end, parks; so is MS logged within 30 minutes of the rep booking the meeting
 /// (the booking already set MS, but the call it came of is not on record yet). Bulk changes and the system's own do not come through here. The
 /// history entry of a change with no call says so (`no_call`), so My numbers does not count it.
-/// Either way, an open lead with only office lines then closes as NNF ([`numbers::settle`]).
+/// Either way, an untouched lead with only office lines then closes as NNF
+/// ([`numbers::settle`]): true when it did.
 pub async fn status_by_hand(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -142,7 +167,7 @@ pub async fn status_by_hand(
     person: SalesPersonId,
     req: &SetStatus,
     now: DateTime<Utc>,
-) -> Result<(), WrapUpFail> {
+) -> Result<bool, WrapUpFail> {
     // Locked, so that two saves at once make one call.
     let current: Option<String> =
         sqlx::query_scalar("select status from app.sales_people where id = $1 for update")
@@ -175,27 +200,22 @@ pub async fn status_by_hand(
         .fetch_one(&mut *conn)
         .await?;
     let new_outcome = current != req.code || !connected || booked_now;
-    if new_outcome && !called {
-        let number: Option<String> = sqlx::query_scalar(
-            "select e164 from app.sales_phones where person_id = $1 and is_main and valid and usable limit 1",
-        )
-        .bind(person.as_uuid())
-        .fetch_optional(&mut *conn)
-        .await?;
-        if let Some(number) = number {
-            let w = WrapUp {
-                call_id: None,
-                source: CallSource::Phone,
-                connected,
-                number_e164: Some(number),
-                status: Some(req.clone()),
-                remark: None,
-                later_today: false,
-                client_key: None,
-            };
-            wrap_up(conn, studio, actor, person, &w, now).await?;
-            return Ok(());
-        }
+    if new_outcome
+        && !called
+        && let Some(number) = call_number(conn, person).await?
+    {
+        let w = WrapUp {
+            call_id: None,
+            source: CallSource::Phone,
+            connected,
+            number_e164: Some(number),
+            status: Some(req.clone()),
+            remark: None,
+            later_today: false,
+            client_key: None,
+        };
+        let done = wrap_up(conn, studio, actor, person, &w, now).await?;
+        return Ok(done.closed_no_mobile);
     }
     let change = change_status(conn, actor, person, req, now).await?;
     people::mark_no_call(conn, change.timeline_id).await?;
@@ -221,13 +241,14 @@ pub async fn status_by_hand(
             }
         }
     }
-    // An open lead with no number to call is not left open (the owner, 23 Dec).
-    numbers::settle(conn, Some(actor), person, false, now).await?;
-    Ok(())
+    // An untouched lead with no number to call is not left open (the owner, 23 Dec).
+    let settled = numbers::settle(conn, Some(actor), person, false, now).await?;
+    Ok(settled == numbers::Settled::Closed)
 }
 
-/// Wrap up a call. `actor` is the rep (or the lead) saving the card. A working lead with only
-/// office lines (no number to call) is saved, then closes as NNF ([`numbers::settle`]).
+/// Wrap up a call. `actor` is the rep (or the lead) saving the card. An untouched working lead
+/// with only office lines (no number to call) is saved, then closes as NNF
+/// ([`numbers::settle`]); a lead moved on stays open, followed up by email.
 pub async fn wrap_up(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -308,15 +329,7 @@ pub async fn wrap_up(
         .map_or(current.as_str(), |s| s.code.as_str())
         .to_string();
 
-    // The call: to the main number, else (a lead left with only office lines, which the rep
-    // is not stopped from saving) the first number that reads as one.
-    let main_phone: Option<String> = sqlx::query_scalar(
-        "select e164 from app.sales_phones where person_id = $1 and valid \
-         order by (is_main and usable) desc, usable desc, created_at, id limit 1",
-    )
-    .bind(person.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await?;
+    let main_phone = call_number(conn, person).await?;
     let number = w
         .number_e164
         .as_deref()
@@ -435,8 +448,8 @@ pub async fn wrap_up(
     )
     .await?;
     calls::mark_wrapped_up(conn, SalesCallId(call_id.as_uuid()), entry, now).await?;
-    // An open lead with no number to call is not left open (the owner, 23 Dec).
-    numbers::settle(conn, Some(actor), person, false, now).await?;
+    // An untouched lead with no number to call is not left open (the owner, 23 Dec).
+    let settled = numbers::settle(conn, Some(actor), person, false, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
     let next = day::next_in_today(conn, studio, actor, person, now).await?;
     Ok(WrapUpDone {
@@ -448,5 +461,6 @@ pub async fn wrap_up(
         follow_up_on: status_write.as_ref().and_then(|s| s.follow_up_on),
         follow_up_time: status_write.as_ref().and_then(|s| s.follow_up_time),
         replayed: false,
+        closed_no_mobile: settled == numbers::Settled::Closed,
     })
 }

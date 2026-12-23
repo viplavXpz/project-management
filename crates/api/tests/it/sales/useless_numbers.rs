@@ -801,14 +801,36 @@ async fn adding_a_mobile_puts_back_a_lead_the_rule_closed(pool: PgPool) {
     assert_eq!(status_of(&l, by_hand).await.0, "NNF");
 }
 
-/// A rep saving an outcome on an open lead whose only numbers are office lines is not stopped,
-/// and the lead does not stay open with no number to call: it ends NNF (review, 23 Dec). A
-/// meeting stays.
+/// A rep saving an outcome on a lead whose only numbers are office lines is not stopped (they
+/// reach it through the office: the call is put on the office line, from the call card or a
+/// status set by hand alike). Only an untouched lead (New, Fresh, No response) then closes as
+/// NNF, and the answer says so; a lead the rep moved on stays open, followed up by email (the
+/// owner, 23 Dec). A meeting stays.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn an_outcome_on_a_lead_with_only_office_lines_ends_nnf(pool: PgPool) {
+async fn an_outcome_on_an_office_only_lead_closes_it_only_while_untouched(pool: PgPool) {
     let l = setup(pool).await;
     let rep = l.h.session_for(l.w.rep_a).await;
-    // The call card after "Call from my phone".
+    // No answer from the call card: Fresh to No response, still untouched, so it closes.
+    let missed = office_only_lead(&l, "Missed Call", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{missed}/wrap-up"),
+            &rep,
+            Some(json!({ "source": "phone", "connected": false })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["closed_no_mobile"], true, "{b}");
+    assert_eq!(
+        status_of(&l, missed).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    // A call back from the call card: moved on, so it stays open.
     let wrapped = office_only_lead(&l, "Wrapped Up", "FU").await;
     let (st, b) = l
         .call(
@@ -823,15 +845,12 @@ async fn an_outcome_on_a_lead_with_only_office_lines_ends_nnf(pool: PgPool) {
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["closed_no_mobile"], false, "{b}");
     assert_eq!(
         status_of(&l, wrapped).await,
-        (
-            "NNF".into(),
-            "closed".into(),
-            Some("No mobile number to call".into())
-        )
+        ("CB".into(), "working".into(), None)
     );
-    // A status set by hand.
+    // A status set by hand: the call goes on the office line, as from the call card.
     let by_hand = office_only_lead(&l, "Set By Hand", "FU").await;
     let (st, b) = l
         .call(
@@ -842,7 +861,28 @@ async fn an_outcome_on_a_lead_with_only_office_lines_ends_nnf(pool: PgPool) {
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    assert_eq!(status_of(&l, by_hand).await.0, "NNF");
+    assert_eq!(b["closed_no_mobile"], false, "{b}");
+    assert_eq!(status_of(&l, by_hand).await.0, "CB");
+    let called: Vec<String> =
+        sqlx::query_scalar("select number_e164 from app.sales_calls where person_id = $1")
+            .bind(by_hand)
+            .fetch_all(&l.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(called, vec!["+918041234567".to_string()]);
+    // No response set by hand on a fresh lead: untouched, so it closes, and the answer says so.
+    let no_answer = office_only_lead(&l, "Never Picks Up", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{no_answer}/status"),
+            &rep,
+            Some(json!({ "code": "NR" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["closed_no_mobile"], true, "{b}");
+    assert_eq!(status_of(&l, no_answer).await.0, "NNF");
     // A meeting is never closed by its numbers.
     let meeting = office_only_lead(&l, "In A Meeting", "FU").await;
     let (st, b) = l
@@ -855,6 +895,306 @@ async fn an_outcome_on_a_lead_with_only_office_lines_ends_nnf(pool: PgPool) {
         .await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(status_of(&l, meeting).await.1, "meeting");
+}
+
+/// Mail brochure with the client's email on a lead with only office lines (review round 2): the
+/// lead stays open at MB with its follow-up, and the email is saved.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_brochure_with_an_email_on_an_office_only_lead_stays_open(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let id = office_only_lead(&l, "Brochure Please", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{id}/wrap-up"),
+            &rep,
+            Some(json!({
+                "source": "phone",
+                "connected": true,
+                "status": { "code": "MB", "follow_up_on": "2027-01-05",
+                            "email": "brochure@un.example" }
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["closed_no_mobile"], false, "{b}");
+    let (status, lane, follow_up, email): (
+        String,
+        String,
+        Option<chrono::NaiveDate>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "select status, lane, follow_up_on, email::text from app.sales_people where id = $1",
+    )
+    .bind(id)
+    .fetch_one(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), lane.as_str(), email.as_deref()),
+        ("MB", "working", Some("brochure@un.example"))
+    );
+    assert_eq!(follow_up, "2027-01-05".parse().ok());
+}
+
+/// The rule's close, by id (the history entry marked `rule`).
+async fn rule_close(l: &Lane, person: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 and data ? 'rule' \
+         order by at desc, id desc limit 1",
+    )
+    .bind(person)
+    .fetch_one(&l.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// The rule's close is the tool's, not the rep's (review round 2): it is never offered for undo,
+/// and deleting or changing it is refused with words that say how the lead comes back.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undoing_the_rules_close_is_refused(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let id = office_only_lead(&l, "Closed By Rule", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{id}/status"),
+            &rep,
+            Some(json!({ "code": "NR" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(status_of(&l, id).await.0, "NNF");
+    let close = rule_close(&l, id).await;
+    let (st, page) = l
+        .get(&format!("/api/sales/people/{id}/timeline"), &rep)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{page}");
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["can_undo"] == false),
+        "{page}"
+    );
+    let (st, e) = l
+        .call(
+            Method::DELETE,
+            &format!("/api/sales/timeline/{close}"),
+            &rep,
+            None,
+        )
+        .await;
+    assert_eq!(
+        (st, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("closed_by_rule")),
+        "{e}"
+    );
+    assert!(
+        e["message"].as_str().unwrap().contains("no mobile number"),
+        "{e}"
+    );
+    let (st, e) = l
+        .call(
+            Method::PATCH,
+            &format!("/api/sales/timeline/{close}"),
+            &rep,
+            Some(json!({ "status": { "code": "CB", "follow_up_on": "2027-01-05" } })),
+        )
+        .await;
+    assert_eq!(
+        (st, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("closed_by_rule")),
+        "{e}"
+    );
+    assert_eq!(status_of(&l, id).await.0, "NNF", "still closed");
+}
+
+/// Changing or deleting an outcome is a status change like any other (review round 2): a lead
+/// put back at an untouched status with only office lines closes as NNF again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn changing_or_deleting_an_outcome_on_an_office_only_lead_settles_it(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let call_back = async |name: &str| -> (Uuid, Uuid) {
+        let id = office_only_lead(&l, name, "UNKNOWN").await;
+        let (st, b) = l
+            .call(
+                Method::POST,
+                &format!("/api/sales/people/{id}/wrap-up"),
+                &rep,
+                Some(json!({
+                    "source": "phone",
+                    "connected": true,
+                    "status": { "code": "CB", "follow_up_on": "2027-01-05" }
+                })),
+            )
+            .await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        assert_eq!(status_of(&l, id).await.0, "CB", "moved on: open");
+        let entry: Uuid = sqlx::query_scalar(
+            "select id from app.sales_timeline where person_id = $1 and kind = 'call'",
+        )
+        .bind(id)
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap();
+        (id, entry)
+    };
+    // The outcome changed to Fresh: untouched again, so it closes.
+    let (changed, entry) = call_back("Changed To Fresh").await;
+    let (st, e) = l
+        .call(
+            Method::PATCH,
+            &format!("/api/sales/timeline/{entry}"),
+            &rep,
+            Some(json!({ "status": { "code": "FU" } })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{e}");
+    assert_eq!(
+        status_of(&l, changed).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    // The outcome deleted: back at New, so it closes.
+    let (deleted, entry) = call_back("Deleted Outcome").await;
+    let (st, e) = l
+        .call(
+            Method::DELETE,
+            &format!("/api/sales/timeline/{entry}"),
+            &rep,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{e}");
+    assert_eq!(status_of(&l, deleted).await.0, "NNF");
+}
+
+/// A change of many at once goes through the rule too (review round 2): No response on a lead
+/// with only office lines closes it; Call back on another leaves it open.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_change_to_no_response_closes_an_office_only_lead(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let id = office_only_lead(&l, "Bulk Changed", "CB").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            "/api/sales/people/bulk",
+            &rep,
+            Some(json!({ "ids": [id], "change": { "kind": "status", "code": "NR" } })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["changed"], 1, "{b}");
+    assert_eq!(
+        status_of(&l, id).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    let open = office_only_lead(&l, "Bulk Call Back", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            "/api/sales/people/bulk",
+            &rep,
+            Some(json!({ "ids": [open],
+                         "change": { "kind": "status", "code": "CB", "follow_up_on": "2027-01-05" } })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(status_of(&l, open).await.0, "CB");
+}
+
+/// A call logged on a lead the rule closed (it stays NNF) does not hide the rule's close: a
+/// mobile added after it still puts the lead back (review round 2).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_call_logged_on_a_closed_lead_then_a_mobile_reopens_it(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let id = office_only_lead(&l, "Called While Closed", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{id}/status"),
+            &rep,
+            Some(json!({ "code": "NR" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(status_of(&l, id).await.0, "NNF");
+    l.h.clock.set(l.h.clock.now() + chrono::Duration::hours(2));
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{id}/wrap-up"),
+            &rep,
+            Some(json!({ "source": "phone", "connected": false })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        status_of(&l, id).await.0,
+        "NNF",
+        "the call leaves it closed"
+    );
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::minutes(5));
+    let (st, row) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{id}/phones"),
+            &rep,
+            Some(json!({ "raw": "98765 00521" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    assert_eq!(status_of(&l, id).await.1, "working", "back in play");
+    assert_eq!(
+        entries_saying(&l, id, "A mobile number was added: back in play").await,
+        1
+    );
+}
+
+/// Numbers do not count the rule's close as a lead not going ahead (review round 2,
+/// migration 0139).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rule_close_is_not_counted_as_not_going_ahead(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let id = office_only_lead(&l, "Not A No", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{id}/status"),
+            &rep,
+            Some(json!({ "code": "NR" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(status_of(&l, id).await.0, "NNF");
+    let today = l.h.clock.now().date_naive();
+    let range = format!(
+        "from={}&to={}",
+        today - chrono::Duration::days(3),
+        today + chrono::Duration::days(3)
+    );
+    let (st, b) = l
+        .get(&format!("/api/sales/numbers?by=rep&{range}"), &l.lead)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["totals"]["not_going_ahead"], 0, "{b}");
+    assert_eq!(b["reasons"], json!([]), "{b}");
 }
 
 /// An Apollo list imported before 23 Dec could take the organisation's phone, written another

@@ -551,6 +551,9 @@ pub struct PersonDetail {
     /// Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number
     /// does not close them.
     pub unknown_caller: bool,
+    /// Only in the answer to a status change: the lead has no mobile number, so the change closed
+    /// it as No number found. False everywhere else.
+    pub closed_no_mobile: bool,
     /// The person's own one-line summary (Apollo's headline).
     pub headline: Option<String>,
     /// When the lead was added here.
@@ -831,6 +834,7 @@ fn detail_of(
         brochure_template_id: None,
         apollo_number: None,
         unknown_caller: false,
+        closed_no_mobile: false,
         headline,
         added_at,
         last_call: None,
@@ -1642,12 +1646,14 @@ async fn set_status(
     let detail = with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
         let req = json_body(body)?;
-        db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
+        let closed = db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
             .await
             .map_err(wrap_up_fail)?;
-        person_detail(c, &p, person, now)
+        let mut d = person_detail(c, &p, person, now)
             .await?
-            .ok_or_else(not_found)
+            .ok_or_else(not_found)?;
+        d.closed_no_mobile = closed;
+        Ok::<_, Fail>(d)
     })
     .await?;
     Ok(Json(detail))
@@ -1860,6 +1866,12 @@ fn edit_fail(e: db::sales::crm::edits::EditFail) -> Fail {
         E::NotYours => coded(StatusCode::FORBIDDEN, "not_your_entry"),
         E::CannotEdit => coded(StatusCode::CONFLICT, "cannot_edit"),
         E::RealCall => coded(StatusCode::CONFLICT, "real_call"),
+        E::ClosedByRule => coded_msg(
+            StatusCode::CONFLICT,
+            "closed_by_rule",
+            "This lead was closed because it has no mobile number, so it cannot be undone. \
+             Add a mobile number and it comes back.",
+        ),
         E::Status(s) => status_fail(s),
         E::Db(d) => d.into(),
     }
@@ -1870,7 +1882,7 @@ fn edit_fail(e: db::sales::crm::edits::EditFail) -> Fail {
     security(("session" = [])),
     params(("entry_id" = Uuid, Path)),
     request_body = EntryEdit,
-    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit"), (status = 422))
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit or closed_by_rule"), (status = 422))
 )]
 async fn edit_entry(
     State(state): State<AppState>,
@@ -1918,7 +1930,7 @@ async fn edit_entry(
     delete, path = "/api/sales/timeline/{entry_id}", tag = "sales",
     security(("session" = [])),
     params(("entry_id" = Uuid, Path)),
-    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit or real_call"))
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit, real_call or closed_by_rule"))
 )]
 async fn delete_entry(
     State(state): State<AppState>,
@@ -2013,6 +2025,9 @@ pub struct WrapUpResponse {
     pub follow_up_time: Option<NaiveTime>,
     /// The same "Call from my phone" press saved again: the first save stands, nothing new.
     pub replayed: bool,
+    /// The lead has no mobile number, so this outcome closed it as No number found (New, Fresh
+    /// or No response with only office lines).
+    pub closed_no_mobile: bool,
 }
 
 #[utoipa::path(
@@ -2052,6 +2067,7 @@ async fn wrap_up(
         follow_up_on: done.follow_up_on,
         follow_up_time: done.follow_up_time,
         replayed: done.replayed,
+        closed_no_mobile: done.closed_no_mobile,
     }))
 }
 

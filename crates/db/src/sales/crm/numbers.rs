@@ -103,6 +103,7 @@ pub async fn settle(
         return Ok(Settled::Unchanged);
     }
     if !closes_for_no_number(
+        &status,
         &lane,
         unknown_caller,
         callable,
@@ -150,7 +151,8 @@ async fn close_no_number(
 }
 
 /// Put back a lead at NNF that now has a number to call, when the rule closed it: its latest
-/// outcome is the rule's close (marked [`RULE_NO_MOBILE`]) and its why still the rule's. It goes
+/// change of status is the rule's close (a call logged on the closed lead that left it at NNF
+/// does not count) (marked [`RULE_NO_MOBILE`]) and its why still the rule's. It goes
 /// back as that close found it (the entry's `before`; FU when there is none, or its status is
 /// gone), with a history entry "A mobile number was added: back in play". NNF set by a person or
 /// an import stays.
@@ -163,7 +165,9 @@ async fn reopen(
     let latest: Option<(Uuid, Option<Uuid>, Option<String>, serde_json::Value)> = sqlx::query_as(
         "select p.studio_id, p.owner_id, p.lost_reason, \
            coalesce((select t.data from app.sales_timeline t \
-                     where t.person_id = p.id and t.kind in ('status', 'call') \
+                     where t.person_id = p.id \
+                       and (t.kind = 'status' \
+                            or (t.kind = 'call' and t.data->>'from' is distinct from t.data->>'to')) \
                      order by t.at desc, t.id desc limit 1), '{}'::jsonb) \
          from app.sales_people p where p.id = $1",
     )
@@ -389,6 +393,24 @@ pub async fn tidy(
     if dry_run {
         return Ok(plan.counts);
     }
+    // The rows of every lead it changes, in id order, before any of their numbers: the lock order
+    // of the wrap-up and the settle, so the tidy never waits on a rep's save the other way round.
+    let person_of: HashMap<Uuid, Uuid> = phones.iter().map(|p| (p.id, p.person)).collect();
+    let mut touched: Vec<Uuid> = plan
+        .classify
+        .iter()
+        .map(|(id, _)| id)
+        .chain(&plan.main_off)
+        .chain(&plan.main_on)
+        .filter_map(|id| person_of.get(id).copied())
+        .chain(plan.close.iter().copied())
+        .collect();
+    touched.sort();
+    touched.dedup();
+    sqlx::query("select id from app.sales_people where id = any($1) order by id for update")
+        .bind(&touched)
+        .execute(&mut *conn)
+        .await?;
     for (id, class) in &plan.classify {
         sqlx::query("update app.sales_phones set usable = $2, kind = $3 where id = $1")
             .bind(id)

@@ -634,7 +634,8 @@ async fn it_returns_what_record_attempt_and_next_in_today_say(pool: PgPool) {
         r,
         json!({
             "next_person_id": null, "tries": 1, "next_try_at": "2026-12-03T05:00:00Z",
-            "parked": false, "moving_on": false, "follow_up_on": null, "follow_up_time": null, "replayed": false
+            "parked": false, "moving_on": false, "follow_up_on": null, "follow_up_time": null, "replayed": false,
+            "closed_no_mobile": false
         })
     );
     // The lead can wrap up a rep's person too.

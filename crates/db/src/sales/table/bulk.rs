@@ -434,6 +434,9 @@ pub async fn apply(
                 let change = change_status(conn, actor.user, person, &req, now).await?;
                 // A change of many at once is no call with anyone (My numbers).
                 people::mark_no_call(conn, change.timeline_id).await?;
+                // To an untouched status with only office lines: the no-mobile rule closes it.
+                crate::sales::crm::numbers::settle(conn, Some(actor.user), person, false, now)
+                    .await?;
                 written.insert(r.id);
             }
             Change::FollowUp { on, time } => {
@@ -706,6 +709,8 @@ pub async fn undo(
                         },
                     )
                     .await?;
+                    crate::sales::crm::numbers::settle(conn, Some(actor.user), person, false, now)
+                        .await?;
                     restored += 1;
                 } else if let Some(f) = &p.follow_up {
                     write::set_follow_up(conn, actor.user, person, f.on, f.time, now).await?;

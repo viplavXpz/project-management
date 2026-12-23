@@ -38,6 +38,10 @@ pub enum EditFail {
     /// A browser call's outcome is changed, never deleted (409 `real_call`).
     #[error("real_call")]
     RealCall,
+    /// The lead was closed by the no-mobile rule, which a rep cannot undo (409
+    /// `closed_by_rule`): it comes back when a mobile number is added.
+    #[error("closed_by_rule")]
+    ClosedByRule,
     #[error("{0}")]
     Status(#[from] StatusFail),
     #[error(transparent)]
@@ -74,7 +78,8 @@ fn mine(e: &EntryRow, actor: UserId) -> bool {
 }
 
 /// Why the latest-outcome changes (status, result, delete) are not offered for `e`, or `None`
-/// when they are: `no_snapshot`, `later_change`, `not_yours`, `handed_on`.
+/// when they are: `no_snapshot`, `later_change`, `not_yours`, `handed_on`, `by_rule` (the
+/// no-mobile rule's close: only a mobile number puts it back).
 pub async fn undo_block(
     conn: &mut PgConnection,
     e: &EntryRow,
@@ -85,6 +90,9 @@ pub async fn undo_block(
     }
     if !is_outcome(e) || e.data.get("before").is_none_or(Value::is_null) {
         return Ok(Some("no_snapshot"));
+    }
+    if e.data.get("rule").is_some_and(|r| !r.is_null()) {
+        return Ok(Some("by_rule"));
     }
     if e.data["handed_on"] == json!(true) {
         return Ok(Some("handed_on"));
@@ -232,8 +240,10 @@ pub async fn delete_outcome(
         return Err(EditFail::RealCall);
     }
     lock_person(conn, e.person_id).await?;
-    if undo_block(conn, e, actor).await?.is_some() {
-        return Err(EditFail::CannotEdit);
+    match undo_block(conn, e, actor).await? {
+        None => {}
+        Some("by_rule") => return Err(EditFail::ClosedByRule),
+        Some(_) => return Err(EditFail::CannotEdit),
     }
     let before = before_of_entry(e).ok_or(EditFail::CannotEdit)?;
     let person = SalesPersonId(e.person_id);
@@ -257,6 +267,8 @@ pub async fn delete_outcome(
         .execute(&mut *conn)
         .await?;
     }
+    // Put back at an untouched status with only office lines: the no-mobile rule closes it.
+    super::numbers::settle(conn, Some(actor), person, false, now).await?;
     let owner = owner_of(conn, e.person_id).await?;
     people::hint_person(conn, studio, owner, person).await?;
     Ok(())
@@ -286,8 +298,10 @@ pub async fn change_outcome(
         return Err(EditFail::CannotEdit);
     }
     lock_person(conn, e.person_id).await?;
-    if undo_block(conn, e, actor).await?.is_some() {
-        return Err(EditFail::CannotEdit);
+    match undo_block(conn, e, actor).await? {
+        None => {}
+        Some("by_rule") => return Err(EditFail::ClosedByRule),
+        Some(_) => return Err(EditFail::CannotEdit),
     }
     let before = before_of_entry(e).ok_or(EditFail::CannotEdit)?;
     let person = SalesPersonId(e.person_id);
@@ -415,6 +429,8 @@ pub async fn change_outcome(
         format!("{from_label} → {to_label}")
     };
     rewrite(conn, e.id, &summary, &data, now).await?;
+    // Changed to an untouched status with only office lines: the no-mobile rule closes it.
+    super::numbers::settle(conn, Some(actor), person, false, now).await?;
     let owner = owner_of(conn, e.person_id).await?;
     people::hint_person(conn, studio, owner, person).await?;
     Ok(())
