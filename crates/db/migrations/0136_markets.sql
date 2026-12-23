@@ -401,39 +401,11 @@ revoke all on function app.sales_grants_market() from public;
 grant execute on function app.sales_grants_market() to xp_app;
 
 ------------------------------------------------------------------------------------------
--- 7. Lead preferences saved before markets narrow only within the SDR's market (decision 17):
---    countries of the other market go (every SDR is India now, so every country but IN), and
---    lists of the other market.
+-- 7. Lead preferences saved before markets are left as they are: every SDR and every lead is
+--    India now, so they keep doing what they did. Saving an SDR's day keeps those saved ones
+--    while the market stays (only a new one outside it is refused), a change of market takes
+--    out the old market's, and the Team board lists SDRs whose preferences reach outside.
 ------------------------------------------------------------------------------------------
---    A limit that would be left empty (an SDR set to "UAE only") is left as it is, never widened
---    to "any": the Team page lists those SDRs for the sales manager to decide.
-with narrowed as (
-    select s.user_id, s.value,
-           (select jsonb_agg(c.v order by c.n)
-            from jsonb_array_elements_text(
-                     case when jsonb_typeof(s.value -> 'countries') = 'array'
-                          then s.value -> 'countries' else '[]'::jsonb end)
-                 with ordinality c(v, n)
-            where (upper(btrim(c.v)) = 'IN') = (m.market = 'india')) as countries,
-           (select jsonb_agg(l.v order by l.n)
-            from jsonb_array_elements_text(
-                     case when jsonb_typeof(s.value -> 'list_ids') = 'array'
-                          then s.value -> 'list_ids' else '[]'::jsonb end)
-                 with ordinality l(v, n)
-            where not exists (select 1 from app.sales_lists sl
-                              where sl.id::text = l.v and sl.market <> m.market)) as list_ids
-    from app.sales_rep_settings s
-    join app.sales_rep_markets m on m.user_id = s.user_id
-    where s.key = 'day.takes' and jsonb_typeof(s.value) = 'object'
-)
-update app.sales_rep_settings s
-   set value = s.value
-       || case when n.countries is not null then jsonb_build_object('countries', n.countries)
-               else '{}'::jsonb end
-       || case when n.list_ids is not null then jsonb_build_object('list_ids', n.list_ids)
-               else '{}'::jsonb end
-  from narrowed n
- where s.user_id = n.user_id and s.key = 'day.takes';
 
 ------------------------------------------------------------------------------------------
 -- 8. The numbers of one market: calls and outcomes of that market's leads (whoever made them,

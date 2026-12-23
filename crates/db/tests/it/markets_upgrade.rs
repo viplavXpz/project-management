@@ -1,7 +1,6 @@
-//! Markets (migration 0136, 22 Dec 2026): Lead preferences saved before markets narrow only
-//! within the SDR's market. Every SDR becomes India, so countries other than India go from their
-//! preferences, and lists of the other market; the sales manager (no market) keeps hers. A limit
-//! that would be left empty (an SDR set to "UAE only") is kept as it is, never widened to "any".
+//! Markets (migration 0136, 22 Dec 2026): Lead preferences saved before markets are left as they
+//! are. Every SDR becomes India and every lead is India, so what each SDR took before they still
+//! take: "India and the UAE" stays so, "UAE only" stays "UAE only" (never widened to "any").
 
 use std::borrow::Cow;
 
@@ -58,7 +57,7 @@ async fn put_takes(pool: &PgPool, studio: StudioId, user: domain::ids::UserId, v
 }
 
 #[tokio::test]
-async fn lead_preferences_keep_only_the_sdrs_markets_countries() {
+async fn lead_preferences_saved_before_markets_are_left_as_they_were() {
     let _ = dotenvy::dotenv();
     let base = std::env::var("MIGRATOR_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
@@ -92,13 +91,13 @@ async fn lead_preferences_keep_only_the_sdrs_markets_countries() {
         .await
         .unwrap();
     drop(c);
-    // Ravi: India and the UK, a segment and a list. Rina: the UK only. The sales manager: the UK
-    // (she has no market, so nothing to narrow to).
+    // Ravi: India and the UAE, a segment and a list. Rina: the UAE only. The sales manager: the
+    // UK.
     put_takes(
         &pool,
         fx.id,
         w.rep_a,
-        json!({ "countries": ["IN", "GB"], "segments": ["Retail"], "list_ids": [w.list_hot] }),
+        json!({ "countries": ["IN", "AE"], "segments": ["Retail"], "list_ids": [w.list_hot] }),
     )
     .await;
     put_takes(&pool, fx.id, w.rep_b, json!({ "countries": ["AE"] })).await;
@@ -114,9 +113,9 @@ async fn lead_preferences_keep_only_the_sdrs_markets_countries() {
 
     assert_eq!(
         takes(&pool, w.rep_a).await,
-        json!({ "countries": ["IN"], "segments": ["Retail"], "list_ids": [w.list_hot] })
+        json!({ "countries": ["IN", "AE"], "segments": ["Retail"], "list_ids": [w.list_hot] })
     );
-    // "UAE only" stays "UAE only": nothing of India would be left, and an empty limit is "any".
+    // "UAE only" stays "UAE only" (an empty limit would be "any").
     assert_eq!(takes(&pool, w.rep_b).await, json!({ "countries": ["AE"] }));
     assert_eq!(
         takes(&pool, w.lead).await,
