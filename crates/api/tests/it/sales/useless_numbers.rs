@@ -890,7 +890,8 @@ async fn an_outcome_on_an_office_only_lead_closes_it_only_while_untouched(pool: 
             Method::POST,
             &format!("/api/sales/people/{meeting}/status"),
             &rep,
-            Some(json!({ "code": "MS", "meeting_at": "2027-01-05T06:30:00Z" })),
+            Some(json!({ "code": "MS", "meeting_at": "2027-01-05T06:30:00Z",
+                         "email": "meeting@un.example" })),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{b}");
