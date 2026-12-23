@@ -31,7 +31,7 @@ describe('phoneMenuItems', () => {
 	it('disables Call for a number that is not valid', () => {
 		const items = phoneMenuItems(person, { ...phone, valid: false });
 		expect(items[0].disabled).toBe(true);
-		expect(items[0].reason).toBe('Not a valid number');
+		expect(items[0].reason).toBe('Not a number we can call');
 	});
 
 	it('runs the first enabled item on Enter', () => {

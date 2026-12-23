@@ -121,6 +121,7 @@ pub struct ImportPreview {
 pub struct RecountBody {
     /// One entry per column; `null` ignores a column.
     pub mapping: Option<Vec<Option<Target>>>,
+    /// Ignored since 23 Dec: a row with no mobile is always left out (the owner).
     pub keep_without_number: Option<bool>,
 }
 
@@ -140,6 +141,7 @@ pub struct StartBody {
     /// of the other market is `422 list_in_other_market`.
     pub market: Option<domain::sales::market::Market>,
     pub mapping: Option<Vec<Option<Target>>>,
+    /// Ignored since 23 Dec: a row with no mobile is always left out (the owner).
     #[serde(default)]
     pub keep_without_number: bool,
 }
@@ -164,6 +166,7 @@ pub struct ImportView {
     pub done: i32,
     pub created: i32,
     pub merged: i32,
+    /// Rows left out with no mobile: no number, or only landline, toll-free or company numbers.
     pub skipped_no_number: i32,
     pub skipped_other: i32,
     /// Rows that needed a decision (all raised so far).
@@ -826,7 +829,7 @@ async fn preview_file(
         jobs::set_choice(c, job_id, Some(&mapping), &options).await
     })
     .await?;
-    let (counts, summary, mut problems) = count_all(state, uid, job_id, &mapping, &options).await?;
+    let (counts, summary, mut problems) = count_all(state, uid, job_id, &mapping).await?;
     problems.splice(0..0, mapping.problems());
     Ok(ImportPreview {
         token: job_id,
@@ -885,8 +888,7 @@ async fn preview_apollo(
     })
     .await?;
     let mapping = Mapping::default();
-    let options = Options::default();
-    let (counts, summary, problems) = count_all(state, uid, job_id, &mapping, &options).await?;
+    let (counts, summary, problems) = count_all(state, uid, job_id, &mapping).await?;
     Ok(ImportPreview {
         token: job_id,
         columns: vec![],
@@ -956,7 +958,6 @@ async fn count_all(
     uid: UserId,
     job_id: Uuid,
     mapping: &Mapping,
-    options: &Options,
 ) -> Result<(PreviewCounts, Vec<String>, Vec<String>), ApiError> {
     let job = with_user_read_only(&state.db, uid, async |c| jobs::get(c, job_id).await)
         .await?
@@ -969,7 +970,7 @@ async fn count_all(
             if page.is_empty() {
                 return Ok::<_, sqlx::Error>(None);
             }
-            db_write::count_chunk(c, &job, mapping, options, &page, &mut st).await?;
+            db_write::count_chunk(c, &job, mapping, &page, &mut st).await?;
             Ok(page.last().map(|(n, _)| *n))
         })
         .await?;
@@ -997,7 +998,7 @@ fn consequence(issue: &str) -> &'static str {
     if issue == "Invalid email" {
         "the row waits for your decision, with the email as written"
     } else if issue == "Not a phone number" {
-        "the number is left out; a person with no other number follows the choice about people without a number"
+        "the number is left out; a person with no mobile number is not brought in"
     } else if issue == "Unknown status" {
         "a new lead starts as Fresh Unqualified Lead (FU), with a note of what the file said"
     } else if issue.ends_with("is not a time") {
@@ -1084,7 +1085,7 @@ async fn recount(
         jobs::set_choice(c, id, Some(&mapping), &options).await
     })
     .await?;
-    let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping, &options).await?;
+    let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping).await?;
     if !job.is_apollo() {
         problems.splice(0..0, mapping.problems());
     }
@@ -1522,7 +1523,7 @@ async fn review_close_safe(
         (status = 200, body = ReviewDone),
         (status = 404, description = "not_found"),
         (status = 409, description = "already_decided"),
-        (status = 422, description = "not_allowed | cannot_save")
+        (status = 422, description = "not_allowed | cannot_save | no_mobile")
     )
 )]
 async fn review_decide(
@@ -1548,6 +1549,7 @@ async fn review_decide(
                 db_review::ReviewError::AlreadyDecided => ApiError::Conflict("already_decided"),
                 db_review::ReviewError::NotAllowed => ApiError::Unprocessable("not_allowed"),
                 db_review::ReviewError::CannotSave => ApiError::Unprocessable("cannot_save"),
+                db_review::ReviewError::NoMobile => ApiError::Unprocessable("no_mobile"),
                 db_review::ReviewError::Db(e) => e.into(),
             })
     })

@@ -507,6 +507,7 @@ async fn numbers(
                 tracing::info!(
                     found = a.found,
                     still_waiting = a.still_waiting,
+                    closed_no_mobile = a.closed,
                     "apollo numbers received"
                 );
             }

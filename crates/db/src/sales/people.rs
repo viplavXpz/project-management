@@ -4,6 +4,7 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
 use domain::sales::live::SalesTopic;
+use domain::sales::phone::classify_phone;
 use domain::sales::status::{
     Lane, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
 };
@@ -138,9 +139,27 @@ pub struct PhoneRow {
     pub raw: Option<String>,
     pub valid: bool,
     pub created_at: DateTime<Utc>,
+    /// A valid number reps may call (migration 0137).
+    pub usable: bool,
+    /// mobile, landline, toll_free, shared_cost, premium, corporate, other; null before the tidy.
+    pub kind: Option<String>,
 }
 
-pub const PHONE_COLS: &str = "id, studio_id, person_id, e164, is_main, raw, valid, created_at";
+impl PhoneRow {
+    /// A number a rep may call, WhatsApp, and have as the main number.
+    pub fn callable(&self) -> bool {
+        self.valid && self.usable
+    }
+
+    /// A valid number of no use to us (a landline, toll-free, the company's): kept so the lead is
+    /// found by it, never shown on the lead (the owner, 23 Dec).
+    pub fn hidden(&self) -> bool {
+        self.valid && !self.usable
+    }
+}
+
+pub const PHONE_COLS: &str =
+    "id, studio_id, person_id, e164, is_main, raw, valid, created_at, usable, kind";
 
 /// One `app.sales_lists` row.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -366,14 +385,18 @@ pub async fn shared_number_person(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
+    let class = classify_phone(e164, true, false);
     sqlx::query(
-        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at) \
-         values ($1, $2, $3, true, $3, $4)",
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at, \
+           usable, kind) \
+         values ($1, $2, $3, $5, $3, $4, $5, $6)",
     )
     .bind(studio.as_uuid())
     .bind(id)
     .bind(e164)
     .bind(now)
+    .bind(class.usable)
+    .bind(class.kind.as_str())
     .execute(conn)
     .await?;
     Ok(SalesPersonId(id))

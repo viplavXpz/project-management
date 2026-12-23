@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::rows::{CompanyFacts, MappedRow, clean_email, country_from_location};
-use crate::sales::phone::parse_phone;
+use crate::sales::phone::{is_usable, parse_phone};
 
 /// A contact of a saved Apollo list. Every field is optional: Apollo's answers vary.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -168,12 +168,19 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
             }
         }
     }
-    for text in &personal {
-        if let Ok(p) = parse_phone(text, Some(default_country)) {
-            row.phone_country = p.country_str().map(str::to_string);
-            row.phone = Some(p.e164);
-            break;
-        }
+    // The first mobile among them, else the first that reads as a number (a landline: kept so
+    // the lead is known by it, never called; the owner, 23 Dec).
+    let read: Vec<_> = personal
+        .iter()
+        .filter_map(|t| parse_phone(t, Some(default_country)).ok())
+        .collect();
+    if let Some(p) = read
+        .iter()
+        .find(|p| is_usable(&p.e164))
+        .or_else(|| read.first())
+    {
+        row.phone_country = p.country_str().map(str::to_string);
+        row.phone = Some(p.e164.clone());
     }
     if let Some(text) = &corporate_text
         && let Ok(p) = parse_phone(text, Some(default_country))
@@ -339,14 +346,39 @@ mod tests {
     }
 
     #[test]
-    fn a_contact_with_only_a_company_number_keeps_it_as_the_main_number() {
+    fn a_contact_with_only_a_company_number_has_no_number_to_call() {
         let row = from_contact(&contact(serde_json::json!({
             "id": "ap3", "first_name": "Ravi", "country": "India",
             "organization": {"name": "Acme", "phone": "+91 20 4000 1234"}
         })));
         assert_eq!(row.phone, None);
         assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
-        assert_eq!(row.main_phone(), Some("+912040001234"));
+        assert_eq!(row.main_phone(), None);
+    }
+
+    /// A work_hq or corporate number is the company's, even a mobile; a direct landline is the
+    /// person's but not one to call; a later mobile wins over it (the owner, 23 Dec).
+    #[test]
+    fn company_numbers_and_landlines_are_no_number_to_call() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap6", "first_name": "Ravi", "country": "India",
+            "phone_numbers": [
+                {"type": "work_hq", "sanitized_number": "+919876501234"},
+                {"type": "work_direct", "sanitized_number": "+918041234567"}
+            ]
+        })));
+        assert_eq!(row.corporate_phone.as_deref(), Some("+919876501234"));
+        assert_eq!(row.phone.as_deref(), Some("+918041234567"));
+        assert_eq!(row.main_phone(), None);
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap7", "first_name": "Ravi", "country": "India",
+            "phone_numbers": [
+                {"type": "work_direct", "sanitized_number": "+918041234567"},
+                {"type": "other", "sanitized_number": "+919876501234"}
+            ],
+            "sanitized_phone": "+919876501234"
+        })));
+        assert_eq!(row.main_phone(), Some("+919876501234"));
     }
 
     #[test]

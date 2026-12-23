@@ -13844,7 +13844,7 @@
             "description": "already_decided"
           },
           "422": {
-            "description": "not_allowed | cannot_save"
+            "description": "not_allowed | cannot_save | no_mobile"
           }
         },
         "security": [
@@ -15330,7 +15330,7 @@
             "description": "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"
           },
           "422": {
-            "description": "invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long"
+            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long"
           }
         },
         "security": [
@@ -16048,7 +16048,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": ""
+            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales)"
           }
         },
         "security": [
@@ -16086,7 +16086,7 @@
         ],
         "responses": {
           "204": {
-            "description": ""
+            "description": "removed; an open lead left with no number to call is closed as NNF"
           },
           "404": {
             "description": ""
@@ -16151,7 +16151,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": ""
+            "description": "invalid_phone, not_a_mobile (into such a number, or making one main)"
           }
         },
         "security": [
@@ -29247,7 +29247,8 @@
           },
           "skipped_no_number": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Rows left out with no mobile: no number, or only landline, toll-free or company numbers."
           },
           "skipped_other": {
             "type": "integer",
@@ -34442,6 +34443,7 @@
           "email_bounced",
           "updated_at",
           "phones",
+          "hidden_phones",
           "colleagues",
           "counts",
           "added_at",
@@ -34566,6 +34568,12 @@
               "null"
             ],
             "description": "The person's own one-line summary (Apollo's headline)."
+          },
+          "hidden_phones": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many such hidden numbers the lead has.",
+            "minimum": 0
           },
           "id": {
             "type": "string",
@@ -34711,7 +34719,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PhoneView"
-            }
+            },
+            "description": "The numbers a rep may see: never a landline, toll-free or company number (kept, hidden:\nthe owner, 23 Dec)."
           },
           "read_only": {
             "type": "boolean",
@@ -37564,7 +37573,8 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "description": "Ignored since 23 Dec: a row with no mobile is always left out (the owner)."
           },
           "mapping": {
             "type": [
@@ -41250,7 +41260,8 @@
         ],
         "properties": {
           "keep_without_number": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Ignored since 23 Dec: a row with no mobile is always left out (the owner)."
           },
           "list_name": {
             "type": [

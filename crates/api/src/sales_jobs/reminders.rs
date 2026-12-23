@@ -346,7 +346,7 @@ async fn prepare(
                 .map(|g| g.email)
                 .or_else(|| rep_ref.as_ref().and_then(|r| r.email.clone()));
             let phones = people::phones(c, person_id).await?;
-            let Some(main) = phones.iter().find(|p| p.is_main && p.valid) else {
+            let Some(main) = phones.iter().find(|p| p.is_main && p.callable()) else {
                 if phones.is_empty() {
                     job.skip(c, ctx, "the lead has no phone number").await?;
                 } else {

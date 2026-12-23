@@ -77,11 +77,29 @@ fn text(v: Option<&Value>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// A number in Apollo's webhook, as written. `corporate`: Apollo calls it the company's
+/// (`work_hq`, `corporate`), stored as not usable even when it is a mobile (the owner, 23 Dec).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundNumber {
+    pub raw: String,
+    pub corporate: bool,
+}
+
+impl FoundNumber {
+    pub fn own(raw: &str) -> FoundNumber {
+        FoundNumber {
+            raw: raw.into(),
+            corporate: false,
+        }
+    }
+}
+
 /// The numbers of each person of Apollo's webhook body, by Apollo's person id. Reads `people`
-/// (or `matches`); each person's `phone_numbers[]` (`sanitized_number`, `raw_number`, `number`),
-/// then `sanitized_phone` and `mobile_phone`. A person without an id is left out; repeats are
-/// kept once, in Apollo's order.
-pub fn webhook_numbers(body: &Value) -> Vec<(String, Vec<String>)> {
+/// (or `matches`); each person's `phone_numbers[]` (`sanitized_number`, `raw_number`, `number`,
+/// and its `type` or `type_cd`), then `sanitized_phone` and `mobile_phone`. A person without an
+/// id is left out; repeats are kept once, in Apollo's order (a number Apollo calls the company's
+/// anywhere stays the company's).
+pub fn webhook_numbers(body: &Value) -> Vec<(String, Vec<FoundNumber>)> {
     let people = body
         .get("people")
         .or_else(|| body.get("matches"))
@@ -96,12 +114,12 @@ pub fn webhook_numbers(body: &Value) -> Vec<(String, Vec<String>)> {
         .iter()
         .filter_map(|p| {
             let id = text(p.get("id"))?;
-            let mut numbers: Vec<String> = Vec::new();
-            let mut push = |n: Option<String>| {
-                if let Some(n) = n
-                    && !numbers.contains(&n)
-                {
-                    numbers.push(n);
+            let mut numbers: Vec<FoundNumber> = Vec::new();
+            let mut push = |n: Option<String>, corporate: bool| {
+                let Some(raw) = n else { return };
+                match numbers.iter_mut().find(|x| x.raw == raw) {
+                    Some(seen) => seen.corporate |= corporate,
+                    None => numbers.push(FoundNumber { raw, corporate }),
                 }
             };
             for ph in p
@@ -110,14 +128,19 @@ pub fn webhook_numbers(body: &Value) -> Vec<(String, Vec<String>)> {
                 .into_iter()
                 .flatten()
             {
+                let kind = text(ph.get("type"))
+                    .or_else(|| text(ph.get("type_cd")))
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
                 push(
                     text(ph.get("sanitized_number"))
                         .or_else(|| text(ph.get("raw_number")))
                         .or_else(|| text(ph.get("number"))),
+                    kind.contains("hq") || kind.contains("corporate"),
                 );
             }
-            push(text(p.get("sanitized_phone")));
-            push(text(p.get("mobile_phone")));
+            push(text(p.get("sanitized_phone")), false);
+            push(text(p.get("mobile_phone")), false);
             Some((id, numbers))
         })
         .collect()
@@ -166,17 +189,43 @@ mod tests {
             vec![
                 (
                     "p1".to_string(),
-                    vec!["+919876500001".to_string(), "020 4000 1234".to_string()]
+                    vec![
+                        FoundNumber::own("+919876500001"),
+                        FoundNumber::own("020 4000 1234")
+                    ]
                 ),
                 ("p2".to_string(), vec![]),
-                ("p3".to_string(), vec!["+447911123456".to_string()]),
+                ("p3".to_string(), vec![FoundNumber::own("+447911123456")]),
             ]
         );
         let matches =
             json!({"matches": [{"id": "m1", "phone_numbers": [{"number": "+12025550123"}]}]});
         assert_eq!(
             webhook_numbers(&matches),
-            vec![("m1".to_string(), vec!["+12025550123".to_string()])]
+            vec![("m1".to_string(), vec![FoundNumber::own("+12025550123")])]
+        );
+        // The company's number, by either key, even when it is also the sanitized phone.
+        let corp = json!({"people": [{"id": "c1",
+            "phone_numbers": [
+                {"sanitized_number": "+919876500002", "type": "work_hq"},
+                {"sanitized_number": "+919876500003", "type_cd": "Corporate"}
+            ],
+            "sanitized_phone": "+919876500002"}]});
+        assert_eq!(
+            webhook_numbers(&corp),
+            vec![(
+                "c1".to_string(),
+                vec![
+                    FoundNumber {
+                        raw: "+919876500002".into(),
+                        corporate: true
+                    },
+                    FoundNumber {
+                        raw: "+919876500003".into(),
+                        corporate: true
+                    }
+                ]
+            )]
         );
         assert!(webhook_numbers(&json!("nonsense")).is_empty());
     }

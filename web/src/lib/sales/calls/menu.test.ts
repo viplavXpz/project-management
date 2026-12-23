@@ -67,7 +67,7 @@ describe('the Call entry of a phone menu', () => {
 		ready();
 		const item = callItem(anita, { ...main, valid: false });
 		expect(item.disabled).toBe(true);
-		expect(item.reason).toBe('Not a valid number');
+		expect(item.reason).toBe('Not a number we can call');
 	});
 
 	it('a_uae_number_is_call_from_my_phone', () => {

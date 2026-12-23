@@ -9066,7 +9066,10 @@ export interface components {
              * @description Rows still waiting for one.
              */
             review_open: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Rows left out with no mobile: no number, or only landline, toll-free or company numbers.
+             */
             skipped_no_number: number;
             /** Format: int32 */
             skipped_other: number;
@@ -10903,6 +10906,11 @@ export interface components {
             follow_up_time?: string | null;
             /** @description The person's own one-line summary (Apollo's headline). */
             headline?: string | null;
+            /**
+             * Format: int32
+             * @description How many such hidden numbers the lead has.
+             */
+            hidden_phones: number;
             /** Format: uuid */
             id: string;
             job_title?: string | null;
@@ -10941,6 +10949,10 @@ export interface components {
             owner_id?: string | null;
             owner_name?: string | null;
             parked: boolean;
+            /**
+             * @description The numbers a rep may see: never a landline, toll-free or company number (kept, hidden:
+             *     the owner, 23 Dec).
+             */
             phones: components["schemas"]["PhoneView"][];
             /** @description The caller booked this lead and it is no longer theirs: it may be read, not changed. */
             read_only: boolean;
@@ -11903,6 +11915,7 @@ export interface components {
             url: string;
         };
         RecountBody: {
+            /** @description Ignored since 23 Dec: a row with no mobile is always left out (the owner). */
             keep_without_number?: boolean | null;
             /** @description One entry per column; `null` ignores a column. */
             mapping?: (null | components["schemas"]["Target"])[] | null;
@@ -13208,6 +13221,7 @@ export interface components {
         /** @enum {string} */
         Stage: "setting_up" | "in_production" | "with_client" | "delivered";
         StartBody: {
+            /** @description Ignored since 23 Dec: a row with no mobile is always left out (the owner). */
             keep_without_number?: boolean;
             list_name?: string | null;
             mapping?: (null | components["schemas"]["Target"])[] | null;
@@ -25268,7 +25282,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_allowed | cannot_save */
+            /** @description not_allowed | cannot_save | no_mobile */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26254,7 +26268,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_*, phone_not_valid, not_a_rep, waiting_for_too_long */
+            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26730,6 +26744,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26750,6 +26765,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description removed; an open lead left with no number to call is closed as NNF */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -26801,6 +26817,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description invalid_phone, not_a_mobile (into such a number, or making one main) */
             422: {
                 headers: {
                     [name: string]: unknown;

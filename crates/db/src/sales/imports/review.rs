@@ -112,6 +112,10 @@ pub enum ReviewError {
     /// The row's values cannot be saved (answer 422 `cannot_save`): add the lead by hand.
     #[error("cannot save")]
     CannotSave,
+    /// "Add as new" on a row with no mobile (answer 422 `no_mobile`): a lead is never made
+    /// without one (the owner, 23 Dec).
+    #[error("no mobile")]
+    NoMobile,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -182,9 +186,12 @@ pub async fn decide(
     let (new_outcome, person, created) = match decision {
         Decision::Skip => ("skipped", None, false),
         Decision::Create => {
+            if row.main_phone().is_none() {
+                return Err(ReviewError::NoMobile);
+            }
             use sqlx::Connection as _;
             let mut sp = conn.begin().await?;
-            match create_person(&mut sp, &ctx, &mut index, &mut companies, &row, false).await {
+            match create_person(&mut sp, &ctx, &mut index, &mut companies, &row).await {
                 Ok(id) => {
                     sp.commit().await?;
                     ("created", Some(id), true)
@@ -464,7 +471,7 @@ async fn safe_rows(
         };
         let people = index.review_matches(row);
         let still_safe = people == matches
-            && match plan(row, &index, true) {
+            && match plan(row, &index) {
                 Plan::Review(r) => r == ReviewReason::StatusWouldChange,
                 Plan::Merge { person, .. } => people == [person],
                 _ => false,

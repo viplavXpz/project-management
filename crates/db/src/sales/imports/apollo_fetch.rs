@@ -9,10 +9,11 @@
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
+use domain::sales::imports::fetch::FoundNumber;
 use domain::sales::imports::fetch::{BATCH, MAX_PER_PRESS, NUMBER_WAIT_HOURS, STALE_AFTER_MINUTES};
 use domain::sales::imports::rows::clean_email;
 use domain::sales::live::SalesTopic;
-use domain::sales::phone::parse_phone;
+use domain::sales::phone::{classify_phone, parse_phone};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -88,7 +89,7 @@ pub async fn eligible(
               join app.sales_apollo_fetches f on f.id = fp.fetch_id \
               where fp.person_id = t.id and f.state = 'running' and f.heartbeat_at > $5 \
                 and fp.sent_at is null and fp.want_email)), \
-           ($3 and not exists (select 1 from app.sales_phones ph where ph.person_id = t.id and ph.valid) \
+           ($3 and not exists (select 1 from app.sales_phones ph where ph.person_id = t.id and ph.valid and ph.usable) \
               and not exists ( \
                 select 1 from app.sales_apollo_fetch_people fp \
                 where fp.person_id = t.id and fp.phone_state = 'waiting' and fp.phone_until > $4) \
@@ -248,7 +249,7 @@ pub async fn next_batch(
             "select fp.person_id, \
                fp.want_email and p.email is null as want_email, \
                fp.want_phone and not exists ( \
-                 select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid) as want_phone, \
+                 select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid and ph.usable) as want_phone, \
                coalesce(p.apollo_person_id, '') as apollo_person_id, p.name, \
                c.name as company, c.website, p.linkedin_url \
              from app.sales_apollo_fetch_people fp \
@@ -256,7 +257,7 @@ pub async fn next_batch(
              left join app.companies c on c.id = p.company_id \
              where fp.fetch_id = $1 and fp.sent_at is null \
              order by (fp.want_phone and not exists ( \
-                 select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid)) desc, \
+                 select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid and ph.usable)) desc, \
                fp.n \
              limit $2",
         )
@@ -606,11 +607,13 @@ pub async fn find_request(
 }
 
 /// What a webhook did: leads given a number, and leads it named that still wait (nothing new or
-/// readable for them).
+/// readable for them, or only office lines), and of those the leads closed as NNF for having no
+/// mobile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NumbersApplied {
     pub found: usize,
     pub still_waiting: usize,
+    pub closed: usize,
 }
 
 #[derive(sqlx::FromRow)]
@@ -626,15 +629,17 @@ struct Waiting {
 }
 
 /// Add the numbers of a webhook to the waiting leads of one request that it names, and only to
-/// them: each valid number not already on the lead is added, the first becomes the main number
-/// when the lead has no valid main number (an unreadable main one steps down). A call is never
-/// the whole answer (Apollo may send one call a person, or again): a lead it does not name, or
-/// names with no number, keeps waiting, and "no number" is left to the 24-hour wait.
+/// them: each valid number not already on the lead is added, the first mobile becomes the main
+/// number when the lead has no valid main number (an unreadable main one steps down). A
+/// landline, toll-free or company number is stored as not usable, never main (the owner, 23
+/// Dec): a lead it leaves with only such numbers is closed as NNF. A call is never the whole
+/// answer (Apollo may send one call a person, or again): a lead it does not name, or names
+/// with no mobile, keeps waiting, and "no number" is left to the 24-hour wait.
 pub async fn apply_numbers(
     conn: &mut PgConnection,
     studio: StudioId,
     request_id: Uuid,
-    numbers: &[(String, Vec<String>)],
+    numbers: &[(String, Vec<FoundNumber>)],
     now: DateTime<Utc>,
 ) -> Result<NumbersApplied, sqlx::Error> {
     let waiting: Vec<Waiting> = sqlx::query_as(
@@ -651,7 +656,7 @@ pub async fn apply_numbers(
     .await?;
     let mut out = NumbersApplied::default();
     for w in waiting {
-        let named: Vec<&(String, Vec<String>)> = numbers
+        let named: Vec<&(String, Vec<FoundNumber>)> = numbers
             .iter()
             .filter(|(id, _)| {
                 Some(id) == w.apollo_person_id.as_ref() || Some(id) == w.lead_person_id.as_ref()
@@ -660,41 +665,80 @@ pub async fn apply_numbers(
         if named.is_empty() {
             continue;
         }
-        let theirs: Vec<&String> = named.iter().flat_map(|(_, n)| n).collect();
-        let mut added = 0;
-        for raw in theirs {
-            let Ok(phone) = parse_phone(raw, w.country.as_deref()) else {
+        let theirs: Vec<&FoundNumber> = named.iter().flat_map(|(_, n)| n).collect();
+        let (mut added, mut usable) = (0, 0);
+        for found in theirs {
+            let Ok(phone) = parse_phone(&found.raw, w.country.as_deref()) else {
                 continue;
             };
-            // An unreadable main number steps down for the first good one.
-            sqlx::query(
-                "update app.sales_phones set is_main = false \
-                 where person_id = $1 and is_main and not valid \
-                   and not exists (select 1 from app.sales_phones x where x.person_id = $1 and x.e164 = $2)",
-            )
-            .bind(w.person_id)
-            .bind(&phone.e164)
-            .execute(&mut *conn)
-            .await?;
+            let class = classify_phone(&phone.e164, true, found.corporate);
+            // An unreadable main number steps down for the first mobile.
+            if class.usable {
+                sqlx::query(
+                    "update app.sales_phones set is_main = false \
+                     where person_id = $1 and is_main and not valid \
+                       and not exists (select 1 from app.sales_phones x where x.person_id = $1 and x.e164 = $2)",
+                )
+                .bind(w.person_id)
+                .bind(&phone.e164)
+                .execute(&mut *conn)
+                .await?;
+            }
             let inserted = sqlx::query(
-                "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at) \
+                "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at, \
+                   usable, kind) \
                  select $1, $2, $3, \
-                   not exists (select 1 from app.sales_phones m where m.person_id = $2 and m.is_main), \
-                   $4, $5 \
+                   $6 and not exists (select 1 from app.sales_phones m \
+                                      where m.person_id = $2 and m.is_main), \
+                   $4, $5, $6, $7 \
                  where not exists (select 1 from app.sales_phones x where x.person_id = $2 and x.e164 = $3)",
             )
             .bind(studio.as_uuid())
             .bind(w.person_id)
             .bind(&phone.e164)
-            .bind(raw)
+            .bind(&found.raw)
             .bind(now)
+            .bind(class.usable)
+            .bind(class.kind.as_str())
             .execute(&mut *conn)
             .await?
             .rows_affected();
             added += inserted;
+            if class.usable {
+                usable += inserted;
+            }
         }
         if added == 0 {
             out.still_waiting += 1;
+            continue;
+        }
+        // Only office lines: kept, and the lead closes as NNF when it has nothing else; it waits
+        // on for a mobile in a later call (the owner, 23 Dec).
+        if usable == 0 {
+            let closed = super::super::crm::numbers::settle(
+                conn,
+                None,
+                SalesPersonId(w.person_id),
+                false,
+                now,
+            )
+            .await?;
+            sqlx::query("update app.sales_people set updated_at = $2 where id = $1")
+                .bind(w.person_id)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+            if closed {
+                out.closed += 1;
+            }
+            out.still_waiting += 1;
+            people::hint_person(
+                conn,
+                studio,
+                w.owner_id.map(UserId),
+                SalesPersonId(w.person_id),
+            )
+            .await?;
             continue;
         }
         sqlx::query(
@@ -803,7 +847,7 @@ pub async fn number_wait(
         "select case \
            when fp.phone_state = 'waiting' and fp.phone_until > $2 then 'waiting' \
            when fp.phone_state in ('waiting', 'none') and not exists ( \
-             select 1 from app.sales_phones ph where ph.person_id = $1 and ph.valid) then 'none' \
+             select 1 from app.sales_phones ph where ph.person_id = $1 and ph.valid and ph.usable) then 'none' \
          end \
          from app.sales_apollo_fetch_people fp \
          where fp.person_id = $1 and fp.phone_state is not null \

@@ -185,14 +185,20 @@ pub async fn unknown_caller(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
+    // An office line that rings us is kept (the caller is found by it again) but is no number to
+    // call back (the owner, 23 Dec).
+    let class = domain::sales::phone::classify_phone(e164, true, false);
     sqlx::query(
-        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at) \
-         values ($1, $2, $3, true, $3, $4)",
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at, \
+           usable, kind) \
+         values ($1, $2, $3, $5, $3, $4, $5, $6)",
     )
     .bind(studio.as_uuid())
     .bind(id)
     .bind(e164)
     .bind(now)
+    .bind(class.usable)
+    .bind(class.kind.as_str())
     .execute(conn)
     .await?;
     Ok(SalesPersonId(id))

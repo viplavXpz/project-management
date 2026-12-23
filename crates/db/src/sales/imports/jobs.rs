@@ -42,7 +42,8 @@ pub const JOB_COLS: &str = "id, studio_id, source, list_id, list_name, file_name
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
-    /// Bring in people with no number as "No number found" instead of skipping them.
+    /// Once: bring in people with no number as "No number found". Kept as it was stored, and
+    /// read by nothing since 23 Dec: a row with no mobile is always left out (the owner).
     pub keep_without_number: bool,
 }
 

@@ -1,6 +1,6 @@
 //! Cleaning of what a person types into a person or company record.
 
-use crate::sales::phone::{Phone, parse_phone};
+use crate::sales::phone::{Phone, PhoneKind, classify_phone, parse_phone};
 
 pub const NAME_MAX_CHARS: usize = 200;
 pub const TEXT_MAX_CHARS: usize = 500;
@@ -141,11 +141,25 @@ pub struct ParsedPhone {
     pub valid: bool,
     pub is_main: bool,
     pub country: Option<String>,
+    /// What kind of line it is (migration 0137).
+    pub kind: PhoneKind,
+    /// A valid number reps may call: never a landline, toll-free or company number.
+    pub usable: bool,
+}
+
+impl ParsedPhone {
+    /// A valid number of no use to us (a landline, toll-free, a company's): stored so the lead
+    /// is found by it again, but never shown, called or main (the owner, 23 Dec).
+    pub fn hidden(&self) -> bool {
+        self.valid && !self.usable
+    }
 }
 
 /// Parse the numbers typed for a person: blanks are dropped, a number that is not valid is kept as
-/// the text typed (`valid: false`), repeats are dropped, and exactly one is main: the first marked
-/// main, else the first valid one, else the first.
+/// the text typed (`valid: false`), repeats are dropped, and at most one is main: the first marked
+/// main that is not hidden, else the first usable one, else the first that is not valid. A hidden
+/// number (a landline, toll-free: [`ParsedPhone::hidden`]) is never main, so a person with only
+/// those has no main number (the owner, 23 Dec).
 pub fn parse_phones(inputs: &[PhoneInput], default_country: Option<&str>) -> Vec<ParsedPhone> {
     let mut out: Vec<ParsedPhone> = Vec::new();
     for input in inputs {
@@ -154,19 +168,26 @@ pub fn parse_phones(inputs: &[PhoneInput], default_country: Option<&str>) -> Vec
             continue;
         }
         let parsed = match parse_phone(raw, default_country) {
-            Ok(Phone { e164, country }) => ParsedPhone {
-                e164,
-                raw: raw.to_string(),
-                valid: true,
-                is_main: input.is_main,
-                country: country.and_then(|c| String::from_utf8(c.to_vec()).ok()),
-            },
+            Ok(Phone { e164, country }) => {
+                let class = classify_phone(&e164, true, false);
+                ParsedPhone {
+                    e164,
+                    raw: raw.to_string(),
+                    valid: true,
+                    is_main: input.is_main,
+                    country: country.and_then(|c| String::from_utf8(c.to_vec()).ok()),
+                    kind: class.kind,
+                    usable: class.usable,
+                }
+            }
             Err(_) => ParsedPhone {
                 e164: raw.chars().take(40).collect(),
                 raw: raw.chars().take(40).collect(),
                 valid: false,
                 is_main: input.is_main,
                 country: None,
+                kind: PhoneKind::Other,
+                usable: false,
             },
         };
         if let Some(existing) = out.iter_mut().find(|p| p.e164 == parsed.e164) {
@@ -177,9 +198,9 @@ pub fn parse_phones(inputs: &[PhoneInput], default_country: Option<&str>) -> Vec
     }
     let main = out
         .iter()
-        .position(|p| p.is_main)
-        .or_else(|| out.iter().position(|p| p.valid))
-        .or(if out.is_empty() { None } else { Some(0) });
+        .position(|p| p.is_main && !p.hidden())
+        .or_else(|| out.iter().position(|p| p.usable))
+        .or_else(|| out.iter().position(|p| !p.valid));
     for (i, p) in out.iter_mut().enumerate() {
         p.is_main = Some(i) == main;
     }
@@ -222,6 +243,33 @@ mod tests {
             Some("IN"),
         );
         assert!(!p[0].is_main && p[1].is_main);
+    }
+
+    #[test]
+    fn a_landline_is_kept_but_never_main() {
+        // Marked main, a Bangalore landline steps aside for the mobile.
+        let p = parse_phones(
+            &[input("+91 80 4123 4567", true), input("98765 01234", false)],
+            Some("IN"),
+        );
+        assert!(p[0].hidden() && !p[0].is_main);
+        assert_eq!(p[0].kind, PhoneKind::Landline);
+        assert!(p[1].usable && p[1].is_main);
+        // Only office lines: no main number at all.
+        let p = parse_phones(
+            &[
+                input("1800 123 4567", true),
+                input("+91 20 2553 1234", false),
+            ],
+            Some("IN"),
+        );
+        assert!(p.iter().all(|x| x.hidden() && !x.is_main));
+        // A mobile beats a number that is not a number, which beats nothing.
+        let p = parse_phones(
+            &[input("12345", false), input("+91 20 2553 1234", false)],
+            Some("IN"),
+        );
+        assert!(p[0].is_main && !p[1].is_main);
     }
 
     #[test]

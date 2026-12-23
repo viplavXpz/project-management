@@ -16,6 +16,26 @@ export function numberEditItems(
 	];
 }
 
+/** Under the numbers, when the lead has numbers we hide (the owner, 23 Dec): landlines,
+ *  toll-free and company numbers are kept so the lead is found by them, never shown or called. */
+export function hiddenLine(hidden: number | null | undefined): string {
+	if (!hidden) return '';
+	return hidden === 1
+		? '1 landline or office number is hidden: it cannot be called.'
+		: `${hidden} landline or office numbers are hidden: they cannot be called.`;
+}
+
+/** What "Remove the number…" asks. Removing an open lead's last number we can show closes the
+ *  lead as No number found (the owner, 23 Dec), so the question says so first. */
+export function removeBody(id: string, phones: PhoneRef[], lane: string): string {
+	const rest = phones.filter((p) => p.id !== id);
+	if (rest.length === 0 && lane === 'working') {
+		return 'It is the lead’s last number, so the lead closes as No number found. Calls already made keep it.';
+	}
+	const wasMain = phones.find((p) => p.id === id)?.is_main;
+	return wasMain && rest.length > 0 ? 'Another number becomes the main one.' : 'Calls already made keep it.';
+}
+
 /** The zones to choose from: every zone the browser knows, India and the person's own included. */
 export function zoneOptions(current: string | null | undefined): Option[] {
 	return zoneNames(current ?? 'Asia/Kolkata', null).map((z) => ({ value: z, label: z }));

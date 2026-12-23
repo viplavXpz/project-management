@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::matching::ExistingPerson;
 use super::rows::MappedRow;
-use crate::sales::phone::zone_for_country;
+use crate::sales::phone::{is_usable, zone_for_country};
 
 /// One field to write on a person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,10 +21,14 @@ pub enum FieldWrite {
     DataSource(String),
     LeadCategory(String),
     ApolloId(String),
-    /// A number the person does not have yet; `main` when they have no main number.
+    /// A number the person does not have yet; `main` when they have no main number and it is
+    /// usable. `corporate`: it came in as the company's number, stored as not usable (the owner,
+    /// 23 Dec).
     Phone {
         e164: String,
         main: bool,
+        #[serde(default)]
+        corporate: bool,
     },
 }
 
@@ -89,9 +93,12 @@ pub fn merge_fields(existing: &ExistingPerson, row: &MappedRow) -> Vec<FieldWrit
     {
         out.push(FieldWrite::ApolloId(v.clone()));
     }
-    for p in [row.phone.as_ref(), row.corporate_phone.as_ref()]
-        .into_iter()
-        .flatten()
+    for (p, corporate) in [
+        (row.phone.as_ref(), false),
+        (row.corporate_phone.as_ref(), true),
+    ]
+    .into_iter()
+    .filter_map(|(p, c)| p.map(|p| (p, c)))
     {
         // A number a rep deleted is not brought back.
         if !existing.phones.contains(p)
@@ -100,13 +107,17 @@ pub fn merge_fields(existing: &ExistingPerson, row: &MappedRow) -> Vec<FieldWrit
                 .iter()
                 .any(|w| matches!(w, FieldWrite::Phone { e164, .. } if e164 == p))
         {
-            let main = !existing.has_main_phone
+            // Only a mobile becomes the main number; a landline or the company's is kept, hidden.
+            let main = !corporate
+                && is_usable(p)
+                && !existing.has_main_phone
                 && !out
                     .iter()
                     .any(|w| matches!(w, FieldWrite::Phone { main: true, .. }));
             out.push(FieldWrite::Phone {
                 e164: p.clone(),
                 main,
+                corporate,
             });
         }
     }
@@ -402,11 +413,13 @@ mod tests {
         let w = merge_fields(&bare(), &row);
         assert!(w.contains(&FieldWrite::Phone {
             e164: "+919876501234".into(),
-            main: true
+            main: true,
+            corporate: false
         }));
         assert!(w.contains(&FieldWrite::Phone {
             e164: "+912040001234".into(),
-            main: false
+            main: false,
+            corporate: true
         }));
         assert!(w.contains(&FieldWrite::Country("IN".into())));
         assert!(w.contains(&FieldWrite::TimeZone("Asia/Kolkata".into())));
@@ -418,6 +431,27 @@ mod tests {
             w.iter()
                 .all(|f| !matches!(f, FieldWrite::Phone { main: true, .. }))
         );
+    }
+
+    #[test]
+    fn a_landline_or_a_company_mobile_never_becomes_the_main_number() {
+        // A person with no main number: a Pune landline and the company's mobile come in.
+        let row = MappedRow {
+            phone: Some("+912025531234".into()),
+            corporate_phone: Some("+919876501234".into()),
+            ..Default::default()
+        };
+        let w = merge_fields(&bare(), &row);
+        assert!(w.contains(&FieldWrite::Phone {
+            e164: "+912025531234".into(),
+            main: false,
+            corporate: false
+        }));
+        assert!(w.contains(&FieldWrite::Phone {
+            e164: "+919876501234".into(),
+            main: false,
+            corporate: true
+        }));
     }
 
     #[test]

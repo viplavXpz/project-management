@@ -28,7 +28,7 @@ describe('the WhatsApp menu item', () => {
 	});
 
 	it('is_disabled_for_a_number_that_is_not_valid', () => {
-		expect(whatsappItem(person, { ...main, valid: false })?.reason).toBe('Not a valid number');
+		expect(whatsappItem(person, { ...main, valid: false })?.reason).toBe('Not a number we can use');
 	});
 
 	it('opens_the_person_on_the_whatsapp_tab_with_the_box_ready', () => {

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::dates::{parse_date, parse_time};
 use super::headers::{Mapping, Target};
-use crate::sales::phone::parse_phone;
+use crate::sales::phone::{is_usable, parse_phone};
 use crate::sales::status::StatusNames;
 
 /// A row after mapping. Stored as JSON in the staged rows, so every field is plain.
@@ -97,9 +97,11 @@ impl CompanyFacts {
 }
 
 impl MappedRow {
-    /// The number to call: the person's own, else the company's.
+    /// The number to call: the person's own when it is a mobile (or a number the plan cannot
+    /// place). Never a landline, a toll-free number or the company's number, even a mobile: a
+    /// row with only those has no number to call and is not brought in (the owner, 23 Dec).
     pub fn main_phone(&self) -> Option<&str> {
-        self.phone.as_deref().or(self.corporate_phone.as_deref())
+        self.phone.as_deref().filter(|p| is_usable(p))
     }
 
     /// Nothing to tell this row apart from nothing: no name, no email, no number, no Apollo id.
@@ -115,7 +117,7 @@ impl MappedRow {
 
     /// A number was written but cannot be read as a number.
     pub fn has_bad_number_only(&self) -> bool {
-        self.main_phone().is_none() && self.raw_phone.is_some()
+        self.phone.is_none() && self.corporate_phone.is_none() && self.raw_phone.is_some()
     }
 
     /// The name to show and store: the cell, else the email, else the number.
@@ -123,7 +125,8 @@ impl MappedRow {
         self.name
             .clone()
             .or_else(|| self.email.clone())
-            .or_else(|| self.main_phone().map(str::to_string))
+            .or_else(|| self.phone.clone())
+            .or_else(|| self.corporate_phone.clone())
             .or_else(|| self.raw_phone.clone())
             .or_else(|| self.company_name.clone())
             .unwrap_or_else(|| "Unnamed".into())
@@ -551,9 +554,11 @@ mod tests {
         let uae = map_row(&cells(&["Omar", "+971 50 123 4567"]), &m, "IN");
         assert_eq!(uae.phone.as_deref(), Some("+971501234567"));
         assert_eq!(uae.phone_country.as_deref(), Some("AE"));
-        // A landline is kept too.
+        // A landline is read, but it is no number to call (the owner, 23 Dec).
         let land = map_row(&cells(&["Omar", "020 2553 1234"]), &m, "IN");
         assert_eq!(land.phone.as_deref(), Some("+912025531234"));
+        assert_eq!(land.main_phone(), None);
+        assert!(!land.has_bad_number_only());
         // The location names the country when the number has no code.
         let m2 = Mapping(vec![
             Some(Target::Name),
@@ -577,11 +582,16 @@ mod tests {
     }
 
     #[test]
-    fn a_company_number_alone_is_the_main_number() {
+    fn a_company_number_is_never_the_number_to_call() {
         let m = Mapping(vec![Some(Target::Name), Some(Target::CorporatePhone)]);
         let row = map_row(&cells(&["Anita", "+91 20 4000 1234"]), &m, "IN");
         assert_eq!(row.phone, None);
-        assert_eq!(row.main_phone(), Some("+912040001234"));
+        assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
+        assert_eq!(row.main_phone(), None);
+        // Not even a mobile in the "Corporate Ph no" column.
+        let row = map_row(&cells(&["Anita", "98765 01234"]), &m, "IN");
+        assert_eq!(row.main_phone(), None);
+        assert_eq!(row.display_name(), "Anita");
     }
 
     #[test]

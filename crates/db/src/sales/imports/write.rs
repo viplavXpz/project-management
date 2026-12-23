@@ -17,7 +17,7 @@ use domain::sales::imports::{
     map_row, merge_company_fields, merge_fields, name_key, person_name_key, plan, remembered_plan,
 };
 use domain::sales::live::SalesTopic;
-use domain::sales::phone::zone_for_country;
+use domain::sales::phone::{classify_phone, zone_for_country};
 use domain::sales::status::{Lane, StatusDef, StatusNames};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
@@ -25,7 +25,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::BATCH_SIZE;
-use super::jobs::{ImportJob, Options};
+use super::jobs::ImportJob;
 use super::review::PersonBrief;
 use super::stage::Staged;
 use crate::sales::{live, people, timeline};
@@ -191,7 +191,8 @@ const INDEX_SELECT: &str = "select p.id, p.name, p.email::text as email, p.statu
        coalesce((select array_agg(ph.e164 order by ph.is_main desc, ph.created_at) \
                  from app.sales_phones ph where ph.person_id = p.id and ph.valid), \
                 '{}'::text[]) as phones, \
-       exists (select 1 from app.sales_phones ph where ph.person_id = p.id and ph.is_main) as has_main, \
+       exists (select 1 from app.sales_phones ph \
+               where ph.person_id = p.id and ph.is_main and (ph.usable or not ph.valid)) as has_main, \
        p.hand_edited, p.hand_removed_phones \
      from app.sales_people p";
 
@@ -316,10 +317,9 @@ pub async fn load_memory(
 pub fn plan_with_memory(
     row: &MappedRow,
     index: &LookupIndex,
-    keep_without_number: bool,
     memory: &HashMap<String, Remembered>,
 ) -> Plan {
-    let p = plan(row, index, keep_without_number);
+    let p = plan(row, index);
     let Plan::Review(reason) = p else {
         return p;
     };
@@ -382,7 +382,6 @@ pub async fn run_batch(
     }
     let ctx = Ctx::load(conn, job, now).await?;
     let mapping = job.mapping();
-    let keep = job.options().keep_without_number;
     let rows: Vec<(i32, MappedRow)> = staged
         .iter()
         .map(|(n, v)| {
@@ -402,7 +401,7 @@ pub async fn run_batch(
     let mut owners: HashSet<Uuid> = HashSet::new();
     let mut touched: Vec<(Uuid, bool)> = Vec::new();
     for (n, row) in &rows {
-        let p = plan_with_memory(row, &index, keep, &memory);
+        let p = plan_with_memory(row, &index, &memory);
         let outcome = apply_row(conn, &ctx, &mut index, &mut companies, *n, row, p).await?;
         if let Some(pid) = outcome.person_id {
             touched.push((pid, outcome.outcome == "created"));
@@ -591,13 +590,13 @@ pub async fn apply_plan(
                 matches,
             })
         }
-        Plan::Create { no_number } => {
-            let id = create_person(conn, ctx, index, companies, row, no_number).await?;
+        Plan::Create => {
+            let id = create_person(conn, ctx, index, companies, row).await?;
             Ok(RowOutcome {
                 n,
                 outcome: "created",
                 person_id: Some(id),
-                reason: no_number.then(|| "no_number".to_string()),
+                reason: None,
                 matches: vec![],
             })
         }
@@ -623,7 +622,7 @@ pub fn merged_reason(by: By, nothing_new: bool) -> String {
     }
 }
 
-fn status_for(ctx: &Ctx<'_>, row: &MappedRow, no_number: bool, has_meeting: bool) -> StatusDef {
+fn status_for(ctx: &Ctx<'_>, row: &MappedRow, has_meeting: bool) -> StatusDef {
     let find = |code: &str| ctx.statuses.iter().find(|d| d.code == code).cloned();
     let fallback = || {
         find("FU").unwrap_or(StatusDef {
@@ -636,9 +635,6 @@ fn status_for(ctx: &Ctx<'_>, row: &MappedRow, no_number: bool, has_meeting: bool
             position: 0,
         })
     };
-    if no_number {
-        return find("NNF").unwrap_or_else(fallback);
-    }
     match row.status.as_deref().and_then(find) {
         Some(d) if d.code == "MS" && !has_meeting => fallback(),
         // A file that says "New lead" means a fresh lead: those start at FU.
@@ -802,13 +798,14 @@ async fn fill_company_facts(
 
 /// Make a person from a row: their company (found or made), their numbers, a timeline entry,
 /// the list. A new person is unassigned, wherever they work: Top up hands people out (15 Dec).
+/// The row has a mobile ([`MappedRow::main_phone`]): one without is never made (the owner, 23
+/// Dec).
 pub async fn create_person(
     conn: &mut PgConnection,
     ctx: &Ctx<'_>,
     index: &mut LookupIndex,
     companies: &mut CompanyCache,
     row: &MappedRow,
-    no_number: bool,
 ) -> Result<Uuid, sqlx::Error> {
     let studio = ctx.studio();
     let company = ensure_company(conn, ctx, companies, row).await?;
@@ -831,7 +828,7 @@ pub async fn create_person(
             .map(str::to_string)
     });
     let meeting_at = row.meeting_at(time_zone.as_deref().unwrap_or("Asia/Kolkata"));
-    let def = status_for(ctx, row, no_number, meeting_at.is_some());
+    let def = status_for(ctx, row, meeting_at.is_some());
     let closed = def.lane == Lane::Closed;
     // FU asks for no date, but one a file wrote beside "FU" is kept as the next action's day.
     let follow_up_on = ((def.needs_follow_up || row.status.as_deref() == Some("FU")) && !closed)
@@ -875,19 +872,20 @@ pub async fn create_person(
     .fetch_one(&mut *conn)
     .await?;
 
-    // Numbers: the person's own is the main one, else the company's; the other is kept too.
+    // Numbers: the person's own mobile is the main one; the company's is kept too, never to be
+    // called (the owner, 23 Dec).
     let mut phones: Vec<String> = Vec::new();
     let main = row.main_phone().map(str::to_string);
     if let Some(m) = &main {
-        add_phone(conn, studio, id, m, true, None, true).await?;
+        add_phone(conn, studio, id, m, true, None, true, false).await?;
         phones.push(m.clone());
     } else if let Some(raw) = &row.raw_phone {
-        add_phone(conn, studio, id, raw, true, Some(raw), false).await?;
+        add_phone(conn, studio, id, raw, true, Some(raw), false, false).await?;
     }
-    if let (Some(own), Some(corp)) = (&row.phone, &row.corporate_phone)
-        && own != corp
+    if let Some(corp) = &row.corporate_phone
+        && row.phone.as_ref() != Some(corp)
     {
-        add_phone(conn, studio, id, corp, false, None, true).await?;
+        add_phone(conn, studio, id, corp, false, None, true, true).await?;
         phones.push(corp.clone());
     }
 
@@ -946,6 +944,9 @@ pub async fn create_person(
     Ok(id)
 }
 
+/// Store a number of a row, classified (migration 0137): a landline or the company's number is
+/// never main.
+#[allow(clippy::too_many_arguments)]
 async fn add_phone(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -954,17 +955,22 @@ async fn add_phone(
     main: bool,
     raw: Option<&str>,
     valid: bool,
+    corporate: bool,
 ) -> Result<(), sqlx::Error> {
+    let class = classify_phone(e164, valid, corporate);
     sqlx::query(
-        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid, created_at) \
-         values ($1, $2, $3, $4, $5, $6, clock_timestamp())",
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid, created_at, \
+           usable, kind) \
+         values ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7, $8)",
     )
     .bind(studio.as_uuid())
     .bind(person)
     .bind(e164)
-    .bind(main)
+    .bind(main && (class.usable || !valid))
     .bind(raw)
     .bind(valid)
+    .bind(class.usable)
+    .bind(class.kind.as_str())
     .execute(conn)
     .await?;
     Ok(())
@@ -1156,10 +1162,22 @@ pub async fn merge_into(
     .bind(&row.apollo_id)
     .execute(&mut *conn)
     .await?;
+    let mut numbers_added = false;
     for w in &writes {
-        if let FieldWrite::Phone { e164, main } = w {
-            add_phone(conn, studio, person, e164, *main, None, true).await?;
+        if let FieldWrite::Phone {
+            e164,
+            main,
+            corporate,
+        } = w
+        {
+            add_phone(conn, studio, person, e164, *main, None, true, *corporate).await?;
+            numbers_added = true;
         }
+    }
+    // An open lead the file gave only office lines is closed as NNF (the owner, 23 Dec).
+    if numbers_added {
+        crate::sales::crm::numbers::settle(conn, ctx.actor, SalesPersonId(person), false, ctx.now)
+            .await?;
     }
     timeline::add(
         conn,
@@ -1230,7 +1248,6 @@ pub async fn count_chunk(
     conn: &mut PgConnection,
     job: &ImportJob,
     mapping: &Mapping,
-    options: &Options,
     rows: &[(i32, Staged)],
     state: &mut PreviewState,
 ) -> Result<(), sqlx::Error> {
@@ -1251,8 +1268,8 @@ pub async fn count_chunk(
         }
         let keys = keys_of(row);
         let c = &mut state.counts;
-        let plain = plan(row, &index, options.keep_without_number);
-        let p = plan_with_memory(row, &index, options.keep_without_number, &memory);
+        let plain = plan(row, &index);
+        let p = plan_with_memory(row, &index, &memory);
         if p != plain {
             c.remembered += 1;
         }
@@ -1274,8 +1291,7 @@ pub async fn count_chunk(
                     c.nothing_new += 1;
                 }
             }
-            Plan::Create { no_number: true } => c.no_number += 1,
-            Plan::Create { no_number: false } => {
+            Plan::Create => {
                 // Twice in the file at two companies: the import asks, as for a known lead (a
                 // number alone does not say the person moved).
                 let moved = keys
@@ -1402,7 +1418,7 @@ pub fn preview_lines(state: &PreviewState) -> Vec<String> {
     }
     if c.no_number > 0 {
         out.push(format!(
-            "{} {} no phone number: left out unless you bring them in as \u{201c}No number found\u{201d}.",
+            "{} {} no mobile number and will be left out (landline, toll-free and company numbers cannot be called).",
             rows(c.no_number),
             if c.no_number == 1 { "has" } else { "have" }
         ));
@@ -1533,7 +1549,7 @@ pub fn result_lines(groups: &[OutcomeGroup]) -> Vec<String> {
         sum(&|g| g.0 == "skipped" && !g.2 && g.1.as_deref() == Some("no_number"));
     if skipped_no_number > 0 {
         out.push(format!(
-            "{} left out for having no phone number.",
+            "Skipped, no mobile: {} (no number, or only landline, toll-free or company numbers).",
             rows(skipped_no_number)
         ));
     }

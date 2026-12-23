@@ -17,7 +17,7 @@ export function whatsappItem(person: PersonRef, phone: PhoneRef): MenuItem | nul
 			: !phone.is_main
 				? 'WhatsApp uses the main number'
 				: !phone.valid
-					? 'Not a valid number'
+					? 'Not a number we can use'
 					: undefined;
 	return {
 		label: 'WhatsApp',
