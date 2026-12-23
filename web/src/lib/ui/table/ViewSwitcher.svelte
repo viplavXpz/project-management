@@ -181,7 +181,7 @@
 	   the toolbar took four rows, a lone "Sort" on the last); a long view name is cut first. */
 	@media (max-width: 767px) {
 		.switcher {
-			flex: 1 1 8rem;
+			flex: 1 1 6rem;
 			min-width: 0;
 		}
 		.switcher :global(.btn[data-testid='view-switcher']) {

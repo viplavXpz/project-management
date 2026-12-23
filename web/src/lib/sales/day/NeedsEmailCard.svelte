@@ -109,8 +109,11 @@
 	});
 	$effect(() => {
 		if (!browser) return;
-		// Only a choice made on this page is kept: the start (a pill on a phone) is not one.
-		mode = readMode(day, path, startMode(phone));
+		// Each page and day starts afresh (a pill on a phone, else the one line) unless a choice was
+		// made on this very page; what it starts as is kept, so a fold elsewhere is forgotten.
+		const m = readMode(day, path, startMode(phone));
+		mode = m;
+		keepMode(m, day, path);
 	});
 
 	function setMode(m: Mode) {

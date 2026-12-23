@@ -597,6 +597,23 @@
 	}
 
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
+
+	/** In a phone's sheet the foot sticks to the sheet's bottom: a field or button scrolled to stops
+	 *  above it (the sheet's scroll padding is the foot's height), never under it. */
+	function footRoom(node: HTMLElement) {
+		const sheet = bare ? node.closest<HTMLElement>('.ui-dialog') : null;
+		if (!sheet) return;
+		const sizes = new ResizeObserver(() => {
+			sheet.style.scrollPaddingBottom = `${Math.ceil(node.getBoundingClientRect().height) + 8}px`;
+		});
+		sizes.observe(node);
+		return {
+			destroy() {
+				sizes.disconnect();
+				sheet.style.removeProperty('scroll-padding-bottom');
+			}
+		};
+	}
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -782,7 +799,7 @@
 		{#if error}<FormMessage message={error} />{/if}
 	</div>
 
-	<div class="foot">
+	<div class="foot" use:footRoom>
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">{saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
@@ -838,12 +855,8 @@
 		position: sticky;
 		bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
 		z-index: 1;
-		margin-bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
 		padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
 		border-radius: 0;
-	}
-	.form.bare .detail {
-		scroll-margin-bottom: 10rem;
 	}
 	.top {
 		flex: none;
