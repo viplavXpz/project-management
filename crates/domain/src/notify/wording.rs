@@ -612,6 +612,15 @@ pub struct ReminderTiming<'a> {
     pub contact: Option<&'a str>,
     /// The delivery date the client agreed to; only then does a sentence name it.
     pub delivery_on: Option<NaiveDate>,
+    /// It is read after 18:00 IST on `today` (a message held for a client behind IST, or caught up
+    /// late): "today by 18:00 IST" would already be untrue on the last day (audit D15).
+    pub after_deadline: bool,
+}
+
+/// Whether `at` is past the day's deadline, 18:00 IST.
+pub fn past_ist_deadline(at: chrono::DateTime<chrono::Utc>) -> bool {
+    at.with_timezone(&crate::clock::studio_tz()).time()
+        >= chrono::NaiveTime::from_hms_opt(18, 0, 0).expect("valid time")
 }
 
 /// A reminder's title, its WhatsApp "when" (`{{4}}` of `xp_reminder`) and its sentence.
@@ -686,6 +695,19 @@ pub fn reminder_text(
             when,
             body,
         )
+    } else if t.due == t.today && t.after_deadline {
+        // The last day, read after 18:00 IST (a client behind IST, whose answer today is still on
+        // time in their own day): never a deadline that has passed, never "late".
+        let mut ask_now = "We need your answer today".to_string();
+        if let Some(on) = t.delivery_on {
+            ask_now.push_str(&format!(", so that your delivery stays on {}", day(on)));
+        }
+        ask_now.push('.');
+        (
+            format!("Last day today: {action}"),
+            "last day, today".to_string(),
+            vec![nobody.map_or(ask_now, str::to_string)],
+        )
     } else if t.due < t.today || (t.due == t.today && t.local_today == t.today) {
         // The due day itself, or a day after it with no working day between (a Sunday).
         let mut ask_now = format!("We need your answer today by {IST_DEADLINE}");
@@ -724,6 +746,8 @@ pub fn reminder_text(
             "the most urgent is {} late{move_part}",
             plural(late, "working day", "working days")
         )
+    } else if t.due == t.today && t.after_deadline {
+        "the most urgent has its last day today".to_string()
     } else if t.due < t.today || (t.due == t.today && t.local_today == t.today) {
         format!("the most urgent has its last day today, until {IST_DEADLINE}")
     } else {
@@ -1731,6 +1755,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     due: *due_on,
                     today: *today,
                     local_today: *local_today,
+                    after_deadline: false,
                     cal: &calendar,
                     delivery_on: *delivery_on,
                     contact: contact.as_deref(),
@@ -2950,6 +2975,7 @@ mod tests {
                 due: d(12, 7),
                 today,
                 local_today: today,
+                after_deadline: false,
                 cal: &studio(),
                 delivery_on: delivery,
                 contact: None,
@@ -2987,6 +3013,7 @@ mod tests {
                             due,
                             today,
                             local_today: today,
+                            after_deadline: false,
                             cal: &cal,
                             delivery_on: None,
                             contact: None,
@@ -3005,6 +3032,40 @@ mod tests {
         }
     }
 
+    /// D15: on the last day, read after 18:00 IST (a client behind IST), the message asks for the
+    /// answer today in their own day: no deadline that has passed, nothing "late".
+    #[test]
+    fn the_last_day_after_the_ist_deadline_names_no_passed_time() {
+        let cal = studio();
+        let text = reminder_text(
+            "P",
+            "review X",
+            "Please",
+            None,
+            &ReminderTiming {
+                due: d(12, 9),
+                today: d(12, 9),
+                local_today: d(12, 9),
+                after_deadline: true,
+                cal: &cal,
+                delivery_on: None,
+                contact: None,
+            },
+        );
+        assert_eq!(text.title, "Last day today: review X");
+        assert_eq!(text.body, "P: We need your answer today.");
+        assert_eq!(text.late, 0);
+        assert!(!text.among.contains("18:00") && !text.among.contains("late"));
+        let ist = crate::clock::studio_tz();
+        let at = |h| {
+            chrono::TimeZone::with_ymd_and_hms(&ist, 2026, 12, 9, h, 0, 0)
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        };
+        assert!(!past_ist_deadline(at(17)));
+        assert!(past_ist_deadline(at(19)));
+    }
+
     #[test]
     fn the_late_sentence_names_the_contact_the_client_may_see() {
         let cal = studio();
@@ -3012,6 +3073,7 @@ mod tests {
             due: d(12, 7),
             today: d(12, 9),
             local_today: d(12, 9),
+            after_deadline: false,
             cal: &cal,
             delivery_on: None,
             contact,
@@ -3043,6 +3105,7 @@ mod tests {
                     due,
                     today,
                     local_today: today,
+                    after_deadline: false,
                     cal: &studio(),
                     delivery_on: delivery,
                     contact: None,
@@ -3147,6 +3210,7 @@ mod tests {
                 due: d(12, 5),
                 today: d(12, 6),
                 local_today: d(12, 6),
+                after_deadline: false,
                 cal: &studio(),
                 delivery_on: None,
                 contact: None,
@@ -3169,6 +3233,7 @@ mod tests {
                     due: d(12, 7),
                     today,
                     local_today: today,
+                    after_deadline: false,
                     cal: &studio(),
                     delivery_on: None,
                     contact: None,

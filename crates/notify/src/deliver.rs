@@ -539,6 +539,7 @@ pub async fn deliver_once(
                         days.origin,
                         days.today,
                         days.local_today,
+                        days.after_deadline,
                         &calendar.cal(),
                     );
                     let project = send.payload.get("project").cloned();

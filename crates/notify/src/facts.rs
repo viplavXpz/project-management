@@ -618,10 +618,29 @@ pub async fn load(
             } else {
                 vec![]
             };
+            let client_name = if recorded_by.is_some() {
+                "the client".to_string()
+            } else {
+                sender
+            };
+            // D12 (owner, 23 Dec 2026): the comments added to an open round within 15 minutes
+            // are one message and one notice per person (`fanout::batching`); each addition is
+            // one item of it.
+            let batch_items = if added {
+                vec![json!({
+                    "key": format!("round_added:{}", row.id),
+                    "kind": "round_added",
+                    "id": round,
+                    "item": { "changes": changes, "by": client_name },
+                })]
+            } else {
+                vec![]
+            };
             Some(Loaded {
                 dedupe_by_subject: !added,
                 exclude,
                 in_app_only,
+                batch_items,
                 ..base(
                     EventFacts::FeedbackArrived {
                         project: label,
@@ -629,11 +648,7 @@ pub async fn load(
                         version: client_number.unwrap_or(0),
                         round: number,
                         changes,
-                        client_name: if recorded_by.is_some() {
-                            "the client".into()
-                        } else {
-                            sender
-                        },
+                        client_name,
                         recorded_by,
                         over_limit,
                         added,

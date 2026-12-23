@@ -18,9 +18,9 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
-use domain::ids::{ProjectId, StudioId};
+use domain::ids::{ProjectId, StudioId, UserId};
 use domain::notify::params::wa_param;
-use domain::notify::remind::{Step, effective_due, step_for};
+use domain::notify::remind::{Step, due_next_working_day, effective_due, step_for};
 use domain::notify::wording::{
     Composed, EventFacts, ReminderText, ReminderTiming, ReminderWhat, WaMessage, email_html,
     reminder_action, reminder_ask, reminder_body, reminder_line, reminder_text, reminder_what_text,
@@ -185,7 +185,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         .await?
         .into_iter()
         .collect();
-        for w in waiting {
+        for w in &waiting {
             // Nobody at the client can sign in to the project: nobody to remind.
             if w.to.is_empty() {
                 continue;
@@ -197,14 +197,39 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             else {
                 continue;
             };
-            let data = row_data(
-                &w,
-                step,
+            let data = row_data(w, step, &cal, deliveries.get(&w.project.as_uuid()).copied());
+            let again = resumed.contains(&w.project.as_uuid());
+            let mut data = data;
+            // D15: whoever had the due-day reminder the evening before is not told again.
+            if step == Step::DueDay {
+                let told = told_early(&mut conn, studio, w, &cal).await?;
+                let to: Vec<UserId> = w.to.iter().copied().filter(|u| !told.contains(u)).collect();
+                if to.is_empty() {
+                    continue;
+                }
+                data["to"] = json!(to);
+            }
+            written += insert_row(&mut conn, studio, w, step, &cal, data, again, now).await?;
+        }
+        // D15 (owner, 23 Dec 2026): a client behind IST would read the due-day reminder after
+        // the day's deadline in IST, so theirs goes the evening before, in their own time.
+        for w in &waiting {
+            if w.to.is_empty() || !due_next_working_day(today, w.due, w.since, &cal) {
+                continue;
+            }
+            let west = behind_ist_now(&mut conn, &w.to, now).await?;
+            if west.is_empty() {
+                continue;
+            }
+            let mut data = row_data(
+                w,
+                Step::DueDay,
                 &cal,
                 deliveries.get(&w.project.as_uuid()).copied(),
             );
-            let again = resumed.contains(&w.project.as_uuid());
-            written += insert_row(&mut conn, studio, &w, step, &cal, data, again, now).await?;
+            data["early"] = json!(true);
+            data["to"] = json!(west);
+            written += insert_early(&mut conn, studio, w, &cal, data, now).await?;
         }
         // The scan ran today (a marker the fan-out finishes without a message).
         sqlx::query(
@@ -219,6 +244,110 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         .await?;
     }
     Ok(written)
+}
+
+/// The key of the due-day reminder a client behind IST gets the evening before (D15).
+fn early_key(w: &Waiting, cal: &Calendar<'_>) -> String {
+    format!(
+        "reminder:{}:due_day_early:{}",
+        w.key(),
+        effective_due(w.due, cal)
+    )
+}
+
+/// Of `users`, those behind IST now (their stored zone; none stored is IST).
+async fn behind_ist_now(
+    conn: &mut PgConnection,
+    users: &[UserId],
+    now: DateTime<Utc>,
+) -> Result<Vec<UserId>, sqlx::Error> {
+    let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
+    let zones: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "select user_id, time_zone from app.notify_profiles where user_id = any($1)",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(users
+        .iter()
+        .copied()
+        .filter(|u| {
+            zones.iter().any(|(id, tz)| {
+                *id == u.as_uuid()
+                    && domain::notify::quiet::behind_ist(
+                        now,
+                        domain::notify::quiet::time_zone(tz.as_deref()),
+                    )
+            })
+        })
+        .collect())
+}
+
+/// The people who had this item's due-day reminder the evening before (D15).
+async fn told_early(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    w: &Waiting,
+    cal: &Calendar<'_>,
+) -> Result<Vec<UserId>, sqlx::Error> {
+    let to: Option<Value> = sqlx::query_scalar(
+        "select data -> 'to' from app.notify_outbox where studio_id = $1 and dedupe_key = $2",
+    )
+    .bind(studio.as_uuid())
+    .bind(early_key(w, cal))
+    .fetch_optional(conn)
+    .await?
+    .flatten();
+    Ok(to
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|s| Uuid::parse_str(s).ok())
+        .map(UserId)
+        .collect())
+}
+
+/// Write the evening-before due-day reminder of the clients behind IST (0 when written before).
+async fn insert_early(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    w: &Waiting,
+    cal: &Calendar<'_>,
+    data: Value,
+    now: DateTime<Utc>,
+) -> Result<u32, sqlx::Error> {
+    let n = sqlx::query(
+        "insert into app.notify_outbox \
+           (studio_id, source, action, project_id, subject_type, subject_id, data, at, dedupe_key) \
+         values ($1, 'scan', 'reminder', $2, $3, $4, $5, $6, $7) \
+         on conflict (studio_id, dedupe_key) do nothing",
+    )
+    .bind(studio.as_uuid())
+    .bind(w.project.as_uuid())
+    .bind(kind_text(w.kind))
+    .bind(w.subject)
+    .bind(data)
+    .bind(now)
+    .bind(early_key(w, cal))
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(u32::try_from(n).unwrap_or(0))
+}
+
+/// When a reminder row written for the evening before its due day (D15) goes to someone in `tz`:
+/// 18:00 their time on the day before. `None` for every other row.
+pub fn early_evening(row: &OutboxRow, tz: Option<&str>) -> Option<DateTime<Utc>> {
+    if row.action != "reminder" || row.data.get("early").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let due = date(&row.data, "due_on")?;
+    let zone = domain::notify::quiet::time_zone(tz);
+    let evening = (due - Duration::days(1)).and_time(NaiveTime::from_hms_opt(18, 0, 0)?);
+    chrono::TimeZone::from_local_datetime(&zone, &evening)
+        .earliest()
+        .map(|t| t.with_timezone(&Utc))
 }
 
 /// Write one reminder row (0 when it was written before). `again`: the project was paused and picked
@@ -243,7 +372,7 @@ async fn insert_row(
         let said: bool = sqlx::query_scalar(
             "select exists (select 1 from app.notify_outbox \
                where studio_id = $1 and source = 'scan' and action = 'reminder' \
-                 and subject_id = $2 and data ->> 'key' = $3 \
+                 and subject_id = $2 and data ->> 'key' = $3 and data ->> 'early' is null \
                  and ((at at time zone 'Asia/Kolkata')::date = $4 \
                       or (data ->> 'step' = $5 and data ->> 'due_on' = $6)))",
         )
@@ -394,6 +523,7 @@ pub fn load(
             due: due_on,
             today,
             local_today: today,
+            after_deadline: false,
             cal: &cal,
             delivery_on,
             contact: None,
@@ -462,6 +592,7 @@ fn item_text(
     i: &Value,
     today: NaiveDate,
     local_today: NaiveDate,
+    after_deadline: bool,
     cal: &Calendar<'_>,
 ) -> Option<ReminderText> {
     let action = i.get("action")?.as_str()?;
@@ -474,6 +605,7 @@ fn item_text(
             due: date(i, "due_on")?,
             today,
             local_today,
+            after_deadline,
             cal,
             delivery_on: date(i, "delivery_on"),
             contact: i.get("contact").and_then(Value::as_str),
@@ -487,9 +619,10 @@ fn item_line(
     i: &Value,
     today: NaiveDate,
     local_today: NaiveDate,
+    after_deadline: bool,
     cal: &Calendar<'_>,
 ) -> (String, String) {
-    if let Some(t) = item_text(i, today, local_today, cal) {
+    if let Some(t) = item_text(i, today, local_today, after_deadline, cal) {
         return (format!("{} ({})", t.title, text(i, "project")), t.when);
     }
     match (date(i, "due_on"), i.get("project").and_then(Value::as_str)) {
@@ -513,16 +646,17 @@ pub fn compose_batch(
     origin: &str,
     today: NaiveDate,
     local_today: NaiveDate,
+    after_deadline: bool,
     cal: &Calendar<'_>,
 ) -> Composed {
     let n = items.len().max(1);
     let lines: Vec<(String, String)> = items
         .iter()
-        .map(|i| item_line(i, today, local_today, cal))
+        .map(|i| item_line(i, today, local_today, after_deadline, cal))
         .collect();
     let (title, body, project, what, when) = if let ([one], [(line, when)]) = (items, &lines[..]) {
         // The single reminder reads as its own title and sentence, worded for this day.
-        let now = item_text(one, today, local_today, cal);
+        let now = item_text(one, today, local_today, after_deadline, cal);
         let body = now.as_ref().map_or_else(
             || {
                 one.get("body")
@@ -552,14 +686,16 @@ pub fn compose_batch(
         let mut ranked: Vec<(std::cmp::Reverse<u32>, String, String)> = items
             .iter()
             .zip(&lines)
-            .map(|(i, (_, w))| match item_text(i, today, local_today, cal) {
-                Some(t) => (std::cmp::Reverse(t.late), text(i, "due_on"), t.among),
-                None => (
-                    std::cmp::Reverse(0),
-                    text(i, "due_on"),
-                    format!("the earliest {w}"),
-                ),
-            })
+            .map(
+                |(i, (_, w))| match item_text(i, today, local_today, after_deadline, cal) {
+                    Some(t) => (std::cmp::Reverse(t.late), text(i, "due_on"), t.among),
+                    None => (
+                        std::cmp::Reverse(0),
+                        text(i, "due_on"),
+                        format!("the earliest {w}"),
+                    ),
+                },
+            )
             .collect();
         ranked.sort();
         let when = ranked

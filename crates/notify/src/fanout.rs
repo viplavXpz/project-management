@@ -79,6 +79,151 @@ pub fn batch_key(
     }
 }
 
+/// D12 (owner, 23 Dec 2026): the comments a client adds to an open round within this many minutes
+/// are one message and one in-app notice per person.
+pub const ROUND_ADDED_BATCH_MINUTES: u32 = 15;
+
+/// The batch a send of `loaded` to `user` joins, and its window in minutes: the event's
+/// (`batch_key`, `batch_minutes`), or for comments added to a round, per (person, round) for
+/// [`ROUND_ADDED_BATCH_MINUTES`].
+pub fn batching(
+    event: EventKey,
+    loaded: &Loaded,
+    user: UserId,
+    row: &OutboxRow,
+) -> (Option<String>, u32) {
+    if matches!(
+        loaded.facts,
+        EventFacts::FeedbackArrived { added: true, .. }
+    ) {
+        return (
+            row.subject_id
+                .map(|round| format!("round_added:{user}:{round}")),
+            ROUND_ADDED_BATCH_MINUTES,
+        );
+    }
+    // D15: the evening-before due-day reminders of a client behind IST are their own message,
+    // never part of the morning's.
+    if let EventFacts::Reminder { due_on, .. } = &loaded.facts
+        && row.data.get("early").and_then(Value::as_bool) == Some(true)
+    {
+        return (
+            Some(format!("reminder:{user}:{due_on}:early")),
+            REMINDER_BATCH_MINUTES,
+        );
+    }
+    (
+        batch_key(event, user, loaded.project, row.at),
+        batch_minutes(event),
+    )
+}
+
+/// "Lou", "Lou and Riya", "Lou, Riya and Sam".
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The facts of the comments added to a round, grouped (D12): every addition's changes, by
+/// whoever added them, in the order they came.
+fn round_added_facts(facts: &EventFacts, items: &[Value]) -> EventFacts {
+    let mut f = facts.clone();
+    if let EventFacts::FeedbackArrived {
+        changes,
+        client_name,
+        added: true,
+        ..
+    } = &mut f
+        && !items.is_empty()
+    {
+        *changes = items
+            .iter()
+            .filter_map(|i| i.pointer("/item/changes").and_then(Value::as_u64))
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+            .fold(0_u32, u32::saturating_add);
+        let mut names: Vec<String> = vec![];
+        for name in items
+            .iter()
+            .filter_map(|i| i.pointer("/item/by").and_then(Value::as_str))
+        {
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+        if !names.is_empty() {
+            *client_name = and_list(&names);
+        }
+    }
+    f
+}
+
+/// Join the open in-app notice of `batch_key` (D12): one notice per person for the comments
+/// added to a round within its window, its words recounted, unread again. `None` when there is
+/// none open (the caller writes a new one).
+#[allow(clippy::too_many_arguments)]
+async fn merge_into_notice(
+    conn: &mut PgConnection,
+    row: &OutboxRow,
+    user: UserId,
+    batch_key: &str,
+    window: u32,
+    loaded: &Loaded,
+    side: Side,
+    first_name: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("notify_batch:{batch_key}:in_app"))
+        .execute(&mut *conn)
+        .await?;
+    let open: Option<(Uuid, Option<Value>)> = sqlx::query_as(
+        "select id, batch_items from app.notifications \
+         where user_id = $1 and batch_key = $2 and outbox_id is distinct from $3 \
+           and created_at > $4 - make_interval(mins => $5) \
+         order by created_at desc limit 1 for update",
+    )
+    .bind(user.as_uuid())
+    .bind(batch_key)
+    .bind(row.id)
+    .bind(row.at)
+    .bind(i32::try_from(window).unwrap_or(i32::MAX))
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, items)) = open else {
+        return Ok(None);
+    };
+    let mut items: Vec<Value> = items
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    for item in &loaded.batch_items {
+        let key = item.get("key");
+        match items.iter().position(|i| i.get("key") == key) {
+            Some(at) => items[at] = item.clone(),
+            None => items.push(item.clone()),
+        }
+    }
+    let count = u32::try_from(items.len()).unwrap_or(u32::MAX).max(1);
+    let composed = compose(
+        &round_added_facts(&loaded.facts, &items),
+        side,
+        first_name,
+        count,
+    );
+    sqlx::query(
+        "update app.notifications set title = $2, body = $3, batch_items = $4, read_at = null \
+         where id = $1",
+    )
+    .bind(id)
+    .bind(clip(&composed.title, 500))
+    .bind(clip(&composed.body, 4000))
+    .bind(Value::Array(items))
+    .execute(conn)
+    .await?;
+    Ok(Some(id))
+}
+
 /// Claim up to `limit` outbox rows and fan each out. A row that fails is handed back with its
 /// error (and given up after `outbox::MAX_ATTEMPTS`).
 pub async fn fanout_once(
@@ -317,11 +462,12 @@ async fn notice(
     composed: &Composed,
     target: &str,
     batch_key: Option<&str>,
+    batch_items: Option<&Value>,
 ) -> Result<(Uuid, bool), sqlx::Error> {
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "insert into app.notifications \
-           (studio_id, outbox_id, user_id, event, category, project_id, title, body, target, batch_key, created_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+           (studio_id, outbox_id, user_id, event, category, project_id, title, body, target, batch_key, created_at, batch_items) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
          on conflict (outbox_id, event, user_id) do nothing returning id",
     )
     .bind(row.studio.as_uuid())
@@ -335,6 +481,7 @@ async fn notice(
     .bind(target)
     .bind(batch_key)
     .bind(row.at)
+    .bind(batch_items)
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(id) = inserted {
@@ -396,6 +543,8 @@ pub struct DayCtx<'a> {
     pub calendar: &'a crate::waiting::StudioCalendar,
     pub today: chrono::NaiveDate,
     pub local_today: chrono::NaiveDate,
+    /// Past 18:00 IST on `today` (audit D15).
+    pub after_deadline: bool,
 }
 
 impl<'a> DayCtx<'a> {
@@ -411,6 +560,7 @@ impl<'a> DayCtx<'a> {
             calendar,
             today: domain::planning::today_ist(at),
             local_today: at.with_timezone(&quiet::time_zone(tz)).date_naive(),
+            after_deadline: domain::notify::wording::past_ist_deadline(at),
         }
     }
 }
@@ -509,6 +659,7 @@ fn batch_payload(
             days.origin,
             days.today,
             days.local_today,
+            days.after_deadline,
             &days.calendar.cal(),
         );
         // Several projects: the footer names none.
@@ -524,7 +675,7 @@ fn batch_payload(
             if one_project { project_json } else { None },
         );
     }
-    let mut facts = loaded.facts.clone();
+    let mut facts = round_added_facts(&loaded.facts, items);
     if let EventFacts::AssignedToYou { notes, .. } = &mut facts {
         *notes = notes_of(items);
     }
@@ -705,9 +856,22 @@ async fn fan_event(
             &first,
             u32::try_from(batch_count).unwrap_or(1),
         );
-        let batch_key = batch_key(event, c.user, loaded.project, row.at);
+        let (batch_key, window) = batching(event, loaded, c.user, row);
         let days = DayCtx::at(&cfg.app_origin, &calendar, c.tz.as_deref(), row.at.max(now));
-        let notice_id = if spec.in_app {
+        let grouped = matches!(
+            loaded.facts,
+            EventFacts::FeedbackArrived { added: true, .. }
+        );
+        let joined = match batch_key.as_deref() {
+            Some(bk) if spec.in_app && grouped => {
+                merge_into_notice(conn, row, c.user, bk, window, loaded, side, &first).await?
+            }
+            _ => None,
+        };
+        let notice_id = if let Some(id) = joined {
+            Some(id)
+        } else if spec.in_app {
+            let items = grouped.then(|| json!(loaded.batch_items));
             let (id, new) = notice(
                 conn,
                 row,
@@ -718,6 +882,7 @@ async fn fan_event(
                 &composed,
                 &loaded.target,
                 batch_key.as_deref(),
+                items.as_ref(),
             )
             .await?;
             if new {
@@ -730,7 +895,9 @@ async fn fan_event(
 
         // C-1: quiet hours from when the send could go at the earliest (its batch window, and
         // never before now: a backlog row fanned out at night waits for the morning).
-        let base = (row.at + Duration::minutes(i64::from(batch_minutes(event)))).max(now);
+        let base = crate::reminders::early_evening(row, c.tz.as_deref())
+            .unwrap_or(row.at + Duration::minutes(i64::from(window)))
+            .max(now);
         let send_after = match spec.quiet {
             Quiet::Hold => quiet::release_at(base, quiet::time_zone(c.tz.as_deref())),
             Quiet::Bypass => base,
