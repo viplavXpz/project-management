@@ -367,9 +367,9 @@ async fn save_and_next_returns_the_next_person_of_today(pool: PgPool) {
     for (p, body, next) in [
         (due, answered_cb, json!(timed)),
         (timed, miss.clone(), json!(retry)),
-        (retry, miss, json!(fresh)),
         // The call-back promised for 17:00 was tried this morning, before its time: it is still
-        // to make, so it comes next (audit 23 Dec).
+        // to make (audit 23 Dec). Retry has left the list, so Save and next starts from the top.
+        (retry, miss, json!(timed)),
         (fresh, answered_ni, json!(timed)),
     ] {
         let r = wrap_up(&h, w.rep_a, p, body).await;
