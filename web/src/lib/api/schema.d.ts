@@ -14090,6 +14090,12 @@ export interface components {
         UploadCompleted: {
             /** Format: uuid */
             file_id: string;
+            /**
+             * @description Set when the upload named a version and the file could not go into it (the version
+             *     changed meanwhile): the refusal's code. The file stays an uploaded file that can be added
+             *     by hand. Absent when it went in, or when no version was named.
+             */
+            not_attached?: string | null;
             /** @description Always `uploaded`: the upload is done; processing status is on the file. */
             status: string;
         };
