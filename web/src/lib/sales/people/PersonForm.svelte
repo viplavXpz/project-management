@@ -175,7 +175,7 @@
 		if (code === 'invalid_name') return 'name';
 		if (code === 'invalid_company_name' || code === 'one_company') return 'company';
 		if (code === 'invalid_email') return 'email';
-		if (code === 'invalid_phone' || code === 'phone_not_valid' || code === 'too_many_phones') return 'phone';
+		if (code === 'invalid_phone' || code === 'phone_not_valid' || code === 'not_a_mobile' || code === 'too_many_phones') return 'phone';
 		if (code === 'invalid_linkedin_url') return 'linkedin';
 		if (code === 'invalid_note') return 'note';
 		if (code === 'invalid_data_source') return 'source';

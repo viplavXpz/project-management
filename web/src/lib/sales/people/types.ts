@@ -148,7 +148,11 @@ export interface PersonDetail extends PersonItem {
 	lead_category: string | null;
 	list_name: string | null;
 	updated_at: string;
+	/** The numbers a rep may see: never a landline, toll-free or company number (the owner,
+	 *  23 Dec: those are kept so the lead is found by them, but hidden). */
 	phones: PhoneView[];
+	/** How many such hidden numbers the lead has. Absent from an older API. */
+	hidden_phones?: number;
 	colleagues: Colleague[];
 	counts: { calls: number };
 	/** The switched-on "Brochure" email template, for "Email the brochure" (17 Dec: the brochure

@@ -20,7 +20,7 @@ export const WRAP_UP_FIRST = 'Wrap up the last call first';
 function blockedReason(person: PersonRef, phone: PhoneRef): string | undefined {
 	const pending = wrapUp.pending;
 	if (person.do_not_contact) return 'Marked do not contact';
-	if (!phone.valid) return 'Not a valid number';
+	if (!phone.valid) return 'Not a number we can call';
 	if (pending !== null && pending.personId !== person.id) return WRAP_UP_FIRST;
 	return undefined;
 }

@@ -16,7 +16,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { personPatcher } from './api';
 	import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
-	import { numberEditItems, zoneOptions } from './numbers';
+	import { hiddenLine, numberEditItems, removeBody, zoneOptions } from './numbers';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { groupNumber } from './brief';
 	import PhoneMenu from './PhoneMenu.svelte';
@@ -183,7 +183,7 @@
 		const ph = person.phones.find((p) => p.id === id);
 		const ask = {
 			title: `Remove ${ph?.e164 ?? 'this number'}?`,
-			body: ph?.is_main && person.phones.length > 1 ? 'Another number becomes the main one.' : 'Calls already made keep it.',
+			body: removeBody(id, person.phones, person.lane),
 			confirmLabel: 'Remove',
 			cancelLabel: 'Keep it',
 			danger: true
@@ -211,7 +211,7 @@
 					more={[...numberEditItems(phone, edits), { label: 'Add a number…', onselect: startAdd }]}
 				/>
 			{:else}
-				<span class="none">No number yet</span>
+				<span class="none">{person.hidden_phones ? 'No mobile number' : 'No number yet'}</span>
 				<button type="button" class="btn quiet small" onclick={startAdd} data-testid="add-number">Add a number</button>
 			{/if}
 			{#if others.length}
@@ -229,6 +229,9 @@
 				</Popover>
 			{/if}
 		</div>
+		{#if hiddenLine(person.hidden_phones)}
+			<p class="apollo" data-testid="hidden-numbers">{hiddenLine(person.hidden_phones)}</p>
+		{/if}
 		{#if numberWaitLine(person.apollo_number)}
 			<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
 		{/if}
@@ -239,7 +242,7 @@
 			{@const phone = { id: ph.id, e164: ph.e164, is_main: ph.is_main, valid: ph.valid }}
 			<PhoneMenu person={ref} {phone} more={numberEditItems(phone, edits)} />
 		{:else}
-			<span class="none">No number yet</span>
+			<span class="none">{person.hidden_phones ? 'No mobile number' : 'No number yet'}</span>
 		{/each}
 		<button type="button" class="btn quiet small" onclick={startAdd} data-testid="add-number">Add a number</button>
 		{#if person.email}
@@ -247,6 +250,9 @@
 		{/if}
 	</div>
 
+	{#if hiddenLine(person.hidden_phones)}
+		<p class="apollo" data-testid="hidden-numbers">{hiddenLine(person.hidden_phones)}</p>
+	{/if}
 	{#if numberWaitLine(person.apollo_number)}
 		<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
 	{/if}

@@ -19,7 +19,6 @@
 	// The three steps: choose (nothing yet), check (a preview), then start.
 	let preview = $state<ImportPreview | null>(null);
 	let mapping = $state<Mapping>([]);
-	let keep = $state(false);
 	let listName = $state('');
 	let market = $state<Market | ''>('');
 	let marketMissing = $state(false);
@@ -37,7 +36,6 @@
 	function begin(p: ImportPreview) {
 		preview = p;
 		mapping = p.columns.map((c) => c.target);
-		keep = false;
 		listName = p.suggested_list_name;
 		market = p.suggested_market ?? '';
 		marketMissing = false;
@@ -52,19 +50,18 @@
 		message = '';
 	}
 
-	// The counts follow the mapping and the switch (one call after a short rest, not a timer loop).
+	// The counts follow the mapping (one call after a short rest, not a timer loop).
 	let rest: ReturnType<typeof setTimeout> | null = null;
 	let asked = 0;
 	$effect(() => {
 		const p = preview;
 		const m = mapping.slice();
-		const k = keep;
 		if (!p) return;
 		if (isFile && !canStart(m)) return;
 		if (rest) clearTimeout(rest);
 		const mine = ++asked;
 		rest = setTimeout(async () => {
-			const r = await result<ImportRecount>(() => recount(fetch, p.token, isFile ? m : null, k));
+			const r = await result<ImportRecount>(() => recount(fetch, p.token, isFile ? m : null));
 			if (mine !== asked) return;
 			if (r.ok) {
 				counts = r.data.counts;
@@ -87,7 +84,7 @@
 		busy = true;
 		message = '';
 		const r = await result<{ id: string }>(() =>
-			startImport(fetch, preview!.token, listName, isFile ? mapping : null, keep, chosen)
+			startImport(fetch, preview!.token, listName, isFile ? mapping : null, chosen)
 		);
 		busy = false;
 		if (r.ok) await goto(`/sales/imports/${r.data.id}`);
@@ -105,7 +102,7 @@
 	<section class="step" aria-labelledby="check-h" data-testid="import-check-step">
 		<h2 id="check-h">{preview.file_name ?? 'Apollo list'}: {preview.rows.toLocaleString('en-US')} rows</h2>
 		{#if counts}
-			<PreviewCounts {counts} {summary} bind:keepWithoutNumber={keep} />
+			<PreviewCounts {counts} {summary} />
 		{/if}
 		{#if isFile}
 			<div class="fold"><MappingFold columns={preview.columns} bind:mapping /></div>

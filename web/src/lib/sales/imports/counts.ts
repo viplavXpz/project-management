@@ -8,12 +8,13 @@ export function n(value: number): string {
 	return number.format(value);
 }
 
-/** "1,240 new, 86 already here, 31 without a number, 12 to review" */
+/** "1,240 new, 86 already here, 31 skipped (no mobile), 12 to review". No mobile: no number, or
+ *  only landline, toll-free or company numbers (the owner, 23 Dec). */
 export function countsSentence(c: Pick<Counts, 'new' | 'repeats' | 'no_number' | 'review'>): string {
 	return [
 		`${n(c.new)} new`,
 		`${n(c.repeats)} already here`,
-		`${n(c.no_number)} without a number`,
+		`${n(c.no_number)} skipped (no mobile)`,
 		`${n(c.review)} to review`
 	].join(', ');
 }
@@ -21,7 +22,7 @@ export function countsSentence(c: Pick<Counts, 'new' | 'repeats' | 'no_number' |
 /** What a finished (or running) import did, for the progress page. */
 export function resultLines(v: Pick<ImportView, 'created' | 'merged' | 'skipped_no_number' | 'skipped_other' | 'review_open'>): string[] {
 	const out = [`${n(v.created)} added`, `${n(v.merged)} already here and updated`];
-	if (v.skipped_no_number) out.push(`${n(v.skipped_no_number)} left out for having no number`);
+	if (v.skipped_no_number) out.push(`Skipped, no mobile: ${n(v.skipped_no_number)}`);
 	if (v.skipped_other) out.push(`${n(v.skipped_other)} left out`);
 	if (v.review_open) out.push(`${n(v.review_open)} waiting for you`);
 	return out;
@@ -47,7 +48,7 @@ type Outcome = Pick<ImportView, 'state' | 'total' | 'created' | 'merged' | 'skip
 export function nothingAddedReason(v: Outcome): string {
 	if (v.total === 0) return 'the file had no rows we could read. Check it has a header row and a phone or email column';
 	if (v.merged > 0 && v.skipped_no_number === 0 && v.skipped_other === 0) return 'every row matched a lead you already have';
-	if (v.skipped_no_number > 0 && v.merged === 0) return 'the rows had no phone number';
+	if (v.skipped_no_number > 0 && v.merged === 0) return 'the rows had no mobile number';
 	return 'no row could be added';
 }
 
