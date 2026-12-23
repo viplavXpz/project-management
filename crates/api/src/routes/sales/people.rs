@@ -238,7 +238,7 @@ fn query_of<T>(q: Result<Query<T>, QueryRejection>) -> Result<T, Fail> {
         .map_err(|e| Fail::Api(ApiError::from_serde_message(&e.body_text())))
 }
 
-fn actor_of(p: &Principal) -> Actor {
+pub(crate) fn actor_of(p: &Principal) -> Actor {
     Actor {
         user: p.user_id,
         studio: p.studio_id,

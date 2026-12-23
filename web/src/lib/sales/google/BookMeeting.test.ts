@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { errorText } from '$lib/admin/errors';
-import { GOOGLE_REFUSALS, canBook, defaultStart, givenStart, inputsFor, instantOf, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, canBook, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
 
 describe('book a meeting', () => {
 	it('the_default_time_is_the_next_half_hour', () => {
@@ -32,7 +34,7 @@ describe('book a meeting', () => {
 
 	it('the_result_view_shows_the_copy_text', () => {
 		const r = resultOf({ id: 'm1', meet_url: 'https://meet.google.com/a', copy_text: 'Hi Anita, …', at: '2026-12-11T10:00:00Z' });
-		expect(r).toEqual({ meetUrl: 'https://meet.google.com/a', copyText: 'Hi Anita, …', at: '2026-12-11T10:00:00Z' });
+		expect(r).toEqual({ meetUrl: 'https://meet.google.com/a', copyText: 'Hi Anita, …', at: '2026-12-11T10:00:00Z', guests: [] });
 	});
 
 	it('onbooked_is_called_once', () => {
@@ -102,5 +104,43 @@ describe('no second meeting from the lead page (review, 17 Dec)', () => {
 
 	it('says why a second booking was refused', () => {
 		expect(GOOGLE_REFUSALS.already_booked).toMatch(/already has a meeting booked/);
+	});
+});
+
+describe('the client is always invited (23 Dec)', () => {
+	it('takes the addresses the server takes', () => {
+		for (const ok of ['anita@brightleaf.example', '  Anita.Rao@Brightleaf.co.in ']) expect(emailOk(ok), ok).toBe(true);
+		for (const bad of ['', 'anita', 'anita@', '@brightleaf.example', 'anita@brightleaf', 'a@b@c.example', 'anita rao@x.example', 'a,b@x.example', 'anita@.example', 'anita@x.example.'])
+			expect(emailOk(bad), bad).toBe(false);
+	});
+
+	it('lists the guests before booking: the client, you as organizer, the colleagues ticked', () => {
+		const team = [
+			{ id: 'u2', name: 'Rina' },
+			{ id: 'u3', name: 'Dev' }
+		];
+		const guests = guestsBefore({ name: 'Anita Rao', email: 'anita@brightleaf.example' }, team, ['u3']);
+		expect(guests.map((g) => guestText(g))).toEqual(['Anita Rao, anita@brightleaf.example', 'you, organizer', 'Dev']);
+		// No email yet: the client is still the first guest, waiting for one.
+		expect(guestText(guestsBefore({ name: 'Anita Rao', email: null }, team, [])[0])).toBe('Anita Rao, no email yet');
+	});
+
+	it('names another rep as the organizer on their meeting', () => {
+		expect(guestText({ name: 'Ravi', role: 'organizer' }, false)).toBe('Ravi, organizer');
+	});
+
+	it('says why the email is needed, and no longer offers booking without the client', () => {
+		expect(EMAIL_NEEDED).toBe('The invite goes to the client, so their email is needed.');
+		expect(EMAIL_REFUSALS.no_email).toBe(EMAIL_NEEDED);
+		const dialog = readFileSync(fileURLToPath(new URL('./BookMeeting.svelte', import.meta.url)), 'utf8');
+		expect(dialog).not.toContain('invite_person');
+		expect(dialog).not.toContain('Invite the person by email');
+		expect(dialog).toContain('data-testid="meeting-email"');
+		expect(dialog).toContain('data-testid="meeting-guests"');
+	});
+
+	it('the result view carries the guests', () => {
+		const guests = [{ name: 'Anita Rao', email: 'anita@brightleaf.example', role: 'client' }];
+		expect(resultOf({ copy_text: '', at: '2026-12-11T10:00:00Z', guests }).guests).toEqual(guests);
 	});
 });

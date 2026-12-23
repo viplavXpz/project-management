@@ -112,20 +112,23 @@ pub async fn next_booked(
     .await
 }
 
-/// Move a booked meeting. `None` when it is not visible or not booked.
+/// Move a booked meeting, with its guests as the calendar event now has them. `None` when it is
+/// not visible or not booked.
 pub async fn move_to(
     conn: &mut PgConnection,
     id: Uuid,
     at: DateTime<Utc>,
     minutes: i32,
+    attendees: &[String],
 ) -> Result<Option<MeetingRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "update app.sales_meetings set at = $2, minutes = $3 where id = $1 and state = 'booked' \
-         returning {COLS}"
+        "update app.sales_meetings set at = $2, minutes = $3, attendees = $4 \
+         where id = $1 and state = 'booked' returning {COLS}"
     ))
     .bind(id)
     .bind(at)
     .bind(minutes)
+    .bind(serde_json::json!(attendees))
     .fetch_optional(conn)
     .await
 }

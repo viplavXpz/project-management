@@ -4248,8 +4248,11 @@ export interface paths {
          * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
          *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
          *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
-         *     text to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep
-         *     already has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).
+         *     text to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing
+         *     changes), `no_email` when the lead's address is missing or bounced and none is sent as
+         *     `email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the
+         *     rep already has a meeting with the person coming (move it instead). `422
+         *     client_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.
          */
         post: operations["book_meeting"];
         delete?: never;
@@ -9640,10 +9643,15 @@ export interface components {
              */
             at: string;
             /**
-             * @description Send the person a calendar invitation (default true). With `false` a person with no
-             *     address can still have a meeting.
+             * @description The client's email, when the lead has none (or it bounced): checked, saved to the lead
+             *     as an edit of its email, and invited, in the same request.
              */
-            invite_person?: boolean;
+            email?: string | null;
+            /**
+             * @description Kept for older screens: the person is always invited (23 Dec), so only `true` is
+             *     accepted; `false` is refused (422 `client_must_be_invited`).
+             */
+            invite_person?: boolean | null;
             /**
              * Format: int32
              * @description Length in minutes (the screen offers 30, 45 and 60).
@@ -9655,8 +9663,22 @@ export interface components {
             /** @description Sales colleagues who join. */
             team_user_ids?: string[];
         };
+        /** @description One guest of a meeting. */
+        MeetingGuest: {
+            email?: string | null;
+            name: string;
+            /** @description `client`, `organizer` (the rep whose calendar holds it) or `team`. */
+            role: string;
+        };
         MeetingList: {
             meetings: components["schemas"]["MeetingOut"][];
+            /**
+             * @description The lead's address the invitation goes to; none when it is missing or bounced (the
+             *     booking window then asks for it).
+             */
+            person_email?: string | null;
+            /** @description The lead's name, for the booking window's guest list. */
+            person_name: string;
             /**
              * @description The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
              *     Canadian or Australian number, else the country's (the lead's or its number's) main zone.
@@ -9674,9 +9696,12 @@ export interface components {
         MeetingOut: {
             /** Format: date-time */
             at: string;
+            /** @description The invited addresses, as sent to Google. */
             attendees: string[];
             /** @description Ready to paste into WhatsApp. */
             copy_text: string;
+            /** @description Who the invitation went to, named: the client, the rep (organizer) and the colleagues. */
+            guests: components["schemas"]["MeetingGuest"][];
             /** Format: uuid */
             id: string;
             meet_url?: string | null;

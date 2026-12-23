@@ -14360,7 +14360,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. `409 {code}` as for email (nothing changes), `already_booked` when the rep\nalready has a meeting with the person coming (move it instead), and `no_email` when the person has no address (book with `invite_person: false` instead).",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing\nchanges), `no_email` when the lead's address is missing or bounced and none is sent as\n`email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the\nrep already has a meeting with the person coming (move it instead). `422\nclient_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -31062,9 +31062,19 @@
             "format": "date-time",
             "description": "The instant it starts."
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's email, when the lead has none (or it bounced): checked, saved to the lead\nas an edit of its email, and invited, in the same request."
+          },
           "invite_person": {
-            "type": "boolean",
-            "description": "Send the person a calendar invitation (default true). With `false` a person with no\naddress can still have a meeting."
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Kept for older screens: the person is always invited (23 Dec), so only `true` is\naccepted; `false` is refused (422 `client_must_be_invited`)."
           },
           "minutes": {
             "type": "integer",
@@ -31092,9 +31102,33 @@
         },
         "additionalProperties": false
       },
+      "MeetingGuest": {
+        "type": "object",
+        "description": "One guest of a meeting.",
+        "required": [
+          "name",
+          "role"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "description": "`client`, `organizer` (the rep whose calendar holds it) or `team`."
+          }
+        }
+      },
       "MeetingList": {
         "type": "object",
         "required": [
+          "person_name",
           "meetings",
           "team"
         ],
@@ -31104,6 +31138,17 @@
             "items": {
               "$ref": "#/components/schemas/MeetingOut"
             }
+          },
+          "person_email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The lead's address the invitation goes to; none when it is missing or bounced (the\nbooking window then asks for it)."
+          },
+          "person_name": {
+            "type": "string",
+            "description": "The lead's name, for the booking window's guest list."
           },
           "person_time_zone": {
             "type": [
@@ -31151,6 +31196,7 @@
           "minutes",
           "state",
           "attendees",
+          "guests",
           "mine",
           "rep_time_zone",
           "copy_text",
@@ -31165,11 +31211,19 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The invited addresses, as sent to Google."
           },
           "copy_text": {
             "type": "string",
             "description": "Ready to paste into WhatsApp."
+          },
+          "guests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingGuest"
+            },
+            "description": "Who the invitation went to, named: the client, the rep (organizer) and the colleagues."
           },
           "id": {
             "type": "string",

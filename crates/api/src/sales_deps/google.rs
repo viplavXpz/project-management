@@ -342,7 +342,7 @@ pub async fn access_token(
 // ---------------------------------------------------------------------------------------------
 
 /// `POST /api/dev/sales/google` (feature `test-endpoints`, fakes only): `{ "set_email":
-/// { person_id, email } }` gives a person an address; `{ "deliver": { mailbox, from, subject,
+/// { person_id, email } }` gives a person an address (`""`: none); `{ "deliver": { mailbox, from, subject,
 /// body } }` puts a message in a rep's fake mailbox and checks that mailbox at once.
 #[cfg(feature = "test-endpoints")]
 pub fn dev_routes() -> axum::Router<AppState> {
@@ -387,9 +387,10 @@ async fn dev(
     let studio = StudioId(studio.ok_or(ApiError::NotFound)?);
     if let Some(e) = body.set_email {
         db::sales::with_system(&state.db, studio, async |c| {
+            // `""` takes the address away (a lead with no email).
             sqlx::query("update app.sales_people set email = $2 where id = $1")
                 .bind(e.person_id)
-                .bind(&e.email)
+                .bind(Some(e.email.trim()).filter(|x| !x.is_empty()))
                 .execute(c)
                 .await
         })
