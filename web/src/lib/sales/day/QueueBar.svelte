@@ -214,7 +214,7 @@
 	   and its parts are cut with "…" (a long name or company wrapped word by word and made the
 	   current row taller than the list, UI review 23 Dec). */
 	.list {
-		width: min(26rem, 80vw);
+		width: min(22rem, 80vw);
 		max-height: min(60vh, 32rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
