@@ -1643,6 +1643,9 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             // uploads no brief files, whatever her role allows.
             || name.starts_with("freelancer_own_jobs")
             || name == "freelancer_no_brief"
+            // Audit D14 (0142): client contacts and company details for those who may see them.
+            || name == "app_client_contacts"
+            || name == "app_companies_right"
         {
             assert_eq!(
                 roles,
