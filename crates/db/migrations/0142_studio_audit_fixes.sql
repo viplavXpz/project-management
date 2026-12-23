@@ -93,12 +93,13 @@ grant execute on function app.current_user_has_project_cap(uuid, text) to xp_app
 ------------------------------------------------------------------------------------------
 
 -- Whether the caller reads every client person's contact details: `people.view_client_contacts`,
--- or sales (whose leads become client contacts).
+-- whoever manages people (`users.manage`), or sales (whose leads become client contacts).
 create function app.current_user_sees_client_contacts() returns boolean
 language sql stable security definer
 set search_path = app, pg_temp
 as $$
     select app.current_user_has_studio_cap('people.view_client_contacts')
+        or app.current_user_has_studio_cap('users.manage')
         or app.sales_has_cap('sales.use')
         or app.sales_has_cap('sales.see_all')
 $$;
