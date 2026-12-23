@@ -14,6 +14,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::numbers;
 use super::status::{StatusFail, change_status, with_reason, write_status};
 use crate::sales::calls::{self, CallResult, Direction, NewCall};
 use crate::sales::{day, people, timeline};
@@ -127,12 +128,13 @@ const SAME_CALL_MINUTES: i64 = 30;
 /// no-answer status and answered for any other, with the call's history entry, record and try.
 ///
 /// It is a plain [`change_status`], with no call, when an answered status stays as it was, when
-/// the lead has no valid main number, or when the actor has a call to them in the last 30 minutes
+/// the lead has no main number to call, or when the actor has a call to them in the last 30 minutes
 /// (that call is already on record). A no-answer status set again (NR on a lead at NR, after
 /// another try from the rep's phone) is a call and a try, so the lead moves on to its next try
 /// and, in the end, parks; so is MS logged within 30 minutes of the rep booking the meeting
 /// (the booking already set MS, but the call it came of is not on record yet). Bulk changes and the system's own do not come through here. The
 /// history entry of a change with no call says so (`no_call`), so My numbers does not count it.
+/// Either way, an open lead with only office lines then closes as NNF ([`numbers::settle`]).
 pub async fn status_by_hand(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -219,10 +221,13 @@ pub async fn status_by_hand(
             }
         }
     }
+    // An open lead with no number to call is not left open (the owner, 23 Dec).
+    numbers::settle(conn, Some(actor), person, false, now).await?;
     Ok(())
 }
 
-/// Wrap up a call. `actor` is the rep (or the lead) saving the card.
+/// Wrap up a call. `actor` is the rep (or the lead) saving the card. A working lead with only
+/// office lines (no number to call) is saved, then closes as NNF ([`numbers::settle`]).
 pub async fn wrap_up(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -303,9 +308,11 @@ pub async fn wrap_up(
         .map_or(current.as_str(), |s| s.code.as_str())
         .to_string();
 
-    // The call.
+    // The call: to the main number, else (a lead left with only office lines, which the rep
+    // is not stopped from saving) the first number that reads as one.
     let main_phone: Option<String> = sqlx::query_scalar(
-        "select e164 from app.sales_phones where person_id = $1 and is_main and valid and usable limit 1",
+        "select e164 from app.sales_phones where person_id = $1 and valid \
+         order by (is_main and usable) desc, usable desc, created_at, id limit 1",
     )
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
@@ -428,6 +435,8 @@ pub async fn wrap_up(
     )
     .await?;
     calls::mark_wrapped_up(conn, SalesCallId(call_id.as_uuid()), entry, now).await?;
+    // An open lead with no number to call is not left open (the owner, 23 Dec).
+    numbers::settle(conn, Some(actor), person, false, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
     let next = day::next_in_today(conn, studio, actor, person, now).await?;
     Ok(WrapUpDone {

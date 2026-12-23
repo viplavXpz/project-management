@@ -1359,11 +1359,14 @@ pub async fn mark_hand_edited(
 }
 
 /// Add a number. It becomes the main one when the person has none, or when `p.is_main`. A
-/// landline or toll-free number is refused ([`PhoneError::NotMobile`]).
+/// landline or toll-free number is refused ([`PhoneError::NotMobile`]). A lead the rule closed
+/// for having no mobile is back in play with it ([`numbers::settle`]).
 pub async fn add_phone(
     conn: &mut PgConnection,
+    actor: UserId,
     person: SalesPersonId,
     p: &ParsedPhone,
+    now: DateTime<Utc>,
 ) -> Result<PhoneRow, PhoneError> {
     if p.hidden() {
         return Err(PhoneError::NotMobile);
@@ -1407,18 +1410,22 @@ pub async fn add_phone(
     .fetch_one(&mut *conn)
     .await?;
     mark_hand_edited(conn, person, &["phones"], None).await?;
+    numbers::settle(conn, Some(actor), person, false, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(row)
 }
 
 /// Change a number (`new`) and/or make it the main one. Never into a landline or toll-free
-/// number, and never such a number main ([`PhoneError::NotMobile`]).
+/// number, and never such a number main ([`PhoneError::NotMobile`]). A lead the rule closed for
+/// having no mobile is back in play with one ([`numbers::settle`]).
 pub async fn update_phone(
     conn: &mut PgConnection,
+    actor: UserId,
     person: SalesPersonId,
     phone: Uuid,
     new: Option<&ParsedPhone>,
     make_main: bool,
+    now: DateTime<Utc>,
 ) -> Result<PhoneRow, PhoneError> {
     if new.is_some_and(ParsedPhone::hidden) {
         return Err(PhoneError::NotMobile);
@@ -1475,6 +1482,7 @@ pub async fn update_phone(
             .execute(&mut *conn)
             .await?;
     }
+    numbers::settle(conn, Some(actor), person, false, now).await?;
     let row: PhoneRow = sqlx::query_as(&format!(
         "select {PHONE_COLS} from app.sales_phones where id = $1"
     ))
@@ -1513,9 +1521,9 @@ pub async fn delete_phone(
             .bind(person.as_uuid())
             .fetch_one(&mut *conn)
             .await?;
-    let closed = numbers::settle(conn, Some(actor), person, !left, now).await?;
+    let settled = numbers::settle(conn, Some(actor), person, !left, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
-    Ok(closed)
+    Ok(settled == numbers::Settled::Closed)
 }
 
 /// A note on the person's timeline. `NotFound` when the person is not visible.

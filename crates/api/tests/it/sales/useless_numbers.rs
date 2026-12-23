@@ -57,6 +57,46 @@ async fn status_entries(l: &Lane, person: Uuid) -> i64 {
     .unwrap()
 }
 
+fn text_has(lines: &[String], want: &str) -> bool {
+    lines.iter().any(|l| l.contains(want))
+}
+
+/// A history entry of the lead with this summary.
+async fn entries_saying(l: &Lane, person: Uuid, summary: &str) -> i64 {
+    sqlx::query_scalar(
+        "select count(*) from app.sales_timeline where person_id = $1 and summary = $2",
+    )
+    .bind(person)
+    .bind(summary)
+    .fetch_one(&l.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// rep_a's lead at `status` whose only number is a Bangalore landline, hidden.
+async fn office_only_lead(l: &Lane, name: &str, status: &str) -> Uuid {
+    let mut c = l.h.db.admin.acquire().await.unwrap();
+    let id = fx::person_alone(
+        &mut c,
+        l.w.studio,
+        Some(l.w.rep_a),
+        name,
+        status,
+        Some("+918041234567"),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.sales_phones set usable = false, kind = 'landline', is_main = false \
+         where person_id = $1",
+    )
+    .bind(id.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    id.as_uuid()
+}
+
 fn mobile(e164: &str, main: bool) -> (String, bool, bool, Option<String>) {
     (e164.into(), main, true, Some("mobile".into()))
 }
@@ -589,6 +629,16 @@ async fn the_tidy_counts_on_a_dry_run_then_tidies_once(pool: PgPool) {
     // G's company mobile and D's (company number), A's, B's, C's, E's and F's landlines.
     assert_eq!(dry.made_unusable, 7, "{dry:?}");
     assert_eq!(dry.corporate_found, 2, "{dry:?}");
+    // D's: only because it equals its company's phone, and a mobile: counted apart.
+    assert_eq!(
+        (dry.company_phone_hidden, dry.company_phone_mobiles),
+        (1, 1),
+        "{dry:?}"
+    );
+    assert!(text_has(
+        &dry.lines(),
+        "numbers hidden because they equal the company's phone: 1"
+    ));
     assert_eq!(dry.closed(), 2, "{dry:?}");
     assert_eq!(dry.closed_by_status.get("NR"), Some(&1));
     assert_eq!(dry.closed_by_status.get("FU"), Some(&1));
@@ -653,5 +703,222 @@ async fn the_tidy_counts_on_a_dry_run_then_tidies_once(pool: PgPool) {
         ),
         (0, 0, 0, 0, 0),
         "{again:?}"
+    );
+}
+
+/// The rule's close is undone by a mobile (review, 23 Dec): removing the last mobile closes the
+/// lead at once; adding one puts it back at the status it had, with its history entry. NNF set
+/// by a person stays, whatever mobile is added.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn adding_a_mobile_puts_back_a_lead_the_rule_closed(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            "/api/sales/people",
+            &rep,
+            Some(json!({ "name": "Back Again", "phones": [{ "raw": "98765 00511" }] })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{b}");
+    let id = Uuid::parse_str(b["id"].as_str().unwrap()).unwrap();
+    let phones = format!("/api/sales/people/{id}/phones");
+    let (_, p) = l.get(&format!("/api/sales/people/{id}"), &rep).await;
+    let only = p["phones"][0]["id"].as_str().unwrap().to_string();
+    let (st, _) = l
+        .call(Method::DELETE, &format!("{phones}/{only}"), &rep, None)
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert_eq!(status_of(&l, id).await.0, "NNF", "closed at once");
+    let (st, row) = l
+        .call(
+            Method::POST,
+            &phones,
+            &rep,
+            Some(json!({ "raw": "98765 00512" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    assert_eq!(row["is_main"], true, "{row}");
+    assert_eq!(
+        status_of(&l, id).await,
+        ("FU".into(), "working".into(), None)
+    );
+    assert_eq!(
+        entries_saying(&l, id, "A mobile number was added: back in play").await,
+        1
+    );
+    // Its last mobile removed again, then corrected back in: the same.
+    let mobile_id = row["id"].as_str().unwrap().to_string();
+    let (st, _) = l
+        .call(Method::DELETE, &format!("{phones}/{mobile_id}"), &rep, None)
+        .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert_eq!(status_of(&l, id).await.0, "NNF");
+    let mut c = l.h.db.admin.acquire().await.unwrap();
+    let bad: Uuid = sqlx::query_scalar(
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid, usable) \
+         values ($1, $2, '12345', false, '12345', false, false) returning id",
+    )
+    .bind(l.w.studio.as_uuid())
+    .bind(id)
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    drop(c);
+    let (st, row) = l
+        .call(
+            Method::PATCH,
+            &format!("{phones}/{bad}"),
+            &rep,
+            Some(json!({ "raw": "98765 00513" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{row}");
+    assert_eq!(status_of(&l, id).await.0, "FU");
+
+    // NNF set by a person (or an import), even with the same why: never put back.
+    let by_hand = lead_with_email(&l, "Closed By Hand", "FU", "hand@un.example").await;
+    sqlx::query(
+        "update app.sales_people set status = 'NNF', lane = 'closed', \
+           lost_reason = 'No mobile number to call', owner_id = $2 where id = $1",
+    )
+    .bind(by_hand)
+    .bind(l.w.rep_a.as_uuid())
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let (st, row) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{by_hand}/phones"),
+            &rep,
+            Some(json!({ "raw": "98765 00514" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{row}");
+    assert_eq!(status_of(&l, by_hand).await.0, "NNF");
+}
+
+/// A rep saving an outcome on an open lead whose only numbers are office lines is not stopped,
+/// and the lead does not stay open with no number to call: it ends NNF (review, 23 Dec). A
+/// meeting stays.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_outcome_on_a_lead_with_only_office_lines_ends_nnf(pool: PgPool) {
+    let l = setup(pool).await;
+    let rep = l.h.session_for(l.w.rep_a).await;
+    // The call card after "Call from my phone".
+    let wrapped = office_only_lead(&l, "Wrapped Up", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{wrapped}/wrap-up"),
+            &rep,
+            Some(json!({
+                "source": "phone",
+                "connected": true,
+                "status": { "code": "CB", "follow_up_on": "2027-01-05" }
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        status_of(&l, wrapped).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    // A status set by hand.
+    let by_hand = office_only_lead(&l, "Set By Hand", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{by_hand}/status"),
+            &rep,
+            Some(json!({ "code": "CB", "follow_up_on": "2027-01-05" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(status_of(&l, by_hand).await.0, "NNF");
+    // A meeting is never closed by its numbers.
+    let meeting = office_only_lead(&l, "In A Meeting", "FU").await;
+    let (st, b) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/people/{meeting}/status"),
+            &rep,
+            Some(json!({ "code": "MS", "meeting_at": "2027-01-05T06:30:00Z" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(status_of(&l, meeting).await.1, "meeting");
+}
+
+/// An Apollo list imported before 23 Dec could take the organisation's phone, written another
+/// way, for the person's own: the tidy compares numbers, not text, hides it as the company's,
+/// and counts it apart (a guess) for the operator to check before --apply.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_tidy_finds_the_companys_number_an_old_apollo_import_took(pool: PgPool) {
+    let mut good = apollo_contact(3, "good@apolloco.example", Some("+91 98765 00403".into()));
+    good["organization"]["phone"] = json!("+91 98765 00499");
+    let fake = FakeApollo::new().with_list("l1", "Old", vec![good]);
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake)));
+    let (st, p) = l.preview_apollo(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    let v = l.import_staged(&p, "Old").await;
+    assert_eq!(v["created"], 1, "{v}");
+    let id = person_id(&l, "good@apolloco.example").await;
+    // As the release before kept it: the row says the company's number, as written, is the
+    // person's, and every number is stored usable and never classified.
+    sqlx::query(
+        "update app.sales_import_rows \
+         set data = jsonb_set(data, '{mapped,phone}', '\"+91 98765 00499\"') \
+         where person_id = $1",
+    )
+    .bind(id)
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("update app.sales_phones set usable = true, kind = null where person_id = $1")
+        .bind(id)
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    let studio = l.w.studio;
+    let now = l.h.clock.now();
+    let dry = db::sales::with_system(&l.h.db.app, studio, async |c| {
+        db::sales::crm::numbers::tidy(c, studio, true, now).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            dry.corporate_found,
+            dry.company_phone_hidden,
+            dry.company_phone_mobiles
+        ),
+        (1, 1, 1),
+        "{dry:?}"
+    );
+    assert!(text_has(
+        &dry.lines(),
+        "of them mobiles (check before --apply): 1"
+    ));
+    db::sales::with_system(&l.h.db.app, studio, async |c| {
+        db::sales::crm::numbers::tidy(c, studio, false, now).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        numbers(&l, id).await,
+        vec![
+            mobile("+919876500403", true),
+            hidden("+919876500499", "corporate")
+        ]
     );
 }

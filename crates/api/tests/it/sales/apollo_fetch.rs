@@ -1006,29 +1006,51 @@ async fn a_lead_added_by_hand_is_found_by_its_linkedin(pool: PgPool) {
     );
 }
 
-/// Office lines from Apollo (the owner, 23 Dec): a landline, or a number Apollo calls the
-/// company's (work_hq), is kept but never main; an open lead they leave with no mobile is closed
-/// as NNF, and still waits for one. A mobile that comes later is its main number.
-#[sqlx::test(migrator = "db::MIGRATOR")]
-async fn office_lines_from_apollo_are_kept_hidden_and_close_an_open_lead(pool: PgPool) {
-    let f = fake();
-    let (l, import) = imported(pool, &f).await;
-    // ap0 is open (as a lead added by hand with a LinkedIn address would be).
+/// (status, lane, why) of a lead.
+async fn status_of(l: &Lane, person: Uuid) -> (String, String, Option<String>) {
+    sqlx::query_as("select status, lane, lost_reason from app.sales_people where id = $1")
+        .bind(person)
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// ap0 open at FU (as a lead added by hand with a LinkedIn address would be), pressed for
+/// numbers; returns the webhook address of its request.
+async fn ap0_waiting(l: &Lane, f: &FakeApollo, import: Uuid) -> String {
     sqlx::query(
         "update app.sales_people set status = 'FU', lane = 'working' where apollo_person_id = 'ap0'",
     )
     .execute(&l.h.db.admin)
     .await
     .unwrap();
-    press(&l, json!({ "import_id": import, "phones": true })).await;
+    press(l, json!({ "import_id": import, "phones": true })).await;
     l.run_jobs().await;
-    let hooks = f.take_webhooks();
-    let (url, body) = &hooks[0];
-    let office = json!({"people": [{"id": "person-ap0", "phone_numbers": [
+    f.take_webhooks()[0].0.clone()
+}
+
+fn office_lines() -> Value {
+    json!({"people": [{"id": "person-ap0", "phone_numbers": [
         {"sanitized_number": "+918041234567", "type_cd": "work_direct"},
         {"sanitized_number": "+919876229999", "type_cd": "work_hq"}
-    ]}]});
-    assert_eq!(deliver(&l, url, &office).await, StatusCode::OK);
+    ]}]})
+}
+
+fn a_mobile() -> Value {
+    json!({"people": [{"id": "person-ap0", "phone_numbers": [
+        {"sanitized_number": "+919876220000", "type_cd": "mobile"}
+    ]}]})
+}
+
+/// Office lines from Apollo (the owner, 23 Dec): a landline, or a number Apollo calls the
+/// company's (work_hq), is kept but never main; a lead waiting for its numbers is not closed
+/// while it waits. A mobile that comes later is its main number, and the lead stays open.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn office_lines_from_apollo_are_kept_hidden_and_the_lead_waits_open(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let url = ap0_waiting(&l, &f, import).await;
+    assert_eq!(deliver(&l, &url, &office_lines()).await, StatusCode::OK);
     let kinds: Vec<(String, bool, bool, Option<String>)> = sqlx::query_as(
         "select ph.e164, ph.is_main, ph.usable, ph.kind from app.sales_phones ph \
          join app.sales_people p on p.id = ph.person_id where p.apollo_person_id = 'ap0' \
@@ -1055,33 +1077,79 @@ async fn office_lines_from_apollo_are_kept_hidden_and_close_an_open_lead(pool: P
         ]
     );
     let ap0 = pid(&l, "ap0").await;
-    let (status, lane, why): (String, String, Option<String>) =
-        sqlx::query_as("select status, lane, lost_reason from app.sales_people where id = $1")
-            .bind(ap0)
-            .fetch_one(&l.h.db.admin)
-            .await
-            .unwrap();
     assert_eq!(
-        (status.as_str(), lane.as_str(), why.as_deref()),
-        ("NNF", "closed", Some("No mobile number to call"))
+        status_of(&l, ap0).await,
+        ("FU".into(), "working".into(), None),
+        "not closed while it waits"
     );
-    assert_eq!(
-        l.count(&format!(
-            "select count(*) from app.sales_timeline where person_id = '{ap0}' and kind = 'status'"
-        ))
-        .await,
-        1
-    );
-    // Not a number found: it still waits, and the lead page shows neither number.
     assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
     let (_, p) = l.get(&format!("/api/sales/people/{ap0}"), &l.lead).await;
     assert_eq!(p["phones"], json!([]), "{p}");
     assert_eq!(p["hidden_phones"], 2);
-    // Apollo's mobile, in the whole body: it is the main number.
-    assert_eq!(deliver(&l, url, body).await, StatusCode::OK);
+    // Apollo's mobile, in a later call: it is the main number, and the lead stays open.
+    assert_eq!(deliver(&l, &url, &a_mobile()).await, StatusCode::OK);
     assert!(
         phones_of(&l, "ap0")
             .await
             .contains(&("+919876220000".into(), true, true))
+    );
+    assert_eq!(
+        status_of(&l, ap0).await,
+        ("FU".into(), "working".into(), None)
+    );
+}
+
+/// The wait ends with only office lines: the lead closes as NNF then (the 15-minute job). A
+/// mobile from a later press puts it back as it was, with its history entry.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wait_ending_with_only_office_lines_closes_and_a_mobile_reopens(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let url = ap0_waiting(&l, &f, import).await;
+    assert_eq!(deliver(&l, &url, &office_lines()).await, StatusCode::OK);
+    let ap0 = pid(&l, "ap0").await;
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::hours(24) + chrono::Duration::minutes(1));
+    api::sales_jobs::ensure_periodic(
+        &l.h.state,
+        &api::sales_jobs::apollo::periodic(),
+        l.h.clock.now(),
+    )
+    .await
+    .unwrap();
+    l.run_jobs().await;
+    assert_eq!(
+        status_of(&l, ap0).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    assert_eq!(number_line(&l, &l.lead, "ap0").await, "none");
+
+    // Pressed again: Apollo's mobile comes, and the lead is back at FU.
+    let (st, b) = press(&l, json!({ "person_ids": [ap0], "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+    l.run_jobs().await;
+    let hooks = f.take_webhooks();
+    assert_eq!(deliver(&l, &hooks[0].0, &a_mobile()).await, StatusCode::OK);
+    assert_eq!(
+        status_of(&l, ap0).await,
+        ("FU".into(), "working".into(), None)
+    );
+    assert!(
+        phones_of(&l, "ap0")
+            .await
+            .contains(&("+919876220000".into(), true, true))
+    );
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_timeline where person_id = '{ap0}' \
+             and kind = 'status' and summary = 'A mobile number was added: back in play' \
+             and data ->> 'to' = 'FU'"
+        ))
+        .await,
+        1
     );
 }

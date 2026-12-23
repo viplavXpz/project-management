@@ -17,7 +17,7 @@ use super::jobs::ImportJob;
 use super::stage::Staged;
 use super::write::{
     CompanyCache, Ctx, create_person, ensure_company, load_index, lock_imports, map_staged,
-    merge_into,
+    merge_fill, merge_into, settle_merged,
 };
 use crate::sales::{people, timeline};
 
@@ -205,9 +205,14 @@ pub async fn decide(
         }
         Decision::Merge => {
             let target = people_ids[0];
-            merge_into(conn, &ctx, &mut index, &mut companies, target, &row).await?;
             if reason == ReviewReason::StatusWouldChange {
+                // The file's status first, then the numbers: a lead left with only office
+                // lines ends NNF, whatever status the file gave it.
+                merge_fill(conn, &ctx, &mut index, &mut companies, target, &row).await?;
                 take_status(conn, actor, target, &row, now).await?;
+                settle_merged(conn, &ctx, &mut index, target).await?;
+            } else {
+                merge_into(conn, &ctx, &mut index, &mut companies, target, &row).await?;
             }
             ("merged", Some(target), false)
         }

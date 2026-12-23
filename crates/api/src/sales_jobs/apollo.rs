@@ -15,6 +15,9 @@
 //!   have done it, so nothing is sent again; the leads keep waiting for numbers that may still
 //!   come.
 //! - Any other refusal of one batch: its leads get nothing (no number) and the press goes on.
+//!
+//! `imports.apollo_waits_end` (every 15 minutes) ends the waits for numbers that ran out: a lead
+//! left with only office lines closes as NNF then, never while it waits (the owner, 23 Dec).
 
 use std::time::{Duration, Instant};
 
@@ -32,12 +35,33 @@ use crate::routes::sales::apollo_fetch::{JOB_KIND, token_hash, webhook_url};
 /// How long one run works before it hands over to a follow-up job.
 const TIME_BUDGET: Duration = Duration::from_secs(150);
 
+/// Every 15 minutes: the waits for Apollo's numbers that ran out end, and a lead left with only
+/// office lines closes as NNF ([`fetch_db::end_waits`]; the owner, 23 Dec).
+pub const WAITS_END: &str = "imports.apollo_waits_end";
+
 pub fn handlers() -> Vec<(&'static str, Handler)> {
-    vec![(JOB_KIND, run as Handler)]
+    vec![
+        (JOB_KIND, run as Handler),
+        (WAITS_END, end_waits as Handler),
+    ]
 }
 
 pub fn periodic() -> Vec<Periodic> {
-    Vec::new()
+    vec![Periodic {
+        kind: WAITS_END,
+        every: chrono::Duration::minutes(15),
+    }]
+}
+
+fn end_waits(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async move {
+        db::sales::with_system(&state.db, ctx.studio, async |c| {
+            fetch_db::end_waits(c, ctx.studio, ctx.now).await
+        })
+        .await
+        .map(|_| ())
+        .map_err(|e| JobError::Retry(e.to_string()))
+    })
 }
 
 /// Where a run stopped.

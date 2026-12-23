@@ -10985,6 +10985,11 @@ export interface components {
              */
             tries_max: number;
             /**
+             * @description Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number
+             *     does not close them.
+             */
+            unknown_caller: boolean;
+            /**
              * Format: date-time
              * @description Send back with an edit: a changed person answers `409 stale`.
              */

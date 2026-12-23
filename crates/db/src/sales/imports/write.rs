@@ -1051,7 +1051,9 @@ async fn add_remarks_note(
 /// A repeat: fill what is empty (never overwrite), remember the sighting. The new list is
 /// stamped only on a lead with no rep that is still worked (not closed, not parked): a rep's
 /// lead keeps its list (owner, 18 Dec).
-/// Returns the names of the fields that were filled.
+/// Returns the names of the fields that were filled. An open lead the row gave only office
+/// lines is closed as NNF, and one the rule had closed is back in play with a mobile
+/// ([`crate::sales::crm::numbers::settle`]).
 pub async fn merge_into(
     conn: &mut PgConnection,
     ctx: &Ctx<'_>,
@@ -1060,6 +1062,44 @@ pub async fn merge_into(
     person: Uuid,
     row: &MappedRow,
 ) -> Result<Vec<String>, sqlx::Error> {
+    let (filled, numbers_added) = merge_fill(conn, ctx, index, companies, person, row).await?;
+    if numbers_added {
+        settle_merged(conn, ctx, index, person).await?;
+    }
+    Ok(filled)
+}
+
+/// Settle a merged lead's numbers ([`crate::sales::crm::numbers::settle`]), and keep the index
+/// up to date with a status that changed.
+pub async fn settle_merged(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    index: &mut LookupIndex,
+    person: Uuid,
+) -> Result<(), sqlx::Error> {
+    let settled =
+        crate::sales::crm::numbers::settle(conn, ctx.actor, SalesPersonId(person), false, ctx.now)
+            .await?;
+    if settled != crate::sales::crm::numbers::Settled::Unchanged
+        && let Some(fresh) = existing_person(conn, person).await?
+    {
+        index.add(fresh);
+    }
+    Ok(())
+}
+
+/// [`merge_into`] without the settle of the lead's numbers, for a caller that writes the
+/// lead's status after it and settles then (a review's "Merge" that takes the file's status:
+/// settled before, the status would put back in play a lead the rule had just closed). Returns
+/// the fields filled, and whether numbers were added.
+pub async fn merge_fill(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    index: &mut LookupIndex,
+    companies: &mut CompanyCache,
+    person: Uuid,
+    row: &MappedRow,
+) -> Result<(Vec<String>, bool), sqlx::Error> {
     let studio = ctx.studio();
     let existing = match index.person(person) {
         Some(p) => p.clone(),
@@ -1174,11 +1214,6 @@ pub async fn merge_into(
             numbers_added = true;
         }
     }
-    // An open lead the file gave only office lines is closed as NNF (the owner, 23 Dec).
-    if numbers_added {
-        crate::sales::crm::numbers::settle(conn, ctx.actor, SalesPersonId(person), false, ctx.now)
-            .await?;
-    }
     timeline::add(
         conn,
         studio,
@@ -1205,7 +1240,7 @@ pub async fn merge_into(
         SalesPersonId(person),
     )
     .await?;
-    Ok(filled)
+    Ok((filled, numbers_added))
 }
 
 fn field_name(w: &FieldWrite) -> &'static str {

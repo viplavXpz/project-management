@@ -34454,6 +34454,7 @@
           "hidden_phones",
           "colleagues",
           "counts",
+          "unknown_caller",
           "added_at",
           "sent",
           "read_only",
@@ -34782,6 +34783,10 @@
             "format": "int32",
             "description": "The studio's try limit (the retry rule), for \"2 of 5\".",
             "minimum": 0
+          },
+          "unknown_caller": {
+            "type": "boolean",
+            "description": "Someone who rang us, not yet a lead (waits in the Inbox): taking away their last number\ndoes not close them."
           },
           "updated_at": {
             "type": "string",

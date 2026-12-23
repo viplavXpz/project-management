@@ -168,6 +168,8 @@ export interface PersonDetail extends PersonItem {
 	/** "Find numbers and emails" (Apollo): `waiting` while a number is on its way, `none` when
 	 *  Apollo found none (and the lead still has no valid number). */
 	apollo_number?: 'waiting' | 'none' | null;
+	/** Someone who rang us, not yet a lead: taking away their last number leaves them open. */
+	unknown_caller?: boolean;
 	/** The lead page's brief (16 Dec). Optional: an older API sends none of them. */
 	headline?: string | null;
 	/** When the lead was added here. */
