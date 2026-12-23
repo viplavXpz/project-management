@@ -554,28 +554,34 @@
 				{#each metaTail as m (m)}<span data-testid={m === place ? 'lead-place' : undefined}>{m}</span>{/each}
 			</p>
 		</div>
-		<PersonHeader {person} part="main" />
-		{#if !narrow}
-			<div class="acts">
-				<button
-					type="button"
-					class="btn call"
-					class:quiet={callTone(formOpen) === 'quiet' || writes}
-					aria-disabled={callReason ? 'true' : undefined}
-					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
-					aria-keyshortcuts="Alt+C"
-					onclick={pressCall}
-					data-testid="call-main"
-				>
-					<Icon path={PHONE} size={18} />{callWords} <kbd>{CALL_KEY_TEXT.call}</kbd>
-				</button>
-				{#if !formOpen}
-					<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
-						Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
+		<!-- The number and the buttons go together: beside the name while it has room, else on a row
+		     of their own under it. -->
+		<div class="side">
+			<PersonHeader {person} part="main" />
+			{#if !narrow}
+				<div class="acts">
+					<button
+						type="button"
+						class="btn call"
+						class:quiet={callTone(formOpen) === 'quiet' || writes}
+						aria-disabled={callReason ? 'true' : undefined}
+						aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+						aria-keyshortcuts="Alt+C"
+						onclick={pressCall}
+						data-testid="call-main"
+					>
+						<Icon path={PHONE} size={18} />{callWords} <kbd>{CALL_KEY_TEXT.call}</kbd>
 					</button>
-				{/if}
-				<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
-			</div>
+					{#if !formOpen}
+						<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
+							Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
+						</button>
+					{/if}
+					<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
+				</div>
+			{/if}
+		</div>
+		{#if !narrow}
 			<!-- The call controls (screen review 07, ruling 2): the call card (state, Mute, Keypad, Hang
 			     up) stands in this slot while a call is in hand, a row of its own under the name, the
 			     number and Call, so it never covers them (UI audit, 23 Dec). -->
@@ -784,8 +790,17 @@
 		border-bottom: 1px solid var(--border);
 	}
 	.who {
-		flex: 1 1 26rem;
+		flex: 1 1 auto;
 		min-width: min(26rem, 100%);
+	}
+	.side {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-2) var(--space-4);
+		margin-left: auto;
+		max-width: 100%;
 	}
 	.title {
 		display: flex;
@@ -844,7 +859,6 @@
 		align-items: center;
 		gap: var(--space-2);
 		flex: none;
-		margin-left: auto;
 	}
 	.acts > :global(.btn) {
 		white-space: nowrap;
@@ -1010,6 +1024,11 @@
 		}
 		.who {
 			flex-basis: 100%;
+		}
+		.side {
+			flex-basis: 100%;
+			justify-content: flex-start;
+			margin-left: 0;
 		}
 		.title {
 			flex-wrap: wrap;

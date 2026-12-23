@@ -116,8 +116,9 @@
 									>
 										<span class="mark" aria-hidden="true">{#if r.done}<Icon path={CHECK} size={16} />{/if}</span>
 										<span class="who"><span class="name">{r.name}</span>{#if r.status}<span class="st" data-testid="queue-status"><Status kind="neutral" text={r.status} /></span>{/if}</span>
-										{#if r.company}<span class="co">{r.company}</span>{/if}
-										{#if r.id === waiting}<span class="waiting">No outcome yet</span>{:else if r.reason}<span class="co">{r.reason}</span>{/if}
+										<!-- The company and the reason share one cell, cut with "…" at its end (UI audit, 23 Dec:
+										     in columns of their own they ran past the list's edge, or crushed the company to "B."). -->
+										<span class="co">{#if r.id === waiting}{#if r.company}{r.company} · {/if}<span class="waiting">No outcome yet</span>{:else}{[r.company, r.reason].filter(Boolean).join(' · ')}{/if}</span>
 										{#if r.done}<span class="sr-only">, called</span>{/if}
 									</a>
 								</li>
@@ -235,7 +236,7 @@
 	   reason give way first. */
 	.row {
 		display: grid;
-		grid-template-columns: 18px minmax(0, auto) minmax(7rem, 1fr) minmax(0, auto);
+		grid-template-columns: 18px minmax(0, max-content) minmax(7rem, 1fr);
 		align-items: center;
 		gap: var(--space-2);
 		min-height: var(--hit);
@@ -278,7 +279,9 @@
 		max-width: 9rem;
 	}
 	.co {
+		min-width: 0;
 		overflow: hidden;
+		white-space: nowrap;
 		text-overflow: ellipsis;
 		color: var(--text-2);
 		font-weight: 400;

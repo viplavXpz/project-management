@@ -132,8 +132,13 @@
 	 *  much room at its foot; 0 while it is out of the way (hidden) and once it is gone. */
 	function room(node: HTMLElement) {
 		const root = document.documentElement;
+		// On a laptop the open list stands over the page for a moment, like a menu: the page keeps
+		// the card's resting room only, so a table fitted to the window does not shrink under it.
+		let rest = 0;
 		const write = () => {
-			const h = Math.ceil(node.getBoundingClientRect().height);
+			const full = Math.ceil(node.getBoundingClientRect().height);
+			if (mode !== 'open') rest = full;
+			const h = mode === 'open' && !phone ? rest : full;
 			root.style.setProperty('--needs-email-space', h > 0 ? `${h + 16}px` : '0px');
 		};
 		const sizes = new ResizeObserver(write);

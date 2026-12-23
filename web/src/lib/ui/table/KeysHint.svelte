@@ -51,7 +51,7 @@
 </script>
 
 {#if show}
-	<p class="hint" data-testid="keys-hint">
+	<div class="hint" data-testid="keys-hint">
 		<span class="line" title={text}>{short}</span>
 		{#if short !== text}
 			<Popover label="Keyboard keys" titled align="start">
@@ -62,7 +62,7 @@
 			</Popover>
 		{/if}
 		<button type="button" class="btn text small" onclick={put} data-testid="keys-hint-dismiss">Got it</button>
-	</p>
+	</div>
 {/if}
 
 <style>

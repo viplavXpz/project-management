@@ -257,14 +257,7 @@
 	// its reason says from when. Today is read again when the first one wakes up (the page).
 	const held = (r: TodayRow) => !r.done && isHeld(r, clock ?? atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
-	// As the calling queue says it: a lead the server says is worked for now is passed by (UI audit,
-	// 23 Dec: "Next up" here while the queue ticked it done), unless every one left is.
-	const worked = (r: TodayRow) => (r as { worked?: boolean | null }).worked === true;
-	const nextUp = $derived.by(() => {
-		if (readonly) return null;
-		const open = rows.items.filter((r) => !r.done && !held(r));
-		return (open.find((r) => !worked(r)) ?? open[0])?.id ?? null;
-	});
+	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !held(r))?.id ?? null));
 	const waiting = $derived(wrapUp.pending);
 	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
 	// feedback, 14 Dec).
