@@ -573,7 +573,7 @@
 			<!-- Nothing else until Answered or No answer is chosen. -->
 		{:else if form === 'no_answer'}
 			<p class="line">
-				{person.status !== 'UNKNOWN' && person.status !== 'NR' && person.status !== 'NC' && person.status !== 'FU'
+				{person.status !== 'UNKNOWN' && person.status !== 'NR' && person.status !== 'FU'
 					? 'The status stays as it is. The try is counted.'
 					: 'Set to No response. The try is counted and the next try is set for you.'}
 			</p>

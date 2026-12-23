@@ -181,11 +181,11 @@ mod tests {
 
     #[test]
     fn not_connected_defaults_to_nr_only_from_early_statuses() {
-        for early in ["UNKNOWN", "NR", "NC", "FU"] {
+        for early in ["UNKNOWN", "NR", "FU"] {
             let p = plan(early, &w(false, None, None)).unwrap();
             assert_eq!(p.status.unwrap().code, "NR", "{early}");
         }
-        for later in ["CB", "MS", "DC", "FP"] {
+        for later in ["NC", "CB", "MS", "DC", "FP"] {
             assert_eq!(
                 plan(later, &w(false, None, None)).unwrap().status,
                 None,
