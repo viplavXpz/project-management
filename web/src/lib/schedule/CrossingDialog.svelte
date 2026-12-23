@@ -286,15 +286,10 @@
 		display: grid;
 		gap: var(--space-1);
 	}
+	/* The kit's field label, as in every other dialog (UI audit 23 Dec, no. 75). */
 	.field label {
 		font: var(--t-label);
 		color: var(--text-2);
-	}
-	/* The kit's field label, as in every other dialog (UI audit 23 Dec, no. 75). */
-	.choice > label {
-		margin-bottom: calc(-1 * var(--space-1));
-		color: var(--text-2);
-		font: var(--t-label);
 	}
 	.hint {
 		margin: 0;
