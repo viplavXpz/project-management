@@ -37,7 +37,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
-	import { useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { askToClose, useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { askCallingHours } from '../calls/calling-hours.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
@@ -54,6 +54,8 @@
 	import { PEOPLE_MESSAGES } from './messages';
 	import {
 		afterRefusal,
+		closeAction,
+		enterSaves as enterSavesAt,
 		escapeAction,
 		followChips,
 		outcomeKey,
@@ -558,11 +560,18 @@
 			else onclose?.();
 			return;
 		}
-		// Enter saves when a status is chosen and the focus is on a status button or the form itself:
-		// on any other button Enter presses that button.
+		// Enter saves when a status is chosen and the focus is on the chosen status or the form
+		// itself: on any other button, another status's included, Enter presses that button.
 		const t = e.target as HTMLElement;
-		const onOther = t.closest('button, a, [role="combobox"], [role="option"], [role="menuitem"], select, summary') !== null && t.closest('[data-status]') === null;
-		const enterSaves = form === 'connected' && (chosen !== null || laterNow) && !onOther;
+		const status = t.closest('[data-status]');
+		const focus = status
+			? status.getAttribute('aria-pressed') === 'true'
+				? 'chosen'
+				: 'status'
+			: t.closest('button, a, [role="combobox"], [role="option"], [role="menuitem"], select, summary') !== null
+				? 'control'
+				: 'form';
+		const enterSaves = enterSavesAt(focus, form === 'connected' && (chosen !== null || laterNow));
 		const a = outcomeKey(e, isText(e.target), enterSaves);
 		if (!a) return;
 		// Nothing is saved or chosen by a key until the rep has said how the call went.
@@ -575,6 +584,13 @@
 			if (def) pick(def);
 		} else if (a.type === 'tomorrow') chip(chips[1]);
 		else chip(chips[0]);
+	}
+
+	/** Close (the X, the phone sheet's Close): asks first when something was typed, as Escape
+	 *  never closes then (audit 23 Dec). */
+	async function closeAsked() {
+		if (closeAction({ pending: pending !== null, dirty }) === 'ask' && !(await askToClose('The outcome you started is not saved yet.'))) return;
+		onclose?.();
 	}
 
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
@@ -600,7 +616,7 @@
 			{/if}
 		</h2>
 		{#if !pending && onclose && !bare}
-			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={onclose} data-testid="outcome-close"><Icon path={CLOSE} /></button>
+			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={closeAsked} data-testid="outcome-close"><Icon path={CLOSE} /></button>
 		{/if}
 	</div>
 
@@ -778,7 +794,7 @@
 				<button type="button" class="btn quiet small" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
-				<button type="button" class="btn quiet small" onclick={onclose} data-testid="outcome-close">Close</button>
+				<button type="button" class="btn quiet small" onclick={closeAsked} data-testid="outcome-close">Close</button>
 			{/if}
 		</div>
 	</div>

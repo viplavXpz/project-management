@@ -46,6 +46,24 @@ export function escapeAction(s: { pending: boolean; dirty: boolean }): 'ignore' 
 	return s.pending || s.dirty ? 'ignore' : 'close';
 }
 
+/** Close (the X, the phone sheet's Close) never throws away an outcome either (audit 23 Dec): where
+ *  Escape would be ignored, it asks "Close without saving?" first; an empty form just closes. */
+export function closeAction(s: { pending: boolean; dirty: boolean }): 'ask' | 'close' {
+	return escapeAction(s) === 'ignore' ? 'ask' : 'close';
+}
+
+/** Where the focus is when Enter is pressed in the form: on the chosen status's button, on
+ *  another status's button, on any other control, or elsewhere in the form (its heading, a gap). */
+export type EnterFocus = 'chosen' | 'status' | 'control' | 'form';
+
+/** Does a plain Enter save (`ready`: a status is chosen, or "Later today")? Only on the chosen
+ *  status or the form itself. On a status that is not chosen Enter presses that button, choosing
+ *  it, and never saves the one chosen before (audit 23 Dec: with "Call back" chosen, Tab to "Not
+ *  interested" and Enter saved "Call back"). Ctrl+Enter saves anywhere ([`outcomeKey`]). */
+export function enterSaves(focus: EnterFocus, ready: boolean): boolean {
+	return ready && (focus === 'chosen' || focus === 'form');
+}
+
 /** The key shown as a small hint beside each of `count` quick statuses. */
 export function statusKeys(count: number): string[] {
 	return Array.from({ length: Math.min(count, NUMBERED) }, (_, i) => String(i + 1));

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	afterRefusal,
+	closeAction,
+	enterSaves,
 	escapeAction,
 	followChips,
 	outcomeKey,
@@ -62,6 +64,21 @@ describe('the keys of the outcome form', () => {
 		expect(escapeAction({ pending: true, dirty: false })).toBe('ignore');
 		expect(escapeAction({ pending: false, dirty: true })).toBe('ignore');
 		expect(escapeAction({ pending: false, dirty: false })).toBe('close');
+	});
+	it('Enter on a status that is not chosen chooses it and never saves the one chosen before (audit 23 Dec)', () => {
+		// "Call back" chosen, Tab to "Not interested", Enter: no save, the button is pressed instead.
+		expect(enterSaves('status', true)).toBe(false);
+		expect(outcomeKey(key('Enter'), false, enterSaves('status', true))).toBeNull();
+		// Enter on the chosen status, or the form itself, saves; Ctrl+Enter saves from anywhere.
+		expect(enterSaves('chosen', true)).toBe(true);
+		expect(enterSaves('form', true)).toBe(true);
+		expect(enterSaves('control', true)).toBe(false);
+		expect(enterSaves('chosen', false)).toBe(false);
+		expect(outcomeKey(key('Enter', { ctrlKey: true }), false, enterSaves('status', true))).toEqual({ type: 'save' });
+	});
+	it('Close asks before it throws away what was typed, as Escape never closes then (audit 23 Dec)', () => {
+		expect(closeAction({ pending: false, dirty: true })).toBe('ask');
+		expect(closeAction({ pending: false, dirty: false })).toBe('close');
 	});
 	it('names the key beside each quick status, up to six', () => {
 		expect(statusKeys(3)).toEqual(['1', '2', '3']);

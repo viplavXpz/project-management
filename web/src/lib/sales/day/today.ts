@@ -85,6 +85,8 @@ type Listed = {
 	sections: { total: number; items: ({ person_id: string } & RowAction)[] }[];
 	target: number;
 	called_today?: number;
+	/** Of Priority's total, the leads with no next step: listed, not the day's work. */
+	no_next_step?: number;
 };
 
 /** The first person to call ("Start calling"), or null when the day is empty. A row held back
@@ -105,9 +107,10 @@ export function splitCalls(reason: string): { rest: string; calls: string } {
 }
 
 /** Fewer people listed (not yet called) plus already called today than the target: time to ask
- *  for fresh leads. The server counts the same way (review C2). */
+ *  for fresh leads. The server counts the same way (review C2), and leaves out the leads with no
+ *  next step (listed so they are never lost, not as the day's work; audit 23 Dec). */
 export function isShort(today: Listed): boolean {
-	const listed = today.sections.reduce((n, s) => n + s.total, 0);
+	const listed = today.sections.reduce((n, s) => n + s.total, 0) - (today.no_next_step ?? 0);
 	return listed + (today.called_today ?? 0) < today.target;
 }
 

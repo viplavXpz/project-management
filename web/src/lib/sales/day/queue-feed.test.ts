@@ -124,6 +124,25 @@ describe("the calling layout's queue feed", () => {
 		expect(position(f.rows, 'a')).toMatchObject({ index: 0, total: 2, next: { id: 'c' } });
 	});
 
+	it('Save and next comes back to a call-back saved this morning for later today (audit 23 Dec)', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(Date.parse('2026-12-23T05:00:00Z'));
+			const later = '2026-12-23T10:30:00Z';
+			const cb = { ...item('b'), worked: false, listed_since: later };
+			const after = { sections: [{ key: 'timed', label: 'Timed', total: 1, items: [cb] }, { key: 'fresh', label: 'Fresh', total: 2, items: [item('a'), item('c')] }], done_today: [item('b')] };
+			const { f } = feed([today(['a', 'b', 'c']), after as never, after as never, after as never]);
+			await f.load();
+			// 'b' is saved as a call-back for 16:00: not ticked, and offered again when its turn comes.
+			expect((await f.nextAfter('b'))?.id).toBe('c');
+			expect(f.rows.find((r) => r.id === 'b')?.done).toBe(false);
+			expect((await f.nextAfter('c'))?.id).toBe('a');
+			expect((await f.nextAfter('a'))?.id).toBe('b');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('a lead a colleague now covers (or called while covering) leaves the column at the next read', async () => {
 		const { f, hint } = feed([today(['a', 'b', 'c']), today(['a', 'c'])]);
 		f.start();

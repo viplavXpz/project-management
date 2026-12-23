@@ -21,6 +21,7 @@
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
+	import { sendJson } from '$lib/api/client';
 	import { clearToasts, toast } from '$lib/ui/toast.svelte';
 	import { flagKeyboard } from '$lib/ui/keyboard';
 	import type { MenuEntry } from '$lib/ui/types';
@@ -44,7 +45,7 @@
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
-	import { callTone, lastNote, marketTag, nextStep, placeText, summaryNext } from '$lib/sales/people/lead';
+	import { callTone, lastNote, marketTag, nextStep, placeText, replyBanner, summaryNext } from '$lib/sales/people/lead';
 	import Activity from '$lib/sales/people/Activity.svelte';
 	import type { ComposeMode } from '$lib/sales/people/activity';
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
@@ -64,7 +65,7 @@
 	import { leadBar } from '$lib/shell/lead-bar.svelte';
 
 	let { data } = $props();
-	provideMutator();
+	const mutator = provideMutator();
 
 	const person = $derived(data.person);
 	// Keyed on the id, not the object: a live hint reloads the same person, and that must not close
@@ -77,6 +78,18 @@
 	// What a live hint about this person refetches is the page's own key (`depends` in the load).
 	$effect(() => onLive(['sales_person'], () => void invalidate(`app:sales_person:${person.id}`)));
 	const reload = () => void invalidate(`app:sales_person:${person.id}`);
+
+	// A reply waiting for an answer (audit 23 Dec): said at the top, with Done to clear it once
+	// answered some other way (the Inbox's Done, up to the newest reply shown).
+	const reply = $derived(replyBanner(person, Date.now()));
+	async function replyDone() {
+		if (mutator.busy || !person.replied_at) return;
+		const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/inbox/${person.id}/done`, { seen_at: person.replied_at }), { done: 'Reply marked done' });
+		if (r.status === 'ok') {
+			reload();
+			void invalidate('app:sales_inbox');
+		}
+	}
 
 	// The next lead opens with a clean page: the last one's toasts are not about this one.
 	let shownId = untrack(() => person.id);
@@ -578,6 +591,16 @@
 		<div class="offline-place">{@render offlineAsk()}</div>
 	{/if}
 	{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
+	{#if reply}
+		<div class="replied" role="status" data-testid="reply-banner">
+			<p class="replied-text">
+				<strong>{reply.text}</strong>{#if reply.preview}<span class="replied-words">“{reply.preview}”</span>{/if}
+			</p>
+			{#if !person.read_only && !data.me.preview_of}
+				<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={replyDone} data-testid="reply-done">Done</button>
+			{/if}
+		</div>
+	{/if}
 	{#if person.market && person.market_fit === false}
 		<p class="misfit" data-testid="market-misfit">Number or country outside {marketLabel(person.market)}</p>
 	{/if}
@@ -880,6 +903,29 @@
 		margin: var(--space-2) 0 0;
 		color: var(--warning);
 		font: var(--t-strong);
+	}
+	.replied {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-3);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.replied-text {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-2);
+		margin: 0;
+		min-width: 0;
+		color: var(--text-strong);
+	}
+	.replied-words {
+		color: var(--text-2);
+		overflow-wrap: anywhere;
 	}
 	.own-phone {
 		display: flex;

@@ -34,6 +34,11 @@ describe('walking the day', () => {
 		expect(isShort(day([10, 5, 5, 30]))).toBe(false);
 	});
 
+	it('leaves out the leads with no next step, as the server does (audit 23 Dec)', () => {
+		expect(isShort({ ...day([10, 5, 5, 30]), no_next_step: 4 })).toBe(true);
+		expect(isShort({ ...day([10, 5, 5, 30]), no_next_step: 0 })).toBe(false);
+	});
+
 	it('counts the people already called today towards the target (review C2)', () => {
 		// 30 called, 20 still listed: the day is full; asking again would only give nobody.
 		expect(isShort({ ...day([10, 5, 5, 0]), called_today: 30 })).toBe(false);

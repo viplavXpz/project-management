@@ -96,3 +96,30 @@ export function marketTag(market: 'india' | 'international' | null | undefined):
 	if (market === 'international') return 'International market';
 	return '';
 }
+
+/** The reply banner at the top of the lead page (audit 23 Dec): "Replied on WhatsApp 2 hours ago",
+ *  in Today's words, with the reply's first words; null when no reply waits. Its Done clears it
+ *  (the Inbox's Done, up to `replied_at`). `now` in ms. */
+export function replyBanner(
+	p: { replied_on?: string | null; replied_at?: string | null; reply_preview?: string | null },
+	now: number
+): { text: string; preview: string } | null {
+	if (!p.replied_at || (p.replied_on !== 'whatsapp' && p.replied_on !== 'email')) return null;
+	const at = Date.parse(p.replied_at);
+	if (Number.isNaN(at)) return null;
+	const mins = Math.max(0, Math.floor((now - at) / 60_000));
+	const ago =
+		mins <= 1
+			? 'just now'
+			: mins < 60
+				? `${mins} min ago`
+				: mins < 120
+					? '1 hour ago'
+					: mins < 1440
+						? `${Math.floor(mins / 60)} hours ago`
+						: mins < 2880
+							? '1 day ago'
+							: `${Math.floor(mins / 1440)} days ago`;
+	const how = p.replied_on === 'whatsapp' ? 'on WhatsApp' : 'by email';
+	return { text: `Replied ${how} ${ago}`, preview: lastNoteLine(p.reply_preview ?? '', 120) };
+}

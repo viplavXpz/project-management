@@ -345,10 +345,12 @@ test('the keys: Alt+O, 1 to 6, Escape, and Alt+C then "Didn\'t call" logs nothin
 		await expect(form(page).getByTestId(`status-${code}`)).toHaveAttribute('aria-pressed', 'true');
 		await expect(form(page).locator('[data-status][aria-pressed="true"]')).toHaveCount(1);
 	}
-	// Something chosen: Escape is ignored.
+	// Something chosen: Escape is ignored, and Close asks first (audit 23 Dec).
 	await page.keyboard.press('Escape');
 	await expect(form(page)).toBeVisible();
 	await form(page).getByTestId('outcome-close').first().click();
+	const ask = page.getByRole('dialog', { name: 'Close without saving?' });
+	await ask.getByRole('button', { name: 'Close without saving' }).click();
 	await expect(form(page)).toHaveCount(0);
 
 	// Opened and left empty: Escape closes it.

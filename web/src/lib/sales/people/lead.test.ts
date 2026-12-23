@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callText, callTone, lastNote, marketTag, nextStep, placeText, summaryNext } from './lead';
+import { callText, callTone, lastNote, marketTag, nextStep, placeText, replyBanner, summaryNext } from './lead';
 
 describe('the Call button of the lead page', () => {
 	it('names the number it dials', () => {
@@ -135,5 +135,21 @@ describe("the lead page's place and market", () => {
 		expect(marketTag('india')).toBe('India market');
 		expect(marketTag('international')).toBe('International market');
 		expect(marketTag(null)).toBe('');
+	});
+});
+
+describe('the reply banner (audit 23 Dec)', () => {
+	const now = Date.parse('2026-12-23T10:00:00Z');
+	it('says how and when the lead replied, with its first words', () => {
+		expect(replyBanner({ replied_on: 'whatsapp', replied_at: '2026-12-23T08:00:00Z', reply_preview: 'Call me  after lunch' }, now)).toEqual({
+			text: 'Replied on WhatsApp 2 hours ago',
+			preview: 'Call me after lunch'
+		});
+		expect(replyBanner({ replied_on: 'email', replied_at: '2026-12-23T09:59:30Z' }, now)?.text).toBe('Replied by email just now');
+		expect(replyBanner({ replied_on: 'email', replied_at: '2026-12-21T09:00:00Z' }, now)?.text).toBe('Replied by email 2 days ago');
+	});
+	it('is not shown when no reply waits', () => {
+		expect(replyBanner({}, now)).toBeNull();
+		expect(replyBanner({ replied_on: null, replied_at: null }, now)).toBeNull();
 	});
 });
