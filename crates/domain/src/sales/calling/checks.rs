@@ -65,7 +65,9 @@ impl WhyNot {
     pub fn message(self) -> &'static str {
         match self {
             WhyNot::DoNotContact => "This person asked not to be contacted.",
-            WhyNot::InvalidNumber => "This number is not valid.",
+            WhyNot::InvalidNumber => {
+                "This number can't be called: it is not a valid mobile number."
+            }
             WhyNot::CountryNotEnabled => {
                 "Calls to this country are not switched on. Call from your phone instead."
             }
