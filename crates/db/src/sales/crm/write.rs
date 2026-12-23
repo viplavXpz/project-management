@@ -913,10 +913,6 @@ pub async fn patch_person(
             edited.push(field.to_string());
         }
     }
-    // A new address has not bounced (yet): the bounce belonged to the old one.
-    if email_changed {
-        q.push(", email_bounced = false");
-    }
     if !edited.is_empty() {
         q.push(", hand_edited = array(select distinct f from unnest(hand_edited || ")
             .push_bind(edited)
