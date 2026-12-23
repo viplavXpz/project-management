@@ -1,14 +1,17 @@
 <script lang="ts">
 	/**
 	 * Today as one table (sales tables, Lane E): the rows in Today's own order under group rows
-	 * (Next actions due, Timed call-backs, Retries, Fresh, Done today), the People columns and filters,
-	 * and the Call button last, outside the view. There is no sort: the order is what tells a rep who
+	 * (Replied, Priority, Timed call-backs, Try again, New leads, Done today), the People columns and
+	 * filters, and the Call button last, outside the view. Each name has the reason it is listed
+	 * under it, small and muted ("2 days late", "try 2 of 5"), and Status stands where Why now
+	 * stood (the owner's rule C, 23 Dec 2026). There is no sort: the order is what tells a rep who
 	 * to call next. A row whose status or date is changed here stays in place, marked "updated",
 	 * until Today is next read. Every name and Call link opens the lead in the calling layout
 	 * (`?queue=today`), and that layout reads Today again WITHOUT these filters: a filter here never
 	 * changes who "Save and next" goes to.
 	 *
-	 * Phone (under 768 px): the rows of before: two short lines, a round 44 px Call at the right.
+	 * Phone (under 768 px): the rows of before: two short lines (the name with its status, then the
+	 * detail), a round 44 px Call at the right.
 	 */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { untrack } from 'svelte';
@@ -35,6 +38,7 @@
 	import { loadMarketReps } from '$lib/sales/people/market-reps';
 	import type { MarketRep } from '$lib/sales/market';
 	import StatusCell from '$lib/sales/people/table/StatusCell.svelte';
+	import LeadStatus from '$lib/sales/people/table/LeadStatus.svelte';
 	import { assignPerson, patchPerson, postStatus } from '$lib/sales/people/table/api';
 	import { type Choices, type CompanyValue, type FollowUpValue, type PersonRow, type StatusValue, nextActionPatch, patchField } from '$lib/sales/people/table/columns';
 	import type { StatusDef } from '$lib/sales/people/types';
@@ -42,10 +46,10 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { atNow, isHeld, rowDate, rowDetail, type At } from './today';
+	import { atNow, isHeld, rowDate, rowDetail, todayStatus, type At } from './today';
 	import { actionHref } from './calling-queue';
 	import { nextActionText, speaksForItself } from '../people/next-action';
-	import { todayColumns } from './table/columns';
+	import { reasonLine, todayColumns } from './table/columns';
 	import { NOT_YET_LINE, WHOLE_LIST_LINE, filtersTaken, mergeRows, moreNotes, rowsOf, todayQuery, type TodayRow } from './table/rows';
 	import { TodayViews } from './table/views.svelte';
 	import type { Today } from './types';
@@ -93,6 +97,7 @@
 	const plain = untrack(() => todayColumns(ctx, () => localTime(zone)));
 	// The cells People draws for Status, Owner, Company, Numbers and Next action.
 	const drawn = $derived<Record<string, Partial<ColumnDef<TodayRow>>>>({
+		name: { cell: nameCell },
 		status: { cell: statusCell, editor: statusEditor },
 		owner: { editor: ownerEditor },
 		company: { editor: companyEditor },
@@ -263,10 +268,21 @@
 	const detailOf = (r: TodayRow) =>
 		r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : [nextOf(r), rowDetail(r, zone)].filter(Boolean).join(' · ');
 	const act = (r: TodayRow) => actionHref(r, repZone.today());
+	// The status as Today says it: the studio's name, "New lead" for a lead nobody has qualified.
+	const statusOf = (r: TodayRow) => todayStatus(r.status, statuses.find((s) => s.code === r.status)?.label ?? (r.status_label || r.status));
+	const isNew = (r: TodayRow) => r.status === 'FU' || r.status === 'UNKNOWN';
 </script>
 
+{#snippet nameCell(c: CellContext<TodayRow>)}
+	{@const why = reasonLine(c.row)}
+	<span class="nm">
+		{#if readonly}<span class="nm-who" title={c.row.name}>{c.row.name}</span>{:else}<a class="nm-who" href={queueHref(c.row.id)} tabindex="-1" title={c.row.name}>{c.row.name}</a>{/if}
+		{#if why}<span class="nm-why" title={why} data-testid="row-reason">{why}</span>{/if}
+	</span>
+{/snippet}
+
 {#snippet statusCell(c: CellContext<TodayRow>)}
-	<StatusCell row={c.row as unknown as PersonRow} {statuses} today={repZone.today()} />
+	{#if isNew(c.row)}<LeadStatus label="New lead" />{:else}<StatusCell row={c.row as unknown as PersonRow} {statuses} today={repZone.today()} />{/if}
 {/snippet}
 {#snippet statusEditor(c: EditorContext<TodayRow>)}
 	<StatusCell row={c.row as unknown as PersonRow} {statuses} {lostReasons} today={repZone.today()} editor={{ save: c.save, cancel: c.cancel }} />
@@ -298,6 +314,7 @@
 	<div class="prow" class:held={held(r)} data-held={held(r) ? 'true' : undefined} data-testid={r.inside_hours ? 'today-row' : 'today-row-outside'}>
 		<div class="line1">
 			{#if readonly}<span class="who">{r.name}</span>{:else}<a class="who" href={queueHref(r.id)}>{r.name}</a>{/if}
+			<span class="pstatus" data-testid="row-status"><LeadStatus label={statusOf(r)} /></span>
 			{#if !r.done && rowDate(r.reason)}<span class="when">{rowDate(r.reason)}</span>{/if}
 		</div>
 		<div class="line2">{detailOf(r)}</div>
@@ -327,6 +344,7 @@
 		rowNote={(r) => (updated.has(r.id) ? 'updated' : r.id === nextUp ? 'Next up' : null)}
 		rowActions={readonly ? undefined : call}
 		actionsWidth={readonly ? 0 : 88}
+		rowHeight={56}
 		{phoneRow}
 	>
 		{#snippet empty()}<EmptyState testid="today-empty" line="Nobody is waiting. New leads arrive here as they are given to you." />{/snippet}
@@ -398,21 +416,57 @@
 	.prow.held .who {
 		color: var(--text-2);
 	}
+	/* The name, its status beside it, and the date at the right, on one line: a long name, then a
+	   long status, is cut with "…" before the date gives way (the row stays two short lines). */
 	.line1 {
 		grid-area: one;
 		display: flex;
-		justify-content: space-between;
-		gap: var(--space-3);
+		align-items: center;
+		gap: var(--space-2);
 		min-width: 0;
 	}
 	.who {
-		min-width: 0;
+		flex: 0 1 auto;
+		min-width: 3em;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		font: var(--t-strong);
 		color: var(--text-strong);
 		text-decoration: none;
+	}
+	.pstatus {
+		display: inline-flex;
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: 50%;
+	}
+	/* The table's name cell: the name (the link), and under it why the lead is listed, small and
+	   muted, one line each, cut with "…" (the whole is in the tooltip). */
+	.nm {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+		flex: 1 1 auto;
+	}
+	.nm-who,
+	.nm-why {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.nm-who {
+		color: var(--text-strong);
+		text-decoration: none;
+	}
+	a.nm-who:hover {
+		text-decoration: underline;
+	}
+	.nm-why {
+		font: var(--t-tiny);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	/* The whole row opens the lead; the Call button lies above it. */
 	a.who::after {
@@ -422,6 +476,7 @@
 	}
 	.when {
 		flex: none;
+		margin-left: auto;
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);

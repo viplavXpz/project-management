@@ -9,15 +9,18 @@
  * called now stays where it was, ticked; a lead that left the list (moved to another rep, parked,
  * called by a colleague covering) leaves the column.
  */
-import { actionLabel, atNow, isHeld, queueSections, splitCalls, type At, type RowAction } from './today';
+import { actionLabel, atNow, isHeld, queueSections, splitCalls, todayStatus, type At, type RowAction } from './today';
 
 export interface QueueRow {
 	/** The person's id. */
 	id: string;
 	name: string;
 	company: string | null;
-	/** The heading of Today's section it was listed under ("Fresh", "Try again", "Done today"). */
+	/** The heading of Today's section it was listed under ("New leads", "Try again", "Done today"). */
 	section: string;
+	/** The lead's status as Today shows it beside the name ("Call Back"; "New lead" for FU), for
+	 *  a lead still to call (23 Dec 2026). */
+	status?: string;
 	/** Called today (or its outcome saved here). */
 	done: boolean;
 	/** Outside the lead's calling hours (a Call only): shown muted, never offered as the next one. */
@@ -30,8 +33,8 @@ export interface QueueRow {
 }
 
 /** The server's reason for a row of Today as the rep reads it in a narrow column: "attempt 2 of 5"
- *  is "try 2 of 5", "today" is "Today"; "new" says nothing (the "Fresh" heading does); who the rep
- *  covers for is left to the table. */
+ *  is "try 2 of 5", "today" is "Today"; "new" says nothing (the "New leads" heading and the
+ *  status do); who the rep covers for is left to the table. */
 export function queueReason(reason: string | null | undefined): string {
 	const { rest, calls } = splitCalls((reason ?? '').replace(/\s*·\s*covering for [^·]+/, '').trim());
 	return [shortReason(rest), calls].filter(Boolean).join(' · ');
@@ -62,7 +65,7 @@ export const QUEUE_TODAY = 'today';
 export const QUEUE_FOLD_KEY = 'xp.queue.folded';
 export const DONE_HEADING = 'Done today';
 
-type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null } & RowAction;
+type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null; status?: string | null; status_label?: string | null } & RowAction;
 type Listed = {
 	sections: { key: string; label: string; total: number; items: Item[] }[];
 	done_today?: Item[];
@@ -78,8 +81,10 @@ export function queueOf(today: Listed, at: At = atNow()): QueueRow[] {
 		for (const i of s.items) {
 			if (listed.has(i.person_id)) continue;
 			listed.add(i.person_id);
-			const why = called.has(i.person_id) ? '' : queueReason(i.reason);
-			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id), ...(why ? { reason: why } : {}), ...(!called.has(i.person_id) && isHeld(i, at) ? { held: true, calls_from: i.calls_from! } : {}) });
+			const done = called.has(i.person_id);
+			const why = done ? '' : queueReason(i.reason);
+			const status = done || !i.status ? '' : todayStatus(i.status, i.status_label || i.status);
+			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done, ...(status ? { status } : {}), ...(why ? { reason: why } : {}), ...(!done && isHeld(i, at) ? { held: true, calls_from: i.calls_from! } : {}) });
 		}
 	}
 	for (const d of today.done_today ?? []) {

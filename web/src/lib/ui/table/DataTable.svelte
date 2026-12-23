@@ -115,6 +115,7 @@
 		viewbar,
 		rowActions,
 		actionsWidth = 0,
+		rowHeight = ROW,
 		phoneRow,
 		toolbar,
 		menu,
@@ -160,6 +161,9 @@
 		/** The last cell of each row, outside the view (Today's Call button). Give its width. */
 		rowActions?: Snippet<[Row]>;
 		actionsWidth?: number;
+		/** The height of a row (not of a heading or section row), when its cells say two lines
+		 *  (Today's name with its reason under it); default 44 px. */
+		rowHeight?: number;
 		/** Under 768 px: the whole row. */
 		phoneRow?: Snippet<[Row]>;
 		/** The toolbar's first part: the search box, the view switcher. */
@@ -346,14 +350,21 @@
 		const it = itemAt(i);
 		return it ? (it.kind === 'section' ? `s:${it.key}` : it.row.id) : i;
 	};
+	// Rows taller than their section rows: a new key function whenever the rows change, so the
+	// virtualizer works the sizes out again (it keeps them while the count and the key function
+	// stay, and a row may now stand where a section row stood).
+	const keyFresh = $derived.by(() => {
+		void layout;
+		return (i: number) => keyAt(i);
+	});
 	const vopts = () => ({
 		count,
 		getScrollElement: () => scroller ?? null,
-		estimateSize: () => ROW,
+		estimateSize: (i: number) => (itemAt(i)?.kind === 'section' ? ROW : rowHeight),
 		overscan: 8,
 		scrollMargin: ROW,
 		scrollPaddingStart: ROW,
-		getItemKey: keyAt,
+		getItemKey: rowHeight === ROW ? keyAt : keyFresh,
 		// The selected row is always drawn, so it keeps its place in the tab order and its focus.
 		rangeExtractor: (range: Parameters<typeof defaultRangeExtractor>[0]) => {
 			const base = defaultRangeExtractor(range);
@@ -751,7 +762,7 @@
 							aria-rowindex={vi.index + 2}
 							aria-selected={selectable ? picked.has(row.id) : undefined}
 							style:top={`${vi.start - ROW}px`}
-							style:height={`${ROW}px`}
+							style:height={`${rowHeight}px`}
 							style:grid-template-columns={template}
 							data-testid="table-row"
 							data-held={rowHeld?.(row) ? 'true' : undefined}

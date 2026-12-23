@@ -412,7 +412,7 @@
 			legend="Next action"
 			optional
 			always={false}
-			hint="With no next action they join Fresh in Today."
+			hint="With no next action they join New leads in Today."
 		/>
 		<Field label="Note" width="full" optional error={errors.note} hint="The first note on the lead.">
 			{#snippet children(a)}<textarea class="input" rows="3" bind:value={note} placeholder="What you know: how you met, what they need." {...a.input} data-testid="new-note"></textarea>{/snippet}

@@ -1245,7 +1245,8 @@ async fn today_takes_filters_inside_each_section_and_no_sort(pool: PgPool) {
             .iter()
             .all(|s| s["items"].as_array().unwrap().is_empty())
     );
-    // No sort; Why now has no filter; the lead's own columns are the lead's.
+    // No sort; Why now is gone (Status since 23 Dec 2026) and has no filter; the lead's own
+    // columns are the lead's.
     for (uri, code) in [
         ("/api/sales/today?sort=name:asc", "invalid_sort"),
         ("/api/sales/today?f=why_now:contains:x", "invalid_filter"),

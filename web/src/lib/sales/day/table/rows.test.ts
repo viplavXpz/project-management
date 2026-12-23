@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { filtersTaken, mergeRows, moreNotes, rowsOf, todayQuery, type TodayRow } from './rows';
-import { followUpText, theirTime, whyNow } from './columns';
+import { followUpText, reasonLine, renamed, renamedColumn, theirTime, whyNow } from './columns';
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
 	person_id: id,
@@ -23,9 +23,9 @@ describe('rowsOf', () => {
 	it('keeps the server order, one group per section that has somebody, Done today last', () => {
 		const rows = rowsOf(today);
 		expect(rows.map((r) => [r.id, r.section.label])).toEqual([
-			['a', 'Next actions due'],
-			['b', 'Fresh'],
-			['c', 'Fresh'],
+			['a', 'Priority'],
+			['b', 'New leads'],
+			['c', 'New leads'],
 			['d', 'Done today']
 		]);
 	});
@@ -73,12 +73,31 @@ describe('the query', () => {
 
 describe('notes and words', () => {
 	it('says how many more a section has', () => {
-		expect(moreNotes([{ key: 'fresh', label: 'Fresh', total: 240, items: new Array(100) }, { key: 'due', label: 'x', total: 2, items: [1, 2] }])).toEqual(['Fresh: the first 100 of 240 are shown.']);
+		expect(moreNotes([{ key: 'fresh', label: 'Fresh', total: 240, items: new Array(100) }, { key: 'due', label: 'x', total: 2, items: [1, 2] }])).toEqual(['New leads: the first 100 of 240 are shown.']);
 	});
 	it('why now in the rep words', () => {
 		expect(whyNow('attempt 3 of 4')).toBe('try 3 of 4');
 		expect(whyNow('2 days late · covering for Asha')).toBe('2 days late · covering for Asha');
 		expect(whyNow('new')).toBe('New lead');
+	});
+	it('the line under the name: the reason, the action and what it waits for; a new lead adds only what its status does not say', () => {
+		const r = (reason: string, more: Record<string, unknown> = {}) => reasonLine({ reason, follow_up_action: null, waiting_for: null, replied_on: null, ...more });
+		expect(r('2 days late')).toBe('2 days late');
+		expect(r('15:30')).toBe('15:30');
+		expect(r('attempt 2 of 5')).toBe('try 2 of 5');
+		expect(r('today · covering for Asha')).toBe('Today · covering for Asha');
+		expect(r('today', { follow_up_action: 'email' })).toBe('Today · Email');
+		expect(r('Replied on WhatsApp 1 day ago', { replied_on: 'whatsapp', follow_up_action: 'email' })).toBe('Replied on WhatsApp 1 day ago');
+		expect(r('new')).toBe('');
+		expect(r('new · calls from 14:30 your time')).toBe('calls from 14:30 your time');
+		expect(r('Called 14:10', { done: true })).toBe('Called 14:10');
+	});
+	it('a saved view that names Why now opens with Status, once', () => {
+		expect(renamedColumn('why_now')).toBe('status');
+		expect(renamedColumn('company')).toBe('company');
+		const v = { name: 'Old', columns: [{ id: 'name' }, { id: 'why_now', width: 240 }, { id: 'last_note' }], sort: null, filters: [] };
+		expect(renamed(v).columns).toEqual([{ id: 'name' }, { id: 'status', width: 240 }, { id: 'last_note' }]);
+		expect(renamed({ ...v, columns: [{ id: 'status' }, { id: 'why_now' }] }).columns).toEqual([{ id: 'status' }]);
 	});
 	it('their time only when it is not the rep clock', () => {
 		expect(theirTime({ local_time: '11:20 am', inside_hours: true }, '11:20 am')).toBe('');
@@ -94,10 +113,14 @@ import { todayColumns } from './columns';
 
 describe('todayColumns (People columns, Today defaults)', () => {
 	const ctx = (seeAll: boolean) => ({ canSeeAll: seeAll, canMove: seeAll, editable: true, statuses: [], choices: {}, triesMax: () => null, today: () => '2026-12-13' });
-	it('starts with Name, Company, Why now, Last note (Job title and Their time are in Columns); nothing sorts', () => {
+	it('starts with Name, Company, Status, Last note (Job title and Their time are in Columns); nothing sorts', () => {
 		const cols = todayColumns(ctx(false), () => '11:20 am');
-		expect(cols.filter((c) => c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'why_now', 'last_note']);
+		expect(cols.filter((c) => c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'status', 'last_note']);
+		expect(cols.some((c) => c.id === 'why_now')).toBe(false);
 		expect(cols.some((c) => c.sortable)).toBe(false);
+		const status = cols.find((c) => c.id === 'status')!;
+		expect(status.text!({ status: 'FU', status_label: 'Fresh Unqualified Lead' } as never)).toBe('New lead');
+		expect(status.text!({ status: 'CB', status_label: 'Call Back' } as never)).toBe('Call Back');
 	});
 	it('Status is editable; Owner and Booked by only for who sees every owner', () => {
 		const rep = todayColumns(ctx(false), () => '');

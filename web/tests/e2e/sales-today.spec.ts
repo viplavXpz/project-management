@@ -38,16 +38,18 @@ test('Today is one queue: only the sections with people, a Call button on each r
 	await expect(page.getByTestId('today-bar')).toHaveAttribute('aria-valuenow', '0');
 	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones). A section
 	// with nobody has no group row.
-	await expect(headings(page)).toHaveText([/^Fresh \d+$/]);
+	await expect(headings(page)).toHaveText([/^New leads \d+$/]);
 	for (const p of mine) await expect(page.getByTestId('today-list')).toContainText(p.name);
 	const others = f.people.filter((p) => p.owner_id === f.rep_b.id);
 	for (const p of others) await expect(page.getByTestId('today-list')).not.toContainText(p.name);
-	// Fresh rows: no status pill (the Fresh group row says it); Why now says "New lead" in words, and
-	// the company is a name, never a raw code.
+	// New leads (rule C, 23 Dec 2026): Status stands where Why now stood and says "New lead" (never
+	// "Unknown" or "Fresh Unqualified Lead"); nothing more is said under the name; the company is a
+	// name, never a raw code.
 	const first = page.getByTestId('table-row').first();
-	await expect(first.locator('.ui-pill')).toHaveCount(0);
-	await expect(first).not.toContainText(/Unknown/);
-	await expect(first.locator('[data-col="why_now"]')).toHaveText('New lead');
+	await expect(first.locator('[data-col="status"] .ui-pill')).toHaveText('New lead');
+	await expect(first.locator('[data-col="why_now"]')).toHaveCount(0);
+	await expect(first).not.toContainText(/Unknown|Unqualified/);
+	await expect(first.locator('[data-col="name"] [data-testid="row-reason"]')).toHaveCount(0);
 	await expect(first.locator('[data-col="company"]')).not.toHaveText('');
 	// A Call button per row opens the lead and dials it; pressing the name only opens the lead.
 	await expect(page.getByTestId('row-call').first()).toBeVisible();

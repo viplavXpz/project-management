@@ -12,13 +12,14 @@ pub enum SectionKey {
     /// People who wrote back (WhatsApp or email) and wait for an answer: first, because a reply
     /// is the warmest lead (D1, owner 16 Dec).
     Replied,
-    /// Late and due follow-ups (no time, or a time on an earlier day).
+    /// Priority: late and due follow-ups (no time, or a time on an earlier day), by status
+    /// (MS, CB, MB, FP, then the rest) and then most overdue first.
     Due,
     /// Call-backs with a time today.
     Timed,
     /// People to try again (retry date before the end of today).
     Retry,
-    /// Fresh leads never called.
+    /// New leads never called (the old "Fresh").
     Fresh,
 }
 
@@ -44,10 +45,10 @@ impl SectionKey {
     pub fn label(self) -> &'static str {
         match self {
             SectionKey::Replied => "Replied",
-            SectionKey::Due => "Next actions due",
-            SectionKey::Timed => "Call back at a set time",
+            SectionKey::Due => "Priority",
+            SectionKey::Timed => "Timed call-backs",
             SectionKey::Retry => "Try again",
-            SectionKey::Fresh => "Fresh leads",
+            SectionKey::Fresh => "New leads",
         }
     }
 }

@@ -184,16 +184,14 @@ pub const COMPANIES: [Column; 11] = [
     col("added_on", "Added on", Date),
 ];
 
-const WHY_NOW: Column = Column {
-    id: "why_now",
-    label: "Why now",
-    kind: Text,
-    sortable: false,
-    filterable: false,
-    see_all_only: false,
-    exportable: false,
-    is_column: true,
-};
+/// A column id an older saved view may still name, and the column it means now: Today's "Why
+/// now" became Status (the owner's rule C, 23 Dec 2026; the reason moved under the lead's name).
+pub fn renamed(table: Table, id: &str) -> Option<&'static str> {
+    match (table, id) {
+        (Table::Today, "why_now") => Some("status"),
+        _ => None,
+    }
+}
 
 /// The column or filter-only id `id` of `table`.
 pub fn find(table: Table, id: &str) -> Option<Column> {
@@ -208,22 +206,17 @@ pub fn find(table: Table, id: &str) -> Option<Column> {
             .chain(COMPANY_FILTER_ONLY.iter())
             .find(|c| c.id == id)
             .copied(),
-        Table::Today => {
-            if id == "why_now" {
-                return Some(WHY_NOW);
-            }
-            PEOPLE
-                .iter()
-                .chain(FILTER_ONLY.iter())
-                .find(|c| c.id == id)
-                .copied()
-                .map(|c| Column {
-                    // Today has no sort and no export.
-                    sortable: false,
-                    exportable: false,
-                    ..c
-                })
-        }
+        Table::Today => PEOPLE
+            .iter()
+            .chain(FILTER_ONLY.iter())
+            .find(|c| c.id == id)
+            .copied()
+            .map(|c| Column {
+                // Today has no sort and no export.
+                sortable: false,
+                exportable: false,
+                ..c
+            }),
     }
 }
 
@@ -232,14 +225,10 @@ pub fn all(table: Table) -> Vec<Column> {
     match table {
         Table::People => PEOPLE.to_vec(),
         Table::Companies => COMPANIES.to_vec(),
-        Table::Today => {
-            let mut v: Vec<Column> = PEOPLE
-                .iter()
-                .map(|c| find(Table::Today, c.id).unwrap_or(*c))
-                .collect();
-            v.push(WHY_NOW);
-            v
-        }
+        Table::Today => PEOPLE
+            .iter()
+            .map(|c| find(Table::Today, c.id).unwrap_or(*c))
+            .collect(),
     }
 }
 
@@ -272,7 +261,7 @@ pub fn default_columns(table: Table, sees_all: bool) -> Vec<&'static str> {
             "name",
             "company",
             "job_title",
-            "why_now",
+            "status",
             "last_note",
             "their_time",
         ],
@@ -292,7 +281,7 @@ mod tests {
     fn counts_match_the_contract() {
         assert_eq!(all(Table::People).len(), 28);
         assert_eq!(all(Table::Companies).len(), 11);
-        assert_eq!(all(Table::Today).len(), 29);
+        assert_eq!(all(Table::Today).len(), 28);
     }
 
     #[test]
@@ -303,9 +292,12 @@ mod tests {
     }
 
     #[test]
-    fn today_never_sorts_and_why_now_never_filters() {
+    fn today_never_sorts_and_why_now_is_status_now() {
         assert!(all(Table::Today).iter().all(|c| !c.sortable));
-        assert!(!find(Table::Today, "why_now").unwrap().filterable);
+        assert!(find(Table::Today, "why_now").is_none());
+        assert_eq!(renamed(Table::Today, "why_now"), Some("status"));
+        assert_eq!(renamed(Table::People, "why_now"), None);
+        assert!(default_columns(Table::Today, false).contains(&"status"));
         assert!(find(Table::Today, "tries").unwrap().filterable);
     }
 

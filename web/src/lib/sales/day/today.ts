@@ -113,14 +113,22 @@ export function isShort(today: Listed): boolean {
 
 // ---- Today as one queue (sales redesign, Part 3) ----
 
-const HEADINGS: Record<string, string> = {
+/** The sections' headings, one name with Today's table (review 8.8). The owner's rule B (23 Dec
+ *  2026): "Priority" (was "Next actions due") and "New leads" (was "Fresh"); the keys stay. */
+export const HEADINGS: Record<string, string> = {
 	replied: 'Replied',
-	// One name with Today's table (review 8.8).
-	due: 'Next actions due',
+	due: 'Priority',
 	timed: 'Timed call-backs',
 	retry: 'Try again',
-	fresh: 'Fresh'
+	fresh: 'New leads'
 };
+
+/** A status as Today shows it beside a lead's name (rule C, 23 Dec 2026): a lead nobody has
+ *  qualified yet (FU, or the retired UNKNOWN) is a "New lead", never "Fresh Unqualified Lead" or
+ *  "Unknown"; any other its studio name (`name`). */
+export function todayStatus(code: string | null | undefined, name: string): string {
+	return code === 'FU' || code === 'UNKNOWN' ? 'New lead' : name;
+}
 
 /** The queue in call order: the sections that have somebody, each with the rep's own heading.
  *  A section with nobody is left out, so there are no empty boxes. `more` is how many people

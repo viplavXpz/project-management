@@ -61,7 +61,20 @@ test('Today is one table: the sections are group rows in Today\'s order, and the
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByTestId('data-table')).toBeVisible();
-	await expect(headings(page)).toHaveText([/^Next actions due 1$/, /^Fresh \d+$/]);
+	await expect(headings(page)).toHaveText([/^Priority 1$/, /^New leads \d+$/]);
+	// Rule C (23 Dec 2026): Status stands where Why now stood, and the reason sits under the name.
+	const cols = await page.locator('[role="columnheader"][data-col]').evaluateAll((hs) => hs.map((h) => h.getAttribute('data-col')));
+	expect(cols.slice(0, 4)).toEqual(['name', 'company', 'status', 'last_note']);
+	await expect(page.locator('[role="columnheader"][data-col="why_now"]')).toHaveCount(0);
+	const dueRow = page.getByTestId('table-row').first();
+	await expect(dueRow.locator('[data-col="status"]')).toContainText(/Call back/i);
+	const name = dueRow.locator('[data-col="name"] a');
+	const why = dueRow.locator('[data-col="name"] [data-testid="row-reason"]');
+	await expect(why).toHaveText('Today');
+	const [n, w] = [(await name.boundingBox())!, (await why.boundingBox())!];
+	expect(w.y, 'the reason is under the name').toBeGreaterThanOrEqual(n.y + n.height - 1);
+	expect(Math.abs(w.x - n.x), 'and lines up with it').toBeLessThanOrEqual(1);
+	expect(await why.evaluate((e) => getComputedStyle(e).color)).not.toBe(await name.evaluate((e) => getComputedStyle(e).color));
 	// No heading sorts: the order is what tells a rep who to call next.
 	await expect(page.locator('[role="grid"] [aria-sort]')).toHaveCount(0);
 	await expect(page.getByTestId('today-progress')).toBeVisible();
@@ -78,7 +91,7 @@ test('the Call column is last and always shown, whatever columns are chosen', as
 	await expect(first.locator('[data-col="name"] a')).toHaveAttribute('href', /\?queue=today$/);
 	// Hide every optional column: the Call button is still there, and still last.
 	await page.getByTestId('columns-button').click();
-	for (const name of ['Company', 'Job title', 'Why now', 'Last note', 'Their time']) {
+	for (const name of ['Company', 'Job title', 'Status', 'Last note', 'Their time']) {
 		await page.getByRole('checkbox', { name }).uncheck();
 	}
 	await page.keyboard.press('Escape');
@@ -95,7 +108,7 @@ test('a filter keeps the sections, and says Save and next still follows the whol
 	await page.goto(`/sales/today?f=${encodeURIComponent(`company:contains:${company}`)}`);
 	await hydrated(page);
 	await expect(page.getByTestId('filters-button')).toContainText('1');
-	await expect(headings(page)).toHaveText([/^Next actions due \d+$/, /^Fresh \d+$/]);
+	await expect(headings(page)).toHaveText([/^Priority \d+$/, /^New leads \d+$/]);
 	await expect(page.getByTestId('whole-list-note')).toContainText('Save and next still follows the whole list');
 	// Taking the filter off takes the line away.
 	await page.getByRole('button', { name: /Clear filters/ }).first().click();
@@ -112,7 +125,7 @@ test('a cell edited here stays in place, marked "updated"', async ({ page }) => 
 	await page.goto('/sales/today');
 	await hydrated(page);
 	const before = await rowNames(page);
-	// Job title is not in Today's default columns (Name, Company, Why now, Last note, Call): show it first.
+	// Job title is not in Today's default columns (Name, Company, Status, Last note, Call): show it first.
 	await page.getByTestId('columns-button').click();
 	await page.getByRole('checkbox', { name: 'Job title' }).check();
 	await page.keyboard.press('Escape');
@@ -161,8 +174,11 @@ test('Today on a phone keeps its two-line rows with a round 44 px Call, under th
 	await twoSections(page);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'Next actions due' })).toBeVisible();
-	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'Fresh' })).toBeVisible();
+	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'Priority' })).toBeVisible();
+	await expect(page.getByTestId('phone-rows').getByRole('heading', { name: 'New leads' })).toBeVisible();
+	// The status beside each name, the same words as the table ("New lead" for a lead nobody qualified).
+	await expect(page.getByTestId(/today-row/).first().getByTestId('row-status')).toHaveText(/Call back/i);
+	await expect(page.getByTestId(/today-row/).nth(1).getByTestId('row-status')).toHaveText('New lead');
 	const row = page.getByTestId(/today-row/).first();
 	const call = row.getByTestId('row-call');
 	const box = (await call.boundingBox())!;
@@ -195,8 +211,8 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${b.id}"]`) });
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-disabled', 'true');
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-describedby', 'outcome-waiting');
-	// One 44 px row: the cell does not grow or overflow.
-	expect((await row.boundingBox())!.height).toBeLessThanOrEqual(44.5);
+	// One 56 px row (the name and its reason under it): the cell does not grow or overflow.
+	expect((await row.boundingBox())!.height).toBeLessThanOrEqual(56.5);
 	const cell = (await row.locator('[role="gridcell"]').last().boundingBox())!;
 	const btn = (await row.getByTestId('row-call').boundingBox())!;
 	expect(btn.x + btn.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);

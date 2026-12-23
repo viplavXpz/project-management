@@ -65,7 +65,7 @@ test('a rep adds a whole lead, with a new company, in one go', async ({ page }) 
 	await dialog.getByTestId('new-email').fill('priya@nordwind-e2e.example');
 	await dialog.getByTestId('new-linkedin').fill('https://www.linkedin.com/in/priya-e2e');
 	// Next action: Do and Waiting for appear once there is a day.
-	await expect(dialog.getByText('With no next action they join Fresh in Today.')).toBeVisible();
+	await expect(dialog.getByText('With no next action they join New leads in Today.')).toBeVisible();
 	await pickDate(dialog.getByLabel('Next action day').first(), LATER);
 	await dialog.getByTestId('next-do-email').click();
 	await expect(dialog.getByTestId('next-do-email')).toHaveAttribute('aria-pressed', 'true');

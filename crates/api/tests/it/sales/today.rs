@@ -205,7 +205,23 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
         .collect();
     assert_eq!(keys, ["replied", "due", "timed", "retry", "fresh"]);
     assert_eq!(body["sections"][0]["label"], json!("Replied"));
-    assert_eq!(body["sections"][1]["label"], json!("Next actions due"));
+    // The owner's rule B (23 Dec 2026): Priority, Timed call-backs, New leads.
+    let labels: Vec<&str> = body["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Replied",
+            "Priority",
+            "Timed call-backs",
+            "Try again",
+            "New leads"
+        ]
+    );
     assert_eq!(names(&body, "due"), ["Late Three", "Late Two", "Due Today"]);
     assert_eq!(names(&body, "timed"), ["Timed Early", "Timed Late"]);
     assert_eq!(
@@ -247,6 +263,66 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
         (&ny["local_time"], &ny["inside_hours"]),
         (&json!("23:30"), &json!(false))
     );
+}
+
+/// The owner's rule B (23 Dec 2026): Priority holds the same due leads as before, ordered by
+/// status (MS, CB, MB, FP, then every other status) and most overdue first inside each.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn priority_goes_by_status_then_most_overdue(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    for (name, status, on) in [
+        ("Nr Oldest", "NR", "2026-12-01"),
+        ("Dc Old", "DC", "2026-12-02"),
+        ("Fp Late", "FP", "2026-12-03"),
+        ("Fp Today", "FP", "2026-12-08"),
+        ("Mb Today", "MB", "2026-12-08"),
+        ("Cb Late", "CB", "2026-12-06"),
+        ("Cb Later", "CB", "2026-12-04"),
+        ("Ms Today", "MS", "2026-12-08"),
+        // Not due yet: not on Priority, whatever its status.
+        ("Ms Friday", "MS", "2026-12-11"),
+    ] {
+        person_with(&h, &w, a, name, status, &format!("follow_up_on = '{on}'")).await;
+    }
+    // A time today is a timed call-back, MS or not.
+    person_with(
+        &h,
+        &w,
+        a,
+        "Ms Timed",
+        "MS",
+        "follow_up_on = '2026-12-08', follow_up_time = '16:00'",
+    )
+    .await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        names(&body, "due"),
+        [
+            "Ms Today",
+            "Cb Later",
+            "Cb Late",
+            "Mb Today",
+            "Fp Late",
+            "Fp Today",
+            "Nr Oldest",
+            "Dc Old"
+        ]
+    );
+    assert_eq!(names(&body, "timed"), ["Ms Timed"]);
+    assert_eq!(item(&body, "Cb Later")["reason"], json!("4 days late"));
+    // The calling queue walks the same order.
+    let walk: Vec<String> = body["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["items"].as_array().unwrap())
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(walk[..3], ["Ms Today", "Cb Later", "Cb Late"]);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

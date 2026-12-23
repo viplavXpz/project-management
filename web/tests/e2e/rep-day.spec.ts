@@ -214,7 +214,7 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
 	await expect(page.getByTestId('today-waiting')).toHaveText('8 leads ready');
 	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
-	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^Fresh 8$/);
+	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^New leads 8$/);
 	await page.getByTestId('start-calling').click();
 	const first = await current(page);
 
@@ -296,7 +296,7 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await hydrated(page);
 	await expect(page.getByTestId('today-waiting')).toHaveText('4 leads ready');
 	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 4 called');
-	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^Fresh 4$/);
+	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^New leads 4$/);
 
 	// ---- Numbers: the end-of-day report, and Copy for WhatsApp ----
 	await page.goto('/sales/numbers');

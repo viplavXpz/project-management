@@ -105,19 +105,32 @@ describe("Today's list as one queue", () => {
 			{ key: 'fresh', items: [item('c'), item('d')] }
 		]));
 		expect(q.map((r) => [r.id, r.section])).toEqual([
-			['a', 'Next actions due'],
+			['a', 'Priority'],
 			['b', 'Try again'],
-			['c', 'Fresh'],
-			['d', 'Fresh']
+			['c', 'New leads'],
+			['d', 'New leads']
 		]);
-		expect(q[0]).toEqual({ id: 'a', name: 'a', company: 'a Co', section: 'Next actions due', done: false });
+		expect(q[0]).toEqual({ id: 'a', name: 'a', company: 'a Co', section: 'Priority', done: false });
 	});
 	it("ticks the people called today, and lists the ones no longer in a section under Done today, last, as Today does", () => {
 		const q = queueOf(today([{ key: 'retry', items: [item('b')] }, { key: 'fresh', items: [item('c')] }], [item('b'), item('x')]));
 		expect(q.map((r) => [r.id, r.section, r.done])).toEqual([
 			['b', 'Try again', true],
-			['c', 'Fresh', false],
+			['c', 'New leads', false],
 			['x', 'Done today', true]
+		]);
+	});
+	it('says the status beside the name of a lead still to call: the studio name, "New lead" for FU (23 Dec 2026)', () => {
+		const q = queueOf(today([
+			{ key: 'due', items: [{ ...item('a'), status: 'CB', status_label: 'Call Back' } as never, { ...item('b'), status: 'MS', status_label: 'Meeting Scheduled' } as never] },
+			{ key: 'fresh', items: [{ ...item('c'), status: 'FU', status_label: 'Fresh Unqualified Lead' } as never, { ...item('d'), status: 'UNKNOWN', status_label: 'Unknown' } as never] }
+		], [item('b')]));
+		expect(q.map((r) => [r.id, r.status ?? null])).toEqual([
+			['a', 'Call Back'],
+			// Called already: ticked, no status.
+			['b', null],
+			['c', 'New lead'],
+			['d', 'New lead']
 		]);
 	});
 	it('works without done_today', () => {
