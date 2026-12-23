@@ -59,7 +59,8 @@ test('a rep adds a whole lead, with a new company, in one go', async ({ page }) 
 	await dialog.getByTestId('new-company-website').fill('nordwind-e2e.example');
 	await dialog.getByTestId('new-company-location').fill('Hamburg, Germany');
 	await dialog.getByLabel('Job title').fill('Head of Marketing');
-	await dialog.getByTestId('new-phone').fill('+49 40 1234 5678');
+	// A mobile: a landline is refused since 23 Dec (only mobiles can be called).
+	await dialog.getByTestId('new-phone').fill('+49 151 2345 6789');
 	await dialog.getByTestId('add-another-number').click();
 	await dialog.getByTestId('new-phone-more').fill('98765 07777');
 	await dialog.getByTestId('new-email').fill('priya@nordwind-e2e.example');

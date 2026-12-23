@@ -15,7 +15,7 @@ use axum::{
 };
 use db::sales::email as dbe;
 use db::tx::with_user;
-use domain::sales::crm::record::{Invalid, clean_email};
+use domain::sales::crm::record::clean_email;
 use domain::sales::email::{INVALID_EMAIL, REMINDER_LIMIT};
 use domain::sales::ids::SalesPersonId;
 use serde::{Deserialize, Serialize};
@@ -88,7 +88,9 @@ async fn needs_email(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddEmail {
-    /// The client's email address.
+    /// The client's email address. Missing reads as empty, so a lead the caller cannot see
+    /// answers 404 before the address is judged (the permission matrix).
+    #[serde(default)]
     pub email: String,
 }
 
@@ -111,18 +113,27 @@ async fn add_email(
 ) -> Result<StatusCode, Fail> {
     let now = state.clock.now();
     let b = json_body(body)?;
-    let email = match clean_email(&b.email) {
-        Ok(Some(e)) => e,
-        Ok(None) | Err(Invalid) => return Err(unprocessable_msg("invalid_email", INVALID_EMAIL)),
-    };
+    let email = clean_email(&b.email).ok().flatten();
+    // Whether the caller sees the lead comes first: another rep's lead is 404 whatever was sent.
     let saved = with_user(&state.db, p.user_id, async |c| {
-        dbe::save_email(c, SalesPersonId(id), &email, now).await
+        let seen: Option<i32> = sqlx::query_scalar("select 1 from app.sales_people where id = $1")
+            .bind(id)
+            .fetch_optional(&mut *c)
+            .await?;
+        match (seen, &email) {
+            (None, _) => Ok(None),
+            (Some(_), None) => Ok(Some(false)),
+            (Some(_), Some(e)) => dbe::save_email(c, SalesPersonId(id), e, now)
+                .await
+                .map(Some),
+        }
     })
     .await?;
-    if saved {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(not_found())
+    match saved {
+        None => Err(not_found()),
+        Some(false) if email.is_none() => Err(unprocessable_msg("invalid_email", INVALID_EMAIL)),
+        Some(true) => Ok(StatusCode::NO_CONTENT),
+        Some(false) => Err(not_found()),
     }
 }
 
