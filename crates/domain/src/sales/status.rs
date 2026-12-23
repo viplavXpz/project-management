@@ -263,9 +263,9 @@ pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, Sta
 }
 
 /// May the tool set NR after an unanswered call? Only when the person is not further along:
-/// at UNKNOWN, NR, NC or FU.
+/// at UNKNOWN, NR or FU. Not NC: it is closed (the owner, 23 Dec), and NR would reopen it.
 pub fn may_auto_no_response(current: &str) -> bool {
-    matches!(current, "UNKNOWN" | "NR" | "NC" | "FU")
+    matches!(current, "UNKNOWN" | "NR" | "FU")
 }
 
 /// The nine statuses the tool sets itself or keys a feature off (the fresh list: UNKNOWN, FU;
@@ -650,10 +650,11 @@ mod tests {
 
     #[test]
     fn auto_no_response_only_from_early_statuses() {
-        for c in ["UNKNOWN", "NR", "NC", "FU"] {
+        for c in ["UNKNOWN", "NR", "FU"] {
             assert!(may_auto_no_response(c), "{c}");
         }
-        for c in ["CB", "MS", "DC", "CO", "NI", "FP", "MB"] {
+        // NC is closed (the owner, 23 Dec): an unanswered call must not reopen it as NR.
+        for c in ["NC", "CB", "MS", "DC", "CO", "NI", "FP", "MB"] {
             assert!(!may_auto_no_response(c), "{c}");
         }
     }
