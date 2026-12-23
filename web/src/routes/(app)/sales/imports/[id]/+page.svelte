@@ -64,6 +64,8 @@
 	<ReviewQueue importId={data.job.id} items={data.review} open={data.job.review_open} safeCount={data.safeCount} market={data.reviewMarket} />
 {/if}
 
+<!-- An import that added nobody has no people to list: the warning above says so once. -->
+{#if !(data.job.state === 'done' && data.job.created === 0)}
 <div id="import-people">
 	<List label="People added" count={data.job.created} testid="import-people">
 		{#each people as p (p.id)}
@@ -86,6 +88,7 @@
 		</p>
 	{/if}
 </div>
+{/if}
 
 <style>
 	.apollo {

@@ -280,9 +280,11 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(reason);
 	const fresh = reason === 'new';
 	const mine = localTime(repZone, now);
-	const theirs = showTheirTime(row.local_time, mine)
-		? `${row.local_time} their time${row.inside_hours ? '' : ', outside working hours'}`
-		: '';
+	// Outside working hours is said first, before anything a narrow line could cut (UI audit, 23 Dec:
+	// "22:59 their time, outside …" hid the warning on a phone).
+	const shown = showTheirTime(row.local_time, mine);
+	const outside = shown && !row.inside_hours ? `Outside working hours, ${row.local_time} their time` : '';
+	const theirs = shown && row.inside_hours ? `${row.local_time} their time` : '';
 	const note = lastNoteLine(row.last_note, 90);
 	const covering = splitCalls(COVERING.exec(row.reason)?.[1] ?? '').rest;
 	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
@@ -292,7 +294,7 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
-	return [calls, ...parts].filter(Boolean).join(' · ');
+	return [outside, calls, ...parts].filter(Boolean).join(' · ');
 }
 
 /** Whether Today asks for fresh leads when it opens: a rep who takes leads and whose day is short,

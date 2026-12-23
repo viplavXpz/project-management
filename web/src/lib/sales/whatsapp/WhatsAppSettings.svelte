@@ -197,7 +197,7 @@
 					{#snippet detail()}
 						<span class="two"><span>{rowDetail(t)}</span>{#if firstLine(t.preview)}<span class="says"><CodeText text={firstLine(t.preview)} codes={WHATSAPP_CODE_NAMES} /></span>{/if}</span>
 					{/snippet}
-					{#snippet status()}{#if t.active}<span class="yes">{isReminderTemplate(t) ? 'Reminders' : 'Yes'}</span>{:else}<Status kind="neutral" text={isReminderTemplate(t) ? 'Awaiting approval' : 'Not offered'} />{/if}{/snippet}
+					{#snippet status()}{#if t.active}<span class="yes">{isReminderTemplate(t) ? 'Sends reminders' : 'Offered'}</span>{:else}<Status kind="neutral" text={isReminderTemplate(t) ? 'Awaiting approval' : 'Not offered'} />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>

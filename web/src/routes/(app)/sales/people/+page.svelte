@@ -620,6 +620,13 @@
 	.search input {
 		width: 100%;
 	}
+	/* A phone: "Booked by me" and the search share a row, View, Filters and Sort the next. */
+	@media (max-width: 767px) {
+		.search {
+			flex: 1 1 10rem;
+			min-width: 0;
+		}
+	}
 	.note {
 		margin: 0;
 		color: var(--text-2);

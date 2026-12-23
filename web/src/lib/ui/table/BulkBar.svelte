@@ -39,8 +39,11 @@
 	 * thing that can be changed ("Change status", "Set follow-up", "Change owner", "Move to a list";
 	 * the same pickers as a cell) and Clear. It sits in one place at
 	 * the foot of the table and never moves when the count changes: the count has a fixed width,
-	 * and the buttons stand in the same order whatever is shown after them.
+	 * and the buttons stand in the same order whatever is shown after them. One row on a laptop
+	 * (UI audit, 23 Dec): Clear is a small X beside the count, not a line of its own.
 	 */
+	import Icon from '../Icon.svelte';
+	import { CLOSE } from '../icons';
 	import ActionButton from '../ActionButton.svelte';
 	import { bulkWords } from './bulk';
 	import { confirmAction } from '../confirm.svelte';
@@ -124,7 +127,10 @@
 {#if count > 0}
 <div class="anchor">
 	<div class="bulk" role="region" aria-label="Selected rows" data-testid="bulk-bar">
-		<p class="count" role="status" aria-live="polite" data-testid="bulk-count">{n(count)} selected</p>
+		<div class="who">
+			<p class="count" role="status" aria-live="polite" data-testid="bulk-count">{n(count)} selected</p>
+			<button type="button" class="btn quiet icon" aria-label="Clear selection" title="Clear selection" onclick={onclear} data-testid="bulk-clear"><Icon path={CLOSE} /></button>
+		</div>
 		{#each fields as field (field.id)}
 			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top">
 				{#snippet trigger({ props })}
@@ -153,7 +159,6 @@
 			<button type="button" class="btn text" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)} matching</button>
 		{/if}
 		{#if allMatching}<span class="note" data-testid="bulk-all-note">All {n(count)} matching are selected.</span>{/if}
-		<button type="button" class="btn text clear" onclick={onclear} data-testid="bulk-clear">Clear selection</button>
 	</div>
 </div>
 {/if}
@@ -172,27 +177,41 @@
 		z-index: var(--z-sticky);
 		display: flex;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-2) var(--space-3);
 		min-height: 56px;
 		flex-wrap: wrap;
-		padding: var(--space-2) var(--space-4);
+		padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
 		background: var(--surface-2);
 		border: 1px solid var(--control-line);
 		border-radius: var(--radius-card);
 		box-shadow: var(--shadow-float);
 		overflow: hidden;
 	}
-	.count {
+	/* A phone (Select on the list): the bar floats over the foot of the window, above the bottom
+	   menu, since the list itself has no foot in view. */
+	@media (max-width: 767px) {
+		.bulk {
+			position: fixed;
+			inset-inline: var(--space-2);
+			bottom: calc(var(--bottom-bar-space) + var(--space-2));
+		}
+	}
+	/* The count and its Clear (X) keep one width, so the buttons after them never move. */
+	.who {
 		flex: none;
-		width: 16ch;
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		width: calc(14ch + var(--hit-icon) + var(--space-1));
+	}
+	.count {
+		flex: 1 1 auto;
+		min-width: 0;
 		margin: 0;
 		font: var(--t-strong);
 		color: var(--text-strong);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
-	}
-	.clear {
-		margin-inline-start: auto;
 	}
 	.note {
 		font: var(--t-strong);

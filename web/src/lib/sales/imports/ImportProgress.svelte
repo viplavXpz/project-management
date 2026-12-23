@@ -2,6 +2,8 @@
 	/** An import's progress and result, with "See the people" and Undo. */
 	import { invalidateAll } from '$app/navigation';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { WARNING } from '$lib/ui/icons';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { refusal, undoImport } from './api';
@@ -15,6 +17,17 @@
 	let busy = $state(false);
 
 	const pct = $derived(percent(job.done, job.total));
+	// Finished with nobody added (UI audit 23 Dec): one warning that says why, "Try another file" as
+	// the main button, and no zero tiles, zero lines or Undo with nothing to undo.
+	const nobody = $derived(job.state === 'done' && job.created === 0);
+	const tiles = $derived(
+		[
+			{ label: 'Added', value: job.created },
+			{ label: 'Already here', value: job.merged },
+			{ label: 'Need a decision', value: job.review_open }
+		].filter((t) => !nobody || t.value > 0)
+	);
+	const lines = $derived(resultLines(job).filter((l) => !nobody || !l.startsWith('0 ')));
 
 	async function undo() {
 		if (busy || !job.undo) return;
@@ -52,7 +65,11 @@
 		</p>
 		<progress max="100" value={pct} aria-label="Import progress">{pct}%</progress>
 	{:else if job.state === 'done'}
-		<p class="line" data-testid="import-finished">{finishedLine(job)}</p>
+		{#if nobody}
+			<p class="line warn" data-testid="import-finished"><Icon path={WARNING} size={18} /><span>{finishedLine(job)}</span></p>
+		{:else}
+			<p class="line" data-testid="import-finished">{finishedLine(job)}</p>
+		{/if}
 	{:else if job.state === 'undone'}
 		<p class="line">This import was undone.</p>
 	{:else}
@@ -67,15 +84,17 @@
 	{/if}
 
 	<!-- The three numbers that matter, large. -->
-	<dl class="tiles" data-testid="import-tiles">
-		<div class="tile"><dt>Added</dt><dd>{n(job.created)}</dd></div>
-		<div class="tile"><dt>Already here</dt><dd>{n(job.merged)}</dd></div>
-		<div class="tile"><dt>Need a decision</dt><dd>{n(job.review_open)}</dd></div>
-	</dl>
+	{#if tiles.length}
+		<dl class="tiles" data-testid="import-tiles">
+			{#each tiles as t (t.label)}<div class="tile"><dt>{t.label}</dt><dd>{n(t.value)}</dd></div>{/each}
+		</dl>
+	{/if}
 
-	<ul class="results" data-testid="import-results">
-		{#each resultLines(job) as line (line)}<li>{line}</li>{/each}
-	</ul>
+	{#if lines.length}
+		<ul class="results" data-testid="import-results">
+			{#each lines as line (line)}<li>{line}</li>{/each}
+		</ul>
+	{/if}
 	{#if job.summary?.length}
 		<!-- What happened to the rows and why, in plain sentences (how each was matched). -->
 		<ul class="results summary" data-testid="import-summary">
@@ -92,14 +111,14 @@
 			<button type="button" class="btn quiet" aria-disabled={busy ? 'true' : undefined} onclick={undo} data-testid="undo-import">
 				{undoLabel(job.undo.removable)}
 			</button>
-		{:else if undoWhy(job) && job.state !== 'undone'}
+		{:else if undoWhy(job) && job.state !== 'undone' && !nobody}
 			<button type="button" class="btn quiet" aria-disabled="true" aria-describedby="undo-why" data-testid="undo-import-off">Undo this import</button>
 		{/if}
-		{#if job.state === 'done' && job.created === 0}
-			<a class="btn quiet" href="/sales/imports" data-testid="try-another">Try another file</a>
+		{#if nobody}
+			<a class="btn" href="/sales/imports" data-testid="try-another">Try another file</a>
 		{/if}
 	</div>
-	{#if undoWhy(job) && job.state !== 'undone'}<p class="why" id="undo-why" data-testid="undo-why">{undoWhy(job)}</p>{/if}
+	{#if undoWhy(job) && job.state !== 'undone' && !nobody}<p class="why" id="undo-why" data-testid="undo-why">{undoWhy(job)}</p>{/if}
 </section>
 
 <style>
@@ -111,6 +130,16 @@
 	.line {
 		margin: 0;
 		font-weight: 600;
+	}
+	.warn {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
+		color: var(--warning);
+	}
+	.warn :global(svg) {
+		flex: none;
+		margin-top: 2px;
 	}
 	.market {
 		margin: 0;

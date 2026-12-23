@@ -173,6 +173,8 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');
 	await expect(card).toBeVisible();
+	// A phone starts with the pill (UI audit, 23 Dec: the one-line card lay over a row's Call).
+	await card.getByTestId('needs-email-pill').click();
 	await card.getByTestId('needs-email-show').click();
 	await expect(card.getByTestId('needs-email-row')).toHaveCount(2);
 	const box = (await card.boundingBox())!;
@@ -198,7 +200,8 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 			return c.y + c.height <= now.y + 1;
 		}, { message: "the last row's Call is above the card" })
 		.toBe(true);
-	// A toast stands above the card, not over it.
+	// A toast keeps its one place on the bottom bar (UI audit, 23 Dec: lifted over the card it stood
+	// mid-page, over the list's View and Filters).
 	const first = card.getByTestId('needs-email-row').first();
 	await first.getByTestId('needs-email-input').fill('phone@example.test');
 	await first.getByTestId('needs-email-save').click();
@@ -208,9 +211,8 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 	await expect
 		.poll(async () => {
 			const tb = (await t.boundingBox())!;
-			const cb = (await card.boundingBox())!;
-			return tb.y + tb.height <= cb.y + 1;
-		}, { message: 'the toast is above the card' })
+			return tb.y + tb.height <= bar!.y + 1 && tb.y + tb.height >= bar!.y - 80;
+		}, { message: 'the toast stands on the bottom bar' })
 		.toBe(true);
 	const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 	expect(sideways).toBe(false);

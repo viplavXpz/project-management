@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { headline, modeFor, moreText, nextFocus, onSalesPage, pillText, stored, without } from './needs-email';
+import { headline, modeFor, moreText, nextFocus, onSalesPage, pillText, startMode, stored, without } from './needs-email';
 
 describe('the needs-email card', () => {
 	it('says how many', () => {
@@ -32,6 +32,12 @@ describe('the needs-email card', () => {
 		expect(modeFor(stored('open', '2026-12-22', '/sales/today'), day, '/sales/today')).toBe('card');
 		expect(modeFor('not json', day, '/sales')).toBe('card');
 		expect(modeFor(JSON.stringify({ day, mode: 'odd' }), day, '/sales')).toBe('card');
+		// A phone starts with the pill; a card chosen on the page holds there.
+		expect(startMode(true)).toBe('folded');
+		expect(startMode(false)).toBe('card');
+		expect(modeFor(null, day, '/sales/today', startMode(true))).toBe('folded');
+		expect(modeFor(stored('card', day, '/sales/today'), day, '/sales/today', 'folded')).toBe('card');
+		expect(modeFor(stored('card', day, '/sales/today'), day, '/sales/people', 'folded')).toBe('folded');
 	});
 
 	it('moves the focus to the next lead after a save, else the one before, else the heading', () => {
@@ -44,14 +50,13 @@ describe('the needs-email card', () => {
 		expect(nextFocus(list, 'zz')).toBeNull();
 	});
 
-	it('the card: Enter waits for a save in flight, the day is read again, the toasts stand above it', () => {
+	it('the card: Enter waits for a save in flight, the day is read again, the toasts keep their place', () => {
 		const card = readFileSync(fileURLToPath(new URL('./NeedsEmailCard.svelte', import.meta.url)), 'utf8');
 		expect(card).toMatch(/if \(e\.key === 'Enter'\) \{\s*e\.preventDefault\(\);\s*if \(busy\) return;/);
-		expect(card).toContain('data-toast-above');
+		// The toasts keep their one place (UI audit, 23 Dec: lifted over the card they stood mid-page).
+		expect(card).not.toContain('data-toast-above');
 		expect(card).toContain('--needs-email-space');
 		expect(card).not.toMatch(/const day = \$derived\(repZone\.today\(\)\)/);
-		const toaster = readFileSync(fileURLToPath(new URL('../../ui/Toaster.svelte', import.meta.url)), 'utf8');
-		expect(toaster).toContain('[data-toast-above]');
 	});
 
 	it('drops a lead once its email is added or it is marked', () => {

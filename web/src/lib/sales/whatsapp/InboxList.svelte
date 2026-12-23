@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** The Inbox rows, oldest waiting first, with the view and channel filters above them. */
 	import { goto } from '$app/navigation';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { channelsText, FILTER_LABEL, filtersFor, ownerTag, waitingLine, waitLevel } from './inbox';
 	import type { InboxChannel, InboxFilter, InboxItem } from './types';
@@ -64,12 +65,13 @@
 	</div>
 	<nav class="filters" aria-label="Inbox channel">
 		{#each CHANNELS as c (c.label)}
-			<a class="btn quiet small choice" href={href({ channel: c.value, person: null })} aria-current={c.value === channel ? 'true' : undefined}>{c.label}</a>
+			<a class="btn quiet choice" href={href({ channel: c.value, person: null })} aria-current={c.value === channel ? 'true' : undefined}>{c.label}</a>
 		{/each}
 	</nav>
 
 	{#if items.length === 0}
-		<p class="muted empty" data-testid="inbox-empty">Nothing is waiting. You are all caught up.</p>
+		<!-- The page's one empty message (UI audit 23 Dec: the pane beside it no longer says it too). -->
+		<EmptyState line="Nothing is waiting. You are all caught up." testid="inbox-empty" />
 	{:else}
 		<p class="muted order" data-testid="inbox-order">Oldest waiting first.</p>
 		<ul>
@@ -193,10 +195,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--text-2);
-	}
-	.empty {
-		margin: 0;
-		padding: var(--space-4);
 	}
 	.more {
 		align-self: center;

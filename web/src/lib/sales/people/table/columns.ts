@@ -191,7 +191,7 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 	const edit = (s: Spec): Def => base({ ...s, editable: ctx.editable });
 
 	const list: Def[] = [
-		edit({ id: 'name', label: 'Name', kind: 'text', width: 220, minWidth: 140, alwaysShown: true, defaultShown: true }),
+		edit({ id: 'name', label: 'Name', kind: 'text', width: 220, minWidth: 140, alwaysShown: true, defaultShown: true, grow: true }),
 		edit({
 			id: 'company',
 			label: 'Company',
@@ -199,6 +199,7 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			width: 230,
 			minWidth: 140,
 			defaultShown: true,
+			grow: true,
 			value: (r): CompanyValue => (r.company_name ? { id: r.company_id ?? null, name: r.company_name } as CompanyValue : null),
 			text: (r) => r.company_name ?? '',
 			toPatch: (v) => {

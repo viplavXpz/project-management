@@ -165,14 +165,12 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	// The details are edited in place in the Edit dialog (the brief's "Edit").
+	// The details are plain fields in the Edit dialog (the brief's "Edit"), saved together.
 	await page.getByTestId('person-edit').click();
 	const edit = page.getByRole('dialog', { name: /^Edit / });
-	await edit.getByTestId('edit-job-title').click();
-	await page.getByLabel('Job title').fill('Head of Marketing');
-	await page.getByLabel('Job title').press('Enter');
-	await expect(edit.getByText('Head of Marketing').first()).toBeVisible();
-	await edit.getByTestId('edit-done').click();
+	await edit.getByTestId('edit-job-title').fill('Head of Marketing');
+	await edit.getByTestId('edit-job-title').press('Enter');
+	await expect(page.getByText('Details saved')).toBeVisible();
 	await expect(edit).toHaveCount(0);
 	// The page's line under the name says it.
 	await expect(page.getByTestId('page-meta')).toContainText('Head of Marketing');
@@ -299,10 +297,13 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 		await page.getByRole('button', { name: 'Remove' }).click();
 		await expect(page.getByText('Number removed')).toBeVisible();
 	}
-	// The time zone is corrected in place (in the Edit dialog).
+	// The time zone is corrected in the Edit dialog, saved with Save details.
 	await page.getByTestId('person-edit').click();
 	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
-	await expect(page.getByText('Time zone set to Europe/London')).toBeVisible();
+	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
+	await page.getByTestId('edit-save').click();
+	await expect(page.getByText('Details saved')).toBeVisible();
+	await page.getByTestId('person-edit').click();
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
 });
 

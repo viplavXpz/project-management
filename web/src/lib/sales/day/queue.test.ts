@@ -196,7 +196,7 @@ describe('a Today row (UI review finding 2)', () => {
 		expect(rowDetail(row({ reason: 'new', company_name: null, job_title: 'CEO' }), 'Asia/Kolkata', now)).toBe('CEO');
 	});
 	it('says when their time is outside working hours', () => {
-		expect(rowDetail(row({ local_time: '2:40 am', inside_hours: false }), 'Asia/Kolkata', now)).toBe('Lumen Audio · 2:40 am their time, outside working hours');
+		expect(rowDetail(row({ local_time: '2:40 am', inside_hours: false }), 'Asia/Kolkata', now)).toBe('Outside working hours, 2:40 am their time · Lumen Audio');
 	});
 	it('ends with the colleague the rep covers for', () => {
 		expect(rowDetail(row({ reason: 'attempt 3 of 4 · covering for Asha' }), 'Asia/Kolkata', now)).toBe('Lumen Audio · try 3 of 4 · covering for Asha');

@@ -31,20 +31,29 @@ describe('fitWidths', () => {
 	it('counts the fixed columns (tick, Open) out of the box', () => {
 		expect(fitWidths([c('text', 100, 50)], 400, 116)).toEqual([284]);
 	});
+	it('gives the spare to the columns that grow, and shrinks them last', () => {
+		const g = (width: number, min: number): FitColumn => ({ ...c('text', width, min), grow: true });
+		const wide = fitWidths([g(200, 140), g(200, 140), c('text', 150, 110)], 700, 0);
+		expect(wide[2]).toBe(150);
+		expect(wide[0] - 200).toBeGreaterThan(wide[1] - 200);
+		const tight = fitWidths([g(200, 140), g(200, 140), c('text', 150, 110)], 510, 0);
+		expect(tight).toEqual([200, 200, 110]);
+		const tighter = fitWidths([g(200, 140), g(200, 140), c('text', 150, 110)], 450, 0);
+		expect(tighter[2]).toBe(110);
+		expect(tighter[0] + tighter[1]).toBeLessThanOrEqual(340);
+	});
 	it('does nothing before the box is measured', () => {
 		expect(fitWidths([c('text', 100, 50)], 0, 0)).toEqual([100]);
 	});
 });
 
 describe('headerMin', () => {
-	it('fits the longest word of the label, not the whole label', () => {
-		expect(headerMin('People')).toBeGreaterThanOrEqual(110);
-		expect(headerMin('Open leads')).toBe(headerMin('leads') > headerMin('Open') ? headerMin('leads') : headerMin('Open'));
-		expect(headerMin('Follow-up')).toBeGreaterThan(headerMin('Open leads'));
+	it('fits the whole label on its one line', () => {
+		expect(headerMin('Next action')).toBeGreaterThan(headerMin('Next'));
+		expect(headerMin('Open leads')).toBe(Math.ceil(10 * 7.5 + 68));
 	});
-	it('is the longest word at 8 px a letter plus 68 px for padding, menu and resize edge', () => {
-		expect(headerMin('Follow-up')).toBe(9 * 8 + 68);
-		expect(headerMin('Company \u00b7 Owner')).toBe(7 * 8 + 68);
+	it('is the label at 7.5 px a letter plus 68 px for padding, menu and resize edge', () => {
+		expect(headerMin('Follow-up')).toBe(Math.ceil(9 * 7.5 + 68));
 		expect(headerMin('')).toBe(68);
 	});
 });

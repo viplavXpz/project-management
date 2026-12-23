@@ -129,7 +129,7 @@ test('a rep sees only their own numbers, without a cut', async ({ page }) => {
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await goTo(page, 'My numbers');
-	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'My numbers', level: 1 })).toBeVisible();
 	await expect(page.getByRole('group', { name: 'Cut by' })).toHaveCount(0);
 	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
 	await expect(page.getByTestId('report-text')).toContainText('Calls Dialed : 0');

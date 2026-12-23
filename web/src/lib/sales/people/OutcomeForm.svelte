@@ -354,6 +354,9 @@
 		}
 		later = false;
 		error = '';
+		// The meeting's day, time and Book meeting come into view under the choices (UI audit, 23 Dec:
+		// on a phone they were in a tiny scroll area under Save).
+		if (def.lane === 'meeting') void tick().then(() => root?.querySelector<HTMLElement>('[data-testid="status-detail"]')?.scrollIntoView({ block: 'nearest' }));
 	}
 
 	/** Booked from this form: the meeting status with the booking's day and time (the chosen
@@ -794,7 +797,7 @@
 				<button type="button" class="btn quiet small" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
-				<button type="button" class="btn quiet small" onclick={closeAsked} data-testid="outcome-close">Close</button>
+				<button type="button" class="btn quiet" onclick={closeAsked} data-testid="outcome-close">Cancel</button>
 			{/if}
 		</div>
 	</div>
@@ -823,8 +826,24 @@
 	.form.bare .foot {
 		padding-inline: 0;
 	}
+	/* The whole sheet scrolls (UI audit, 23 Dec: the middle was a tiny scroll area under the hint,
+	   Save and Close); Save stays at the sheet's foot, as a dialog's buttons do. */
+	.form.bare {
+		max-height: none;
+	}
+	.form.bare .middle {
+		overflow: visible;
+	}
 	.form.bare .foot {
-		background: transparent;
+		position: sticky;
+		bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+		z-index: 1;
+		margin-bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+		padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+		border-radius: 0;
+	}
+	.form.bare .detail {
+		scroll-margin-bottom: 10rem;
 	}
 	.top {
 		flex: none;
@@ -973,10 +992,12 @@
 			margin-left: auto;
 		}
 	}
-	@media (hover: none) {
+	/* No keys on a touch screen or a phone's width (UI audit, 23 Dec). */
+	@media (hover: none), (max-width: 767px) {
 		kbd.hint,
 		.save kbd,
-		.press {
+		.press,
+		.status kbd.num {
 			display: none;
 		}
 	}

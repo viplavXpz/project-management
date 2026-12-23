@@ -234,8 +234,9 @@
 	const leaf = $derived(table.getVisibleLeafColumns());
 	const baseShown = $derived(leaf.map((l) => ({ def: byId(columns, l.id)!, width: l.getSize() })).filter((s) => s.def).map((s) => ({ ...s, width: Math.max(s.width, s.def.minWidth) })));
 	// The table fills its box. Wider than the box: columns whose width the person did not set shrink
-	// toward their minimum first, and only then does it scroll sideways. Narrower: the spare goes to
-	// the text columns (Name counts double), else to the last column. A width the person set is kept.
+	// toward their minimum first (Name and Company last), and only then does it scroll sideways.
+	// Narrower: the spare goes to Name and Company (Name counts double), else to the text columns,
+	// else to the last column. A width the person set is kept.
 	let boxW = $state(0);
 	// The last column exists only for a page's own buttons (Today's Call): the name is the link, so no "Open" on every row.
 	const hasAct = $derived(actionsWidth > 0);
@@ -243,7 +244,7 @@
 	const shown = $derived.by(() => {
 		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
 		const widths = fitWidths(
-			baseShown.map((s) => ({ kind: s.def.kind, width: s.width, minWidth: s.def.minWidth, set: set.has(s.def.id) })),
+			baseShown.map((s) => ({ kind: s.def.kind, width: s.width, minWidth: s.def.minWidth, set: set.has(s.def.id), grow: s.def.grow })),
 			boxW,
 			fixedW
 		);
@@ -256,7 +257,12 @@
 	function fit() {
 		if (!scroller) return;
 		const top = scroller.getBoundingClientRect().top + window.scrollY;
-		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 56));
+		// 64: the page's own room under the grid, so the page itself never scrolls (UI audit, 23 Dec:
+		// it scrolled 8 px with 56). What floats at the page's foot keeps its room under the grid too
+		// (the sales "need an email" card, a call card), so the grid ends above it, never under it.
+		const css = getComputedStyle(document.documentElement);
+		const foot = (parseFloat(css.getPropertyValue('--needs-email-space')) || 0) + (parseFloat(css.getPropertyValue('--call-space')) || 0);
+		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 64 - foot));
 	}
 	$effect(() => {
 		void scroller;
@@ -267,8 +273,12 @@
 		const ro = new ResizeObserver(fit);
 		ro.observe(root);
 		window.addEventListener('resize', fit);
+		// A floating card at the foot writes its room on <html> as it comes, goes or grows.
+		const foot = new MutationObserver(fit);
+		foot.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 		return () => {
 			ro.disconnect();
+			foot.disconnect();
 			window.removeEventListener('resize', fit);
 		};
 	});
@@ -334,6 +344,19 @@
 		mq.addEventListener('change', on);
 		return () => mq.removeEventListener('change', on);
 	});
+	// A phone has no tick boxes until "Select" is pressed (UI audit, 23 Dec: a rep could not change
+	// status, next action or list on a phone). Leaving it clears what was ticked.
+	let picking = $state(false);
+	$effect(() => {
+		if (!phone || !selectable) untrack(() => (picking = false));
+	});
+	function pickMode(on: boolean) {
+		picking = on;
+		if (!on) {
+			selected = [];
+			allMatching = false;
+		}
+	}
 	let sentinel = $state<HTMLElement>();
 	$effect(() => {
 		if (!phone || !sentinel) return;
@@ -681,10 +704,26 @@
 	/>
 
 	{#if phone}
-		<ul class="phone" aria-label={label} data-testid="phone-rows">
+		{#if selectable && rows.items.length > 0}
+			<div class="pickline">
+				{#if picking}
+					<label class="pickall"
+						><input type="checkbox" aria-label="Select the rows that are loaded" checked={allLoaded} indeterminate={someLoaded} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="pick-all-loaded" />
+						Select all</label
+					>
+				{/if}
+				<button type="button" class="btn text" aria-pressed={picking} onclick={() => pickMode(!picking)} data-testid="phone-select">{picking ? 'Done' : 'Select'}</button>
+			</div>
+		{/if}
+		<ul class="phone" class:picking aria-label={label} data-testid="phone-rows">
 			{#each rows.items as row (row.id)}
-				<li class="prow">
-					{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
+				<li class="prow" class:picked={picking && picked.has(row.id)}>
+					{#if picking}
+						<label class="ptick"><input type="checkbox" aria-label={`Select ${textOf(columns[0], row)}`} checked={picked.has(row.id)} onchange={() => toggleRow(row.id)} data-testid="pick-row" /></label>
+					{/if}
+					<div class="pbody">
+						{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
+					</div>
 				</li>
 			{/each}
 		</ul>
@@ -1078,10 +1117,52 @@
 		padding: 0;
 		list-style: none;
 	}
+	/* Ticking: the last rows stay above the bulk bar that floats at the foot. */
+	.phone.picking {
+		padding-bottom: 160px;
+	}
 	.prow {
 		content-visibility: auto;
 		contain-intrinsic-size: auto 72px;
 		border-bottom: 1px solid var(--border);
+	}
+	.phone.picking .prow {
+		display: grid;
+		grid-template-columns: var(--hit) minmax(0, 1fr);
+		align-items: center;
+	}
+	.prow.picked {
+		background: var(--surface-2);
+	}
+	.pbody {
+		min-width: 0;
+	}
+	.ptick,
+	.pickall {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: var(--hit);
+		min-height: var(--hit);
+	}
+	.pickall {
+		gap: var(--space-2);
+		justify-content: flex-start;
+		color: var(--text-strong);
+	}
+	.pickline {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-3);
+	}
+	.pickall {
+		margin-inline-end: auto;
+	}
+	@media (max-width: 767px) {
+		.bar {
+			gap: var(--space-2);
+		}
 	}
 	.sentinel {
 		height: 1px;

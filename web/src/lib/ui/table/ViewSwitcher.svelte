@@ -177,6 +177,24 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 	}
+	/* A phone: View starts a row of its own and shares it with Filters and Sort (UI audit, 23 Dec:
+	   the toolbar took four rows, a lone "Sort" on the last); a long view name is cut first. */
+	@media (max-width: 767px) {
+		.switcher {
+			flex: 1 1 8rem;
+			min-width: 0;
+		}
+		.switcher :global(.btn[data-testid='view-switcher']) {
+			min-width: 0;
+			max-width: 100%;
+		}
+		.vname {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
 	.changed {
 		display: inline-flex;
 		flex-wrap: wrap;

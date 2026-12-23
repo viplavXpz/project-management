@@ -6,7 +6,7 @@
 	 * is on Settings > You > Email and calendar (`GoogleConnection.svelte`).
 	 *
 	 * A list page, laid out like the WhatsApp templates (UI review 2.3): each template is a row
-	 * ("Offered?" Yes or Not offered), Edit opens a panel beside the list and its "Save template"
+	 * ("Offered?": Offered or Not offered, words that stand alone on a phone), Edit opens a panel beside the list and its "Save template"
 	 * saves that template at once; the row menu switches it on or off and picks the follow-up
 	 * template at once. No page-wide Save bar. Codes show as chips ("First name") in the editors
 	 * (`CodeEditor`), stored as `{{first_name|there}}` like the WhatsApp ones; a preview shows the
@@ -293,7 +293,7 @@
 					{#snippet detail()}
 						<span class="two"><span>{kindLine(t)}</span>{#if firstLine(t.subject || t.body)}<span class="says"><CodeText text={firstLine(t.subject || t.body)} links={!t.subject} /></span>{/if}</span>
 					{/snippet}
-					{#snippet status()}{#if t.active}<span class="yes">Yes</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
+					{#snippet status()}{#if t.active}<span class="yes">Offered</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>

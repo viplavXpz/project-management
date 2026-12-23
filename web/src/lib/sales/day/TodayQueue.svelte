@@ -24,7 +24,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
-	import { PHONE } from '$lib/ui/icons';
+	import { MAIL, MESSAGE, PHONE } from '$lib/ui/icons';
 	import DataTable, { type CellChange } from '$lib/ui/table/DataTable.svelte';
 	import ViewSwitcher from '$lib/ui/table/ViewSwitcher.svelte';
 	import { Rows, type Page } from '$lib/ui/table/rows.svelte';
@@ -257,7 +257,14 @@
 	// its reason says from when. Today is read again when the first one wakes up (the page).
 	const held = (r: TodayRow) => !r.done && isHeld(r, clock ?? atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
-	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !held(r))?.id ?? null));
+	// As the calling queue says it: a lead the server says is worked for now is passed by (UI audit,
+	// 23 Dec: "Next up" here while the queue ticked it done), unless every one left is.
+	const worked = (r: TodayRow) => (r as { worked?: boolean | null }).worked === true;
+	const nextUp = $derived.by(() => {
+		if (readonly) return null;
+		const open = rows.items.filter((r) => !r.done && !held(r));
+		return (open.find((r) => !worked(r)) ?? open[0])?.id ?? null;
+	});
 	const waiting = $derived(wrapUp.pending);
 	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
 	// feedback, 14 Dec).
@@ -271,12 +278,22 @@
 	// The status as Today says it: the studio's name, "New lead" for a lead nobody has qualified.
 	const statusOf = (r: TodayRow) => todayStatus(r.status, statuses.find((s) => s.code === r.status)?.label ?? (r.status_label || r.status));
 	const isNew = (r: TodayRow) => r.status === 'FU' || r.status === 'UNKNOWN';
+	/** The mark beside a row's name: "updated" after an edit here, else "Next up". */
+	const noteOf = (r: TodayRow) => (updated.has(r.id) ? 'updated' : r.id === nextUp ? 'Next up' : null);
+	/** The phone's round button shows what the laptop's button says (UI audit, 23 Dec). */
+	const iconOf = (label: string) => (label === 'WhatsApp' ? MESSAGE : label === 'Email' ? MAIL : PHONE);
 </script>
 
 {#snippet nameCell(c: CellContext<TodayRow>)}
 	{@const why = reasonLine(c.row)}
+	{@const mark = noteOf(c.row)}
 	<span class="nm">
-		{#if readonly}<span class="nm-who" title={c.row.name}>{c.row.name}</span>{:else}<a class="nm-who" href={queueHref(c.row.id)} tabindex="-1" title={c.row.name}>{c.row.name}</a>{/if}
+		<!-- "Next up" or "updated" on the name's own line, never beside both lines: the reason under the
+		     name keeps the cell's whole width (UI audit, 23 Dec). -->
+		<span class="nm-top">
+			{#if readonly}<span class="nm-who" title={c.row.name}>{c.row.name}</span>{:else}<a class="nm-who" href={queueHref(c.row.id)} tabindex="-1" title={c.row.name}>{c.row.name}</a>{/if}
+			{#if mark}<span class="mark">{mark}</span>{/if}
+		</span>
 		{#if why}<span class="nm-why" title={why} data-testid="row-reason">{why}</span>{/if}
 	</span>
 {/snippet}
@@ -319,7 +336,7 @@
 		</div>
 		<div class="line2">{detailOf(r)}</div>
 		{#if !readonly && !r.done && !(waiting && waiting.personId !== r.id)}
-			<a class="round" href={act(r).href} aria-label={`${act(r).label} ${r.name}`} data-testid="row-call"><Icon path={PHONE} /></a>
+			<a class="round" href={act(r).href} aria-label={`${act(r).label} ${r.name}`} data-action={act(r).label} data-testid="row-call"><Icon path={iconOf(act(r).label)} /></a>
 		{/if}
 	</div>
 {/snippet}
@@ -341,9 +358,8 @@
 		{editable}
 		{onedit}
 		sectionOf={(r) => ({ key: r.section.key, label: `${r.section.label} ${r.section.total ?? ''}`.trim() })}
-		rowNote={(r) => (updated.has(r.id) ? 'updated' : r.id === nextUp ? 'Next up' : null)}
 		rowActions={readonly ? undefined : call}
-		actionsWidth={readonly ? 0 : 88}
+		actionsWidth={readonly ? 0 : 128}
 		rowHeight={56}
 		{phoneRow}
 	>
@@ -417,13 +433,14 @@
 		color: var(--text-2);
 	}
 	/* The name, its status beside it, and the date at the right, on one line (the row stays two
-	   short lines). Short of room the status is cut first ("Future pr…"), then the name; the date
-	   never gives way. */
+	   short lines). A status too long to stand beside the name takes a line of its own, whole (UI
+	   audit, 23 Dec: "Discovery call d…"); the date never gives way. */
 	.line1 {
 		grid-area: one;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1) var(--space-2);
 		min-width: 0;
 	}
 	.who {
@@ -436,11 +453,12 @@
 		color: var(--text-strong);
 		text-decoration: none;
 	}
+	/* A long status goes to a line of its own rather than being cut ("Discovery call d…"). */
 	.pstatus {
 		display: inline-flex;
-		flex: 0 1000 auto;
-		min-width: 4.5em;
-		max-width: 50%;
+		flex: 0 1 auto;
+		min-width: 0;
+		max-width: 100%;
 	}
 	/* The table's name cell: the name (the link), and under it why the lead is listed, small and
 	   muted, one line each, cut with "…" (the whole is in the tooltip). */
@@ -450,12 +468,24 @@
 		min-width: 0;
 		flex: 1 1 auto;
 	}
+	.nm-top {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+		min-width: 0;
+	}
 	.nm-who,
 	.nm-why {
 		min-width: 0;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
+	}
+	.mark {
+		flex: none;
+		font: var(--t-tiny);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.nm-who {
 		color: var(--text-strong);
@@ -483,6 +513,8 @@
 		color: var(--text-2);
 		white-space: nowrap;
 	}
+	/* One line, the key fact first ("Outside working hours, …", "Replied on WhatsApp …"): the row
+	   stays two short lines. */
 	.line2 {
 		grid-area: two;
 		min-width: 0;

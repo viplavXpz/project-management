@@ -101,8 +101,11 @@
 		margin: 0 0 var(--space-3);
 		color: var(--text-2);
 	}
-	.actions {
+	/* Under the fields, at their left edge (UI audit 23 Dec: the form's usual end-of-form place
+	   floated it between the 360 px fields and the box's edge). */
+	.details .actions {
 		display: flex;
 		justify-content: flex-start;
+		justify-self: start;
 	}
 </style>

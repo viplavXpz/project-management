@@ -1,14 +1,19 @@
 <script lang="ts">
 	/**
-	 * One line under the toolbar the first times a person opens a table: what the keys do. "Got it"
+	 * One short line under the toolbar the first times a person opens a table: what the keys do,
+	 * with "All keys" for the whole sentence and "Got it" on the same line (UI audit, 23 Dec: the
+	 * whole sentence took two lines and "Got it" a third, pushing the table down ~90 px). "Got it"
 	 * puts it away for good; otherwise it stops after a few visits. Remembered in this browser.
 	 */
 	import { onMount } from 'svelte';
+	import Popover from '../Popover.svelte';
 	import { HINT_TIMES, hintWanted } from './keys';
 
-	let { text, storageKey = 'xp.table-keys-hint' }: {
-		/** The sentence (`keysLine`). */
+	let { text, short = text, storageKey = 'xp.table-keys-hint' }: {
+		/** The whole sentence (`keysLine`), a press away. */
 		text: string;
+		/** The one line shown (`keysShort`). */
+		short?: string;
 		/** One memory per browser, shared by every table (a person who knows the keys knows them everywhere). */
 		storageKey?: string;
 	} = $props();
@@ -47,19 +52,42 @@
 
 {#if show}
 	<p class="hint" data-testid="keys-hint">
-		<span>{text}</span>
-		<button type="button" class="btn text" onclick={put} data-testid="keys-hint-dismiss">Got it</button>
+		<span class="line" title={text}>{short}</span>
+		{#if short !== text}
+			<Popover label="Keyboard keys" titled align="start">
+				{#snippet trigger({ props })}
+					<button {...props} type="button" class="btn text small" data-testid="keys-hint-all">All keys</button>
+				{/snippet}
+				<p class="all">{text}</p>
+			</Popover>
+		{/if}
+		<button type="button" class="btn text small" onclick={put} data-testid="keys-hint-dismiss">Got it</button>
 	</p>
 {/if}
 
 <style>
 	.hint {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-2) var(--space-3);
+		gap: var(--space-3);
+		min-width: 0;
 		margin: 0;
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
+	}
+	.line {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.hint .btn {
+		flex: none;
+	}
+	.all {
+		margin: 0;
+		max-width: 36ch;
+		color: var(--text);
 	}
 </style>

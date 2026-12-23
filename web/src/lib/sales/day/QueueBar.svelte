@@ -47,6 +47,24 @@
 	const busy = $derived(waiting !== null && waiting === current);
 	const progress = $derived(rows.length ? Math.round((called / rows.length) * 100) : 0);
 	let listOpen = $state(false);
+	// While a call card stands under the lead's header (`data-call-head`), the list opens below it,
+	// so Hang up is never under the list (UI audit, 23 Dec). Measured each time it opens.
+	let listGap = $state(8);
+	let listMax = $state('');
+	$effect(() => {
+		if (!listOpen) return;
+		const root = document.documentElement;
+		const btn = document.querySelector<HTMLElement>('[data-testid="queue-all"]');
+		if (!btn || !root.hasAttribute('data-call-card') || !root.hasAttribute('data-call-head')) {
+			listGap = 8;
+			listMax = '';
+			return;
+		}
+		const css = getComputedStyle(root);
+		const cardEnd = (parseFloat(css.getPropertyValue('--call-head-top')) || 0) + (parseFloat(css.getPropertyValue('--call-card-h')) || 0);
+		listGap = Math.max(8, Math.round(cardEnd + 8 - btn.getBoundingClientRect().bottom));
+		listMax = `max(12rem, calc(100dvh - ${Math.round(cardEnd + 24)}px))`;
+	});
 
 	/** Consecutive rows under one heading. */
 	const groups = $derived.by(() => {
@@ -74,11 +92,11 @@
 		{/if}
 		<span class="sp"></span>
 		{#if !phone && !busy && rows.length > 0}
-			<Popover bind:open={listOpen} label="Today's queue" align="end" titled>
+			<Popover bind:open={listOpen} label="Today's queue" align="end" titled sideOffset={listGap}>
 				{#snippet trigger({ props })}
 					<button {...props} type="button" class="btn quiet small" data-testid="queue-all">All {rows.length} <Icon path={CHEVRON_DOWN} size={16} /></button>
 				{/snippet}
-				<div class="list" data-testid="queue-column">
+				<div class="list" style:max-height={listMax || undefined} data-testid="queue-column">
 					{#each groups as g, gi (gi)}
 						<h3 class="section">{g.section}</h3>
 						<ol class="rows">
@@ -195,7 +213,7 @@
 	   and its parts are cut with "…" (a long name or company wrapped word by word and made the
 	   current row taller than the list, UI review 23 Dec). */
 	.list {
-		width: min(22rem, 80vw);
+		width: min(26rem, 80vw);
 		max-height: min(60vh, 32rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
@@ -213,9 +231,11 @@
 		margin: 0;
 		padding: 0;
 	}
+	/* The company keeps a readable width of its own (UI audit, 23 Dec: "B."); the name and the
+	   reason give way first. */
 	.row {
 		display: grid;
-		grid-template-columns: 18px minmax(0, auto) minmax(0, 1fr) auto;
+		grid-template-columns: 18px minmax(0, auto) minmax(7rem, 1fr) minmax(0, auto);
 		align-items: center;
 		gap: var(--space-2);
 		min-height: var(--hit);

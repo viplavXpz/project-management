@@ -45,6 +45,11 @@
 		onchange();
 	}
 
+	// On a phone the controls fold behind one "Filters" button, so the numbers come first (UI
+	// audit 23 Dec: they filled the whole first screen). From 768 px they are always open.
+	let open = $state(false);
+	const uid = $props.id();
+
 	function picked(r: { start: string; end: string }) {
 		if (!r.start || !r.end) return;
 		from = r.start;
@@ -53,7 +58,10 @@
 	}
 </script>
 
-<div class="filters">
+<button type="button" class="btn quiet fold" aria-expanded={open} aria-controls="numbers-filters-{uid}" onclick={() => (open = !open)} data-testid="numbers-filters-toggle"
+	>{open ? 'Hide filters' : 'Filters'}</button
+>
+<div class="filters" class:open id="numbers-filters-{uid}">
 	<!-- Each field in its own cell: wide enough for "Wed, 11 Nov 2026 to Thu, 10 Dec 2026", so Days
 	     never runs under Cut by, and all three stay on one row from tablet up. -->
 	<div class="cell days">
@@ -146,7 +154,17 @@
 	.cell {
 		min-width: 0;
 	}
+	.fold {
+		display: none;
+	}
 	@media (max-width: 767px) {
+		.fold {
+			display: inline-flex;
+			margin-bottom: var(--space-4);
+		}
+		.filters:not(.open) {
+			display: none;
+		}
 		.days,
 		.market,
 		.cut {

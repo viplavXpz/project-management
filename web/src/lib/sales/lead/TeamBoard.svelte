@@ -22,6 +22,7 @@
 	} = $props();
 </script>
 
+<div class="board">
 <List
 	label="Team today"
 	count={reps.length}
@@ -60,7 +61,7 @@
 			testid="board-row"
 		>
 			{#snippet status()}
-				<span class="check">
+				<span class="verdict">
 				{#if !rep.away_today && rep.flags.includes('behind_on_follow_ups')}
 					<a class="late" href={lateListHref(rep)} title="See {rep.name}'s late next actions">
 						<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
@@ -76,6 +77,7 @@
 	{/each}
 	{/each}
 </List>
+</div>
 
 <style>
 	/* The flag's link is a compact target around the pill: 28, 36 on touch (review 4.4). */
@@ -148,13 +150,41 @@
 		color: inherit;
 		text-decoration: none;
 	}
-	/* A long check ("Behind on calls, behind on follow-ups", 7.1) wraps inside its pill, so a
-	   phone row keeps room for the rep's name beside it. */
-	.check :global(.ui-pill) {
+	/* The check: its pill, then the reason under it (UI audit, 23 Dec: side by side, the pill broke
+	   mid-word into a round blob, "Behin / d on calls"). A long check ("Behind on calls, behind on
+	   next actions", 7.1) wraps between words only, into a rounded box. */
+	.verdict {
+		display: grid;
+		justify-items: start;
+		gap: 2px;
+		min-width: 0;
+	}
+	.verdict :global(.ui-pill) {
 		white-space: normal;
+		overflow-wrap: normal;
+		word-break: normal;
 		height: auto;
 		min-height: 22px;
 		padding-block: 2px;
+		border-radius: 11px;
+	}
+	.verdict :global(.ui-pill > span) {
+		overflow: visible;
+	}
+	.why {
+		margin-top: 0;
+	}
+	/* A phone: the check on a line of its own under the rep's name, which keeps the width (the name
+	   wrapped, "Rina / Rep", beside the pill). */
+	@media (max-width: 767px) {
+		.board :global(.row.has-menu) {
+			grid-template-columns: minmax(0, 1fr) var(--hit);
+			grid-template-areas: 'name menu' 'status menu' 'detail menu' 'next menu' 'date menu' 'action action';
+		}
+		.board :global(.row.has-menu .status) {
+			justify-self: start;
+			margin-block: var(--space-1);
+		}
 	}
 	.late:hover :global(.ui-pill) {
 		text-decoration: underline;

@@ -16,9 +16,12 @@
 	 * - It keeps clear of the outcome form (hidden while one is open, so its Save is never under the
 	 *   card), a call (the call card, an incoming call, the calling layout's dock), the table's bulk
 	 *   bar, the not-logged-call banner (it stands above it, by the banner's own height,
-	 *   `--wrapup-space`), and dialogs (they are above it). The
-	 *   toasts stand above it (`data-toast-above`), and the page keeps its height free at its foot
-	 *   (`--needs-email-space`), so the last row's buttons scroll clear of it.
+	 *   `--wrapup-space`), and dialogs (they are above it). The toasts keep their own place (UI audit,
+	 *   23 Dec: lifted over the card they stood mid-page), and the page keeps its height free at its
+	 *   foot (`--needs-email-space`), so the last row's buttons scroll clear of it; a table fitted to
+	 *   the window ends above it.
+	 * - On a phone it starts as the pill (UI audit, 23 Dec: the one line lay over a row and its Call
+	 *   all the time), and the open list is a bottom sheet over a backdrop, its leads in ruled rows.
 	 * - After a save or "won't share" the focus goes to the next lead's email box, else the heading.
 	 *   Enter while a save is in flight does nothing.
 	 * - Read again on a `sales_today` live hint (an email added anywhere, a status changed).
@@ -35,7 +38,7 @@
 	import LeadStatus from '../people/table/LeadStatus.svelte';
 	import { refusalSentence } from '../people/table/query';
 	import { repZone } from '../rep-zone';
-	import { headline, keepMode, moreText, nextFocus, onSalesPage, pillText, readMode, without, type Mode, type NeedsEmail } from './needs-email';
+	import { headline, keepMode, moreText, nextFocus, onSalesPage, pillText, readMode, startMode, without, type Mode, type NeedsEmail } from './needs-email';
 
 	let list = $state<NeedsEmail>({ total: 0, people: [] });
 	let mode = $state<Mode>('card');
@@ -96,11 +99,18 @@
 	});
 	// The choice of this page and day: the next page or a new day brings the card back (and the
 	// fold is forgotten, so coming back to its page shows the card too).
+	let phone = $state(browser && window.matchMedia('(max-width: 767px)').matches);
 	$effect(() => {
 		if (!browser) return;
-		const m = readMode(day, path);
-		mode = m;
-		keepMode(m, day, path);
+		const q = window.matchMedia('(max-width: 767px)');
+		const set = () => (phone = q.matches);
+		q.addEventListener('change', set);
+		return () => q.removeEventListener('change', set);
+	});
+	$effect(() => {
+		if (!browser) return;
+		// Only a choice made on this page is kept: the start (a pill on a phone) is not one.
+		mode = readMode(day, path, startMode(phone));
 	});
 
 	function setMode(m: Mode) {
@@ -196,7 +206,12 @@
 </script>
 
 {#if shown}
-	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} aria-labelledby="needs-email-h" data-toast-above use:room data-testid="needs-email">
+	{#if mode === 'open' && phone}
+		<!-- The open list is a sheet on a phone: the page behind is dimmed, a tap on it folds the list. -->
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="backdrop" aria-hidden="true" onclick={() => setMode('card')}></div>
+	{/if}
+	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} aria-labelledby="needs-email-h" use:room data-testid="needs-email">
 		{#if mode === 'folded'}
 			<h2 id="needs-email-h" class="sr-only" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 			<button type="button" class="btn quiet small pill" bind:this={toggle} aria-expanded="false" onclick={() => setMode('card')} data-testid="needs-email-pill">
@@ -324,21 +339,23 @@
 	}
 	.list {
 		display: grid;
-		gap: var(--space-2);
 		margin: 0;
 		padding: 0;
 		list-style: none;
 		max-height: min(50vh, 26rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		border-top: 1px solid var(--border);
 	}
+	/* Ruled rows, never a box in the box (UI audit, 23 Dec). */
 	.row {
 		display: grid;
 		gap: var(--space-1);
-		padding: var(--space-2);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		background: var(--surface-1);
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.row:last-child {
+		border-bottom: 0;
 	}
 	.who {
 		display: flex;
@@ -381,7 +398,13 @@
 	/* The text button's words line up with the email box above it. */
 	.wont {
 		justify-self: start;
-		margin-inline-start: calc(-1 * var(--space-2));
+		padding-inline: 0;
+	}
+	.backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: calc(var(--z-panel) - 11);
+		background: var(--scrim);
 	}
 	.err {
 		margin: 0;
@@ -395,8 +418,17 @@
 			right: var(--space-4);
 			width: auto;
 		}
+		/* Open: a bottom sheet the width of the screen, on the bottom bar. */
+		.needs-email.open {
+			left: 0;
+			right: 0;
+			bottom: calc(var(--page-bottom, 0px) + var(--wrapup-space, 0px));
+			padding: var(--space-3) var(--space-4);
+			border-width: 1px 0 0;
+			border-radius: var(--radius-card) var(--radius-card) 0 0;
+		}
 		.list {
-			max-height: min(45vh, 22rem);
+			max-height: min(60vh, 30rem);
 		}
 		/* The heading and Show and Hide keep one line on a phone: the icon steps aside and the
 		   heading takes the small buttons' size. */

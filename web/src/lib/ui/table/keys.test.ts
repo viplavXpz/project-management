@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gridKey, hintWanted, isTyping, keysLine, resizeKey } from './keys';
+import { gridKey, hintWanted, isTyping, keysLine, keysShort, resizeKey } from './keys';
 
 const sel = { editing: false, editable: true };
 const edit = { editing: true, editable: true };
@@ -79,6 +79,10 @@ describe('the keys line', () => {
 		expect(line).toContain('opens the lead');
 		expect(line).toContain('Space ticks the row');
 		expect(keysLine({ editable: false, selectable: false, rowNoun: 'company' })).toBe('Arrows move. Enter or Ctrl+Enter opens the company.');
+	});
+	it('has a short line for the hint', () => {
+		expect(keysShort({ editable: true, rowNoun: 'lead' })).toBe('Keys: arrows move, Enter changes a cell, Ctrl+Enter opens the lead.');
+		expect(keysShort({ editable: false, rowNoun: 'company' })).toBe('Keys: arrows move, Enter opens the company.');
 	});
 	it('is wanted the first three times, and never after it is put away', () => {
 		expect(hintWanted(0, false)).toBe(true);

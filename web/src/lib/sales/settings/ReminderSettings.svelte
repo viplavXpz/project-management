@@ -111,27 +111,46 @@
 				{#each rows as row, i (row.id)}
 					{@const problem = tried ? rowProblem(row) : null}
 					<li class="reminder" data-testid="reminder-row">
-						<div class="line">
-							<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={row.on} aria-label={`Reminder ${i + 1} is on`} data-testid="reminder-on" /> On</label>
-							<UnitBox bind:value={row.amount} min={0} aria-label={`Reminder ${i + 1}: how long before`} data-testid="reminder-amount" />
-							<div class="pick">
-								<Select label={`Reminder ${i + 1}: days, hours or minutes`} value={row.unit} options={UNITS} onValueChange={(v) => (row.unit = v as Unit)} testid="reminder-unit" />
-							</div>
-							{#if row.unit === 'days'}
-								<span aria-hidden="true">at</span>
+						<!-- On a phone: On and Remove on the first line, the time on the next, each label
+						     above its select (UI audit 23 Dec: "at 10:00" and Remove broke loose). -->
+						<div class="line top">
+							<label class="check on"><input type="checkbox" class="switch" role="switch" bind:checked={row.on} aria-label={`Reminder ${i + 1} is on`} data-testid="reminder-on" /> On</label>
+							<div class="when">
+								<UnitBox bind:value={row.amount} min={0} aria-label={`Reminder ${i + 1}: how long before`} data-testid="reminder-amount" />
 								<div class="pick">
-									<Select label={`Reminder ${i + 1}: at what time`} bind:value={row.time} options={timeOptions([row.time])} testid="reminder-time" />
+									<Select label={`Reminder ${i + 1}: days, hours or minutes`} value={row.unit} options={UNITS} onValueChange={(v) => (row.unit = v as Unit)} testid="reminder-unit" />
 								</div>
-							{/if}
-							<button type="button" class="btn text small" onclick={() => (rows = rows.filter((_, j) => j !== i))} data-testid="reminder-remove">Remove</button>
+								{#if row.unit === 'days'}
+									<span class="at">
+										<span aria-hidden="true">at</span>
+										<span class="pick">
+											<Select label={`Reminder ${i + 1}: at what time`} bind:value={row.time} options={timeOptions([row.time])} testid="reminder-time" />
+										</span>
+									</span>
+								{/if}
+							</div>
+							<button type="button" class="btn text small remove" onclick={() => (rows = rows.filter((_, j) => j !== i))} data-testid="reminder-remove">Remove</button>
 						</div>
 						<div class="line">
-							<label class="check"><input type="checkbox" bind:checked={row.whatsapp} data-testid="reminder-whatsapp-on" /> WhatsApp</label>
+							<!-- Greyed with the reason until the WhatsApp templates are approved (UI audit 23 Dec:
+							     every row showed WhatsApp ticked as if it went). The choice is kept for then. -->
+							<label class="check" class:off={whatsapp !== 'ready'}
+								><input
+									type="checkbox"
+									bind:checked={row.whatsapp}
+									disabled={whatsapp !== 'ready'}
+									aria-describedby={whatsapp !== 'ready' ? `reminder-wa-why-${row.id}` : undefined}
+									data-testid="reminder-whatsapp-on"
+								/> WhatsApp</label
+							>
+							{#if whatsapp !== 'ready'}<span class="muted why" id="reminder-wa-why-{row.id}" data-testid="reminder-whatsapp-why">{whatsapp === 'missing' ? 'Template missing' : 'Waiting for approval'}</span>{/if}
 							<label class="check"><input type="checkbox" bind:checked={row.email} data-testid="reminder-email-on" /> Email</label>
 							{#if row.email}
-								<span class="muted">Email text</span>
 								<div class="template">
-									<Select label={`Reminder ${i + 1}: email text`} bind:value={row.template} options={templateOptions(row.template)} placeholder="Choose a template" testid="reminder-template" />
+									<span class="muted" aria-hidden="true">Email text</span>
+									<div class="tpl-pick">
+										<Select label={`Reminder ${i + 1}: email text`} bind:value={row.template} options={templateOptions(row.template)} placeholder="Choose a template" testid="reminder-template" />
+									</div>
 								</div>
 							{/if}
 						</div>
@@ -177,10 +196,62 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 	}
+	.when {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	/* "at" never parts from its time. */
+	.at {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
 	.pick {
 		min-width: 9rem;
 	}
+	.check.off {
+		color: var(--text-2);
+	}
+	.why {
+		font: var(--t-label);
+		font-weight: 400;
+	}
 	.template {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	.tpl-pick {
 		min-width: 14rem;
+	}
+	@media (max-width: 767px) {
+		.line.top {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas: 'on remove' 'when when';
+		}
+		.on {
+			grid-area: on;
+		}
+		.remove {
+			grid-area: remove;
+		}
+		.when {
+			grid-area: when;
+		}
+		.template {
+			flex: 1 1 100%;
+			display: grid;
+			gap: var(--space-1);
+		}
+		.template .muted {
+			font: var(--t-label);
+		}
+		.tpl-pick {
+			min-width: 0;
+		}
 	}
 </style>

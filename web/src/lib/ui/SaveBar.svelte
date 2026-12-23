@@ -127,13 +127,19 @@
 		gap: var(--space-2);
 		margin-left: auto;
 	}
+	/* A phone: one line, the words at the left and the buttons at the right (UI audit 23 Dec: two
+	   rows took a fifth of the screen over the bottom bar, even with nothing to save). */
 	@media (max-width: 767px) {
-		/* The main button takes the width: a thumb's target, above the bottom bar. */
-		.buttons {
-			flex: 1 1 100%;
+		.save-bar {
+			flex-wrap: nowrap;
+			padding: var(--space-2) 0;
 		}
-		.buttons > :global(.btn:not(.icon)) {
+		.line {
 			flex: 1 1 auto;
+		}
+		.buttons {
+			flex: none;
+			flex-wrap: nowrap;
 		}
 	}
 	/* 400% zoom or a laptop's short window: a stuck bar would eat the page (as ActionBar). */

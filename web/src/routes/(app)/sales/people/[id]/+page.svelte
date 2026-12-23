@@ -557,9 +557,6 @@
 		<PersonHeader {person} part="main" />
 		{#if !narrow}
 			<div class="acts">
-				<!-- The call controls live together here (screen review 07, ruling 2): the call card (state,
-				     Mute, Keypad, Hang up) stands in this slot while a call is in hand. -->
-				<div class="call-head" use:callHead></div>
 				<button
 					type="button"
 					class="btn call"
@@ -579,6 +576,10 @@
 				{/if}
 				<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
 			</div>
+			<!-- The call controls (screen review 07, ruling 2): the call card (state, Mute, Keypad, Hang
+			     up) stands in this slot while a call is in hand, a row of its own under the name, the
+			     number and Call, so it never covers them (UI audit, 23 Dec). -->
+			<div class="call-head" use:callHead></div>
 		{/if}
 	</header>
 
@@ -698,7 +699,7 @@
 	/>
 {/if}
 
-<!-- The person's details, edited in place (the Details tab's fields, 16 Dec). -->
+<!-- The person's details (the Details tab's fields, 16 Dec), saved together by Save (UI audit, 23 Dec). -->
 <Dialog
 	bind:open={editOpen}
 	title="Edit {person.name}"
@@ -710,10 +711,7 @@
 				? document.querySelector<HTMLElement>('[data-testid="edit-company-input"]')
 				: null}
 >
-	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} />
-	<div class="ui-dialog__actions">
-		<button type="button" class="btn quiet" onclick={() => (editOpen = false)} data-testid="edit-done">Done</button>
-	</div>
+	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} onclose={() => (editOpen = false)} />
 </Dialog>
 
 <Dialog bind:open={keysOpen} title="Keyboard keys" size="sm">
@@ -775,22 +773,29 @@
 		container: lead / inline-size;
 	}
 	/* Header: who, the number, the call. */
+	/* The name comes first (UI audit, 23 Dec: "Vikra…", "Ne…"): it keeps room for about 14
+	   characters, and the number and the buttons go to a second row before it is cut. */
 	.hd {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-4);
+		gap: var(--space-2) var(--space-4);
 		padding-bottom: var(--space-3);
 		border-bottom: 1px solid var(--border);
 	}
 	.who {
-		flex: 1;
-		min-width: 0;
+		flex: 1 1 26rem;
+		min-width: min(26rem, 100%);
 	}
 	.title {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 		min-width: 0;
+	}
+	/* The status and the market are never cut; only a very long name is. */
+	.title > :global(:not(h1)) {
+		flex: none;
 	}
 	h1 {
 		margin: 0;
@@ -839,6 +844,7 @@
 		align-items: center;
 		gap: var(--space-2);
 		flex: none;
+		margin-left: auto;
 	}
 	.acts > :global(.btn) {
 		white-space: nowrap;
@@ -864,8 +870,7 @@
 	@media (min-width: 768px) {
 		:global(html[data-call-card][data-call-head]) .call-head {
 			display: block;
-			width: 34rem;
-			max-width: 40vw;
+			flex: 1 1 100%;
 			height: var(--call-card-h, 0px);
 		}
 	}
@@ -991,10 +996,6 @@
 		display: grid;
 		gap: var(--space-1);
 	}
-	/* In the phone's sheet the panel is as tall as the sheet allows: Save and next stays at its foot. */
-	.sheet-form {
-		--outcome-max: calc(100dvh - 9rem);
-	}
 
 	/* ---- Phone ---- */
 	@media (max-width: 767px) {
@@ -1055,7 +1056,8 @@
 			inset: auto 0 0;
 			z-index: var(--z-sticky);
 			display: grid;
-			grid-template-columns: 1.3fr 1fr var(--hit);
+			/* Call and Log outcome share the width, each on one line (UI audit, 23 Dec). */
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--hit);
 			gap: var(--space-2);
 			align-items: center;
 			/* Exactly the bottom menu's height, whatever the font: the call strip, the toasts and the
@@ -1070,6 +1072,7 @@
 		.pbar > :global(.btn) {
 			min-height: var(--hit);
 			padding: 0 var(--space-2);
+			white-space: nowrap;
 		}
 		.pbar :global(.btn.icon) {
 			border: 1px solid var(--control-line);

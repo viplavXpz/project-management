@@ -157,6 +157,8 @@
 {#if items.length === 0}
 	<EmptyState line={paged ? 'No more parked leads.' : 'No parked leads. Leads land here when their tries run out.'} testid="parked-empty" />
 {:else}
+	<!-- One row, bottom-aligned (UI audit 23 Dec): the selection and why the buttons are greyed at
+	     the left, the two actions at the right, each label above its control. Stacks on a phone. -->
 	<div class="bar" role="group" aria-label="With the selected leads">
 		<div class="who">
 			<label class="check">
@@ -164,27 +166,24 @@
 				Select all
 			</label>
 			{#if !none}<span class="count" aria-live="polite">{plural(picked.length)} selected</span>{/if}
+			<!-- Always taking its place: the controls must not move when the first lead is ticked. -->
+			<p class="why" id="parked-picked" aria-hidden={closeWhy ? undefined : 'true'} class:spent={!closeWhy}>{closeWhy || 'Ready.'}</p>
 		</div>
-		<div class="actions">
-			<div class="act" data-none={none ? 'true' : undefined}>
-				<div class="pick">
-					<label for="parked-to">Bring back to</label>
-					<div class="with">
-						<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: repWithMarket(r) }))]} testid="parked-to" />
-						<button type="button" class="btn" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
-					</div>
-				</div>
-				<div class="pick">
-					<label for="parked-close-as">Close as</label>
-					<div class="with">
-						<Select id="parked-close-as" bind:value={closeAs} placeholder="Choose a closed status" options={closing} testid="parked-close-as" />
-						<button type="button" class="btn quiet" aria-disabled={none || !closeAs ? 'true' : undefined} aria-describedby={none || !closeAs ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close leads</button>
-					</div>
+		<div class="act" data-none={none ? 'true' : undefined}>
+			<div class="pick">
+				<label for="parked-to">Bring back to</label>
+				<div class="with">
+					<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: repWithMarket(r) }))]} testid="parked-to" />
+					<button type="button" class="btn" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
 				</div>
 			</div>
-			<!-- Right under the two buttons, and always taking its line: the controls must not move when
-			     the first lead is ticked. -->
-			<p class="why" id="parked-picked" aria-hidden={closeWhy ? undefined : 'true'} class:spent={!closeWhy}>{closeWhy || 'Ready.'}</p>
+			<div class="pick">
+				<label for="parked-close-as">Close as</label>
+				<div class="with">
+					<Select id="parked-close-as" bind:value={closeAs} placeholder="Choose a closed status" options={closing} testid="parked-close-as" />
+					<button type="button" class="btn quiet" aria-disabled={none || !closeAs ? 'true' : undefined} aria-describedby={none || !closeAs ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close leads</button>
+				</div>
+			</div>
 		</div>
 	</div>
 
@@ -238,11 +237,14 @@
 		gap: var(--space-3) var(--space-5);
 		margin-bottom: var(--space-4);
 	}
+	/* The height of the controls beside it, so the three sit on one line. */
 	.who {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-1) var(--space-4);
 		min-height: var(--hit);
+		min-width: 0;
 	}
 	.act {
 		display: flex;
@@ -269,12 +271,6 @@
 	}
 	.with .btn {
 		white-space: nowrap;
-	}
-	/* Why the buttons are greyed, right under them. */
-	.actions {
-		display: grid;
-		justify-items: end;
-		gap: var(--space-1);
 	}
 	.outcome {
 		display: grid;
@@ -303,7 +299,6 @@
 	.why {
 		margin: 0;
 		color: var(--text-2);
-		text-align: end;
 	}
 	/* Once a lead is ticked the sentence has done its work: it keeps its line (the list below
 	   does not move up) and is not shown or read. */
@@ -320,12 +315,6 @@
 		.who {
 			flex-direction: row;
 			align-items: center;
-		}
-		.why {
-			text-align: start;
-		}
-		.actions {
-			justify-items: stretch;
 		}
 		/* Nothing ticked: the two actions are not drawn (the list comes first); ticked, they stick
 		   to the foot above the bottom bar. */

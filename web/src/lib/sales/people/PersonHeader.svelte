@@ -4,12 +4,12 @@
 	 * where a number is also made main, corrected or removed), "Add a number", the email, and the
 	 * fields that are edited in place, the time zone among them (design §6.1). Owner: lane A.
 	 */
+	import { untrack } from 'svelte';
 	import { postJson, sendJson } from '$lib/api/client';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { countryOptions } from './local-time';
 	import { numberWaitLine } from '$lib/sales/imports/apollo-fetch';
@@ -23,7 +23,7 @@
 	import CompanyPicker from './CompanyPicker.svelte';
 	import type { PersonDetail } from './types';
 
-	let { person, part = 'all', companyOpen = false }: {
+	let { person, part = 'all', companyOpen = false, onclose }: {
 		person: PersonDetail;
 		/** `contact`: the numbers and the email in a row; `main`: the lead page's header (16 Dec):
 		 *  the main number large with its menu, "+1 more number" for the others; `fields`: the
@@ -31,6 +31,8 @@
 		part?: 'all' | 'contact' | 'fields' | 'main';
 		/** The Company field opens ready to pick (the brief's "No company yet · Add one"). */
 		companyOpen?: boolean;
+		/** `fields` in the Edit dialog: Cancel, and after a save. */
+		onclose?: () => void;
 	} = $props();
 
 	// The lead's company (17 Dec: the lead page had no way to set or change it): picked from the
@@ -79,16 +81,6 @@
 	const others = $derived(person.phones.filter((p) => p.id !== main?.id));
 	let othersOpen = $state(false);
 	const countries = $derived(countryOptions(person.country));
-	let countryDraw = $state(0);
-	async function setCountry(code: string) {
-		if (!code || code === person.country) return;
-		const r = await mutator.run(() => patcher.patch({ country: code }), {
-			done: 'Country changed',
-			messages: PEOPLE_MESSAGES
-		});
-		if (r.status !== 'ok') countryDraw++;
-	}
-
 	const patcher = $derived(personPatcher(person.id, () => person.updated_at));
 	const ref = $derived({
 		id: person.id,
@@ -100,18 +92,50 @@
 		calls_from: person.calls_from
 	});
 
-	const field = (name: string) => (value: string) => patcher.patch({ [name]: value });
 	const zones = $derived(zoneOptions(person.time_zone));
-	// The time zone is chosen from the list (typing the first letters jumps there); saved on a
-	// choice. A refused change shows the zone held again.
-	let zoneDraw = $state(0);
-	async function setZone(tz: string) {
-		if (!tz || tz === person.time_zone) return;
-		const r = await mutator.run(() => patcher.patch({ time_zone: tz }), {
-			done: `Time zone set to ${tz}`,
-			messages: PEOPLE_MESSAGES
-		});
-		if (r.status !== 'ok') zoneDraw++;
+
+	// The Edit dialog's details (UI audit, 23 Dec): plain fields saved together by Save, never text
+	// that turns into a field (and on a phone into a second sheet over the first).
+	const startDraft = () => ({
+		name: person.name ?? '',
+		job_title: person.job_title ?? '',
+		email: person.email ?? '',
+		linkedin_url: person.linkedin_url ?? '',
+		location: person.location ?? '',
+		time_zone: person.time_zone ?? '',
+		country: person.country ?? '',
+		do_not_contact: !!person.do_not_contact,
+		whatsapp_opt_out: !!person.whatsapp_opt_out,
+		email_opt_out: !!person.email_opt_out
+	});
+	let draft = $state(untrack(startDraft));
+	let saved = untrack(startDraft);
+	let nameError = $state('');
+	let fieldsMessage = $state('');
+	const formId = $derived(`person-fields-${person.id}`);
+	async function saveFields(event?: SubmitEvent) {
+		event?.preventDefault();
+		if (mutator.busy) return;
+		nameError = draft.name.trim() ? '' : 'Type a name.';
+		if (nameError) return;
+		const changes: Record<string, unknown> = {};
+		for (const [k, v] of Object.entries(draft) as [keyof typeof draft, string | boolean][]) {
+			const value = typeof v === 'string' ? v.trim() : v;
+			if (value === (typeof saved[k] === 'string' ? (saved[k] as string).trim() : saved[k])) continue;
+			// A time zone or a country is chosen from the list: never sent empty.
+			if ((k === 'time_zone' || k === 'country') && !value) continue;
+			changes[k] = value;
+		}
+		if (Object.keys(changes).length === 0) {
+			onclose?.();
+			return;
+		}
+		const r = await mutator.run(() => patcher.patch(changes), { done: 'Details saved', messages: PEOPLE_MESSAGES });
+		fieldsMessage = messageOf(r);
+		if (r.status === 'ok') {
+			saved = $state.snapshot(draft);
+			onclose?.();
+		}
 	}
 
 	// The numbers: add, correct, remove, make main (design §6.1: "one marked main").
@@ -262,20 +286,21 @@
 	{/if}
 	{/if}
 	{#if part === 'all' || part === 'fields'}
-	<dl class="fields">
+	<form id={formId} class="draft" onsubmit={saveFields} novalidate></form>
+	<div class="fields">
 		<div>
-			<dt>Name</dt>
-			<dd><InlineEdit as="text" label="Name" value={person.name} save={field('name')} messages={PEOPLE_MESSAGES} testid="edit-name" /></dd>
+			<Field label="Name" error={nameError} width="full">
+				{#snippet children(a)}<input class="input" form={formId} autocomplete="off" maxlength="200" bind:value={draft.name} {...a.input} data-testid="edit-name" />{/snippet}
+			</Field>
 		</div>
 		<div>
-			<dt>Job title</dt>
-			<dd>
-				<InlineEdit as="text" label="Job title" value={person.job_title ?? ''} required={false} placeholder="Add a job title" save={field('job_title')} messages={PEOPLE_MESSAGES} testid="edit-job-title" />
-			</dd>
+			<Field label="Job title" optional width="full">
+				{#snippet children(a)}<input class="input" form={formId} autocomplete="off" maxlength="200" bind:value={draft.job_title} {...a.input} data-testid="edit-job-title" />{/snippet}
+			</Field>
 		</div>
 		<div class="company" data-testid="edit-company-row">
-			<dt id="company-dt-{person.id}">Company</dt>
-			<dd>
+			<span class="co-label" id="company-dt-{person.id}">Company</span>
+			<div class="co-value">
 				{#if !changingCompany}
 					<span class:none={!person.company_name}>{person.company_name ?? 'No company yet'}</span>
 					<button type="button" class="btn text small" onclick={startCompany} data-testid="edit-company">{person.company_name ? 'Change' : 'Add one'}</button>
@@ -296,81 +321,55 @@
 								<button type="button" class="btn text small" onclick={() => void setCompany({ company_id: null })} data-testid="edit-company-none">No company</button>
 							{/if}
 							<button type="button" class="btn quiet small" onclick={() => (changingCompany = false)}>Cancel</button>
-							<button type="submit" class="btn small" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="edit-company-save">Save company</button>
+							<button type="submit" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="edit-company-save">Save company</button>
 						</div>
 					</form>
 				{/if}
-			</dd>
+			</div>
 		</div>
 		<div>
-			<dt>Email</dt>
-			<dd>
-				<InlineEdit as="text" label="Email" value={person.email ?? ''} required={false} placeholder="Add an email" save={field('email')} messages={PEOPLE_MESSAGES} testid="edit-email" />
-			</dd>
+			<Field label="Email" optional width="full">
+				{#snippet children(a)}<input class="input" form={formId} type="email" autocomplete="off" maxlength="320" bind:value={draft.email} {...a.input} data-testid="edit-email" />{/snippet}
+			</Field>
 		</div>
 		<div>
-			<dt>LinkedIn</dt>
-			<dd>
-				<InlineEdit as="text" label="LinkedIn link" value={person.linkedin_url ?? ''} required={false} placeholder="Add a link" save={field('linkedin_url')} messages={PEOPLE_MESSAGES} />
-			</dd>
+			<Field label="LinkedIn link" optional width="full">
+				{#snippet children(a)}<input class="input" form={formId} type="url" autocomplete="off" bind:value={draft.linkedin_url} {...a.input} data-testid="edit-linkedin" />{/snippet}
+			</Field>
 		</div>
 		<div>
-			<dt>Location</dt>
-			<dd>
-				<InlineEdit as="text" label="Location" value={person.location ?? ''} required={false} placeholder="Add a location" save={field('location')} messages={PEOPLE_MESSAGES} />
-			</dd>
+			<Field label="Location" optional width="full">
+				{#snippet children(a)}<input class="input" form={formId} autocomplete="off" maxlength="200" bind:value={draft.location} {...a.input} data-testid="edit-location" />{/snippet}
+			</Field>
 		</div>
 		<div>
-			<dt>Time zone</dt>
-			<dd>
-				{#key zoneDraw}
-					<Select label="Time zone" value={person.time_zone ?? ''} options={zones} placeholder="Add a time zone" onValueChange={setZone} testid="edit-time-zone" />
-				{/key}
-			</dd>
+			<!-- Chosen from the list (typing the first letters jumps there). -->
+			<Field label="Time zone" width="full">
+				{#snippet children(a)}<Select bind:value={draft.time_zone} options={zones} placeholder="Add a time zone" testid="edit-time-zone" {...a.kit} />{/snippet}
+			</Field>
 		</div>
 		<div>
-			<dt>Country</dt>
-			<dd>
-				<!-- By its name only ("India"), chosen from the list (typing jumps there). -->
-				{#key countryDraw}
-					<Select label="Country" value={person.country ?? ''} options={countries} placeholder="Add a country" onValueChange={setCountry} testid="edit-country" />
-				{/key}
-			</dd>
+			<!-- By its name only ("India"), chosen from the list (typing jumps there). -->
+			<Field label="Country" width="full">
+				{#snippet children(a)}<Select bind:value={draft.country} options={countries} placeholder="Add a country" testid="edit-country" {...a.kit} />{/snippet}
+			</Field>
 		</div>
-	</dl>
+	</div>
 
 	<fieldset class="checks optouts" data-testid="optouts">
 		<legend>Contact</legend>
-		<label class="check"
-			><input
-				type="checkbox"
-				role="switch"
-				class="switch"
-				checked={person.do_not_contact}
-				onchange={(e) => void patcher.patch({ do_not_contact: e.currentTarget.checked })}
-				data-testid="opt-dnc"
-			/> Do not contact</label
-		>
-		{#if person.do_not_contact}<p class="dnc-note" data-testid="dnc-note">This lead will not appear in Today.</p>{/if}
-		<label class="check"
-			><input
-				type="checkbox"
-				role="switch"
-				class="switch"
-				checked={person.whatsapp_opt_out}
-				onchange={(e) => void patcher.patch({ whatsapp_opt_out: e.currentTarget.checked })}
-			/> No WhatsApp</label
-		>
-		<label class="check"
-			><input
-				type="checkbox"
-				role="switch"
-				class="switch"
-				checked={person.email_opt_out}
-				onchange={(e) => void patcher.patch({ email_opt_out: e.currentTarget.checked })}
-			/> No email</label
-		>
+		<label class="check"><input type="checkbox" role="switch" class="switch" form={formId} bind:checked={draft.do_not_contact} data-testid="opt-dnc" /> Do not contact</label>
+		{#if draft.do_not_contact}<p class="dnc-note" data-testid="dnc-note">This lead will not appear in Today.</p>{/if}
+		<label class="check"><input type="checkbox" role="switch" class="switch" form={formId} bind:checked={draft.whatsapp_opt_out} /> No WhatsApp</label>
+		<label class="check"><input type="checkbox" role="switch" class="switch" form={formId} bind:checked={draft.email_opt_out} /> No email</label>
 	</fieldset>
+	{#if part === 'fields'}
+		<FormMessage message={fieldsMessage} />
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => onclose?.()} data-testid="edit-cancel">Cancel</button>
+			<button type="submit" form={formId} class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="edit-save">Save details</button>
+		</div>
+	{/if}
 	{/if}
 </div>
 
@@ -482,28 +481,34 @@
 		margin: 0;
 		color: var(--text-2);
 	}
+	.draft {
+		display: none;
+	}
 	.fields {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-		gap: var(--space-3) var(--space-6);
+		gap: var(--space-4) var(--space-5);
 		margin: 0;
 	}
 	.fields > div {
 		min-width: 0;
 	}
-	dt {
+	.company {
+		display: grid;
+		gap: var(--space-1);
+		align-content: start;
+	}
+	.co-label {
 		font: var(--t-label);
 		color: var(--text-2);
 	}
-	dd {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-	.company dd {
+	.co-value {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
+		min-height: var(--hit);
 		gap: var(--space-1) var(--space-2);
+		overflow-wrap: anywhere;
 	}
 	.co-form {
 		display: grid;

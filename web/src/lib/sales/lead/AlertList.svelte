@@ -63,4 +63,18 @@
 		flex: 1;
 		min-width: 0;
 	}
+	/* A phone: the sentence keeps the width, its button under it (UI audit, 23 Dec: one word a line
+	   beside the button). */
+	@media (max-width: 767px) {
+		.notice {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			gap: var(--space-2) var(--space-3);
+			padding-block: var(--space-3);
+		}
+		.notice > :global(a) {
+			grid-column: 2;
+			justify-self: start;
+		}
+	}
 </style>

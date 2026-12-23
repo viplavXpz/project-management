@@ -5,7 +5,7 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Status from '$lib/ui/Status.svelte';
-	import { addedNobody, n, nothingAddedReason } from './counts';
+	import { addedNobody, n } from './counts';
 	import type { ImportView } from './types';
 
 	let { imports }: { imports: ImportView[] } = $props();
@@ -14,8 +14,9 @@
 
 	function detail(i: ImportView): string {
 		const bits = [i.source === 'apollo' ? 'Apollo' : (i.file_name ?? 'File'), day(i.created_at)];
-		bits.push(`${n(i.created)} added`);
-		if (addedNobody(i)) bits.push(`nothing added: ${nothingAddedReason(i)}`);
+		// Nothing added: the status says so and the import's own page says why. The reason here ran
+		// five lines tall in the narrow middle column (UI audit 23 Dec).
+		if (!addedNobody(i)) bits.push(`${n(i.created)} added`);
 		if (i.review_open) bits.push(`${n(i.review_open)} to review`);
 		return bits.join(', ');
 	}

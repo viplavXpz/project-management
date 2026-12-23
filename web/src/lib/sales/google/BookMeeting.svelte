@@ -251,7 +251,7 @@
 			</div>
 		</div>
 	{:else if google && google.state !== 'connected'}
-		<ConnectGoogle status={google} returnTo={page.url.pathname} compact />
+		<ConnectGoogle status={google} returnTo={page.url.pathname} compact oncancel={() => (open = false)} />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
 			{#if optedOut}

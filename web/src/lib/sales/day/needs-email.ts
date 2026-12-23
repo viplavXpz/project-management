@@ -44,15 +44,21 @@ const KEY = 'xp.needs-email';
  *  (plan, 23 Dec): the list ("Show") and a fold hold on the page they were made on only, and any
  *  choice made on another day is forgotten. The open list held across pages stood over the lead
  *  page's own work (UI review, 23 Dec), so the next page shows the one line again. */
-export function modeFor(stored: string | null, day: string, path: string): Mode {
-	if (!stored) return 'card';
+export function modeFor(stored: string | null, day: string, path: string, start: Mode = 'card'): Mode {
+	if (!stored) return start;
 	try {
 		const v = JSON.parse(stored) as { day?: unknown; mode?: unknown; path?: unknown };
-		if (v.day !== day || v.path !== path) return 'card';
-		return v.mode === 'open' || v.mode === 'folded' ? v.mode : 'card';
+		if (v.day !== day || v.path !== path) return start;
+		return v.mode === 'open' || v.mode === 'folded' || v.mode === 'card' ? v.mode : start;
 	} catch {
-		return 'card';
+		return start;
 	}
+}
+
+/** How the card starts where nothing was chosen: on a phone the small pill (UI audit, 23 Dec: the
+ *  one-line card lay over a row and its Call button all the time), elsewhere the one line. */
+export function startMode(phone: boolean): Mode {
+	return phone ? 'folded' : 'card';
 }
 
 /** The value kept in the session for `mode` on `day` and page `path`. */
@@ -61,11 +67,11 @@ export function stored(mode: Mode, day: string, path: string): string {
 }
 
 /** Read the session's choice (none in a private window or when storage is blocked). */
-export function readMode(day: string, path: string): Mode {
+export function readMode(day: string, path: string, start: Mode = 'card'): Mode {
 	try {
-		return modeFor(sessionStorage.getItem(KEY), day, path);
+		return modeFor(sessionStorage.getItem(KEY), day, path, start);
 	} catch {
-		return 'card';
+		return start;
 	}
 }
 

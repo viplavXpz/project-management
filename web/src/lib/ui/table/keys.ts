@@ -97,5 +97,11 @@ export function keysLine(o: { editable: boolean; selectable: boolean; rowNoun: s
 		: `Arrows move. Enter or Ctrl+Enter opens the ${o.rowNoun}.${tick}${act}`;
 }
 
+/** The hint's one short line (UI audit, 23 Dec: the whole sentence took two lines and pushed the
+ *  table down); the whole of `keysLine` is a press away. */
+export function keysShort(o: { editable: boolean; rowNoun: string }): string {
+	return o.editable ? `Keys: arrows move, Enter changes a cell, Ctrl+Enter opens the ${o.rowNoun}.` : `Keys: arrows move, Enter opens the ${o.rowNoun}.`;
+}
+
 /** Shown while it has been seen fewer than `HINT_TIMES` times and was not put away. */
 export const hintWanted = (seen: number, dismissed: boolean): boolean => !dismissed && seen < HINT_TIMES;

@@ -65,10 +65,10 @@
 
 <section class="start" aria-labelledby="start-h">
 	<h2 id="start-h">Bring in a list</h2>
-	<!-- Two plain choices, not large discs. -->
+	<!-- Two plain choices, the kit's one chip (`.btn.quiet.choice`), as on Companies and the Inbox. -->
 	<div class="source" role="group" aria-label="Where the list comes from">
-		<button type="button" class="src" aria-pressed={source === 'file'} onclick={() => (source = 'file')}>A spreadsheet (.csv or .xlsx)</button>
-		<button type="button" class="src" aria-pressed={source === 'apollo'} onclick={() => (source = 'apollo')}>An Apollo list</button>
+		<button type="button" class="btn quiet choice" aria-pressed={source === 'file'} onclick={() => (source = 'file')}>A spreadsheet (.csv or .xlsx)</button>
+		<button type="button" class="btn quiet choice" aria-pressed={source === 'apollo'} onclick={() => (source = 'apollo')}>An Apollo list</button>
 	</div>
 
 	{#if source === 'file'}
@@ -138,25 +138,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
-	}
-	.src {
-		min-height: var(--hit);
-		padding: 0 var(--space-4);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-round);
-		background: none;
-		color: var(--text-2);
-		font: var(--t-label);
-		cursor: pointer;
-	}
-	.src[aria-pressed='true'] {
-		background: var(--surface-3);
-		border-color: var(--control-line);
-		color: var(--text-strong);
-	}
-	.src:focus-visible {
-		outline: 2px solid var(--focus);
-		outline-offset: 2px;
 	}
 	.drop {
 		display: flex;

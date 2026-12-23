@@ -56,7 +56,9 @@
 		{ label: 'People called', value: String(now.people_called), help: 'Different leads called, answered or not' },
 		{ label: 'Leads reached', value: String(now.people_reached) },
 		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
-		{ label: 'Connect rate', value: share(now.reachable, now.calls), help: 'Calls not ending NC out of all calls' },
+		// Not "Connect rate" (UI audit 23 Dec): beside "Connected Calls" in the report it read as the
+		// answered calls. It is the calls whose number worked at all, answered or not.
+		{ label: 'Number worked', value: share(now.reachable, now.calls), help: 'Calls to a number that worked, answered or not, out of all calls. A call marked Not contactable does not count' },
 		{ label: 'Talk time', value: duration(now.talk_s) },
 		{ label: 'Average talk', value: now.timed ? duration(Math.round(now.talk_s / now.timed)) : '–', help: 'Per answered call with a recorded length' }
 	]);
@@ -101,13 +103,15 @@
 	{#each PERIODS as p (p.value)}
 		<button type="button" class="btn quiet small choice" aria-pressed={period === p.value} onclick={() => ondays({ period: p.value })}>{p.label}</button>
 	{/each}
-	<DateRangePicker
-		bind:value={range}
-		label="Chosen dates"
-		max={numbers.today}
-		today={numbers.today}
-		onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
-	/>
+	<div class="range">
+		<DateRangePicker
+			bind:value={range}
+			label="Chosen dates"
+			max={numbers.today}
+			today={numbers.today}
+			onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
+		/>
+	</div>
 </div>
 
 <section aria-labelledby="calling-head">
@@ -252,12 +256,19 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
+	/* Inside the read width like the rest of the page (UI audit 23 Dec: the picker ran to the
+	   window's edge). */
 	.periods {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
+		max-width: var(--read);
 		margin-bottom: var(--space-5);
+	}
+	.range {
+		flex: 1 1 16rem;
+		min-width: 0;
 	}
 	.stats {
 		display: grid;
