@@ -22,7 +22,7 @@ export function countsSentence(c: Pick<Counts, 'new' | 'repeats' | 'no_number' |
 /** What a finished (or running) import did, for the progress page. */
 export function resultLines(v: Pick<ImportView, 'created' | 'merged' | 'skipped_no_number' | 'skipped_other' | 'review_open'>): string[] {
 	const out = [`${n(v.created)} added`, `${n(v.merged)} already here and updated`];
-	if (v.skipped_no_number) out.push(`Skipped, no mobile: ${n(v.skipped_no_number)}`);
+	// "Skipped, no mobile: N" is the server's summary line, with its reason (said once, 23 Dec).
 	if (v.skipped_other) out.push(`${n(v.skipped_other)} left out`);
 	if (v.review_open) out.push(`${n(v.review_open)} waiting for you`);
 	return out;

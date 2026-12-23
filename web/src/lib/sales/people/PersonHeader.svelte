@@ -16,7 +16,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { personPatcher } from './api';
 	import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
-	import { hiddenLine, numberEditItems, removeBody, zoneOptions } from './numbers';
+	import { HIDDEN_WHY, hiddenLine, numberEditItems, removeBody, zoneOptions } from './numbers';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { groupNumber } from './brief';
 	import PhoneMenu from './PhoneMenu.svelte';
@@ -232,10 +232,10 @@
 					</div>
 				</Popover>
 			{/if}
+			{#if hiddenLine(person.hidden_phones)}
+				<span class="hidden-note" title={HIDDEN_WHY} data-testid="hidden-numbers">{hiddenLine(person.hidden_phones)}<span class="sr-only">. {HIDDEN_WHY}</span></span>
+			{/if}
 		</div>
-		{#if hiddenLine(person.hidden_phones)}
-			<p class="apollo" data-testid="hidden-numbers">{hiddenLine(person.hidden_phones)}</p>
-		{/if}
 		{#if numberWaitLine(person.apollo_number)}
 			<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
 		{/if}
@@ -255,7 +255,7 @@
 	</div>
 
 	{#if hiddenLine(person.hidden_phones)}
-		<p class="apollo" data-testid="hidden-numbers">{hiddenLine(person.hidden_phones)}</p>
+		<p class="apollo" title={HIDDEN_WHY} data-testid="hidden-numbers">{hiddenLine(person.hidden_phones)}<span class="sr-only">. {HIDDEN_WHY}</span></p>
 	{/if}
 	{#if numberWaitLine(person.apollo_number)}
 		<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
@@ -447,6 +447,12 @@
 	}
 	.main-only .apollo {
 		font: var(--t-tiny);
+	}
+	/* Short and on one line, so it never squeezes the name beside it (UI review, 23 Dec). */
+	.hidden-note {
+		color: var(--text-2);
+		font: var(--t-tiny);
+		white-space: nowrap;
 	}
 	@media (max-width: 767px) {
 		.head.main-only {

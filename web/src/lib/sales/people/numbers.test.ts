@@ -11,8 +11,8 @@ describe('numbers we hide (the owner, 23 Dec)', () => {
 	it('the_line_under_the_numbers_counts_them', () => {
 		expect(hiddenLine(0)).toBe('');
 		expect(hiddenLine(undefined)).toBe('');
-		expect(hiddenLine(1)).toBe('1 landline or office number is hidden: it cannot be called.');
-		expect(hiddenLine(2)).toBe('2 landline or office numbers are hidden: they cannot be called.');
+		expect(hiddenLine(1)).toBe('1 office number hidden');
+		expect(hiddenLine(2)).toBe('2 office numbers hidden');
 	});
 
 	it('removing_the_last_number_says_the_lead_closes', () => {

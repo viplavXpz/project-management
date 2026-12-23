@@ -16,14 +16,16 @@ export function numberEditItems(
 	];
 }
 
-/** Under the numbers, when the lead has numbers we hide (the owner, 23 Dec): landlines,
- *  toll-free and company numbers are kept so the lead is found by them, never shown or called. */
+/** Beside the numbers, when the lead has numbers we hide (the owner, 23 Dec): landlines,
+ *  toll-free and company numbers are kept so the lead is found by them, never shown or called.
+ *  Short, so it never squeezes the name ([`HIDDEN_WHY`] is its tooltip). */
 export function hiddenLine(hidden: number | null | undefined): string {
 	if (!hidden) return '';
-	return hidden === 1
-		? '1 landline or office number is hidden: it cannot be called.'
-		: `${hidden} landline or office numbers are hidden: they cannot be called.`;
+	return hidden === 1 ? '1 office number hidden' : `${hidden} office numbers hidden`;
 }
+
+/** Why they are hidden, in full. */
+export const HIDDEN_WHY = 'Landline, toll-free and company numbers are hidden: they cannot be called.';
 
 /** Where the lead stands, for what removing a number does to it. */
 export interface RemoveContext {

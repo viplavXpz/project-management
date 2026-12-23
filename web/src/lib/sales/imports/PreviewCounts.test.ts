@@ -17,7 +17,6 @@ describe('what a preview says', () => {
 		).toEqual([
 			'1,240 added',
 			'0 already here and updated',
-			'Skipped, no mobile: 31',
 			'12 waiting for you'
 		]);
 		expect(

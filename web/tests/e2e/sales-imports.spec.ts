@@ -68,7 +68,8 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	await expect(page).toHaveURL(/\/sales\/imports\/[0-9a-f-]{36}$/);
 	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
 	await expect(page.getByTestId('import-results')).toContainText('25 added');
-	await expect(page.getByTestId('import-results')).toContainText('Skipped, no mobile: 3');
+	await expect(page.getByTestId('import-summary')).toContainText('Skipped, no mobile: 3');
+	await expect(page.getByTestId('import-results')).not.toContainText('no mobile');
 	await expect(page.getByTestId('import-results')).toContainText('1 waiting for you');
 	await expect(page.getByTestId('import-summary')).toContainText('1 row repeated someone earlier in this file');
 	await expect(page.getByTestId('import-person').first()).toBeVisible();
