@@ -607,3 +607,150 @@ async fn the_people_list_filters_on_needs_email(pool: PgPool) {
         ["Chitra Nair", "Dev Patel", "Esha Menon"]
     );
 }
+
+/// (bounced, won't share) of a lead.
+async fn flags(h: &Harness, p: SalesPersonId) -> (bool, bool) {
+    sqlx::query_as(
+        "select email_bounced, email_wont_share_at is not null from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn mark_wont_share(h: &Harness, p: SalesPersonId) {
+    sqlx::query("update app.sales_people set email_wont_share_at = now() where id = $1")
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+}
+
+/// Review of 23 Dec: a rep who types an address confirms it, so the same address that bounced,
+/// typed again on the card, is no longer bounced and the lead leaves the card.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_bounced_address_typed_on_the_card_is_confirmed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_without_number(&h, &w, w.rep_a, "Anita Rao", "CB").await;
+    set_email(&h, p, Some("anita@example.test"), true).await;
+    let (_, l) = send(&h, w.rep_a, Method::GET, "/api/sales/me/needs-email", None).await;
+    assert_eq!(l["total"], 1, "{l}");
+    let (st, b) = post(
+        &h,
+        w.rep_a,
+        format!("/api/sales/people/{p}/email"),
+        json!({ "email": "Anita@Example.test" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(flags(&h, p).await, (false, false));
+    let (_, l) = send(&h, w.rep_a, Method::GET, "/api/sales/me/needs-email", None).await;
+    assert_eq!(l["total"], 0, "{l}");
+}
+
+/// The same address, typed again in the outcome form: the wrap-up saves, and the bounce and the
+/// "won't share" are gone.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_bounced_address_typed_in_the_wrap_up_is_confirmed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead(&h, &w, "Anita Rao", "CB").await;
+    set_email(&h, p, Some("anita@example.test"), true).await;
+    mark_wont_share(&h, p).await;
+    let (st, b) = post(
+        &h,
+        w.rep_a,
+        format!("/api/sales/people/{p}/wrap-up"),
+        json!({ "source": "phone", "connected": true,
+                "status": { "code": "MB", "follow_up_on": FAR, "email": "anita@example.test" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(row(&h, p).await.0, "MB");
+    assert_eq!(flags(&h, p).await, (false, false));
+}
+
+/// The lead page's inline edit, with the address it already has: confirmed too.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_bounced_address_saved_on_the_lead_page_is_confirmed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_without_number(&h, &w, w.rep_a, "Anita Rao", "CB").await;
+    set_email(&h, p, Some("anita@example.test"), true).await;
+    mark_wont_share(&h, p).await;
+    let (_, d) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{p}"),
+        None,
+    )
+    .await;
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::PATCH,
+        &format!("/api/sales/people/{p}"),
+        Some(json!({ "updated_at": d["updated_at"], "email": "anita@example.test" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(flags(&h, p).await, (false, false));
+    // Another field saved alone leaves a bounce as it is.
+    set_email(&h, p, Some("anita@example.test"), true).await;
+    let (_, d) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{p}"),
+        None,
+    )
+    .await;
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::PATCH,
+        &format!("/api/sales/people/{p}"),
+        Some(json!({ "updated_at": d["updated_at"], "job_title": "Head of brand" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert!(flags(&h, p).await.0, "still bounced");
+}
+
+/// "Won't share" only where the reminder applies: a lead with a working email, or at a status the
+/// card does not cover, or closed, answers 409 `not_needed` and nothing is written.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn wont_share_is_refused_where_no_email_is_needed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let has = lead_without_number(&h, &w, w.rep_a, "Anita Rao", "CB").await;
+    set_email(&h, has, Some("anita@example.test"), false).await;
+    let unknown = lead_without_number(&h, &w, w.rep_a, "Bharat Das", "UNKNOWN").await;
+    for p in [has, unknown] {
+        let (st, b) = post(
+            &h,
+            w.rep_a,
+            format!("/api/sales/people/{p}/email-wont-share"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            (st, b["code"].as_str()),
+            (StatusCode::CONFLICT, Some("not_needed")),
+            "{b}"
+        );
+        assert!(b["message"].is_string(), "{b}");
+        assert_eq!(row(&h, p).await.3, 0, "no history entry");
+        assert!(!flags(&h, p).await.1, "not marked");
+    }
+    // Where it applies (a bounced address at a call-back), it is taken.
+    set_email(&h, has, Some("anita@example.test"), true).await;
+    let (st, b) = post(
+        &h,
+        w.rep_a,
+        format!("/api/sales/people/{has}/email-wont-share"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(row(&h, has).await.3, 1);
+}

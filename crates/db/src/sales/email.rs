@@ -93,8 +93,9 @@ pub async fn missing_for(
 
 /// Save a cleaned email (see `clean_email`) to the lead, as the lead page's email edit does: the
 /// field is marked edited by hand (an import never writes over it), and the reminder's state goes
-/// with it: a new email is not bounced, and "won't share" is cleared. `Ok(false)` when the person
-/// is not there for the caller.
+/// with it: the email is not bounced, and "won't share" is cleared. A rep typing an address
+/// confirms it (23 Dec review): the same address that bounced, typed again, is no longer bounced.
+/// `Ok(false)` when the person is not there for the caller.
 pub async fn save_email(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -103,8 +104,7 @@ pub async fn save_email(
 ) -> Result<bool, sqlx::Error> {
     let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "update app.sales_people set \
-           email_bounced = case when email is distinct from $2::public.citext then false \
-                                else email_bounced end, \
+           email_bounced = false, \
            hand_edited = case when email is distinct from $2::public.citext \
                               then array(select distinct f from unnest(hand_edited || '{email}'::text[]) f order by f) \
                               else hand_edited end, \
@@ -123,27 +123,42 @@ pub async fn save_email(
     Ok(true)
 }
 
+/// What "Client won't share an email" did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WontShare {
+    /// Marked now, or already marked before.
+    Done,
+    /// The person is not there for the caller.
+    NotFound,
+    /// The lead does not need an email (it has one, or is not at a status the reminder covers,
+    /// or is closed): nothing is written (`409 not_needed`).
+    NotNeeded,
+}
+
 /// "Client won't share an email": the reminder stops for this lead, with a history entry. Adding an
-/// email later clears it. `Ok(false)` when the person is not there for the caller; already said is
-/// `Ok(true)` with nothing written again.
+/// email later clears it. Only where the reminder applies ([`NEEDS_EMAIL_SQL`]); already said is
+/// [`WontShare::Done`] with nothing written again.
 pub async fn wont_share(
     conn: &mut PgConnection,
     actor: UserId,
     person: SalesPersonId,
     now: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
-    let row: Option<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(
-        "select studio_id, owner_id, email_wont_share_at is not null \
-         from app.sales_people where id = $1 for update",
-    )
+) -> Result<WontShare, sqlx::Error> {
+    let row: Option<(Uuid, Option<Uuid>, bool, bool)> = sqlx::query_as(&format!(
+        "select p.studio_id, p.owner_id, p.email_wont_share_at is not null, {NEEDS_EMAIL_SQL} \
+         from app.sales_people p where p.id = $1 for update"
+    ))
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((studio, owner, already)) = row else {
-        return Ok(false);
+    let Some((studio, owner, already, needs)) = row else {
+        return Ok(WontShare::NotFound);
     };
     if already {
-        return Ok(true);
+        return Ok(WontShare::Done);
+    }
+    if !needs {
+        return Ok(WontShare::NotNeeded);
     }
     sqlx::query(
         "update app.sales_people set email_wont_share_at = $2, updated_at = $2 where id = $1",
@@ -168,7 +183,7 @@ pub async fn wont_share(
     )
     .await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
-    Ok(true)
+    Ok(WontShare::Done)
 }
 
 /// One lead of the reminder.

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::SalesUser;
-use super::people::{Fail, json_body, not_found, unprocessable_msg};
+use super::people::{Fail, coded_msg, json_body, not_found, unprocessable_msg};
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -132,7 +132,8 @@ async fn add_email(
     params(("id" = Uuid, Path)),
     responses(
         (status = 204, description = "recorded on the lead's history; the reminder stops for it until an email is added"),
-        (status = 404)
+        (status = 404),
+        (status = 409, description = "not_needed (with `message`): the lead has an email, or is not at a status the reminder covers; nothing is written")
     )
 )]
 async fn wont_share(
@@ -145,12 +146,15 @@ async fn wont_share(
         dbe::wont_share(c, p.user_id, SalesPersonId(id), now).await
     })
     .await?;
-    if done {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(not_found())
+    match done {
+        dbe::WontShare::Done => Ok(StatusCode::NO_CONTENT),
+        dbe::WontShare::NotFound => Err(not_found()),
+        dbe::WontShare::NotNeeded => Err(coded_msg(StatusCode::CONFLICT, "not_needed", NOT_NEEDED)),
     }
 }
+
+/// The sentence of `409 not_needed`.
+const NOT_NEEDED: &str = "This lead no longer needs an email. Reload to see it as it is now.";
 
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
