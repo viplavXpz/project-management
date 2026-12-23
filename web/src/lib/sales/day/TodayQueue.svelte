@@ -416,8 +416,9 @@
 	.prow.held .who {
 		color: var(--text-2);
 	}
-	/* The name, its status beside it, and the date at the right, on one line: a long name, then a
-	   long status, is cut with "…" before the date gives way (the row stays two short lines). */
+	/* The name, its status beside it, and the date at the right, on one line (the row stays two
+	   short lines). Short of room the status is cut first ("Future pr…"), then the name; the date
+	   never gives way. */
 	.line1 {
 		grid-area: one;
 		display: flex;
@@ -437,8 +438,8 @@
 	}
 	.pstatus {
 		display: inline-flex;
-		flex: 0 1 auto;
-		min-width: 0;
+		flex: 0 1000 auto;
+		min-width: 4.5em;
 		max-width: 50%;
 	}
 	/* The table's name cell: the name (the link), and under it why the lead is listed, small and
