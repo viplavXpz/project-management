@@ -590,14 +590,26 @@ async fn make_numbers(
         let mut cuts: Vec<db_numbers::Cut> = Vec::new();
         for (cut, _) in &split {
             match cuts.iter_mut().find(|x| x.key == cut.key) {
-                Some(x) => {
-                    x.counts.add(&cut.counts);
-                    x.people = match (x.people, cut.people) {
-                        (Some(a), Some(b)) => Some(a + b),
-                        (a, b) => a.or(b),
-                    };
-                }
+                Some(x) => x.counts.add(&cut.counts),
                 None => cuts.push(cut.clone()),
+            }
+        }
+        // By list, a line's people are the whole list's (of the market asked for, if one), not
+        // only those of the markets that had calls; the sections keep their own market's.
+        if r.by == By::List {
+            let ids: Vec<Uuid> = cuts.iter().filter_map(|x| x.key.parse().ok()).collect();
+            let counts: Vec<(Uuid, i64)> = sqlx::query_as(
+                "select list_id, count(*) from app.sales_people \
+                 where list_id = any($1) and ($2::text is null or market = $2) group by list_id",
+            )
+            .bind(&ids)
+            .bind(r.market.map(domain::sales::market::Market::as_str))
+            .fetch_all(&mut *c)
+            .await?;
+            for x in &mut cuts {
+                if let Ok(id) = x.key.parse::<Uuid>() {
+                    x.people = Some(counts.iter().find(|(l, _)| *l == id).map_or(0, |(_, n)| *n));
+                }
             }
         }
         // By rep, everyone who takes leads is listed, with zeros when they made no calls (UX

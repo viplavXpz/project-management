@@ -2139,7 +2139,7 @@ async fn a_markets_numbers_are_its_leads_whoever_works_them(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn leads_lead_preferences_leave_out_are_not_fresh_leads_for_the_market(pool: PgPool) {
+async fn leads_lead_preferences_leave_out_do_not_make_the_market_empty(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     two_markets(&h, &w).await;
@@ -2172,11 +2172,18 @@ async fn leads_lead_preferences_leave_out_are_not_fresh_leads_for_the_market(poo
     h.clock.set(noon_utc());
     run_jobs(&h).await;
     assert!(owned_names(&h, w.rep_b).await.is_empty());
+    // The market is not out of fresh leads: her preferences only leave them out (review round
+    // 3: no "none left", no notice to the sales manager).
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
-    assert_eq!(
-        today["none_left"], "No fresh International leads left",
-        "{today}"
-    );
+    assert_eq!(today["none_left"], Value::Null, "{today}");
+    let notices: i64 = sqlx::query_scalar(
+        "select count(*) from app.notifications where event = 'sales_market_empty' \
+         and title like 'No fresh International%'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(notices, 0);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -2979,4 +2986,160 @@ async fn every_team_view_of_the_numbers_is_split_by_market(pool: PgPool) {
     )
     .await;
     assert_eq!(mine["sections"], json!([]), "{mine}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review round 3 (23 Dec 2026)
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_change_of_market_takes_out_the_old_markets_lead_preferences(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let day = |market: &str| {
+        json!({
+            "day": { "target": 3, "working_days": [1, 2, 3, 4, 5, 6, 7], "time_zone": "Europe/London" },
+            "takes": { "countries": ["IN"] },
+            "away": [],
+            "market": market,
+        })
+    };
+    let path = format!("/api/sales/reps/{}/day", w.rep_a);
+    let (st, b) = send(&h, Method::PUT, &path, w.lead, Some(day("india"))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let uk = list_of(&h, &w, "Apollo UK", "international").await;
+    for i in 0..4 {
+        lead(
+            &h,
+            &w,
+            &format!("UK {i}"),
+            Some(uk),
+            Some("GB"),
+            Some(&format!("+44740012520{i}")),
+            None,
+        )
+        .await;
+    }
+    // Ravi moves to International, his "India only" sent back as it was: it is taken out.
+    let (st, b) = send(&h, Method::PUT, &path, w.lead, Some(day("international"))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["takes"]["countries"], json!([]), "{b}");
+    assert_eq!(
+        b["preferences_dropped"],
+        json!({ "countries": ["IN"], "list_ids": [] }),
+        "{b}"
+    );
+    h.clock.set(noon_utc());
+    run_jobs(&h).await;
+    assert_eq!(owned_names(&h, w.rep_a).await, ["UK 0", "UK 1", "UK 2"]);
+    let empty: Option<Value> =
+        sqlx::query_scalar("select value from app.sales_settings where key = 'day.market_empty'")
+            .fetch_optional(&h.db.admin)
+            .await
+            .unwrap();
+    assert!(
+        empty.as_ref().is_none_or(|v| v["international"].is_null()),
+        "{empty:?}"
+    );
+    let notices: i64 = sqlx::query_scalar(
+        "select count(*) from app.notifications where event = 'sales_market_empty' \
+         and title like 'No fresh International%'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(notices, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_hand_over_takes_to_or_by_market_not_both(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/reps/{}/hand-over", w.rep_a),
+        w.lead,
+        Some(json!({ "to": [w.lead], "by_market": { "international": [w.rep_b] } })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("invalid")),
+        "{b}"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lists_team_line_counts_all_its_people(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    // One list, an India lead (called) and an International one (never called).
+    let ira = lead(
+        &h,
+        &w,
+        "Ira",
+        Some(w.list_hot),
+        Some("IN"),
+        Some("+919800002701"),
+        Some(w.rep_a),
+    )
+    .await;
+    let tom = lead(
+        &h,
+        &w,
+        "Tom",
+        Some(w.list_hot),
+        Some("GB"),
+        Some("+447400125301"),
+        Some(w.rep_b),
+    )
+    .await;
+    sqlx::query("update app.sales_people set market = 'international' where id = $1")
+        .bind(tom.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(
+        &mut c,
+        ira,
+        w.rep_a,
+        "answered",
+        noon_utc() - chrono::Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    let (st, n) = send(
+        &h,
+        Method::GET,
+        "/api/sales/numbers?by=list&from=2026-12-21&to=2026-12-21",
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{n}");
+    let hot = n["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == json!(w.list_hot.to_string()))
+        .unwrap_or_else(|| panic!("{n}"))
+        .clone();
+    // Per 100 people of the list: one pick-up over its two people (the whole list).
+    assert_eq!(
+        hot["per_100_people"]["pickups"], 50.0,
+        "the whole list: {n}"
+    );
+    let india = &n["sections"][0];
+    assert_eq!(india["market"], "india");
+    // India's part: one pick-up over its one India person.
+    assert_eq!(
+        india["rows"][0]["per_100_people"]["pickups"], 100.0,
+        "India's of the list: {n}"
+    );
 }

@@ -614,24 +614,32 @@ async fn put_reminders(
     schedule.check().map_err(|e| unprocessable(e.code()))?;
     let now = state.clock.now();
     let out = with_user(&state.db, p.user_id, async |c| {
-        // The templates the schedule uses now (as the settings show them) are not checked
-        // again; only a newly chosen one is.
-        let before = reminders_of(c, p.studio_id).await?;
-        let kept: Vec<Uuid> = before
+        // Each reminder's template must exist; one that is on and goes by email must be for both
+        // markets (22 Dec 2026), its own or, with none chosen, the usual "Meeting reminder". A
+        // template the saved schedule already names for such a reminder is not checked again.
+        let saved = db::sales::settings::get::<ScheduleKey>(c, p.studio_id).await?;
+        let kept: Vec<Uuid> = saved
             .reminders
             .iter()
+            .filter(|r| r.on && r.email)
             .filter_map(|r| r.email_template_id)
             .collect();
-        for id in schedule
-            .reminders
-            .iter()
-            .filter_map(|r| r.email_template_id)
-            .filter(|id| !kept.contains(id))
-        {
-            let Some(t) = db::sales::google::templates::get(c, id).await? else {
-                return Err(unprocessable("unknown_template"));
+        let usual = db::sales::google::templates::list(c, false)
+            .await?
+            .into_iter()
+            .find(|t| t.name == EMAIL_TEMPLATE_NAME);
+        for r in &schedule.reminders {
+            let t = match r.email_template_id {
+                Some(id) => match db::sales::google::templates::get(c, id).await? {
+                    Some(t) => Some(t),
+                    None => return Err(unprocessable("unknown_template")),
+                },
+                None => usual.clone(),
             };
-            // Reminders go to leads of both markets (22 Dec 2026).
+            let Some(t) = t else { continue };
+            if !(r.on && r.email) || kept.contains(&t.id) {
+                continue;
+            }
             if TemplateMarket::parse(&t.market).unwrap_or_default() != TemplateMarket::Both {
                 return Err(unprocessable("template_must_be_both"));
             }

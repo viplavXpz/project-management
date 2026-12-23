@@ -1697,9 +1697,11 @@ async fn save_templates(
             .iter()
             .find(|t| t.name == domain::sales::reminders::EMAIL_TEMPLATE_NAME)
             .map(|t| t.id);
+        // In use: a reminder that is on and goes by email.
         let in_use: Vec<Uuid> = schedule
             .reminders
             .iter()
+            .filter(|r| r.on && r.email)
             .filter_map(|r| r.email_template_id.or(usual))
             .collect();
         for t in &body.templates {

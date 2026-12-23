@@ -1297,3 +1297,53 @@ async fn reminder_and_follow_up_templates_must_be_for_both_markets(pool: PgPool)
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await["error"], "template_must_be_both");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_template_counts_as_in_use_only_while_its_channel_is_on(pool: PgPool) {
+    let r = booked(pool).await;
+    let lead = r.g.h.session_for(r.g.w.lead).await;
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_email_templates where name = 'Meeting reminder'",
+    )
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    let narrow = |market: &str| {
+        json!({ "templates": [{ "id": id, "name": "Meeting reminder", "subject": "Our meeting",
+                                "body": "Hi", "market": market }] })
+    };
+    // Every reminder goes by email: the template stays for both markets.
+    let res =
+        r.g.req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(narrow("india")),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "template_in_use");
+    // Email switched off on the one reminder: it may be narrowed.
+    let off = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                       "whatsapp": true, "email": false, "on": true }]);
+    let (status, body) = put_schedule(&r.g, &lead, off).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let res =
+        r.g.req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(narrow("india")),
+        )
+        .await;
+    let st = res.status();
+    assert_eq!(st, StatusCode::OK, "{}", body_json(res).await);
+    // A reminder by email with no template chosen falls back to it: refused.
+    let usual = json!([{ "id": "two-days", "when": { "unit": "days", "days": 2, "time": "11:00" },
+                         "whatsapp": false, "email": true, "on": true, "email_template_id": null }]);
+    let (status, body) = put_schedule(&r.g, &lead, usual).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "template_must_be_both", "{body}");
+}

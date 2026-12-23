@@ -869,9 +869,17 @@ async fn templates_put(
     let out = with_user(&state.db, p.user_id, async |c| {
         // A template a setting sends to every lead stays for both markets (22 Dec 2026).
         let current = templates::list(c, false).await?;
+        // In use: the follow-up template (when one is chosen), and the reminders' own while a
+        // reminder that is on goes on WhatsApp.
         let follow = settings::get::<WhatsAppFollowUpKey>(c, p.studio_id)
             .await?
             .template;
+        let follow = follow.trim();
+        let reminders_on = settings::get::<domain::sales::reminders::ScheduleKey>(c, p.studio_id)
+            .await?
+            .reminders
+            .iter()
+            .any(|r| r.on && r.whatsapp);
         for t in new.iter().filter(|t| t.market != "both") {
             let changed = current
                 .iter()
@@ -880,14 +888,15 @@ async fn templates_put(
             if !changed {
                 continue;
             }
-            if t.name == follow {
+            if !follow.is_empty() && t.name == follow {
                 return Err(super::markets::template_in_use("follow_up"));
             }
-            if [
-                domain::sales::reminders::WA_TEMPLATE,
-                domain::sales::reminders::WA_TEMPLATE_NO_LINK,
-            ]
-            .contains(&t.name.as_str())
+            if reminders_on
+                && [
+                    domain::sales::reminders::WA_TEMPLATE,
+                    domain::sales::reminders::WA_TEMPLATE_NO_LINK,
+                ]
+                .contains(&t.name.as_str())
             {
                 return Err(super::markets::template_in_use("meeting_reminders"));
             }
