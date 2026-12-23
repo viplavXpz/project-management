@@ -78,8 +78,9 @@ async fn days_of(conn: &mut PgConnection) -> Result<Days, sqlx::Error> {
     })
 }
 
-fn step_of(m: &MilestoneRow) -> Step {
+fn step_of(m: &MilestoneRow, work: &HashMap<Uuid, NaiveDate>) -> Step {
     Step {
+        work_from: work.get(&m.id.as_uuid()).copied(),
         id: m.id.as_uuid(),
         position: m.position,
         kind: m.kind,
@@ -305,6 +306,24 @@ struct Ground {
     expected: Option<NaiveDate>,
     /// The IST day the suggestion is for.
     today: NaiveDate,
+    /// Per milestone, the earliest start of its tasks that have begun (T6).
+    work_from: HashMap<Uuid, NaiveDate>,
+}
+
+/// Per milestone of `project`, the earliest start of its tasks that have begun (in progress or
+/// done): no shift moves the milestone's start past it (T6).
+async fn work_started(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<HashMap<Uuid, NaiveDate>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select milestone_id, min(planned_start) from app.tasks \
+         where project_id = $1 and status <> 'not_started' group by milestone_id",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 async fn ground(
@@ -352,12 +371,16 @@ async fn ground(
         arrivals: late_arrivals(conn, project).await?,
         expected,
         today,
+        work_from: work_started(conn, project).await?,
     }))
 }
 
 impl Ground {
     fn steps(&self) -> Vec<Step> {
-        self.milestones.iter().map(step_of).collect()
+        self.milestones
+            .iter()
+            .map(|m| step_of(m, &self.work_from))
+            .collect()
     }
 
     fn paused(&self) -> bool {
@@ -677,7 +700,20 @@ async fn write_move(
     (source, request): (&'static str, Option<DateChangeId>),
     by: UserId,
     now: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
+) -> Result<NaiveDate, sqlx::Error> {
+    // T6: never past the start of work that has begun on the step, whatever the plan said (an
+    // ask is landed days after it was planned).
+    let work: Option<NaiveDate> = sqlx::query_scalar(
+        "select min(planned_start) from app.tasks \
+         where milestone_id = $1 and status <> 'not_started'",
+    )
+    .bind(m.milestone_id)
+    .fetch_one(&mut *c)
+    .await?;
+    let m = &StepMove {
+        start_to: domain::delays::kept_start(m.start_to, work),
+        ..*m
+    };
     sqlx::query(
         "update app.milestones set planned_start = $2, planned_end = $3, agreed_date = $4 \
          where id = $1",
@@ -718,7 +754,8 @@ async fn write_move(
             at: now,
         },
     )
-    .await
+    .await?;
+    Ok(m.start_to)
 }
 
 /// What an ask planned: its working days and every step's move. The client's own decision reads
@@ -791,8 +828,8 @@ async fn land_step(
         ..*m
     };
     let source = (crate::schedule_change::APPROVAL_SOURCE, request);
-    write_move(c, project, &m, &row, days, &cal, source, by, now).await?;
-    Ok(Span::new(m.start_to, m.end_to))
+    let start = write_move(c, project, &m, &row, days, &cal, source, by, now).await?;
+    Ok(Span::new(start, m.end_to))
 }
 
 /// The steps of an ask the client has no date on (internal ones, ones nobody agreed): they move
