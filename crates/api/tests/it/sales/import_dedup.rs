@@ -147,14 +147,34 @@ async fn people_without_a_number_are_not_doubled_by_a_second_import(pool: PgPool
         // A switchboard only: it does not say who she is either.
         "Kiran Das,,,Acme Pvt Ltd,,,Owner,+91 20 4000 5555,",
     ]);
-    let first = l.import("nonumber.csv", file, "One", true).await;
-    assert_eq!(first["created"], 2, "{first}");
+    // Rows with no mobile are left out (the owner, 23 Dec)...
+    let first = l.import("nonumber.csv", file, "One", false).await;
+    assert_eq!(
+        (
+            first["created"].as_i64(),
+            first["skipped_no_number"].as_i64()
+        ),
+        (Some(0), Some(2)),
+        "{first}"
+    );
+    // ...but an import before that brought them in as "No number found".
+    let mut c = l.h.db.admin.acquire().await.unwrap();
+    let acme = fx::company(&mut c, l.w.studio, None, "Acme Pvt Ltd")
+        .await
+        .unwrap();
+    fx::person(&mut c, acme, "Nisha Rao", "NNF", None)
+        .await
+        .unwrap();
+    fx::person(&mut c, acme, "Kiran Das", "NNF", Some("+912040005555"))
+        .await
+        .unwrap();
+    drop(c);
     // The same people, their names written a little differently.
     let again = csv(&[
         "Nisha  Rao,,,Acme Pvt. Ltd.,,,Buyer,,",
         "Kiran Das.,,,ACME,,,Owner,+91 20 4000 5555,",
     ]);
-    let second = l.import("nonumber.csv", again, "Two", true).await;
+    let second = l.import("nonumber.csv", again, "Two", false).await;
     assert_eq!(
         (second["created"].as_i64(), second["merged"].as_i64()),
         (Some(0), Some(2)),

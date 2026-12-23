@@ -285,10 +285,10 @@ async fn preview_counts_new_repeats_and_no_number(pool: PgPool) {
         .upload(&l.lead, "old_sheet_30.csv", fixture("old_sheet_30.csv"))
         .await;
     // 24 + the callback person + the Dubai person are new; the file lists row 3 twice; two rows
-    // have no number; one has a number that is no number.
+    // have no number and one a number that is no number: no mobile, left out (the owner, 23 Dec).
     assert_eq!(
         p["counts"],
-        json!({ "new": 26, "repeats": 1, "no_number": 2, "review": 1, "empty": 0,
+        json!({ "new": 26, "repeats": 1, "no_number": 3, "review": 0, "empty": 0,
                 "in_file": 1, "nothing_new": 0, "remembered": 0 })
     );
     // Someone already here by email turns a new row into a repeat.
@@ -316,7 +316,7 @@ async fn a_recount_follows_the_mapping_and_the_switch(pool: PgPool) {
         .await;
     let token = p["token"].as_str().unwrap();
     let uri = format!("/api/sales/imports/{token}/recount");
-    // The switch brings the two people without a number in.
+    // The old switch brings nobody in any more: a row with no mobile is always left out.
     let (st, r) = l
         .call(
             Method::POST,
@@ -326,7 +326,7 @@ async fn a_recount_follows_the_mapping_and_the_switch(pool: PgPool) {
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert_eq!(r["counts"]["no_number"], 2);
+    assert_eq!(r["counts"]["no_number"], 3);
     assert_eq!(r["counts"]["new"], 26);
     // Ignoring the phone columns leaves everyone without a number.
     let mut mapping: Vec<Value> = p["columns"]
@@ -481,9 +481,9 @@ async fn a_run_creates_unassigned_people_with_the_list_and_a_timeline_entry(pool
     assert_eq!(v["done"], 30);
     assert_eq!(v["created"], 26);
     assert_eq!(v["merged"], 1, "the file lists row 3 twice");
-    assert_eq!(v["skipped_no_number"], 2);
-    assert_eq!(v["review"], 1);
-    assert_eq!(v["review_open"], 1);
+    assert_eq!(v["skipped_no_number"], 3);
+    assert_eq!(v["review"], 0);
+    assert_eq!(v["review_open"], 0);
     assert_eq!(v["list_name"], "Autumn sheet");
 
     assert_eq!(l.count("select count(*) from app.sales_people").await, 26);
@@ -730,7 +730,7 @@ async fn no_number_rows_are_skipped_by_default(pool: PgPool) {
             false,
         )
         .await;
-    assert_eq!(v["skipped_no_number"], 2);
+    assert_eq!(v["skipped_no_number"], 3);
     assert_eq!(
         l.count("select count(*) from app.sales_people where status = 'NNF'")
             .await,
@@ -744,7 +744,7 @@ async fn no_number_rows_are_skipped_by_default(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_switch_brings_people_without_a_number_in_as_nnf(pool: PgPool) {
+async fn the_old_switch_brings_nobody_without_a_mobile_in(pool: PgPool) {
     let l = setup(pool).await;
     let v = l
         .import(
@@ -754,26 +754,20 @@ async fn the_switch_brings_people_without_a_number_in_as_nnf(pool: PgPool) {
             true,
         )
         .await;
-    assert_eq!(v["created"], 28);
-    assert_eq!(v["skipped_no_number"], 0);
-    assert_eq!(v["keep_without_number"], true);
+    // Asked to keep them as "No number found": left out all the same (the owner, 23 Dec).
+    assert_eq!(v["created"], 26);
+    assert_eq!(v["skipped_no_number"], 3);
     assert_eq!(
         l.count("select count(*) from app.sales_people where status = 'NNF'")
             .await,
-        2
+        0
     );
-    assert_eq!(
-        l.count(
-            "select count(*) from app.sales_people p where p.status = 'NNF' \
-             and not exists (select 1 from app.sales_phones ph where ph.person_id = p.id)"
-        )
-        .await,
-        2
-    );
-    assert_eq!(
-        l.count("select count(*) from app.sales_people where status = 'NNF' and lane = 'closed'")
-            .await,
-        2
+    assert!(
+        v["summary"].as_array().unwrap().iter().any(|x| x
+            .as_str()
+            .unwrap()
+            .starts_with("Skipped, no mobile: 3 rows")),
+        "{v}"
     );
 }
 
@@ -799,7 +793,7 @@ async fn the_same_file_twice_creates_nobody(pool: PgPool) {
     assert_eq!(second["state"], "done");
     assert_eq!(second["created"], 0, "the second run creates nobody");
     assert_eq!(second["merged"], 27);
-    assert_eq!(second["skipped_no_number"], 2);
+    assert_eq!(second["skipped_no_number"], 3);
     assert_eq!(
         l.count("select count(*) from app.sales_people").await,
         people
