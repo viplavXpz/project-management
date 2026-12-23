@@ -143,17 +143,17 @@ export function emailOk(raw: string): boolean {
 }
 
 /** One guest of a meeting, as the booking window and the meeting line show it. */
-export type Guest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | string };
+export type Guest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | string; optedOut?: boolean };
 
 /** Who the invitation goes to, before booking: the client, the rep (organizer), then the
  *  colleagues ticked, in the order they are listed. */
 export function guestsBefore(
-	client: { name: string; email: string | null },
+	client: { name: string; email: string | null; optedOut?: boolean },
 	team: TeamMember[],
 	chosen: string[]
 ): Guest[] {
 	return [
-		{ name: client.name, email: client.email, role: 'client' },
+		client.optedOut ? { name: client.name, email: null, role: 'client', optedOut: true } : { name: client.name, email: client.email, role: 'client' },
 		{ name: 'You', role: 'organizer' },
 		...team.filter((m) => chosen.includes(m.id)).map((m) => ({ name: m.name, role: 'team' }))
 	];
@@ -163,6 +163,7 @@ export function guestsBefore(
  *  address is shown (it is where the invitation went); colleagues by name. */
 export function guestText(g: Guest, mine = true): string {
 	if (g.role === 'organizer') return mine ? 'you, organizer' : `${g.name}, organizer`;
+	if (g.role === 'client' && g.optedOut) return `${g.name}, opted out of email: not invited`;
 	if (g.role === 'client') return g.email ? `${g.name}, ${g.email}` : `${g.name}, no email yet`;
 	return g.name;
 }
@@ -219,6 +220,13 @@ export function resultOf(m: { meet_url?: string | null; copy_text: string; at: s
 	return { meetUrl: m.meet_url ?? null, copyText: m.copy_text, at: m.at, guests: m.guests ?? [] };
 }
 
+/** The client's address the invitation went to (the first guest who is the client, else the
+ *  first address sent to Google), so the outcome form knows the lead has an email now. */
+export function invitedClient(m: { guests?: Guest[]; attendees?: string[] }): string | null {
+	const client = m.guests?.find((g) => g.role === 'client' && g.email);
+	return client?.email ?? m.attendees?.[0] ?? null;
+}
+
 /** `onbooked` at most once, whatever happens after (a double click, a second success). */
 export function onceOnly<T>(fn: ((m: T) => void) | undefined): (m: T) => void {
 	let done = false;
@@ -267,9 +275,12 @@ export const GOOGLE_REFUSALS: Record<string, string> = {
 
 /** Book meeting's sentences about the client's email (23 Dec: no booking without the client). */
 export const EMAIL_NEEDED = 'The invite goes to the client, so their email is needed.';
+/** Said before Book when the lead opted out of email (or asked not to be contacted). */
+export const OPTED_OUT = "This client opted out of email, so an invite can't be sent.";
 export const EMAIL_REFUSALS: Record<string, string> = {
 	no_email: EMAIL_NEEDED,
 	invalid_email: 'That email address does not look right. Check it and try again.',
 	has_email: 'This lead has an email on file now. It is shown in the guests; book again.',
-	client_must_be_invited: 'The client is always invited to the meeting.'
+	client_must_be_invited: 'The client is always invited to the meeting.',
+	opted_out: OPTED_OUT
 };

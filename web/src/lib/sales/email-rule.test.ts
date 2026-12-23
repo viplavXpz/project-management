@@ -44,4 +44,14 @@ describe('the email step of a status form', () => {
 	it('asks after the server refused for the email, even with one on this page', () => {
 		expect(emailStep({ code: 'MS', email: 'a@b.in', bounced: false, typed: '', refused: true }).ask).toBe(true);
 	});
+
+	it('a meeting booked from the form gives the lead its email: nothing asked, nothing sent over it', () => {
+		// Typed in the form, then invited by the booking window (review, 23 Dec: never asked twice).
+		const s = emailStep({ ...base, code: 'MS', typed: 'anita@b.in', booked: 'anita@b.in' });
+		expect(s).toEqual({ ask: false, ok: true, send: null, why: '' });
+		// The booking invited another address than the form's half-typed one: the form keeps quiet.
+		expect(emailStep({ code: 'MS', email: 'old@b.in', bounced: true, typed: 'anit', booked: 'anita@b.in' }).send).toBeNull();
+		// Even after a refusal: the booking saved the address.
+		expect(emailStep({ ...base, code: 'MB', refused: true, booked: 'anita@b.in' }).ok).toBe(true);
+	});
 });

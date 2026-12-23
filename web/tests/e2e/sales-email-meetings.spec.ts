@@ -495,6 +495,64 @@ test('no email: Book asks for the client’s email, lists the guests, and saves 
 	expect(after.email).toBe('kiran@shah.example');
 });
 
+test('the outcome form asks for the email once: Book starts from it, and Save is ready after booking @integration', async ({ page, request }) => {
+	// Review of 23 Dec: the form and the booking window both asked for the address.
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await lead(request, '');
+	await page.reload();
+	await hydrated(page);
+	await page.getByTestId('log-outcome').click();
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('status-MS').click();
+	const box = form.getByTestId('outcome-email-input');
+	await box.fill('Kiran@Shah.example');
+	await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
+	await pickOption(form.getByTestId('meeting-time'), '15:00');
+	await form.getByTestId('status-detail').getByTestId('book-meeting').click();
+	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
+	// The window starts from the address typed in the form.
+	await expect(dialog.getByTestId('meeting-email')).toHaveValue('Kiran@Shah.example');
+	await expect(dialog.getByTestId('meeting-guests')).toContainText(`${p.name}, kiran@shah.example`);
+	await dialog.getByTestId('meeting-book').click();
+	const done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done.getByTestId('meeting-result-guests')).toContainText('kiran@shah.example');
+	await done.getByRole('button', { name: 'Close' }).click();
+	// Booked: the lead has the address the invitation went to, so the box goes and Save is ready.
+	await expect(form.getByTestId('outcome-email')).toHaveCount(0);
+	const save = form.getByTestId('wrapup-save');
+	await expect(save).not.toHaveAttribute('aria-disabled', 'true');
+	// The save sends no email of its own over the one the invitation went to.
+	const sent: unknown[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && /\/api\/sales\/people\/[^/]+\/(wrap-up|status)$/.test(r.url())) sent.push(r.postDataJSON());
+	});
+	await save.click();
+	await expect(form).toHaveCount(0);
+	expect(sent.length).toBeGreaterThan(0);
+	expect(JSON.stringify(sent)).not.toContain('"email"');
+	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { status: string; email: string | null };
+	expect([after.status, after.email]).toEqual(['MS', 'kiran@shah.example']);
+});
+
+test('a lead who opted out of email: the window says so before Book, and does not list them as invited @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	const now = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { updated_at: string };
+	const res = await page.request.patch(`/api/sales/people/${p.id}`, { data: { updated_at: now.updated_at, email_opt_out: true } });
+	expect(res.ok(), await res.text()).toBeTruthy();
+	await page.reload();
+	await hydrated(page);
+	const dialog = await openBooking(page);
+	await expect(dialog.getByTestId('meeting-opted-out')).toHaveText("This client opted out of email, so an invite can't be sent.");
+	await expect(dialog.getByTestId('meeting-email-ask')).toHaveCount(0);
+	await expect(dialog.getByTestId('meeting-guests')).toContainText(`${p.name}, opted out of email: not invited`);
+	await expect(dialog.getByTestId('meeting-guests')).not.toContainText('anita@brightleaf.example');
+	await expect(dialog.getByTestId('meeting-book')).toHaveAttribute('aria-disabled', 'true');
+});
+
 test('with an email on file the guests are listed and nothing is asked @integration', async ({ page, request }) => {
 	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);

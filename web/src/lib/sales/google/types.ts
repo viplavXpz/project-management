@@ -59,6 +59,8 @@ export type MeetingList = {
 	/** The lead's name and the address the invitation goes to (none: missing or bounced). */
 	person_name?: string;
 	person_email?: string | null;
+	/** The lead opted out of email or asked not to be contacted: no invitation can go. */
+	person_opted_out?: boolean;
 	meetings: Meeting[];
 	team: TeamMember[];
 };

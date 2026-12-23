@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { errorText } from '$lib/admin/errors';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, canBook, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
+import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, OPTED_OUT, canBook, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
 
 describe('book a meeting', () => {
 	it('the_default_time_is_the_next_half_hour', () => {
@@ -137,6 +137,33 @@ describe('the client is always invited (23 Dec)', () => {
 		expect(dialog).not.toContain('Invite the person by email');
 		expect(dialog).toContain('data-testid="meeting-email"');
 		expect(dialog).toContain('data-testid="meeting-guests"');
+	});
+
+	it('an opted-out client is named as not invited, and the reason is said before Book', () => {
+		const g = guestsBefore({ name: 'Anita Rao', email: 'anita@brightleaf.example', optedOut: true }, [], [])[0];
+		expect(g.email).toBeNull();
+		expect(guestText(g)).toBe('Anita Rao, opted out of email: not invited');
+		expect(OPTED_OUT).toBe("This client opted out of email, so an invite can't be sent.");
+		expect(EMAIL_REFUSALS.opted_out).toBe(OPTED_OUT);
+		const dialog = readFileSync(fileURLToPath(new URL('./BookMeeting.svelte', import.meta.url)), 'utf8');
+		expect(dialog).toContain('data-testid="meeting-opted-out"');
+		expect(dialog).toMatch(/bookBlocked = \$derived\([^)]*optedOut/);
+	});
+
+	it('the outcome form learns the address the invitation went to', () => {
+		const guests = [
+			{ name: 'You', role: 'organizer', email: 'ravi@xperie.nz' },
+			{ name: 'Anita Rao', email: 'anita@brightleaf.example', role: 'client' }
+		];
+		expect(invitedClient({ guests, attendees: ['x@y.example'] })).toBe('anita@brightleaf.example');
+		expect(invitedClient({ attendees: ['anita@brightleaf.example', 'rina@xperie.nz'] })).toBe('anita@brightleaf.example');
+		expect(invitedClient({})).toBeNull();
+		// The window starts from the form's typed address, and hands back the invited one.
+		const dialog = readFileSync(fileURLToPath(new URL('./BookMeeting.svelte', import.meta.url)), 'utf8');
+		expect(dialog).toContain('typedEmail = givenEmail.trim()');
+		expect(dialog).toContain('email: invitedClient(r.data)');
+		const form = readFileSync(fileURLToPath(new URL('../people/OutcomeForm.svelte', import.meta.url)), 'utf8');
+		expect(form.match(/<BookMeeting [^>]*email=\{emailTyped\}/g)?.length).toBe(2);
 	});
 
 	it('the result view carries the guests', () => {

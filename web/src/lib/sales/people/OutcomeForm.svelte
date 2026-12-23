@@ -21,7 +21,9 @@
 	 *   typed stays (review focus 2).
 	 * - Mail brochure and Meeting scheduled need the client's email (23 Dec): on a lead with none (or
 	 *   a bounced one) the form asks for it and Save waits for a valid one; it is saved with the
-	 *   outcome, in the same request.
+	 *   outcome, in the same request. Book meeting starts from the address typed here, and once
+	 *   booked the address it invited counts as the lead's: the box goes, Save is ready, and the
+	 *   save sends no email of its own over the one the invitation went to.
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -150,6 +152,9 @@
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	/** The meeting booked from this form (its instant): its day and time are then fixed here. */
 	let bookedAt = $state<string | null>(null);
+	/** The client's address that booking invited (saved to the lead with it): the form asks no
+	 *  more, and sends no email of its own over it. */
+	let bookedEmail = $state<string | null>(null);
 	let later = $state(false);
 	let remark = $state('');
 	let callBackOpen = $state(false);
@@ -189,6 +194,7 @@
 		chosen = null;
 		input = { ...EMPTY_INPUT };
 		bookedAt = null;
+		bookedEmail = null;
 		later = false;
 		remark = '';
 		callBackOpen = false;
@@ -258,7 +264,7 @@
 	const built = $derived(chosen ? buildStatusBody(chosen, $state.snapshot(input), person.status, zone) : null);
 	// Mail brochure and Meeting scheduled need the client's email: asked here when the lead has none.
 	const email = $derived(
-		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused })
+		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused, booked: bookedEmail })
 	);
 	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
@@ -341,8 +347,10 @@
 
 	/** Booked from this form: the meeting status with the booking's day and time (the chosen
 	 *  meeting status is kept), fixed from now on. */
-	function booked(m: { at: string }) {
+	function booked(m: { at: string; email?: string | null }) {
 		bookedAt = m.at;
+		bookedEmail = m.email ?? null;
+		emailRefused = false;
 		const b = bookedMeeting(defs, input, m.at, zone, chosen);
 		if (b) {
 			chosen = b.def;
@@ -699,7 +707,7 @@
 								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
 								<!-- Mounted while the meeting status is chosen, so its "Meeting booked" window stays
 								     open after booking; its button goes once booked. -->
-								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} onbooked={booked} />
+								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} email={emailTyped} onbooked={booked} />
 							</div>
 						</div>
 					{/if}
@@ -731,7 +739,7 @@
 				{/if}
 				<!-- Always mounted (its window outlives the switch to the meeting status a booking makes);
 				     its button steps aside while a meeting status waits for its own Book meeting. -->
-				<BookMeeting personId={person.id} button={extrasBook(chosen, bookedAt, person.meeting_id)} onbooked={booked} />
+				<BookMeeting personId={person.id} button={extrasBook(chosen, bookedAt, person.meeting_id)} email={emailTyped} onbooked={booked} />
 			</div>
 		{/if}
 		{#if error}<FormMessage message={error} />{/if}

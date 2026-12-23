@@ -15890,6 +15890,9 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": "not_needed (with `message`): the lead has an email, or is not at a status the reminder covers; nothing is written"
           }
         },
         "security": [
@@ -31248,6 +31251,7 @@
         "type": "object",
         "required": [
           "person_name",
+          "person_opted_out",
           "meetings",
           "team"
         ],
@@ -31268,6 +31272,10 @@
           "person_name": {
             "type": "string",
             "description": "The lead's name, for the booking window's guest list."
+          },
+          "person_opted_out": {
+            "type": "boolean",
+            "description": "The lead asked not to be contacted, or not to be emailed: no invitation can go, so the\nbooking window says so before Book (and booking is refused, `409 opted_out`)."
           },
           "person_time_zone": {
             "type": [

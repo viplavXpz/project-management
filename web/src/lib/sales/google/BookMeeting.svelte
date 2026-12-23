@@ -12,6 +12,9 @@
 	 * The client is always invited (23 Dec): with no email on file (or a bounced one) the window
 	 * asks for it first and saves it to the lead with the booking. The guests are listed before
 	 * Book and on the result. A time outside 08:00 to 20:00 on the rep's clock is asked about.
+	 * The outcome form's typed email comes in as `email` (asked once, review 23 Dec), and the address
+	 * the invitation went to goes back with `onbooked`. A lead who opted out of email is said so up
+	 * front, with Book greyed: no invitation can go.
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -27,12 +30,13 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
+	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 
-	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '' }: {
+	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '', email: givenEmail = '' }: {
 		personId: string;
-		onbooked?: (m: { at: string }) => void;
+		/** Booked: its instant, and the client's address the invitation went to. */
+		onbooked?: (m: { at: string; email?: string | null }) => void;
 		/** Whether the window is open: the "…" menu of the lead page opens it. */
 		open?: boolean;
 		/** Draw the Book meeting button (false when a menu opens the window instead). */
@@ -45,6 +49,8 @@
 		time?: string;
 		/** The meeting's remarks, for the calendar event. */
 		remarks?: string;
+		/** The client's email already typed (the outcome form's box): fills the window's own. */
+		email?: string;
 	} = $props();
 
 	let date = $state('');
@@ -55,6 +61,8 @@
 	/** The lead's name and the address the invitation goes to; `loaded` once they are known. */
 	let clientName = $state('');
 	let clientEmail = $state<string | null>(null);
+	/** The lead opted out of email: no invitation can go, so no booking. */
+	let optedOut = $state(false);
 	let loaded = $state(false);
 	/** The lead's email is known (the meetings list answered); else the server decides. */
 	let listed = $state(false);
@@ -70,7 +78,8 @@
 	/** The time (ISO) whose odd hour the rep has been asked about: Book again goes ahead. */
 	let asked = $state('');
 	const mutator = createMutator();
-	let finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
+	type Booked = { at: string; email?: string | null };
+	let finish = onceOnly<Booked>((m) => onbooked?.(m));
 
 	// Typed in the rep's own zone, the same as the status picker's meeting time (review P10).
 	const zone = $derived(repZone.zone);
@@ -80,11 +89,11 @@
 	const sameTime = $derived(at && personZone ? clockIn(at, zone) === clockIn(at, personZone) : true);
 	const odd = $derived(at ? oddHour(at, personZone, zone) : null);
 	const confirming = $derived(!!odd && asked === at?.toISOString());
-	const needsEmail = $derived(loaded && listed && !clientEmail);
+	const needsEmail = $derived(loaded && listed && !clientEmail && !optedOut);
 	const emailValid = $derived(emailOk(typedEmail));
 	const emailError = $derived(needsEmail && emailTouched && typedEmail.trim() && !emailValid ? 'That email address does not look right.' : null);
-	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : clientEmail }, members, team));
-	const bookBlocked = $derived(!loaded || (needsEmail && !emailValid));
+	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : clientEmail, optedOut }, members, team));
+	const bookBlocked = $derived(!loaded || optedOut || (needsEmail && !emailValid));
 
 	async function prepare() {
 		// The day and time already chosen show at once; the default waits for the person's zone.
@@ -98,6 +107,7 @@
 		personZone = list?.person_time_zone ?? null;
 		clientName = list?.person_name ?? '';
 		clientEmail = list?.person_email ?? null;
+		optedOut = !!list?.person_opted_out;
 		listed = list !== null;
 		loaded = true;
 		members = list?.team ?? [];
@@ -113,6 +123,7 @@
 		if (!list) return;
 		clientName = list.person_name ?? clientName;
 		clientEmail = list.person_email ?? null;
+		optedOut = !!list.person_opted_out;
 		listed = true;
 	}
 
@@ -125,9 +136,10 @@
 			asked = '';
 			loaded = false;
 			listed = false;
-			typedEmail = '';
+			typedEmail = givenEmail.trim();
 			emailTouched = false;
-			finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
+			optedOut = false;
+			finish = onceOnly<Booked>((m) => onbooked?.(m));
 			prepare();
 		});
 	});
@@ -140,6 +152,10 @@
 			return;
 		}
 		if (!loaded) return;
+		if (optedOut) {
+			message = OPTED_OUT;
+			return;
+		}
 		if (needsEmail && !emailValid) {
 			emailTouched = true;
 			message = EMAIL_NEEDED;
@@ -169,7 +185,7 @@
 				},
 				onSettled: (res) => {
 					// The lead's email changed under the window: show what is on file now.
-					if (res.status === 'error' && (res.code === 'no_email' || res.code === 'has_email')) refreshClient();
+					if (res.status === 'error' && (res.code === 'no_email' || res.code === 'has_email' || res.code === 'opted_out')) refreshClient();
 					if (res.status === 'error' && (res.code === 'not_connected' || res.code === 'needs_reconnect'))
 						google = { state: res.code, email: google?.email ?? null };
 				}
@@ -177,7 +193,7 @@
 		);
 		if (r.status === 'ok' && r.data) {
 			result = resultOf(r.data);
-			finish({ at: r.data.at });
+			finish({ at: r.data.at, email: invitedClient(r.data) });
 		} else {
 			message = messageOf(r);
 		}
@@ -225,7 +241,9 @@
 		<ConnectGoogle status={google} returnTo={page.url.pathname} compact />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
-			{#if needsEmail}
+			{#if optedOut}
+				<p class="ask" id="meeting-opted-out" data-testid="meeting-opted-out">{OPTED_OUT}</p>
+			{:else if needsEmail}
 				<div class="ask-email" data-testid="meeting-email-ask">
 					<p class="ask">{EMAIL_NEEDED}</p>
 					<Field label="Client's email" error={emailError}>
@@ -278,7 +296,7 @@
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-				<button type="submit" class="btn" aria-disabled={mutator.busy || bookBlocked ? 'true' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
+				<button type="submit" class="btn" aria-disabled={mutator.busy || bookBlocked ? 'true' : undefined} aria-describedby={optedOut ? 'meeting-opted-out' : undefined} data-testid="meeting-book">{confirming ? 'Book anyway' : 'Book'}</button>
 			</div>
 		</form>
 	{/if}

@@ -42,13 +42,16 @@ export function emailWhy(typed: string): string {
 
 /** What a form that sets a status shows and sends for the email: whether the box is drawn, whether
  *  the save may go, the email to send with it, and the "why" line. `refused`: the server said
- *  `email_required` (its copy of the lead had no email): the box shows whatever this page knew. */
-export function emailStep(i: { code: string | null | undefined; email?: string | null; bounced?: boolean | null; typed: string; refused?: boolean }): {
+ *  `email_required` (its copy of the lead had no email): the box shows whatever this page knew.
+ *  `booked`: the address a meeting booked from the form invited (saved to the lead with the
+ *  booking): the lead has an email, so nothing is asked, and nothing is sent again over it. */
+export function emailStep(i: { code: string | null | undefined; email?: string | null; bounced?: boolean | null; typed: string; refused?: boolean; booked?: string | null }): {
 	ask: boolean;
 	ok: boolean;
 	send: string | null;
 	why: string;
 } {
+	if (i.booked) return { ask: false, ok: true, send: null, why: '' };
 	const ask = needsEmail(i.code) && (emailMissing({ email: i.email, email_bounced: i.bounced }) || !!i.refused);
 	if (!ask) return { ask: false, ok: true, send: null, why: '' };
 	const send = cleanEmail(i.typed);

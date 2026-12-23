@@ -9735,6 +9735,11 @@ export interface components {
             /** @description The lead's name, for the booking window's guest list. */
             person_name: string;
             /**
+             * @description The lead asked not to be contacted, or not to be emailed: no invitation can go, so the
+             *     booking window says so before Book (and booking is refused, `409 opted_out`).
+             */
+            person_opted_out: boolean;
+            /**
              * @description The lead's own zone (IANA), by Today's rule: the stored zone, else the area code of a US,
              *     Canadian or Australian number, else the country's (the lead's or its number's) main zone.
              */
@@ -26625,6 +26630,13 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_needed (with `message`): the lead has an email, or is not at a status the reminder covers; nothing is written */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
