@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { change, duration, ordinal, reportDate, reportText, share } from './report';
 
 describe('the end-of-day report', () => {
-	it('writes the lines as the reps send them, every status included', () => {
+	it('writes the lines as the reps send them, leaving out a status with 0', () => {
 		const text = reportText({
 			day: '2026-12-21',
 			dials: 35,
@@ -13,7 +13,7 @@ describe('the end-of-day report', () => {
 				{ code: 'NR', count: 17 }
 			]
 		});
-		expect(text).toBe('21st December 2026 Report:\nCalls Dialed : 35\nConnected Calls: 12\nCB: 6\nMB: 0\nNR: 17');
+		expect(text).toBe('21st December 2026 Report:\nCalls Dialed : 35\nConnected Calls: 12\nCB: 6\nNR: 17');
 	});
 
 	it('names the day with its ordinal', () => {
@@ -50,9 +50,14 @@ describe('the report to the letter', () => {
 		expect(reportDate('2026-12-31')).toBe('31st December 2026');
 	});
 
-	it('is exactly the five-part text for a day with no calls, codes as the studio shows them', () => {
+	it('keeps the dialled and connected lines on a day with no calls, and no status lines', () => {
 		const text = reportText({ day: '2027-03-03', dials: 0, connected: 0, statuses: [{ code: 'DC_IRREL', count: 0 }] });
-		expect(text).toBe('3rd March 2027 Report:\nCalls Dialed : 0\nConnected Calls: 0\nDC_IRREL: 0');
+		expect(text).toBe('3rd March 2027 Report:\nCalls Dialed : 0\nConnected Calls: 0');
+	});
+
+	it('writes codes as the studio shows them', () => {
+		const text = reportText({ day: '2027-03-03', dials: 1, connected: 1, statuses: [{ code: 'DC_IRREL', count: 1 }] });
+		expect(text).toBe('3rd March 2027 Report:\nCalls Dialed : 1\nConnected Calls: 1\nDC_IRREL: 1');
 	});
 
 	it('rounds talk time and shares at their edges', () => {
