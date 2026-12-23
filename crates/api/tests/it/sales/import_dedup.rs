@@ -330,8 +330,8 @@ async fn decisions_are_remembered_by_the_next_import_of_the_same_rows(pool: PgPo
     let file = csv(&[
         // The number is Dev's, the name is not: the lead says they are two people.
         "Zed Quartz,98765 00777,,,,,,,",
-        // Not a number: the lead leaves it out.
-        "Badnumber Person,12345,bad@remember.example,,,,,,",
+        // An email that is no email: the lead leaves it out.
+        "Bademail Person,98765 00778,not-an-email,,,,,,",
     ]);
     let v = l.import("remember.csv", file.clone(), "Once", false).await;
     assert_eq!(v["review"], 2, "{v}");
@@ -627,7 +627,8 @@ async fn a_person_at_another_company_in_the_file_waits_for_a_decision(pool: PgPo
         "Anita Rao,,anita@moved.example,Beta Works,,,CEO,,",
         // Only LinkedIn knows him; the status differs too.
         "Ravi Iyer,,ravi@beta.example,Beta Works,in.linkedin.com/in/ravi-iyer/,,CEO,,Not interested",
-        "Meera Nair,,meera@moved.example,Beta Works,,,,,",
+        // A new number of her own: "a new lead" can make her one (a lead needs a mobile).
+        "Meera Nair,98765 00699,meera@moved.example,Beta Works,,,,,",
         // The same company written another way is no move.
         "Nisha Das,,nisha@moved.example,ACME Private Limited,,,Head of Sales,,",
     ]);
