@@ -22,6 +22,8 @@ pub const SECTION_CAP: i64 = 100;
 pub struct TodayRow {
     pub section: String,
     pub total: i64,
+    /// How many of Priority's people have no next step (the same on every row).
+    pub no_step: i64,
     pub person_id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
@@ -75,12 +77,60 @@ pub struct TodayData {
     /// Calling hours are kept (9:00 to 19:00 in the lead's time): always, but in the browser
     /// tests that switch them off ([`domain::sales::day::today::CallingHoursOffKey`]).
     pub calling_hours: bool,
+    /// The rep's last touch of each listed person today: their last call (or its wrap-up), or the
+    /// last try recorded, whichever is later. For [`TodayData::worked`].
+    pub touched: std::collections::HashMap<Uuid, DateTime<Utc>>,
 }
 
 impl TodayData {
     /// Everyone already on the list (due, timed, retry and fresh).
     pub fn listed(&self) -> i64 {
         self.sections.iter().map(|s| s.total).sum()
+    }
+
+    /// Of Priority's people, those with no next step (listed last so they are never lost, not
+    /// as the day's work: the top-up leaves them out, audit 23 Dec).
+    pub fn no_step(&self) -> i64 {
+        self.sections
+            .iter()
+            .flat_map(|s| s.rows.first())
+            .map(|r| r.no_step)
+            .next()
+            .unwrap_or(0)
+    }
+
+    /// When a listed person came into their section (a timed call-back at its time, a reply when
+    /// it came, else the start of the day): [`domain::sales::day::today::listed_since`].
+    pub fn listed_since(&self, key: SectionKey, r: &TodayRow) -> DateTime<Utc> {
+        let rep_zone = zone_or_default(Some(&self.rep_day.time_zone), None);
+        domain::sales::day::today::listed_since(
+            key,
+            r.follow_up_on,
+            r.follow_up_time,
+            r.replied_at,
+            self.day_start,
+            rep_zone,
+        )
+    }
+
+    /// Already worked for now: the rep's last call (or try) came after the person came into their
+    /// section (audit 23 Dec: a call-back promised this morning for later today is still to make).
+    /// Save and next, here and in the browser, passes such a person by.
+    pub fn worked(&self, key: SectionKey, r: &TodayRow) -> bool {
+        domain::sales::day::today::worked_since(
+            self.touched.get(&r.person_id).copied(),
+            self.listed_since(key, r),
+        )
+    }
+
+    /// Every listed person [`TodayData::worked`] says is worked for now.
+    pub fn worked_ids(&self) -> std::collections::HashSet<Uuid> {
+        self.sections
+            .iter()
+            .flat_map(|s| s.rows.iter().map(move |r| (s.key, r)))
+            .filter(|(k, r)| self.worked(*k, r))
+            .map(|(_, r)| r.person_id)
+            .collect()
     }
 }
 
@@ -123,6 +173,11 @@ sectioned as (
                   and b.tries = 0 and b.last_call_at is null and b.last_try_at is null
                   and b.follow_up_on is null and b.next_try_at is null
                then 'fresh'
+             -- No next step (audit 23 Dec): an open working lead of the rep's own with no next
+             -- action, no retry, no reply and not fresh is listed last in Priority, never lost.
+             when not b.covered and b.lane = 'working' and b.follow_up_on is null
+                  and b.next_try_at is null
+               then 'due'
            end as section
     from base b
     left join app.sales_lists l on l.id = b.list_id
@@ -132,10 +187,11 @@ sectioned as (
 
 /// The order of the rows inside a section (the same for every section's own key). Priority
 /// (`due`) goes by status first, MS, CB, MB, FP, then every other status (the owner's rule B,
-/// 23 Dec 2026), and most overdue first inside each status.
+/// 23 Dec 2026), and most overdue first inside each status; the leads with no next step last.
 macro_rules! rank_order {
     () => {
         "case when s.section = 'replied' then least(s.needs_whatsapp_at, s.needs_email_at) end,
+                        case when s.section = 'due' then s.follow_up_on is null end,
                         case when s.section = 'due' then case s.status when 'MS' then 0 when 'CB' then 1
                              when 'MB' then 2 when 'FP' then 3 else 4 end end,
                         case when s.section = 'due' then s.follow_up_on end,
@@ -151,7 +207,7 @@ macro_rules! rank_order {
 macro_rules! final_select {
     () => {
         "
-select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.status,
+select r.section, r.total, r.no_step, r.id as person_id, r.name, c.name as company_name, r.status,
        r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
        (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
        r.last_try_at, r.covered, u.display_name as owner_name, r.job_title, r.follow_up_action,
@@ -178,6 +234,7 @@ pub const TODAY_SQL: &str = concat!(
 ranked as (
     select s.*,
            count(*) over (partition by s.section) as total,
+           count(*) filter (where s.section = 'due' and s.follow_up_on is null) over () as no_step,
            row_number() over (
                partition by s.section
                order by ",
@@ -201,12 +258,14 @@ select s.section, count(*) from sectioned s where s.section is not null group by
 /// How many people on a rep's Today the rep has not worked on yet today (not called, and given
 /// no outcome, note, next action, message or meeting: see [`worked_since`]), so that the two
 /// counts add up without counting anyone twice: `$1`..`$4` as for [`TODAY_SQL`], `$5` the start
-/// of the rep's day.
+/// of the rep's day. The leads with no next step are left out: they are listed so they are not
+/// lost, not as the day's work, and the morning hand-out stays as it was.
 pub const LISTED_NOT_CALLED_SQL: &str = concat!(
     today_cte!(),
     "
 select count(*) from sectioned s
 where s.section is not null
+  and not (s.section = 'due' and s.follow_up_on is null)
   and not exists (
       select 1 from app.sales_calls k
       where k.studio_id = $1 and k.rep_id = $2 and k.person_id = s.id
@@ -359,6 +418,7 @@ pub async fn build_with(
 ranked as (
     select s.*,
            count(*) over (partition by s.section) as total,
+           count(*) filter (where s.section = 'due' and s.follow_up_on is null) over () as no_step,
            row_number() over (
                partition by s.section
                order by ",
@@ -378,6 +438,14 @@ ranked as (
     };
     let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
     let calling_hours = calling_hours_kept(conn, studio).await?;
+    let mut touched: std::collections::HashMap<Uuid, DateTime<Utc>> =
+        last_calls(conn, studio, rep, day_start).await?;
+    for r in &rows {
+        if let Some(t) = r.last_try_at.filter(|t| *t >= day_start) {
+            let e = touched.entry(r.person_id).or_insert(t);
+            *e = (*e).max(t);
+        }
+    }
     let mut sections: Vec<Section> = SectionKey::ALL
         .iter()
         .map(|k| Section {
@@ -403,7 +471,29 @@ ranked as (
         hours,
         all_totals,
         calling_hours,
+        touched,
     })
+}
+
+/// The rep's last call to each person since `from` (its start, or its wrap-up when later).
+async fn last_calls(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+) -> Result<std::collections::HashMap<Uuid, DateTime<Utc>>, sqlx::Error> {
+    let rows: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "select person_id, max(greatest(started_at, coalesce(wrapped_up_at, started_at))) \
+         from app.sales_calls \
+         where studio_id = $1 and rep_id = $2 and started_at >= $3 and person_id is not null \
+         group by person_id",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(from)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Are calling hours kept in the studio? Always, but in the browser tests that switch them off.

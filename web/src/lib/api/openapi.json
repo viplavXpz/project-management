@@ -34740,6 +34740,26 @@
             "type": "boolean",
             "description": "The caller booked this lead and it is no longer theirs: it may be read, not changed."
           },
+          "replied_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replied_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A reply waiting for an answer (WhatsApp or email, as Today's Replied lists it): the\nchannel of the newest (`whatsapp` or `email`), when it came, and its first words. The lead\npage's banner says it; its Done is the Inbox's (`POST /api/sales/inbox/{id}/done` with\n`seen_at` = `replied_at`; audit 23 Dec). Null when nothing waits."
+          },
+          "reply_preview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sdr_id": {
             "type": [
               "string",
@@ -40662,7 +40682,7 @@
           },
           "next_action_cleared": {
             "type": "boolean",
-            "description": "It did the lead's Email next action that was due, which is now cleared: the page asks\n\"What next?\" (CRM feedback, 14 Dec)."
+            "description": "It did the lead's Email next action that was due, which now comes back in two working\ndays waiting for the reply (audit 23 Dec): the page asks \"What next?\" (CRM feedback, 14\nDec)."
           },
           "thread_id": {
             "type": "string",
@@ -42827,7 +42847,9 @@
               "status_label",
               "reason",
               "local_time",
-              "inside_hours"
+              "inside_hours",
+              "listed_since",
+              "worked"
             ],
             "properties": {
               "calls_from": {
@@ -42890,6 +42912,11 @@
                 ],
                 "description": "The first line of the newest note or wrap-up remark."
               },
+              "listed_since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the lead came into this section: a timed call-back at its time, a reply when it came,\nelse the start of the rep's day (audit 23 Dec)."
+              },
               "local_time": {
                 "type": "string",
                 "description": "The person's own clock now, \"11:20\" (24-hour)."
@@ -42935,6 +42962,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "worked": {
+                "type": "boolean",
+                "description": "Worked for now: the rep called (or tried) the lead after `listed_since`. The calling queue\nticks it and Save and next passes it by; a call-back promised this morning for later today\nis not worked by the morning's call."
               }
             }
           }
@@ -43131,6 +43162,7 @@
           "target",
           "time_zone",
           "sections",
+          "no_next_step",
           "done_today"
         ],
         "properties": {
@@ -43163,6 +43195,11 @@
                 "description": "The rep's market (22 Dec 2026); Today holds only its leads."
               }
             ]
+          },
+          "no_next_step": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of Priority's total, the leads with no next step (listed last, \"No next step\", so they\nare never lost; audit 23 Dec). They are not the day's work: whether the rep is short of\ntheir target leaves them out."
           },
           "none_left": {
             "type": [
@@ -44473,7 +44510,7 @@
           },
           "next_action_cleared": {
             "type": "boolean",
-            "description": "It did the lead's WhatsApp next action that was due, now cleared: the page asks \"What\nnext?\" (CRM feedback, 14 Dec)."
+            "description": "It did the lead's WhatsApp next action that was due, which now comes back in two working\ndays waiting for the reply (audit 23 Dec): the page asks \"What next?\" (CRM feedback, 14\nDec)."
           }
         }
       },

@@ -205,6 +205,9 @@ pub async fn done(
     let Some(p) = people::person(conn, person).await? else {
         return Ok(None);
     };
+    // A colleague covering for the owner keeps the lead to the end of this Done, though clearing
+    // its last flag takes it out of the cover (audit 23 Dec).
+    crate::sales::crm::status::hold_cover(conn, person).await?;
     // Old tokens of this rep are no use any more.
     sqlx::query("delete from app.sales_inbox_undo where user_id = $1 and expires_at < $2")
         .bind(rep.as_uuid())

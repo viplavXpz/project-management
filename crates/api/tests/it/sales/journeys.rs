@@ -368,7 +368,9 @@ async fn save_and_next_returns_the_next_person_of_today(pool: PgPool) {
         (due, answered_cb, json!(timed)),
         (timed, miss.clone(), json!(retry)),
         (retry, miss, json!(fresh)),
-        (fresh, answered_ni, Value::Null),
+        // The call-back promised for 17:00 was tried this morning, before its time: it is still
+        // to make, so it comes next (audit 23 Dec).
+        (fresh, answered_ni, json!(timed)),
     ] {
         let r = wrap_up(&h, w.rep_a, p, body).await;
         assert_eq!(r["next_person_id"], next, "after {p}: {r}");

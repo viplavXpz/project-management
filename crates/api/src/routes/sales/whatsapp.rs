@@ -161,8 +161,9 @@ pub struct WaSendBody {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct WaSendResult {
     pub message: WaMessage,
-    /// It did the lead's WhatsApp next action that was due, now cleared: the page asks "What
-    /// next?" (CRM feedback, 14 Dec).
+    /// It did the lead's WhatsApp next action that was due, which now comes back in two working
+    /// days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+    /// Dec).
     pub next_action_cleared: bool,
 }
 
@@ -654,7 +655,8 @@ async fn deliver(
                 }
                 // Replying handles the WhatsApp flag, up to what the rep had seen.
                 flags::clear(c, person, Channel::WhatsApp, seen_at).await?;
-                // A due WhatsApp next action is done (CRM feedback, 14 Dec).
+                // A due WhatsApp next action is done (CRM feedback, 14 Dec): it comes back in two
+                // working days, waiting for the reply (audit 23 Dec).
                 let today = now
                     .with_timezone(
                         &go.zone
@@ -662,11 +664,14 @@ async fn deliver(
                             .unwrap_or(chrono_tz::Asia::Kolkata),
                     )
                     .date_naive();
-                let cleared = db::sales::people::clear_due_action(
+                let cleared = db::sales::people::move_due_action(
                     c,
+                    p.studio_id,
+                    p.user_id,
                     person,
                     domain::sales::status::FollowUpAction::WhatsApp,
                     today,
+                    now,
                 )
                 .await?;
                 if let Some(owner) = go.owner {

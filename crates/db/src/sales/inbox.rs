@@ -66,6 +66,20 @@ pub async fn clear(
     Ok(true)
 }
 
+/// A connected call, or an answered outcome set by hand, answers the lead's reply (audit 23 Dec:
+/// a lead who replied and was then called stayed first under Replied, its call-back date never
+/// shown): the WhatsApp and email flags whose newest message is no later than `seen_at` are
+/// cleared, as Done does. A missed call keeps its own flag. True when it cleared one.
+pub async fn clear_replies(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    seen_at: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let whatsapp = clear(conn, person, Channel::WhatsApp, seen_at).await?;
+    let email = clear(conn, person, Channel::Email, seen_at).await?;
+    Ok(whatsapp || email)
+}
+
 async fn hint(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -81,6 +95,27 @@ async fn hint(
             Some(person.as_uuid()),
         )
         .await?;
+        // A colleague covering for the owner now has the reply too (audit 23 Dec): their Inbox
+        // and their Today (under Replied).
+        let covers: Vec<Uuid> = sqlx::query_scalar(
+            "select covering_rep from app.sales_cover \
+             where studio_id = $1 and covered_rep = $2 and active",
+        )
+        .bind(studio.as_uuid())
+        .bind(owner)
+        .fetch_all(&mut *conn)
+        .await?;
+        for c in covers {
+            live::hint_user(
+                conn,
+                studio,
+                UserId(c),
+                SalesTopic::Inbox,
+                Some(person.as_uuid()),
+            )
+            .await?;
+            live::hint_user(conn, studio, UserId(c), SalesTopic::Today, None).await?;
+        }
     }
     live::hint_all(conn, studio, SalesTopic::Inbox, Some(person.as_uuid())).await
 }

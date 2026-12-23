@@ -933,9 +933,13 @@ async fn a_number_on_two_reps_people_is_not_routed_to_the_newest(pool: PgPool) {
 // CRM feedback, 14 Dec: a due WhatsApp next action is done by a message from the lead page
 // ---------------------------------------------------------------------------------------------
 
+/// Audit 23 Dec: the WhatsApp a due next action asked for used to clear it, and the lead fell off
+/// Today for good. It now comes back two working days on, waiting for the reply.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn sending_from_a_due_whatsapp_action_clears_it(pool: PgPool) {
+async fn sending_from_a_due_whatsapp_action_moves_it_two_working_days_on(pool: PgPool) {
     let W { h, w, anita } = world(pool).await;
+    // Thu 10 Dec 2026, 11:00 in India: past the weekend, Mon 14.
+    h.clock.set(super::retry::ist((2026, 12, 10), 11, 0));
     inbound_at(&h, anita, now(&h) - Duration::hours(3), "Hello").await;
     sqlx::query(
         "update app.sales_people set status = 'CB', follow_up_on = date '2020-01-06', \
@@ -956,12 +960,20 @@ async fn sending_from_a_due_whatsapp_action_clears_it(pool: PgPool) {
     .await;
     assert_eq!(st, StatusCode::CREATED, "{out}");
     assert_eq!(out["next_action_cleared"], true);
-    let left: (Option<String>, Option<String>) = sqlx::query_as(
-        "select follow_up_on::text, follow_up_action from app.sales_people where id = $1",
+    let left: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "select follow_up_on::text, follow_up_action, waiting_for from app.sales_people \
+         where id = $1",
     )
     .bind(anita.as_uuid())
     .fetch_one(&h.db.admin)
     .await
     .unwrap();
-    assert_eq!(left, (None, None));
+    assert_eq!(
+        left,
+        (
+            Some("2026-12-14".into()),
+            None,
+            Some("A reply to my WhatsApp".into())
+        )
+    );
 }

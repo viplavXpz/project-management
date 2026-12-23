@@ -932,8 +932,9 @@ pub struct SentEmail {
     pub thread_id: Uuid,
     /// The address it went to.
     pub to: String,
-    /// It did the lead's Email next action that was due, which is now cleared: the page asks
-    /// "What next?" (CRM feedback, 14 Dec).
+    /// It did the lead's Email next action that was due, which now comes back in two working
+    /// days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+    /// Dec).
     pub next_action_cleared: bool,
 }
 
@@ -1333,11 +1334,16 @@ async fn send_and_record(
                     .unwrap_or(chrono_tz::Asia::Kolkata),
             )
             .date_naive();
-        let cleared = people::clear_due_action(
+        // The due Email next action is done: the lead comes back in two working days, waiting
+        // for the reply (audit 23 Dec: clearing it lost the lead).
+        let cleared = people::move_due_action(
             c,
+            studio,
+            me,
             person,
             domain::sales::status::FollowUpAction::Email,
             today,
+            now,
         )
         .await?;
         let owner = people::person(c, person).await?.and_then(|p| p.owner());

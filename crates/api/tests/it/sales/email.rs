@@ -1166,16 +1166,51 @@ async fn action_of(g: &G, p: SalesPersonId) -> Option<String> {
         .unwrap()
 }
 
+/// Audit 23 Dec: sending the email a due next action asked for used to clear the date, and the
+/// lead fell off Today for good. It now comes back two working days on, as a call, waiting for
+/// the reply, with a line on its history.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn sending_from_a_due_email_action_clears_it_and_says_so(pool: PgPool) {
+async fn sending_from_a_due_email_action_moves_it_two_working_days_on(pool: PgPool) {
     let g = g_harness(pool).await;
+    // Tue 8 Dec 2026, 10:00 in India.
+    g.h.clock.set(super::retry::ist((2026, 12, 8), 10, 0));
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
     let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
-    email_action(&g, anita, "2020-01-06").await;
+    email_action(&g, anita, "2026-12-07").await;
     let (status, body) = g.send(&s, anita, hello(), None).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["next_action_cleared"], true);
-    assert_eq!(action_of(&g, anita).await, None);
+    let left: (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "select follow_up_on::text, follow_up_time::text, follow_up_action, waiting_for \
+         from app.sales_people where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        left,
+        (
+            Some("2026-12-10".into()),
+            None,
+            None,
+            Some("A reply to my email".into())
+        )
+    );
+    let line: String = sqlx::query_scalar(
+        "select summary from app.sales_timeline where person_id = $1 and kind = 'next_action'",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert!(line.starts_with("Next action: Call on "), "{line}");
+    assert!(line.ends_with("waiting for a reply to my email"), "{line}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

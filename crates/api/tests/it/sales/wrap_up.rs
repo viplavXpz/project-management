@@ -1036,3 +1036,151 @@ async fn a_refused_outcome_by_hand_leaves_no_call_behind(pool: PgPool) {
     assert_eq!(call_rows(&h, p).await.len(), 0);
     assert_eq!(retry(&h, p).await, (0, false, false));
 }
+
+// ---- Audit 23 Dec: a lead who replied and was then called stayed stuck under Replied ----
+
+/// Raise `p`'s WhatsApp and email flags, `wa` and `mail` minutes before now.
+async fn replied(h: &Harness, p: SalesPersonId, wa: i64, mail: i64) {
+    let now = h.clock.now();
+    sqlx::query(
+        "update app.sales_people set needs_whatsapp_at = $2, needs_whatsapp_last_at = $2, \
+           needs_email_at = $3, needs_email_last_at = $3, needs_preview = 'Call me' where id = $1",
+    )
+    .bind(p.as_uuid())
+    .bind(now - chrono::Duration::minutes(wa))
+    .bind(now - chrono::Duration::minutes(mail))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
+/// (WhatsApp flag set, email flag set)
+async fn flags(h: &Harness, p: SalesPersonId) -> (bool, bool) {
+    sqlx::query_as(
+        "select needs_whatsapp_at is not null, needs_email_at is not null \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_connected_call_answers_the_reply_and_a_missed_one_does_not(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    replied(&h, p, 60, 30).await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(flags(&h, p).await, (true, true), "no answer: still waiting");
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(40));
+    let tomorrow = (h.clock.now() + chrono::Duration::days(1))
+        .date_naive()
+        .to_string();
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": true,
+                "status": { "code": "CB", "follow_up_on": tomorrow } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(flags(&h, p).await, (false, false));
+    let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+    let replied = today["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "replied")
+        .unwrap();
+    assert_eq!(replied["total"], 0, "{today}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_that_came_during_the_call_still_waits(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    // The portal call began 5 minutes ago; the email came before it, the WhatsApp during it.
+    let started = h.clock.now() - chrono::Duration::minutes(5);
+    let call = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(&mut c, p, w.rep_a, "answered", started)
+            .await
+            .unwrap()
+    };
+    replied(&h, p, 2, 30).await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "call_id": call, "source": "browser", "connected": true,
+                "status": { "code": "FP", "follow_up_on": "2027-03-01" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(flags(&h, p).await, (true, false));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_answered_status_set_by_hand_answers_the_reply(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // Through the call it makes up ("Call from my phone").
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    replied(&h, p, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "FP", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(flags(&h, p).await, (false, false));
+    // Just after a call already on record: a plain status change, which answers it too.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Second Co")
+        .await
+        .unwrap();
+    let q = fx::person(&mut c, co, "Bina Shah", "CB", Some("+919876501299"))
+        .await
+        .unwrap();
+    fx::call(
+        &mut c,
+        q,
+        w.rep_a,
+        "answered",
+        h.clock.now() - chrono::Duration::minutes(3),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    replied(&h, q, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "code": "FP", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(flags(&h, q).await, (false, false));
+    // A no-answer status leaves the reply waiting.
+    let r = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Third Co")
+            .await
+            .unwrap();
+        fx::person(&mut c, co, "Chitra Iyer", "CB", Some("+919876501288"))
+            .await
+            .unwrap()
+    };
+    replied(&h, r, 60, 30).await;
+    by_hand(&h, w.rep_a, r, json!({ "code": "NR" })).await;
+    assert_eq!(flags(&h, r).await, (true, true));
+}

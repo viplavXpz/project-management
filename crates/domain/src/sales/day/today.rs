@@ -13,7 +13,8 @@ pub enum SectionKey {
     /// is the warmest lead (D1, owner 16 Dec).
     Replied,
     /// Priority: late and due follow-ups (no time, or a time on an earlier day), by status
-    /// (MS, CB, MB, FP, then the rest) and then most overdue first.
+    /// (MS, CB, MB, FP, then the rest) and then most overdue first; last, the open working leads
+    /// with no next step at all ("No next step", audit 23 Dec: such a lead was listed nowhere).
     Due,
     /// Call-backs with a time today.
     Timed,
@@ -66,6 +67,9 @@ pub enum Reason {
     Attempt { n: i32, of: u8 },
     /// A fresh lead.
     New,
+    /// An open working lead with no next action, no retry, no reply and not fresh: listed last
+    /// in Priority so it is never lost (audit 23 Dec).
+    NoNextStep,
 }
 
 impl Reason {
@@ -77,6 +81,7 @@ impl Reason {
             Reason::At(t) => time_text(t),
             Reason::Attempt { n, of } => format!("attempt {n} of {of}"),
             Reason::New => "new".into(),
+            Reason::NoNextStep => "No next step".into(),
         }
     }
 }
@@ -95,7 +100,8 @@ pub fn reason_for(
         SectionKey::Replied => Reason::Today,
         SectionKey::Due => match follow_up_on {
             Some(on) if on < today => Reason::Late((today - on).num_days()),
-            _ => Reason::Today,
+            Some(_) => Reason::Today,
+            None => Reason::NoNextStep,
         },
         SectionKey::Timed => match follow_up_time {
             Some(t) => Reason::At(t),
@@ -201,6 +207,33 @@ pub fn calls_from_text(at: DateTime<Utc>, now: DateTime<Utc>, rep_zone: Tz) -> S
     }
 }
 
+/// When a listed lead came into its section, for whether the rep has already worked it today
+/// (audit 23 Dec: a call-back promised this morning for 16:00 was taken as done all day, because
+/// the lead had been called this morning). A timed call-back comes in at its time (on the rep's
+/// clock, `rep_zone`), a reply when it came; every other section at the start of the rep's day.
+/// Never before the start of the day.
+pub fn listed_since(
+    key: SectionKey,
+    follow_up_on: Option<NaiveDate>,
+    follow_up_time: Option<NaiveTime>,
+    replied_at: Option<DateTime<Utc>>,
+    day_start: DateTime<Utc>,
+    rep_zone: Tz,
+) -> DateTime<Utc> {
+    let at = match (key, follow_up_on, follow_up_time) {
+        (SectionKey::Timed, Some(on), Some(t)) => Some(super::local_instant(rep_zone, on, t)),
+        (SectionKey::Replied, _, _) => replied_at,
+        _ => None,
+    };
+    at.map_or(day_start, |a| a.max(day_start))
+}
+
+/// Worked for now: the rep's last call to the lead (or the last try recorded) came at or after it
+/// came into its section ([`listed_since`]). Save and next passes such a lead by.
+pub fn worked_since(last_touch: Option<DateTime<Utc>>, since: DateTime<Utc>) -> bool {
+    last_touch.is_some_and(|t| t >= since)
+}
+
 /// People inside working hours first; the order is otherwise kept.
 pub fn inside_first<T>(items: Vec<T>, inside: impl Fn(&T) -> bool) -> Vec<T> {
     let (mut first, rest): (Vec<T>, Vec<T>) = items.into_iter().partition(|i| inside(i));
@@ -239,6 +272,53 @@ mod tests {
                 ("fresh", "New leads")
             ]
         );
+    }
+
+    #[test]
+    fn a_due_lead_with_no_date_says_no_next_step() {
+        let today = d(2026, 12, 23);
+        let r = reason_for(SectionKey::Due, None, None, 2, 5, today);
+        assert_eq!(r, Reason::NoNextStep);
+        assert_eq!(r.text(), "No next step");
+        assert_eq!(
+            reason_for(SectionKey::Due, Some(today), None, 0, 5, today),
+            Reason::Today
+        );
+    }
+
+    #[test]
+    fn a_call_back_for_later_today_is_not_worked_by_the_morning_call() {
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 23);
+        let (start, _) = day_bounds(today, ist);
+        let morning = local_instant(ist, today, t(10, 5));
+        let since = listed_since(
+            SectionKey::Timed,
+            Some(today),
+            Some(t(16, 0)),
+            None,
+            start,
+            ist,
+        );
+        assert_eq!(since, local_instant(ist, today, t(16, 0)));
+        assert!(!worked_since(Some(morning), since), "promised for 16:00");
+        assert!(worked_since(
+            Some(local_instant(ist, today, t(16, 2))),
+            since
+        ));
+        // Priority, retries and new leads: any call today.
+        let due = listed_since(SectionKey::Due, Some(today), None, None, start, ist);
+        assert_eq!(due, start);
+        assert!(worked_since(Some(morning), due));
+        assert!(!worked_since(None, due));
+        // A reply that came after the call is waiting again.
+        let reply = local_instant(ist, today, t(11, 0));
+        let r = listed_since(SectionKey::Replied, None, None, Some(reply), start, ist);
+        assert!(!worked_since(Some(morning), r));
+        // A reply from yesterday: any call today answers it.
+        let old = start - chrono::Duration::hours(5);
+        let r = listed_since(SectionKey::Replied, None, None, Some(old), start, ist);
+        assert!(worked_since(Some(morning), r));
     }
 
     #[test]

@@ -719,25 +719,80 @@ pub async fn assign_person(
 }
 
 /// An Email or WhatsApp next action was done (CRM feedback, 14 Dec): one sent from the lead page to
-/// a lead whose next action is of that `kind` and due on `today` or earlier clears it (no entry:
-/// the email or message is the record). True when it cleared one.
-pub async fn clear_due_action(
+/// a lead whose next action is of that `kind` and due on `today` (the sender's day) or earlier
+/// moves it on. Until 23 Dec it was cleared, and the lead fell off Today for good (audit 23 Dec):
+/// now the lead comes back [`REPLY_WAIT_WORKING_DAYS`] working days on (the working days of the
+/// rep whose Today it lands on), as a call, waiting for the reply, with a "Next action" line on
+/// its history. True when it moved one.
+///
+/// [`REPLY_WAIT_WORKING_DAYS`]: domain::sales::followups::REPLY_WAIT_WORKING_DAYS
+pub async fn move_due_action(
     conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
     person: SalesPersonId,
     kind: domain::sales::status::FollowUpAction,
     today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query(
-        "update app.sales_people set follow_up_on = null, follow_up_time = null, \
-           follow_up_action = null, waiting_for = null, updated_at = now() \
-         where id = $1 and follow_up_action = $2 and follow_up_on <= $3",
+    use domain::sales::followups::{REPLY_WAIT_WORKING_DAYS, reply_waiting, working_days_on};
+    type Due = (
+        Option<Uuid>,
+        Option<NaiveDate>,
+        Option<NaiveTime>,
+        Option<String>,
+    );
+    let due: Option<Due> = sqlx::query_as(
+        "select owner_id, follow_up_on, follow_up_time, waiting_for from app.sales_people \
+         where id = $1 and follow_up_action = $2 and follow_up_on <= $3 for update",
     )
     .bind(person.as_uuid())
     .bind(kind.as_str())
     .bind(today)
-    .execute(conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    Ok(done.rows_affected() > 0)
+    let Some((owner, was_on, was_time, was_waiting)) = due else {
+        return Ok(false);
+    };
+    let rep = owner.map_or(actor, UserId);
+    let (days, _) = crate::sales::day::retry::working_days(conn, Some(rep), today).await?;
+    let on = working_days_on(today, REPLY_WAIT_WORKING_DAYS, |d| days.is_working(d));
+    let waiting = reply_waiting(kind);
+    sqlx::query(
+        "update app.sales_people set follow_up_on = $2, follow_up_time = null, \
+           follow_up_action = null, waiting_for = $3, updated_at = $4 where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(on)
+    .bind(waiting)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor: Some(actor),
+            kind: EntryKind::NextAction,
+            summary: crate::sales::crm::write::next_action_summary(
+                Some(on),
+                None,
+                None,
+                Some(waiting),
+            ),
+            data: json!({
+                "from": { "on": was_on, "time": was_time, "action": kind.as_str(),
+                          "waiting_for": was_waiting },
+                "to": { "on": on, "time": null, "action": null, "waiting_for": waiting },
+                "sent": kind.as_str(),
+            }),
+            ref_id: None,
+        },
+    )
+    .await?;
+    Ok(true)
 }
 
 /// The lead as it was just before an outcome (CRM feedback, 14 Dec): kept in the outcome's history

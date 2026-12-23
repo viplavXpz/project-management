@@ -10966,6 +10966,16 @@ export interface components {
             phones: components["schemas"]["PhoneView"][];
             /** @description The caller booked this lead and it is no longer theirs: it may be read, not changed. */
             read_only: boolean;
+            /** Format: date-time */
+            replied_at?: string | null;
+            /**
+             * @description A reply waiting for an answer (WhatsApp or email, as Today's Replied lists it): the
+             *     channel of the newest (`whatsapp` or `email`), when it came, and its first words. The lead
+             *     page's banner says it; its Done is the Inbox's (`POST /api/sales/inbox/{id}/done` with
+             *     `seen_at` = `replied_at`; audit 23 Dec). Null when nothing waits.
+             */
+            replied_on?: string | null;
+            reply_preview?: string | null;
             /**
              * Format: uuid
              * @description The rep who booked the meeting, when the lead went to the closer (shown to everyone who
@@ -12989,8 +12999,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description It did the lead's Email next action that was due, which is now cleared: the page asks
-             *     "What next?" (CRM feedback, 14 Dec).
+             * @description It did the lead's Email next action that was due, which now comes back in two working
+             *     days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+             *     Dec).
              */
             next_action_cleared: boolean;
             /** Format: uuid */
@@ -13819,6 +13830,12 @@ export interface components {
             job_title?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
+            /**
+             * Format: date-time
+             * @description When the lead came into this section: a timed call-back at its time, a reply when it came,
+             *     else the start of the rep's day (audit 23 Dec).
+             */
+            listed_since: string;
             /** @description The person's own clock now, "11:20" (24-hour). */
             local_time: string;
             main_phone?: string | null;
@@ -13839,6 +13856,12 @@ export interface components {
             /** @description The status's name. */
             status_label: string;
             waiting_for?: string | null;
+            /**
+             * @description Worked for now: the rep called (or tried) the lead after `listed_since`. The calling queue
+             *     ticks it and Save and next passes it by; a call-back promised this morning for later today
+             *     is not worked by the morning's call.
+             */
+            worked: boolean;
         };
         /** @description What the table's columns add to a person on Today (all optional). */
         TodayMore: {
@@ -13903,6 +13926,13 @@ export interface components {
             /** @description True when any `f` was sent. */
             filtered?: boolean | null;
             market?: null | components["schemas"]["Market"];
+            /**
+             * Format: int64
+             * @description Of Priority's total, the leads with no next step (listed last, "No next step", so they
+             *     are never lost; audit 23 Dec). They are not the day's work: whether the rep is short of
+             *     their target leaves them out.
+             */
+            no_next_step: number;
             /**
              * @description "No fresh International leads left": the hand-out found the rep's market empty (the
              *     sales manager has been told). Null while there are fresh leads.
@@ -14378,8 +14408,9 @@ export interface components {
         WaSendResult: {
             message: components["schemas"]["WaMessage"];
             /**
-             * @description It did the lead's WhatsApp next action that was due, now cleared: the page asks "What
-             *     next?" (CRM feedback, 14 Dec).
+             * @description It did the lead's WhatsApp next action that was due, which now comes back in two working
+             *     days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+             *     Dec).
              */
             next_action_cleared: boolean;
         };

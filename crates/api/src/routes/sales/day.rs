@@ -717,6 +717,13 @@ pub struct TodayItem {
     /// next be called. The row is held back (listed last, skipped by Start calling); the Call
     /// button still works, with a warning. Null inside calling hours.
     pub calls_from: Option<DateTime<Utc>>,
+    /// When the lead came into this section: a timed call-back at its time, a reply when it came,
+    /// else the start of the rep's day (audit 23 Dec).
+    pub listed_since: DateTime<Utc>,
+    /// Worked for now: the rep called (or tried) the lead after `listed_since`. The calling queue
+    /// ticks it and Save and next passes it by; a call-back promised this morning for later today
+    /// is not worked by the morning's call.
+    pub worked: bool,
     #[serde(flatten)]
     pub more: TodayMore,
 }
@@ -745,6 +752,10 @@ pub struct TodayResponse {
     /// zone their day, follow-up dates and call-back times are read in.
     pub time_zone: String,
     pub sections: Vec<TodaySection>,
+    /// Of Priority's total, the leads with no next step (listed last, "No next step", so they
+    /// are never lost; audit 23 Dec). They are not the day's work: whether the rep is short of
+    /// their target leaves them out.
+    pub no_next_step: i64,
     /// The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
     /// up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
     /// People moved to another rep since are left out, so the list can be shorter than the count.
@@ -941,6 +952,8 @@ fn shape_today(
                         replied_on: replied
                             .map(|(wa, _)| if wa { "whatsapp" } else { "email" }.to_string()),
                         calls_from,
+                        listed_since: data.listed_since(key, r),
+                        worked: data.worked(key, r),
                         more: more_of(r.person_id, extras),
                     }
                 })
@@ -954,6 +967,7 @@ fn shape_today(
         target: data.rep_day.target,
         time_zone: rep_zone.name().to_string(),
         sections,
+        no_next_step: data.no_step(),
         done_today: extras
             .done
             .iter()
@@ -1113,7 +1127,7 @@ async fn today(
         // "No fresh International leads left" while the hand-out finds the market empty and the
         // rep is still short of their target.
         let market = db::sales::markets::rep_market(c, rep).await?;
-        let listed_now: i64 = data.sections.iter().map(|s| s.total).sum();
+        let listed_now: i64 = data.sections.iter().map(|s| s.total).sum::<i64>() - data.no_step();
         let short = listed_now + data.called_today < i64::from(data.rep_day.target);
         let none_left = match market {
             Some(m) if short => settings::get::<MarketEmptyKey>(c, p.studio_id)

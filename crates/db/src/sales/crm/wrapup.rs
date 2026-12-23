@@ -219,6 +219,10 @@ pub async fn status_by_hand(
     }
     let change = change_status(conn, actor, person, req, now).await?;
     people::mark_no_call(conn, change.timeline_id).await?;
+    // An answered outcome answers the lead's reply too (audit 23 Dec).
+    if connected {
+        crate::sales::inbox::clear_replies(conn, person, now).await?;
+    }
     // Said to be unanswered just after an answered call: no second call, but the lead must not
     // be left with no next try. A call still to be wrapped up will set it.
     if change.from != change.to && called && !connected {
@@ -397,6 +401,15 @@ pub async fn wrap_up(
             })?;
     }
     let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
+    // A connected call answers the lead's reply, up to the call's start (audit 23 Dec).
+    if w.connected {
+        let started: DateTime<Utc> =
+            sqlx::query_scalar("select started_at from app.sales_calls where id = $1")
+                .bind(call_id.as_uuid())
+                .fetch_one(&mut *conn)
+                .await?;
+        crate::sales::inbox::clear_replies(conn, person, started).await?;
+    }
     // A lead reaching DC goes to the closer, when one is set.
     let asked_closer =
         crate::sales::followups::ask_closer(conn, studio, person, &current, &after, now).await?;

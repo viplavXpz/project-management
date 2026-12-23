@@ -601,3 +601,104 @@ async fn a_covering_rep_saves_wrap_ups_that_take_the_person_out_of_the_cover(poo
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// Audit 23 Dec: while a rep is away, a lead of theirs with no date who replies reached nobody.
+/// A covered lead with a reply waiting is covered: on the covering rep's Today under Replied, in
+/// their Inbox and its count, theirs to open and to mark done.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_from_a_covered_lead_reaches_the_covering_rep(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    let replied = person_with(
+        &h,
+        &w,
+        a,
+        "Replied",
+        "MB",
+        "needs_whatsapp_at = '2026-12-08 09:00+05:30', \
+         needs_whatsapp_last_at = '2026-12-08 09:30+05:30', needs_preview = 'Send the price list'",
+    )
+    .await;
+    // A missed call back from another lead with no date: the Inbox's too.
+    let rang = person_with(
+        &h,
+        &w,
+        a,
+        "Rang Back",
+        "NR",
+        "needs_call_at = '2026-12-08 09:15+05:30', tries = 1",
+    )
+    .await;
+    // Nothing waiting and no date: still not the covering rep's.
+    let quiet = person_with(&h, &w, a, "Quiet", "MB", "follow_up_on = '2026-12-20'").await;
+    let (_, inbox) = send(&h, Method::GET, "/api/sales/inbox", w.rep_b, None).await;
+    assert_eq!(inbox["items"], json!([]), "no cover yet: {inbox}");
+
+    let (status, body) = cover(&h, w.lead, w.rep_a, w.rep_b, "2026-12-08", "2026-12-10").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(names(&today, "replied"), ["Replied"], "{today}");
+    assert!(
+        item(&today, "Replied")["reason"]
+            .as_str()
+            .unwrap()
+            .ends_with("covering for Ravi Rep")
+    );
+    for filter in ["", "?filter=mine"] {
+        let (status, inbox) = send(
+            &h,
+            Method::GET,
+            &format!("/api/sales/inbox{filter}"),
+            w.rep_b,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{inbox}");
+        let ids: Vec<&Value> = inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| &i["person_id"])
+            .collect();
+        assert_eq!(
+            ids,
+            [&json!(replied.as_uuid()), &json!(rang.as_uuid())],
+            "{filter}: {inbox}"
+        );
+    }
+    let (_, n) = send(&h, Method::GET, "/api/sales/inbox/count", w.rep_b, None).await;
+    assert_eq!(n["count"], json!(2), "{n}");
+    let (_, n) = send(
+        &h,
+        Method::GET,
+        "/api/sales/inbox/count?filter=unassigned",
+        w.rep_b,
+        None,
+    )
+    .await;
+    assert_eq!(n["count"], json!(0), "{n}");
+    for p in [replied, rang] {
+        assert_eq!(open_status(&h, w.rep_b, p).await, StatusCode::OK, "{p}");
+    }
+    assert_eq!(open_status(&h, w.rep_b, quiet).await, StatusCode::NOT_FOUND);
+    // The covering rep answers it: Done clears it, and the lead is the owner's alone again.
+    let (status, done) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/inbox/{replied}/done"),
+        w.rep_b,
+        Some(json!({ "seen_at": "2026-12-08T04:00:00Z" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["cleared"], json!(["whatsapp"]));
+    assert_eq!(
+        open_status(&h, w.rep_b, replied).await,
+        StatusCode::NOT_FOUND
+    );
+    // The owner's own Inbox is as before.
+    let (_, n) = send(&h, Method::GET, "/api/sales/inbox/count", w.rep_a, None).await;
+    assert_eq!(n["count"], json!(1), "{n}");
+}

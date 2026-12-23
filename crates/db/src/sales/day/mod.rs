@@ -116,9 +116,10 @@ pub async fn record_attempt(
 }
 
 /// The person after `after` in the rep's Today order (sections in order, inside working hours
-/// first), skipping people already called or wrapped up today and calls held back for calling
-/// hours. When `after` is no longer on
-/// the list (the wrap-up just took them off), the first person not yet called.
+/// first), skipping people already worked for now (called or tried after they came into their
+/// section: [`today::TodayData::worked`]; a call-back promised for later today is still to make)
+/// and calls held back for calling hours. When `after` is no longer on the list (the wrap-up just
+/// took them off), the first person not yet worked.
 pub async fn next_in_today(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -127,15 +128,7 @@ pub async fn next_in_today(
     now: DateTime<Utc>,
 ) -> Result<Option<SalesPersonId>, sqlx::Error> {
     let data = today::build(conn, studio, rep, now, today::SECTION_CAP).await?;
-    let called = today::called_people(conn, studio, rep, data.day_start).await?;
-    let done: std::collections::HashSet<Uuid> = data
-        .sections
-        .iter()
-        .flat_map(|s| s.rows.iter())
-        .filter(|r| r.last_try_at.is_some_and(|t| t >= data.day_start))
-        .map(|r| r.person_id)
-        .chain(called)
-        .collect();
+    let done = data.worked_ids();
     // A call held back for calling hours is not the next one to make.
     let data_ref = &data;
     let held: std::collections::HashSet<Uuid> = data

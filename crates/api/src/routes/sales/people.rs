@@ -578,6 +578,13 @@ pub struct PersonDetail {
     /// Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then), as on
     /// Today. Null inside calling hours.
     pub calls_from: Option<DateTime<Utc>>,
+    /// A reply waiting for an answer (WhatsApp or email, as Today's Replied lists it): the
+    /// channel of the newest (`whatsapp` or `email`), when it came, and its first words. The lead
+    /// page's banner says it; its Done is the Inbox's (`POST /api/sales/inbox/{id}/done` with
+    /// `seen_at` = `replied_at`; audit 23 Dec). Null when nothing waits.
+    pub replied_on: Option<String>,
+    pub replied_at: Option<DateTime<Utc>>,
+    pub reply_preview: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -769,6 +776,7 @@ fn detail_of(
         .find(|p| p.is_main && p.callable())
         .map(|p| p.e164.clone());
     let hidden_phones = phones.iter().filter(|p| p.hidden()).count() as u32;
+    let reply = reply_of(row);
     let (company_name, list_name, calls, headline, added_at) = extras
         .map(|e| {
             (
@@ -851,6 +859,26 @@ fn detail_of(
         ),
         zone: String::new(),
         calls_from: None,
+        replied_on: reply.map(|(wa, _)| if wa { "whatsapp" } else { "email" }.to_string()),
+        replied_at: reply.map(|(_, at)| at),
+        reply_preview: reply.and(row.needs_preview.clone()),
+    }
+}
+
+/// The newest reply waiting on `row` (WhatsApp or email; a missed call is not a reply): whether it
+/// came on WhatsApp, and when. As Today's Replied section reads it.
+fn reply_of(row: &PersonRow) -> Option<(bool, DateTime<Utc>)> {
+    let wa = row
+        .needs_whatsapp_at
+        .map(|first| row.needs_whatsapp_last_at.unwrap_or(first));
+    let mail = row
+        .needs_email_at
+        .map(|first| row.needs_email_last_at.unwrap_or(first));
+    match (wa, mail) {
+        (Some(w), Some(m)) => Some(if w >= m { (true, w) } else { (false, m) }),
+        (Some(w), None) => Some((true, w)),
+        (None, Some(m)) => Some((false, m)),
+        (None, None) => None,
     }
 }
 
