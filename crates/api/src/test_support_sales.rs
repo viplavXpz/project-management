@@ -17,6 +17,10 @@
 //! a browser test reads the same Today at any hour: nothing held back, Call never asks. With
 //! `{"calling_hours": true}`, or later `POST /api/dev/sales/calling-hours {"on": true}`, they
 //! are kept, for the tests of the hold itself.
+//!
+//! `POST /api/dev/sales/tries {"person_id": …, "tries": n}` sets a lead's unanswered tries: a
+//! browser test reaches the retry limit without five half-days of misses (the owner's rule of
+//! 23 Dec counts at most one try per lead per half-day).
 
 use axum::{Json, Router, body::Bytes, extract::State, routing::post};
 use db::sales::testing as fx;
@@ -33,6 +37,32 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/dev/sales/fixture", post(fixture))
         .route("/api/dev/sales/calling-hours", post(calling_hours))
+        .route("/api/dev/sales/tries", post(tries))
+}
+
+/// A lead's unanswered tries (`{"person_id": uuid, "tries": n}`), for tests of the retry limit.
+async fn tries(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let options: Value =
+        serde_json::from_slice(&body).map_err(|_| ApiError::Unprocessable("invalid_body"))?;
+    let person: Uuid = options["person_id"]
+        .as_str()
+        .and_then(|s| s.parse().ok())
+        .ok_or(ApiError::Unprocessable("invalid_body"))?;
+    let tries = options["tries"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| (0..=50).contains(n))
+        .ok_or(ApiError::Unprocessable("invalid_body"))?;
+    let admin = owner_pool(&state).await?;
+    let done = sqlx::query("update app.sales_people set tries = $2 where id = $1")
+        .bind(person)
+        .bind(tries)
+        .execute(&admin)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::Unprocessable("no_person"));
+    }
+    Ok(Json(json!({ "tries": tries })))
 }
 
 /// Calling hours on or off for the newest studio (`{"on": true}` keeps them).

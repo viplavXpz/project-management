@@ -64,7 +64,10 @@ test('no answer: the person shows No response and attempt 1', async ({ page }) =
 	await page.getByTestId('toggle-no-answer').click();
 	await saveAndBack(page, p.id);
 	// Activity says it in its own words: "No answer · try 1 of N" (the status moves to No response).
-	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toBeVisible();
+	// The miss is logged; it is no try toward parking, because Call back is a lead the rep moved on
+	// (audit 23 Dec, A1: only untouched leads count tries).
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' })).toBeVisible();
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toHaveCount(0);
 	await expect(page.getByTestId('next-step')).toBeVisible();
 });
 
@@ -218,7 +221,10 @@ test('a call back from the no answer form sets Call back', async ({ page }) => {
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toBeVisible();
+	// The miss is logged; it is no try toward parking, because Call back is a lead the rep moved on
+	// (audit 23 Dec, A1: only untouched leads count tries).
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' })).toBeVisible();
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toHaveCount(0);
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 });
 

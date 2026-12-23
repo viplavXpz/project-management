@@ -143,33 +143,26 @@ test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
 test('Parked: the lead brings a lead back to another rep @integration', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
-	// Five unanswered calls from rep A's phone (lane A's wrap-up) park the lead. One to each of her
-	// five numbers: the same wrap-up again within a minute is the same click, refused (Ruling A4).
-	// The first time her tries run out she moves by herself to another rep (15 Dec: people move one
-	// by one, so Ravi's other people at her company no longer keep her); when Rina's tries run out
-	// too she stays parked.
+	// Unanswered calls park the lead at the retry limit (5). The owner's rule of 23 Dec counts at most
+	// one try per lead per half-day, so the test sets 4 tries and makes the fifth miss itself. The
+	// first time her tries run out she moves by herself to another rep (15 Dec: people move one by
+	// one); when Rina's tries run out too she stays parked.
 	await signInAs(page, f.rep_a.email);
-	const numbers = [p.phone];
-	for (const raw of ['+919811100001', '+919811100002', '+919811100003', '+919811100004']) {
-		const res = await page.request.post(`/api/sales/people/${p.id}/phones`, { data: { raw } });
-		expect(res.ok(), await res.text()).toBeTruthy();
-		numbers.push(raw);
-	}
-	const fiveMisses = async () => {
-		for (const number of numbers) {
-			const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
-				data: { source: 'phone', connected: false, number_e164: number }
-			});
-			expect(res.status(), await res.text()).toBe(200);
-		}
+	const lastMiss = async (number: string) => {
+		const set = await request.post(`${API}/api/dev/sales/tries`, { data: { person_id: p.id, tries: 4 } });
+		expect(set.ok(), await set.text()).toBeTruthy();
+		const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
+			data: { source: 'phone', connected: false, number_e164: number }
+		});
+		expect(res.status(), await res.text()).toBe(200);
 	};
-	await fiveMisses();
+	await lastMiss(p.phone);
 	await signInAs(page, f.lead.email);
 	await expect
 		.poll(async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { owner_id: string | null }).owner_id, { timeout: 30_000 })
 		.toBe(f.rep_b.id);
 	await signInAs(page, f.rep_b.email);
-	await fiveMisses();
+	await lastMiss(p.phone);
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/parked');
 	await hydrated(page);
