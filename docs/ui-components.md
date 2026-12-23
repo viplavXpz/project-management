@@ -156,7 +156,7 @@ Kinds: `not_started`, `in_progress`, `with_client`, `done`, `at_risk`, `late`. *
   main={{ label: 'Send 3 comments', onclick: send }} menu={[{ label: 'General comment', onselect: general }]} />
 ```
 
-Last in its column. One per page. Fixed and at most 72 px on a phone, sticky on a desktop. It reserves its own space, lifts the toasts and hides while the keyboard is up.
+Last in its column. One per page. Fixed on a phone (the note on its own line, the buttons under it), sticky on a desktop. It reserves its own space, lifts the toasts and hides while the keyboard is up.
 
 ## 12. Toast with Undo
 

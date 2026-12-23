@@ -221,7 +221,8 @@ test('a_second_review_one_change_at_a_time_on_a_phone', async ({ browser, reques
 		const b = (await good.boundingBox())!;
 		const bar = (await actions(page).boundingBox())!;
 		expect(b.y + b.height).toBeLessThanOrEqual(bar.y);
-		expect(bar.height).toBeLessThanOrEqual(72);
+		// The note on its own line, the button under it (UI audit 23 Dec, 36).
+		expect(bar.height).toBeLessThanOrEqual(120);
 		if (i === 9) await expect(step).toContainText('Not made yet');
 		await good.tap();
 		taps += 1;

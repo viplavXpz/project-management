@@ -3,8 +3,8 @@
 	 * ActionBar: the foot of a view where something is decided (the review's comment column, a plan
 	 * table). One line of state, one main button chosen by that state, at most one quiet button,
 	 * the rest in "...". On a desktop it sticks to the bottom of its own column; on a phone it is
-	 * fixed to the screen's foot, right on the bottom bar when there is one, at most 72 px plus the
-	 * safe area.
+	 * fixed to the screen's foot, right on the bottom bar when there is one: the note on a line of
+	 * its own, the buttons under it.
 	 *
 	 * ```svelte
 	 * <ActionBar label="Review" note="Uses round 1 of 3"
@@ -98,6 +98,9 @@
 		min-width: 0;
 		text-align: center;
 	}
+	/* On a phone the note has a line of its own and the buttons the width under it, a long label
+	   on a row by itself with "..." beside the last: beside the note they were squeezed to a word a
+	   line and rode over the bar's edge (UI audit 23 Dec, 36). The bar grows to fit them. */
 	@media (max-width: 767px) {
 		.space {
 			display: block;
@@ -105,38 +108,22 @@
 		.bar {
 			position: fixed;
 			inset: auto 0 var(--page-bottom);
-			display: flex;
-			align-items: center;
 			min-height: 60px;
-			max-height: calc(72px + env(safe-area-inset-bottom));
 			padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom));
 		}
 		p {
-			flex: 1 1 0;
-			min-width: 0;
 			display: -webkit-box;
-			/* Three lines of it are 54 px: the bar stays within 72. */
 			font-size: 13px;
 			line-height: 18px;
-			-webkit-line-clamp: 3;
-			line-clamp: 3;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
 			-webkit-box-orient: vertical;
 			overflow: hidden;
 		}
-		.buttons {
-			flex: none;
-			max-width: 78%;
-		}
+		/* 12rem each: two never share a row at 390, so neither label breaks; "..." sits beside the last. */
 		.buttons > :global(.btn:not(.icon)) {
+			flex: 1 1 12rem;
 			padding: 0 var(--space-3);
-		}
-		/* Without a note the main button takes the width. */
-		.buttons:first-child {
-			flex: 1;
-			max-width: none;
-		}
-		.buttons:first-child > :global(.btn:not(.icon)) {
-			flex: 1;
 		}
 		.hidden {
 			display: none;

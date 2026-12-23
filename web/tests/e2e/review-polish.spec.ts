@@ -31,10 +31,12 @@ test.describe('on a 375 px phone', () => {
 		await openReview(page, f);
 		const send = page.getByTestId('send-feedback');
 		await expect(send).toBeVisible();
-		// One bar, at most 72 px, and the thumbnails are not under it.
+		// One bar, inside the window: the note on its line and the buttons under it (UI audit 23 Dec,
+		// 36: the 72 px cap pushed a second button off the screen), and the thumbnails are not under it.
 		const list = await bars(page);
 		expect(list).toHaveLength(1);
-		expect(list[0].height).toBeLessThanOrEqual(72);
+		expect(list[0].height).toBeLessThanOrEqual(180);
+		expect(list[0].y + list[0].height).toBeLessThanOrEqual(812 + 1);
 		const strip = (await page.getByTestId('item-strip').boundingBox())!;
 		expect(strip.y + strip.height).toBeLessThanOrEqual(list[0].y);
 		// What is at the centre of the button is the button (it can be pressed).
