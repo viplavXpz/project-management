@@ -58,7 +58,10 @@ jobs:
           else
             base="users/$OWNER/packages/container"
           fi
-          for pkg in xperienz-api xperienz-web xperienz-worker xperienz-render xperienz-postgres; do
+          # Not xperienz-postgres: the server pins its database image by sha (XP_POSTGRES_TAG), and
+          # publish-now does not build it, so the pinned one can be older than the last 15 (audit
+          # 23 Dec, ops #3). Its versions are few and small; they are kept.
+          for pkg in xperienz-api xperienz-web xperienz-worker xperienz-render; do
             if ! gh api --paginate "$base/$pkg/versions?per_page=100" --jq '.[]' >versions.jsonl 2>/dev/null; then
               echo "$pkg: not found or not readable (skipped)"
               continue
