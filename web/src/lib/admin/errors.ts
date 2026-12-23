@@ -570,7 +570,9 @@ Object.assign(MESSAGES, {
 	holiday_in_past: 'That day has already passed, so it cannot be added as a holiday.',
 	too_many_items: 'A template can hold up to 50 milestones.',
 	too_many_assignees: 'A milestone can have up to 20 people.',
-	item_has_comments: 'That file already has comments on it, so it cannot be removed or swapped.',
+	item_has_comments: 'That file has comments on it, so it cannot be removed. Upload a new file for it instead.',
+	not_attached: 'The file is uploaded, but it is not in the version. Add it from the uploaded files.',
+	version_not_found: 'That version was deleted while the file was uploading. Add the file to another version.',
 	idempotency_key_reused: 'That request was already used for something else. Reload the page and try again.',
 	request_in_progress: 'That is still being saved. Wait a moment.',
 	already_saved: 'That was already saved. Reload the page to see it.'

@@ -1189,6 +1189,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
+        // 0142 (audit D14): who reads every company and every client person's contacts.
+        "current_user_lists_companies",
+        "current_user_sees_client_contacts",
         // UX 12.1 (0100): a freelancer's own jobs; for a file's writes (0109).
         "current_user_works_on_file",
         "current_user_works_on_milestone",
@@ -1355,6 +1358,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "upload_release_slot",
         "upload_set_created_slot",
         "version_stop_uploads",
+        // 0142 (audit D14): the client people and companies of the projects the caller sees.
+        "visible_project_client_ids",
+        "visible_project_company_ids",
         "visible_project_ids",
         // Plan 8 H3: the render worker's checked entry points (xp_worker only).
         "worker_export_done",
@@ -1642,6 +1648,9 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             // uploads no brief files, whatever her role allows.
             || name.starts_with("freelancer_own_jobs")
             || name == "freelancer_no_brief"
+            // Audit D14 (0142): client contacts and company details for those who may see them.
+            || name == "app_client_contacts"
+            || name == "app_companies_right"
         {
             assert_eq!(
                 roles,

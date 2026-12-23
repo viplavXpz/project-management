@@ -314,6 +314,11 @@ async fn get_one(
     Path(id): Path<Uuid>,
 ) -> Result<Json<CompanyView>, ApiError> {
     studio_side(&p)?;
+    // D14 (23 Dec 2026): a company's details (website, phone, LinkedIn) are for whoever may use
+    // the Companies list, as the list is; a freelancer reads only their project's company name.
+    if !lists_companies(&p) {
+        return Err(ApiError::NotFound);
+    }
     let v = with_user(&state.db, p.user_id, async |c| view_of(c, &p, id).await).await?;
     v.map(Json).ok_or(ApiError::NotFound)
 }

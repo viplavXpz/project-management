@@ -515,7 +515,7 @@ async fn scan(w: &World, day: u32, h: u32, m: u32) {
 async fn written(w: &World) -> Vec<String> {
     sqlx::query_scalar(
         "select (data ->> 'step') || ' ' || (data ->> 'due_on') from app.notify_outbox \
-         where action = 'reminder' order by at, created_at",
+         where action = 'reminder' and data ->> 'early' is null order by at, created_at",
     )
     .fetch_all(&w.db.admin)
     .await

@@ -486,7 +486,14 @@ async fn side_doors_show_no_prospect_and_no_sales_part(pool: PgPool) {
         .await
         .unwrap();
         assert_eq!((by_id, by_name.map(|x| x.name)), (None, None));
-        assert_eq!(client.as_deref(), Some("Cedar Films"));
+        // D14: a client company for whoever may use the Companies list; the limited artist,
+        // who makes no projects and is not on Cedar's, does not read it.
+        let lists = user == t.lead_artist;
+        assert_eq!(
+            client.as_deref(),
+            lists.then_some("Cedar Films"),
+            "{user:?}"
+        );
         // The client's page: name only.
         let (st, v) = send(
             &h,
@@ -561,4 +568,37 @@ async fn a_company_edit_is_audited_with_the_fields_it_changed(pool: PgPool) {
         .await,
         1
     );
+}
+
+/// D14 (23 Dec 2026): a freelancer on the client's project reads its name with the project, but
+/// not the company's details: they are for whoever may use the Companies list.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_does_not_read_a_clients_company_details(pool: PgPool) {
+    let h = harness(pool).await;
+    let t = world(&h).await;
+    let ends = chrono::NaiveDate::from_ymd_opt(2099, 1, 1).unwrap();
+    let free = h
+        .studio
+        .freelancer("Fay Free", "fay@freelance.com", h.roles.freelancer, ends)
+        .await
+        .unwrap();
+    h.studio
+        .assign(domain::ids::ProjectId(t.project), free)
+        .await
+        .unwrap();
+    let uri = format!("/api/companies/{}", t.c);
+    let (st, v) = send(&h, free, Method::GET, &uri, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+    let (st, v) = send(&h, t.lead_artist, Method::GET, &uri, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    // Their own project still reads, with its company's name.
+    let (st, v) = send(
+        &h,
+        free,
+        Method::GET,
+        &format!("/api/projects/{}", t.project),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
 }

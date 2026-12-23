@@ -104,6 +104,20 @@ pub fn step_for(
         .map(Step::Overdue)
 }
 
+/// Whether the next working day after `today` is the due day of an item that has waited since
+/// `waiting_since` (not started today): the day a client behind IST is sent the due-day reminder,
+/// in their evening (owner, 23 Dec 2026: audit D15).
+pub fn due_next_working_day(
+    today: NaiveDate,
+    due: NaiveDate,
+    waiting_since: NaiveDate,
+    cal: &Calendar,
+) -> bool {
+    cal.is_working(today)
+        && today > waiting_since
+        && next_working(today, cal) == Some(effective_due(due, cal))
+}
+
 /// The due day of a sent plan or date-change request: [`DEFAULT_DUE_WORKING_DAYS`] working
 /// days after the IST day it was sent.
 pub fn default_due(sent_on: NaiveDate, cal: &Calendar) -> NaiveDate {

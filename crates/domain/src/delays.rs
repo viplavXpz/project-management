@@ -142,6 +142,10 @@ pub struct Step {
     pub end: NaiveDate,
     pub agreed: Option<NaiveDate>,
     pub dates_placeholder: bool,
+    /// The earliest start of the step's tasks that have begun (in progress or done): a shift never
+    /// moves the step's start past it (T6). A review step stays "not started" until its first share
+    /// whatever its tasks do, so its own status cannot say this.
+    pub work_from: Option<NaiveDate>,
 }
 
 impl Step {
@@ -224,11 +228,14 @@ pub fn plan_shift(
             milestone_id: s.id,
             kind: s.kind,
             start_from: s.start,
-            start_to: if s.status == WorkStatus::InProgress {
-                s.start
-            } else {
-                shift_working(s.start, days, cal)
-            },
+            start_to: kept_start(
+                if s.status == WorkStatus::InProgress {
+                    s.start
+                } else {
+                    shift_working(s.start, days, cal)
+                },
+                s.work_from,
+            ),
             end_from: s.end,
             end_to: shift_working(s.end, days, cal),
             agreed_from: s.agreed,
@@ -259,6 +266,12 @@ pub fn plan_shift(
         return Err("dates_out_of_order");
     }
     Ok(moves)
+}
+
+/// A step's start after a shift to `wanted`: never past the start of work that has begun on it
+/// (`work_from`), so its tasks stay inside it (T6).
+pub fn kept_start(wanted: NaiveDate, work_from: Option<NaiveDate>) -> NaiveDate {
+    work_from.map_or(wanted, |w| wanted.min(w))
 }
 
 /// The client-facing steps the studio is late on, earliest due first: not done past their due
@@ -323,6 +336,7 @@ mod tests {
             end,
             agreed,
             dates_placeholder: false,
+            work_from: None,
         }
     }
 
@@ -413,6 +427,31 @@ mod tests {
         assert_eq!(moves[2].due_to(), d(1, 20));
         assert_eq!(moves[3].due_to(), d(1, 28));
         assert_eq!(moves[3].due_from(), d(1, 22));
+    }
+
+    /// A11 (T6): Hero film review is "not started" until its first share, but its lighting task
+    /// began on Wed 13 Jan. A shift keeps the step's start there, so the task stays inside it.
+    #[test]
+    fn a_shift_never_moves_a_step_past_work_that_has_begun() {
+        let c = cal(&[]);
+        let mut steps = lumen();
+        steps[3].work_from = Some(d(1, 13));
+        let moves = plan_shift(&steps, 1, 3, Scope::FromHere, &c).unwrap();
+        let hero = moves
+            .iter()
+            .find(|m| m.milestone_id == steps[3].id)
+            .unwrap();
+        assert_eq!(hero.start_to, d(1, 13), "kept at the begun task's start");
+        assert_eq!(hero.due_to(), d(1, 20), "its end still moves");
+        // A task that began later than the shifted start changes nothing.
+        steps[3].work_from = Some(d(1, 19));
+        let moves = plan_shift(&steps, 1, 3, Scope::FromHere, &c).unwrap();
+        let hero = moves
+            .iter()
+            .find(|m| m.milestone_id == steps[3].id)
+            .unwrap();
+        assert_eq!(hero.start_to, d(1, 18));
+        assert_eq!(kept_start(d(1, 18), None), d(1, 18));
     }
 
     #[test]

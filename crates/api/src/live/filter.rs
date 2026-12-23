@@ -125,7 +125,7 @@ mod tests {
             studio_role: Some(grant(caps, scope)),
             memberships: member_of
                 .iter()
-                .map(|p| (*p, grant(&[], ProjectScope::Assigned)))
+                .map(|p| (*p, grant(caps, ProjectScope::Assigned)))
                 .collect(),
             preview_of: None,
             sales_role: None,

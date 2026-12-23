@@ -68,16 +68,17 @@ pub async fn load_principals(
             set.insert(cap);
         }
     }
-    let member_rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "select user_id, project_id from app.project_members \
-         where user_id = any($1) and status = 'active'",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut studio_projects: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-    for (user, project) in member_rows {
-        studio_projects.entry(user).or_default().push(project);
+    let member_rows: Vec<(Uuid, Uuid, bool, bool)> =
+        sqlx::query_as(crate::principal_loader::MEMBERSHIPS)
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut studio_projects: HashMap<Uuid, Vec<(Uuid, bool, bool)>> = HashMap::new();
+    for (user, project, guest, leads) in member_rows {
+        studio_projects
+            .entry(user)
+            .or_default()
+            .push((project, guest, leads));
     }
     let studio_by_user: HashMap<Uuid, (Uuid, bool, Option<NaiveDate>, Option<String>)> =
         studio_rows
@@ -143,7 +144,12 @@ pub async fn load_principals(
                     .get(&id)
                     .into_iter()
                     .flatten()
-                    .map(|p| (ProjectId(*p), grant.clone()))
+                    .map(|(p, guest, leads)| {
+                        (
+                            ProjectId(*p),
+                            crate::principal_loader::project_grant(&grant, *guest, *leads),
+                        )
+                    })
                     .collect();
                 Principal {
                     user_id: UserId(id),

@@ -352,9 +352,11 @@ async fn no_client_login_no_client_sends(pool: PgPool) {
     assert_eq!(outbox_status(&w).await[0].1, "done");
 }
 
-/// Owner answer 1: each addition to a round is its own message, in the adder's name.
+/// D12 (owner, 23 Dec 2026): the comments a client adds to an open round within 15 minutes are one
+/// notice and one message per person, naming everyone who added and all their changes; an addition
+/// after the window is a new one.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn comments_added_to_a_round_are_announced_each(pool: PgPool) {
+async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     let w = world(pool).await;
     let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
     let data = |n: i32| {
@@ -363,17 +365,55 @@ async fn comments_added_to_a_round_are_announced_each(pool: PgPool) {
     };
     audit(&w, w.riya, "round.sent", "round", round, data(3), t0()).await;
     audit(&w, w.lou, "round.added", "round", round, data(1), mins(5)).await;
+    fanout(&w, mins(5)).await;
     audit(&w, w.riya, "round.added", "round", round, data(2), mins(9)).await;
     fanout(&w, mins(9)).await;
+    // Read meanwhile: the next addition makes it unread again.
+    sqlx::query("update app.notifications set read_at = now() where user_id = $1")
+        .bind(w.lead.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    audit(&w, w.lou, "round.added", "round", round, data(4), mins(12)).await;
+    fanout(&w, mins(12)).await;
+    // Replaying a row changes nothing.
+    fanout(&w, mins(12)).await;
     let lead = notices_of(&notices(&w).await, w.lead);
     let titles: Vec<&str> = lead.iter().map(|n| n.3.as_str()).collect();
     let added = "Kestrel film: comments were added to round 1 on Lighting V3";
     assert_eq!(
         titles,
-        vec!["Kestrel film: round 1 arrived on Lighting V3", added, added]
+        vec!["Kestrel film: round 1 arrived on Lighting V3", added]
     );
-    assert_eq!(lead[1].4, "1 more change from Lou Lane.");
-    assert_eq!(lead[2].4, "2 more changes from Riya Rao.");
+    assert_eq!(lead[1].4, "7 more changes from Lou Lane and Riya Rao.");
+    let unread: i64 = sqlx::query_scalar(
+        "select count(*) from app.notifications where user_id = $1 and read_at is null",
+    )
+    .bind(w.lead.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(unread, 1);
+    // Whoever gets messages of it gets one for the three additions.
+    let s = sends(&w).await;
+    for user in [w.lead, w.artist] {
+        let added_sends: Vec<_> = of(&s, user, "email")
+            .into_iter()
+            .filter(|x| x.event == "feedback_arrived" && x.send_after > mins(10))
+            .collect();
+        assert!(added_sends.len() <= 1, "{added_sends:?}");
+        if let Some(one) = added_sends.first() {
+            assert_eq!(one.batch_count, 3);
+            assert_eq!(one.send_after, mins(20));
+        }
+    }
+
+    // After the window: a new notice.
+    audit(&w, w.riya, "round.added", "round", round, data(1), mins(30)).await;
+    fanout(&w, mins(30)).await;
+    let lead = notices_of(&notices(&w).await, w.lead);
+    assert_eq!(lead.len(), 3);
+    assert_eq!(lead[2].4, "1 more change from Riya Rao.");
 }
 
 /// "I'm done" goes to the client leads, on their channels, and to nobody at the studio.

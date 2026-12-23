@@ -47,6 +47,41 @@ pub async fn load_principal(
     }
 }
 
+/// The active project memberships of the users `$1`: (user, project, is a guest, leads the
+/// project). "Leads" is the project's creator or its contact.
+pub(crate) const MEMBERSHIPS: &str = "select pm.user_id, pm.project_id, pm.guest, \
+         coalesce(p.created_by = pm.user_id or p.contact_user_id = pm.user_id, false) \
+     from app.project_members pm join app.projects p on p.id = pm.project_id \
+     where pm.user_id = any($1) and pm.status = 'active'";
+
+/// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2).
+///
+/// - A guest (someone on the project only to QC a draft or for work passed on to them) gets no
+///   more than a freelancer would ([`crate::roles::FREELANCER_CAPS`]); they still share a draft
+///   they made themselves (`app.artist_may_share`), where the project's artists share.
+/// - `version.share` is the Lead's: on a project it reaches only because they are on it, a role
+///   holds it only where the person created the project or is its contact. Artists keep full control
+///   of their own projects (9 Dec 2026), and "the Lead shares" and "QC required" bite on everyone
+///   else's. A role that reaches every project (Admin, Lead Artist) is never narrowed.
+///
+/// `app.current_user_has_project_cap` (migration 0142) decides the same in the database.
+pub fn project_grant(role: &RoleGrant, guest: bool, leads: bool) -> RoleGrant {
+    if role.scope == ProjectScope::All {
+        return role.clone();
+    }
+    let caps = role
+        .caps
+        .iter()
+        .filter(|c| !guest || crate::roles::FREELANCER_CAPS.contains(c))
+        .filter(|c| *c != Cap::VersionShare || (leads && !guest))
+        .collect();
+    RoleGrant {
+        role_id: role.role_id,
+        caps,
+        scope: role.scope,
+    }
+}
+
 fn caps_from_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> CapSet {
     // Keys not in the catalogue (none should exist) grant nothing.
     keys.into_iter().filter_map(Cap::from_key).collect()
@@ -103,15 +138,13 @@ async fn load_studio(
         caps: caps_from_keys(keys.iter().map(String::as_str)),
         scope,
     };
-    let projects: Vec<Uuid> = sqlx::query_scalar(
-        "select project_id from app.project_members where user_id = $1 and status = 'active'",
-    )
-    .bind(user_id.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
+    let projects: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(MEMBERSHIPS)
+        .bind(vec![user_id.as_uuid()])
+        .fetch_all(&mut *conn)
+        .await?;
     let memberships = projects
         .into_iter()
-        .map(|p| (ProjectId(p), role.clone()))
+        .map(|(_, p, guest, leads)| (ProjectId(p), project_grant(&role, guest, leads)))
         .collect();
     Ok(Some(Principal {
         user_id,
@@ -187,4 +220,54 @@ async fn load_client(
         preview_of: None,
         sales_role: None,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roles::BUILTIN_ROLES;
+
+    fn artist() -> RoleGrant {
+        let role = BUILTIN_ROLES.iter().find(|r| r.key == "artist").unwrap();
+        RoleGrant {
+            role_id: RoleId::new(),
+            caps: role.caps().into_iter().collect(),
+            scope: ProjectScope::Assigned,
+        }
+    }
+
+    /// D1: an artist shares on the projects they lead (created, or are the contact of) only.
+    #[test]
+    fn only_the_projects_lead_holds_version_share() {
+        let role = artist();
+        assert!(
+            project_grant(&role, false, true)
+                .caps
+                .contains(Cap::VersionShare)
+        );
+        let other = project_grant(&role, false, false);
+        assert!(!other.caps.contains(Cap::VersionShare));
+        assert!(
+            other.caps.contains(Cap::ClientInvite),
+            "nothing else changes"
+        );
+        assert_eq!(other.caps.len() + 1, role.caps.len());
+        // A role that reaches every project is never narrowed.
+        let all = RoleGrant {
+            scope: ProjectScope::All,
+            ..role.clone()
+        };
+        assert_eq!(project_grant(&all, true, false), all);
+    }
+
+    /// D2: a guest holds what a freelancer would, whatever their role.
+    #[test]
+    fn a_guest_holds_a_freelancers_rights() {
+        let guest = project_grant(&artist(), true, true);
+        let mut caps: Vec<Cap> = guest.caps.iter().collect();
+        caps.sort();
+        let mut free = crate::roles::FREELANCER_CAPS.to_vec();
+        free.sort();
+        assert_eq!(caps, free);
+    }
 }

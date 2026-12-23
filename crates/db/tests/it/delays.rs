@@ -513,6 +513,60 @@ async fn a_pause_stops_the_clock_and_moves_the_dates_on_resume(pool: PgPool) {
     assert_eq!(late.days, 3);
 }
 
+/// A11 (T6): a review step stays "not started" until its first share, but its task began. Moving
+/// the dates on resume keeps the step's start at the task's, so the step's dates stay editable.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_resume_never_moves_a_step_past_its_begun_work(pool: PgPool) {
+    let w = w(pool).await;
+    let task =
+        w.s.task(w.hero, 0, "Lighting", d(1, 13), d(1, 15), Some(w.lead))
+            .await
+            .unwrap();
+    sqlx::query("update app.tasks set status = 'in_progress' where id = $1")
+        .bind(task.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let o = with_user(&w.db.app, w.lead, async |c| {
+        pause(c, w.p, None, w.lead, t(1, 14)).await
+    })
+    .await
+    .unwrap();
+    assert!(matches!(o, PauseOutcome::Paused(_)), "{o:?}");
+    let plan = with_user(&w.db.app, w.lead, async |c| {
+        resume_plan(c, w.p, d(1, 25)).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(plan.days > 0);
+    let hero = plan
+        .moves
+        .iter()
+        .find(|m| m.milestone_id == w.hero.as_uuid())
+        .unwrap();
+    assert_eq!(hero.start_to, d(1, 13), "the dialog shows the start kept");
+    let o = with_user(&w.db.app, w.lead, async |c| {
+        resume(c, w.p, true, plan.days, w.lead, t(1, 25)).await
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(o, ResumeOutcome::Resumed { moved: true, .. }),
+        "{o:?}"
+    );
+    let (start, task_start): (NaiveDate, NaiveDate) = sqlx::query_as(
+        "select m.planned_start, t.planned_start from app.milestones m \
+         join app.tasks t on t.milestone_id = m.id where m.id = $1",
+    )
+    .bind(w.hero.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert!(start <= task_start, "T6: {start} after {task_start}");
+    assert_eq!(start, d(1, 13));
+}
+
 /// The client says no to the ask: the dates stand, and the studio is still late, so the portal
 /// suggests again (an ask by itself decides nothing).
 #[sqlx::test(migrator = "db::MIGRATOR")]
