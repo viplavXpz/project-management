@@ -179,7 +179,8 @@ async function expectedReport(page: Page, day: string, dials: number, connected:
 		`${ordinal(d)} ${MONTHS[m - 1]} ${y} Report:`,
 		`Calls Dialed : ${dials}`,
 		`Connected Calls: ${connected}`,
-		...statuses.map((s) => `${s.short_code}: ${counts[s.code] ?? 0}`)
+		// A status with 0 is not a line (the owner, 23 Dec).
+		...statuses.filter((s) => (counts[s.code] ?? 0) > 0).map((s) => `${s.short_code}: ${counts[s.code]}`)
 	].join('\n');
 }
 

@@ -28,13 +28,14 @@ export function reportDate(day: string): string {
 	return `${ordinal(d)} ${MONTHS[m - 1]} ${y}`;
 }
 
-/** The text "Copy for WhatsApp" copies: every status on its own line, 0 included. */
+/** The text "Copy for WhatsApp" copies: each status the day's calls ended in on its own line; a
+ *  status with 0 is left out (the owner, 23 Dec). Dialled and connected always show. */
 export function reportText(r: Report): string {
 	return [
 		`${reportDate(r.day)} Report:`,
 		`Calls Dialed : ${r.dials}`,
 		`Connected Calls: ${r.connected}`,
-		...r.statuses.map((s) => `${s.code}: ${s.count}`)
+		...r.statuses.filter((s) => s.count > 0).map((s) => `${s.code}: ${s.count}`)
 	].join('\n');
 }
 
