@@ -2,6 +2,7 @@
 //! Wave 0; each lane owns its own folder (`crm` A, `day` B, `calling` C, `chat` D, `google` E,
 //! `imports` F, `lead` H).
 
+pub mod email;
 pub mod ids;
 pub mod inbox;
 pub mod live;

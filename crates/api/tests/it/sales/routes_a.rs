@@ -17,6 +17,10 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/people/{id}/market", &["post"]),
     ("/api/sales/people/{id}/timeline", &["get"]),
     ("/api/sales/people/{id}/notes", &["post"]),
+    // The client's email (23 Dec 2026): the reminder, adding one, "won't share".
+    ("/api/sales/me/needs-email", &["get"]),
+    ("/api/sales/people/{id}/email", &["post"]),
+    ("/api/sales/people/{id}/email-wont-share", &["post"]),
     // Laid by the foundation (contract C5.1).
     ("/api/sales/people/{id}/wrap-up", &["post"]),
     ("/api/sales/companies", &["get", "post"]),

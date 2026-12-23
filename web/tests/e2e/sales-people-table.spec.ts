@@ -325,7 +325,7 @@ test.describe('a rep', () => {
 		const meeting = defs.find((d) => d.lane === 'meeting')!;
 		const closed = defs.find((d) => d.lane === 'closed' && d.code !== 'CO')!;
 		// Put the person in a meeting (a time is needed), then try to close them.
-		const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: meeting.code, meeting_at: new Date(Date.now() + 86_400_000).toISOString() } });
+		const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: meeting.code, meeting_at: new Date(Date.now() + 86_400_000).toISOString(), email: 'client@example.test' } });
 		expect(set.ok(), await set.text()).toBeTruthy();
 		await page.goto(`/sales/people?q=${encodeURIComponent(p.name)}`);
 		await page.locator('html[data-hydrated]').waitFor();

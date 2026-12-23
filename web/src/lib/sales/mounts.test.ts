@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 const app = read('../../routes/(app)/+layout.svelte');
 const sales = read('../../routes/(app)/sales/+layout.svelte');
-const PARTS = ['PhoneDock', 'Reminders', 'WrapUpHost'];
+const PARTS = ['PhoneDock', 'Reminders', 'NeedsEmailCard', 'WrapUpHost'];
 
 describe('the sales pieces that live across pages', () => {
 	it('are_mounted_in_the_signed_in_layout_for_people_in_sales_only', () => {

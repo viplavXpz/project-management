@@ -448,9 +448,13 @@ async fn whole_day(pool: PgPool, way: Way) {
         (
             "MB",
             true,
-            json!({ "code": "MB", "follow_up_on": "2026-12-23" }),
+            json!({ "code": "MB", "email": "client@example.test", "follow_up_on": "2026-12-23" }),
         ),
-        ("MS", true, json!({ "code": "MS", "meeting_at": meeting })),
+        (
+            "MS",
+            true,
+            json!({ "code": "MS", "email": "client@example.test", "meeting_at": meeting }),
+        ),
     ];
     for (i, (code, answered, status)) in plan.iter().enumerate() {
         let p = ids[i];
@@ -793,7 +797,13 @@ async fn dc_hands_the_lead_to_the_closer_and_the_rep_keeps_a_read_only_view_and_
     at(h, ist(MON, 10, 0));
     let meeting = ist(TUE, 15, 0);
     book(&g, &s, p, meeting).await;
-    by_hand(h, rep, p, json!({ "code": "MS", "meeting_at": meeting })).await;
+    by_hand(
+        h,
+        rep,
+        p,
+        json!({ "code": "MS", "email": "client@example.test", "meeting_at": meeting }),
+    )
+    .await;
     assert_eq!(calls_of(h, p).await, [("phone".into(), "answered".into())]);
     // Tuesday after the meeting: DC.
     at(h, ist(TUE, 16, 0));

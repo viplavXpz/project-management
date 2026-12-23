@@ -341,7 +341,7 @@ export async function crawlWorld(page: Page, request: APIRequestContext, needs: 
 		const r = await call(page, 'POST', '/api/sales/meetings', { person_id: leads.meeting, at, minutes: 30, team_user_ids: [], invite_person: false });
 		step('booking the meeting', r.ok ? null : `${r.status} ${r.text.slice(0, 160)}`);
 		const p = await person(page, leads.meeting);
-		if (p?.status !== 'MS') step('Meeting scheduled', await setStatus(page, leads.meeting, { code: 'MS', meeting_at: at }));
+		if (p?.status !== 'MS') step('Meeting scheduled', await setStatus(page, leads.meeting, { code: 'MS', meeting_at: at, email: 'client@example.test' }));
 	}
 	if (need('booked')) {
 		step('DC on the booked lead', await setStatus(page, leads.booked, { code: 'DC' }));

@@ -763,7 +763,7 @@ async fn a_system_reminder_entry_does_not_stop_the_rep_undoing_their_outcome(poo
             &r.rep,
             None,
             Some(json!({ "source": "phone", "connected": true,
-                         "status": { "code": "MS", "meeting_at": meeting_at() } })),
+                         "status": { "code": "MS", "email": "client@example.test", "meeting_at": meeting_at() } })),
         )
         .await;
     assert_eq!(res.status(), StatusCode::OK);

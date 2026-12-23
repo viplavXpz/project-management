@@ -287,7 +287,7 @@ async fn connected_without_a_status_or_ms_without_a_time_is_422_and_nothing_is_s
         p,
         json!({
             "source": "phone", "connected": true,
-            "status": { "code": "MS", "meeting_at": "2026-12-10T10:00:00Z", "meeting_remarks": "Demo" },
+            "status": { "code": "MS", "email": "client@example.test", "meeting_at": "2026-12-10T10:00:00Z", "meeting_remarks": "Demo" },
         }),
     )
     .await;

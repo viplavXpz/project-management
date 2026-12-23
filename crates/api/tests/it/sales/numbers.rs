@@ -564,7 +564,7 @@ async fn a_close_saved_on_the_wrap_up_card_counts_with_its_reason(pool: PgPool) 
     h.clock.set(at(2, 6, 0));
     let (st, b) = wrap(json!({
         "source": "phone", "connected": true,
-        "status": { "code": "MS", "meeting_at": "2026-12-04T06:00:00Z" },
+        "status": { "code": "MS", "email": "client@example.test", "meeting_at": "2026-12-04T06:00:00Z" },
     }))
     .await;
     assert_eq!(st, StatusCode::OK, "{b}");

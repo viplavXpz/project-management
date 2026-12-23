@@ -129,7 +129,7 @@ pub const PEOPLE: [Column; 28] = [
 ];
 
 /// Filter-only ids of People and Today.
-pub const FILTER_ONLY: [Column; 4] = [
+pub const FILTER_ONLY: [Column; 5] = [
     Column {
         is_column: false,
         sortable: false,
@@ -156,6 +156,14 @@ pub const FILTER_ONLY: [Column; 4] = [
         sortable: false,
         exportable: false,
         ..col("market_fit", "Fits its market", YesNo)
+    },
+    // The client's email is missing (none, or bounced) on a lead at CB, MB, MS, DC or FP, not
+    // marked "won't share" (the email rules, 23 Dec 2026): the reminder card's leads.
+    Column {
+        is_column: false,
+        sortable: false,
+        exportable: false,
+        ..col("needs_email", "Needs email", YesNo)
     },
 ];
 
@@ -300,6 +308,8 @@ mod tests {
         assert!(!find(Table::People, "has_email").unwrap().is_column);
         assert!(find(Table::Companies, "has_email").is_none());
         assert!(!all(Table::People).iter().any(|c| c.id == "has_number"));
+        assert!(!find(Table::People, "needs_email").unwrap().is_column);
+        assert!(find(Table::Today, "needs_email").unwrap().filterable);
     }
 
     #[test]

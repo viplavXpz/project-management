@@ -52,6 +52,8 @@ mod next_action;
 mod rep_screens;
 // A sales rep's whole working day, end to end (22 Dec 2026).
 mod rep_day;
+// The client's email: MB and MS need one, the reminder (23 Dec 2026).
+mod email_rules;
 // Markets: Indian and international sales kept apart (22 Dec 2026).
 mod markets;
 mod settings_needs;

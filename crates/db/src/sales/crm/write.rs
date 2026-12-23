@@ -793,6 +793,16 @@ pub async fn patch_person(
     }
     set_text(&mut q, "job_title", &patch.job_title, "");
     set_text(&mut q, "email", &patch.email, "::public.citext");
+    // A new email is not the one that bounced, and the client did share one (the email rules,
+    // 23 Dec): the reminder lets the lead go.
+    if let Some(new) = &patch.email
+        && new.as_deref().map(str::to_lowercase) != before.email.as_deref().map(str::to_lowercase)
+    {
+        q.push(", email_bounced = false");
+        if new.is_some() {
+            q.push(", email_wont_share_at = null");
+        }
+    }
     set_text(&mut q, "linkedin_url", &patch.linkedin_url, "");
     set_text(&mut q, "location", &patch.location, "");
     set_text(&mut q, "country", &patch.country, "");

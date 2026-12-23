@@ -292,6 +292,11 @@ pub async fn wrap_up(
             .ok_or(StatusError::UnknownStatus)?;
         let req = with_reason(&current, &def, req)?;
         status_write = Some(apply_status(&def, &req)?);
+        // Mail brochure and Meeting scheduled need the client's email: the one typed in the
+        // outcome form is saved with this wrap-up (owner's decision, 23 Dec).
+        crate::sales::email::take_email(conn, person, &req, now)
+            .await
+            .map_err(StatusFail::from)?;
     }
     let after = status_write
         .as_ref()

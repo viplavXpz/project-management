@@ -254,6 +254,9 @@ export interface SetStatusBody {
 	waiting_for?: string;
 	/** A status that needs no follow-up: keep (true) or remove (false) the lead's next action. */
 	keep_next_action?: boolean;
+	/** The client's email, saved to the lead with the change (Mail brochure and Meeting scheduled
+	 *  need one, 23 Dec). */
+	email?: string;
 }
 
 /** What the wrap-up answers. */

@@ -122,6 +122,11 @@ pub struct SetStatus {
     /// rule, 14 Dec).
     #[serde(default)]
     pub keep_next_action: Option<bool>,
+    /// The client's email, saved to the lead with this change (the outcome form's email box: Mail
+    /// brochure and Meeting scheduled need one). Checked like an email
+    /// edit; blank is none. Only a change of one lead uses it (never a bulk change).
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -140,6 +145,13 @@ pub enum StatusError {
     /// "Waiting for" is over 200 characters.
     #[error("waiting_for_too_long")]
     WaitingForTooLong,
+    /// Mail brochure or Meeting scheduled on a lead whose email is missing (no email, or it
+    /// bounced): the sentence is [`super::email::EMAIL_REQUIRED`].
+    #[error("email_required")]
+    EmailRequired,
+    /// The email sent with the change is not an email address.
+    #[error("invalid_email")]
+    InvalidEmail,
 }
 
 impl StatusError {
@@ -151,6 +163,8 @@ impl StatusError {
             StatusError::MeetingTimeRequired => "meeting_time_required",
             StatusError::OnboardInstead => "onboard_instead",
             StatusError::WaitingForTooLong => "waiting_for_too_long",
+            StatusError::EmailRequired => "email_required",
+            StatusError::InvalidEmail => "invalid_email",
         }
     }
 }
