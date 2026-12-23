@@ -402,3 +402,57 @@ async fn a_decided_row_cannot_be_decided_again(pool: PgPool) {
         .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
+
+/// "Merge" taking the file's status, on a lead the row gives only a landline (review, 23 Dec):
+/// the status is written first and the numbers settled after, so the lead ends NNF, not open at
+/// the file's status with no number to call.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_merge_that_takes_the_files_status_still_closes_a_lead_with_no_mobile(pool: PgPool) {
+    let l = setup(pool).await;
+    let ravi = existing(&l, "Ravi Office", "FU", Some("ravi@review.example"), None).await;
+    let v = l
+        .import(
+            "office.csv",
+            b"KDM Name,Contact No,Email Id,Status,Company name\n\
+Ravi Office,080 4123 4567,ravi@review.example,No response,\n"
+                .to_vec(),
+            "Office list",
+            false,
+        )
+        .await;
+    assert_eq!(v["review_open"], 1, "{v}");
+    let token = v["id"].as_str().unwrap().to_string();
+    let (st, d) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/review/2"),
+            &l.lead,
+            Some(json!({ "decision": "merge" })),
+        )
+        .await;
+    assert_eq!(
+        (st, d["outcome"].as_str()),
+        (StatusCode::OK, Some("merged")),
+        "{d}"
+    );
+    let (status, lane, why): (String, String, Option<String>) =
+        sqlx::query_as("select status, lane, lost_reason from app.sales_people where id = $1")
+            .bind(ravi)
+            .fetch_one(&l.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), lane.as_str(), why.as_deref()),
+        ("NNF", "closed", Some("No mobile number to call"))
+    );
+    // The file's status, then the close: the history says both, in that order.
+    let tos: Vec<Option<String>> = sqlx::query_scalar(
+        "select data ->> 'to' from app.sales_timeline where person_id = $1 and kind = 'status' \
+         order by at, id",
+    )
+    .bind(ravi)
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(tos, vec![Some("NR".into()), Some("NNF".into())]);
+}
