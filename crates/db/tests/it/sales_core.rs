@@ -922,7 +922,7 @@ async fn a_settings_holder_removes_a_file_someone_else_added(pool: PgPool) {
 
 /// Picking the same status again does not reset the attempt count (only a change does).
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {
+async fn re_picking_the_same_status_with_a_new_day_cancels_the_old_retry(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
@@ -959,7 +959,8 @@ async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((row.tries, row.follow_up_on), (2, Some(day)));
+    // A new next action is what happens next: the old retry is cancelled (sdr #11, 23 Dec).
+    assert_eq!((row.tries, row.follow_up_on), (0, Some(day)));
 }
 
 /// I6: a sales grant can be written only by someone who holds every capability of the role.
