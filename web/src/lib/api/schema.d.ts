@@ -5374,6 +5374,13 @@ export interface components {
             /** @enum {string} */
             kind: "number_rating_dropped";
             rating: string;
+        } | {
+            /** Format: int32 */
+            calls: number;
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "qualified_unanswered";
         };
         /** @description Which people: the same `f` and `q` as the list (the old parameters are not accepted). */
         AllMatching: {
@@ -5802,11 +5809,19 @@ export interface components {
              * @description Different people called today.
              */
             called_today: number;
+            /** Format: int64 */
+            dials_by_hand_today: number;
             /**
              * Format: int64
-             * @description Calls made today.
+             * @description Calls made today (a miss logged by hand again in the same half-day is not counted, D11).
              */
             dials_today: number;
+            /**
+             * Format: int64
+             * @description Of `dials_today`: made through the portal's calling, and logged by hand (D11, the owner,
+             *     23 Dec). `called_today` is the different people called.
+             */
+            dials_via_portal_today: number;
             /**
              * Format: int32
              * @description How many different people they should have called by now: the target scaled by the
@@ -5827,6 +5842,12 @@ export interface components {
             /** Format: int64 */
             meetings_week: number;
             name: string;
+            /**
+             * Format: int64
+             * @description Leads they closed as "No number found" this week by taking away the last number to call
+             *     (D13).
+             */
+            no_number_closes_week: number;
             /**
              * Format: int64
              * @description People they own who are not closed.
@@ -6133,12 +6154,19 @@ export interface components {
         /** @description What a set of calls adds up to. */
         CallTotals: {
             /** Format: int64 */
+            by_hand: number;
+            /** Format: int64 */
             calls: number;
             /**
              * Format: int64
              * @description Calls answered, whatever the outcome.
              */
             connected: number;
+            /**
+             * Format: int64
+             * @description Different people called, answered or not (D11, the owner, 23 Dec).
+             */
+            people_called: number;
             /**
              * Format: int64
              * @description Different people who answered at least once.
@@ -6156,6 +6184,13 @@ export interface components {
              * @description Answered calls with a recorded talk time: what the average talk is over.
              */
             timed: number;
+            /**
+             * Format: int64
+             * @description Of `calls`, those made through the portal's own calling (a real dial on record) and those
+             *     logged by hand (a status or an outcome saved for a call made from the rep's phone). The
+             *     two always add up to `calls` ([`CallTotals::with_portal`]).
+             */
+            via_portal: number;
         };
         /** @description A call as the rep's browser follows it. */
         CallView: {
@@ -7618,11 +7653,15 @@ export interface components {
         /** @description The end-of-day report: the day's calls and how many ended in each status. */
         DayReport: {
             /** Format: int64 */
+            by_hand: number;
+            /** Format: int64 */
             connected: number;
             /** Format: date */
             day: string;
             /** Format: int64 */
             dials: number;
+            /** Format: int64 */
+            people_called: number;
             /** @description Every status that is not hidden, in the studio's order. */
             statuses: components["schemas"]["StatusCount"][];
             /**
@@ -7630,6 +7669,12 @@ export interface components {
              * @description Calls of the day with no outcome saved yet (in no status line).
              */
             unsaved: number;
+            /**
+             * Format: int64
+             * @description Of `dials`: made through the portal's calling, and logged by hand; and the different
+             *     people called (D11, the owner, 23 Dec).
+             */
+            via_portal: number;
         };
         /** @description The studio's day settings: the retry rule and working hours (in each person's zone). */
         DaySettingsBody: {
@@ -26319,7 +26364,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long */
+            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26363,7 +26408,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead */
+            /** @description too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead, one_by_one (MS, DC and CO are set one lead at a time) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26802,7 +26847,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales) */
+            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26875,7 +26920,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (into such a number, or making one main) */
+            /** @description invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;

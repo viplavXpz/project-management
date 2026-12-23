@@ -11,6 +11,8 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	phone_not_valid: 'This does not look like a valid phone number. Check it, or press Add anyway.',
 	// The owner, 23 Dec: landlines, toll-free and company numbers are of no use to sales.
 	not_a_mobile: 'This is a landline, toll-free or office number, which we cannot use. Add the person’s mobile number.',
+	// sdr #41 (23 Dec): never read as Indian for an International lead.
+	country_code_needed: 'Type the number with its country code, like +44 7911 123456. This lead is International and its country is not known.',
 	stale: 'Someone changed this meanwhile. The page now shows the latest. Try again.',
 	not_found: 'This is no longer yours, or it does not exist.',
 	phone_exists: 'This number is already on this lead.',

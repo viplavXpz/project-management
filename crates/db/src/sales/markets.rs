@@ -98,6 +98,70 @@ pub async fn list_market(
     Ok(m.as_deref().and_then(Market::parse))
 }
 
+/// The country a number typed for this lead without its `+` code is read in (sdr #41, 23 Dec):
+/// its country, else its company's, else its market's (India; none for an International lead,
+/// [`domain::sales::phone::typed_country`]), with its market. `None` when the lead is not
+/// visible.
+pub async fn typed_country_of(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<(Option<String>, Market)>, sqlx::Error> {
+    let row: Option<(Option<String>, String)> = sqlx::query_as(
+        "select coalesce(nullif(btrim(p.country), ''), nullif(btrim(c.country), ''))::text, \
+           p.market \
+         from app.sales_people p left join app.companies c on c.id = p.company_id \
+         where p.id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(country, market)| {
+        let market = Market::parse(&market).unwrap_or(Market::India);
+        (
+            domain::sales::phone::typed_country(country.as_deref(), market),
+            market,
+        )
+    }))
+}
+
+/// The market a new lead with no country yet arrives in, for reading its typed numbers: its
+/// list's, else that of the rep it is for (an SDR's), else India, as the arrival rule falls back.
+pub async fn arriving_market(
+    conn: &mut PgConnection,
+    list: Option<Uuid>,
+    rep: UserId,
+) -> Result<Market, sqlx::Error> {
+    if let Some(l) = list
+        && let Some(m) = list_market(&mut *conn, l).await?
+    {
+        return Ok(m);
+    }
+    Ok(rep_market(conn, rep).await?.unwrap_or(Market::India))
+}
+
+/// Leads an import found again that belong to the other market than its list's: they keep their
+/// own (a lead's market stays with it, D17, the owner, 23 Dec), by that market.
+pub async fn kept_other_market(
+    conn: &mut PgConnection,
+    job: Uuid,
+) -> Result<Vec<(Market, i64)>, sqlx::Error> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "select p.market, count(distinct p.id) from app.sales_people_imports i \
+         join app.sales_import_jobs j on j.id = i.job_id \
+         join app.sales_lists l on l.id = j.list_id \
+         join app.sales_people p on p.id = i.person_id \
+         where i.job_id = $1 and not i.created and p.market <> l.market \
+         group by p.market order by p.market",
+    )
+    .bind(job)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(m, n)| Market::parse(&m).map(|m| (m, n)))
+        .collect())
+}
+
 /// Leads of an import whose number or country does not fit their market (the import review
 /// screen's flag).
 pub async fn import_misfits(conn: &mut PgConnection, job: Uuid) -> Result<i64, sqlx::Error> {

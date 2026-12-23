@@ -404,7 +404,8 @@ pub async fn change_outcome(
         data["attempt"] = json!(outcome.tries);
         if let Some(call) = e.ref_id {
             sqlx::query(
-                "update app.sales_calls set result = $2, \
+                // An answered call always counts (a repeat miss of the half-day did not, D11).
+                "update app.sales_calls set result = $2, counted = counted or $3, \
                    answered_at = case when $3 then coalesce(answered_at, started_at) else null end \
                  where id = $1",
             )

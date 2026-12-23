@@ -170,16 +170,6 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
             "follow_up_date_required",
         ),
         (
-            json!({ "kind": "status", "code": "MS" }),
-            json!({ "code": "MS" }),
-            "meeting_time_required",
-        ),
-        (
-            json!({ "kind": "status", "code": "CO" }),
-            json!({ "code": "CO" }),
-            "onboard_instead",
-        ),
-        (
             json!({ "kind": "status", "code": "GONE" }),
             json!({ "code": "GONE" }),
             "status_gone",
@@ -201,6 +191,36 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
         assert_eq!(st1, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(b1["code"], code);
     }
+    // MS, DC and CO are set one lead at a time, never in bulk (sdr #36, 23 Dec); the single change
+    // keeps its own rules.
+    for (code, single) in [
+        ("MS", "meeting_time_required"),
+        ("DC", ""),
+        ("CO", "onboard_instead"),
+    ] {
+        let (st, b) = bulk(
+            &h,
+            w.rep_a,
+            json!({ "ids": [a1, a2], "change": { "kind": "status", "code": code } }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{code}: {b}");
+        assert_eq!(b["code"], "one_by_one", "{b}");
+        assert!(b["message"].is_string(), "{b}");
+        if !single.is_empty() {
+            let (st1, b1) = send(
+                &h,
+                w.rep_a,
+                Method::POST,
+                &format!("/api/sales/people/{a1}/status"),
+                Some(json!({ "code": code })),
+            )
+            .await;
+            assert_eq!(st1, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(b1["code"], single);
+        }
+    }
+    assert_eq!(snap(&h, a1).await.status, "UNKNOWN");
     // D3 (owner, 15 Dec): leaving a meeting for a closed status needs no reason any more: the
     // closed status is the reason, recorded for the one at the meeting. A reason that is given
     // is kept.
@@ -244,7 +264,7 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn discovery_call_done_still_hands_the_company_over(pool: PgPool) {
+async fn discovery_call_done_is_never_set_in_bulk_so_nothing_floods_the_closer(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let closer = fx::sales_user(
         &h.studio,
@@ -278,16 +298,24 @@ async fn discovery_call_done_still_hands_the_company_over(pool: PgPool) {
         json!({ "ids": [p], "change": { "kind": "status", "code": "DC" } }),
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["code"], "one_by_one", "{b}");
     let jobs: i64 =
         sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'lead.to_closer'")
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(
-        jobs, 1,
-        "the hand-over is asked for, as by the single change"
-    );
+    assert_eq!(jobs, 0, "nothing goes to the closer (sdr #36)");
+    // One lead at a time it still goes to the closer.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "DC" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
     run_jobs(&h).await;
     assert_eq!(snap(&h, p).await.owner_id, Some(closer.as_uuid()));
 }
@@ -764,11 +792,21 @@ async fn undo_is_refused_once_the_closer_job_has_moved_the_lead_and_after_an_own
     let (_, b) = bulk(
         &h,
         w.rep_a,
-        json!({ "ids": [p], "change": { "kind": "status", "code": "DC" } }),
+        json!({ "ids": [p], "change": { "kind": "status", "code": "NI" } }),
     )
     .await;
     let id = b["undo_id"].as_str().unwrap().to_string();
     h.clock.set(h.clock.now() + Duration::minutes(1));
+    // DC is set one lead at a time (sdr #36): the closer then takes the lead.
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "DC" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
     run_jobs(&h).await;
     assert_eq!(snap(&h, p).await.owner_id, Some(closer.as_uuid()));
     // The person is now the closer's: the rep cannot undo (not theirs to see), nothing restored.

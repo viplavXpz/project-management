@@ -50,3 +50,12 @@ describe('the alert keys', () => {
 		expect(alertKey({ kind: 'parked_waiting', count: 2 })).toBe('parked_waiting');
 	});
 });
+
+describe('qualified leads whose calls go unanswered (sdr #1, 23 Dec)', () => {
+	it('tells the manager, and that the rep keeps them', () => {
+		expect(alertText({ kind: 'qualified_unanswered', count: 2, calls: 5 })).toBe('2 qualified leads have had their last 5 calls unanswered. Their reps keep them.');
+		expect(alertText({ kind: 'qualified_unanswered', count: 1, calls: 5 })).toBe('1 qualified lead has had its last 5 calls unanswered. Its rep keeps it.');
+		expect(alertHref({ kind: 'qualified_unanswered', count: 1, calls: 5 })).toBeNull();
+		expect(alertTone({ kind: 'qualified_unanswered', count: 1, calls: 5 })).toBe('quiet');
+	});
+});

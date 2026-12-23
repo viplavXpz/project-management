@@ -91,6 +91,10 @@ pub enum Alert {
     ParkedWaiting { count: u32 },
     /// The WhatsApp number's rating fell to yellow or red.
     NumberRatingDropped { rating: String },
+    /// Leads a person qualified (CB, MB, MS, FP, DC...) whose last `calls` calls all went
+    /// unanswered (sdr #1, 23 Dec): their rep keeps them (they are never parked or moved on), so
+    /// the sales manager is told instead. `calls` is the retry rule's tries.
+    QualifiedUnanswered { count: u32, calls: u8 },
 }
 
 /// A market's fresh pool against the targets of the SDRs who draw on it.
@@ -104,10 +108,12 @@ pub struct FreshPool {
     pub daily_target: u32,
 }
 
-/// The alerts: each market's fresh `pools`, `parked` leads waiting, the number's health.
+/// The alerts: each market's fresh `pools`, `parked` leads waiting, `unanswered` qualified leads
+/// (`count` of them, after `calls` unanswered calls each), the number's health.
 pub fn alerts(
     pools: &[FreshPool],
     parked: u32,
+    unanswered: (u32, u8),
     health: &NumberHealth,
     rules: &BoardRules,
 ) -> Vec<Alert> {
@@ -125,6 +131,12 @@ pub fn alerts(
     }
     if parked > 0 {
         out.push(Alert::ParkedWaiting { count: parked });
+    }
+    if unanswered.0 > 0 {
+        out.push(Alert::QualifiedUnanswered {
+            count: unanswered.0,
+            calls: unanswered.1,
+        });
     }
     if let Some(r) = health.rating.as_deref() {
         let r = r.to_ascii_uppercase();
@@ -265,7 +277,13 @@ mod tests {
 
     #[test]
     fn fresh_leads_low_when_under_five_days_of_targets() {
-        let got = alerts(&team(310, 80), 0, &NumberHealth::default(), &rules());
+        let got = alerts(
+            &team(310, 80),
+            0,
+            (0, 5),
+            &NumberHealth::default(),
+            &rules(),
+        );
         assert_eq!(
             got,
             vec![Alert::FreshLeadsLow {
@@ -275,7 +293,16 @@ mod tests {
             }]
         );
         // Exactly five days is enough.
-        assert!(alerts(&team(400, 80), 0, &NumberHealth::default(), &rules()).is_empty());
+        assert!(
+            alerts(
+                &team(400, 80),
+                0,
+                (0, 5),
+                &NumberHealth::default(),
+                &rules()
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -294,7 +321,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            alerts(&pools, 0, &NumberHealth::default(), &rules()),
+            alerts(&pools, 0, (0, 5), &NumberHealth::default(), &rules()),
             vec![Alert::FreshLeadsLow {
                 days_left: 2,
                 left: 20,
@@ -317,9 +344,9 @@ mod tests {
             rating: Some("GREEN".into()),
             checked_at: None,
         };
-        assert!(alerts(&team(5000, 80), 0, &health, &rules()).is_empty());
+        assert!(alerts(&team(5000, 80), 0, (0, 5), &health, &rules()).is_empty());
         // No targets at all: nothing to run out of.
-        assert!(alerts(&team(0, 0), 0, &health, &rules()).is_empty());
+        assert!(alerts(&team(0, 0), 0, (0, 5), &health, &rules()).is_empty());
     }
 
     #[test]
@@ -329,18 +356,28 @@ mod tests {
             checked_at: None,
         };
         assert_eq!(
-            alerts(&team(5000, 80), 0, &with("RED"), &rules()),
+            alerts(&team(5000, 80), 0, (0, 5), &with("RED"), &rules()),
             vec![Alert::NumberRatingDropped {
                 rating: "RED".into()
             }]
         );
         assert_eq!(
-            alerts(&team(5000, 80), 0, &with("YELLOW"), &rules()).len(),
+            alerts(&team(5000, 80), 0, (0, 5), &with("YELLOW"), &rules()).len(),
             1
         );
-        assert!(alerts(&team(5000, 80), 0, &with("GREEN"), &rules()).is_empty());
-        let parked = alerts(&team(5000, 80), 46, &with("GREEN"), &rules());
+        assert!(alerts(&team(5000, 80), 0, (0, 5), &with("GREEN"), &rules()).is_empty());
+        let parked = alerts(&team(5000, 80), 46, (0, 5), &with("GREEN"), &rules());
         assert_eq!(parked, vec![Alert::ParkedWaiting { count: 46 }]);
+    }
+
+    #[test]
+    fn qualified_leads_with_every_call_unanswered_are_told_to_the_manager() {
+        let health = NumberHealth::default();
+        assert_eq!(
+            alerts(&team(5000, 80), 0, (2, 5), &health, &rules()),
+            vec![Alert::QualifiedUnanswered { count: 2, calls: 5 }]
+        );
+        assert!(alerts(&team(5000, 80), 0, (0, 5), &health, &rules()).is_empty());
     }
 
     #[test]

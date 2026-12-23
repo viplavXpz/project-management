@@ -50,6 +50,10 @@
 	const results = $derived(numbers.period.results);
 	const calling = $derived([
 		{ label: 'Calls', value: String(now.calls) },
+		// D11 (the owner, 23 Dec): calls logged by hand against those made through the portal.
+		{ label: 'Logged by hand', value: String(now.by_hand), help: 'Calls saved as an outcome or a status, made from your own phone' },
+		{ label: 'Via the portal', value: String(now.via_portal), help: 'Calls made through the portal’s own calling' },
+		{ label: 'People called', value: String(now.people_called), help: 'Different leads called, answered or not' },
 		{ label: 'Leads reached', value: String(now.people_reached) },
 		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
 		{ label: 'Connect rate', value: share(now.reachable, now.calls), help: 'Calls not ending NC out of all calls' },

@@ -6,7 +6,7 @@
 	 */
 	import Select from '$lib/ui/Select.svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
-	import { pickableStatuses, statusNeedsMore } from './columns';
+	import { bulkStatuses, statusNeedsMore } from './columns';
 	import StatusForm from './StatusForm.svelte';
 
 	let { statuses, lostReasons = [], today, done, cancel }: {
@@ -23,7 +23,7 @@
 	const asks = $derived(def ? statusNeedsMore(def, 'MS') : false);
 </script>
 
-<Select label="New status" value={code} options={pickableStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => (code = v)} />
+<Select label="New status" value={code} options={bulkStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => (code = v)} />
 {#if def}
 	<!-- The ticked people's next actions (the owner's rule, 14 Dec): kept, removed by a close. -->
 	<p class="next-line" data-testid="bulk-next-line">{def.lane === 'closed' ? 'Next actions are removed.' : 'Next actions stay.'}</p>

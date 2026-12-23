@@ -382,6 +382,21 @@ fn view(job: &ImportJob, review_open: i64) -> ImportView {
     }
 }
 
+/// "3 leads already belong to the India market and kept it." (D17, the owner, 23 Dec).
+pub fn kept_market_line(m: domain::sales::market::Market, n: i64) -> String {
+    if n == 1 {
+        format!(
+            "1 lead already belongs to the {} market and kept it.",
+            m.label()
+        )
+    } else {
+        format!(
+            "{n} leads already belong to the {} market and kept it.",
+            m.label()
+        )
+    }
+}
+
 fn apollo_error(e: ApolloError) -> ApiError {
     match e {
         ApolloError::NotSetUp => ApiError::Conflict("apollo_not_set_up"),
@@ -1248,6 +1263,12 @@ async fn get_import(
         if let Some(list) = job.list_id {
             v.market = db::sales::markets::list_market(c, list).await?;
             v.market_misfits = Some(db::sales::markets::import_misfits(c, id).await?);
+            // Found again in a list of the other market, a lead keeps its own (D17, 23 Dec).
+            if job.state != "staged" {
+                for (m, n) in db::sales::markets::kept_other_market(c, id).await? {
+                    v.summary.push(kept_market_line(m, n));
+                }
+            }
         }
         Ok(Some(v))
     })

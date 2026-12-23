@@ -840,6 +840,10 @@ pub async fn patch_person(
         q.push(", follow_up_on = ").push_bind(new_on);
         q.push(", follow_up_time = ")
             .push_bind(if new_on.is_some() { new_time } else { None });
+        // A new next action cancels the old retry (sdr #11, 23 Dec): it is what happens next.
+        if new_on.is_some() {
+            q.push(", tries = 0, next_try_at = null");
+        }
     }
     // The next action goes with the follow-up: set with it, and cleared with a cleared date.
     let before_action = before
@@ -1098,10 +1102,13 @@ pub async fn set_follow_up(
         return Ok(false);
     }
     sqlx::query(
-        // A cleared date clears its next action too (CRM feedback, 14 Dec).
+        // A cleared date clears its next action too (CRM feedback, 14 Dec); a date set cancels
+        // the old retry (sdr #11, 23 Dec).
         "update app.sales_people set follow_up_on = $2, follow_up_time = $3, updated_at = $4, \
            follow_up_action = case when $2::date is null then null else follow_up_action end, \
-           waiting_for = case when $2::date is null then null else waiting_for end \
+           waiting_for = case when $2::date is null then null else waiting_for end, \
+           tries = case when $2::date is null then tries else 0 end, \
+           next_try_at = case when $2::date is null then next_try_at end \
          where id = $1",
     )
     .bind(person.as_uuid())

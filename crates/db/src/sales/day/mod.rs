@@ -10,8 +10,9 @@ pub mod topup;
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::day::retry::{Retry, next_try};
-use domain::sales::day::{local_day, zone_or_default};
+use domain::sales::day::{local_day, same_half_day, zone_or_default};
 use domain::sales::ids::SalesPersonId;
+use domain::sales::status::counts_tries;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -28,12 +29,15 @@ pub struct AttemptOutcome {
     pub moving_on: bool,
 }
 
-/// (tries, owner, zone, country, parked at, reshuffled at)
+/// (tries, owner, zone, country, parked at, reshuffled at, status, next try, last try)
 type AttemptRow = (
     i32,
     Option<Uuid>,
     Option<String>,
     Option<String>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    String,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
 );
@@ -45,6 +49,13 @@ type AttemptRow = (
 /// stay parked. The first time a person's tries run out they move by themselves to another
 /// rep: the park asks for it (a `day.reshuffle` job, see [`crate::sales::followups`]); a person
 /// moved before stays parked. `RowNotFound` when the person is not visible.
+///
+/// Only an untouched lead counts tries (sdr #1, the owner, 23 Dec: UNKNOWN, FU, NR, NC,
+/// [`counts_tries`]): a miss on a lead someone qualified (CB, MB, MS, FP, DC, CO...) is recorded
+/// (`last_try_at`) but leaves its tries, retry and park as they are, so it never leaves its rep;
+/// the team board tells the sales manager when its calls keep going unanswered. And at most one
+/// try counts per lead per half-day (D11): a second miss in the same morning or afternoon on the
+/// person's clock is recorded the same way.
 pub async fn record_attempt(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -53,14 +64,24 @@ pub async fn record_attempt(
     now: DateTime<Utc>,
 ) -> Result<AttemptOutcome, sqlx::Error> {
     let row: Option<AttemptRow> = sqlx::query_as(
-        "select tries, owner_id, time_zone, country::text, parked_at, reshuffled_at          from app.sales_people where id = $1 for update",
+        "select tries, owner_id, time_zone, country::text, parked_at, reshuffled_at, status, \
+           next_try_at, last_try_at \
+         from app.sales_people where id = $1 for update",
     )
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let (tries, owner, zone, country, parked_at, reshuffled_at) =
+    let (tries, owner, zone, country, parked_at, reshuffled_at, status, next_try_at, last_try_at) =
         row.ok_or(sqlx::Error::RowNotFound)?;
     let owner = owner.map(UserId);
+    let zone = zone_or_default(zone.as_deref(), country.as_deref());
+    // A miss that is not a try: the call is on record, the retry state stays.
+    let not_a_try = || AttemptOutcome {
+        tries,
+        next_try_at,
+        parked: parked_at.is_some(),
+        moving_on: false,
+    };
     let outcome = if connected {
         AttemptOutcome {
             tries: 0,
@@ -68,6 +89,11 @@ pub async fn record_attempt(
             parked: false,
             moving_on: false,
         }
+    } else if !counts_tries(&status)
+        || (tries > 0 && last_try_at.is_some_and(|t| same_half_day(t, now, zone)))
+    {
+        // A qualified lead, or a second miss in the same half-day.
+        not_a_try()
     } else {
         let tries_after = tries.saturating_add(1);
         if parked_at.is_some() {
@@ -79,7 +105,6 @@ pub async fn record_attempt(
             }
         } else {
             let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
-            let zone = zone_or_default(zone.as_deref(), country.as_deref());
             let (days, _) = retry::working_days(conn, owner, local_day(now, zone)).await?;
             let after = u8::try_from(tries_after).unwrap_or(u8::MAX);
             match next_try(&rule, after, now, zone, &hours, |d| days.is_working(d)) {
@@ -99,7 +124,9 @@ pub async fn record_attempt(
         }
     };
     sqlx::query(
-        "update app.sales_people set tries = $2, next_try_at = $3, last_try_at = $4,            parked_at = case when $5 then coalesce(parked_at, $4) end, updated_at = $4          where id = $1",
+        "update app.sales_people set tries = $2, next_try_at = $3, last_try_at = $4, \
+           parked_at = case when $5 then coalesce(parked_at, $4) end, updated_at = $4 \
+         where id = $1",
     )
     .bind(person.as_uuid())
     .bind(outcome.tries)

@@ -12,6 +12,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { PHONE_MESSAGES } from '../messages';
+	import { removeBody, type RemoveContext } from '../numbers';
 	import type { PhoneView } from '../types';
 	import { personDetail } from './api';
 	import type { PersonRow } from './columns';
@@ -26,6 +27,8 @@
 
 	let open = $state(true);
 	let phones = $state<PhoneView[]>([]);
+	/** Where the lead stands, for what Remove says (the last number closes an open lead, D13). */
+	let at = $state<RemoveContext>({ lane: 'working' });
 	let loaded = $state(false);
 	let message = $state('');
 	let busy = $state(false);
@@ -35,7 +38,9 @@
 
 	async function load() {
 		try {
-			phones = (await personDetail(row.id)).phones;
+			const detail = await personDetail(row.id);
+			phones = detail.phones;
+			at = { lane: detail.lane, unknownCaller: detail.unknown_caller, apolloNumber: detail.apollo_number };
 			onchanged((phones.find((p) => p.is_main) ?? phones[0])?.e164 ?? null);
 		} catch (e) {
 			message = e instanceof Error ? e.message : 'The numbers could not be loaded.';
@@ -82,7 +87,8 @@
 	async function remove(p: PhoneView) {
 		const ok = await confirmAction({
 			title: `Remove ${p.e164}?`,
-			body: p.is_main && phones.length > 1 ? 'Another number becomes the main one.' : 'Calls already made keep it.',
+			// Same words as the lead page: taking the last number closes the lead as No number found.
+			body: removeBody(p.id, phones, at),
 			confirmLabel: 'Remove',
 			cancelLabel: 'Keep it',
 			danger: true

@@ -66,6 +66,8 @@ mod table_views;
 mod tables;
 // Useless numbers: landlines, toll-free and company numbers (23 Dec 2026).
 mod useless_numbers;
+// The 23 Dec site audit's sales fixes.
+mod audit_fixes;
 
 pub mod routes_a;
 pub mod routes_b;

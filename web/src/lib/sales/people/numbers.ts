@@ -44,7 +44,7 @@ export function removeBody(id: string, phones: PhoneRef[], at: RemoveContext): s
 	const rest = phones.filter((p) => p.id !== id);
 	const closes = at.lane === 'working' && !at.unknownCaller && at.apolloNumber !== 'waiting';
 	if (rest.length === 0 && closes) {
-		return 'It is the lead’s last number, so the lead closes as No number found. Calls already made keep it.';
+		return 'This closes the lead: it is the lead’s last number, so the lead closes as No number found. Calls already made keep it.';
 	}
 	const wasMain = phones.find((p) => p.id === id)?.is_main;
 	return wasMain && rest.length > 0 ? 'Another number becomes the main one.' : 'Calls already made keep it.';

@@ -4,7 +4,9 @@
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{WrapUpError, plan, summary_text};
+use domain::sales::day::{half_day_start, zone_or_default};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
+use domain::sales::settings::RepDayKey;
 use domain::sales::status::{
     Lane, SetStatus, StatusError, apply_status, is_no_answer, plain_change,
 };
@@ -250,6 +252,33 @@ pub async fn status_by_hand(
     Ok(settled == numbers::Settled::Closed)
 }
 
+/// A call logged by hand as unanswered, when the rep already logged an unanswered one to the same
+/// lead in this half-day (their clock): kept, but not counted again (D11, the owner, 23 Dec: at
+/// most one counted try per lead per half-day). Every count of dials reads `counted`.
+async fn uncount_repeat(
+    conn: &mut PgConnection,
+    actor: UserId,
+    person: SalesPersonId,
+    call: SalesCallId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let rep_day = crate::sales::settings::rep_get::<RepDayKey>(conn, actor).await?;
+    let since = half_day_start(now, zone_or_default(Some(&rep_day.time_zone), None));
+    sqlx::query(
+        "update app.sales_calls set counted = false where id = $1 and exists ( \
+           select 1 from app.sales_calls e where e.person_id = $2 and e.rep_id = $3 \
+             and e.id <> $1 and e.direction = 'out' and e.source = 'phone' and e.counted \
+             and e.result is distinct from 'answered' and e.started_at >= $4)",
+    )
+    .bind(call.as_uuid())
+    .bind(person.as_uuid())
+    .bind(actor.as_uuid())
+    .bind(since)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Wrap up a call. `actor` is the rep (or the lead) saving the card. An untouched working lead
 /// with only office lines (no number to call) is saved, then closes as NNF
 /// ([`numbers::settle`]); a lead moved on stays open, followed up by email.
@@ -382,6 +411,9 @@ pub async fn wrap_up(
                     .bind(key)
                     .execute(&mut *conn)
                     .await?;
+            }
+            if !w.connected {
+                uncount_repeat(conn, actor, person, call, now).await?;
             }
             call
         }

@@ -86,6 +86,17 @@ pub async fn send(
 
 const MON: (i32, u32, u32) = (2026, 12, 7);
 
+/// Five misses in five half-days up to Monday 10:00 (one counted try per lead per half-day, D11).
+fn five_half_days() -> [DateTime<Utc>; 5] {
+    [
+        ist((2026, 12, 5), 10, 0),
+        ist((2026, 12, 5), 15, 0),
+        ist((2026, 12, 6), 10, 0),
+        ist((2026, 12, 6), 15, 0),
+        ist(MON, 10, 0),
+    ]
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_miss_sets_the_next_try_and_a_fifth_miss_parks(pool: PgPool) {
     let h = harness(pool).await;
@@ -159,8 +170,8 @@ async fn an_answered_call_resets_tries_and_unparks(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
-    for _ in 0..5 {
-        attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
+    for at in five_half_days() {
+        attempt(&h, &w, w.rep_a, p, false, at).await;
     }
     let (status, body) = send(&h, Method::GET, "/api/sales/parked", w.lead, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -332,8 +343,8 @@ async fn bring_back_resets_and_can_move_to_another_rep(pool: PgPool) {
     let p1 = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
     let p2 = person_of(&h, &w, w.rep_a, "Vikram Bose").await;
     for p in [p1, p2] {
-        for _ in 0..5 {
-            attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
+        for at in five_half_days() {
+            attempt(&h, &w, w.rep_a, p, false, at).await;
         }
     }
     h.clock.set(ist((2026, 12, 8), 11, 0));
@@ -409,8 +420,8 @@ async fn close_parked_sets_a_closed_status(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
-    for _ in 0..5 {
-        attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
+    for at in five_half_days() {
+        attempt(&h, &w, w.rep_a, p, false, at).await;
     }
     let (status, body) = send(
         &h,

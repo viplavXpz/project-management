@@ -15330,7 +15330,7 @@
             "description": "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"
           },
           "422": {
-            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long"
+            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"
           }
         },
         "security": [
@@ -15374,7 +15374,7 @@
             "description": "not_found (a list that is not there)"
           },
           "422": {
-            "description": "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead"
+            "description": "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead, one_by_one (MS, DC and CO are set one lead at a time)"
           }
         },
         "security": [
@@ -16051,7 +16051,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales)"
+            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)"
           }
         },
         "security": [
@@ -16154,7 +16154,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": "invalid_phone, not_a_mobile (into such a number, or making one main)"
+            "description": "invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)"
           }
         },
         "security": [
@@ -18532,6 +18532,33 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Leads a person qualified (CB, MB, MS, FP, DC...) whose last `calls` calls all went\nunanswered (sdr #1, 23 Dec): their rep keeps them (they are never parked or moved on), so\nthe sales manager is told instead. `calls` is the retry rule's tries.",
+            "required": [
+              "count",
+              "calls",
+              "kind"
+            ],
+            "properties": {
+              "calls": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "qualified_unanswered"
+                ]
+              }
+            }
           }
         ],
         "description": "Something for the lead to act on, above the table."
@@ -19852,6 +19879,9 @@
           "called_today",
           "target",
           "dials_today",
+          "dials_via_portal_today",
+          "dials_by_hand_today",
+          "no_number_closes_week",
           "pickup_rate_3d",
           "team_pickup_rate_3d",
           "meetings_week",
@@ -19872,10 +19902,19 @@
             "format": "int64",
             "description": "Different people called today."
           },
+          "dials_by_hand_today": {
+            "type": "integer",
+            "format": "int64"
+          },
           "dials_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Calls made today."
+            "description": "Calls made today (a miss logged by hand again in the same half-day is not counted, D11)."
+          },
+          "dials_via_portal_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `dials_today`: made through the portal's calling, and logged by hand (D11, the owner,\n23 Dec). `called_today` is the different people called."
           },
           "expected_called_by_now": {
             "type": [
@@ -19925,6 +19964,11 @@
           },
           "name": {
             "type": "string"
+          },
+          "no_number_closes_week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads they closed as \"No number found\" this week by taking away the last number to call\n(D13)."
           },
           "open_leads": {
             "type": "integer",
@@ -20745,9 +20789,16 @@
           "reachable",
           "people_reached",
           "talk_s",
-          "timed"
+          "timed",
+          "people_called",
+          "via_portal",
+          "by_hand"
         ],
         "properties": {
+          "by_hand": {
+            "type": "integer",
+            "format": "int64"
+          },
           "calls": {
             "type": "integer",
             "format": "int64"
@@ -20756,6 +20807,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Calls answered, whatever the outcome."
+          },
+          "people_called": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different people called, answered or not (D11, the owner, 23 Dec)."
           },
           "people_reached": {
             "type": "integer",
@@ -20775,6 +20831,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Answered calls with a recorded talk time: what the average talk is over."
+          },
+          "via_portal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `calls`, those made through the portal's own calling (a real dial on record) and those\nlogged by hand (a status or an outcome saved for a call made from the rep's phone). The\ntwo always add up to `calls` ([`CallTotals::with_portal`])."
           }
         }
       },
@@ -25146,10 +25207,17 @@
           "day",
           "dials",
           "connected",
+          "via_portal",
+          "by_hand",
+          "people_called",
           "unsaved",
           "statuses"
         ],
         "properties": {
+          "by_hand": {
+            "type": "integer",
+            "format": "int64"
+          },
           "connected": {
             "type": "integer",
             "format": "int64"
@@ -25159,6 +25227,10 @@
             "format": "date"
           },
           "dials": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "people_called": {
             "type": "integer",
             "format": "int64"
           },
@@ -25173,6 +25245,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Calls of the day with no outcome saved yet (in no status line)."
+          },
+          "via_portal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `dials`: made through the portal's calling, and logged by hand; and the different\npeople called (D11, the owner, 23 Dec)."
           }
         }
       },

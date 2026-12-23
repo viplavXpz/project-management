@@ -18,6 +18,7 @@ use domain::sales::followups::{
 use domain::sales::ids::SalesPersonId;
 use domain::sales::market::Market;
 use domain::sales::settings::RepDayKey;
+use domain::sales::status::counts_tries;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -114,7 +115,8 @@ pub enum Reshuffle {
     NotDue,
 }
 
-/// (owner, company, parked at, lane, reshuffled at, tries, country, segment, list, market)
+/// (owner, company, parked at, lane, reshuffled at, tries, country, segment, list, market,
+/// status)
 type ReshuffleRow = (
     Option<Uuid>,
     Option<Uuid>,
@@ -126,12 +128,14 @@ type ReshuffleRow = (
     Option<String>,
     Option<Uuid>,
     String,
+    String,
 );
 
 /// Move a parked person whose tries ran out to another rep (once only), the person alone (15
 /// Dec: people, not companies): a rep with nobody at their company first. Only an SDR of the
-/// lead's market (22 Dec 2026); with nobody left there the lead stays parked, COLD. Call it in
-/// the system context.
+/// lead's market (22 Dec 2026); with nobody left there the lead stays parked, COLD. Only an
+/// untouched lead moves (sdr #1, 23 Dec: [`counts_tries`]); a lead someone qualified stays with
+/// its rep. Call it in the system context.
 pub async fn reshuffle(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -140,7 +144,7 @@ pub async fn reshuffle(
 ) -> Result<Reshuffle, sqlx::Error> {
     let row: Option<ReshuffleRow> = sqlx::query_as(
         "select p.owner_id, p.company_id, p.parked_at, p.lane, p.reshuffled_at, p.tries, \
-                coalesce(p.country, c.country)::text, s.segment, p.list_id, p.market \
+                coalesce(p.country, c.country)::text, s.segment, p.list_id, p.market, p.status \
          from app.sales_people p left join app.companies c on c.id = p.company_id \
          left join app.company_sales s on s.company_id = p.company_id \
          where p.id = $1 and p.studio_id = $2 for update of p",
@@ -160,6 +164,7 @@ pub async fn reshuffle(
         segment,
         list,
         market,
+        status,
     )) = row
     else {
         return Ok(Reshuffle::NotDue);
@@ -168,7 +173,8 @@ pub async fn reshuffle(
     let Some(from) = owner else {
         return Ok(Reshuffle::NotDue);
     };
-    if parked_at.is_none() || lane == "closed" || reshuffled_at.is_some() {
+    if parked_at.is_none() || lane == "closed" || reshuffled_at.is_some() || !counts_tries(&status)
+    {
         return Ok(Reshuffle::NotDue);
     }
     let all_reps = access::sales_reps(conn, studio).await?;

@@ -393,6 +393,15 @@ export function pickableStatuses(defs: StatusDef[], current?: string): Option[] 
 	return statusOptions(defs.filter((d) => d.code !== 'CO' || d.code === current), current);
 }
 
+/** Statuses set one lead at a time, never in bulk (sdr #36, 23 Dec; the server refuses them):
+ *  Meeting scheduled, Discovery call done and Company onboarded. */
+export const SET_ONE_BY_ONE = ['MS', 'DC', 'CO'];
+
+/** The bulk bar's statuses: those of the Status cell, less the ones set one lead at a time. */
+export function bulkStatuses(defs: StatusDef[]): Option[] {
+	return pickableStatuses(defs.filter((d) => !SET_ONE_BY_ONE.includes(d.code)));
+}
+
 /** Does choosing this status ask for more (a follow-up day, a meeting time)? The same rules as
  *  the lead's page (`status-picker.ts`). A close asks nothing more: the closed status is the
  *  reason (D3). `from` stays for the callers. */
