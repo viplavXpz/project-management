@@ -494,6 +494,11 @@ pub struct UploadCompleted {
     pub file_id: Uuid,
     /// Always `uploaded`: the upload is done; processing status is on the file.
     pub status: &'static str,
+    /// Set when the upload named a version and the file could not go into it (the version
+    /// changed meanwhile): the refusal's code. The file stays an uploaded file that can be added
+    /// by hand. Absent when it went in, or when no version was named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_attached: Option<&'static str>,
 }
 
 fn parse_sha256(hex: &str) -> Option<[u8; 32]> {
@@ -586,14 +591,22 @@ async fn complete(
         outcome_of(db::uploads::mark_completing(c, id, now).await?)
     })
     .await?;
-    let done = |file: FileId| {
+    let done = |f: db::uploads::Finished| {
         Json(UploadCompleted {
-            file_id: file.as_uuid(),
+            file_id: f.file_id.as_uuid(),
             status: "uploaded",
+            not_attached: f.not_attached,
         })
     };
-    if marked.status == "completed" {
-        return Ok(done(marked.file_id));
+    // Already completed: transaction B answers the same result again (whether the file is in its
+    // version), and writes nothing.
+    let already = marked.status == "completed";
+    if already {
+        let file = with_user(&state.db, p.user_id, async |c| {
+            outcome_of(db::uploads::finish(c, id, sha256, now).await?)
+        })
+        .await?;
+        return Ok(done(file));
     }
     // Storage, outside any transaction.
     match complete_in_storage(state.storage.as_ref(), &marked).await? {

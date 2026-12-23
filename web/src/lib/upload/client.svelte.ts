@@ -459,6 +459,7 @@ export function createUploader(options: UploaderOptions) {
 		const sessionId = item.sessionId;
 		stopWorker(item.id);
 		const body = rt?.sha256 ? { sha256: rt.sha256 } : {};
+		let answer: Response | null = null;
 		for (let attempt = 0; ; attempt++) {
 			if (destroyed) return;
 			let res: Response | null = null;
@@ -467,7 +468,10 @@ export function createUploader(options: UploaderOptions) {
 			} catch {
 				res = null;
 			}
-			if (res?.ok) break;
+			if (res?.ok) {
+				answer = res;
+				break;
+			}
 			const retryable = !res || res.status >= 500 || res.status === 429;
 			if (!retryable || attempt >= RETRY_DELAYS_MS.length) {
 				const message = res ? await errorText(res) : NETWORK_ERROR;
@@ -476,6 +480,14 @@ export function createUploader(options: UploaderOptions) {
 				return fail(item, message, retryable);
 			}
 			await wait(RETRY_DELAYS_MS[attempt]);
+		}
+		// The server says when the file could not go into its version (never silently).
+		let notAttached: string | null = null;
+		try {
+			const done = (await answer?.json()) as { not_attached?: string } | undefined;
+			notAttached = done?.not_attached ?? null;
+		} catch {
+			notAttached = null;
 		}
 		await deleteRecord(sessionId);
 		const live = find(item.id);
@@ -488,6 +500,8 @@ export function createUploader(options: UploaderOptions) {
 		let attached = false;
 		if (rt?.targetUnknown) {
 			live.note = NO_TARGET_RESUMED;
+		} else if (notAttached) {
+			live.note = `${NOT_ATTACHED} ${await sentence(422, notAttached, options.purpose)}`;
 		} else if (rt?.versionId && rt.slotId) {
 			const run = attachChain.then(() => attach(live, rt));
 			attachChain = run.then(() => undefined);

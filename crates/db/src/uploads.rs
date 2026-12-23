@@ -426,13 +426,13 @@ pub async fn mark_completing(
 /// A file with a target goes into its version in the same transaction, so there is no moment in
 /// which the upload is over and the version is still without it (a share could slip in). When the
 /// version refuses it by now (deleted, the item has comments) the file stays an uploaded file that
-/// can be added by hand.
+/// can be added by hand, and the answer says why it is not in the version (never silently).
 pub async fn finish(
     conn: &mut PgConnection,
     id: UploadId,
     sha256: Option<[u8; 32]>,
     now: DateTime<Utc>,
-) -> Result<Outcome<FileId>, sqlx::Error> {
+) -> Result<Outcome<Finished>, sqlx::Error> {
     let Some((status, _)) = lock_session(conn, id).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -440,7 +440,22 @@ pub async fn finish(
         return Ok(Outcome::NotFound);
     };
     match status.as_str() {
-        "completed" => return Ok(Outcome::Done(row.file_id)),
+        "completed" => {
+            // The same answer again: whether the file is in its version now.
+            let missing: bool = sqlx::query_scalar(
+                "select s.version_id is not null and not exists ( \
+                     select 1 from app.version_items vi \
+                     where vi.version_id = s.version_id and vi.file_id = s.file_id) \
+                 from app.upload_sessions s where s.id = $1",
+            )
+            .bind(id.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+            return Ok(Outcome::Done(Finished {
+                file_id: row.file_id,
+                not_attached: missing.then_some("not_attached"),
+            }));
+        }
         "completing" => {}
         _ => return Ok(Outcome::Refused("upload_not_active")),
     }
@@ -509,14 +524,33 @@ pub async fn finish(
             .bind(id.as_uuid())
             .fetch_one(&mut *conn)
             .await?;
+    let mut not_attached = None;
     if let (Some(version), Some(slot)) = target {
         let item = ItemInput {
             slot: SlotId(slot),
             file: FileRef::Uploaded(row.file_id),
         };
-        put_item(conn, row.project_id, VersionId(version), item, actor, now).await?;
+        match put_item(conn, row.project_id, VersionId(version), item, actor, now).await? {
+            Outcome::Done(()) => {}
+            Outcome::Refused(code) => not_attached = Some(code),
+            Outcome::NotFound => not_attached = Some("version_not_found"),
+        }
+        if let Some(code) = not_attached {
+            tracing::warn!(upload = %id.as_uuid(), code, "an uploaded file could not go into its version");
+        }
     }
-    Ok(Outcome::Done(row.file_id))
+    Ok(Outcome::Done(Finished {
+        file_id: row.file_id,
+        not_attached,
+    }))
+}
+
+/// What the end of an upload came to: the file, and why it is not in the version it was sent to
+/// (`None` when it is, or when it had no version).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finished {
+    pub file_id: FileId,
+    pub not_attached: Option<&'static str>,
 }
 
 /// An upload that is still running for a version.
