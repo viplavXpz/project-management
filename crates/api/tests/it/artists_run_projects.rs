@@ -273,3 +273,61 @@ async fn an_artist_sees_colleagues_busy_elsewhere_without_the_project(pool: PgPo
     assert!(view.to_string().contains("Secret launch"));
     let _: UserId = bea;
 }
+
+/// D1 (owner, 23 Dec 2026): the sharing switches bite. On the project an artist created they keep
+/// full control (settings, take back, finals, sharing without QC); a colleague they put on it does
+/// not get the Lead's share there, so "the Lead shares" and "QC required" hold for them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_projects_lead_changes_its_sharing(pool: PgPool) {
+    let h = harness(pool).await;
+    let artist = builtin_artist(&h).await;
+    let ari = h
+        .studio
+        .staff("Ari", "ari@xperie.nz", artist)
+        .await
+        .unwrap();
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", artist)
+        .await
+        .unwrap();
+    let (ari_s, omar_s) = (h.session_for(ari).await, h.session_for(omar).await);
+    let company = h.studio.client_company("Kestrel").await.unwrap();
+    let (status, made) = send(
+        &h,
+        Method::POST,
+        "/api/projects",
+        &ari_s,
+        Some(json!({ "company_id": company.as_uuid(), "name": "Aurora", "delivery_date": d(12, 20) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    h.studio
+        .assign(
+            domain::ids::ProjectId(uuid::Uuid::parse_str(&id).unwrap()),
+            omar,
+        )
+        .await
+        .unwrap();
+    let sharing = format!("/api/projects/{id}/sharing");
+    let lead_only = json!({ "share_by": "lead", "qc_required": true });
+    let (status, body) = send(&h, Method::PUT, &sharing, &omar_s, Some(lead_only.clone())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = send(&h, Method::PUT, &sharing, &ari_s, Some(lead_only)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    // What the pages are told: the share is the creator's, not the colleague's.
+    let caps = |me: &Value| -> Vec<String> {
+        me["project_caps"][&id]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c.as_str().map(str::to_string))
+            .collect()
+    };
+    let (_, me) = send(&h, Method::GET, "/api/me", &omar_s, None).await;
+    assert!(!caps(&me).contains(&"version.share".to_string()), "{me}");
+    assert!(caps(&me).contains(&"version.upload".to_string()), "{me}");
+    let (_, me) = send(&h, Method::GET, "/api/me", &ari_s, None).await;
+    assert!(caps(&me).contains(&"version.share".to_string()), "{me}");
+}
