@@ -25,11 +25,23 @@ export function hiddenLine(hidden: number | null | undefined): string {
 		: `${hidden} landline or office numbers are hidden: they cannot be called.`;
 }
 
-/** What "Remove the number…" asks. Removing an open lead's last number we can show closes the
- *  lead as No number found (the owner, 23 Dec), so the question says so first. */
-export function removeBody(id: string, phones: PhoneRef[], lane: string): string {
+/** Where the lead stands, for what removing a number does to it. */
+export interface RemoveContext {
+	lane: string;
+	/** Someone who rang us, not yet a lead. */
+	unknownCaller?: boolean;
+	/** "waiting" while Apollo's numbers are on their way. */
+	apolloNumber?: string | null;
+}
+
+/** What "Remove the number…" asks. Removing the last number we can show closes an open lead as
+ *  No number found (the owner, 23 Dec), so the question says so first; as the server rules, a
+ *  lead in a meeting, a closed one, an unknown caller and one waiting for Apollo's numbers stay
+ *  as they are. */
+export function removeBody(id: string, phones: PhoneRef[], at: RemoveContext): string {
 	const rest = phones.filter((p) => p.id !== id);
-	if (rest.length === 0 && lane === 'working') {
+	const closes = at.lane === 'working' && !at.unknownCaller && at.apolloNumber !== 'waiting';
+	if (rest.length === 0 && closes) {
 		return 'It is the lead’s last number, so the lead closes as No number found. Calls already made keep it.';
 	}
 	const wasMain = phones.find((p) => p.id === id)?.is_main;

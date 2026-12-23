@@ -183,7 +183,11 @@
 		const ph = person.phones.find((p) => p.id === id);
 		const ask = {
 			title: `Remove ${ph?.e164 ?? 'this number'}?`,
-			body: removeBody(id, person.phones, person.lane),
+			body: removeBody(id, person.phones, {
+				lane: person.lane,
+				unknownCaller: person.unknown_caller,
+				apolloNumber: person.apollo_number
+			}),
 			confirmLabel: 'Remove',
 			cancelLabel: 'Keep it',
 			danger: true

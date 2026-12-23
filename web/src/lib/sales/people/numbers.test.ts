@@ -18,12 +18,20 @@ describe('numbers we hide (the owner, 23 Dec)', () => {
 	it('removing_the_last_number_says_the_lead_closes', () => {
 		const a = { id: 'a', e164: '+919876501234', is_main: true, valid: true };
 		const b = { id: 'b', e164: '+919876501235', is_main: false, valid: true };
-		expect(removeBody('a', [a], 'working')).toContain('closes as No number found');
+		const working = { lane: 'working' };
+		expect(removeBody('a', [a], working)).toContain('closes as No number found');
 		// A closed lead, or one in a meeting, stays as it is.
-		expect(removeBody('a', [a], 'closed')).toBe('Calls already made keep it.');
-		expect(removeBody('a', [a], 'meeting')).toBe('Calls already made keep it.');
-		expect(removeBody('a', [a, b], 'working')).toBe('Another number becomes the main one.');
-		expect(removeBody('b', [a, b], 'working')).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'closed' })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'meeting' })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a, b], working)).toBe('Another number becomes the main one.');
+		expect(removeBody('b', [a, b], working)).toBe('Calls already made keep it.');
+	});
+
+	it('an_unknown_caller_or_a_lead_waiting_for_apollo_does_not_close', () => {
+		const a = { id: 'a', e164: '+919876501234', is_main: true, valid: true };
+		expect(removeBody('a', [a], { lane: 'working', unknownCaller: true })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'working', apolloNumber: 'waiting' })).toBe('Calls already made keep it.');
+		expect(removeBody('a', [a], { lane: 'working', apolloNumber: 'none' })).toContain('closes as No number found');
 	});
 });
 
