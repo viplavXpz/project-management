@@ -486,7 +486,14 @@ async fn side_doors_show_no_prospect_and_no_sales_part(pool: PgPool) {
         .await
         .unwrap();
         assert_eq!((by_id, by_name.map(|x| x.name)), (None, None));
-        assert_eq!(client.as_deref(), Some("Cedar Films"));
+        // D14: a client company for whoever may use the Companies list; the limited artist,
+        // who makes no projects and is not on Cedar's, does not read it.
+        let lists = user == t.lead_artist;
+        assert_eq!(
+            client.as_deref(),
+            lists.then_some("Cedar Films"),
+            "{user:?}"
+        );
         // The client's page: name only.
         let (st, v) = send(
             &h,
