@@ -154,6 +154,37 @@ pub async fn dead_jobs(
         .await
 }
 
+/// Sales jobs (`app.sales_jobs`) that went dead since `since`: how many, and the newest.
+pub async fn dead_sales_jobs(
+    conn: &mut PgConnection,
+    since: DateTime<Utc>,
+) -> Result<(i64, Option<DateTime<Utc>>), sqlx::Error> {
+    sqlx::query_as("select n, newest from app.ops_dead_sales_jobs($1)")
+        .bind(since)
+        .fetch_one(conn)
+        .await
+}
+
+/// What waits in one queue (`media_jobs`, `sales_jobs`, `notify_outbox`, `notify_sends`): how
+/// many items are due and not picked up, and since when the oldest waits.
+#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+pub struct QueueAge {
+    pub queue: String,
+    pub waiting: i64,
+    pub oldest: Option<DateTime<Utc>>,
+}
+
+/// Every queue's [`QueueAge`] at `now` (one row each, also when nothing waits).
+pub async fn queue_ages(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+) -> Result<Vec<QueueAge>, sqlx::Error> {
+    sqlx::query_as("select queue, waiting, oldest from app.ops_queue_ages($1) order by queue")
+        .bind(now)
+        .fetch_all(conn)
+        .await
+}
+
 /// The WAL archiver's state (`pg_stat_archiver`).
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]
 pub struct Archiver {

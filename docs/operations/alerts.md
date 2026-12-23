@@ -59,7 +59,10 @@ the one email path that works. Set it before launch.
 | **The nightly dump / base backup / restore drill failed** (`backup_failed`) | the newest run of that kind reported a failure | daily |
 | **No good backup in 26 hours** (`backup_missing`) | no good dump or no good base backup for 26 hours (or none at all 26 hours after the watchdog first ran) | daily |
 | **WAL archiving is failing** (`archiver_failing`) | the last archive attempt failed, or nothing was archived for 30 minutes | hourly |
-| **Background jobs failed for good** (`jobs_dead`) | jobs went to the dead letter in the last 24 hours | daily |
+| **Background jobs failed for good** (`jobs_dead`) | media jobs went to the dead letter in the last 24 hours | daily |
+| **Sales background jobs failed for good** (`jobs_dead`) | sales jobs (reminders, the morning hand-out, call sync, mailbox checks, imports) failed four times in the last 24 hours | daily |
+| **Background work is stuck** (`queue_stuck`) | the oldest due sales job has waited more than 30 minutes, or the oldest due media job more than 2 hours (the runner is stopped, crash-looping or overloaded) | hourly, one per queue |
+| **Notifications are not going out** (`queue_stuck`) | the oldest notification not yet prepared, or the oldest due email or WhatsApp message not yet sent, has waited more than 30 minutes (Admin alerts and email paused by an Admin are left out: they have their own alerts) | hourly, one per queue |
 | **The site's certificate is about to expire** (`tls_expiring`) | less than 14 days left | daily |
 | **Many client decisions recorded quickly** (`many_decisions_recorded`) | 10 or more recordings by one person within 15 minutes | once per person per hour |
 | **Many wrong sign-in codes for one person** (`many_sign_in_failures`) | one person's email or phone reached 30 wrong codes today across browsers (new browsers stopped), or 10 code requests within an hour (new browsers get no code) | once per person per day |
@@ -86,7 +89,22 @@ the default in the production compose file.
   read its output; check the backup bucket and key (`scripts/b2-bucket.ps1 -Check`).
 - **WAL archiving:** `docker compose logs postgres | grep -i archive`; usually the bucket key or a
   full bucket. Until it is fixed, point-in-time recovery stops at the last archived segment.
-- **Dead jobs:** Admin > Jobs: read the error, fix the file or replay the job.
+- **Dead jobs:** Admin > Jobs: read the error, fix the file or replay the job. Dead **sales**
+  jobs are not on that page yet; read them on the server:
+
+  ```bash
+  xp exec -T postgres psql -U postgres -d xperienz -c \
+    "select kind, attempts, updated_at, left(last_error, 200) from app.sales_jobs where status = 'dead' order by updated_at desc limit 20"
+  ```
+
+  A dead job is not run again; the next recurring one (the next mailbox check, the next morning's
+  hand-out) runs as usual. Fix the cause (a provider key, a setting), and tell the reps if
+  reminders or the hand-out were missed.
+- **Stuck queues:** the alert names the queue. Sales jobs run inside `api`, media jobs in
+  `worker-video`, `worker-general` and `render`, notifications in `notifier`. `xp ps` (is it
+  running and healthy?), then `xp logs --since 1h <service>`. A stopped or unhealthy service:
+  `xp up -d <service>`. A service that runs but does not keep up (a large import, many uploads at
+  once) clears by itself; the alert repeats hourly while it lasts.
 - **Certificate:** Caddy renews it itself; it fails when port 80 does not reach it or the DNS
   changed. `docker compose logs caddy`.
 - **Recording burst or sign-in failures:** the alert's link opens the audit log or the person's page.

@@ -26,8 +26,21 @@ an Admin deletes it).
 
 Server logs never hold notes, comment text, emails or phone numbers: Postgres runs with
 `log_error_verbosity=terse`, `log_min_error_statement=panic`, `log_statement=none` (no row
-values, no statement text), the API logs the request path and status only, and Caddy never logs
-bodies or query strings. Tests: `logs::no_note_or_body_in_logs`, `logs::postgres_logs_no_row_values`.
+values, no statement text), the API logs the request path and status only (with Apollo's
+webhook token masked as `{token}`), and Caddy logs no bodies, cookies or query strings: the query
+is cut from the request address, from the Referer and from a redirect's Location, and Apollo's
+token is cut off its path. Tests: `logs::no_note_or_body_in_logs`,
+`logs::postgres_logs_no_row_values`, `logs::caddy_access_log_drops_query_strings_and_the_apollo_token`,
+`ops::tests::the_apollo_token_is_masked_in_the_request_log`; on a machine with Docker,
+`scripts/check-caddy.ps1` proves it against the real Caddy.
+
+**Until the audit fix of 23 Dec this was not so.** Caddy kept query strings, apart from the
+OAuth code and state and the unsubscribe token and person: the Exotel webhook key and callers'
+numbers (`key`, `CallFrom`, `from`), Meta's `hub.verify_token` and lead searches (`q` and the
+filters) were in the access log, and Apollo's webhook token was in both logs' paths. The old
+lines live on in Docker's log files until the containers are recreated or the files rotate out;
+the steps to clear them and rotate the Exotel key are in `deploy.md`, "Access logs: after the
+23 Dec fix".
 
 ## Who may do it
 

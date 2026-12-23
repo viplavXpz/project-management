@@ -225,23 +225,45 @@ async fn postgres_logs_no_row_values() {
     );
 }
 
-/// SEC-9: Caddy's access log drops the unsubscribe links' signed token and person (`t`, `u`) from
-/// every logged query string, with the OAuth `code` and `state`.
+/// SEC-9 and the audit of 23 Dec (A12): Caddy's access log keeps no query string at all (the
+/// OAuth `code` and `state`, the unsubscribe links' `t` and `u`, Exotel's `key` and the caller's
+/// number, Meta's `hub.verify_token`, lead searches), neither in the request URI nor in the
+/// Referer or a redirect's Location, and cuts Apollo's webhook token off its path. The filter is
+/// one Go regular expression per field; the expected lines are pinned here.
 #[test]
-fn caddy_access_log_drops_secret_query_parameters() {
+fn caddy_access_log_drops_query_strings_and_the_apollo_token() {
     let caddy = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../deploy/Caddyfile"
     ))
     .unwrap();
     let start = caddy
-        .find("request>uri query {")
-        .expect("the access log filters the query string");
-    let block = &caddy[start..start + caddy[start..].find('}').unwrap()];
-    for param in ["code", "state", "t", "u"] {
-        assert!(
-            block.lines().any(|l| l.trim() == format!("delete {param}")),
-            "the access log keeps the query parameter {param}"
-        );
+        .find("format filter {")
+        .expect("the access log is filtered");
+    let block = &caddy[start..start + caddy[start..].find("\n\t}").unwrap()];
+    let lines: Vec<&str> = block.lines().map(str::trim).collect();
+    for want in [
+        "request>headers>Cookie delete",
+        "request>headers>Authorization delete",
+        "resp_headers>Set-Cookie delete",
+        r#"request>uri regexp "^(/api/sales/apollo/numbers/)[^?]*|[?].*$" "$1""#,
+        r#"request>headers>Referer regexp "[?].*$""#,
+        r#"resp_headers>Location regexp "[?].*$""#,
+    ] {
+        assert!(lines.contains(&want), "the access log filter lacks: {want}");
     }
+    // One filter per field: a second filter on the URI would replace this one.
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.starts_with("request>uri "))
+            .count(),
+        1
+    );
+    // The path the regexp keeps is the route's own prefix.
+    assert_eq!(
+        api::routes::sales::apollo_fetch::NUMBERS_PATH,
+        "/api/sales/apollo/numbers/",
+        "the Caddyfile's Apollo pattern must follow the route"
+    );
 }

@@ -8,6 +8,15 @@
 //!
 //! A connection Google no longer accepts is marked `needs_reconnect` and simply skipped from
 //! then on: the check stops instead of failing forever.
+//!
+//! Audit of 23 Dec:
+//! - A6: drafts (Gmail lists every saved draft as an added message, from the rep to the lead),
+//!   and mail in the trash or spam, are skipped: never "Email sent", never a reply.
+//! - A15: progress is saved as the check goes (every [`SAVE_EVERY`] messages), and one rep's
+//!   check reads at most [`MAX_MESSAGES_PER_CHECK`] messages from Gmail; the next check reads on
+//!   from where this one stopped; a run starts no rep after [`RUN_BUDGET`], and each run starts
+//!   with another rep. The job never queues behind itself and runs in a lane of its own
+//!   (`sales_jobs::MAIL_KINDS`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +49,13 @@ pub const SEARCH_BATCH: usize = 50;
 pub const SEARCH_MAX_ADDRESSES: i64 = 2000;
 /// Messages read from one fallback query.
 const SEARCH_MAX_RESULTS: u32 = 100;
+/// Messages one rep's check reads from Gmail at most; the next check reads on from there.
+pub const MAX_MESSAGES_PER_CHECK: usize = 200;
+/// The history marker is saved after this many handled messages, not only at the end.
+pub const SAVE_EVERY: usize = 20;
+/// No rep's check starts after the periodic run has used this long (the job may run 5 minutes);
+/// the reps left wait for the next run, which starts with a different rep.
+pub const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
@@ -113,13 +129,27 @@ fn mailbox_check(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>
             .map_err(|e| JobError::Retry(e.to_string()))?,
         };
         let mut failed = 0;
-        for rep in &reps {
+        let mut tried = 0;
+        let started = std::time::Instant::now();
+        // Each run starts with another rep, so a slow mailbox never always delays the same ones.
+        let first = usize::try_from(ctx.now.timestamp().div_euclid(EVERY_MINUTES * 60))
+            .unwrap_or(0)
+            % reps.len().max(1);
+        for rep in reps[first..].iter().chain(&reps[..first]) {
+            if started.elapsed() > RUN_BUDGET {
+                tracing::warn!(
+                    left = reps.len() - tried,
+                    "mailbox check: out of time; the rest wait for the next run"
+                );
+                break;
+            }
+            tried += 1;
             if let Err(e) = check_rep(&state, ctx.studio, *rep).await {
                 failed += 1;
                 tracing::warn!(rep = %rep, "mailbox check failed: {e}");
             }
         }
-        if failed > 0 && failed == reps.len() {
+        if failed > 0 && failed == tried {
             return Err(JobError::Retry(format!("{failed} mailbox checks failed")));
         }
         Ok(())
@@ -175,21 +205,26 @@ pub async fn check_rep(
 
     let mut checked = Checked::default();
     // The marker to keep afterwards; read before a search so nothing in between is missed.
+    // `marks` (history reads only) say where to read on from after each message.
     let listed = match &conn_row.history_id {
         Some(h) => match mailbox.changes_since(&token, h).await {
-            Ok(ch) => Ok((ch.message_ids, Some(ch.history_id))),
+            Ok(ch) => Ok((ch.message_ids, ch.resume_marks, Some(ch.history_id))),
             Err(MailError::HistoryExpired) => {
                 checked.fell_back = true;
-                fallback(state, &token, &recent).await
+                fallback(state, &token, &recent)
+                    .await
+                    .map(|(ids, m)| (ids, Vec::new(), m))
             }
             Err(e) => Err(e),
         },
         None => {
             checked.fell_back = true;
-            fallback(state, &token, &recent).await
+            fallback(state, &token, &recent)
+                .await
+                .map(|(ids, m)| (ids, Vec::new(), m))
         }
     };
-    let (ids, next_marker) = match listed {
+    let (ids, marks, next_marker) = match listed {
         Ok(x) => x,
         Err(MailError::Unauthorized) => {
             mark_needs_reconnect(state, ctx, rep, "revoked").await?;
@@ -198,77 +233,161 @@ pub async fn check_rep(
         Err(e) => return Err(CheckError::Mail(e)),
     };
 
-    for id in ids {
+    let mut fetched = 0;
+    let mut stopped_early = false;
+    // Where the next check reads on from, once everything up to here is handled.
+    let mut done_mark: Option<&String> = None;
+    for (i, id) in ids.iter().enumerate() {
         let have = with_system(&state.db, studio, async |c| {
-            threads::have_message(c, rep, &id).await
+            threads::have_message(c, rep, id).await
         })
         .await?;
-        if have {
-            continue;
+        if !have {
+            if fetched == MAX_MESSAGES_PER_CHECK {
+                stopped_early = true;
+                break;
+            }
+            fetched += 1;
+            match read_one(state, studio, rep, &token, id, conn_row.connected_at).await {
+                Ok(Read::Kept(n)) => checked.kept += n,
+                Ok(Read::Bounce) => checked.bounces += 1,
+                Ok(Read::Skipped) => {}
+                Err(ReadError::Revoked) => {
+                    if let Some(mark) = done_mark {
+                        save_marker(state, studio, rep, Some(mark.as_str())).await?;
+                    }
+                    mark_needs_reconnect(state, ctx, rep, "revoked").await?;
+                    return Ok(checked);
+                }
+                Err(ReadError::Check(e)) => {
+                    // What was handled so far stays handled.
+                    if let Some(mark) = done_mark {
+                        save_marker(state, studio, rep, Some(mark.as_str())).await?;
+                    }
+                    return Err(e);
+                }
+            }
         }
-        let m = match mailbox.message(&token, &id).await {
-            Ok(m) => m,
-            Err(MailError::NotFound) => continue,
-            Err(MailError::Unauthorized) => {
-                mark_needs_reconnect(state, ctx, rep, "revoked").await?;
-                return Ok(checked);
-            }
-            Err(e) => return Err(CheckError::Mail(e)),
-        };
-        let facts = facts_of(&m);
-        // Whose this message is, from the database: any of the rep's people, not only the
-        // most recently active ones the fallback search is bounded to (review finding C5).
-        let bounce = mail::is_bounce(&facts);
-        let mut addrs: Vec<String> = std::iter::once(&facts.from)
-            .chain(&facts.to)
-            .chain(&facts.cc)
-            .chain(bounce.iter())
-            .map(|a| mail::normalise(a))
-            .filter(|a| !a.is_empty())
-            .collect();
-        addrs.sort();
-        addrs.dedup();
-        let known = with_system(&state.db, studio, async |c| {
-            threads::people_by_addresses(c, studio, rep, &addrs).await
-        })
-        .await?;
-        let known_set: HashSet<String> = known.keys().cloned().collect();
-        if let Some(addr) = bounce {
-            if let Some(person) = known.get(&addr) {
-                bounced(state, studio, *person, &m).await?;
-                checked.bounces += 1;
-            }
-            continue;
-        }
-        let Some(rel) = mail::relevant(&facts, &known_set) else {
-            // Not ours to keep: not written, not logged.
-            continue;
-        };
-        for addr in &rel.people {
-            let Some(person) = known.get(addr) else {
-                continue;
-            };
-            let new = keep(
-                state,
-                studio,
-                rep,
-                *person,
-                &m,
-                rel.direction,
-                conn_row.connected_at,
-            )
-            .await?;
-            if new {
-                checked.kept += 1;
-            }
+        done_mark = marks.get(i);
+        if let Some(mark) = done_mark
+            && (i + 1) % SAVE_EVERY == 0
+        {
+            save_marker(state, studio, rep, Some(mark.as_str())).await?;
         }
     }
+    // A check that stopped early keeps the marker of what it handled (a fallback search, none:
+    // the next check searches again, and skips what is already kept).
+    let marker = if stopped_early {
+        done_mark.cloned()
+    } else {
+        next_marker
+    };
+    save_marker(state, studio, rep, marker.as_deref()).await?;
+    Ok(checked)
+}
+
+/// Save the history marker (`None` keeps the one saved) and the time of the check.
+async fn save_marker(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    marker: Option<&str>,
+) -> Result<(), sqlx::Error> {
     let now = state.clock.now();
     with_system(&state.db, studio, async |c| {
-        connections::set_checked(c, rep, next_marker.as_deref(), now).await
+        connections::set_checked(c, rep, marker, now).await
+    })
+    .await
+}
+
+/// What reading one message did.
+enum Read {
+    /// Kept for this many of the rep's people.
+    Kept(usize),
+    Bounce,
+    /// Not ours, gone, a draft, or in the trash or spam: nothing written.
+    Skipped,
+}
+
+enum ReadError {
+    /// Google no longer accepts the rep's token.
+    Revoked,
+    Check(CheckError),
+}
+
+impl From<sqlx::Error> for ReadError {
+    fn from(e: sqlx::Error) -> Self {
+        ReadError::Check(CheckError::Db(e))
+    }
+}
+
+/// Should this message be read for the CRM at all? Not a draft, nor in the trash or spam (A6).
+pub fn worth_reading(m: &InMail) -> bool {
+    !m.is_unsent()
+}
+
+/// Fetch one message and keep it for the rep's people it concerns.
+async fn read_one(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    token: &str,
+    id: &str,
+    connected_at: DateTime<Utc>,
+) -> Result<Read, ReadError> {
+    let m = match state.sales.google.mail.message(token, id).await {
+        Ok(m) => m,
+        Err(MailError::NotFound) => return Ok(Read::Skipped),
+        Err(MailError::Unauthorized) => return Err(ReadError::Revoked),
+        Err(e) => return Err(ReadError::Check(CheckError::Mail(e))),
+    };
+    if !worth_reading(&m) {
+        // A draft is not mail sent; spam and the trash are nobody's reply.
+        return Ok(Read::Skipped);
+    }
+    let facts = facts_of(&m);
+    // Whose this message is, from the database: any of the rep's people, not only the
+    // most recently active ones the fallback search is bounded to (review finding C5).
+    let bounce = mail::is_bounce(&facts);
+    let mut addrs: Vec<String> = std::iter::once(&facts.from)
+        .chain(&facts.to)
+        .chain(&facts.cc)
+        .chain(bounce.iter())
+        .map(|a| mail::normalise(a))
+        .filter(|a| !a.is_empty())
+        .collect();
+    addrs.sort();
+    addrs.dedup();
+    let known = with_system(&state.db, studio, async |c| {
+        threads::people_by_addresses(c, studio, rep, &addrs).await
     })
     .await?;
-    Ok(checked)
+    let known_set: HashSet<String> = known.keys().cloned().collect();
+    if let Some(addr) = bounce {
+        if let Some(person) = known.get(&addr) {
+            bounced(state, studio, *person, &m).await?;
+            return Ok(Read::Bounce);
+        }
+        return Ok(Read::Skipped);
+    }
+    let Some(rel) = mail::relevant(&facts, &known_set) else {
+        // Not ours to keep: not written, not logged.
+        return Ok(Read::Skipped);
+    };
+    let mut kept = 0;
+    for addr in &rel.people {
+        let Some(person) = known.get(addr) else {
+            continue;
+        };
+        if keep(state, studio, rep, *person, &m, rel.direction, connected_at).await? {
+            kept += 1;
+        }
+    }
+    Ok(if kept > 0 {
+        Read::Kept(kept)
+    } else {
+        Read::Skipped
+    })
 }
 
 /// The bounded search: the current marker first, then messages of the last 14 days with the
@@ -288,7 +407,8 @@ async fn fallback(
             .iter()
             .map(|a| format!("from:{a} OR to:{a}"))
             .collect();
-        let q = format!("newer_than:14d ({})", terms.join(" OR "));
+        // Drafts are found by a search too (A6); the trash and spam are left out by Gmail.
+        let q = format!("newer_than:14d -in:draft ({})", terms.join(" OR "));
         for r in mailbox.search(token, &q, SEARCH_MAX_RESULTS).await? {
             if !ids.contains(&r.id) {
                 ids.push(r.id);
@@ -433,4 +553,41 @@ async fn bounced(
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mail(id: &str, labels: &[&str]) -> InMail {
+        InMail {
+            id: id.into(),
+            from_addr: "ravi@xperie.nz".into(),
+            to: vec!["anita@brightleaf.example".into()],
+            subject: "Films for Brightleaf".into(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            ..InMail::default()
+        }
+    }
+
+    /// Audit of 23 Dec (A6): what Gmail lists after a rep started a reply and saved it, binned
+    /// one and had one marked as spam. Only the mail sent or received for real is read.
+    #[test]
+    fn drafts_trash_and_spam_are_never_read() {
+        let listed = [
+            mail("sent", &["SENT"]),
+            mail("draft", &["DRAFT"]),
+            mail("autosave", &["DRAFT", "IMPORTANT"]),
+            mail("binned", &["TRASH", "SENT"]),
+            mail("spam", &["SPAM", "UNREAD"]),
+            mail("reply", &["INBOX", "UNREAD", "CATEGORY_PERSONAL"]),
+            mail("no-labels", &[]),
+        ];
+        let read: Vec<&str> = listed
+            .iter()
+            .filter(|m| worth_reading(m))
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(read, vec!["sent", "reply", "no-labels"]);
+    }
 }

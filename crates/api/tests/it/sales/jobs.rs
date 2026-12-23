@@ -533,3 +533,135 @@ async fn enqueue_says_whether_it_added(pool: PgPool) {
     .unwrap();
     assert_eq!(added, (true, false));
 }
+
+// ---------------------------------------------------------------- Audit of 23 Dec (A15)
+
+/// Stands in for the mailbox check: slow enough to still run while the pool is filled again.
+fn slow_mail(_: api::AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async move {
+        assert_eq!(ctx.kind, api::sales_jobs::google::MAILBOX_CHECK);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        bump("test.slow_mail");
+        Ok(())
+    })
+}
+
+fn beside_mail(_: api::AppState, _: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async {
+        bump("test.beside_mail");
+        Ok(())
+    })
+}
+
+/// The mailbox check runs in a lane of its own: never more than one at a time, never in a
+/// general slot, so the morning hand-out, reminders and call sync always have both of theirs.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_mailbox_check_has_its_own_slot(pool: PgPool) {
+    use api::sales_jobs::google::MAILBOX_CHECK;
+    let h = harness(pool).await;
+    let now = h.clock.now();
+    enqueue(&h, MAILBOX_CHECK, "mail-1", now).await;
+    enqueue(&h, MAILBOX_CHECK, "mail-2", now).await;
+    let handlers = std::sync::Arc::new(vec![
+        (MAILBOX_CHECK, slow_mail as Handler),
+        ("test.beside_mail", beside_mail as Handler),
+    ]);
+    let mut pool = api::sales_jobs::Pool::new(2);
+    assert_eq!(
+        pool.fill(&h.state, &handlers).await,
+        1,
+        "two mailbox checks due: one runs, the general slots stay free"
+    );
+    enqueue(&h, "test.beside_mail", "beside-1", now).await;
+    enqueue(&h, "test.beside_mail", "beside-2", now).await;
+    assert_eq!(
+        pool.fill(&h.state, &handlers).await,
+        2,
+        "both general slots are free while the mailbox check runs"
+    );
+    assert_eq!(pool.busy(), 3);
+    assert!(pool.full());
+    pool.wait_all().await;
+    assert_eq!(runs("test.beside_mail"), 2);
+    assert_eq!(runs("test.slow_mail"), 1);
+    assert_eq!(job(&h, "mail-2").await.0, "queued");
+    assert_eq!(pool.fill(&h.state, &handlers).await, 1);
+    pool.wait_all().await;
+    assert_eq!(runs("test.slow_mail"), 2);
+}
+
+/// The periodic mailbox check (every 3 minutes) is not queued again while one is queued or
+/// running; the next period's check is queued once it has finished.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_mailbox_check_is_never_queued_behind_itself(pool: PgPool) {
+    use api::sales_jobs::google::{MAILBOX_CHECK, periodic};
+    use api::sales_jobs::{MAIL_KINDS, ensure_periodic};
+    let h = harness(pool).await;
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("select count(*) from app.sales_jobs where kind = $1")
+            .bind(MAILBOX_CHECK)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+    };
+    let t0 = h.clock.now();
+    ensure_periodic(&h.state, &periodic(), t0).await.unwrap();
+    assert_eq!(count().await, 1);
+    ensure_periodic(&h.state, &periodic(), t0 + Duration::minutes(3))
+        .await
+        .unwrap();
+    assert_eq!(count().await, 1, "the first still waits: no second one");
+    // It runs (claimed in the mail lane) for longer than a period.
+    let mut tx = h.state.db.begin().await.unwrap();
+    let claimed = db::sales::jobs::claim_lane(
+        &mut tx,
+        t0 + Duration::minutes(3),
+        360,
+        db::sales::jobs::Lane {
+            kinds: MAIL_KINDS,
+            only: true,
+        },
+    )
+    .await
+    .unwrap()
+    .expect("the mailbox check is due");
+    tx.commit().await.unwrap();
+    assert_eq!(claimed.kind, MAILBOX_CHECK);
+    ensure_periodic(&h.state, &periodic(), t0 + Duration::minutes(6))
+        .await
+        .unwrap();
+    assert_eq!(count().await, 1, "it still runs: no second one");
+    // The general lane never takes it.
+    let mut tx = h.state.db.begin().await.unwrap();
+    enqueue(&h, MAILBOX_CHECK, "mail-by-hand", t0).await;
+    let general = db::sales::jobs::claim_lane(
+        &mut tx,
+        t0 + Duration::minutes(6),
+        360,
+        db::sales::jobs::Lane {
+            kinds: MAIL_KINDS,
+            only: false,
+        },
+    )
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    assert!(general.is_none(), "{general:?}");
+    sqlx::query("delete from app.sales_jobs where idempotency_key = 'mail-by-hand'")
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    // Finished: the next period's check is queued.
+    sqlx::query(
+        "update app.sales_jobs set status = 'succeeded', lease_token = null, \
+         lease_expires_at = null, finished_at = now() where id = $1",
+    )
+    .bind(claimed.id)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    ensure_periodic(&h.state, &periodic(), t0 + Duration::minutes(9))
+        .await
+        .unwrap();
+    assert_eq!(count().await, 2);
+}
