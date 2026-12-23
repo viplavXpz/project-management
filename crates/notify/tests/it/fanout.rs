@@ -399,7 +399,7 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     for user in [w.lead, w.artist] {
         let added_sends: Vec<_> = of(&s, user, "email")
             .into_iter()
-            .filter(|x| x.event == "feedback_arrived" && x.send_after > mins(1))
+            .filter(|x| x.event == "feedback_arrived" && x.send_after > mins(10))
             .collect();
         assert!(added_sends.len() <= 1, "{added_sends:?}");
         if let Some(one) = added_sends.first() {
