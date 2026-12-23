@@ -30,8 +30,9 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
+	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText, type Guest } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
+	import { EMAIL_INVALID } from '../email-rule';
 
 	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '', email: givenEmail = '' }: {
 		personId: string;
@@ -91,7 +92,7 @@
 	const confirming = $derived(!!odd && asked === at?.toISOString());
 	const needsEmail = $derived(loaded && listed && !clientEmail && !optedOut);
 	const emailValid = $derived(emailOk(typedEmail));
-	const emailError = $derived(needsEmail && emailTouched && typedEmail.trim() && !emailValid ? 'That email address does not look right.' : null);
+	const emailError = $derived(needsEmail && emailTouched && typedEmail.trim() && !emailValid ? EMAIL_INVALID : null);
 	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : clientEmail, optedOut }, members, team));
 	const bookBlocked = $derived(!loaded || optedOut || (needsEmail && !emailValid));
 
@@ -199,6 +200,12 @@
 		}
 	}
 
+	/** The odd-hour question, brought into view as it shows: on a phone it stood under the
+	 *  window's pinned buttons (UI review, 23 Dec). */
+	function seen(node: HTMLElement) {
+		node.scrollIntoView?.({ block: 'nearest' });
+	}
+
 	async function copy() {
 		if (!result) return;
 		try {
@@ -209,6 +216,12 @@
 		}
 	}
 </script>
+
+<!-- A guest: the client's address on its own muted line under the name (a long one wrapped
+     mid-name, UI review 23 Dec); anyone else as one line. -->
+{#snippet guest(g: Guest)}
+	{#if g.role === 'client' && g.email && !g.optedOut}<span>{g.name},</span> <span class="mail">{g.email}</span>{:else}{guestText(g)}{/if}
+{/snippet}
 
 {#if button}
 	<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">{label}</button>
@@ -225,7 +238,7 @@
 					<span class="copy-label">Invited</span>
 					<ul>
 						{#each result.guests as g, i (i)}
-							<li>{guestText(g)}</li>
+							<li>{@render guest(g)}</li>
 						{/each}
 					</ul>
 				</div>
@@ -285,13 +298,13 @@
 					<span class="copy-label">Guests</span>
 					<ul>
 						{#each guests as g, i (i)}
-							<li class:missing={g.role === 'client' && !g.email}>{guestText(g)}</li>
+							<li class:missing={g.role === 'client' && !g.email}>{@render guest(g)}</li>
 						{/each}
 					</ul>
 				</div>
 			{/if}
 			{#if confirming}
-				<p class="odd" role="alert" data-testid="meeting-odd-hour">{odd}</p>
+				<p class="odd" role="alert" use:seen data-testid="meeting-odd-hour">{odd}</p>
 			{/if}
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
@@ -370,6 +383,11 @@
 		overflow-wrap: anywhere;
 	}
 	.guests li.missing {
+		color: var(--text-2);
+	}
+	.guests .mail {
+		display: block;
+		font: var(--t-label);
 		color: var(--text-2);
 	}
 </style>

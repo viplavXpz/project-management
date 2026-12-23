@@ -471,7 +471,7 @@ test('no email: Book asks for the client’s email, lists the guests, and saves 
 	const email = dialog.getByTestId('meeting-email');
 	await email.fill('not an address');
 	await email.blur();
-	await expect(dialog.getByText('That email address does not look right.')).toBeVisible();
+	await expect(dialog.getByText('Type a full email address, like name@company.com.')).toBeVisible();
 	await expect(bookButton).toHaveAttribute('aria-disabled', 'true');
 	await email.fill('Kiran@Shah.example');
 	await expect(guests).toContainText(`${p.name}, kiran@shah.example`);

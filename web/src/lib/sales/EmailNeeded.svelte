@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * "Client's email: needed for Mail brochure / Meeting scheduled" (owner's decisions, 23 Dec):
+	 * "Client's email, needed for Mail brochure" (owner's decisions, 23 Dec; `emailLabel`):
 	 * the box a form shows when the status chosen needs the client's email and the lead has none
 	 * (or it bounced). The form decides when to draw it and what to send with `emailStep`
 	 * (`email-rule.ts`); this is only the labelled field. Used by the outcome form; booking a

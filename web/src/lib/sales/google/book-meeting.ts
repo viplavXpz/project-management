@@ -4,6 +4,7 @@
  */
 import { clockAt } from '$lib/format';
 import type { MeetingList, TeamMember } from './types';
+import { EMAIL_INVALID } from '../email-rule';
 
 /** Working hours in the person's own time (design §7.1 default). */
 export const DAY_START = 9 * 60;
@@ -279,7 +280,7 @@ export const EMAIL_NEEDED = 'The invite goes to the client, so their email is ne
 export const OPTED_OUT = "This client opted out of email, so an invite can't be sent.";
 export const EMAIL_REFUSALS: Record<string, string> = {
 	no_email: EMAIL_NEEDED,
-	invalid_email: 'That email address does not look right. Check it and try again.',
+	invalid_email: EMAIL_INVALID,
 	has_email: 'This lead has an email on file now. It is shown in the guests; book again.',
 	client_must_be_invited: 'The client is always invited to the meeting.',
 	opted_out: OPTED_OUT

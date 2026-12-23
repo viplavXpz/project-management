@@ -50,7 +50,7 @@ test('Mail brochure on a lead with no email asks for it, and one save keeps both
 	await expect(form.getByTestId('outcome-email')).toHaveCount(0);
 
 	await pickOption(form.getByTestId('status-more'), 'Mail brochure');
-	await expect(form.getByText("Client's email: needed for Mail brochure / Meeting scheduled")).toBeVisible();
+	await expect(form.getByText("Client's email, needed for Mail brochure")).toBeVisible();
 	await form.getByTestId('chip-Tomorrow').click();
 	await expect(save).toHaveAttribute('aria-disabled', 'true');
 	await expect(form.locator('#wrapup-why')).toHaveText("Type the client's email first.");
@@ -119,10 +119,15 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	// "Won't share" moves the focus on the same way.
 	await expect(card.getByLabel(`Email for ${c.name}`)).toBeFocused();
 
-	// The list stays open on the next page for the day.
-	await page.goto('/sales/today');
+	// The next page shows the one line again: an open list stood over the lead page's work (UI
+	// review, 23 Dec). A reload of the same page keeps it open.
+	await page.reload();
 	await hydrated(page);
 	await expect(page.getByTestId('needs-email-list')).toBeVisible();
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByTestId('needs-email-list')).toHaveCount(0);
+	await expect(page.getByTestId('needs-email-show')).toHaveAttribute('aria-expanded', 'false');
 
 	// Folded: a pill on this page only. The card "comes back on the next page or day".
 	await page.getByTestId('needs-email-hide').click();

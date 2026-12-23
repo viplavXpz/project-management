@@ -32,12 +32,20 @@ export function cleanEmail(raw: string | null | undefined): string | null {
 export const EMAIL_REQUIRED_TEXT = "Add the client's email first: Mail brochure and Meeting scheduled need it.";
 
 /** The box's label, and its line when the email on file bounced. */
-export const EMAIL_LABEL = "Client's email: needed for Mail brochure / Meeting scheduled";
+export const EMAIL_LABEL = "Client's email";
 export const BOUNCED_TEXT = 'The email on file bounced. Type a working one.';
+/** Said wherever a typed email is not a full address (the outcome form, the card, Book meeting). */
+export const EMAIL_INVALID = 'Type a full email address, like name@company.com.';
+
+/** The box's label in a form where status `name` was chosen: "Client's email, needed for Mail
+ *  brochure" (one short line; UI review, 23 Dec: the label named both statuses and wrapped). */
+export function emailLabel(name: string | null | undefined): string {
+	return name ? `${EMAIL_LABEL}, needed for ${name}` : EMAIL_LABEL;
+}
 
 /** The line beside a greyed Save while the email is still to be typed. */
 export function emailWhy(typed: string): string {
-	return typed.trim() ? 'Type a full email address, like name@company.com.' : "Type the client's email first.";
+	return typed.trim() ? EMAIL_INVALID : "Type the client's email first.";
 }
 
 /** What a form that sets a status shows and sends for the email: whether the box is drawn, whether

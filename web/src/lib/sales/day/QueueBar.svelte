@@ -191,11 +191,15 @@
 	.qbar :global(.btn.small) {
 		gap: var(--space-1);
 	}
+	/* The list stands in a popover outside the bar, so it says nowrap itself: each row is one line
+	   and its parts are cut with "…" (a long name or company wrapped word by word and made the
+	   current row taller than the list, UI review 23 Dec). */
 	.list {
 		width: min(22rem, 80vw);
 		max-height: min(60vh, 32rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		white-space: nowrap;
 	}
 	.section {
 		margin: var(--space-2) 0 var(--space-1);

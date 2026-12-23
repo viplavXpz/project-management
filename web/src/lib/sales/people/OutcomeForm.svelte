@@ -44,7 +44,7 @@
 	import { whenText } from '../google/book-meeting';
 	import { emailBrochure } from '../google/brochure';
 	import EmailNeeded from '../EmailNeeded.svelte';
-	import { emailStep } from '../email-rule';
+	import { emailLabel, emailStep } from '../email-rule';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
@@ -257,6 +257,12 @@
 	const quick = $derived(quickStatuses(defs));
 	const more = $derived(moreStatuses(defs).filter((d) => !quick.some((q) => q.code === d.code)));
 	const keys = $derived(statusKeys(quick.length));
+	// The More list says the status chosen from it ("Mail brochure"), so the rep sees what Save
+	// sets; a status from the buttons leaves it on "More…" (UI review, 23 Dec).
+	$effect(() => {
+		const code = chosen?.code;
+		moreValue = code && more.some((d) => d.code === code) ? code : '';
+	});
 	const needsDetail = $derived(
 		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting')
 	);
@@ -359,8 +365,9 @@
 	}
 	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
-		moreValue = '';
 		if (def) pick(def);
+		// Not taken (Company onboarded opens onboarding instead): the list goes back to "More…".
+		if (chosen?.code !== code) moreValue = '';
 	}
 	/** T and L work before any status is chosen: they mean a call-back on that day. */
 	function followStatus(): boolean {
@@ -661,7 +668,7 @@
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
-				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
+				<EmailNeeded bind:value={emailTyped} bounced={!!person.email_bounced} label={emailLabel(chosen?.label)} id="outcome-email-{person.id}" testid="outcome-email" describedby={whyShown ? 'wrapup-why' : undefined} />
 			{/if}
 
 			{#if chosen && needsDetail}
