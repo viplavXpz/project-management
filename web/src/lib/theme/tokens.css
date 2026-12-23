@@ -244,8 +244,9 @@ h4 {
 	color: var(--text-strong);
 	font: var(--t-head);
 	margin: 0 0 var(--space-3);
-	/* Long (German) names break with a hyphen where the browser can, anywhere before they overflow. */
-	hyphens: auto;
+	/* A long name breaks only where it would overflow, never with a hyphen the browser adds in an
+	   ordinary word ("no-body", "con-firm": UI audit 23 Dec, no. 56). */
+	hyphens: manual;
 	overflow-wrap: anywhere;
 }
 
@@ -399,12 +400,12 @@ textarea {
 	color: var(--on-accent);
 }
 
-.btn.danger:hover:not(:disabled) {
+.btn.danger:hover:not(:disabled, [aria-disabled='true']) {
 	background: #f59a9c;
 	color: var(--on-accent);
 }
 
-/* Inactive. The quiet, text, icon and danger looks stay as they are at half strength. */
+/* Inactive. The quiet, text and icon looks stay as they are at half strength. */
 .btn:disabled,
 .btn[aria-disabled='true'] {
 	opacity: 0.5;
@@ -412,8 +413,9 @@ textarea {
 /* The main button greyed (UI review finding 24, A11Y-5): a grey fill and grey words, not dim
    orange (orange at half strength read about 2.3:1). --text-2 on --surface-3 is above 4.5:1. It
    never says why by itself: put the reason beside it as visible text and link it with
-   `aria-describedby` (`.reason`; ActionButton does it for `action.reason`). Never a `title`. */
-.btn:is(:disabled, [aria-disabled='true']):not(.quiet, .text, .icon, .danger) {
+   `aria-describedby` (`.reason`; ActionButton does it for `action.reason`). Never a `title`.
+   A danger button greys the same way: a muted red read as live (UI audit 23 Dec, no. 76). */
+.btn:is(:disabled, [aria-disabled='true']):not(.quiet, .text, .icon) {
 	opacity: 1;
 	background: var(--surface-3);
 	color: var(--text-2);

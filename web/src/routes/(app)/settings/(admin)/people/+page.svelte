@@ -541,7 +541,7 @@
 		align-items: center;
 		min-height: var(--hit-s);
 		overflow-wrap: anywhere;
-		hyphens: auto;
+		hyphens: manual;
 	}
 	/* "Access ends Tue 22 Dec" on one line, not the label far above a tall date button. */
 	.endrow {

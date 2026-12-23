@@ -75,7 +75,7 @@
 			{:else if p.on_hold}<Status kind="on_hold" text="On hold" />
 			{:else if p.health !== 'on_track'}<Status kind={p.health} text={p.health === 'late' ? 'Late' : 'At risk'} />{/if}
 		{/snippet}
-		{#snippet dateCell()}<span class="phone-label">Delivery </span><span class:none={!p.delivery_date}>{p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}</span>{/snippet}
+		{#snippet dateCell()}<span class="phone-label">{'Delivery '}</span><span class:none={!p.delivery_date}>{p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}</span>{/snippet}
 		<ListRow
 			name={nameOf(p)}
 			href="/projects/{p.id}"

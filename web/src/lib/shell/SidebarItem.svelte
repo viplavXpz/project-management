@@ -69,13 +69,18 @@
 		left: calc(50% + 2px);
 		width: auto;
 		min-width: 16px;
-		height: 16px;
+		height: 18px;
 		padding: 0 4px;
 		border-radius: var(--radius-round);
 		/* Dark on the light dot and on the orange one alike; 12 px, the smallest text (system 3.6). */
 		color: var(--bg);
 		font: var(--t-tiny);
+		/* The 2 px ring leaves 14 px inside: the number fits it whole. */
+		line-height: 14px;
 		text-align: center;
+		/* "15" stays one number on the icon's corner; the pill grows to the left of the edge
+		   rather than wrapping it to "1" over "5" (UI audit 23 Dec, no. 70). */
+		white-space: nowrap;
 	}
 	.rail-count::after {
 		content: attr(data-chip);

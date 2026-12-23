@@ -296,8 +296,8 @@
 					<Select bind:value={roleId} options={people.roles.map((r) => ({ value: r.id, label: r.name }))} onValueChange={() => (message = '')} {...a.kit} />
 				{/snippet}
 			</Field>
-			<!-- Above the buttons: after them it ran under the sticky footer (UI audit 23 Dec, 96). -->
-			<p class="dim">We will send them a sign-in link, by email or WhatsApp. It lasts 7 days.</p>
+			<!-- Above the buttons, so the main one stays last and nothing runs under the sticky row (UI audit 23 Dec, no. 96). -->
+			<p class="dim invite-note">We will send them a sign-in link, by email or WhatsApp. It lasts 7 days.</p>
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (inviting = false)}>Cancel</button>
@@ -363,6 +363,9 @@
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	.invite-note {
+		margin: var(--space-3) 0 0;
 	}
 	/* One calm notice for the one real problem (nobody there can confirm); not orange text. */
 	.warn {

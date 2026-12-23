@@ -74,7 +74,9 @@ test('pass_one_with_a_reason_then_the_new_holder_sees_who_and_why_and_undo_takes
 	await openPassOn(page);
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await expect(dialog.getByText('Suggested')).toBeVisible();
-	await expect(dialog.getByTestId('pass-on-submit')).toBeDisabled();
+	// Pressed before anyone is chosen, it says so (UI audit 23 Dec, no. 76: one rule for main buttons).
+	await dialog.getByTestId('pass-on-submit').click();
+	await expect(dialog.getByTestId('form-message')).toContainText('Choose who to pass it on to.');
 	await dialog.locator(`[data-person="${who.user_id}"]`).click();
 	await expect(dialog.getByTestId('pass-on-submit')).toBeEnabled();
 	await expect(dialog.getByTestId('pass-on-submit')).toHaveText(`Pass on to ${first(who.name)}`);

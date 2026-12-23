@@ -118,7 +118,7 @@
 										<span class="who"><span class="name">{r.name}</span>{#if r.status}<span class="st" data-testid="queue-status"><Status kind="neutral" text={r.status} /></span>{/if}</span>
 										<!-- The company and the reason share one cell, cut with "…" at its end (UI audit, 23 Dec:
 										     in columns of their own they ran past the list's edge, or crushed the company to "B."). -->
-										<span class="co">{#if r.id === waiting}{#if r.company}{r.company} · {/if}<span class="waiting">No outcome yet</span>{:else}{[r.company, r.reason].filter(Boolean).join(' · ')}{/if}</span>
+										<span class="co">{#if r.id === waiting}{#if r.company}{r.company}{' · '}{/if}<span class="waiting">No outcome yet</span>{:else}{[r.company, r.reason].filter(Boolean).join(' · ')}{/if}</span>
 										{#if r.done}<span class="sr-only">, called</span>{/if}
 									</a>
 								</li>

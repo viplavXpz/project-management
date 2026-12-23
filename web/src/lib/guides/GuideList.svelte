@@ -9,7 +9,7 @@
 	import { tick } from 'svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { guides, pathFor } from './run.svelte';
-	import { guideAllowed, type GuideWho } from './visible';
+	import { offered, onProject, type GuideWho } from './visible';
 
 	let { me, projects, chosen = null }: {
 		me: GuideWho | null | undefined;
@@ -18,10 +18,10 @@
 		chosen?: string | null;
 	} = $props();
 
-	const list = $derived(guides.list().filter((g) => guideAllowed(g, me)));
+	const list = $derived(offered(guides.list(), me, projects.length));
 	let picked = $state<string | null>(null);
 	const project = $derived(projects.find((p) => p.id === (picked ?? chosen))?.id ?? projects[0]?.id ?? null);
-	const needsProject = (id: string) => (guides.list().find((g) => g.id === id)?.steps[0]?.page ?? '').includes('[id]');
+	const needsProject = (id: string) => onProject(guides.list().find((g) => g.id === id) ?? { steps: [] });
 	const shown = $derived(list.some((g) => needsProject(g.id)) && projects.length > 1);
 
 	// By the job they are for (Help review 8, no. 3): plan, review, files and people.

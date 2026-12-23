@@ -44,7 +44,9 @@ test('admin_deletes_and_restores_archived_media', async ({ page }) => {
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Its history, comments and decisions stay.');
 	const confirm = dialog.getByRole('button', { name: 'Delete media' });
-	await expect(confirm).toBeDisabled();
+	// Pressed before the name is typed, it says so and deletes nothing (UI audit 23 Dec, no. 76).
+	await confirm.click();
+	await expect(dialog.getByRole('alert')).toContainText('exactly as it is written here');
 	await dialog.getByTestId('media-confirm-code').fill(String(project.name).toLowerCase());
 	await confirm.click();
 	await expect(dialog).toBeHidden();

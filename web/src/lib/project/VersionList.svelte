@@ -241,7 +241,7 @@
 			{#each empty as g (g.milestone.id)}
 				{@const m = g.milestone}
 				<li data-testid="milestone-versions">
-					<span class="empty-name">{m.name}{#if m.kind === 'internal'}<span class="meta"> (internal)</span>{/if}</span>
+					<span class="empty-name">{m.name}{#if m.kind === 'internal'}<span class="meta">{' (internal)'}</span>{/if}</span>
 					{#if canCreate}
 						<AddFiles bind:this={adders[m.id]} project={projectId} milestoneId={m.id} milestoneName={m.name} label="Add a version" bare />
 					{/if}

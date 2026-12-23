@@ -64,10 +64,14 @@
 			{#if page.status !== 404}
 				<button type="button" class="btn" onclick={again} aria-disabled={retrying}>{retrying ? 'Trying again…' : 'Try again'}</button>
 			{/if}
+			<!-- One way out beside "Try again" (UI audit 23 Dec, no. 51): Back when there is a page
+			     before this one, the start otherwise. -->
 			{#if browser && history.length > 1}
 				<button type="button" class="btn quiet" onclick={() => history.back()}>Back</button>
 			{/if}
-			<a class="btn quiet" href="/" data-sveltekit-reload>Back to the start</a>
+			{#if !(browser && history.length > 1) || page.status === 404}
+				<a class="btn quiet" href="/" data-sveltekit-reload>Back to the start</a>
+			{/if}
 		</p>
 	</div>
 </main>

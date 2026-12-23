@@ -244,7 +244,7 @@
 								<strong>{jobKindLabel(job.kind)}</strong>
 								<span data-testid="job-state">{jobSentence(job)}</span>
 								<span class="muted">
-									Attempts {job.attempts} of {job.max_attempts}. Error {err.code ?? 'none recorded'}. Changed {formatInstant(job.updated_at)}.{#if typeof file === 'string'} File <code>{file}</code>.{/if}
+									Attempts {job.attempts} of {job.max_attempts}. Error {err.code ?? 'none recorded'}. Changed {formatInstant(job.updated_at)}.{#if typeof file === 'string'}{' File '}<code>{file}</code>.{/if}
 								</span>
 								{#if err.detail}<code class="block">{err.detail}</code>{/if}
 							</li>

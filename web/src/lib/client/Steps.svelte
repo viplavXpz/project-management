@@ -85,7 +85,8 @@
 		font: var(--t-strong);
 		color: var(--text-strong);
 		max-width: 100%;
-		hyphens: auto;
+		hyphens: manual;
+		overflow-wrap: break-word;
 	}
 	.what a {
 		display: inline-flex;

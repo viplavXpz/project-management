@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterOnboard, canSave, DIFFERENT_COMPANY, existingClient, existingText, ONBOARD_MESSAGES, preselected, readyToOnboard, requestBody, SAME_COMPANY } from './onboard';
+import { afterOnboard, canSave, missing, DIFFERENT_COMPANY, existingClient, existingText, ONBOARD_MESSAGES, preselected, readyToOnboard, requestBody, SAME_COMPANY } from './onboard';
 
 const none = { existing_clients: [] };
 const brightleaf = { existing_clients: [{ id: 'c1', name: 'Brightleaf' }] };
@@ -46,5 +46,14 @@ describe('the onboarding dialog', () => {
 		expect(preselected([{ id: 'a', status: 'DC' }, { id: 'b', status: 'FU' }, { id: 'c', status: 'MS' }])).toEqual(['a', 'c']);
 		expect(readyToOnboard([{ status: 'FU' }, { status: 'MS' }])).toBe(true);
 		expect(readyToOnboard([{ status: 'FU' }])).toBe(false);
+	});
+});
+
+describe('missing: what Mark onboarded says when pressed too soon (UI audit 23 Dec, no. 76)', () => {
+	it('names the first thing missing, and nothing once it can be saved', () => {
+		expect(missing({ projectName: ' ', contacts: ['p'], useExisting: null })).toBe('Name the project first.');
+		expect(missing({ projectName: 'Hero', contacts: [], useExisting: null })).toBe('Tick at least one client contact.');
+		expect(missing({ projectName: 'Hero', contacts: ['p'], useExisting: null }, true)).toBe('Say whether it is the same company.');
+		expect(missing({ projectName: 'Hero', contacts: ['p'], useExisting: null })).toBeNull();
 	});
 });

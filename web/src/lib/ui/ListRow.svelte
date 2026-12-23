@@ -143,7 +143,7 @@
 		align-items: baseline;
 		gap: var(--space-2);
 		min-width: 0;
-		hyphens: auto;
+		hyphens: manual;
 		overflow-wrap: anywhere;
 		font: var(--t-strong);
 		color: var(--text-strong);

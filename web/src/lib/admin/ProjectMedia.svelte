@@ -4,6 +4,7 @@
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { filesText, keptLine, mediaDeletedLine, sizeText } from './project-media';
@@ -24,6 +25,7 @@
 	let media: MediaView | null = $state(null);
 	let open = $state(false);
 	let typed = $state('');
+	let nameError = $state<string | null>(null);
 	let message = $state('');
 	let heading: HTMLElement | undefined = $state();
 
@@ -42,7 +44,10 @@
 
 	async function remove(event: SubmitEvent) {
 		event.preventDefault();
-		if (!matches || mutator.busy) return;
+		if (mutator.busy) return;
+		// Pressable at once; a name that does not match is said under the field (UI audit 23 Dec, no. 76).
+		nameError = matches ? null : `Type ${project.name} exactly as it is written here.`;
+		if (nameError) return;
 		const result = await mutator.run<{ files: number; bytes: number }>(
 			() => sendJson(fetch, 'POST', `/api/admin/projects/${project.id}/media/delete`, { confirm_code: project.code }),
 			{
@@ -102,13 +107,15 @@
 				You can restore the files here for 30 days. After that they are removed from storage, and
 				the storage keeps a safety copy for 30 more days.
 			</p>
-			<label>
-				Type the project's name, <strong>{project.name}</strong>, to confirm
-				<input class="input" type="text" autocomplete="off" bind:value={typed} data-testid="media-confirm-code" />
-			</label>
+			<!-- One plain sentence as the label (UI audit 23 Dec, no. 72: the bold name broke it in three). -->
+			<div class="fields">
+				<Field label="Type the project's name, {project.name}, to confirm" error={nameError}>
+					{#snippet children(a)}<input class="input" type="text" autocomplete="off" bind:value={typed} oninput={() => (nameError = null)} {...a.input} data-testid="media-confirm-code" />{/snippet}
+				</Field>
+			</div>
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (open = false)}>Keep the media</button>
-				<button type="submit" class="btn danger" disabled={!matches} aria-disabled={mutator.busy ? 'true' : undefined}>
+				<button type="submit" class="btn danger" aria-disabled={mutator.busy ? 'true' : undefined}>
 					Delete media
 				</button>
 			</div>
@@ -128,9 +135,7 @@
 	h3 {
 		margin: 0;
 	}
-	label {
-		display: grid;
-		gap: var(--space-1);
+	.fields {
 		margin-top: var(--space-3);
 	}
 </style>

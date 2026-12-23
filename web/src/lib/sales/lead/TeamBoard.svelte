@@ -39,7 +39,7 @@
 		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. -->
 		{#snippet detail()}
 			<span class="called">
-				<span><span class="what">Called </span>{n.called}</span>
+				<span><span class="what">{'Called '}</span>{n.called}</span>
 				<span class="bar" aria-hidden="true"
 					><span class="fill" style:width="{calledPercent(rep)}%"></span
 					>{#if expectedPercent(rep) !== null}<span class="expected" style:left="{expectedPercent(rep)}%" title="Expected by now"></span>{/if}</span
@@ -48,8 +48,8 @@
 				{#if dialsLine(rep)}<span class="last" data-testid="board-dials">{dialsLine(rep)}</span>{/if}
 			</span>
 		{/snippet}
-		{#snippet next()}<span class="ui-cell-text"><span class="what">{pickupHeading(pickupDays)} </span>{n.pickup}</span>{/snippet}
-		{#snippet date()}<span class="ui-cell-text"><span class="what">Meetings this week </span>{n.meetings}</span>{/snippet}
+		{#snippet next()}<span class="ui-cell-text"><span class="what">{`${pickupHeading(pickupDays)} `}</span>{n.pickup}</span>{/snippet}
+		{#snippet date()}<span class="ui-cell-text"><span class="what">{'Meetings this week '}</span>{n.meetings}</span>{/snippet}
 		<ListRow
 			name={rep.name}
 			href={repHref(rep)}

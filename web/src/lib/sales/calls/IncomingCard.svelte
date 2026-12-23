@@ -29,7 +29,7 @@
 	<p class="kicker">Incoming call</p>
 	<p class="who" data-testid="incoming-name">{name}</p>
 	<p class="meta">
-		{#if companyName}{companyName} · {/if}{number}{#if status} · {status}{/if}
+		{#if companyName}{companyName}{' · '}{/if}{number}{#if status}{' · '}{status}{/if}
 	</p>
 	{#if lastNote}<p class="note">{lastNote}</p>{/if}
 	<div class="actions">

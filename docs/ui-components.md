@@ -134,7 +134,7 @@ Kinds: `not_started`, `in_progress`, `with_client`, `done`, `at_risk`, `late`. *
 <button class="btn" aria-disabled={m.busy}>{m.busy ? 'Sending' : 'Send'}</button>
 ```
 
-`.btn.danger` only inside a confirm. Prefer letting people press and saying what is missing over `disabled`.
+`.btn.danger` only inside a confirm. Prefer letting people press and saying what is missing over `disabled` (under the field, with `Field`'s `error`); a disabled button of any kind, danger too, is the same grey.
 
 ## 10. Field
 
@@ -147,7 +147,7 @@ Kinds: `not_started`, `in_progress`, `with_client`, `done`, `at_risk`, `late`. *
 </Field>
 ```
 
-`a.input` for native controls, `a.kit` for Select, Combobox and the date pickers. `width`: `text` (360 px), `date`, `full`. `optional` marks the exception.
+`a.input` for native controls, `a.kit` for Select, Combobox and the date pickers. `width`: `text` (360 px; the dialog's whole width inside a dialog, except a number or a date), `date`, `full`. `optional` marks the exception. A field label is always this kit's label: no bold "Reason", no body-size labels.
 
 ## 11. ActionBar
 
@@ -194,7 +194,7 @@ const ok = await confirmAction({
 </Dialog>
 ```
 
-Only when it cannot be undone, the client is told, or access ends. Two sentences at most; buttons named by their result. Put the main button last: on a phone the dialog is a bottom sheet and it comes on top.
+Only when it cannot be undone, the client is told, or access ends. Two sentences at most; buttons named by their result. Put the main button last: on a phone the dialog is a bottom sheet and it comes on top. Nothing goes after the `.ui-dialog__actions` row: a note belongs above it. While a long dialog has more below its buttons, the row draws a line and the content fades above it (`data-more-below`, set by Dialog).
 
 ## 15. Client said… (`lib/said/ClientSaid.svelte`)
 

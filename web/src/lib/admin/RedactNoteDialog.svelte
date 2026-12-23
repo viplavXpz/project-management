@@ -3,6 +3,7 @@
 	import type { components } from '$lib/api/schema';
 	import { formatDay } from '$lib/format';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { redactNoteHref } from './person-data';
@@ -23,11 +24,15 @@
 	const mutator = useMutator();
 	let reason = $state('');
 	let message = $state('');
+	// Pressable at once; a missing reason is said under the field (UI audit 23 Dec, no. 76).
+	let reasonError = $state<string | null>(null);
 	const reasonOk = $derived(reason.trim().length > 0 && reason.trim().length <= 300);
 
 	async function remove(event: SubmitEvent) {
 		event.preventDefault();
-		if (!note || !reasonOk || mutator.busy) return;
+		if (!note || mutator.busy) return;
+		reasonError = reasonOk ? null : 'Write why, in 300 characters at most.';
+		if (reasonError) return;
 		message = '';
 		const result = await mutator.run(
 			() => sendJson(fetch, 'POST', redactNoteHref(personId, note.id), { reason: reason.trim() }),
@@ -56,14 +61,15 @@
 				The decision it explains stays. Everyone then reads "Removed at the person's request" instead
 				of the note, in the history, the audit log and new exports.
 			</p>
-			<label class="field-row">
-				Why (kept in the privacy log: leave out names and contact details)
-				<textarea class="input" rows="2" maxlength="300" bind:value={reason} data-testid="redact-reason"></textarea>
-			</label>
+			<div class="fields">
+				<Field label="Why" hint="Kept in the privacy log: leave out names and contact details." error={reasonError}>
+					{#snippet children(a)}<textarea class="input" rows="2" maxlength="300" bind:value={reason} oninput={() => (reasonError = null)} {...a.input} data-testid="redact-reason"></textarea>{/snippet}
+				</Field>
+			</div>
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (open = false)}>Keep the note</button>
-				<button type="submit" class="btn danger" disabled={!reasonOk} aria-disabled={mutator.busy ? 'true' : undefined}>
+				<button type="submit" class="btn danger" aria-disabled={mutator.busy ? 'true' : undefined}>
 					Remove note
 				</button>
 			</div>
@@ -78,9 +84,7 @@
 		overflow-wrap: anywhere;
 		white-space: pre-line;
 	}
-	.field-row {
-		display: grid;
-		gap: var(--space-1);
+	.fields {
 		margin-top: var(--space-3);
 	}
 </style>

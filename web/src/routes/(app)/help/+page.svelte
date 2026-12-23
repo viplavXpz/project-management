@@ -3,14 +3,21 @@
 	import { canReadCorrectionHelp, CORRECTION_HELP } from '$lib/help/links';
 	import ClientHelp from '$lib/client/ClientHelp.svelte';
 	import GuideList from '$lib/guides/GuideList.svelte';
+	import { guides } from '$lib/guides/run.svelte';
+	import { offered } from '$lib/guides/visible';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
 	let { data } = $props();
 
 	const studio = $derived(data.me?.side === 'studio');
+	// What this person is offered (UI audit 23 Dec, no. 54): a walk-through on a project only with a
+	// project, the sharing guide only for someone with a right on the studio's work.
+	const walks = $derived(studio ? offered(guides.list(), data.me, data.projects.length).length : 0);
+	const studioWork = $derived((data.me?.studio_caps?.length ?? 0) > 0 || data.projects.length > 0);
 	const articles = $derived([
 		...(canReadCorrectionHelp(data.me?.studio_caps) ? [{ title: 'Correcting a recorded decision', href: CORRECTION_HELP }] : []),
-		...(studio ? [{ title: 'Sharing, and checking work before it goes to the client', href: '/help/sharing-and-qc' }] : [])
+		...(studio && studioWork ? [{ title: 'Sharing, and checking work before it goes to the client', href: '/help/sharing-and-qc' }] : [])
 	]);
 </script>
 
@@ -24,7 +31,7 @@
 
 	<!-- The walk-throughs lead: they are what people come for. The articles follow. -->
 	<!-- Walk-throughs are for the studio's people only; a client sees the articles alone. -->
-	{#if studio}
+	{#if studio && walks > 0}
 		<section aria-labelledby="help-guides">
 			<h2 id="help-guides">Walk-throughs</h2>
 			<p class="muted">Each one shows you the real buttons on your own screen, step by step.</p>
@@ -39,6 +46,9 @@
 				{#each articles as a (a.href)}<li><a class="tap" href={a.href}>{a.title}</a></li>{/each}
 			</ul>
 		</section>
+	{/if}
+	{#if walks === 0 && articles.length === 0}
+		<EmptyState line="There is no guide for your work here yet. Ask your manager or the Admin." testid="help-empty" />
 	{/if}
 </div>
 {/if}
