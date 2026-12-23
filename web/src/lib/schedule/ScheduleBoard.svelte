@@ -541,7 +541,7 @@
 		.clash {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-1);
-			padding-block: var(--space-2);
+			padding: var(--space-2) 0;
 		}
 		.fixes {
 			justify-content: start;
