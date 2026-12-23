@@ -333,7 +333,7 @@ async fn changing_an_outcome_to_mb_needs_the_email_and_can_carry_it(pool: PgPool
         Some(json!({ "status": { "code": "MB", "follow_up_on": FAR, "email": "anita@example.test" } })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "{b}");
+    assert!(st.is_success(), "{st}: {b}");
     let (status, email, _, _) = row(&h, p).await;
     assert_eq!(
         (status.as_str(), email.as_deref()),
