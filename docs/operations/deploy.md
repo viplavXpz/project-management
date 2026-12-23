@@ -200,7 +200,8 @@ Kernel updates need a reboot: check `/var/run/reboot-required` monthly, or pick 
 2. Put `APP_HOST=<host>` and `ACME_EMAIL=<a mailbox someone reads>` in `deploy/.env`.
    `ACME_EMAIL` may stay empty only when `APP_HOST` is `localhost`; for any other host Caddy
    refuses to start without it. `powershell -File scripts/check-caddy.ps1` proves both, and that the
-   access log holds no cookie, code, state or unsubscribe token.
+   access log holds no cookie, no query string (code, state, unsubscribe token, Exotel key,
+   searches) and no Apollo webhook token.
 3. Caddy obtains the certificate from Let's Encrypt by itself on the first request to that host
    and renews it (the `caddy_data` volume keeps it: do not delete that volume). Ports 80 and 443
    must be reachable for that.
@@ -515,6 +516,61 @@ you did not expect it, someone may be guessing codes for that person.
 
 The correction guide for decisions recorded by mistake is in the portal at
 `/help/correcting-recorded-decisions` (Admins, and people who record decisions for clients).
+
+## Access logs: after the 23 Dec fix
+
+**For the server operator, once, after the first release that carries the audit fix A12.** Until
+then Caddy's access log kept most query strings and both logs kept Apollo's webhook path, so the
+Docker log files on the server may still hold the Exotel webhook key (`EXOTEL_VOIP_WEBHOOK_KEY`),
+callers' numbers, lead searches, Meta's verify token and Apollo webhook tokens. The release
+replaces `api` (its old container, and the old API log with it, is removed); Caddy is not
+replaced by a release, and it reads the Caddyfile only when it starts.
+
+1. **Load the new Caddyfile.** The file is mounted on its own, so a running Caddy still sees the
+   old one: recreate the container (the site is away for a second or two; do it in a quiet
+   minute). This also removes the old Caddy container and its log files.
+
+   ```bash
+   cd /opt/xperienz && git log -1 --format=%h -- deploy/Caddyfile   # the checkout has the fix
+   xp up -d --force-recreate caddy
+   xp ps caddy                                                       # running
+   curl -fsS https://<APP_HOST>/api/health/ready
+   ```
+
+2. **Check that no query string is logged any more** (open a lead search in the portal first):
+
+   ```bash
+   xp logs --since 5m caddy | grep -o '"uri":"[^"]*"' | grep -F '?'                 # nothing
+   xp logs --since 5m caddy | grep -o '"Referer":\["[^"]*"' | grep -F '?'           # nothing
+   ```
+
+3. **Rotate the Exotel webhook key**, if one was ever set (calling is not in use since 23 Dec;
+   do it before calling is switched on in any case, because older log copies held the key):
+   - make a new one: `openssl rand -hex 32`;
+   - put it in `deploy/.env` as `EXOTEL_VOIP_WEBHOOK_KEY`, then `xp up -d api` (the API reads it
+     at start);
+   - in Exotel's dashboard, change `key=` in both callback addresses,
+     `https://<APP_HOST>/api/hooks/calls/exotel?key=<new>` and
+     `https://<APP_HOST>/api/hooks/calls/exotel/route?key=<new>`. Calls between the two steps are
+     refused (the old key no longer matches).
+
+   `WHATSAPP_WEBHOOK_VERIFY_TOKEN` (Meta's `hub.verify_token`) only proves the webhook when it is
+   subscribed; change it only if you want to (then verify the webhook again in Meta). Apollo's
+   tokens are one per fetch and expire with it: nothing to rotate.
+
+4. **Clear what is left of the old logs.** Steps 1 and the release removed the old containers'
+   log files. Make sure no older copy is left on the server:
+
+   ```bash
+   sudo grep -lE 'key=|CallFrom=|apollo/numbers/[A-Za-z0-9]' /var/lib/docker/containers/*/*-json.log* 2>/dev/null
+   ```
+
+   It should list nothing. A file it lists belongs to a container that is still running from
+   before the fix: recreate that service (`xp up -d --force-recreate <service>`), or empty the file
+   with `sudo truncate -s 0 <file>`. Delete any copy of `docker compose logs` output someone saved
+   (a support ticket, a file in a home directory). Database dumps never held these logs.
+
+Record the date in the launch checklist's notes when done.
 
 ## Rehearsal (what was run locally, and what was not)
 

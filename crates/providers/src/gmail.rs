@@ -67,6 +67,9 @@ pub struct SentMail {
 pub struct Changes {
     pub history_id: String,
     pub message_ids: Vec<String>,
+    /// One per message: the history marker to read on from once that message and every one
+    /// before it are handled (a check that stops part way saves it, and loses nothing).
+    pub resume_marks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +97,21 @@ pub struct InMail {
     pub failed_recipients: Vec<String>,
     /// `Content-Type: multipart/report` (delivery reports).
     pub is_report: bool,
+    /// Gmail's `labelIds` (`INBOX`, `SENT`, `DRAFT`, ...).
+    pub labels: Vec<String>,
+}
+
+/// Labels of a message that was never sent or received for real: a draft (Gmail lists every
+/// saved draft as an added message, from the rep to the lead), or mail in the trash or spam.
+pub const UNSENT_LABELS: [&str; 3] = ["DRAFT", "TRASH", "SPAM"];
+
+impl InMail {
+    /// A draft, or in the trash or spam ([`UNSENT_LABELS`]): never "Email sent", never a reply.
+    pub fn is_unsent(&self) -> bool {
+        self.labels
+            .iter()
+            .any(|l| UNSENT_LABELS.iter().any(|u| l.eq_ignore_ascii_case(u)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +354,8 @@ struct FullMessage {
     snippet: String,
     #[serde(rename = "internalDate")]
     internal_date: Option<String>,
+    #[serde(rename = "labelIds")]
+    label_ids: Vec<String>,
     payload: Part,
 }
 
@@ -422,6 +442,7 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
             .map(str::to_string),
         failed_recipients: parse_addresses(header("X-Failed-Recipients").unwrap_or_default()),
         is_report: m.payload.mime_type.eq_ignore_ascii_case("multipart/report"),
+        labels: m.label_ids.clone(),
     })
 }
 
@@ -508,8 +529,11 @@ impl Mailbox for HttpGmail {
 
     async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError> {
         let mut ids = Vec::new();
+        let mut marks: Vec<String> = Vec::new();
         let mut page: Option<String> = None;
         let mut latest = history_id.to_string();
+        // The marker before the record being read: resuming from it reads that record again.
+        let mut before = history_id.to_string();
         for _ in 0..MAX_HISTORY_PAGES {
             let mut q = vec![
                 ("startHistoryId", history_id.to_string()),
@@ -542,6 +566,13 @@ impl Mailbox for HttpGmail {
                 .into_iter()
                 .flatten()
             {
+                let record = h
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or(&before)
+                    .to_string();
+                let mut added_here: Vec<String> = Vec::new();
                 for added in h
                     .get("messagesAdded")
                     .and_then(Value::as_array)
@@ -552,10 +583,24 @@ impl Mailbox for HttpGmail {
                         .pointer("/message/id")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
-                    if !id.is_empty() && !ids.iter().any(|x| x == id) {
-                        ids.push(id.to_string());
+                    if !id.is_empty()
+                        && !ids.iter().any(|x| x == id)
+                        && !added_here.iter().any(|x| x == id)
+                    {
+                        added_here.push(id.to_string());
                     }
                 }
+                let n = added_here.len();
+                for (i, id) in added_here.into_iter().enumerate() {
+                    ids.push(id);
+                    // Past the record only once its last message is handled.
+                    marks.push(if i + 1 == n {
+                        record.clone()
+                    } else {
+                        before.clone()
+                    });
+                }
+                before = record;
             }
             page = v
                 .get("nextPageToken")
@@ -568,6 +613,7 @@ impl Mailbox for HttpGmail {
         Ok(Changes {
             history_id: latest,
             message_ids: ids,
+            resume_marks: marks,
         })
     }
 
@@ -798,14 +844,16 @@ impl Mailbox for FakeMailbox {
         if from < b.floor {
             return Err(MailError::HistoryExpired);
         }
+        let added: Vec<(u64, String)> = b
+            .messages
+            .iter()
+            .filter(|(h, _)| *h > from)
+            .map(|(h, m)| (*h, m.id.clone()))
+            .collect();
         Ok(Changes {
             history_id: current.to_string(),
-            message_ids: b
-                .messages
-                .iter()
-                .filter(|(h, _)| *h > from)
-                .map(|(_, m)| m.id.clone())
-                .collect(),
+            resume_marks: added.iter().map(|(h, _)| h.to_string()).collect(),
+            message_ids: added.into_iter().map(|(_, id)| id).collect(),
         })
     }
 
@@ -1065,6 +1113,42 @@ mod tests {
         assert!(m.has_attachments);
         assert_eq!(m.rfc_message_id.as_deref(), Some("<x1@mail>"));
         assert_eq!(m.at.timestamp_millis(), 1_765_530_000_000);
+        assert!(!m.is_unsent());
+    }
+
+    /// Audit of 23 Dec (A6): Gmail lists a saved draft as an added message, from the rep to the
+    /// lead. Its `labelIds` say what it is; drafts, the trash and spam are never mail sent.
+    #[test]
+    fn drafts_trash_and_spam_are_unsent() {
+        let parsed = |labels: Value| {
+            let body = json!({
+                "id": "m2", "threadId": "t2", "labelIds": labels,
+                "payload": {"mimeType": "text/plain", "headers": [
+                    {"name": "From", "value": "asha@xperie.nz"},
+                    {"name": "To", "value": "anita@brightleaf.example"}
+                ]}
+            });
+            parse_message(body.to_string().as_bytes()).unwrap()
+        };
+        assert_eq!(parsed(json!(["DRAFT"])).labels, vec!["DRAFT"]);
+        let list = [
+            (json!(["DRAFT"]), true),
+            (json!(["TRASH", "SENT"]), true),
+            (json!(["SPAM", "INBOX", "UNREAD"]), true),
+            (json!(["SENT"]), false),
+            (json!(["INBOX", "IMPORTANT", "CATEGORY_PERSONAL"]), false),
+            (json!([]), false),
+        ];
+        for (labels, unsent) in list {
+            assert_eq!(parsed(labels.clone()).is_unsent(), unsent, "{labels}");
+        }
+        // A message with no labelIds at all (older answers) is read as before.
+        let body = json!({"id": "m3", "threadId": "t3", "payload": {"mimeType": "text/plain"}});
+        assert!(
+            !parse_message(body.to_string().as_bytes())
+                .unwrap()
+                .is_unsent()
+        );
     }
 
     #[tokio::test]
@@ -1081,6 +1165,7 @@ mod tests {
         );
         let c = f.changes_since(token, &start).await.unwrap();
         assert_eq!(c.message_ids.len(), 1);
+        assert_eq!(c.resume_marks, vec![c.history_id.clone()]);
         f.expire_history("asha@xperie.nz");
         assert_eq!(
             f.changes_since(token, &c.history_id).await,

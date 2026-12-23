@@ -11,7 +11,7 @@ use api::abuse::BURST_THRESHOLD;
 use api::watchdog::checks::{self, SiteProbe, SiteState};
 use api::watchdog::{self, Observed, Watchdog, WatchdogConfig, sink};
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
-use db::ops::{Archiver, BackupKind, DiskSample};
+use db::ops::{Archiver, BackupKind, DiskSample, QueueAge};
 use domain::clock::Clock;
 use providers::CaptureEmail;
 use sqlx::PgPool;
@@ -284,6 +284,73 @@ fn dead_jobs_once_a_day_without_job_details() {
     assert!(v.alerts[0].detail.contains("/settings/health/jobs"));
 }
 
+/// A14: dead sales jobs, and queues whose oldest due item waits too long.
+#[test]
+fn dead_sales_jobs_and_stuck_queues_alert() {
+    assert!(checks::dead_sales_jobs(0, t0(), ORIGIN).ok);
+    let v = checks::dead_sales_jobs(2, t0(), ORIGIN);
+    assert_eq!(
+        keys(&v),
+        vec![("JobsDead", "sales_jobs_dead:2026-12-02".into())]
+    );
+    assert!(v.alerts[0].detail.contains("2 sales background jobs"));
+    // Its own key: the media jobs' alert of the same day does not swallow it.
+    assert_ne!(
+        v.alerts[0].dedupe_key,
+        checks::dead_jobs(1, t0(), ORIGIN).alerts[0].dedupe_key
+    );
+
+    let age = |queue: &str, waiting: i64, minutes: i64| QueueAge {
+        queue: queue.into(),
+        waiting,
+        oldest: (waiting > 0).then(|| t0() - Duration::minutes(minutes)),
+    };
+    let moving = [
+        age("media_jobs", 5, checks::MEDIA_QUEUE_STUCK_MINUTES),
+        age("notify_outbox", 0, 0),
+        age("notify_sends", 1, checks::QUEUE_STUCK_MINUTES),
+        age("sales_jobs", 3, 29),
+    ];
+    let v = checks::queues(&moving, t0(), ORIGIN);
+    assert!(v.ok && v.alerts.is_empty(), "{v:?}");
+    let stuck = [
+        age("media_jobs", 2, checks::MEDIA_QUEUE_STUCK_MINUTES + 1),
+        age("notify_outbox", 1, 10),
+        age("notify_sends", 4, 45),
+        age("sales_jobs", 7, 31),
+        age("something_else", 9, 999),
+    ];
+    let v = checks::queues(&stuck, t0(), ORIGIN);
+    assert!(!v.ok);
+    assert_eq!(
+        keys(&v),
+        vec![
+            ("QueueStuck", "queue_stuck:media_jobs:2026-12-02T06".into()),
+            (
+                "QueueStuck",
+                "queue_stuck:notify_sends:2026-12-02T06".into()
+            ),
+            ("QueueStuck", "queue_stuck:sales_jobs:2026-12-02T06".into()),
+        ]
+    );
+    assert_eq!(v.alerts[1].title, "Notifications are not going out");
+    assert_eq!(v.alerts[2].title, "Background work is stuck");
+    assert!(v.alerts[2].detail.contains("7 sales background jobs"));
+    assert!(v.alerts[2].detail.contains("waited 31 minutes"));
+    assert!(v.detail.contains("sales jobs: 7 waiting, oldest 31 min"));
+    // Hourly while it lasts.
+    let later = checks::queues(&stuck, t0() + Duration::hours(1), ORIGIN);
+    assert_ne!(later.alerts[0].dedupe_key, v.alerts[0].dedupe_key);
+    // One line for the System page: a problem when either part is.
+    let both = checks::dead_jobs(0, t0(), ORIGIN).and(v);
+    assert!(!both.ok);
+    assert!(
+        both.detail
+            .starts_with("no dead jobs in the last 24 hours; ")
+    );
+    assert_eq!(both.alerts.len(), 3);
+}
+
 #[test]
 fn tls_end_date_is_read_from_a_certificate() {
     // A self-signed certificate for localhost made for this test (its key was thrown away).
@@ -356,6 +423,15 @@ struct Rig {
 
 async fn rig(pool: PgPool, fallback: &[&str], backups: bool) -> Rig {
     let w = world(pool).await;
+    // No notifier or worker runs here: what the world wrote counts as handled, so the queue
+    // check (A14) sees only what a test puts there.
+    for sql in [
+        "update app.notify_outbox set status = 'done', done_at = now() where status = 'pending'",
+        "update app.jobs set status = 'cancelled', finished_at = now() where status = 'queued'",
+        "update app.sales_jobs set status = 'succeeded', finished_at = now() where status = 'queued'",
+    ] {
+        sqlx::query(sql).execute(&w.h.db.admin).await.unwrap();
+    }
     let email = CaptureEmail::new();
     let dog = Watchdog::new(
         ORIGIN,
@@ -619,6 +695,63 @@ async fn dead_jobs_are_reported_once_a_day(pool: PgPool) {
         0
     );
     assert_eq!(outbox(&r).await[0].0, "jobs_dead");
+}
+
+/// A14: a dead sales job and a sales job waiting 45 minutes both alert, once, and the System
+/// page's "jobs" line says so.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn dead_sales_jobs_and_a_stuck_queue_are_reported(pool: PgPool) {
+    let mut r = rig(pool, &[], false).await;
+    let now = Utc::now();
+    assert_eq!(r.dog.tick(&r.pool, &observed(up()), now).await.raised, 0);
+    sqlx::query(
+        "insert into app.sales_jobs (studio_id, kind, idempotency_key, status, run_after, attempts, \
+           created_at, updated_at, finished_at) values \
+         ($1, 'day.hand_out', 'dead-1', 'dead', $2, 4, $2, $2, $2), \
+         ($1, 'reminders.send', 'late-1', 'queued', $2 - interval '45 minutes', 0, $2, $2, null)",
+    )
+    .bind(r.w.h.studio.id.as_uuid())
+    .bind(now)
+    .execute(&r.w.h.db.admin)
+    .await
+    .unwrap();
+    let later = now + Duration::minutes(1);
+    assert_eq!(r.dog.tick(&r.pool, &observed(up()), later).await.raised, 2);
+    assert_eq!(
+        r.dog
+            .tick(&r.pool, &observed(up()), later + Duration::minutes(1))
+            .await
+            .raised,
+        0,
+        "deduped"
+    );
+    let kinds: Vec<String> = outbox(&r).await.into_iter().map(|(k, _, _)| k).collect();
+    assert!(kinds.contains(&"jobs_dead".to_string()), "{kinds:?}");
+    assert!(kinds.contains(&"queue_stuck".to_string()), "{kinds:?}");
+    let (ok, detail): (bool, String) =
+        sqlx::query_as("select ok, detail from app.ops_checks where kind = 'jobs'")
+            .fetch_one(&r.w.h.db.admin)
+            .await
+            .unwrap();
+    assert!(!ok);
+    assert!(detail.contains("1 sales jobs dead"), "{detail}");
+    assert!(detail.contains("sales jobs: 1 waiting"), "{detail}");
+    // The watchdog's own alerts waiting for the notifier are not a stuck queue (they have the
+    // notifier check): two hours on, only the sales job is still late.
+    let mut c = r.pool.acquire().await.unwrap();
+    let ages = db::ops::queue_ages(&mut c, later + Duration::hours(2))
+        .await
+        .unwrap();
+    let waiting: Vec<(&str, i64)> = ages.iter().map(|a| (a.queue.as_str(), a.waiting)).collect();
+    assert_eq!(
+        waiting,
+        vec![
+            ("media_jobs", 0),
+            ("notify_outbox", 0),
+            ("notify_sends", 0),
+            ("sales_jobs", 1)
+        ]
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

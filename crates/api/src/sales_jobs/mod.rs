@@ -3,9 +3,11 @@
 //! jobs, in its own file (`day`, `calls`, `whatsapp`, `google`, `imports`, `apollo`, `lead`, `reminders`); kinds are
 //! `<lane>.<name>`.
 //!
-//! - [`run`] loops for the life of the process with [`CONCURRENCY`] slots: a slot is filled as
-//!   soon as it frees (a slow job never holds up the other slot), woken early by
-//!   `pg_notify('sales_jobs')`, otherwise looking every 2 s.
+//! - [`run`] loops for the life of the process with [`CONCURRENCY`] slots, plus
+//!   [`MAIL_SLOTS`] of their own for the mailbox check ([`MAIL_KINDS`]), which never takes a
+//!   general slot (audit of 23 Dec, A15): a slot is filled as soon as it frees (a slow job never
+//!   holds up the other slot), woken early by `pg_notify('sales_jobs')`, otherwise looking
+//!   every 2 s.
 //! - A job runs at most 5 minutes; a panic (even before its future starts) or a timeout counts
 //!   as a retry. Retries back off 30 s, 2 min, 8 min, counted from the end of the failed run;
 //!   the fourth failure is dead.
@@ -14,7 +16,9 @@
 //!   lease expires, and goes dead if that was its last attempt.
 //! - Recurring jobs ([`Periodic`]): each lane lists them in its `periodic()`; the runner makes
 //!   sure one job exists per period (key `periodic:<kind>:<period number>`), at start and every
-//!   minute. A period whose job died does not stop the next one.
+//!   minute. A period whose job died does not stop the next one. A kind in
+//!   [`PENDING_ONCE`] (the mailbox check) gets no new period's job while one is still queued or
+//!   running: a slow check is not followed by a pile of them.
 //! - Finished jobs are deleted after 7 days (succeeded) or 30 days (dead), checked hourly.
 
 pub mod apollo;
@@ -63,8 +67,14 @@ pub struct Periodic {
 pub const JOB_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// The lease: the timeout plus a margin, so a live run never loses its lease.
 pub const LEASE_SECS: i32 = 6 * 60;
-/// Jobs run at once by one API instance.
+/// Jobs run at once by one API instance, besides the mail lane.
 pub const CONCURRENCY: usize = 2;
+/// The mail lane's slots: the kinds in [`MAIL_KINDS`] run only there.
+pub const MAIL_SLOTS: usize = 1;
+/// Kinds that run in the mail lane, never in a general slot.
+pub const MAIL_KINDS: &[&str] = &[google::MAILBOX_CHECK];
+/// Recurring kinds whose next period's job is not queued while one is queued or running.
+pub const PENDING_ONCE: &[&str] = &[google::MAILBOX_CHECK];
 const IDLE: Duration = Duration::from_secs(2);
 
 /// Every lane's handlers.
@@ -121,10 +131,13 @@ async fn while_no_seed() -> NoSeed {
     NoSeed
 }
 
-/// The running jobs of one API instance, at most `max` at a time.
+/// The running jobs of one API instance: at most `max` of the general kinds, and at most
+/// [`MAIL_SLOTS`] of the [`MAIL_KINDS`] in a lane of their own.
 pub struct Pool {
     running: JoinSet<()>,
     max: usize,
+    mail: JoinSet<()>,
+    mail_max: usize,
 }
 
 impl Pool {
@@ -132,62 +145,113 @@ impl Pool {
         Pool {
             running: JoinSet::new(),
             max: max.max(1),
+            mail: JoinSet::new(),
+            mail_max: MAIL_SLOTS,
         }
     }
 
-    /// Jobs running now.
+    /// Jobs running now, in both lanes.
     pub fn busy(&self) -> usize {
-        self.running.len()
+        self.running.len() + self.mail.len()
+    }
+
+    /// Every slot of both lanes is busy.
+    pub fn full(&self) -> bool {
+        self.running.len() >= self.max && self.mail.len() >= self.mail_max
     }
 
     /// Forget the runs that finished, then claim and start due jobs until every slot is busy or
-    /// none is due. Returns how many started.
+    /// none is due: the general slots first, then the mail lane. Returns how many started.
     pub async fn fill(
         &mut self,
         state: &AppState,
         handlers: &Arc<Vec<(&'static str, Handler)>>,
     ) -> usize {
         while self.running.try_join_next().is_some() {}
+        while self.mail.try_join_next().is_some() {}
+        let general = jobs::Lane {
+            kinds: MAIL_KINDS,
+            only: false,
+        };
+        let mail = jobs::Lane {
+            kinds: MAIL_KINDS,
+            only: true,
+        };
         let mut started = 0;
         while self.running.len() < self.max {
-            // Held from the claim to the recorded outcome (test builds only; see `NoSeed`).
-            let hold = while_no_seed().await;
-            let now = state.clock.now();
-            let job = match claim(state, now).await {
-                Ok(Some(job)) => job,
-                Ok(None) => break,
-                Err(e) => {
-                    tracing::error!("sales jobs: claim failed: {e}");
-                    break;
-                }
-            };
-            let handler = handlers
-                .iter()
-                .find(|(kind, _)| *kind == job.kind)
-                .map(|(_, h)| *h);
-            let state = state.clone();
-            self.running.spawn(async move {
-                let _hold = hold;
-                let outcome = execute(&state, &job, handler, now).await;
-                let finished_at = state.clock.now();
-                if let Err(e) = finish(&state, &job, &outcome, finished_at).await {
-                    tracing::error!(kind = %job.kind, "sales jobs: could not record the outcome: {e}");
-                }
-            });
+            if !start_one(state, handlers, general, &mut self.running).await {
+                break;
+            }
+            started += 1;
+        }
+        while self.mail.len() < self.mail_max {
+            if !start_one(state, handlers, mail, &mut self.mail).await {
+                break;
+            }
             started += 1;
         }
         started
     }
 
-    /// Wait until one running job finishes (at once when none runs).
+    /// Wait until one running job finishes, in either lane (at once when none runs).
     pub async fn wait_one(&mut self) {
-        let _ = self.running.join_next().await;
+        match (self.running.is_empty(), self.mail.is_empty()) {
+            (true, true) => {}
+            (false, true) => {
+                let _ = self.running.join_next().await;
+            }
+            (true, false) => {
+                let _ = self.mail.join_next().await;
+            }
+            (false, false) => {
+                tokio::select! {
+                    _ = self.running.join_next() => {}
+                    _ = self.mail.join_next() => {}
+                }
+            }
+        }
     }
 
     /// Wait until every running job finishes.
     pub async fn wait_all(&mut self) {
         while self.running.join_next().await.is_some() {}
+        while self.mail.join_next().await.is_some() {}
     }
+}
+
+/// Claim one due job of `lane` and start it in `set`. False when none is due (or the claim
+/// failed).
+async fn start_one(
+    state: &AppState,
+    handlers: &Arc<Vec<(&'static str, Handler)>>,
+    lane: jobs::Lane<'static>,
+    set: &mut JoinSet<()>,
+) -> bool {
+    // Held from the claim to the recorded outcome (test builds only; see `NoSeed`).
+    let hold = while_no_seed().await;
+    let now = state.clock.now();
+    let job = match claim(state, now, lane).await {
+        Ok(Some(job)) => job,
+        Ok(None) => return false,
+        Err(e) => {
+            tracing::error!("sales jobs: claim failed: {e}");
+            return false;
+        }
+    };
+    let handler = handlers
+        .iter()
+        .find(|(kind, _)| *kind == job.kind)
+        .map(|(_, h)| *h);
+    let state = state.clone();
+    set.spawn(async move {
+        let _hold = hold;
+        let outcome = execute(&state, &job, handler, now).await;
+        let finished_at = state.clock.now();
+        if let Err(e) = finish(&state, &job, &outcome, finished_at).await {
+            tracing::error!(kind = %job.kind, "sales jobs: could not record the outcome: {e}");
+        }
+    });
+    true
 }
 
 /// Run sales jobs until the process stops.
@@ -229,7 +293,7 @@ pub async fn run(state: AppState) {
             }
         }
         pool.fill(&state, &handlers).await;
-        if pool.busy() >= CONCURRENCY {
+        if pool.full() {
             pool.wait_one().await;
             continue;
         }
@@ -253,8 +317,8 @@ pub async fn run(state: AppState) {
     }
 }
 
-/// Claim and run up to `concurrency` due jobs, wait for them all, and record each outcome.
-/// Returns how many ran. Tests call this directly.
+/// Claim and run up to `concurrency` due jobs (and up to [`MAIL_SLOTS`] mailbox checks), wait
+/// for them all, and record each outcome. Returns how many ran. Tests call this directly.
 pub async fn run_once(
     state: &AppState,
     handlers: &[(&'static str, Handler)],
@@ -291,7 +355,12 @@ pub async fn ensure_periodic(
             let period = now.timestamp().div_euclid(every);
             let start = DateTime::<Utc>::from_timestamp(period * every, 0).unwrap_or(now);
             let key = format!("periodic:{}:{period}", p.kind);
-            jobs::enqueue(c, studio, p.kind, &serde_json::json!({}), &key, start).await?;
+            let payload = serde_json::json!({});
+            if PENDING_ONCE.contains(&p.kind) {
+                jobs::enqueue_unless_pending(c, studio, p.kind, &payload, &key, start).await?;
+            } else {
+                jobs::enqueue(c, studio, p.kind, &payload, &key, start).await?;
+            }
         }
         Ok::<_, sqlx::Error>(())
     })
@@ -313,9 +382,13 @@ pub async fn purge(state: &AppState, now: DateTime<Utc>) -> Result<i32, sqlx::Er
     Ok(n + edits)
 }
 
-async fn claim(state: &AppState, now: DateTime<Utc>) -> Result<Option<ClaimedJob>, sqlx::Error> {
+async fn claim(
+    state: &AppState,
+    now: DateTime<Utc>,
+    lane: jobs::Lane<'_>,
+) -> Result<Option<ClaimedJob>, sqlx::Error> {
     let mut tx = state.db.begin().await?;
-    let job = jobs::claim(&mut tx, now, LEASE_SECS).await?;
+    let job = jobs::claim_lane(&mut tx, now, LEASE_SECS, lane).await?;
     tx.commit().await?;
     Ok(job)
 }

@@ -7,7 +7,7 @@
 //! Alerts never carry notes, comment text or client names: counts, codes, disk names and links.
 
 use chrono::{DateTime, Duration, Utc};
-use db::ops::{Archiver, BackupKind, DiskSample, StuckAlert};
+use db::ops::{Archiver, BackupKind, DiskSample, QueueAge, StuckAlert};
 
 use crate::abuse::AdminAlertDraft;
 
@@ -32,6 +32,11 @@ pub const SITE_STRIKES: u32 = 2;
 pub const SITE_REPEAT_MINUTES: i64 = 30;
 /// Alerts the notifier has not picked up after this long are "stuck" (the fallback email goes).
 pub const STUCK_AFTER_MINUTES: i64 = 3;
+/// A due sales job or notification still waiting after this long: `QueueStuck` (A14).
+pub const QUEUE_STUCK_MINUTES: i64 = 30;
+/// The same for a media job: a batch of large uploads can keep the media workers busy for a
+/// while on the small server, so they get longer.
+pub const MEDIA_QUEUE_STUCK_MINUTES: i64 = 120;
 
 /// What a check found: healthy or not, a line for the System page, and the alerts to raise.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +62,15 @@ impl Verdict {
             detail: detail.into(),
             alerts,
         }
+    }
+
+    /// Two checks shown as one line of the System page: healthy when both are, both details,
+    /// every alert.
+    pub fn and(mut self, other: Verdict) -> Self {
+        self.ok &= other.ok;
+        self.detail = format!("{}; {}", self.detail, other.detail);
+        self.alerts.extend(other.alerts);
+        self
     }
 }
 
@@ -410,6 +424,98 @@ pub fn dead_jobs(n: i64, now: DateTime<Utc>, app_origin: &str) -> Verdict {
             n,
         )],
     )
+}
+
+/// Sales jobs (reminders, the morning hand-out, call sync, the mailbox check...) that went dead
+/// in the last day: `JobsDead`, once a day, under its own key. Counts only (A14).
+pub fn dead_sales_jobs(n: i64, now: DateTime<Utc>, app_origin: &str) -> Verdict {
+    if n == 0 {
+        return Verdict::ok("no dead sales jobs in the last 24 hours");
+    }
+    Verdict::problem(
+        format!("{n} sales jobs dead in the last 24 hours"),
+        vec![draft(
+            "JobsDead",
+            format!("sales_jobs_dead:{}", ist_day(now)),
+            "Sales background jobs failed for good",
+            format!(
+                "{n} sales background {} (reminders, the morning hand-out, call sync, mailbox checks) failed four times in the last 24 hours and will not run again. The server operator can read why in the sales job table (docs/operations/alerts.md, \"Dead jobs\"). {}",
+                if n == 1 { "job" } else { "jobs" },
+                link(app_origin)
+            ),
+            n,
+        )],
+    )
+}
+
+/// What a queue is, for the System page and the alert.
+fn queue_words(queue: &str) -> Option<(&'static str, &'static str, i64)> {
+    Some(match queue {
+        "media_jobs" => (
+            "media jobs",
+            "media processing jobs (videos, images, models, finals)",
+            MEDIA_QUEUE_STUCK_MINUTES,
+        ),
+        "sales_jobs" => (
+            "sales jobs",
+            "sales background jobs (reminders, the morning hand-out, call sync, mailbox checks)",
+            QUEUE_STUCK_MINUTES,
+        ),
+        "notify_outbox" => (
+            "notifications",
+            "notifications not yet prepared by the notifier",
+            QUEUE_STUCK_MINUTES,
+        ),
+        "notify_sends" => (
+            "messages",
+            "notification emails and WhatsApp messages not yet sent",
+            QUEUE_STUCK_MINUTES,
+        ),
+        _ => return None,
+    })
+}
+
+/// A14: background work that is due and not picked up. The oldest waiting item of a queue past
+/// [`QUEUE_STUCK_MINUTES`] ([`MEDIA_QUEUE_STUCK_MINUTES`] for media) raises `QueueStuck`, hourly
+/// while it lasts, one per queue. A runner that stopped or crash-loops never makes a job
+/// "dead": this is what notices it. Counts and ages only.
+pub fn queues(ages: &[QueueAge], now: DateTime<Utc>, app_origin: &str) -> Verdict {
+    let mut alerts = Vec::new();
+    let mut late = Vec::new();
+    for q in ages {
+        let (Some((short, long, limit)), Some(oldest)) = (queue_words(&q.queue), q.oldest) else {
+            continue;
+        };
+        let minutes = (now - oldest).num_minutes();
+        if q.waiting == 0 || minutes <= limit {
+            continue;
+        }
+        late.push(format!(
+            "{short}: {} waiting, oldest {minutes} min",
+            q.waiting
+        ));
+        let title = if q.queue.starts_with("notify_") {
+            "Notifications are not going out"
+        } else {
+            "Background work is stuck"
+        };
+        alerts.push(draft(
+            "QueueStuck",
+            format!("queue_stuck:{}:{}", q.queue, hour_bucket(now)),
+            title,
+            format!(
+                "Waiting: {} {long}. The oldest has waited {minutes} minutes (more than {limit}). The service that runs them may be stopped or stuck: see docs/operations/alerts.md, \"Stuck queues\". {}",
+                q.waiting,
+                link(app_origin)
+            ),
+            minutes,
+        ));
+    }
+    if alerts.is_empty() {
+        Verdict::ok("queues are moving")
+    } else {
+        Verdict::problem(late.join("; "), alerts)
+    }
 }
 
 /// The certificate served for the site expires within 14 days: `TlsExpiring`, daily.

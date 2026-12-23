@@ -20,9 +20,17 @@
 	@compressible not path /api/live
 	encode @compressible zstd gzip
 
-	# One JSON line per request (method, uri, status, duration...). Cookies, the Authorization
-	# header, the OAuth callback's one-time code and state, and the unsubscribe links' signed
-	# token and person (`t`, `u`; SEC-9) are not logged.
+	# One JSON line per request (method, uri, status, duration...). Not logged: cookies, the
+	# Authorization header, and any query string at all (audit of 23 Dec, A12). Query strings
+	# carry the OAuth callback's code and state, the unsubscribe links' token and person (`t`,
+	# `u`; SEC-9), Exotel's webhook `key` and the caller's number (`CallFrom`, `from`), Meta's
+	# `hub.verify_token`, and lead searches (`q`, filters). They are cut from the request URI,
+	# from the Referer (a page address such as /sales/people?q=...) and from a redirect's
+	# Location. Apollo's numbers webhook carries its token in the path itself: the logged path
+	# is `/api/sales/apollo/numbers/` with the token cut off.
+	# One `regexp` per field: the first branch keeps the Apollo prefix and drops its token, the
+	# second drops a query string; `$1` is the kept prefix (empty for the second branch). With no
+	# replacement, a match is removed.
 	log {
 		output stdout
 		format filter {
@@ -31,12 +39,9 @@
 				request>headers>Cookie delete
 				request>headers>Authorization delete
 				resp_headers>Set-Cookie delete
-				request>uri query {
-					delete code
-					delete state
-					delete t
-					delete u
-				}
+				request>uri regexp "^(/api/sales/apollo/numbers/)[^?]*|[?].*$" "$1"
+				request>headers>Referer regexp "[?].*$"
+				resp_headers>Location regexp "[?].*$"
 			}
 		}
 	}

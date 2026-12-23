@@ -61,8 +61,10 @@ These close the "launch blockers" the README listed.
   request) is closed, never reused; the idle-in-transaction guard ends a stuck transaction.
 - [ ] api `ready_probes_at_most_once_per_interval` (FX1, SEC-7): the public readiness check probes
   storage and the database at most once per 5 s.
-- [ ] api `caddy_access_log_drops_secret_query_parameters` (FX1, SEC-9): unsubscribe tokens never
-  reach the access log.
+- [ ] api `caddy_access_log_drops_query_strings_and_the_apollo_token` (FX1, SEC-9; audit of 23 Dec,
+  A12): no query string (unsubscribe tokens, the Exotel key and caller, searches) and no Apollo
+  webhook token reaches the access log; api `ops::tests::the_apollo_token_is_masked_in_the_request_log`
+  for the API's own log. After the release: `deploy.md`, "Access logs: after the 23 Dec fix".
 - [ ] api `admin_clears_sign_in_lock`: an Admin's "Clear sign-in lock" resets it, and is audited
   (`user.sign_in_lock_cleared`).
 - [ ] api `control_characters_in_path_or_query_are_422`: control characters in the path or query are

@@ -2,8 +2,10 @@
 # deploy/docker-compose.yml) in throwaway containers and checks, for real:
 #   1. APP_HOST=localhost with an EMPTY ACME_EMAIL starts and serves (FIN-B, item 6);
 #   2. a host that is not localhost with an empty ACME_EMAIL does NOT start, and says why;
-#   3. the access log never holds a cookie, an Authorization header, an OAuth code or state, or an
-#      unsubscribe token or person (SEC-9), while other query values and the path are logged.
+#   3. the access log never holds a cookie, an Authorization header or any query string (an OAuth
+#      code or state, an unsubscribe token or person (SEC-9), Exotel's key and the caller's number,
+#      a lead search; audit of 23 Dec, A12), nor a query string in the Referer, nor Apollo's
+#      webhook token in the path, while the path itself is logged.
 # Containers are named xp-check-caddy-* and removed at the end. Needs Docker; touches no stack.
 #
 #   powershell -File scripts/check-caddy.ps1 [-Port 15443]
@@ -62,20 +64,23 @@ try {
 
   # 3. The log filter, on the same running Caddy.
   if ($served) {
-    $secrets = @("SECRETCOOKIE", "SECRETBEARER", "SECRETCODE", "SECRETSTATE", "SECRETTOKEN", "SECRETPERSON", "SECRETSETCOOKIE")
+    $secrets = @("SECRETCOOKIE", "SECRETBEARER", "SECRETCODE", "SECRETSTATE", "SECRETTOKEN", "SECRETPERSON",
+      "SECRETSETCOOKIE", "SECRETKEY", "SECRETCALLER", "SECRETSEARCH", "SECRETAPOLLO", "SECRETVERIFY")
     curl.exe -sk -o NUL --max-time 5 -H "Cookie: xp_session=SECRETCOOKIE" -H "Authorization: Bearer SECRETBEARER" `
-      "https://localhost:$Port/api/auth/google/callback?code=SECRETCODE&state=SECRETSTATE&t=SECRETTOKEN&u=SECRETPERSON&keep=VISIBLEVALUE" | Out-Null
+      -H "Referer: https://localhost:$Port/sales/people?q=SECRETSEARCH" `
+      "https://localhost:$Port/api/auth/google/callback?code=SECRETCODE&state=SECRETSTATE&t=SECRETTOKEN&u=SECRETPERSON" | Out-Null
+    curl.exe -sk -o NUL --max-time 5 "https://localhost:$Port/api/hooks/calls/exotel/route?key=SECRETKEY&CallFrom=SECRETCALLER" | Out-Null
+    curl.exe -sk -o NUL --max-time 5 "https://localhost:$Port/api/hooks/whatsapp?hub.verify_token=SECRETVERIFY" | Out-Null
+    curl.exe -sk -o NUL --max-time 5 -X POST "https://localhost:$Port/api/sales/apollo/numbers/SECRETAPOLLO" | Out-Null
     Start-Sleep -Seconds 1
     $log = (docker logs $a 2>&1) -join "`n"
-    $line = ($log -split "`n" | Where-Object { $_ -match "http\.log\.access" -and $_ -match "google/callback" } | Select-Object -Last 1)
-    if (-not $line) { Fail "no access-log line for the probe request" }
-    else {
-      foreach ($s in $secrets) { if ($line -match $s) { Fail "the access log holds $s" } }
-      if ($log -match "SECRET") { Fail "a secret appears somewhere in the container log" }
-      if ($line -notmatch "VISIBLEVALUE") { Fail "the filter removed too much: an ordinary query value is gone" }
-      if ($line -match "xp_session") { Fail "the session cookie name or value is in the log" }
-      if (-not $failures.Count) { Write-Host "ok: the access log holds no cookie, authorization, code, state, token or person" }
+    $lines = @($log -split "`n" | Where-Object { $_ -match "http\.log\.access" })
+    foreach ($path in @("google/callback", "exotel/route", "hooks/whatsapp", "apollo/numbers/")) {
+      if (-not ($lines | Where-Object { $_ -match [regex]::Escape($path) })) { Fail "no access-log line for $path (the path itself must stay)" }
     }
+    foreach ($s in $secrets) { if ($log -match $s) { Fail "the container log holds $s" } }
+    if ($log -match "xp_session") { Fail "the session cookie name or value is in the log" }
+    if (-not $failures.Count) { Write-Host "ok: the access log holds no cookie, authorization, query string or Apollo token" }
   }
 
   # 2. A real host, empty email: refused before Caddy starts.

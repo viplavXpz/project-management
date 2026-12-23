@@ -1284,8 +1284,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "ops_check_report",
         "ops_check_since",
         "ops_dead_jobs",
+        // Audit of 23 Dec (A14, 0143): the sales jobs' dead letter and the queues' ages.
+        "ops_dead_sales_jobs",
         "ops_disk_latest",
         "ops_disk_report",
+        "ops_queue_ages",
         "ops_record_backup",
         "ops_record_bursts",
         "ops_sign_in_alerts_since",
@@ -1408,8 +1411,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "ops_check_report",
             "ops_check_since",
             "ops_dead_jobs",
+            "ops_dead_sales_jobs",
             "ops_disk_latest",
             "ops_disk_report",
+            "ops_queue_ages",
             "ops_sign_in_alerts_since",
             "ops_stuck_alerts",
             // Plan 6 S2: internal to the other definer functions; a client session may not ask.

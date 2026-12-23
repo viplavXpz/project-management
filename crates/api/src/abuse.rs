@@ -380,6 +380,8 @@ pub fn plan7_kind(name: &str) -> Option<notify::alerts::AlertKind> {
         "TlsExpiring" => Some(AlertKind::TlsExpiring),
         "ArchiverFailing" => Some(AlertKind::ArchiverFailing),
         "NotifierStalled" => Some(AlertKind::NotifierStalled),
+        // Audit of 23 Dec (A14): a queue's oldest due item waits too long.
+        "QueueStuck" => Some(AlertKind::QueueStuck),
         "OpsTest" => Some(AlertKind::OpsTest),
         // AI helper: the month's allowance is 80% used.
         "AssistantBudget" => Some(AlertKind::AssistantBudget),
