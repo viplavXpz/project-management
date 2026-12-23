@@ -363,30 +363,18 @@
 		formWasOpen = open;
 	});
 	/** The outcome card fits the window from where it stands (1366 x 768 with Save in view): its
-	 *  middle scrolls if it must. Followed as the page scrolls (the card holds at the top).
-	 *  Once a frame at most, and only for a change of 4 px or more: a resize changes the page's
-	 *  height, which scrolls it, which would resize again, and Save moved under a click (23 Dec). */
+	 *  middle scrolls if it must. Followed as the page scrolls (the card holds at the top). */
 	function fitToWindow(node: HTMLElement) {
-		let last = -1;
-		let frame = 0;
-		const measure = () => {
-			frame = 0;
+		const fit = () => {
 			const top = Math.max(0, node.getBoundingClientRect().top);
 			const foot = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-bottom')) || 0;
-			const max = Math.max(320, Math.round(window.innerHeight - top - 16 - foot));
-			if (last >= 0 && Math.abs(max - last) < 4) return;
-			last = max;
-			node.style.setProperty('--outcome-max', `${max}px`);
+			node.style.setProperty('--outcome-max', `${Math.max(320, window.innerHeight - top - 16 - foot)}px`);
 		};
-		const fit = () => {
-			if (!frame) frame = requestAnimationFrame(measure);
-		};
-		measure();
+		fit();
 		addEventListener('resize', fit);
 		addEventListener('scroll', fit, { passive: true });
 		return {
 			destroy() {
-				if (frame) cancelAnimationFrame(frame);
 				removeEventListener('resize', fit);
 				removeEventListener('scroll', fit);
 			}
