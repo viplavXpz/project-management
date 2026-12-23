@@ -85,9 +85,11 @@
 		<!-- A client's page stays as it was (R31). -->
 		<p><a class="btn quiet" href="/">Back to your projects</a></p>
 	{:else}
+		<!-- A failed page: "Try again" and one way out, Back when there is a page to go back to
+		     (UI audit 23 Dec, no. 51: three ways out read alike). Not found: both ways out. -->
 		<p class="ways">
 			{#if canGoBack}<button type="button" class="btn quiet" onclick={() => history.back()} data-testid="error-back">Back</button>{/if}
-			<a class="btn quiet" href={home.href} data-testid="error-home">{home.label}</a>
+			{#if !canGoBack || page.status === 404}<a class="btn quiet" href={home.href} data-testid="error-home">{home.label}</a>{/if}
 		</p>
 	{/if}
 </div>

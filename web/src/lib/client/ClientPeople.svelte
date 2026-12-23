@@ -135,7 +135,7 @@
 		{#each data.people.people as p, i (i)}
 			<li data-testid="project-person">
 				<span class="avatar" aria-hidden="true">{initials(p.name)}</span>
-				<strong>{p.name}{#if p.name === myName}<em class="you"> (You)</em>{/if}</strong>
+				<strong>{p.name}{#if p.name === myName}<em class="you">{' (You)'}</em>{/if}</strong>
 				<span>{roleWords(p, data.people.members_send)}{invitedWords(p.status)}</span>
 			</li>
 		{/each}

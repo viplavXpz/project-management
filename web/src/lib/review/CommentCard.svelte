@@ -336,7 +336,7 @@
 		text-align: left;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		hyphens: auto;
+		hyphens: manual;
 		display: -webkit-box;
 		-webkit-line-clamp: 5;
 		line-clamp: 5;

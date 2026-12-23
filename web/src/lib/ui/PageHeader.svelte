@@ -78,7 +78,10 @@
 		margin: 0;
 		min-width: 0;
 	}
-	h1:focus:not(:focus-visible) {
+	/* The heading takes the focus from code only (after a move or a save; it is not in the Tab
+	   order), where a browser may still draw the ring and make the title look like a field (UI
+	   audit 23 Dec, no. 52). */
+	h1:focus {
 		outline: none;
 	}
 	/* Always its own line under the title, never beside it. */
@@ -115,9 +118,11 @@
 			flex-wrap: wrap;
 			gap: var(--space-2);
 		}
-		/* A title keeps at least its words whole: the buttons go under it instead. */
+		/* The buttons stand beside the title when the title fits on one line with them, and go
+		   under it otherwise ("Companies" keeps "Add company" beside it; "15 things need you" puts
+		   "New project" under it instead of breaking the title: UI audit 23 Dec, nos. 17 and 32). */
 		.text {
-			flex: 1 1 12rem;
+			flex: 1 1 auto;
 		}
 		.side {
 			flex: 0 1 auto;

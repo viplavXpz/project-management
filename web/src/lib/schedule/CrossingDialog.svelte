@@ -265,6 +265,12 @@
 	.choice .btn {
 		justify-self: start;
 	}
+	/* The kit's field label, as in every other dialog (UI audit 23 Dec, no. 75). */
+	.choice > label {
+		margin-bottom: calc(-1 * var(--space-1));
+		color: var(--text-2);
+		font: var(--t-label);
+	}
 	.hint {
 		margin: 0;
 		color: var(--text-2);

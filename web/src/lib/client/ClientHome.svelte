@@ -126,11 +126,13 @@
 	strong {
 		font: var(--t-strong);
 		color: var(--text-strong);
-		hyphens: auto;
+		hyphens: manual;
+		overflow-wrap: break-word;
 	}
 	.what span {
 		color: var(--text);
-		hyphens: auto;
+		hyphens: manual;
+		overflow-wrap: break-word;
 	}
 	/* The project's name: a small label above the first thing of that project. */
 	.what .project {

@@ -194,7 +194,7 @@ const ITEM_ICON: Record<string, string> = { google: 'mail', calling_reps: 'phone
 
 /**
  * The block, or null when it is not drawn (`visible`). With the Setup page: "Setup: 1 of 3"
- * (every item counted, as the page does), opening it. Without it (a rep, whose only item is
+ * (what the person can fix, `progress`: the page says the same count), opening it. Without it (a rep, whose only item is
  * Google): the first open item they can fix, by its title ("Connect your Google account"),
  * opening its page.
  */

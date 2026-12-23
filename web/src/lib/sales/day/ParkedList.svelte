@@ -205,11 +205,11 @@
 			>
 				{#snippet next()}
 					<span class="outcome">
-						<span class="last" title={noteOf(i) || undefined}><strong>{i.status_label}</strong><span class="note"> · {noteOf(i) || 'No note'}</span></span>
+						<span class="last" title={noteOf(i) || undefined}><strong>{i.status_label}</strong><span class="note">{' · '}{noteOf(i) || 'No note'}</span></span>
 						<span class="why-parked" data-testid="parked-why">{parkedWhy(i.tries, i.last_try_at)}</span>
 					</span>
 				{/snippet}
-				{#snippet status()}<span class="num"><span class="what">Tries used: </span>{i.tries}</span>{/snippet}
+				{#snippet status()}<span class="num"><span class="what">{'Tries used: '}</span>{i.tries}</span>{/snippet}
 				{#snippet lead()}
 					<input
 						type="checkbox"

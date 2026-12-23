@@ -156,7 +156,7 @@
 		</div>
 		<div>
 			<dt>Country</dt>
-			<dd>
+			<dd class:plain={company.can.edit_details}>
 				{#if company.can.edit_details}
 					{#key countryDraw}
 						<Select label="Country" value={company.country ?? ''} options={countries} placeholder="Add country" onValueChange={setCountry} testid="company-country" />
@@ -217,8 +217,10 @@
 {/each}
 
 <style>
+	/* A section of its own: the room between sections, not flush on the Leads list above it (UI
+	   audit 23 Dec, no. 31). */
 	.sales {
-		margin: 0 0 var(--space-6);
+		margin: var(--space-7) 0 var(--space-6);
 	}
 	.label {
 		margin: 0 0 var(--space-2);
@@ -254,6 +256,11 @@
 	dd:hover,
 	dd:focus-within {
 		border-color: var(--control-line);
+	}
+	/* A select brings its own box: no second one round it. */
+	dd.plain {
+		padding: 0;
+		border: 0;
 	}
 	dd :global(.rest.none > span) {
 		text-decoration: none;

@@ -69,7 +69,7 @@
 	{/snippet}
 	{#each shown as p (p.id)}
 		{#snippet nextCell()}{@const n = nextOf(p.id)}<span class:none={!data.next[p.id]}>{n}</span>{/snippet}
-		{#snippet dateCell()}<span class="phone-label">Delivery </span><span class:none={!p.delivery_date}>{p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}</span>{/snippet}
+		{#snippet dateCell()}<span class="phone-label">{'Delivery '}</span><span class:none={!p.delivery_date}>{p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}</span>{/snippet}
 		<ListRow
 			name={nameOf(p)}
 			href="/projects/{p.id}"

@@ -36,6 +36,7 @@
 	import { guides } from '$lib/guides/run.svelte';
 	import { markDialogOpen } from './dialog-flag';
 	import { menuOpener } from './menu-opener';
+	import { edgesY } from './scroll-hint';
 	import { askToClose, holdUnsaved } from './unsaved.svelte';
 
 	let {
@@ -133,6 +134,28 @@
 			.finally(() => (asking = false));
 	}
 
+	// More below the buttons' row (UI audit 23 Dec, no. 91): `data-more-below` on the box while it
+	// is scrolled short of its end, so the sticky row draws a line and the content a fade above it
+	// (ui-kit.css). A field under the row is then never taken for missing.
+	let box = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const el = box;
+		if (!el) return;
+		const mark = () => el.toggleAttribute('data-more-below', edgesY(el).bottom);
+		mark();
+		el.addEventListener('scroll', mark, { passive: true });
+		const sizes = new ResizeObserver(mark);
+		sizes.observe(el);
+		for (const child of el.children) sizes.observe(child);
+		const changes = new MutationObserver(mark);
+		changes.observe(el, { subtree: true, childList: true });
+		return () => {
+			el.removeEventListener('scroll', mark);
+			sizes.disconnect();
+			changes.disconnect();
+		};
+	});
+
 	function openAutoFocus(event: Event) {
 		const target = initialFocus?.();
 		if (target) {
@@ -158,6 +181,7 @@
 	<Dialog.Portal>
 		<Dialog.Overlay class="ui-overlay {className}" />
 		<Dialog.Content
+			bind:ref={box}
 			data-dialog-id={uid}
 			class="ui-dialog {size} {className}"
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}

@@ -99,7 +99,9 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	// The Admin decides: nothing is ticked by default.
 	const boxes = dialog.getByTestId('redact-note');
 	await expect(boxes.first()).not.toBeChecked();
-	await expect(dialog.getByRole('button', { name: 'Erase their data' })).toBeDisabled();
+	// Pressed too soon, it says what is missing under each field and erases nothing (UI audit 23 Dec, no. 76).
+	await dialog.getByRole('button', { name: 'Erase their data' }).click();
+	await expect(dialog.getByRole('alert')).toHaveText(['Write why, in 300 characters at most.', 'Type Riya exactly as it is written here.']);
 	await boxes.first().check();
 	await dialog.getByTestId('erase-reason').fill('Asked by email on 1 Dec');
 	await dialog.getByTestId('erase-confirm-name').fill('Riya');
@@ -168,7 +170,8 @@ test('admin_removes_one_note_after_erasure', async ({ page }) => {
 	await expect(notes).toContainText('Riya agreed on the Monday call.');
 	await notes.getByTestId('remove-note').first().click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog.getByRole('button', { name: 'Remove note' })).toBeDisabled();
+	await dialog.getByRole('button', { name: 'Remove note' }).click();
+	await expect(dialog.getByRole('alert')).toHaveText('Write why, in 300 characters at most.');
 	await dialog.getByTestId('redact-reason').fill('Found after the erasure');
 	await dialog.getByRole('button', { name: 'Remove note' }).click();
 	await expect(dialog).toBeHidden();

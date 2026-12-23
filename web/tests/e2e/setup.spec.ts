@@ -67,8 +67,8 @@ test('a sales lead sees "Setup: 0 of 2", opens the three rows, and once Google i
 	await page.waitForURL((u) => u.pathname === '/settings/setup');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { level: 1, name: 'Setup' })).toBeVisible();
-	// UX 10.10: the page says one count, of every item (the same as its "Done (N)" fold).
-	await expect(page.getByText('0 of 3 done', { exact: true })).toBeVisible();
+	// The page says the block's count: what the person can fix (UI audit 23 Dec, no. 77).
+	await expect(page.getByText('0 of 2 done', { exact: true })).toBeVisible();
 	await expect(settingsNav(page).getByRole('link', { name: 'Setup', exact: true })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByTestId('setup-item')).toHaveCount(3);
 	await expect(page.getByTestId('setup-item').locator('h3')).toHaveText([
@@ -121,7 +121,7 @@ test('a sales lead sees "Setup: 0 of 2", opens the three rows, and once Google i
 	// Done: the title alone (no line that only says it again, no link).
 	await expect(row(page, 'google').locator('p')).toHaveCount(0);
 	await expect(row(page, 'google').getByRole('link')).toHaveCount(0);
-	await expect(page.getByText('1 of 3 done', { exact: true })).toBeVisible();
+	await expect(page.getByText('1 of 2 done', { exact: true })).toBeVisible();
 });
 
 test('folded, the block keeps its name and shows it on keyboard focus', async ({ page }) => {
@@ -293,7 +293,7 @@ test("R43: with only the server's items open, a sales lead's block goes away (th
 	await expect(mainNav(page)).toBeVisible();
 	await expect(block(page)).toHaveCount(0);
 	await open(page, '/settings/setup');
-	await expect(page.getByText('2 of 3 done', { exact: true })).toBeVisible();
+	await expect(page.getByText('2 of 2 done', { exact: true })).toBeVisible();
 	await expect(row(page, 'apollo').locator('h3')).toHaveText('Ask the owner to connect Apollo (needed to fill lists), to do');
 	await expect(row(page, 'apollo')).toContainText('The owner');
 	await expect(block(page)).toHaveCount(0);

@@ -3,6 +3,7 @@
 	import type { components } from '$lib/api/schema';
 	import { formatDay } from '$lib/format';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { anonymousName } from './person-data';
@@ -20,6 +21,9 @@
 	let reason = $state('');
 	let chosen: Record<string, boolean> = $state({});
 	let message = $state('');
+	// Pressable at once; what is missing is said under its field (UI audit 23 Dec, no. 76).
+	let reasonError = $state<string | null>(null);
+	let nameError = $state<string | null>(null);
 
 	const candidates = $derived(person.notes.filter((n) => !n.redacted));
 	const matches = $derived(typed.trim() === person.display_name.trim());
@@ -27,7 +31,10 @@
 
 	async function erase(event: SubmitEvent) {
 		event.preventDefault();
-		if (!matches || !reasonOk || mutator.busy) return;
+		if (mutator.busy) return;
+		reasonError = reasonOk ? null : 'Write why, in 300 characters at most.';
+		nameError = matches ? null : `Type ${person.display_name} exactly as it is written here.`;
+		if (reasonError || nameError) return;
 		message = '';
 		const redact_notes = candidates.filter((n) => chosen[n.id]).map((n) => n.id);
 		const result = await mutator.run(
@@ -86,18 +93,20 @@
 			</fieldset>
 		{/if}
 
-		<label class="field-row">
-			Why (kept after the erasure: leave their name and contact details out)
-			<textarea class="input" rows="2" maxlength="300" bind:value={reason} data-testid="erase-reason"></textarea>
-		</label>
-		<label class="field-row">
-			Type their name, <strong>{person.display_name}</strong>, to confirm
-			<input class="input" type="text" autocomplete="off" bind:value={typed} data-testid="erase-confirm-name" />
-		</label>
+		<!-- The kit's fields (UI audit 23 Dec, nos. 72 and 75): the label one plain sentence, the
+		     rule under it as the hint. -->
+		<div class="fields">
+			<Field label="Why" hint="Kept after the erasure: leave their name and contact details out." error={reasonError}>
+				{#snippet children(a)}<textarea class="input" rows="2" maxlength="300" bind:value={reason} oninput={() => (reasonError = null)} {...a.input} data-testid="erase-reason"></textarea>{/snippet}
+			</Field>
+			<Field label="Type their name, {person.display_name}, to confirm" error={nameError}>
+				{#snippet children(a)}<input class="input" type="text" autocomplete="off" bind:value={typed} oninput={() => (nameError = null)} {...a.input} data-testid="erase-confirm-name" />{/snippet}
+			</Field>
+		</div>
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)}>Keep their data</button>
-			<button type="submit" class="btn danger" disabled={!matches || !reasonOk} aria-disabled={mutator.busy ? 'true' : undefined}>
+			<button type="submit" class="btn danger" aria-disabled={mutator.busy ? 'true' : undefined}>
 				Erase their data
 			</button>
 		</div>
@@ -135,9 +144,7 @@
 		color: var(--warning);
 		margin-left: var(--space-1);
 	}
-	.field-row {
-		display: grid;
-		gap: var(--space-1);
+	.fields {
 		margin-top: var(--space-3);
 	}
 </style>

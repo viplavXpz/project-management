@@ -112,7 +112,7 @@
 	<Popover bind:open label="Views" titled align="start" onOpenChange={(o) => o && (mode = 'list')}>
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="btn quiet" data-testid="view-switcher">
-				<span class="vlabel">View:</span> <span class="vname">{current?.name ?? builtInName}</span>{#if changed}<span class="chg"> (changed)</span>{/if}<Icon path={CHEVRON_DOWN} size={16} />
+				<span class="vlabel">View:</span> <span class="vname">{current?.name ?? builtInName}</span>{#if changed}<span class="chg">{' (changed)'}</span>{/if}<Icon path={CHEVRON_DOWN} size={16} />
 			</button>
 		{/snippet}
 

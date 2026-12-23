@@ -220,7 +220,10 @@ test('decline_extra_needs_reason_and_client_sees_it', async ({ page }) => {
 	await open(page, f);
 	await page.getByTestId('request-card').getByRole('button', { name: 'Decline' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Decline the extra round?' });
-	await expect(dialog.getByRole('button', { name: 'Decline' })).toHaveAttribute('aria-disabled', 'true');
+	// Pressed without a reason, it says what is missing (UI audit 23 Dec, no. 76) and sends nothing.
+	await dialog.getByRole('button', { name: 'Decline' }).click();
+	await expect(dialog.getByRole('alert')).toHaveText('Write the reason: the client reads it.');
+	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Reason (the client reads it)').fill('Out of scope');
 	await dialog.getByRole('button', { name: 'Decline' }).click();
 	await signInAs(page, f.client_lead!.email);

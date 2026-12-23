@@ -51,3 +51,13 @@ describe('a list that scrolls up and down (the sidebar menu)', async () => {
 		expect(orphaned({ top: 610, bottom: 634 }, { top: 636, bottom: 670 }, view)).toBe(false);
 	});
 });
+
+describe('drawn: an item in a folded group is neither above nor below', async () => {
+	const { drawn } = await import('./scroll-hint');
+	it('an empty box (display: none) is not drawn', () => {
+		expect(drawn({ width: 0, height: 0 })).toBe(false);
+	});
+	it('a row with a size is drawn', () => {
+		expect(drawn({ width: 200, height: 34 })).toBe(true);
+	});
+});

@@ -261,7 +261,8 @@
 		font: var(--t-strong);
 		color: var(--text-strong);
 		min-width: 0;
-		hyphens: auto;
+		hyphens: manual;
+		overflow-wrap: break-word;
 	}
 	.new {
 		margin-left: var(--space-2);

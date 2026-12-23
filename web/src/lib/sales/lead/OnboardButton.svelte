@@ -53,7 +53,7 @@
 {#if check}
 	{#if check.already_onboarded}
 		<span class="onboarded" data-testid="onboarded">
-			Onboarded{#if projectId && canOpenProject} · <a href={`/projects/${projectId}`}>Open project</a>{/if}
+			Onboarded{#if projectId && canOpenProject}{' · '}<a href={`/projects/${projectId}`}>Open project</a>{/if}
 		</span>
 	{:else if readyToOnboard(check.people)}
 		<button type="button" class="btn" data-testid="onboard-button" onclick={() => (open = true)}>Mark onboarded</button>

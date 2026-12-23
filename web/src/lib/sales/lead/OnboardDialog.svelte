@@ -123,10 +123,18 @@
 		display: grid;
 		gap: var(--space-2);
 	}
+	/* The kit's field label (UI audit 23 Dec, no. 75). */
+	.contacts > legend {
+		margin-bottom: var(--space-1);
+		padding: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	/* The box on its name's line, not above it (UI audit 23 Dec, no. 73). */
 	.contact {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
+		align-items: center;
 		gap: var(--space-2) var(--space-3);
 		color: var(--text-strong);
 	}

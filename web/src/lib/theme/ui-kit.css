@@ -62,6 +62,8 @@
 	box-shadow: var(--shadow-float);
 	padding: var(--space-5);
 	overflow-wrap: anywhere;
+	/* A field reached by Tab, or scrolled to, stops above the sticky row of buttons. */
+	scroll-padding-bottom: 5rem;
 }
 .ui-dialog[data-state='open'] {
 	animation: ui-pop-in 140ms ease-out;
@@ -93,6 +95,20 @@
 	padding: var(--space-3) 0 var(--space-5);
 	background: var(--surface-1);
 }
+/* More is below the row (Dialog sets `data-more-below` while it is scrolled short of its end):
+   a line on the row and a fade on the content just above it, so a field under the buttons is
+   never taken for missing (UI audit 23 Dec, no. 91). An inset line: the row does not move. */
+.ui-dialog[data-more-below] .ui-dialog__actions {
+	box-shadow: inset 0 1px 0 var(--control-line);
+}
+.ui-dialog[data-more-below] .ui-dialog__actions::before {
+	content: '';
+	position: absolute;
+	inset: auto 0 100% 0;
+	height: var(--space-6);
+	background: linear-gradient(to bottom, transparent, var(--surface-1));
+	pointer-events: none;
+}
 /* Phone: a bottom sheet, buttons full width with the main one on top (the last in the markup). */
 /* It covers the bottom bar (which hides: `html[data-dialog-open]`) and stands on the call strip
    while there is one (`--call-space`). */
@@ -105,6 +121,8 @@
 		max-height: calc(100dvh - var(--space-7) - var(--call-space));
 		border-radius: var(--radius-card) var(--radius-card) 0 0;
 		padding: var(--space-5) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+		/* Two full-width buttons stand at the foot. */
+		scroll-padding-bottom: 9rem;
 	}
 	.ui-dialog__actions {
 		flex-direction: column-reverse;

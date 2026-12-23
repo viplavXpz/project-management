@@ -57,6 +57,13 @@ export function place(box: Span, view: Span): 'in' | 'above' | 'below' {
 	return 'in';
 }
 
+/** Whether a box is drawn at all: an item in a folded group (`hidden`, `display: none`) has an
+ *  empty box at the window's corner, which is neither above nor below anything (UI audit 23 Dec,
+ *  no. 50: a folded Settings group's count put the "more above" pill over "Back to app"). */
+export function drawn(box: { width: number; height: number }): boolean {
+	return box.width > 0 || box.height > 0;
+}
+
 /** A group's heading at the cut edge with its first item cut off below it: shown alone, it would
  *  name nothing, so it is hidden until its first item is in view. */
 export function orphaned(heading: Span, first: Span | null, view: Span): boolean {
@@ -98,7 +105,9 @@ export function scrollHintY(node: HTMLElement) {
 		let above = false;
 		let below = false;
 		for (const el of node.querySelectorAll('[data-marked]')) {
-			const p = place(el.getBoundingClientRect(), view);
+			const b = el.getBoundingClientRect();
+			if (!drawn(b)) continue;
+			const p = place(b, view);
 			above ||= p === 'above';
 			below ||= p === 'below';
 		}
