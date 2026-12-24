@@ -177,12 +177,13 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 	}
-	/* A phone: View starts a row of its own and shares it with Filters and Sort (UI audit, 23 Dec:
-	   the toolbar took four rows, a lone "Sort" on the last); a long view name is cut first. */
+	/* A phone: View starts a row of its own and shares it with Filters, Sort and Select (UI audit,
+	   23 Dec: the toolbar took four rows); it keeps its name's width, and only a long name is cut. */
 	@media (max-width: 767px) {
 		.switcher {
-			flex: 1 1 5rem;
+			flex: 0 1 auto;
 			min-width: 0;
+			max-width: 50%;
 		}
 		.switcher :global(.btn[data-testid='view-switcher']) {
 			min-width: 0;
