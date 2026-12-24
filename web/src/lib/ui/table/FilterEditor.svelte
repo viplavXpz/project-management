@@ -159,10 +159,19 @@
 </form>
 
 <style>
+	/* As wide as the popover's room and no wider (UI round 2, no. 13: 360 px in a popover with
+	   352 px inside ran the fields to its right edge); the fields fill it. */
 	.editor {
 		display: grid;
 		gap: var(--space-3);
-		width: min(360px, 82vw);
+		width: min(352px, 82vw);
+		max-width: 100%;
+	}
+	.editor :global(.fld),
+	.editor :global(.input),
+	.editor :global(.ui-field) {
+		width: 100%;
+		max-width: 100%;
 	}
 	.choices {
 		display: grid;

@@ -68,7 +68,10 @@
 	const canCancelReminders = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
 	const channelWord = (c: string) => (c === 'whatsapp' ? 'WhatsApp' : 'email');
 
-	async function cancelReminder(meeting: string, reminder: string) {
+	async function cancelReminder(meeting: string, reminder: string, what: string) {
+		// Asked first (UX round 2, no. 13): one press cancelled it for good.
+		const ok = await confirmAction({ title: `Cancel the ${what} reminder?`, body: 'The lead will not get it. It cannot be set again from here.', confirmLabel: 'Cancel reminder', cancelLabel: 'Keep it', danger: true });
+		if (!ok) return;
 		const r = await mutator.run(() => sendJson(fetch, 'DELETE', `/api/sales/meetings/${meeting}/reminders/${reminder}`), {
 			done: 'Reminder cancelled',
 			invalidate: false,
@@ -152,7 +155,7 @@
 							<li>
 								<span>Reminder by {channelWord(r.channel)}: {day(new Date(r.at))}, {clockIn(new Date(r.at), zone)}</span>
 								{#if canCancelReminders}
-									<button type="button" class="btn text small" aria-label={`Cancel the ${channelWord(r.channel)} reminder, ${r.label}`} onclick={() => cancelReminder(id, r.id)} data-testid="reminder-cancel">Cancel</button>
+									<button type="button" class="btn text small" aria-label={`Cancel the ${channelWord(r.channel)} reminder, ${r.label}`} onclick={() => cancelReminder(id, r.id, channelWord(r.channel))} data-testid="reminder-cancel">Cancel</button>
 								{/if}
 							</li>
 						{/each}

@@ -112,15 +112,32 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	await expect(page.getByRole('region', { name: '2 leads need an email' })).toBeVisible();
 	expect((await person(page, a.id)).email).toBe('first@example.test');
 
-	// "Won't share": the lead leaves it, and its history says so.
+	// "Won't share": the lead leaves it, with Undo on its toast (UI round 2, no. 10). Undo puts it
+	// back and sends nothing.
 	const rowB = card.locator(`[data-person="${b.id}"]`);
+	const timeline = async () =>
+		((await (await page.request.get(`/api/sales/people/${b.id}/timeline`)).json()) as { items: { summary: string }[] }).items.map((i) => i.summary);
 	await rowB.getByTestId('needs-email-wont-share').click();
 	await expect(rows).toHaveCount(1);
-	const tl = (await (await page.request.get(`/api/sales/people/${b.id}/timeline`)).json()) as { items: { summary: string }[] };
-	expect(tl.items.map((i) => i.summary)).toContain("Client won't share an email");
-
 	// "Won't share" moves the focus on the same way.
 	await expect(card.getByLabel(`Email for ${c.name}`)).toBeFocused();
+	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
+	// The toast steps aside of the open card (UI round 2, no. 10: it lay over its right edge).
+	await expect
+		.poll(async () => {
+			const nb = (await noted.boundingBox())!;
+			const cb = (await card.boundingBox())!;
+			return nb.x >= cb.x + cb.width || nb.y + nb.height <= cb.y || nb.y >= cb.y + cb.height;
+		}, { message: 'the toast is clear of the card' })
+		.toBe(true);
+	await noted.getByRole('button', { name: 'Undo' }).click();
+	await expect(rows).toHaveCount(2);
+	await expect(card.locator(`[data-person="${b.id}"]`)).toBeVisible();
+	expect(await timeline()).not.toContain("Client won't share an email");
+	// Again, left alone: it is sent once its Undo has gone, and the history says so.
+	await rowB.getByTestId('needs-email-wont-share').click();
+	await expect(rows).toHaveCount(1);
+	await expect.poll(timeline, { timeout: 20_000 }).toContain("Client won't share an email");
 
 	// The next page shows the one line again: an open list stood over the lead page's work (UI
 	// review, 23 Dec). A reload of the same page keeps it open.
@@ -173,19 +190,14 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');
 	await expect(card).toBeVisible();
-	// A phone starts with the pill (UI audit, 23 Dec: the one-line card lay over a row's Call).
-	await card.getByTestId('needs-email-pill').click();
-	await card.getByTestId('needs-email-show').click();
-	await expect(card.getByTestId('needs-email-row')).toHaveCount(2);
-	const box = (await card.boundingBox())!;
-	expect(box.x).toBeGreaterThanOrEqual(0);
-	expect(box.x + box.width).toBeLessThanOrEqual(375);
 	await expect(page.getByTestId('bottom-bar')).toBeVisible();
 	const bar = await page.getByTestId('bottom-bar').boundingBox();
 	expect(bar, 'the phone has its bottom bar').not.toBeNull();
-	expect(box.y + box.height).toBeLessThanOrEqual(bar!.y + 1);
-	// The page keeps the card's room at its foot: the last row's Call scrolls clear of the card.
-	// Rep A's other leads are still new leads on Today, each with its Call.
+	// A phone starts with the pill (UI audit, 23 Dec: the one-line card lay over a row's Call), and
+	// the page keeps the pill's room under its last row (UI round 2, no. 1): the last row's Call
+	// scrolls clear of it. Rep A's other leads are still new leads on Today, each with its Call.
+	const pill = card.getByTestId('needs-email-pill');
+	await expect(pill).toBeVisible();
 	const call = page.getByTestId('row-call').last();
 	expect(await page.getByTestId('row-call').count()).toBeGreaterThan(0);
 	await call.evaluate((el) => {
@@ -196,24 +208,57 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 	await expect
 		.poll(async () => {
 			const c = (await call.boundingBox())!;
-			const now = (await card.boundingBox())!;
+			const now = (await pill.boundingBox())!;
 			return c.y + c.height <= now.y + 1;
-		}, { message: "the last row's Call is above the card" })
+		}, { message: "the last row's Call is above the pill" })
 		.toBe(true);
-	// A toast keeps its one place on the bottom bar (UI audit, 23 Dec: lifted over the card it stood
-	// mid-page, over the list's View and Filters).
-	const first = card.getByTestId('needs-email-row').first();
+
+	// The open list is a real modal sheet (UX round 2, no. 2): the kit's dialog, inside the screen,
+	// over the bottom bar; Escape closes it and the focus goes back to Show.
+	await pill.click();
+	await card.getByTestId('needs-email-show').click();
+	// Named by its heading, which counts down as leads leave it.
+	await expect(page.getByRole('dialog', { name: '2 leads need an email' })).toBeVisible();
+	const sheet = page.getByRole('dialog');
+	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(2);
+	const box = (await sheet.boundingBox())!;
+	expect(box.x).toBeGreaterThanOrEqual(0);
+	expect(box.x + box.width).toBeLessThanOrEqual(375);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toHaveCount(0);
+	await expect(card.getByTestId('needs-email-show')).toBeFocused();
+
+	// A toast never lies over the sheet's next Save (test coverage round 2, no. 16): with the sheet
+	// open it goes to the top of the screen.
+	await card.getByTestId('needs-email-show').click();
+	const first = sheet.getByTestId('needs-email-row').first();
 	await first.getByTestId('needs-email-input').fill('phone@example.test');
 	await first.getByTestId('needs-email-save').click();
-	await expect(card.getByTestId('needs-email-row')).toHaveCount(1);
+	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(1);
 	const t = page.getByTestId('toast').first();
 	await expect(t).toBeVisible();
+	const save = sheet.getByTestId('needs-email-save').first();
 	await expect
 		.poll(async () => {
 			const tb = (await t.boundingBox())!;
-			return tb.y + tb.height <= bar!.y + 1 && tb.y + tb.height >= bar!.y - 80;
-		}, { message: 'the toast stands on the bottom bar' })
+			const sb = (await save.boundingBox())!;
+			return tb.y + tb.height <= sb.y || tb.y >= sb.y + sb.height;
+		}, { message: "the toast is clear of the row's Save" })
 		.toBe(true);
 	const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 	expect(sideways).toBe(false);
+
+	// Closed again: a toast stands over the card, not on it (data-toast-above on a phone).
+	await sheet.getByTestId('needs-email-close').click();
+	await expect(sheet).toHaveCount(0);
+	await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+	const c2 = (await card.boundingBox())!;
+	const t2 = page.getByTestId('toast').first();
+	await expect
+		.poll(async () => {
+			if (!(await t2.isVisible())) return true;
+			const tb = (await t2.boundingBox())!;
+			return tb.y + tb.height <= c2.y + 1;
+		}, { message: 'the toast stands above the card' })
+		.toBe(true);
 });

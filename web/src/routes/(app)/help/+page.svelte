@@ -5,6 +5,8 @@
 	import GuideList from '$lib/guides/GuideList.svelte';
 	import { guides } from '$lib/guides/run.svelte';
 	import { offered } from '$lib/guides/visible';
+	import { SALES_GUIDES } from '$lib/guides/catalogue';
+	import { usesSales } from '$lib/nav';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
@@ -15,7 +17,11 @@
 	// project, the sharing guide only for someone with a right on the studio's work.
 	const walks = $derived(studio ? offered(guides.list(), data.me, data.projects.length).length : 0);
 	const studioWork = $derived((data.me?.studio_caps?.length ?? 0) > 0 || data.projects.length > 0);
+	// The sales guides (UI round 2, no. 14: Help was a dead end for a rep): a call, its outcome, a
+	// meeting.
+	const sales = $derived(!!data.me && usesSales(data.me));
 	const articles = $derived([
+		...(sales ? SALES_GUIDES : []),
 		...(canReadCorrectionHelp(data.me?.studio_caps) ? [{ title: 'Correcting a recorded decision', href: CORRECTION_HELP }] : []),
 		...(studio && studioWork ? [{ title: 'Sharing, and checking work before it goes to the client', href: '/help/sharing-and-qc' }] : [])
 	]);
@@ -41,7 +47,7 @@
 
 	{#if articles.length > 0}
 		<section aria-labelledby="help-articles">
-			<h2 id="help-articles">{studio ? 'More guides' : 'Articles'}</h2>
+			<h2 id="help-articles">{walks > 0 ? 'More guides' : 'Guides'}</h2>
 			<ul role="list" class="articles">
 				{#each articles as a (a.href)}<li><a class="tap" href={a.href}>{a.title}</a></li>{/each}
 			</ul>

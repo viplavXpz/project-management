@@ -3,23 +3,28 @@
 	import Icon from './Icon.svelte';
 	import { CHECK, CLOSE, INFO } from './icons';
 	import { dismiss, hold, release, toasts, undoToast } from './toast.svelte';
-	import { toastCorner, toastLift, toastText } from './toast-rules';
+	import { toastCorner, toastLift, toastShift, toastText } from './toast-rules';
 
 	// QA-5: bars at the bottom of the screen (`data-bottom-bar`: the phone's bottom bar, an action
 	// bar, the settings Save bar, the call card) must stay usable, so the stack sits above them;
 	// so does a card floating at the foot that is not a bar (`data-toast-above`: the needs-email
-	// card), where it stands in the stack's column.
+	// card on a phone), where it stands in the stack's column. A card at the foot beside the stack
+	// (`data-toast-beside`: the needs-email card on a wider screen) is stepped round sideways, so the
+	// stack keeps its low place (UI round 2, no. 10: it lay over the card's right edge and a Save).
 	const BARS = '[data-bottom-bar], [data-toast-above]';
+	const BESIDE = '[data-toast-beside]';
 	let lift = $state(0);
+	let shift = $state(0);
 	// A form the rep fills in (`data-toast-clear`, the outcome form) is never covered: the stack
 	// moves beside it, or to the top over a phone's sheet.
 	let corner = $state<'centre' | 'left' | 'top'>('centre');
 	let stack = $state<HTMLElement>();
 	function measure() {
-		corner = toastCorner({
+		const where = toastCorner({
 			form: document.querySelector('[data-toast-clear]') !== null,
 			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
 		});
+		corner = where;
 		const bars = [...document.querySelectorAll<HTMLElement>(BARS)]
 			.map((el) => {
 				const r = el.getBoundingClientRect();
@@ -29,7 +34,22 @@
 		const c = stack?.getBoundingClientRect();
 		// What the phone's keyboard covers (published on <html> while it is up).
 		const cover = parseFloat(document.documentElement.style.getPropertyValue('--keyboard-cover')) || 0;
-		lift = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined, cover);
+		const up = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined, cover);
+		lift = up;
+		// The stack's box with no shift (it is measured where it stands now) and lifted as it will be.
+		if (c && toasts.length > 0) {
+			const rest = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-5')) || 20;
+			const bottom = where === 'top' ? c.bottom : window.innerHeight - (up > 0 ? up : rest);
+			// The shift drawn now is read from the element (as its box is), never from the state: the
+			// effects that measure write it, and reading it there looped.
+			const drawn = parseFloat(stack!.style.getPropertyValue('--toast-shift')) || 0;
+			const column = { left: c.left - drawn, right: c.right - drawn, top: bottom - c.height, bottom };
+			const cards = [...document.querySelectorAll<HTMLElement>(BESIDE)]
+				.map((el) => el.getBoundingClientRect())
+				.filter((r) => r.height > 0 && r.width > 0)
+				.map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }));
+			shift = toastShift(column, cards, window.innerWidth);
+		} else shift = 0;
 	}
 	$effect(() => {
 		void toasts.length;
@@ -42,7 +62,7 @@
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			for (const el of document.querySelectorAll<HTMLElement>(BARS)) sizes.observe(el);
+			for (const el of document.querySelectorAll<HTMLElement>(`${BARS}, ${BESIDE}`)) sizes.observe(el);
 			measure();
 		};
 		const added = new MutationObserver(watch);
@@ -78,7 +98,7 @@
 
 <!-- Two fixed places. Each keeps its own live region from the start, so screen readers announce a
      change; the buttons are outside the live text. -->
-<div class="toaster" bind:this={stack} data-corner={corner} style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
+<div class="toaster" bind:this={stack} data-corner={corner} style:--toast-lift={lift > 0 ? `${lift}px` : undefined} style:--toast-shift={shift > 0 ? `${shift}px` : undefined}>
 	{#each [0, 1] as slot (slot)}
 		{@const t = toasts.find((x) => x.slot === slot)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -112,7 +132,8 @@
 		position: fixed;
 		left: calc(var(--page-left) + var(--page-width, calc(100% - var(--page-left))) / 2);
 		bottom: var(--toast-lift, var(--space-5));
-		transform: translateX(-50%);
+		/* Stepped right of a card beside it at the foot (`--toast-shift`). */
+		transform: translateX(calc(-50% + var(--toast-shift, 0px)));
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
@@ -124,7 +145,7 @@
 	/* Beside the outcome form (a wide screen): bottom left, clear of the right-hand column. */
 	.toaster[data-corner='left'] {
 		left: calc(var(--page-left) + var(--space-5));
-		transform: none;
+		transform: translateX(var(--toast-shift, 0px));
 	}
 	.toaster[data-corner='top'] {
 		bottom: auto;

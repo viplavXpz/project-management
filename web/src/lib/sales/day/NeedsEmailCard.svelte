@@ -21,7 +21,12 @@
 	 *   foot (`--needs-email-space`), so the last row's buttons scroll clear of it; a table fitted to
 	 *   the window ends above it.
 	 * - On a phone it starts as the pill (UI audit, 23 Dec: the one line lay over a row and its Call
-	 *   all the time), and the open list is a bottom sheet over a backdrop, its leads in ruled rows.
+	 *   all the time), and the open list is the kit's Dialog (a bottom sheet there): the focus stays
+	 *   in it, Escape and Back close it and the focus goes back to Show (UX round 2, no. 2). The
+	 *   toasts lift over the pill or card there (`data-toast-above`: the stack is the screen's
+	 *   width); on a wider screen they step aside of the card (`data-toast-beside`, UI round 2, no. 10).
+	 * - "Won't share" waits 8 seconds before it is sent, with Undo on its toast (an allowed undo:
+	 *   the lead's own record): Undo puts the lead back. Leaving the page sends it at once.
 	 * - After a save or "won't share" the focus goes to the next lead's email box, else the heading.
 	 *   Enter while a save is in flight does nothing.
 	 * - Read again on a `sales_today` live hint (an email added anywhere, a status changed).
@@ -31,6 +36,7 @@
 	import { tick } from 'svelte';
 	import { api, postJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
+	import Dialog from '$lib/ui/Dialog.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { MAIL } from '$lib/ui/icons';
 	import { toast } from '$lib/ui/toast.svelte';
@@ -38,7 +44,7 @@
 	import LeadStatus from '../people/table/LeadStatus.svelte';
 	import { refusalSentence } from '../people/table/query';
 	import { repZone } from '../rep-zone';
-	import { headline, keepMode, moreText, nextFocus, onSalesPage, pillText, readMode, startMode, without, type Mode, type NeedsEmail } from './needs-email';
+	import { carryMode, headline, keepMode, moreText, nextFocus, onSalesPage, pillText, putBack, readMode, startMode, without, type Mode, type NeedsEmail, type NeedsEmailItem } from './needs-email';
 
 	let list = $state<NeedsEmail>({ total: 0, people: [] });
 	let mode = $state<Mode>('card');
@@ -61,7 +67,8 @@
 		try {
 			const res = await api(fetch, '/api/sales/me/needs-email');
 			if (!res.ok || mine !== seq) return;
-			list = (await res.json()) as NeedsEmail;
+			// A "won't share" still held for its Undo stays out of the list.
+			list = [...held.keys()].reduce((l, id) => without(l, id), (await res.json()) as NeedsEmail);
 		} catch {
 			// Offline for a moment: the next hint or page tries again.
 		}
@@ -107,8 +114,15 @@
 		q.addEventListener('change', set);
 		return () => q.removeEventListener('change', set);
 	});
+	// The day the choice was last read under, and the zone it was read in: when the rep's zone
+	// arrives and moves the day, the choice of this moment is carried over (test coverage round 2,
+	// no. 19: a browser in UTC after 18:30 dropped it a moment after it was made).
+	let seen: { day: string; zone: string; path: string } | null = null;
 	$effect(() => {
 		if (!browser) return;
+		const zone = repZone.zone;
+		if (seen && seen.zone !== zone && seen.path === path) carryMode(seen.day, day, path);
+		seen = { day, zone, path };
 		// Each page and day starts afresh (a pill on a phone, else the one line) unless a choice was
 		// made on this very page; what it starts as is kept, so a fold elsewhere is forgotten.
 		const m = readMode(day, path, startMode(phone));
@@ -136,7 +150,9 @@
 	function room(node: HTMLElement) {
 		const root = document.documentElement;
 		// On a laptop the open list stands over the page for a moment, like a menu: the page keeps
-		// the card's resting room only, so a table fitted to the window does not shrink under it.
+		// the card's resting room only, so a table fitted to the window does not shrink under it. On
+		// a phone the open list is a dialog; the card under it keeps its own room (the pill's on a
+		// phone, under the last row: UI round 2, no. 1).
 		let rest = 0;
 		const write = () => {
 			const full = Math.ceil(node.getBoundingClientRect().height);
@@ -178,31 +194,66 @@
 		}
 	}
 
+	// "Won't share" is held for the toast's Undo (8 s), then sent; leaving the page sends it at once.
+	const HOLD_MS = 8000;
+	const held = new Map<string, { timer: ReturnType<typeof setTimeout>; item: NeedsEmailItem; index: number; name: string }>();
+
 	async function wontShare(id: string, name: string) {
-		busy = id;
+		const index = list.people.findIndex((p) => p.id === id);
+		if (index < 0 || held.has(id)) return;
+		const item = list.people[index];
+		held.set(id, { timer: setTimeout(() => void sendWont(id), HOLD_MS), item, index, name });
+		await left(id);
+		toast(`Noted: ${name} won't share an email`, { undo: () => undoWont(id), ms: HOLD_MS });
+	}
+
+	/** Undo: the lead comes back where it was, and nothing is sent. */
+	function undoWont(id: string) {
+		const h = held.get(id);
+		if (!h) {
+			toast('Already noted. Add their email on the lead page once you have it.');
+			return;
+		}
+		clearTimeout(h.timer);
+		held.delete(id);
+		list = putBack(list, h.item, h.index);
+	}
+
+	async function sendWont(id: string, leaving = false) {
+		const h = held.get(id);
+		if (!h) return;
+		clearTimeout(h.timer);
+		held.delete(id);
 		try {
-			const res = await postJson(fetch, `/api/sales/people/${id}/email-wont-share`, {});
+			const res = await postJson(fetch, `/api/sales/people/${id}/email-wont-share`, {}, { keepalive: leaving });
+			if (leaving) return;
 			if (!res.ok) {
 				const body = (await res.json().catch(() => null)) as { code?: string } | null;
 				// The lead no longer needs one (an email added, or its status moved on elsewhere): it
-				// simply leaves the card.
-				if (res.status === 409 && body?.code === 'not_needed') {
-					await left(id);
-					loadSoon();
-					return;
+				// simply stays off the card.
+				if (!(res.status === 409 && body?.code === 'not_needed')) {
+					list = putBack(list, h.item, h.index);
+					rowError = { ...rowError, [id]: refusalSentence(body) };
+					toast(`${h.name}: ${refusalSentence(body)}`, 'error');
 				}
-				rowError = { ...rowError, [id]: refusalSentence(body) };
-				return;
 			}
-			await left(id);
-			toast(`Noted: ${name} won't share an email`);
 			loadSoon();
 		} catch {
+			if (leaving) return;
+			list = putBack(list, h.item, h.index);
 			rowError = { ...rowError, [id]: 'We could not reach the server. Try again.' };
-		} finally {
-			busy = null;
 		}
 	}
+
+	// A held "won't share" goes before the page does (a reload, a closed tab).
+	$effect(() => {
+		if (!browser) return;
+		const flush = () => {
+			for (const id of [...held.keys()]) void sendWont(id, true);
+		};
+		window.addEventListener('pagehide', flush);
+		return () => window.removeEventListener('pagehide', flush);
+	});
 
 	function onkey(e: KeyboardEvent, id: string, name: string) {
 		if (e.key === 'Enter') {
@@ -213,13 +264,56 @@
 	}
 </script>
 
+{#snippet rows(sheet: boolean)}
+	<ul id="needs-email-list" class="list" class:sheet data-testid="needs-email-list">
+		{#each list.people as p (p.id)}
+			<li class="row" data-testid="needs-email-row" data-person={p.id}>
+				<div class="who">
+					<a href="/sales/people/{p.id}" class="name" data-testid="needs-email-name">{p.name}</a>
+					<LeadStatus label={p.status_label} />
+				</div>
+				{#if p.company_name}<p class="company" title={p.company_name}>{p.company_name}</p>{/if}
+				<div class="add">
+					<label class="sr-only" for="needs-email-{p.id}">Email for {p.name}</label>
+					<input
+						id="needs-email-{p.id}"
+						class="input"
+						type="email"
+						inputmode="email"
+						autocomplete="off"
+						spellcheck="false"
+						placeholder="name@company.com"
+						maxlength="254"
+						aria-describedby={rowError[p.id] ? `needs-email-err-${p.id}` : undefined}
+						aria-invalid={rowError[p.id] ? 'true' : undefined}
+						bind:value={typed[p.id]}
+						oninput={() => rowError[p.id] && (rowError = { ...rowError, [p.id]: '' })}
+						onkeydown={(e) => onkey(e, p.id, p.name)}
+						data-testid="needs-email-input"
+					/>
+					<button type="button" class="btn quiet small" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && save(p.id, p.name)} data-testid="needs-email-save">Save</button>
+				</div>
+				{#if rowError[p.id]}<p class="err" id="needs-email-err-{p.id}" role="alert">{rowError[p.id]}</p>{/if}
+				<button type="button" class="btn text small wont" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && wontShare(p.id, p.name)} data-testid="needs-email-wont-share">
+					Client won't share an email
+				</button>
+			</li>
+		{/each}
+	</ul>
+	{#if moreText(list.people.length, list.total)}<p class="more">{moreText(list.people.length, list.total)}</p>{/if}
+{/snippet}
+
 {#if shown}
-	{#if mode === 'open' && phone}
-		<!-- The open list is a sheet on a phone: the page behind is dimmed, a tap on it folds the list. -->
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="backdrop" aria-hidden="true" onclick={() => setMode('card')}></div>
-	{/if}
-	<section class="needs-email" class:open={mode === 'open'} class:folded={mode === 'folded'} aria-labelledby="needs-email-h" use:room data-testid="needs-email">
+	<section
+		class="needs-email"
+		class:open={mode === 'open' && !phone}
+		class:folded={mode === 'folded'}
+		aria-labelledby="needs-email-h"
+		use:room
+		data-toast-above={phone ? '' : undefined}
+		data-toast-beside={phone ? undefined : ''}
+		data-testid="needs-email"
+	>
 		{#if mode === 'folded'}
 			<h2 id="needs-email-h" class="sr-only" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 			<button type="button" class="btn quiet small pill" bind:this={toggle} aria-expanded="false" onclick={() => setMode('card')} data-testid="needs-email-pill">
@@ -231,52 +325,24 @@
 				<span class="mail" aria-hidden="true"><Icon path={MAIL} /></span>
 				<h2 id="needs-email-h" tabindex="-1" bind:this={heading}>{headline(list.total)}</h2>
 				<div class="tools">
-					<button type="button" class="btn quiet small" bind:this={toggle} aria-expanded={mode === 'open'} aria-controls="needs-email-list" onclick={() => setMode(mode === 'open' ? 'card' : 'open')} data-testid="needs-email-show">
+					<button type="button" class="btn quiet small" bind:this={toggle} aria-expanded={mode === 'open'} aria-controls={mode === 'open' ? 'needs-email-list' : undefined} onclick={() => setMode(mode === 'open' ? 'card' : 'open')} data-testid="needs-email-show">
 						{mode === 'open' ? 'Less' : 'Show'}
 					</button>
 					<button type="button" class="btn quiet small" onclick={() => setMode('folded')} data-testid="needs-email-hide">Hide</button>
 				</div>
 			</div>
-			{#if mode === 'open'}
-				<ul id="needs-email-list" class="list" data-testid="needs-email-list">
-					{#each list.people as p (p.id)}
-						<li class="row" data-testid="needs-email-row" data-person={p.id}>
-							<div class="who">
-								<a href="/sales/people/{p.id}" class="name" data-testid="needs-email-name">{p.name}</a>
-								<LeadStatus label={p.status_label} />
-							</div>
-							{#if p.company_name}<p class="company" title={p.company_name}>{p.company_name}</p>{/if}
-							<div class="add">
-								<label class="sr-only" for="needs-email-{p.id}">Email for {p.name}</label>
-								<input
-									id="needs-email-{p.id}"
-									class="input"
-									type="email"
-									inputmode="email"
-									autocomplete="off"
-									spellcheck="false"
-									placeholder="name@company.com"
-									maxlength="254"
-									aria-describedby={rowError[p.id] ? `needs-email-err-${p.id}` : undefined}
-									aria-invalid={rowError[p.id] ? 'true' : undefined}
-									bind:value={typed[p.id]}
-									oninput={() => rowError[p.id] && (rowError = { ...rowError, [p.id]: '' })}
-									onkeydown={(e) => onkey(e, p.id, p.name)}
-									data-testid="needs-email-input"
-								/>
-								<button type="button" class="btn quiet small" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && save(p.id, p.name)} data-testid="needs-email-save">Save</button>
-							</div>
-							{#if rowError[p.id]}<p class="err" id="needs-email-err-{p.id}" role="alert">{rowError[p.id]}</p>{/if}
-							<button type="button" class="btn text small wont" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && wontShare(p.id, p.name)} data-testid="needs-email-wont-share">
-								Client won't share an email
-							</button>
-						</li>
-					{/each}
-				</ul>
-				{#if moreText(list.people.length, list.total)}<p class="more">{moreText(list.people.length, list.total)}</p>{/if}
-			{/if}
+			{#if mode === 'open' && !phone}{@render rows(false)}{/if}
 		{/if}
 	</section>
+	{#if phone}
+		<!-- The open list on a phone: a real modal sheet (UX round 2, no. 2). -->
+		<Dialog bind:open={() => mode === 'open', (v) => !v && mode === 'open' && setMode('card')} title={headline(list.total)} class="needs-email-sheet">
+			{@render rows(true)}
+			<div class="ui-dialog__actions">
+				<button type="button" class="btn quiet" onclick={() => setMode('card')} data-testid="needs-email-close">Close</button>
+			</div>
+		</Dialog>
+	{/if}
 {/if}
 
 <style>
@@ -355,6 +421,11 @@
 		overscroll-behavior: contain;
 		border-top: 1px solid var(--border);
 	}
+	/* In the phone's sheet the sheet scrolls, not the list. */
+	.list.sheet {
+		max-height: none;
+		overflow: visible;
+	}
 	/* Ruled rows, never a box in the box (UI audit, 23 Dec). */
 	.row {
 		display: grid;
@@ -408,12 +479,6 @@
 		justify-self: start;
 		padding-inline: 0;
 	}
-	.backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: calc(var(--z-panel) - 11);
-		background: var(--scrim);
-	}
 	.err {
 		margin: 0;
 		font: var(--t-label);
@@ -425,18 +490,6 @@
 			left: var(--space-4);
 			right: var(--space-4);
 			width: auto;
-		}
-		/* Open: a bottom sheet the width of the screen, on the bottom bar. */
-		.needs-email.open {
-			left: 0;
-			right: 0;
-			bottom: calc(var(--page-bottom, 0px) + var(--wrapup-space, 0px));
-			padding: var(--space-3) var(--space-4);
-			border-width: 1px 0 0;
-			border-radius: var(--radius-card) var(--radius-card) 0 0;
-		}
-		.list {
-			max-height: min(60vh, 30rem);
 		}
 		/* The heading and Show and Hide keep one line on a phone: the icon steps aside and the
 		   heading takes the small buttons' size. */

@@ -17,6 +17,8 @@ export interface Toast extends ToastLike {
 	sticky: boolean;
 	undo?: () => void;
 	link?: ToastLink;
+	/** Not about the page in view (a call-back reminder): `clearToasts` leaves it. */
+	keep?: boolean;
 }
 
 export interface ToastOptions {
@@ -26,6 +28,9 @@ export interface ToastOptions {
 	undo?: () => void;
 	/** A link after the words ("Open"), for what was made somewhere else than the page in view. */
 	link?: ToastLink;
+	/** Not about the page in view (a call-back reminder): the next lead's `clearToasts` leaves it
+	 *  up (UX round 2, no. 10). */
+	keep?: boolean;
 }
 
 let next = 1;
@@ -42,7 +47,7 @@ function start(id: number, ms: number) {
 
 /** Show a message. `toast(text, 'error')` and `toast(text, 'warning', 8000)` are short forms. */
 export function toast(text: string, how: Toast['tone'] | ToastOptions = 'ok', time?: number) {
-	const { tone = 'ok', ms = time, undo, link } = typeof how === 'string' ? { tone: how } as ToastOptions : how;
+	const { tone = 'ok', ms = time, undo, link, keep } = typeof how === 'string' ? { tone: how } as ToastOptions : how;
 	const stay = ms ?? toastMs(tone, !!undo || !!link);
 	const again = findRepeat(toasts, text, tone);
 	let id: number;
@@ -51,12 +56,13 @@ export function toast(text: string, how: Toast['tone'] | ToastOptions = 'ok', ti
 		toasts[again].count = (toasts[again].count ?? 1) + 1;
 		toasts[again].undo = undo;
 		toasts[again].link = link;
+		toasts[again].keep = keep;
 		if (stay === 0) toasts[again].sticky = true;
 	} else {
 		const place = placeToast(toasts);
 		if (place.drop !== null) dismiss(place.drop);
 		id = next++;
-		toasts.push({ id, text, tone, sticky: stay === 0, undo, link, slot: place.slot });
+		toasts.push({ id, text, tone, sticky: stay === 0, undo, link, keep, slot: place.slot });
 	}
 	// An action often removes the very button that was clicked (a row, a dialog): if focus fell
 	// back to the page body, put it on the main content so keyboard users keep their place.
@@ -101,9 +107,9 @@ export function dismissUndo() {
 }
 
 /** Take every toast down: the next lead opens with a clean page (the last one's "Saved" is not
- *  about this one). */
+ *  about this one). A toast kept on purpose (a call-back reminder) stays. */
 export function clearToasts() {
-	for (const t of [...toasts]) dismiss(t.id);
+	for (const t of [...toasts]) if (!t.keep) dismiss(t.id);
 }
 
 export function dismiss(id: number) {

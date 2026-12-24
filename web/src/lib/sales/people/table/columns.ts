@@ -145,6 +145,14 @@ export function statusOptions(defs: StatusDef[], current?: string): Option[] {
 		.map((d) => ({ value: d.code, label: d.label, hint: d.short_code ?? undefined }));
 }
 
+/** The Status column's least width: its longest status name whole in its pill (UI round 2, no.
+ *  11: "Discovery call …", "Fresh Unqualifi…"), at 6.6 px a letter plus the pill's and the cell's
+ *  padding; never under 150. */
+export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): number {
+	const longest = defs.filter((d) => !d.hidden).reduce((n, d) => Math.max(n, d.label.trim().length), 0);
+	return Math.max(150, Math.ceil(longest * 6.6 + 40));
+}
+
 export const noteText = (row: PersonRow): string => {
 	const n = row.last_note;
 	const t = typeof n === 'string' ? n : (n?.text ?? '');
@@ -191,12 +199,14 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 	const edit = (s: Spec): Def => base({ ...s, editable: ctx.editable });
 
 	const list: Def[] = [
-		edit({ id: 'name', label: 'Name', kind: 'text', width: 220, minWidth: 140, alwaysShown: true, defaultShown: true, grow: true }),
+		// A company's name runs longer than a person's: Company starts the wider of the two, so it
+		// gives up less when the table is tight (UI round 2, no. 11: "Brightleaf Appli…").
+		edit({ id: 'name', label: 'Name', kind: 'text', width: 200, minWidth: 120, alwaysShown: true, defaultShown: true, grow: true }),
 		edit({
 			id: 'company',
 			label: 'Company',
 			kind: 'text',
-			width: 230,
+			width: 260,
 			minWidth: 140,
 			defaultShown: true,
 			grow: true,
@@ -213,9 +223,10 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			id: 'status',
 			label: 'Status',
 			kind: 'choice',
-			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5).
-			width: 230,
-			minWidth: 150,
+			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5); never
+			// narrower than the longest name.
+			width: Math.max(230, statusMinWidth(ctx.statuses)),
+			minWidth: statusMinWidth(ctx.statuses),
 			defaultShown: true,
 			options: statusOptions(ctx.statuses),
 			value: (r): StatusValue => ({ code: r.status, follow_up_on: r.follow_up_on, follow_up_time: r.follow_up_time }),
@@ -285,7 +296,8 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 				label: 'Rep',
 				kind: 'choice',
 				width: 160,
-				minWidth: 110,
+				// "Unassigned" whole (UI round 2, no. 11: "Unassign…").
+				minWidth: 130,
 				defaultShown: true,
 				editable: ctx.editable && ctx.canMove,
 				options: ctx.choices.owner,

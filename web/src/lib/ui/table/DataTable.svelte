@@ -71,7 +71,7 @@
 	import FilterEditor from './FilterEditor.svelte';
 	import HeadCell from './HeadCell.svelte';
 	import { fitWidths, headerMin } from './fit';
-	import { gridKey, keysLine } from './keys';
+	import { gridKey, keysLine, keysShort } from './keys';
 	import KeysHint from './KeysHint.svelte';
 	import Menu from '../Menu.svelte';
 	import type { Rows } from './rows.svelte';
@@ -241,10 +241,19 @@
 	// The last column exists only for a page's own buttons (Today's Call): the name is the link, so no "Open" on every row.
 	const hasAct = $derived(actionsWidth > 0);
 	const fixedW = $derived((selectable ? TICK_WIDTH : 0) + (hasAct ? actionsWidth : 0));
+	// A column every loaded row leaves empty ("–" all the way down) starts from its least width,
+	// so the room goes to what has words (UI round 2, no. 11: Job title, Next action and Last note
+	// held only "–" at full width while Status, Company and Rep were cut).
+	const emptyCol = (def: ColumnDef<Row>) => rows.items.length > 0 && rows.items.every((r) => /^[\s–—-]*$/.test(textOf(def, r) ?? ''));
 	const shown = $derived.by(() => {
 		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
 		const widths = fitWidths(
-			baseShown.map((s) => ({ kind: s.def.kind, width: s.width, minWidth: s.def.minWidth, set: set.has(s.def.id), grow: s.def.grow })),
+			baseShown.map((s) => {
+				// Empty and not sized by the person: its heading's least width (the heading may wrap).
+				const empty = !set.has(s.def.id) && !s.def.alwaysShown && emptyCol(s.def);
+				const min = empty ? Math.min(s.def.minWidth, headerMin(s.def.label)) : s.def.minWidth;
+				return { kind: s.def.kind, width: empty ? min : s.width, minWidth: min, set: set.has(s.def.id), grow: s.def.grow };
+			}),
 			boxW,
 			fixedW
 		);
@@ -678,11 +687,17 @@
 				<ColumnsPanel {columns} {view} onchange={onviewchange} />
 			</Popover>
 		{/if}
+		{#if phone && selectable && rows.items.length > 0}
+			<!-- On the toolbar's row (UI round 2, no. 12: it stood alone on a row of its own). Its name
+			     says what it does; no pressed state on top of it (UX round 2, no. 6). -->
+			<button type="button" class="btn text pickbtn" onclick={() => pickMode(!picking)} data-testid="phone-select">{picking ? 'Done' : 'Select'}</button>
+		{/if}
 		{@render menu?.()}
 	</div>
 
 	{#if !phone && rows.items.length > 0}
-		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun, rowAction: hasAct })} />
+		<!-- One short line; the whole sentence is behind "All keys" (UI round 2, no. 9: it was cut mid-word). -->
+		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun, rowAction: hasAct })} short={keysShort({ editable: editable && !!onedit, rowNoun })} />
 	{/if}
 
 	<FilterBar
@@ -704,15 +719,12 @@
 	/>
 
 	{#if phone}
-		{#if selectable && rows.items.length > 0}
+		{#if selectable && rows.items.length > 0 && picking}
 			<div class="pickline">
-				{#if picking}
-					<label class="pickall"
-						><input type="checkbox" aria-label="Select the rows that are loaded" checked={allLoaded} indeterminate={someLoaded} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="pick-all-loaded" />
-						Select all</label
-					>
-				{/if}
-				<button type="button" class="btn text" aria-pressed={picking} onclick={() => pickMode(!picking)} data-testid="phone-select">{picking ? 'Done' : 'Select'}</button>
+				<label class="pickall"
+					><input type="checkbox" aria-label="Select the rows that are loaded" checked={allLoaded} indeterminate={someLoaded} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="pick-all-loaded" />
+					Select all</label
+				>
 			</div>
 		{/if}
 		<ul class="phone" class:picking aria-label={label} data-testid="phone-rows">
@@ -939,6 +951,16 @@
 		height: var(--hit);
 		background: var(--bg);
 	}
+	/* A long heading may take two lines at its column's least width (fit.ts \`headerMin\`, UI round
+	   2, no. 11); a short one keeps its line. */
+	.headrow :global(.head .text) {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		white-space: normal;
+		line-height: 1.15;
+	}
 	.tickhead,
 	.tick {
 		position: sticky;
@@ -1162,6 +1184,28 @@
 	@media (max-width: 767px) {
 		.bar {
 			gap: var(--space-2);
+		}
+		/* A phone (UI round 2, no. 12): the search on the first row, with the page's "…" beside it;
+		   View, Filters, Sort and Select on the next. A page's search is `.search` in its toolbar. */
+		.bar :global(.search) {
+			order: -2;
+			flex: 1 1 calc(100% - var(--hit) - var(--space-2));
+			max-width: none;
+		}
+		.bar > :global(.btn.icon) {
+			order: -1;
+		}
+		/* Four buttons share the second row: a little less padding each, and Select's words alone
+		   (still 44 px tall), so the view's name is not cut on a 390 px phone. */
+		.bar > :global(.btn:not(.icon)),
+		.bar :global(.switcher .btn) {
+			padding-inline: var(--space-2);
+		}
+		/* Svelte scopes the second class with :where(), so the button's own classes carry the weight
+		   over the rule above. */
+		.bar > .btn.text.pickbtn {
+			margin-left: auto;
+			padding-inline: 0;
 		}
 	}
 	.sentinel {

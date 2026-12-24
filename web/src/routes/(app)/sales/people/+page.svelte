@@ -555,13 +555,14 @@
 </DataTable>
 
 {#snippet toolbar()}
-	{#if !seeAll && !legacy}
-		<button type="button" class="btn quiet choice" aria-pressed={booked} onclick={() => ((booked = !booked), (selected = []), (allMatching = false))} data-testid="booked-by-me">Booked by me</button>
-	{/if}
+	<!-- The search first, as on Companies (UI round 2, small no. 48). -->
 	<label class="search">
 		<span class="sr-only">Search leads</span>
 		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
 	</label>
+	{#if !seeAll && !legacy}
+		<button type="button" class="btn quiet choice booked-by-me" aria-pressed={booked} onclick={() => ((booked = !booked), (selected = []), (allMatching = false))} data-testid="booked-by-me">Booked by me</button>
+	{/if}
 	{#if !legacy}
 		<ViewSwitcher
 			views={items}
@@ -620,11 +621,14 @@
 	.search input {
 		width: 100%;
 	}
-	/* A phone: "Booked by me" and the search share a row, View, Filters and Sort the next. */
+	/* A phone (UI round 2, no. 12): the search has the first row (the table puts it there), View,
+	   Filters, Sort and Select the next, and "Booked by me" the last, so nothing is cut. */
 	@media (max-width: 767px) {
 		.search {
-			flex: 1 1 10rem;
 			min-width: 0;
+		}
+		.booked-by-me {
+			order: 1;
 		}
 	}
 	.note {

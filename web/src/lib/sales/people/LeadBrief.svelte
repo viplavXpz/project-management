@@ -2,7 +2,7 @@
 	/**
 	 * The call brief (16 Dec 2026, design D): what a rep reads in ten seconds before dialling,
 	 * nothing folded away. Three labelled blocks:
-	 *  - On this call: the next action (press it to change it), the last call, the tries, the last
+	 *  - Before you call (UI round 2, no. 8: "On this call" read wrong with no call on): the next action (press it to change it), the last call, the tries, the last
 	 *    note, what was sent, the meeting;
 	 *  - the person: role, their time, LinkedIn, email, where they came from, the contact rules;
 	 *  - the company: client or prospect, industry, site and city, founded, LinkedIn, switchboard,
@@ -88,6 +88,9 @@
 	const industry = $derived(co ? industryText(co) : '');
 	const place = $derived(co?.location?.trim() ?? '');
 	const hasMeeting = $derived(!!person.meeting_at || !!person.meeting_id);
+	/** A way that is not possible, in words: "No email yet" while the lead has no address, else
+	 *  "No WhatsApp" and the like (the reason is the tooltip and the button's name). */
+	const ruleOff = (r: { label: string; why: string }) => (r.label === 'Email' && r.why === 'no address' ? 'No email yet' : `No ${r.label}`);
 	// The headline only when it says more than the role (it often starts with it).
 	const headline = $derived(
 		person.headline && !person.headline.toLowerCase().includes((person.job_title ?? '').trim().toLowerCase() || '\u0000') ? person.headline.trim() : ''
@@ -114,7 +117,7 @@
 
 <div class="brief" class:phone={layout === 'phone'} data-testid="lead-summary">
 	<section class="blk wide" aria-labelledby="brief-call-h">
-		<h2 id="brief-call-h">On this call</h2>
+		<h2 id="brief-call-h">Before you call</h2>
 		<div class="trio">
 			<div class="fact">
 				<div class="k">Next action</div>
@@ -124,7 +127,8 @@
 					{:else}
 						{nextText}
 					{/if}
-					{#if due}<span class="due" class:late={due === 'late'}><span class="dot" aria-hidden="true"></span>{due}</span>{/if}
+					<!-- "due" beside a step that says "today" already says it twice (UI round 2, no. 3). -->
+					{#if due === 'late' || (due === 'due' && !/\btoday\b/i.test(nextText))}<span class="due" class:late={due === 'late'}><span class="dot" aria-hidden="true"></span>{due}</span>{/if}
 				</div>
 				{#if formOpen}<div class="s">Changes when you save</div>{/if}
 			</div>
@@ -182,8 +186,10 @@
 			<dt>Contact</dt>
 			<dd class="wrap">
 				<button type="button" class="rules" onclick={() => onedit('contact')} aria-label="Contact rules: {rules.map((r) => (r.ok ? r.label : `no ${r.label}, ${r.why}`)).join(', ')}. Change them" data-testid="contact-rules">
+					<!-- What is not possible says so in words, never struck through (UI round 2, no. 8: a
+					     struck "Email" read as deleted). -->
 					{#each rules as r (r.label)}
-						<span class="ok" class:no={!r.ok} title={r.ok ? undefined : r.why}><Icon path={r.ok ? CHECK : CLOSE} size={14} />{r.label}</span>
+						<span class="ok" class:no={!r.ok} title={r.ok ? undefined : r.why}><Icon path={r.ok ? CHECK : CLOSE} size={14} />{r.ok ? r.label : ruleOff(r)}</span>
 					{/each}
 				</button>
 			</dd>
@@ -287,7 +293,6 @@
 		letter-spacing: 0;
 		font: var(--t-label);
 		color: var(--text-strong);
-		text-decoration: none;
 	}
 	.link,
 	.link-v,
@@ -303,10 +308,34 @@
 	.link {
 		font-weight: 600;
 	}
+	/* Links read as links: a thin underline (UI round 2, no. 8: "Book meeting", "Edit" and "Open"
+	   had none). */
+	.link,
+	h2 a {
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-decoration-color: var(--control-line);
+		text-underline-offset: 3px;
+	}
 	.link:hover,
 	h2 a:hover {
-		text-decoration: underline;
-		text-underline-offset: 3px;
+		text-decoration-color: currentColor;
+	}
+	/* A phone: each link answers a 44 px press round its words (they were 18 to 20 px tall); an
+	   invisible layer, so the words keep their line. */
+	.phone .link,
+	.phone h2 a {
+		position: relative;
+	}
+	.phone .link::after,
+	.phone h2 a::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: max(100%, 44px);
+		height: 44px;
+		transform: translate(-50%, -50%);
 	}
 	.link-v {
 		font: var(--t-strong);
@@ -465,7 +494,6 @@
 	}
 	.ok.no {
 		color: var(--text-2);
-		text-decoration: line-through;
 	}
 	.ok.no :global(svg) {
 		color: var(--danger);

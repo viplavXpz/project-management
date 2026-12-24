@@ -46,6 +46,10 @@
 	const HOLD_MS = 5000;
 	let held = $state<{ name: string; label: string } | null>(null);
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	// The focus goes to Undo and a region that is always there says what happens (UX round 2, no. 8:
+	// a status inserted already filled was not read, and the focus stayed on the list).
+	let undoBtn = $state<HTMLButtonElement>();
+	let said = $state('');
 	// A second template picked while one is held: the held one goes now (it was asked for) and the
 	// new one waits its 5 seconds, with its own Undo. Sends go one after the other (the page queues them).
 	function pickTemplate(name: string) {
@@ -53,17 +57,24 @@
 		if (held) sendHeld();
 		const t = thread.templates.find((x) => x.name === name);
 		held = { name, label: t?.label ?? 'template' };
+		said = `Sending “${held.label}” in 5 seconds. Undo stops it.`;
 		holdTimer = setTimeout(sendHeld, HOLD_MS);
+		void tick().then(() => undoBtn?.focus());
 	}
 	function sendHeld() {
 		clearTimeout(holdTimer);
 		const h = held;
 		held = null;
-		if (h) ontemplate(h.name);
+		if (h) {
+			said = `“${h.label}” sent.`;
+			ontemplate(h.name);
+		}
 	}
 	function undoHeld() {
 		clearTimeout(holdTimer);
+		const h = held;
 		held = null;
+		if (h) said = `“${h.label}” not sent.`;
 	}
 	onDestroy(() => {
 		if (held) sendHeld();
@@ -93,6 +104,8 @@
 </script>
 
 <div class="composer" class:bare data-testid="wa-composer">
+	<!-- Mounted from the start, so a change is announced. -->
+	<p class="sr" role="status" aria-live="polite" data-testid="wa-template-said">{said}</p>
 	{#if mode === 'blocked'}
 		<p class="muted note" role="status">{blockText(thread.send_block)}</p>
 	{:else}
@@ -111,9 +124,9 @@
 			</div>
 		{:else}
 			{#if held}
-				<p class="held" role="status" data-testid="wa-template-held">
+				<p class="held" data-testid="wa-template-held">
 					Sending “{held.label}” in 5 seconds.
-					<button type="button" class="btn quiet small" onclick={undoHeld} data-testid="wa-template-undo">Undo</button>
+					<button type="button" class="btn quiet small" bind:this={undoBtn} onclick={undoHeld} data-testid="wa-template-undo">Undo</button>
 					<button type="button" class="btn text small" onclick={sendHeld}>Send now</button>
 				</p>
 			{/if}

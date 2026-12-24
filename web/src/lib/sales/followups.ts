@@ -77,7 +77,10 @@ export const BOTH_ONLY = 'Only templates marked Both are offered: this goes to l
 /** The refusal of a template marked for one market only. */
 export const TEMPLATE_MUST_BE_BOTH = 'Choose a template marked Both: this one is for one market only.';
 
-/** "Meeting booked by Ravi Rep" once the lead went to the closer; empty otherwise. */
-export function sdrText(p: { sdr_name?: string | null }): string {
-	return p.sdr_name ? `Meeting booked by ${p.sdr_name}` : '';
+/** Who handed the lead to the closer: "Meeting booked by Ravi Rep" when a meeting exists, else
+ *  "Handed over by Ravi Rep" (UI round 2, no. 2: a Discovery call done hand-over has no meeting,
+ *  and the card under the header said "None booked"); empty when the lead never went over. */
+export function sdrText(p: { sdr_name?: string | null; meeting_at?: string | null; meeting_id?: string | null }): string {
+	if (!p.sdr_name) return '';
+	return p.meeting_at || p.meeting_id ? `Meeting booked by ${p.sdr_name}` : `Handed over by ${p.sdr_name}`;
 }

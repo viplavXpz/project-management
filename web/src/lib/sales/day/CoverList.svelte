@@ -2,6 +2,7 @@
 	/** Cover for leave, as it runs now: "Rina covers Ravi · Running now", with End cover. */
 	import { rowDay } from '$lib/format';
 	import { sendJson } from '$lib/api/client';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
@@ -15,6 +16,14 @@
 	let attempt = $state(0);
 
 	async function end(c: CoverView) {
+		// Asked first (UX round 2, no. 13): one press ended it.
+		const ok = await confirmAction({
+			title: `End ${c.covering_name}'s cover for ${c.covered_name}?`,
+			body: `${c.covering_name} stops covering for ${c.covered_name} from now.`,
+			confirmLabel: 'End cover',
+			cancelLabel: 'Keep it'
+		});
+		if (!ok) return;
 		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `/api/sales/cover/${c.id}`), {
 			done: `Cover for ${c.covered_name} ended`,
 			invalidate: false,

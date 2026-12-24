@@ -746,6 +746,8 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await page.goto('/sales/team');
 		await hydrated(page);
 		await page.getByTestId('cover-row').getByRole('button', { name: 'End cover' }).click();
+		// It asks first (UX round 2, no. 13).
+		await page.getByRole('dialog').getByRole('button', { name: 'End cover' }).click();
 		await expect(page.getByTestId('toast').getByText('Cover for Ravi Rep ended')).toBeVisible();
 		await expect(page.getByTestId('cover-row')).toHaveCount(0);
 		await rec.shot(page, 'cover-ended');

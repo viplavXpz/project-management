@@ -107,7 +107,9 @@
 				? await field.confirmText(count, v)
 				: `Change the ${field.label.toLowerCase()} of ${n(count)} ${noun} to ${field.describe ? field.describe(v) : String(v === '' || v == null ? 'empty' : v)}?`;
 			const { title, note, confirmLabel } = typeof words === 'string' ? { title: words, note: undefined, confirmLabel: undefined } : words;
-			const ok = await confirmAction({ title, note, confirmLabel: confirmLabel ?? 'Change', body: 'You can undo it for a day.' });
+			// The only Undo is the toast's, for a few seconds (UX round 2, no. 9: "You can undo it for a
+			// day" promised a lasting one).
+			const ok = await confirmAction({ title, note, confirmLabel: confirmLabel ?? 'Change', body: onundo ? 'Undo is on the message that follows, for a few seconds.' : undefined });
 			if (!ok) return;
 			const r = await onapply(field, v);
 			openId = '';

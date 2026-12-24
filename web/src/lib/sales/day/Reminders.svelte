@@ -1,10 +1,11 @@
 <script lang="ts">
 	/**
 	 * Call-back reminders, mounted once in the signed-in layout (contract C6). Five minutes before a
-	 * timed call-back on the rep's own Today it shows "Call-back in 5 minutes", and a browser
-	 * notification with the same words when the rep has allowed them. No lead's name is shown in
-	 * either. The day is fetched when the area opens and again on a `sales_today` live hint; the
-	 * timer only compares clock times, it never asks the server.
+	 * timed call-back on the rep's own Today it shows "Call-back in 5 minutes: Anita Rao" with Open
+	 * (the lead's page), and stays until closed; opening the next lead does not take it down (UX
+	 * round 2, no. 10). The browser notification, which can show on a locked screen, keeps the
+	 * words without the name. The day is fetched when the area opens and again on a `sales_today`
+	 * live hint; the timer only compares clock times, it never asks the server.
 	 */
 	import { browser } from '$app/env';
 	import { api } from '$lib/api/client';
@@ -15,7 +16,7 @@
 	import type { Today } from './types';
 
 	const CHECK_MS = 20_000;
-	let timed: Timed[] = [];
+	let timed: (Timed & { name: string })[] = [];
 	const shown = new Set<string>();
 
 	async function load() {
@@ -27,7 +28,7 @@
 			repZone.set(zoneFromToday(today));
 			timed = today.sections
 				.filter((s) => s.key === 'timed')
-				.flatMap((s) => s.items.map((i) => ({ person_id: i.person_id, due_at: i.due_at ?? null })));
+				.flatMap((s) => s.items.map((i) => ({ person_id: i.person_id, due_at: i.due_at ?? null, name: i.name })));
 			check();
 		} catch {
 			// Offline for a moment: the next hint or page load tries again.
@@ -37,7 +38,12 @@
 	function check() {
 		for (const item of due(timed, new Date(), shown)) {
 			shown.add(reminderKey(item));
-			toast(REMINDER_TEXT, { tone: 'warning', ms: 0 });
+			toast(item.name ? `${REMINDER_TEXT}: ${item.name}` : REMINDER_TEXT, {
+				tone: 'warning',
+				ms: 0,
+				keep: true,
+				link: { label: 'Open', href: `/sales/people/${item.person_id}` }
+			});
 			if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
 				try {
 					new Notification(REMINDER_TEXT, { tag: reminderKey(item) });

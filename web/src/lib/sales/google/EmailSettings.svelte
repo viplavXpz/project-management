@@ -251,6 +251,9 @@
 	}
 
 	async function removeFile(f: TemplateFile) {
+		// Asked first (UX round 2, no. 13): one press removed the file.
+		const ok = await confirmAction({ title: `Remove ${f.file_name}?`, body: 'Emails sent with this template no longer carry it. Add it again to put it back.', confirmLabel: 'Remove file', cancelLabel: 'Keep it', danger: true });
+		if (!ok) return;
 		const id = draft.id;
 		const r = await mutator.run<TemplateRow>(() => sendJson(fetch, 'DELETE', `/api/sales/email/templates/${id}/files/${f.id}`), {
 			done: `${f.file_name} removed`,
