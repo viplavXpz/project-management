@@ -8,10 +8,42 @@
 	email {$ACME_EMAIL}
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 
-	# Access logs go to stdout as JSON; Docker rotates them (json-file max-size/max-file).
+	# Caddy's own log (errors such as the 502 it answers while api restarts, TLS, start-up) goes
+	# to stdout as JSON; Docker rotates it (json-file max-size/max-file). An error line carries the
+	# whole request, so it gets the access log's filter below, field for field (audit of 23 Dec,
+	# round 2, 6.1): without it a 502 during a release logged query strings, Referers and Apollo's
+	# webhook token. Keep the two `fields` blocks the same (the test
+	# logs::caddy_logs_drop_query_strings_and_the_apollo_token checks it).
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				resp_headers>Set-Cookie delete
+				request>uri regexp "^(/api/sales/apollo/numbers/)[^?]*|[?].*$" "$1"
+				request>headers>Referer regexp "[?].*$"
+				resp_headers>Location regexp "[?].*$"
+			}
+		}
+	}
+}
+
+# The headers of every response, also of an error Caddy answers itself (handle_errors below).
+(response_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+	}
+	# Round 2, 6.8: Caddy sets `Server` before any handler runs and the proxy adds `Via`; a
+	# deferred delete runs when the response is written, after both.
+	header {
+		defer
+		-Server
+		-Via
 	}
 }
 
@@ -46,12 +78,15 @@
 		}
 	}
 
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		X-Frame-Options "DENY"
-		-Server
+	import response_headers
+
+	# What Caddy answers itself (a 502 while api restarts and the 30 s wait ran out): the same
+	# headers as every other response, and the status in a short text body. Without this the
+	# error went out on Caddy's bare writer, `Server: Caddy` included (round 2, 6.8).
+	handle_errors {
+		import response_headers
+		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
 	}
 
 	# Plan 7 (S6): live updates over server-sent events. Each event is flushed at once, and the

@@ -225,40 +225,57 @@ async fn postgres_logs_no_row_values() {
     );
 }
 
-/// SEC-9 and the audit of 23 Dec (A12): Caddy's access log keeps no query string at all (the
-/// OAuth `code` and `state`, the unsubscribe links' `t` and `u`, Exotel's `key` and the caller's
-/// number, Meta's `hub.verify_token`, lead searches), neither in the request URI nor in the
-/// Referer or a redirect's Location, and cuts Apollo's webhook token off its path. The filter is
-/// one Go regular expression per field; the expected lines are pinned here.
+/// SEC-9 and the audit of 23 Dec (A12; round 2, 6.1): neither of Caddy's logs keeps a query
+/// string (the OAuth `code` and `state`, the unsubscribe links' `t` and `u`, Exotel's `key` and
+/// the caller's number, Meta's `hub.verify_token`, lead searches), in the request URI, the
+/// Referer or a redirect's Location, and both cut Apollo's webhook token off its path: the access
+/// log and Caddy's own log (a 502 it answers itself carries the whole request). The filter is one
+/// Go regular expression per field; the expected lines are pinned here, and
+/// `scripts/check-caddy.ps1` (CI's lint job) proves them against the real Caddy.
 #[test]
-fn caddy_access_log_drops_query_strings_and_the_apollo_token() {
+fn caddy_logs_drop_query_strings_and_the_apollo_token() {
     let caddy = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../deploy/Caddyfile"
     ))
     .unwrap();
-    let start = caddy
-        .find("format filter {")
-        .expect("the access log is filtered");
-    let block = &caddy[start..start + caddy[start..].find("\n\t}").unwrap()];
-    let lines: Vec<&str> = block.lines().map(str::trim).collect();
-    for want in [
-        "request>headers>Cookie delete",
-        "request>headers>Authorization delete",
-        "resp_headers>Set-Cookie delete",
-        r#"request>uri regexp "^(/api/sales/apollo/numbers/)[^?]*|[?].*$" "$1""#,
-        r#"request>headers>Referer regexp "[?].*$""#,
-        r#"resp_headers>Location regexp "[?].*$""#,
-    ] {
-        assert!(lines.contains(&want), "the access log filter lacks: {want}");
-    }
-    // One filter per field: a second filter on the URI would replace this one.
+    let blocks: Vec<Vec<&str>> = caddy
+        .match_indices("format filter {")
+        .map(|(start, _)| {
+            let block = &caddy[start..start + caddy[start..].find("\n\t}").unwrap()];
+            block.lines().map(str::trim).collect()
+        })
+        .collect();
     assert_eq!(
-        lines
-            .iter()
-            .filter(|l| l.starts_with("request>uri "))
-            .count(),
-        1
+        blocks.len(),
+        2,
+        "Caddy's own log and the access log are both filtered"
+    );
+    for lines in &blocks {
+        for want in [
+            "request>headers>Cookie delete",
+            "request>headers>Authorization delete",
+            "resp_headers>Set-Cookie delete",
+            r#"request>uri regexp "^(/api/sales/apollo/numbers/)[^?]*|[?].*$" "$1""#,
+            r#"request>headers>Referer regexp "[?].*$""#,
+            r#"resp_headers>Location regexp "[?].*$""#,
+        ] {
+            assert!(lines.contains(&want), "a log filter lacks: {want}");
+        }
+        // One filter per field: a second filter on the URI would replace this one.
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.starts_with("request>uri "))
+                .count(),
+            1
+        );
+    }
+    // The global (default) log is the one filtered first: it is in the options block.
+    let options_end = caddy.find("\n}\n").unwrap();
+    assert!(
+        caddy[..options_end].contains("format filter {"),
+        "Caddy's own log (the global options) is not filtered"
     );
     // The path the regexp keeps is the route's own prefix.
     assert_eq!(
@@ -266,4 +283,62 @@ fn caddy_access_log_drops_query_strings_and_the_apollo_token() {
         "/api/sales/apollo/numbers/",
         "the Caddyfile's Apollo pattern must follow the route"
     );
+}
+
+/// Round 2, 6.7: what the API itself logs, not its configuration. Requests carrying a secret in
+/// the query string and in Apollo's webhook path go through the whole app under a DEBUG-level
+/// capture of its tracing output; the secret is never in it, and the masked path is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_query_string_or_apollo_token_in_the_api_log(pool: PgPool) {
+    let h = crate::common::harness(pool).await;
+    let admin = h.admin_user().await;
+    let session = h.session_for(admin).await;
+    let out = Captured::default();
+    let writer = out.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .flatten_event(true)
+        .with_current_span(true)
+        .with_span_list(true)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    for (method, uri, signed_in, body) in [
+        (Method::GET, "/api/sales/people?q=SECRETSEARCH", true, None),
+        (
+            Method::GET,
+            "/api/auth/google/callback?code=SECRETCODE&state=SECRETSTATE",
+            false,
+            None,
+        ),
+        (
+            Method::POST,
+            "/api/sales/apollo/numbers/SECRETAPOLLO",
+            false,
+            Some(json!({ "people": [] })),
+        ),
+        (
+            Method::POST,
+            "/api/sales/apollo/numbers/SECRETAPOLLO?u=SECRETQUERY",
+            false,
+            Some(json!({ "malformed": "SECRETBODY" })),
+        ),
+    ] {
+        let _ = h
+            .call(method, uri, signed_in.then_some(session.as_str()), body)
+            .await;
+    }
+
+    let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("/api/sales/apollo/numbers/{token}"),
+        "the Apollo requests were not logged (masked): {text}"
+    );
+    assert!(
+        text.contains("/api/sales/people"),
+        "the search was not logged: {text}"
+    );
+    assert!(!text.contains("SECRET"), "a secret in the API log: {text}");
 }

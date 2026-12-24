@@ -1,29 +1,42 @@
 # Runs the production Caddy (the pinned image, the real Caddyfile and the start command from
 # deploy/docker-compose.yml) in throwaway containers and checks, for real:
+#   0. `caddy validate` accepts the Caddyfile (what release.sh runs before it touches anything);
 #   1. APP_HOST=localhost with an EMPTY ACME_EMAIL starts and serves (FIN-B, item 6);
 #   2. a host that is not localhost with an empty ACME_EMAIL does NOT start, and says why;
 #   3. the access log never holds a cookie, an Authorization header or any query string (an OAuth
 #      code or state, an unsubscribe token or person (SEC-9), Exotel's key and the caller's number,
 #      a lead search; audit of 23 Dec, A12), nor a query string in the Referer, nor Apollo's
-#      webhook token in the path, while the path itself is logged.
+#      webhook token in the path, while the path itself is logged;
+#   4. no `Server` or `Via` header goes out, and the security headers do (round 2, 6.8);
+#   5. with the api upstream stopped (a release, a crash), Caddy answers 502 itself after its
+#      30 s wait, with the same headers, and NOTHING in the whole container log (its own error
+#      log included) holds a secret of those requests (round 2, 6.1).
 # Containers are named xp-check-caddy-* and removed at the end. Needs Docker; touches no stack.
+# Runs on Windows PowerShell 5.1 and on pwsh (CI's lint job, Linux).
 #
 #   powershell -File scripts/check-caddy.ps1 [-Port 15443]
+#   pwsh -NoProfile -File scripts/check-caddy.ps1
 param([int]$Port = 15443)
 $ErrorActionPreference = "Continue"
-$root = Resolve-Path (Join-Path $PSScriptRoot "..")
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $failures = New-Object System.Collections.Generic.List[string]
 function Fail([string]$m) { $failures.Add($m); Write-Host "FAIL: $m" }
+# $IsWindows does not exist in Windows PowerShell 5.1 (Desktop): that is Windows too.
+$onWindows = ($PSVersionTable.PSEdition -eq "Desktop") -or $IsWindows
+$curl = if ($onWindows) { "curl.exe" } else { "curl" }
+$nul = if ($onWindows) { "NUL" } else { "/dev/null" }
+$shell = if ($PSVersionTable.PSEdition -eq "Desktop") { "powershell" } else { "pwsh" }
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("xp-check-caddy-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $envFile = Join-Path $tmp "check.env"
-& powershell -File (Join-Path $PSScriptRoot "check-compose.ps1") -EmitEnv $envFile | Out-Null
-$json = docker compose -f (Join-Path $root "deploy\docker-compose.yml") --env-file $envFile config --format json | ConvertFrom-Json
+& $shell -NoProfile -File (Join-Path $PSScriptRoot "check-compose.ps1") -EmitEnv $envFile | Out-Null
+$composeFile = [System.IO.Path]::Combine($root, "deploy", "docker-compose.yml")
+$json = docker compose -f $composeFile --env-file $envFile config --format json | ConvertFrom-Json
 $image = $json.services.caddy.image
 $command = @($json.services.caddy.command)
 if (-not $command -or $command.Count -lt 3) { throw "the caddy service has no start command" }
-$caddyfile = Join-Path $root "deploy\Caddyfile"
+$caddyfile = [System.IO.Path]::Combine($root, "deploy", "Caddyfile")
 # The script text of `sh -c <script>`, mounted as a file: PowerShell 5.1 mangles quotes and line
 # breaks in a native command's arguments.
 $startFile = Join-Path $tmp "start.sh"
@@ -39,14 +52,32 @@ docker run -d --name xp-check-caddy-api --network $net --network-alias api $imag
 
 function Start-Caddy([string]$name, [string]$appHost, [string]$email, [int]$publish) {
   docker rm -f $name 2>$null | Out-Null
-  $args = @("run", "-d", "--name", $name, "-e", "APP_HOST=$appHost", "-e", "ACME_EMAIL=$email", "--network", $net,
+  $runArgs = @("run", "-d", "--name", $name, "-e", "APP_HOST=$appHost", "-e", "ACME_EMAIL=$email", "--network", $net,
     "-e", "ACME_CA=https://acme-v02.api.letsencrypt.org/directory",
     "-v", "${caddyfile}:/etc/caddy/Caddyfile:ro", "-v", "${startFile}:/start.sh:ro")
-  if ($publish) { $args += @("-p", "127.0.0.1:${publish}:443") }
-  $args += @($image, "sh", "/start.sh")
-  docker @args | Out-Null
+  if ($publish) { $runArgs += @("-p", "127.0.0.1:${publish}:443") }
+  $runArgs += @($image, "sh", "/start.sh")
+  docker @runArgs | Out-Null
 }
+# The response headers of one request (status line included), as one string.
+function Get-Head([string]$url) {
+  ((& $curl -sk -o $nul -D - --max-time 45 $url) -join "`n")
+}
+function Test-Headers([string]$what, [string]$head) {
+  if ($head -match "(?im)^server:") { Fail "$what has a Server header" }
+  if ($head -match "(?im)^via:") { Fail "$what has a Via header" }
+  if ($head -notmatch "(?im)^strict-transport-security:") { Fail "$what lacks Strict-Transport-Security" }
+  if ($head -notmatch "(?im)^x-content-type-options: *nosniff") { Fail "$what lacks X-Content-Type-Options" }
+}
+$secrets = @("SECRETCOOKIE", "SECRETBEARER", "SECRETCODE", "SECRETSTATE", "SECRETTOKEN", "SECRETPERSON",
+  "SECRETSETCOOKIE", "SECRETKEY", "SECRETCALLER", "SECRETSEARCH", "SECRETAPOLLO", "SECRETVERIFY")
 try {
+  # 0. What release.sh runs first.
+  $validate = (docker run --rm -e APP_HOST=localhost -e ACME_EMAIL=ops@example.com -v "${caddyfile}:/etc/caddy/Caddyfile:ro" `
+      $image caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1) -join "`n"
+  if ($LASTEXITCODE -ne 0) { Fail "caddy validate refuses the Caddyfile: $validate" }
+  else { Write-Host "ok: caddy validate accepts the Caddyfile" }
+
   # 1. localhost, empty email.
   $a = "xp-check-caddy-local"
   Start-Caddy $a "localhost" "" $Port
@@ -56,22 +87,21 @@ try {
     $state = docker inspect $a --format "{{.State.Running}}"
     if ($state -ne "true") { break }
     # The proxies behind it do not exist here: any answer from Caddy over TLS proves it is up.
-    $code = curl.exe -sk -o NUL -w "%{http_code}" --max-time 3 "https://localhost:$Port/probe"
+    $code = & $curl -sk -o $nul -w "%{http_code}" --max-time 3 "https://localhost:$Port/probe"
     if ($code -eq "200") { $served = $true }
   }
   if (-not $served) { Fail "localhost with an empty ACME_EMAIL did not start and serve: $(docker logs $a 2>&1 | Select-Object -Last 3)" }
   else { Write-Host "ok: localhost with an empty ACME_EMAIL serves (HTTP $code)" }
 
-  # 3. The log filter, on the same running Caddy.
   if ($served) {
-    $secrets = @("SECRETCOOKIE", "SECRETBEARER", "SECRETCODE", "SECRETSTATE", "SECRETTOKEN", "SECRETPERSON",
-      "SECRETSETCOOKIE", "SECRETKEY", "SECRETCALLER", "SECRETSEARCH", "SECRETAPOLLO", "SECRETVERIFY")
-    curl.exe -sk -o NUL --max-time 5 -H "Cookie: xp_session=SECRETCOOKIE" -H "Authorization: Bearer SECRETBEARER" `
+    # 3. The log filter, on the same running Caddy.
+    $before = $failures.Count
+    & $curl -sk -o $nul --max-time 5 -H "Cookie: xp_session=SECRETCOOKIE" -H "Authorization: Bearer SECRETBEARER" `
       -H "Referer: https://localhost:$Port/sales/people?q=SECRETSEARCH" `
       "https://localhost:$Port/api/auth/google/callback?code=SECRETCODE&state=SECRETSTATE&t=SECRETTOKEN&u=SECRETPERSON" | Out-Null
-    curl.exe -sk -o NUL --max-time 5 "https://localhost:$Port/api/hooks/calls/exotel/route?key=SECRETKEY&CallFrom=SECRETCALLER" | Out-Null
-    curl.exe -sk -o NUL --max-time 5 "https://localhost:$Port/api/hooks/whatsapp?hub.verify_token=SECRETVERIFY" | Out-Null
-    curl.exe -sk -o NUL --max-time 5 -X POST "https://localhost:$Port/api/sales/apollo/numbers/SECRETAPOLLO" | Out-Null
+    & $curl -sk -o $nul --max-time 5 "https://localhost:$Port/api/hooks/calls/exotel/route?key=SECRETKEY&CallFrom=SECRETCALLER" | Out-Null
+    & $curl -sk -o $nul --max-time 5 "https://localhost:$Port/api/hooks/whatsapp?hub.verify_token=SECRETVERIFY" | Out-Null
+    & $curl -sk -o $nul --max-time 5 -X POST "https://localhost:$Port/api/sales/apollo/numbers/SECRETAPOLLO" | Out-Null
     Start-Sleep -Seconds 1
     $log = (docker logs $a 2>&1) -join "`n"
     $lines = @($log -split "`n" | Where-Object { $_ -match "http\.log\.access" })
@@ -80,7 +110,47 @@ try {
     }
     foreach ($s in $secrets) { if ($log -match $s) { Fail "the container log holds $s" } }
     if ($log -match "xp_session") { Fail "the session cookie name or value is in the log" }
-    if (-not $failures.Count) { Write-Host "ok: the access log holds no cookie, authorization, query string or Apollo token" }
+    if ($failures.Count -eq $before) { Write-Host "ok: the access log holds no cookie, authorization, query string or Apollo token" }
+
+    # 4. Headers of a proxied answer (web and api stand-ins).
+    $before = $failures.Count
+    Test-Headers "a web page" (Get-Head "https://localhost:$Port/probe")
+    Test-Headers "an api answer" (Get-Head "https://localhost:$Port/api/health")
+    if ($failures.Count -eq $before) { Write-Host "ok: no Server or Via header; the security headers are there" }
+
+    # 5. The api upstream is gone: Caddy waits 30 s for it, then answers 502 itself and writes its
+    # own error log line (the whole request). The requests run side by side (one wait, not three).
+    $before = $failures.Count
+    docker stop xp-check-caddy-api | Out-Null
+    $since = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    $requests = @(
+      @("-H", "Cookie: xp_session=SECRETCOOKIE", "-H", "Authorization: Bearer SECRETBEARER",
+        "-H", "Referer: https://localhost:$Port/sales/people?q=SECRETSEARCH",
+        "https://localhost:$Port/api/auth/google/callback?code=SECRETCODE&state=SECRETSTATE&t=SECRETTOKEN&u=SECRETPERSON"),
+      @("https://localhost:$Port/api/hooks/calls/exotel/route?key=SECRETKEY&CallFrom=SECRETCALLER&hub.verify_token=SECRETVERIFY"),
+      @("-X", "POST", "https://localhost:$Port/api/sales/apollo/numbers/SECRETAPOLLO")
+    )
+    $jobs = foreach ($r in $requests) {
+      Start-Job -ScriptBlock {
+        param($c, $n, $rest)
+        ((& $c -sk -o $n -D - --max-time 60 @rest) -join "`n")
+      } -ArgumentList $curl, $nul, $r
+    }
+    $heads = @($jobs | Receive-Job -Wait -AutoRemoveJob)
+    if ($heads.Count -ne $requests.Count) { Fail "only $($heads.Count) of $($requests.Count) answers with the upstream stopped" }
+    foreach ($h in $heads) {
+      if ($h -notmatch "(?m)^HTTP/\S+ 502") { Fail "with the upstream stopped the answer was not a 502: $(($h -split "`n")[0])" }
+      Test-Headers "Caddy's own 502" $h
+    }
+    $log = (docker logs --since $since $a 2>&1) -join "`n"
+    $errors = @($log -split "`n" | Where-Object { $_ -match '"logger":"http\.log\.error' })
+    if (-not $errors) { Fail "no error-log line for the 502s (the case did not run): $($log.Substring(0, [Math]::Min(400, $log.Length)))" }
+    elseif (-not ($errors | Where-Object { $_ -match [regex]::Escape("apollo/numbers/") })) { Fail "the error log lost the path itself" }
+    # The whole log of the container, every logger, start to end.
+    $all = (docker logs $a 2>&1) -join "`n"
+    foreach ($s in $secrets) { if ($all -match $s) { Fail "with the upstream stopped, the container log holds $s" } }
+    if ($all -match "xp_session") { Fail "with the upstream stopped, the session cookie is in the log" }
+    if ($failures.Count -eq $before) { Write-Host "ok: Caddy's own 502 has the same headers, and its error log holds no secret" }
   }
 
   # 2. A real host, empty email: refused before Caddy starts.

@@ -27,12 +27,15 @@ an Admin deletes it).
 Server logs never hold notes, comment text, emails or phone numbers: Postgres runs with
 `log_error_verbosity=terse`, `log_min_error_statement=panic`, `log_statement=none` (no row
 values, no statement text), the API logs the request path and status only (with Apollo's
-webhook token masked as `{token}`), and Caddy logs no bodies, cookies or query strings: the query
-is cut from the request address, from the Referer and from a redirect's Location, and Apollo's
-token is cut off its path. Tests: `logs::no_note_or_body_in_logs`,
-`logs::postgres_logs_no_row_values`, `logs::caddy_access_log_drops_query_strings_and_the_apollo_token`,
-`ops::tests::the_apollo_token_is_masked_in_the_request_log`; on a machine with Docker,
-`scripts/check-caddy.ps1` proves it against the real Caddy.
+webhook token masked as `{token}`), and Caddy logs no bodies, cookies or query strings, in its
+access log and in its own log alike (errors, such as the 502 it answers itself while the API
+restarts, carry the whole request): the query is cut from the request address, from the Referer
+and from a redirect's Location, and Apollo's token is cut off its path. Tests:
+`logs::no_note_or_body_in_logs`, `logs::postgres_logs_no_row_values`,
+`logs::no_query_string_or_apollo_token_in_the_api_log` (what the API really writes, captured),
+`logs::caddy_logs_drop_query_strings_and_the_apollo_token` (both of Caddy's filters),
+`ops::tests::the_apollo_token_is_masked_in_the_request_log`; and `scripts/check-caddy.ps1`, which
+CI's lint job runs, proves it against the real Caddy, with the API running and with it stopped.
 
 **Until the audit fix of 23 Dec this was not so.** Caddy kept query strings, apart from the
 OAuth code and state and the unsubscribe token and person: the Exotel webhook key and callers'
@@ -40,7 +43,10 @@ numbers (`key`, `CallFrom`, `from`), Meta's `hub.verify_token` and lead searches
 filters) were in the access log, and Apollo's webhook token was in both logs' paths. The old
 lines live on in Docker's log files until the containers are recreated or the files rotate out;
 the steps to clear them and rotate the Exotel key are in `deploy.md`, "Access logs: after the
-23 Dec fix".
+23 Dec fix". **Until round 2 of that audit (24 Dec)** Caddy's own log was still unfiltered: each
+502 it answered itself (during a release, a crash, a wait of over 30 s) wrote the request's query
+string, Referer and Apollo token there; `deploy.md`, "Release of 24 Dec (audit round 2)", step 6,
+clears those lines.
 
 ## Who may do it
 
