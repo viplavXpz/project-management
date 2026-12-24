@@ -56,11 +56,12 @@ async fn tries(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>
         .ok_or(ApiError::Unprocessable("invalid_body"))?;
     let admin = owner_pool(&state).await?;
     // No last try either: the half-day rule would not count the next miss after a recent one.
-    let done = sqlx::query("update app.sales_people set tries = $2, last_try_at = null where id = $1")
-        .bind(person)
-        .bind(tries)
-        .execute(&admin)
-        .await?;
+    let done =
+        sqlx::query("update app.sales_people set tries = $2, last_try_at = null where id = $1")
+            .bind(person)
+            .bind(tries)
+            .execute(&admin)
+            .await?;
     if done.rows_affected() == 0 {
         return Err(ApiError::Unprocessable("no_person"));
     }
