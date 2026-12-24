@@ -237,6 +237,10 @@ test("the settings Save bar sits right on the phone's bottom bar; both can be pr
 	const saveBar = page.getByTestId('settings-save-bar');
 	const save = page.getByTestId('settings-save-bar-button');
 	await expect(save).toBeVisible();
+	// On a phone it sticks only while something has changed (UI round 2, no. 15): change a field.
+	const first = main(page).locator('input:visible:not([type=checkbox]):not([type=radio])').first();
+	await first.fill((await first.inputValue()) === '2' ? '3' : '2');
+	await expect(saveBar).toHaveAttribute('data-state', 'dirty');
 	// Its foot sticks while the form scrolls under it.
 	await page.evaluate(() => window.scrollTo(0, 0));
 	const bar = await box(bottomBar(page), 'the bottom bar');
@@ -542,6 +546,10 @@ test("the keyboard up during a call on a phone: the bottom bar hides; the call s
 	const typed = main(page).locator('input:visible:not([type=checkbox]):not([type=radio]), textarea:visible');
 	expect(await typed.count(), 'The day has fields to type in').toBeGreaterThan(0);
 	const field = page.locator(`[id="${await typed.last().getAttribute('id')}"]`);
+	// On a phone the Save bar sticks only while something has changed (UI round 2, no. 15).
+	const first = typed.first();
+	await first.fill((await first.inputValue()) === '2' ? '3' : '2');
+	await expect(page.getByTestId('settings-save-bar')).toHaveAttribute('data-state', 'dirty');
 	await field.click();
 	foot = await keyboardShows(page);
 	strip = await stripAtFoot(foot, 'Settings > The day');
