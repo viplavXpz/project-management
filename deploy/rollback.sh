@@ -17,7 +17,10 @@
 # named by XP_IMAGE_TAG in deploy/.env, so the refusal also says when that must be set to the target
 # FIRST (otherwise the restored database is migrated again by the release being undone). It also refuses a tag that
 # was never released here. After a failed release, `rollback.sh` alone returns to the last good
-# release. On success it records the rollback and sets XP_IMAGE_TAG in deploy/.env.
+# release. On success it records the rollback and sets XP_IMAGE_TAG in deploy/.env, and
+# XP_MIGRATE_DB_AHEAD=1: the database now holds migrations the target does not know, which its
+# `migrate` then accepts (a release from before 24 Dec 2026 does not know the switch: start its
+# services with `xp up -d --no-deps <service>`; docs/operations/deploy.md, section 5).
 # compose, releases_log and the helpers come from the sourced file.
 # shellcheck disable=SC2154,SC2034
 set -euo pipefail
@@ -133,7 +136,9 @@ end_waiting_shares ||
 target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"
 persist_tag "$target"
+persist_db_ahead 1
 say "rollback to $target done"
+say "start single services with: xp up -d --no-deps <service> (a plain 'xp up -d' runs $target's migrate first)"
 if [[ "$over_delays" == yes ]]; then
 	cat <<-NOTE
 

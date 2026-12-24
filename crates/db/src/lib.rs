@@ -104,7 +104,59 @@ use sqlx::migrate::{MigrateError, Migrator};
 /// Use with `#[sqlx::test(migrator = "db::MIGRATOR")]` from other crates.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+/// How long a migration waits for a lock before it gives up (round 2, 6.5). A migration that
+/// needs a table lock (`create policy`, `alter table`) queues behind a long reader, and every
+/// later query on that table queues behind the migration: the site stalls mid-deploy. With the
+/// limit the migration fails at once with `55P03` instead (its transaction is rolled back, so it
+/// is not recorded), and `deploy/release.sh` runs it again (bin/migrate exits 75).
+pub const MIGRATION_LOCK_TIMEOUT: &str = "3s";
+
 /// Apply all pending migrations. The pool must be connected as the schema owner (`xp_migrator`).
 pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
-    MIGRATOR.run(pool).await
+    migrate_with(pool, false).await
+}
+
+/// [`migrate`], with `lock_timeout` set for the migrator's session. `db_may_be_ahead`: the
+/// database may hold migrations this release does not know (it was rolled back or restored over
+/// a newer release: expand-contract lets this release run on that schema). They are then not
+/// an error; every migration this release knows is still checked and applied (round 2, 6.4).
+pub async fn migrate_with(pool: &PgPool, db_may_be_ahead: bool) -> Result<(), MigrateError> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query(&format!("set lock_timeout = '{MIGRATION_LOCK_TIMEOUT}'"))
+        .execute(&mut *conn)
+        .await?;
+    let result = if db_may_be_ahead {
+        let lenient = Migrator {
+            migrations: MIGRATOR.migrations.clone(),
+            ignore_missing: true,
+            locking: MIGRATOR.locking,
+            no_tx: MIGRATOR.no_tx,
+        };
+        lenient.run(&mut *conn).await
+    } else {
+        MIGRATOR.run(&mut *conn).await
+    };
+    // Not left behind on a pooled connection (bootstrap goes on with the pool). After a failure
+    // the session may still hold the migrator's advisory lock: it is closed instead.
+    if result.is_err()
+        || sqlx::query("reset lock_timeout")
+            .execute(&mut *conn)
+            .await
+            .is_err()
+    {
+        conn.close_on_drop();
+    }
+    result
+}
+
+/// Whether a migration failed because a lock was not granted within
+/// [`MIGRATION_LOCK_TIMEOUT`] (`55P03`, lock_not_available): safe to run again.
+pub fn is_lock_timeout(e: &MigrateError) -> bool {
+    match e {
+        MigrateError::Execute(err) | MigrateError::ExecuteMigration(err, _) => err
+            .as_database_error()
+            .and_then(|d| d.code())
+            .is_some_and(|c| c == "55P03"),
+        _ => false,
+    }
 }
