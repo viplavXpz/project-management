@@ -392,16 +392,6 @@ for (const size of SIZES) {
 			await page.waitForTimeout(300);
 			await w.view('needs-email-pill');
 		});
-		// "Call from my phone" (the way reps call now): the outcome form opens with the number.
-		await w.step('my-phone-call', async () => {
-			await w.go(`/sales/people/${world.detail.sales_person}?queue=today`);
-			await w.view('queue-bar');
-			await page.getByTestId('call-main').click();
-			await page.waitForTimeout(800);
-			await w.view('my-phone-call');
-			await w.shot('my-phone-call');
-			await page.keyboard.press('Escape');
-		});
 		await w.at('lead', `/sales/people/${world.detail.sales_person}`, async () => w.view('lead'));
 		await w.step('outcome', async () => {
 			await page.getByTestId('log-outcome').first().click();
@@ -488,6 +478,19 @@ for (const size of SIZES) {
 			await page.waitForTimeout(500);
 			await w.view('queue-list');
 			await page.keyboard.press('Escape');
+		});
+		// "Call from my phone" (the way reps call now), last: it leaves an unlogged call behind.
+		await w.step('my-phone-call', async () => {
+			await w.go(`/sales/people/${world.detail.sales_person}?queue=today`);
+			await w.view('queue-bar');
+			await page.getByTestId('call-main').click();
+			await page.waitForTimeout(800);
+			await w.view('my-phone-call');
+			await w.shot('my-phone-call');
+			await page.keyboard.press('Escape');
+			await page.waitForTimeout(400);
+			await w.go('/sales/today');
+			await w.view('today-unlogged');
 		});
 		w.done();
 	});
