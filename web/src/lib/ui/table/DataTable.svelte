@@ -248,7 +248,12 @@
 	const shown = $derived.by(() => {
 		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
 		const widths = fitWidths(
-			baseShown.map((s) => ({ kind: s.def.kind, width: !set.has(s.def.id) && emptyCol(s.def) ? s.def.minWidth : s.width, minWidth: s.def.minWidth, set: set.has(s.def.id), grow: s.def.grow })),
+			baseShown.map((s) => {
+				// Empty and not sized by the person: its heading's least width (the heading may wrap).
+				const empty = !set.has(s.def.id) && !s.def.alwaysShown && emptyCol(s.def);
+				const min = empty ? Math.min(s.def.minWidth, headerMin(s.def.label)) : s.def.minWidth;
+				return { kind: s.def.kind, width: empty ? min : s.width, minWidth: min, set: set.has(s.def.id), grow: s.def.grow };
+			}),
 			boxW,
 			fixedW
 		);
@@ -687,7 +692,7 @@
 			     says what it does; no pressed state on top of it (UX round 2, no. 6). -->
 			<button type="button" class="btn text pickbtn" onclick={() => pickMode(!picking)} data-testid="phone-select">{picking ? 'Done' : 'Select'}</button>
 		{/if}
-		<span class="barmenu">{@render menu?.()}</span>
+		{@render menu?.()}
 	</div>
 
 	{#if !phone && rows.items.length > 0}
@@ -1176,12 +1181,6 @@
 	.pickall {
 		margin-inline-end: auto;
 	}
-	.barmenu {
-		display: inline-flex;
-	}
-	.barmenu:empty {
-		display: none;
-	}
 	@media (max-width: 767px) {
 		.bar {
 			gap: var(--space-2);
@@ -1193,11 +1192,18 @@
 			flex: 1 1 calc(100% - var(--hit) - var(--space-2));
 			max-width: none;
 		}
-		.barmenu {
+		.bar > :global(.btn.icon) {
 			order: -1;
 		}
-		.pickbtn {
+		/* Four buttons share the second row: a little less padding each, and Select's words alone
+		   (still 44 px tall), so the view's name is not cut on a 390 px phone. */
+		.bar > :global(.btn:not(.icon)),
+		.bar :global(.switcher .btn) {
+			padding-inline: var(--space-3);
+		}
+		.bar > .pickbtn {
 			margin-left: auto;
+			padding-inline: 0;
 		}
 	}
 	.sentinel {

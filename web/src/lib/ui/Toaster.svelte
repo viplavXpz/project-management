@@ -20,10 +20,11 @@
 	let corner = $state<'centre' | 'left' | 'top'>('centre');
 	let stack = $state<HTMLElement>();
 	function measure() {
-		corner = toastCorner({
+		const where = toastCorner({
 			form: document.querySelector('[data-toast-clear]') !== null,
 			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
 		});
+		corner = where;
 		const bars = [...document.querySelectorAll<HTMLElement>(BARS)]
 			.map((el) => {
 				const r = el.getBoundingClientRect();
@@ -33,12 +34,16 @@
 		const c = stack?.getBoundingClientRect();
 		// What the phone's keyboard covers (published on <html> while it is up).
 		const cover = parseFloat(document.documentElement.style.getPropertyValue('--keyboard-cover')) || 0;
-		lift = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined, cover);
+		const up = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined, cover);
+		lift = up;
 		// The stack's box with no shift (it is measured where it stands now) and lifted as it will be.
 		if (c && toasts.length > 0) {
 			const rest = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-5')) || 20;
-			const bottom = corner === 'top' ? c.bottom : window.innerHeight - (lift > 0 ? lift : rest);
-			const column = { left: c.left - shift, right: c.right - shift, top: bottom - c.height, bottom };
+			const bottom = where === 'top' ? c.bottom : window.innerHeight - (up > 0 ? up : rest);
+			// The shift drawn now is read from the element (as its box is), never from the state: the
+			// effects that measure write it, and reading it there looped.
+			const drawn = parseFloat(stack!.style.getPropertyValue('--toast-shift')) || 0;
+			const column = { left: c.left - drawn, right: c.right - drawn, top: bottom - c.height, bottom };
 			const cards = [...document.querySelectorAll<HTMLElement>(BESIDE)]
 				.map((el) => el.getBoundingClientRect())
 				.filter((r) => r.height > 0 && r.width > 0)
@@ -57,7 +62,7 @@
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			for (const el of document.querySelectorAll<HTMLElement>(BARS)) sizes.observe(el);
+			for (const el of document.querySelectorAll<HTMLElement>(`${BARS}, ${BESIDE}`)) sizes.observe(el);
 			measure();
 		};
 		const added = new MutationObserver(watch);

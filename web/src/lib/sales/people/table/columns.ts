@@ -146,11 +146,11 @@ export function statusOptions(defs: StatusDef[], current?: string): Option[] {
 }
 
 /** The Status column's least width: its longest status name whole in its pill (UI round 2, no.
- *  11: "Discovery call …", "Fresh Unqualifi…"), at 7 px a letter plus the pill's and the cell's
+ *  11: "Discovery call …", "Fresh Unqualifi…"), at 6.6 px a letter plus the pill's and the cell's
  *  padding; never under 150. */
 export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): number {
 	const longest = defs.filter((d) => !d.hidden).reduce((n, d) => Math.max(n, d.label.trim().length), 0);
-	return Math.max(150, Math.ceil(longest * 7 + 48));
+	return Math.max(150, Math.ceil(longest * 6.6 + 40));
 }
 
 export const noteText = (row: PersonRow): string => {
@@ -199,12 +199,14 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 	const edit = (s: Spec): Def => base({ ...s, editable: ctx.editable });
 
 	const list: Def[] = [
-		edit({ id: 'name', label: 'Name', kind: 'text', width: 220, minWidth: 140, alwaysShown: true, defaultShown: true, grow: true }),
+		// A company's name runs longer than a person's: Company starts the wider of the two, so it
+		// gives up less when the table is tight (UI round 2, no. 11: "Brightleaf Appli…").
+		edit({ id: 'name', label: 'Name', kind: 'text', width: 200, minWidth: 120, alwaysShown: true, defaultShown: true, grow: true }),
 		edit({
 			id: 'company',
 			label: 'Company',
 			kind: 'text',
-			width: 230,
+			width: 260,
 			minWidth: 140,
 			defaultShown: true,
 			grow: true,
@@ -294,7 +296,8 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 				label: 'Rep',
 				kind: 'choice',
 				width: 160,
-				minWidth: 110,
+				// "Unassigned" whole (UI round 2, no. 11: "Unassign…").
+				minWidth: 130,
 				defaultShown: true,
 				editable: ctx.editable && ctx.canMove,
 				options: ctx.choices.owner,

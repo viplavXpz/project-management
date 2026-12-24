@@ -217,8 +217,9 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 	// over the bottom bar; Escape closes it and the focus goes back to Show.
 	await pill.click();
 	await card.getByTestId('needs-email-show').click();
-	const sheet = page.getByRole('dialog', { name: '2 leads need an email' });
-	await expect(sheet).toBeVisible();
+	// Named by its heading, which counts down as leads leave it.
+	await expect(page.getByRole('dialog', { name: '2 leads need an email' })).toBeVisible();
+	const sheet = page.getByRole('dialog');
 	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(2);
 	const box = (await sheet.boundingBox())!;
 	expect(box.x).toBeGreaterThanOrEqual(0);

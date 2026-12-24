@@ -269,7 +269,7 @@ describe('the bulk bar’s statuses (sdr #36, 23 Dec)', () => {
 describe('the Status column (UI round 2, no. 11)', () => {
 	it('is never narrower than its longest shown status name', () => {
 		const long = [def('FU', { label: 'Fresh Unqualified Lead' }), def('CB', { label: 'Call back' })];
-		expect(statusMinWidth(long)).toBe(Math.ceil(22 * 7 + 48));
+		expect(statusMinWidth(long)).toBe(Math.ceil(22 * 6.6 + 40));
 		expect(statusMinWidth([def('CB', { label: 'Call back' })])).toBe(150);
 		// A hidden status does not widen it.
 		expect(statusMinWidth([def('X', { label: 'A very long hidden status name here', hidden: true })])).toBe(150);
