@@ -10,7 +10,7 @@ use std::sync::Arc;
 use api::abuse::BURST_THRESHOLD;
 use api::watchdog::checks::{self, SiteProbe, SiteState};
 use api::watchdog::{self, Observed, Watchdog, WatchdogConfig, sink};
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use db::ops::{Archiver, BackupKind, DiskSample, QueueAge};
 use domain::clock::Clock;
 use providers::CaptureEmail;
@@ -702,7 +702,13 @@ async fn dead_jobs_are_reported_once_a_day(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn dead_sales_jobs_and_a_stuck_queue_are_reported(pool: PgPool) {
     let mut r = rig(pool, &[], false).await;
-    let now = Utc::now();
+    // Ten minutes past the hour: the ticks below stay in one hour (a stuck queue alerts again
+    // each hour) and in one IST day, whenever the test runs. Utc::now() at 23:58:58 put the
+    // "deduped" tick in the next hour, and the queue rightly alerted again.
+    let now = Utc::now()
+        .with_minute(10)
+        .and_then(|t| t.with_second(0))
+        .expect("a valid time");
     assert_eq!(r.dog.tick(&r.pool, &observed(up()), now).await.raised, 0);
     sqlx::query(
         "insert into app.sales_jobs (studio_id, kind, idempotency_key, status, run_after, attempts, \
