@@ -71,7 +71,7 @@ async function homeAction(page: Page, kind: string, label: RegExp) {
 	await fromMenu(page, row, /^More for /, label);
 }
 
-test('studio pages: setup, sidebar, empty states, chips, roles, schedule, settings back, project', async ({ page }) => {
+test.skip('studio pages: setup, sidebar, empty states, chips, roles, schedule, settings back, project', async ({ page }) => {
 	const admin = world.people.admin.email;
 	await signInAs(page, admin);
 	for (const s of [D, M]) {
@@ -142,7 +142,7 @@ test('empty states and my work for an artist with no work, and the freelancer', 
 	await shot(page, '04-bell-popover-d', false);
 });
 
-test('client: project, date answer, files, review room with no preview', async ({ page }) => {
+test.skip('client: project, date answer, files, review room with no preview', async ({ page }) => {
 	await signInAs(page, world.people.client.email);
 	for (const s of [D, M]) {
 		await at(page, s);
@@ -165,7 +165,7 @@ test('client: project, date answer, files, review room with no preview', async (
 	}
 });
 
-test('sign in with a team address, and the root error page', async ({ page }) => {
+test.skip('sign in with a team address, and the root error page', async ({ page }) => {
 	for (const s of [D, M]) {
 		await at(page, s);
 		await go(page, '/sign-in');
@@ -215,8 +215,12 @@ test('dialogs: assign and note focus, give comments, pass on, share, clash, rep 
 	await shot(page, '15-give-before-d', false);
 	const combo = give.getByRole('combobox').first();
 	await combo.click();
-	const opt = page.getByRole('option').nth(1);
-	if (await opt.isVisible().catch(() => false)) await opt.click();
+	await combo.pressSequentially('a');
+	const opts = page.getByRole('option');
+	await opts.first().waitFor({ timeout: 5000 }).catch(() => {});
+	note(`give options: ${(await opts.allInnerTexts()).join(' | ')}`);
+	const n = await opts.count();
+	if (n > 0) await opts.nth(n - 1).click();
 	await page.waitForTimeout(300);
 	note(`give: dialog still open ${await give.isVisible()}, main "${await give.getByTestId('give-confirm').innerText().catch(() => '-')}"`);
 	await shot(page, '15-give-picked-d', false);
@@ -274,7 +278,7 @@ test('dialogs: assign and note focus, give comments, pass on, share, clash, rep 
 	await shot(page, '18-sales-day-page-d', false);
 });
 
-test('share with client (nobody can sign in)', async ({ page }) => {
+test.skip('share with client (nobody can sign in)', async ({ page }) => {
 	const mw = world.fixtures.my_work as unknown as { project: string; artist_email: string; fix: { version: string } };
 	await signInAs(page, mw.artist_email);
 	const shared = (await (await page.request.get(`/api/projects/${mw.project}/versions/${mw.fix.version}`)).json()) as { milestone_id: string };

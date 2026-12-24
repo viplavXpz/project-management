@@ -82,7 +82,7 @@
 								onValueChange={(v) => (chosen[bar.key] = v)}
 							/>
 						</div>
-						<button type="button" class="btn quiet" aria-disabled={flow.saving !== null || !to} onclick={() => give(bar, to)} data-testid="give-job">
+						<button type="button" class="btn quiet" aria-disabled={flow.saving !== null} onclick={() => give(bar, to)} data-testid="give-job">
 							{#if to}Give to {people.find((p) => p.id === to)?.name.split(' ')[0] ?? 'them'}<span class="sr-only">: {bar.name}</span>{:else}Give<span class="sr-only"> {bar.name}</span>{/if}
 						</button>
 					</div>
