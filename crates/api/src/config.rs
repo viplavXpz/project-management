@@ -345,9 +345,32 @@ fn is_local_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
 
+/// What [`Config::startup_warnings`] says when Meta sends for real but its webhooks cannot be
+/// checked.
+pub const NO_WHATSAPP_APP_SECRET: &str = "WHATSAPP_APP_SECRET is not set: every WhatsApp webhook \
+     from Meta is refused, so STOP replies are never applied and replies never arrive. Set it to \
+     the Meta app's secret.";
+
 impl Config {
+    /// Read the environment. Settings that are allowed but leave something silently broken are
+    /// said loudly in the log ([`Config::startup_warnings`]); the server still starts.
     pub fn from_env() -> Result<Config, ConfigError> {
-        Self::from_lookup(|k| env::var(k).ok())
+        let config = Self::from_lookup(|k| env::var(k).ok())?;
+        for w in config.startup_warnings() {
+            tracing::error!("config: {w}");
+        }
+        Ok(config)
+    }
+
+    /// Allowed settings that leave something silently broken (round 2, 5.11). Never refused at
+    /// start: live would stop working if one were unset.
+    pub fn startup_warnings(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let meta = self.whatsapp_provider == WhatsAppProvider::Meta || self.notify_whatsapp_on;
+        if meta && self.whatsapp_app_secret.is_empty() {
+            out.push(NO_WHATSAPP_APP_SECRET);
+        }
+        out
     }
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config, ConfigError> {
@@ -696,6 +719,30 @@ mod tests {
             _ => Some("x".into()),
         });
         assert!(matches!(r, Err(ConfigError::Invalid("OTP_HMAC_SECRET", _))));
+    }
+
+    /// Round 2 (5.11): Meta sending for real without the app secret refuses every webhook in
+    /// silence; it is said at start, and the server still starts.
+    #[test]
+    fn a_missing_whatsapp_app_secret_is_said_at_start() {
+        let meta = [
+            ("WHATSAPP_PROVIDER", "meta"),
+            ("WHATSAPP_PHONE_NUMBER_ID", "123"),
+            ("WHATSAPP_OTP_TEMPLATE", "xp_sign_in_code"),
+        ];
+        let c = Config::from_lookup(lookup(&meta)).unwrap();
+        assert_eq!(c.startup_warnings(), vec![NO_WHATSAPP_APP_SECRET]);
+        let mut with_secret = meta.to_vec();
+        with_secret.push(("WHATSAPP_APP_SECRET", "meta-app-secret"));
+        let c = Config::from_lookup(lookup(&with_secret)).unwrap();
+        assert!(c.startup_warnings().is_empty());
+        // The fake sender needs no webhooks.
+        assert!(
+            Config::from_lookup(lookup(&[]))
+                .unwrap()
+                .startup_warnings()
+                .is_empty()
+        );
     }
 
     /// No wait at all only where the test endpoints are compiled in.

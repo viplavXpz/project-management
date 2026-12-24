@@ -822,3 +822,148 @@ async fn moving_without_a_calendar_event_keeps_the_guests(pool: PgPool) {
         "Google was never updated"
     );
 }
+
+/// Round 2 (5.5): moving sends Google's update to every guest, the client too. A lead who asked
+/// not to be contacted, or not to be emailed, is never sent one: the move is refused
+/// (`409 opted_out`) and Google is not asked. Cancelling stays allowed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_a_meeting_never_emails_a_lead_who_opted_out(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (_, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    let id = m["id"].as_str().unwrap().to_string();
+    for flag in ["email_opt_out", "do_not_contact"] {
+        g.set_person(anita, "email_opt_out = false, do_not_contact = false")
+            .await;
+        g.set_person(anita, &format!("{flag} = true")).await;
+        let res = g
+            .req(
+                Method::PATCH,
+                &format!("/api/sales/meetings/{id}"),
+                &s,
+                None,
+                Some(json!({ "at": at() + chrono::Duration::hours(1) })),
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::CONFLICT, "{flag}");
+        assert_eq!(body_json(res).await["code"], "opted_out", "{flag}");
+        assert_eq!(
+            g.cal.events()[0].updates_sent,
+            1,
+            "{flag}: Google not asked"
+        );
+        assert_eq!(g.cal.events()[0].event.start, at(), "{flag}");
+    }
+    let res = g
+        .req(
+            Method::DELETE,
+            &format!("/api/sales/meetings/{id}"),
+            &s,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
+/// Round 2 (5.6): the agenda written at booking stays on the invitation when the meeting moves.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_keeps_the_agenda_on_the_invitation(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "remarks": "Walk through the product film plan" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert!(
+        g.cal.events()[0]
+            .event
+            .description
+            .contains("Walk through the product film plan")
+    );
+    g.move_meeting(
+        &s,
+        m["id"].as_str().unwrap(),
+        at() + chrono::Duration::hours(1),
+    )
+    .await;
+    let e = &g.cal.events()[0];
+    assert_eq!(e.updates_sent, 2);
+    assert!(
+        e.event
+            .description
+            .contains("Walk through the product film plan"),
+        "{}",
+        e.event.description
+    );
+}
+
+/// Round 2 (5.9): Google made the event but its answer never came. The booking was reserved first
+/// with our own event id, so Book again gets Google's conflict and takes up that event: one event,
+/// one invitation, one meeting, and the portal can cancel it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn booking_again_after_a_lost_answer_never_makes_a_second_event(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.lose_next_answer();
+    let body = json!({ "person_id": anita, "at": at(), "minutes": 30 });
+    let (status, out) = g.book(&s, body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{out}");
+    assert_eq!(g.cal.events().len(), 1, "Google made it");
+    assert_eq!(g.count("select count(*) from app.sales_meetings").await, 1);
+    assert_eq!(g.person_row(anita).await, ("UNKNOWN".to_string(), None));
+    let (status, m) = g.book(&s, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    let events = g.cal.events();
+    assert_eq!(events.len(), 1, "no second event: {events:?}");
+    assert!(!events[0].cancelled);
+    assert_eq!(m["meet_url"], events[0].meet_url.as_str());
+    assert_eq!(g.count("select count(*) from app.sales_meetings").await, 1);
+    let event_id: Option<String> =
+        sqlx::query_scalar("select calendar_event_id from app.sales_meetings")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(event_id.as_deref(), Some(events[0].id.as_str()));
+    assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(at())));
+    let booked = g
+        .summaries(anita)
+        .await
+        .into_iter()
+        .filter(|l| l.starts_with("Meeting booked"))
+        .count();
+    assert_eq!(booked, 1);
+    // A booking that was not made at all (Google refused it) leaves nothing behind.
+    let res = g
+        .req(
+            Method::DELETE,
+            &format!("/api/sales/meetings/{}", m["id"].as_str().unwrap()),
+            &s,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert!(g.cal.events()[0].cancelled, "the portal can cancel it");
+    g.cal.refuse_next(403, "accessNotConfigured");
+    let (status, _) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at() + chrono::Duration::days(1), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        g.count("select count(*) from app.sales_meetings where state = 'booked'")
+            .await,
+        0
+    );
+}

@@ -10,8 +10,14 @@
 //! then on: the check stops instead of failing forever.
 //!
 //! Audit of 23 Dec:
-//! - A6: drafts (Gmail lists every saved draft as an added message, from the rep to the lead),
-//!   and mail in the trash or spam, are skipped: never "Email sent", never a reply.
+//! - A6: drafts (Gmail lists every saved draft as an added message, from the rep to the lead)
+//!   are skipped: never "Email sent", never a reply. Round 2 (5.1): only the rep's own mail in
+//!   the trash or spam is skipped; a lead's reply there is kept, its preview saying where it is
+//!   (it was lost for good, as "Not spam" is a label change). A draft sent from Gmail web, or
+//!   mail out of spam or the trash, is read again then (the history's label changes).
+//! - Round 2 (5.3): a message Gmail or the database refuses for good (unreadable, too large,
+//!   data Postgres cannot store) is skipped and logged, never retried for ever; a connected rep
+//!   with no successful check for [`LATE_AFTER_MINUTES`] raises an Admin alert.
 //! - A15: progress is saved as the check goes (every [`SAVE_EVERY`] messages), and one rep's
 //!   check reads at most [`MAX_MESSAGES_PER_CHECK`] messages from Gmail; the next check reads on
 //!   from where this one stopped; a run starts no rep after [`RUN_BUDGET`], and each run starts
@@ -56,6 +62,8 @@ pub const SAVE_EVERY: usize = 20;
 /// No rep's check starts after the periodic run has used this long (the job may run 5 minutes);
 /// the reps left wait for the next run, which starts with a different rep.
 pub const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// A connected rep's mailbox not checked successfully for this long raises an Admin alert.
+pub const LATE_AFTER_MINUTES: i64 = 60;
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
@@ -149,11 +157,66 @@ fn mailbox_check(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>
                 tracing::warn!(rep = %rep, "mailbox check failed: {e}");
             }
         }
+        // The periodic run says when a rep's check has not worked for an hour (one failing
+        // rep never fails the job while the others work).
+        if ctx.payload.get("user_id").is_none()
+            && let Err(e) = alert_late_checks(&state, ctx.studio, ctx.now).await
+        {
+            tracing::warn!("mailbox check: late checks not looked at: {e}");
+        }
         if failed > 0 && failed == tried {
             return Err(JobError::Retry(format!("{failed} mailbox checks failed")));
         }
         Ok(())
     })
+}
+
+/// The Admin alert for a connected rep whose mailbox has had no successful check for
+/// [`LATE_AFTER_MINUTES`] (or none since Connect): their leads' replies are not reaching the
+/// portal. One per rep every 6 hours (the alert's own dedupe); no name or address in it.
+pub fn late_check_alert(rep: UserId, app_origin: &str) -> notify::alerts::AdminAlert {
+    notify::alerts::AdminAlert {
+        kind: notify::alerts::AlertKind::QueueStuck,
+        dedupe_key: format!("mail_check_late:{rep}"),
+        title: "A rep's mail is not being read".into(),
+        detail: format!(
+            "One rep's mailbox has not been checked for over an hour, so replies from their \
+             leads are not showing in the portal. They can see when it was last checked in \
+             Settings > Email and calendar, and connect Google again there if asked. The person: \
+             {}/settings/people/{rep}",
+            app_origin.trim_end_matches('/')
+        ),
+    }
+}
+
+/// Raise [`late_check_alert`] for every connected rep with no successful check for
+/// [`LATE_AFTER_MINUTES`]. Returns how many were raised (a repeat within 6 hours is not).
+pub async fn alert_late_checks(
+    state: &AppState,
+    studio: StudioId,
+    now: DateTime<Utc>,
+) -> Result<usize, sqlx::Error> {
+    let origin = state.config.app_origin.clone();
+    with_system(&state.db, studio, async |c| {
+        let late: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "select g.user_id from app.sales_google_connections g \
+             where g.state = 'connected' and coalesce(g.checked_at, g.connected_at) < $1 \
+               and g.user_id in (select r.user_id from app.sales_reps(app.sales_studio_id()) r) \
+             order by g.user_id",
+        )
+        .bind(now - Duration::minutes(LATE_AFTER_MINUTES))
+        .fetch_all(&mut *c)
+        .await?;
+        let mut raised = 0;
+        for rep in late {
+            let a = late_check_alert(UserId(rep), &origin);
+            if notify::alerts::raise_in(c, Some(studio), &a, now).await? {
+                raised += 1;
+            }
+        }
+        Ok(raised)
+    })
+    .await
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -172,6 +235,9 @@ pub struct Checked {
     pub kept: usize,
     pub bounces: usize,
     pub fell_back: bool,
+    /// Messages refused for good (unreadable, too large, data the database cannot store):
+    /// skipped and logged, so the check reads on.
+    pub refused: usize,
 }
 
 /// Check one rep's mailbox now. A rep who is not connected (or must reconnect) is skipped.
@@ -252,6 +318,16 @@ pub async fn check_rep(
                 Ok(Read::Kept(n)) => checked.kept += n,
                 Ok(Read::Bounce) => checked.bounces += 1,
                 Ok(Read::Skipped) => {}
+                Err(ReadError::Refused(why)) => {
+                    // Never retried for ever: one bad message stopped the rep's check for good.
+                    tracing::warn!(
+                        rep = %rep,
+                        gmail_message = %id,
+                        reason = why,
+                        "mailbox check: a message was refused for good and skipped"
+                    );
+                    checked.refused += 1;
+                }
                 Err(ReadError::Revoked) => {
                     if let Some(mark) = done_mark {
                         save_marker(state, studio, rep, Some(mark.as_str())).await?;
@@ -305,25 +381,56 @@ enum Read {
     /// Kept for this many of the rep's people.
     Kept(usize),
     Bounce,
-    /// Not ours, gone, a draft, or in the trash or spam: nothing written.
+    /// Not ours, gone, a draft, or the rep's own mail in the trash or spam: nothing written.
     Skipped,
 }
 
 enum ReadError {
     /// Google no longer accepts the rep's token.
     Revoked,
+    /// This message can never be read or kept (the reason, for the log): skip it.
+    Refused(&'static str),
     Check(CheckError),
+}
+
+/// A database error no retry fixes: the message's own data (a data exception, class 22, such
+/// as text Postgres cannot store; or a check it fails).
+fn refused_for_good(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c.starts_with("22") || c == "23514")
 }
 
 impl From<sqlx::Error> for ReadError {
     fn from(e: sqlx::Error) -> Self {
+        if refused_for_good(&e) {
+            return ReadError::Refused("data the database cannot store");
+        }
         ReadError::Check(CheckError::Db(e))
     }
 }
 
-/// Should this message be read for the CRM at all? Not a draft, nor in the trash or spam (A6).
-pub fn worth_reading(m: &InMail) -> bool {
-    !m.is_unsent()
+/// Should this message be read for the CRM at all? Never a draft (A6); mail in the trash or
+/// spam only when it is not the rep's own (`from_rep`): a lead's reply there is still a reply
+/// (round 2, 5.1).
+pub fn worth_reading(m: &InMail, from_rep: bool) -> bool {
+    !m.is_draft() && !(from_rep && (m.is_spam() || m.is_trash()))
+}
+
+/// The Inbox preview of a lead's reply: where it is when not in the inbox.
+pub fn reply_preview(m: &InMail) -> String {
+    let text: String = if m.snippet.is_empty() {
+        m.body_text.chars().take(200).collect()
+    } else {
+        m.snippet.clone()
+    };
+    if m.is_spam() {
+        format!("(In your spam folder) {text}")
+    } else if m.is_trash() {
+        format!("(In your trash) {text}")
+    } else {
+        text
+    }
 }
 
 /// Fetch one message and keep it for the rep's people it concerns.
@@ -339,10 +446,14 @@ async fn read_one(
         Ok(m) => m,
         Err(MailError::NotFound) => return Ok(Read::Skipped),
         Err(MailError::Unauthorized) => return Err(ReadError::Revoked),
+        // Unreadable, or larger than we read: the same every time.
+        Err(MailError::Rejected(_) | MailError::TooLarge) => {
+            return Err(ReadError::Refused("gmail's answer could not be read"));
+        }
         Err(e) => return Err(ReadError::Check(CheckError::Mail(e))),
     };
-    if !worth_reading(&m) {
-        // A draft is not mail sent; spam and the trash are nobody's reply.
+    if m.is_draft() {
+        // A draft is not mail sent.
         return Ok(Read::Skipped);
     }
     let facts = facts_of(&m);
@@ -374,6 +485,10 @@ async fn read_one(
         // Not ours to keep: not written, not logged.
         return Ok(Read::Skipped);
     };
+    if !worth_reading(&m, rel.direction == Direction::Out) {
+        // The rep's own mail in the trash or spam was never sent to the lead.
+        return Ok(Read::Skipped);
+    }
     let mut kept = 0;
     for addr in &rel.people {
         let Some(person) = known.get(addr) else {
@@ -407,8 +522,12 @@ async fn fallback(
             .iter()
             .map(|a| format!("from:{a} OR to:{a}"))
             .collect();
-        // Drafts are found by a search too (A6); the trash and spam are left out by Gmail.
-        let q = format!("newer_than:14d -in:draft ({})", terms.join(" OR "));
+        // Drafts are found by a search too (A6). A lead's reply in spam or the trash is still a
+        // reply (round 2, 5.1): `in:anywhere` takes them in, the rep's own are skipped on read.
+        let q = format!(
+            "newer_than:14d in:anywhere -in:draft ({})",
+            terms.join(" OR ")
+        );
         for r in mailbox.search(token, &q, SEARCH_MAX_RESULTS).await? {
             if !ids.contains(&r.id) {
                 ids.push(r.id);
@@ -503,12 +622,7 @@ async fn keep(
             // A reply waits in the rep's Inbox (only replies after Connect: older ones were
             // the old tool's business).
             Direction::In if m.at > connected_at => {
-                let preview: String = if m.snippet.is_empty() {
-                    m.body_text.chars().take(200).collect()
-                } else {
-                    m.snippet.clone()
-                };
-                inbox::raise(c, person, Channel::Email, m.at, &preview).await?;
+                inbox::raise(c, person, Channel::Email, m.at, &reply_preview(m)).await?;
             }
             Direction::In => {}
             // Answered from Gmail itself: the email wait is over.
@@ -571,9 +685,10 @@ mod tests {
     }
 
     /// Audit of 23 Dec (A6): what Gmail lists after a rep started a reply and saved it, binned
-    /// one and had one marked as spam. Only the mail sent or received for real is read.
+    /// one and had one marked as spam. Only the mail sent or received for real is read; round 2
+    /// (5.1): a lead's reply in spam or the trash is still a reply.
     #[test]
-    fn drafts_trash_and_spam_are_never_read() {
+    fn drafts_and_the_reps_own_trash_and_spam_are_never_read() {
         let listed = [
             mail("sent", &["SENT"]),
             mail("draft", &["DRAFT"]),
@@ -583,11 +698,34 @@ mod tests {
             mail("reply", &["INBOX", "UNREAD", "CATEGORY_PERSONAL"]),
             mail("no-labels", &[]),
         ];
-        let read: Vec<&str> = listed
+        let mine: Vec<&str> = listed
             .iter()
-            .filter(|m| worth_reading(m))
+            .filter(|m| worth_reading(m, true))
             .map(|m| m.id.as_str())
             .collect();
-        assert_eq!(read, vec!["sent", "reply", "no-labels"]);
+        assert_eq!(mine, vec!["sent", "reply", "no-labels"]);
+        let theirs: Vec<&str> = listed
+            .iter()
+            .filter(|m| worth_reading(m, false))
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(theirs, vec!["sent", "binned", "spam", "reply", "no-labels"]);
+    }
+
+    #[test]
+    fn a_reply_in_spam_says_so_in_its_preview() {
+        let mut m = mail("spam", &["SPAM", "UNREAD"]);
+        m.snippet = "Yes, let's talk".into();
+        assert_eq!(reply_preview(&m), "(In your spam folder) Yes, let's talk");
+        m.labels = vec!["TRASH".into()];
+        assert_eq!(reply_preview(&m), "(In your trash) Yes, let's talk");
+        m.labels = vec!["INBOX".into()];
+        assert_eq!(reply_preview(&m), "Yes, let's talk");
+    }
+
+    #[test]
+    fn only_the_messages_own_data_is_refused_for_good() {
+        assert!(!refused_for_good(&sqlx::Error::PoolTimedOut));
+        assert!(!refused_for_good(&sqlx::Error::RowNotFound));
     }
 }

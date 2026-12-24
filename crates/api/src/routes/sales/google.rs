@@ -122,6 +122,9 @@ pub struct GoogleStatus {
     pub state: String,
     /// The connected Google address.
     pub email: Option<String>,
+    /// When the mailbox was last checked successfully (round 2, 5.3); none yet just after
+    /// Connect. More than an hour ago means replies are not reaching the portal.
+    pub checked_at: Option<DateTime<Utc>>,
 }
 
 /// One consent attempt: its `state`, the rep who started it, when it dies, and the sales page
@@ -243,6 +246,7 @@ async fn status(
         return Ok(axum::Json(GoogleStatus {
             state: "not_set_up".into(),
             email: None,
+            checked_at: None,
         }));
     }
     let me = user.0.user_id;
@@ -251,10 +255,12 @@ async fn status(
         None => GoogleStatus {
             state: "not_connected".into(),
             email: None,
+            checked_at: None,
         },
         Some(r) => GoogleStatus {
             state: r.state.clone(),
             email: Some(r.email),
+            checked_at: r.checked_at,
         },
     }))
 }
@@ -775,6 +781,7 @@ async fn email_view(
                 Some(r) => r.state.clone(),
             },
             email: row.as_ref().map(|r| r.email.clone()),
+            checked_at: row.as_ref().and_then(|r| r.checked_at),
         };
         Ok::<_, ApiError>(EmailView {
             can_send: why_not.is_none(),
@@ -1291,7 +1298,7 @@ async fn send_and_record(
             threads::upsert_thread(c, studio, person, me, &sent.thread_id, &out.subject, now)
                 .await?;
         let snippet: String = links::plain_text(&out.body).chars().take(200).collect();
-        let msg = threads::insert_message(
+        let inserted = threads::insert_message(
             c,
             studio,
             thread,
@@ -1307,24 +1314,70 @@ async fn send_and_record(
                 has_attachments: !mail.attachments.is_empty(),
             },
         )
-        .await?
-        .ok_or(ApiError::Internal("sent message already stored"))?;
+        .await?;
         let mut data = out.data.clone();
         data["thread_id"] = json!(thread);
-        timeline::add(
-            c,
-            studio,
-            &NewEntry {
-                person,
-                at: now,
-                actor: Some(me),
-                kind: EntryKind::Email,
-                summary: out.summary.clone(),
-                data,
-                ref_id: Some(msg),
-            },
-        )
-        .await?;
+        let msg = match inserted {
+            Some(msg) => {
+                timeline::add(
+                    c,
+                    studio,
+                    &NewEntry {
+                        person,
+                        at: now,
+                        actor: Some(me),
+                        kind: EntryKind::Email,
+                        summary: out.summary.clone(),
+                        data,
+                        ref_id: Some(msg),
+                    },
+                )
+                .await?;
+                msg
+            }
+            // The mailbox check kept it first (round 2, 5.7): it was sent, so this is a
+            // success. Its entry becomes the portal's (who sent it, and the template); the
+            // other writes go on.
+            None => {
+                let msg: Uuid = sqlx::query_scalar(
+                    "select id from app.sales_email_messages \
+                     where thread_id = $1 and gmail_message_id = $2",
+                )
+                .bind(thread)
+                .bind(&sent.id)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or(ApiError::Internal("sent message kept elsewhere"))?;
+                let n = sqlx::query(
+                    "update app.sales_timeline set actor_id = $2, summary = $3, data = $4 \
+                     where ref_id = $1 and kind = 'email'",
+                )
+                .bind(msg)
+                .bind(me.as_uuid())
+                .bind(&out.summary)
+                .bind(&data)
+                .execute(&mut *c)
+                .await?
+                .rows_affected();
+                if n == 0 {
+                    timeline::add(
+                        c,
+                        studio,
+                        &NewEntry {
+                            person,
+                            at: now,
+                            actor: Some(me),
+                            kind: EntryKind::Email,
+                            summary: out.summary.clone(),
+                            data,
+                            ref_id: Some(msg),
+                        },
+                    )
+                    .await?;
+                }
+                msg
+            }
+        };
         inbox::clear(c, person, Channel::Email, now).await?;
         let zone = rep_zone(c, me).await?;
         let today = now
@@ -2225,6 +2278,39 @@ fn event_for(
         time_zone: zone.to_string(),
         attendees,
         request_id: Uuid::now_v7().to_string(),
+        id: None,
+    }
+}
+
+/// A new event id of our own: lower-case hex, within Google's alphabet (`a`-`v`, `0`-`9`).
+fn own_event_id() -> String {
+    Uuid::now_v7().simple().to_string()
+}
+
+/// The booking reserved before Google is asked (round 2, 5.9): the meeting row with our own
+/// event id, so an answer that never came cannot leave an event the portal does not know.
+struct Reserved {
+    meeting: Uuid,
+    event_id: String,
+    /// Left by an earlier try whose answer never came: kept when this try fails too.
+    earlier: bool,
+}
+
+/// Take back a reservation that surely made nothing at Google (logged on failure).
+async fn drop_reservation(state: &AppState, me: UserId, r: &Reserved) {
+    if r.earlier {
+        return;
+    }
+    let gone = with_user(&state.db, me, async |c| {
+        sqlx::query("delete from app.sales_meetings where id = $1 and state = 'booked'")
+            .bind(r.meeting)
+            .execute(&mut *c)
+            .await
+            .map(|_| ())
+    })
+    .await;
+    if let Err(e) = gone {
+        tracing::warn!(reason = %e, "could not take back a meeting that was not booked");
     }
 }
 
@@ -2292,6 +2378,7 @@ async fn book_meeting(
         reps: Vec<RepRef>,
         /// The address sent with the booking, to save to the lead once Google has the event.
         save_email: Option<String>,
+        reserved: Reserved,
     }
     enum Pre {
         Refuse(&'static str),
@@ -2337,12 +2424,65 @@ async fn book_meeting(
             }
         }
         // One meeting coming with this rep at a time: a second is moved, not booked (review of
-        // 17 Dec: Book meeting made a second Google event).
-        if meetings::has_upcoming(c, person_id, me, now).await? {
+        // 17 Dec: Book meeting made a second Google event). A booking whose answer from Google
+        // never came (no "Meeting booked" on the lead) is this one, tried again: its own event
+        // id goes again, so Google refuses a second event (round 2, 5.9).
+        let coming: Vec<(Uuid, Option<String>, bool)> = sqlx::query_as(
+            "select m.id, m.calendar_event_id, exists (select 1 from app.sales_timeline t \
+               where t.ref_id = m.id and t.kind = 'meeting') \
+             from app.sales_meetings m \
+             where m.person_id = $1 and m.rep_id = $2 and m.state = 'booked' and m.at > $3 \
+             order by m.at, m.id",
+        )
+        .bind(person_id.as_uuid())
+        .bind(me.as_uuid())
+        .bind(now)
+        .fetch_all(&mut *c)
+        .await?;
+        let earlier = coming.iter().find_map(|(id, ev, done)| match ev {
+            Some(ev) if !done => Some((*id, ev.clone())),
+            _ => None,
+        });
+        if coming.iter().any(|(_, ev, done)| *done || ev.is_none()) {
             return Ok(Pre::Refuse("already_booked"));
         }
         let (_, my_name) = connections::me(c, me).await?;
         let zone = rep_zone(c, me).await?;
+        let reserved = match earlier {
+            Some((meeting, event_id)) => {
+                meetings::move_to(c, meeting, body.at, body.minutes, &attendees)
+                    .await?
+                    .ok_or(ApiError::NotFound)?;
+                Reserved {
+                    meeting,
+                    event_id,
+                    earlier: true,
+                }
+            }
+            None => {
+                let event_id = own_event_id();
+                let m = meetings::create(
+                    c,
+                    &meetings::NewMeeting {
+                        studio: StudioId(person.studio_id),
+                        person: person_id,
+                        rep: me,
+                        at: body.at,
+                        minutes: body.minutes,
+                        attendees: &attendees,
+                        meet_url: None,
+                        calendar_event_id: Some(&event_id),
+                        now,
+                    },
+                )
+                .await?;
+                Reserved {
+                    meeting: m.id,
+                    event_id,
+                    earlier: false,
+                }
+            }
+        };
         Ok::<_, ApiError>(Pre::Go(Box::new(Booking {
             person,
             company,
@@ -2351,6 +2491,7 @@ async fn book_meeting(
             zone,
             reps,
             save_email,
+            reserved,
         })))
     })
     .await?;
@@ -2362,6 +2503,7 @@ async fn book_meeting(
         zone,
         reps,
         save_email,
+        reserved,
     } = match pre {
         Pre::Refuse(code) => return Ok(refused(code)),
         Pre::Go(x) => *x,
@@ -2382,11 +2524,20 @@ async fn book_meeting(
     };
     let token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
-        Err(GoogleAuthError::Db(e)) => return Err(e.into()),
-        Err(GoogleAuthError::Unavailable(_)) => return Ok(unavailable()),
-        Err(e) => return Ok(refused(e.code())),
+        Err(GoogleAuthError::Db(e)) => {
+            drop_reservation(&state, me, &reserved).await;
+            return Err(e.into());
+        }
+        Err(GoogleAuthError::Unavailable(_)) => {
+            drop_reservation(&state, me, &reserved).await;
+            return Ok(unavailable());
+        }
+        Err(e) => {
+            drop_reservation(&state, me, &reserved).await;
+            return Ok(refused(e.code()));
+        }
     };
-    let ev = event_for(
+    let mut ev = event_for(
         &person,
         company.as_ref(),
         body.at,
@@ -2395,9 +2546,36 @@ async fn book_meeting(
         attendees.clone(),
         remarks.as_deref(),
     );
-    let made = match state.sales.google.calendar.create(&token, &ev).await {
+    // Our own id, and one Meet link however often it is tried.
+    ev.id = Some(reserved.event_id.clone());
+    ev.request_id = reserved.event_id.clone();
+    let cal = &state.sales.google.calendar;
+    let made = match cal.create(&token, &ev).await {
         Ok(m) => m,
+        // An earlier try made it and its answer was lost: bring the event to this booking (an
+        // update, not a second invitation) and read its Meet link.
+        Err(CalError::Rejected {
+            status: providers::gcal::DUPLICATE_ID,
+            ..
+        }) => {
+            let again = match cal.update(&token, &reserved.event_id, &ev).await {
+                Ok(()) => cal.get(&token, &reserved.event_id).await,
+                Err(e) => Err(e),
+            };
+            match again {
+                Ok(m) => m,
+                Err(CalError::Unauthorized) => {
+                    mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
+                    return Ok(refused("needs_reconnect"));
+                }
+                Err(e) => {
+                    tracing::warn!(reason = %e, "meeting booking failed");
+                    return Ok(unavailable());
+                }
+            }
+        }
         Err(CalError::Unauthorized) => {
+            drop_reservation(&state, me, &reserved).await;
             mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
             return Ok(refused("needs_reconnect"));
         }
@@ -2405,10 +2583,18 @@ async fn book_meeting(
         // its own words, not "something went wrong" (CRM feedback, 14 Dec).
         Err(e @ CalError::Rejected { status: 403, .. }) => {
             tracing::warn!(reason = %e, "meeting booking failed");
+            drop_reservation(&state, me, &reserved).await;
             return Ok(refused("calendar_refused"));
+        }
+        // No answer after sending: Google may have made it. The reservation stays (on the lead's
+        // meetings, so it can be cancelled), and Book again takes it up with the same id.
+        Err(e @ CalError::Unavailable(_)) if !e.surely_not_done() => {
+            tracing::warn!(reason = %e, "meeting booking got no answer");
+            return Ok(unavailable());
         }
         Err(e) => {
             tracing::warn!(reason = %e, "meeting booking failed");
+            drop_reservation(&state, me, &reserved).await;
             return Ok(unavailable());
         }
     };
@@ -2441,21 +2627,15 @@ async fn book_meeting(
                 }
             })?;
         }
-        let m = meetings::create(
-            c,
-            &meetings::NewMeeting {
-                studio,
-                person: person_id,
-                rep: me,
-                at: body.at,
-                minutes: body.minutes,
-                attendees: &attendees,
-                meet_url: made.meet_url.as_deref(),
-                calendar_event_id: Some(&made.id),
-                now,
-            },
-        )
-        .await?;
+        // The reserved booking, now with Google's Meet link.
+        sqlx::query("update app.sales_meetings set meet_url = $2 where id = $1")
+            .bind(reserved.meeting)
+            .bind(made.meet_url.as_deref())
+            .execute(&mut *c)
+            .await?;
+        let m = meetings::move_to(c, reserved.meeting, body.at, body.minutes, &attendees)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         people::set_status(
             c,
             me,
@@ -2502,7 +2682,18 @@ async fn book_meeting(
     })
     .await;
     // Google made the event but the portal could not keep the meeting: take the event back, so
-    // "not booked" is true.
+    // "not booked" is true, and the reservation with it.
+    if saved.is_err() {
+        drop_reservation(
+            &state,
+            me,
+            &Reserved {
+                earlier: false,
+                ..reserved
+            },
+        )
+        .await;
+    }
     let (row, due) =
         cancel_if_failed(saved, &*state.sales.google.calendar, &token, &made.id).await?;
     Ok((
@@ -2606,7 +2797,8 @@ async fn my_meeting(
 }
 
 /// `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
-/// calendar event (and its invitations) and the person's meeting time follow.
+/// calendar event (and its invitations, with the agenda) and the person's meeting time follow.
+/// `409 opted_out` when the lead asked not to be contacted or emailed (Google would email them).
 #[utoipa::path(
     patch, path = "/api/sales/meetings/{id}", tag = "sales",
     security(("session" = [])),
@@ -2636,6 +2828,11 @@ async fn move_meeting(
     if at <= now {
         return Err(ApiError::Unprocessable("in_the_past"));
     }
+    // Moving sends Google's update to every guest, the client too: a lead who asked not to be
+    // contacted, or not to be emailed, gets nothing (round 2, 5.5). Cancelling stays allowed.
+    if person.do_not_contact || person.email_opt_out {
+        return Ok(refused("opted_out"));
+    }
     let token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
@@ -2664,6 +2861,7 @@ async fn move_meeting(
     // to update (none, or deleted there), so the meeting never claims an invitation not sent.
     let mut sent = false;
     if let Some(event) = &m.calendar_event_id {
+        // The agenda stays on the invitation (round 2, 5.6: a move erased it).
         let ev = event_for(
             &person,
             company.as_ref(),
@@ -2671,7 +2869,7 @@ async fn move_meeting(
             minutes,
             &zone,
             wanted.clone(),
-            None,
+            person.meeting_remarks.as_deref(),
         );
         match state.sales.google.calendar.update(&token, event, &ev).await {
             Ok(()) => sent = true,
@@ -2897,6 +3095,7 @@ mod tests {
             time_zone: "Asia/Kolkata".into(),
             attendees: vec![],
             request_id: "r1".into(),
+            id: None,
         }
     }
 

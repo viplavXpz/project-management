@@ -726,24 +726,29 @@ async fn a_lead_with_a_number_is_never_in_a_phones_call(pool: PgPool) {
     assert_eq!(seen.len(), 18);
 }
 
+/// Apollo may have done it (a timeout after sending): never sent again, never paid twice. Round
+/// 2 (5.10): two batches in a row with no answer stop the press, so it does not claim (and
+/// lose) every batch while Apollo is down; the leads not yet sent are free again.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_unanswered_call_is_never_sent_again(pool: PgPool) {
     let f = fake();
     let (l, import) = imported(pool, &f).await;
-    // Apollo may have done it (a timeout after sending): never pay twice.
     f.fail_with(ApolloError::Unanswered("timed out".into()));
     let (_, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
     l.run_jobs().await;
     l.run_jobs().await;
-    let asked: Vec<String> = f
-        .match_requests()
-        .into_iter()
-        .flat_map(|(_, ids)| ids)
-        .collect();
+    let requests = f.match_requests();
+    assert_eq!(
+        requests.len(),
+        api::sales_jobs::apollo::UNANSWERED_STOP,
+        "{requests:?}"
+    );
+    let asked: Vec<String> = requests.into_iter().flat_map(|(_, ids)| ids).collect();
     let mut unique = asked.clone();
     unique.sort();
     unique.dedup();
-    assert_eq!((asked.len(), unique.len()), (18, 18), "{asked:?}");
+    assert_eq!(asked.len(), unique.len(), "{asked:?}");
+    assert!(asked.len() < 18, "the third batch never went: {asked:?}");
     let (_, v) = l
         .get(
             &format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()),
@@ -751,12 +756,15 @@ async fn an_unanswered_call_is_never_sent_again(pool: PgPool) {
         )
         .await;
     assert_eq!(
-        (v["state"].as_str(), v["done"].as_i64()),
-        (Some("done"), Some(18)),
+        (v["state"].as_str(), v["stop_reason"].as_str()),
+        (Some("stopped"), Some("failed")),
         "{v}"
     );
-    // Its numbers may still come: the leads wait.
-    assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
+    // The numbers of what went may still come: those leads wait.
+    let first = &asked[0];
+    if f.match_requests()[0].0 {
+        assert_eq!(number_line(&l, &l.lead, first).await, "waiting");
+    }
 }
 
 /// Apollo matches `details[].id` as a *person* id: the press sends the person id an import kept,

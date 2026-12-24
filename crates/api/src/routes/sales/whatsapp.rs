@@ -39,7 +39,6 @@ use domain::sales::timeline::{EntryKind, NewEntry};
 use providers::{ProviderError, whatsapp::TemplateParam};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use storage::Disposition;
 use uuid::Uuid;
 
 use super::SalesUser;
@@ -782,14 +781,18 @@ async fn media(
     let Some(a) = row.filter(|a| a.kind == "whatsapp_media") else {
         return Err(ApiError::NotFound);
     };
+    // Only common pictures, PDF, sound and mp4 open in the browser, with their own type; anything
+    // else a lead sends (HTML, SVG, ...) is a download, never a page of the CRM (round 2, 5.12).
+    let (content_type, disposition) =
+        crate::sales_jobs::whatsapp::served_as(&a.content_type, &a.file_name);
     let signed = state
         .storage
         .presign_get(
             &a.object_key,
             std::time::Duration::from_secs(300),
             state.clock.now(),
-            &a.content_type,
-            Disposition::Inline,
+            &content_type,
+            disposition,
         )
         .await?;
     Ok(Redirect::temporary(&signed.url).into_response())

@@ -30,8 +30,9 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// An upload of a few tens of megabytes from a small server.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-/// History pages read in one check (500 changes each).
-const MAX_HISTORY_PAGES: usize = 10;
+/// History pages read in one check (500 changes each). More waiting: the next check reads on
+/// from the last record read (round 2, 5.4).
+pub const MAX_HISTORY_PAGES: usize = 10;
 
 /// A file sent with a mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,16 +102,35 @@ pub struct InMail {
     pub labels: Vec<String>,
 }
 
-/// Labels of a message that was never sent or received for real: a draft (Gmail lists every
-/// saved draft as an added message, from the rep to the lead), or mail in the trash or spam.
+/// Labels a message is read again for when they come off it: a draft that was sent, mail moved
+/// out of spam ("Not spam") or back from the trash. History lists those as a label change, not
+/// as an added message (round 2, 5.1 and 5.2).
 pub const UNSENT_LABELS: [&str; 3] = ["DRAFT", "TRASH", "SPAM"];
 
 impl InMail {
-    /// A draft, or in the trash or spam ([`UNSENT_LABELS`]): never "Email sent", never a reply.
+    fn has_label(&self, label: &str) -> bool {
+        self.labels.iter().any(|l| l.eq_ignore_ascii_case(label))
+    }
+
+    /// A draft (Gmail lists every saved draft as an added message, from the rep to the lead):
+    /// never "Email sent", never a reply.
+    pub fn is_draft(&self) -> bool {
+        self.has_label("DRAFT")
+    }
+
+    /// In the spam folder.
+    pub fn is_spam(&self) -> bool {
+        self.has_label("SPAM")
+    }
+
+    /// In the trash.
+    pub fn is_trash(&self) -> bool {
+        self.has_label("TRASH")
+    }
+
+    /// A draft, or in the trash or spam ([`UNSENT_LABELS`]).
     pub fn is_unsent(&self) -> bool {
-        self.labels
-            .iter()
-            .any(|l| UNSENT_LABELS.iter().any(|u| l.eq_ignore_ascii_case(u)))
+        self.is_draft() || self.is_spam() || self.is_trash()
     }
 }
 
@@ -137,6 +157,15 @@ pub enum MailError {
     /// The message is larger than Gmail takes (`413`).
     #[error("gmail refused the message as too large")]
     TooLarge,
+}
+
+impl MailError {
+    /// Gmail surely did nothing: the connection never opened, or it said "too many requests".
+    /// Any other failure to answer may come after Gmail did it (a send that went out), so a
+    /// send is not tried again then (round 2, 5.8).
+    pub fn surely_not_done(&self) -> bool {
+        matches!(self, MailError::Unavailable(r) if r == "connect" || r == "status 429")
+    }
 }
 
 #[async_trait]
@@ -404,16 +433,27 @@ fn html_to_text(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Read Gmail's `format=full` answer.
+/// Text without NUL: Postgres cannot store it, and one such message stopped a rep's mail check
+/// for good (round 2, 5.3).
+fn no_nul(s: &str) -> String {
+    s.replace('\0', "")
+}
+
+/// Read Gmail's `format=full` answer. NUL never survives into a field.
 pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
     let m: FullMessage = serde_json::from_slice(body)
         .map_err(|_| MailError::Rejected("unreadable message".into()))?;
+    let headers: Vec<(String, String)> = m
+        .payload
+        .headers
+        .iter()
+        .map(|h| (h.name.clone(), no_nul(&h.value)))
+        .collect();
     let header = |name: &str| {
-        m.payload
-            .headers
+        headers
             .iter()
-            .find(|h| h.name.eq_ignore_ascii_case(name))
-            .map(|h| h.value.as_str())
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     };
     let from = header("From").unwrap_or_default();
     let at = m
@@ -424,6 +464,7 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
         .unwrap_or_else(|| Utc.timestamp_opt(0, 0).unwrap());
     let body_text = find_text(&m.payload, "text/plain")
         .or_else(|| find_text(&m.payload, "text/html").map(|h| html_to_text(&h)))
+        .map(|t| no_nul(&t))
         .unwrap_or_default();
     Ok(InMail {
         id: m.id.clone(),
@@ -434,7 +475,7 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
         cc: parse_addresses(header("Cc").unwrap_or_default()),
         subject: header("Subject").unwrap_or_default().to_string(),
         at,
-        snippet: m.snippet.clone(),
+        snippet: no_nul(&m.snippet),
         body_text,
         has_attachments: has_files(&m.payload),
         rfc_message_id: header("Message-ID")
@@ -452,23 +493,34 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
 
 pub struct HttpGmail {
     http: reqwest::Client,
+    api: String,
+    upload_api: String,
 }
 
 impl HttpGmail {
     pub fn new() -> Result<Self, MailError> {
+        Self::with_base(API, UPLOAD_API)
+    }
+
+    /// Other addresses for [`API`] and [`UPLOAD_API`] (a local stub in tests).
+    pub fn with_base(api: &str, upload_api: &str) -> Result<Self, MailError> {
         let http = reqwest::Client::builder()
             .timeout(HTTP_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| MailError::Unavailable("client".into()))?;
-        Ok(Self { http })
+        Ok(Self {
+            http,
+            api: api.trim_end_matches('/').to_string(),
+            upload_api: upload_api.trim_end_matches('/').to_string(),
+        })
     }
 
     async fn call(&self, req: reqwest::RequestBuilder) -> Result<Vec<u8>, MailError> {
-        let res = req
-            .send()
-            .await
-            .map_err(|_| MailError::Unavailable("network".into()))?;
+        // A connection that never opened reached nothing; anything else may have.
+        let res = req.send().await.map_err(|e| {
+            MailError::Unavailable(if e.is_connect() { "connect" } else { "network" }.into())
+        })?;
         let status = res.status().as_u16();
         let body = res
             .bytes()
@@ -508,13 +560,16 @@ impl Mailbox for HttpGmail {
                 body["threadId"] = json!(t);
             }
             self.http
-                .post(format!("{API}/messages/send"))
+                .post(format!("{}/messages/send", self.api))
                 .bearer_auth(token)
                 .json(&body)
         } else {
             let (content_type, body) = upload_body(&message, mail.thread_id.as_deref());
             self.http
-                .post(format!("{UPLOAD_API}/messages/send?uploadType=multipart"))
+                .post(format!(
+                    "{}/messages/send?uploadType=multipart",
+                    self.upload_api
+                ))
                 .bearer_auth(token)
                 .header(reqwest::header::CONTENT_TYPE, content_type)
                 .timeout(UPLOAD_TIMEOUT)
@@ -535,9 +590,11 @@ impl Mailbox for HttpGmail {
         // The marker before the record being read: resuming from it reads that record again.
         let mut before = history_id.to_string();
         for _ in 0..MAX_HISTORY_PAGES {
+            // Added messages, and label changes: a draft sent, mail out of spam or the trash.
             let mut q = vec![
                 ("startHistoryId", history_id.to_string()),
                 ("historyTypes", "messageAdded".to_string()),
+                ("historyTypes", "labelRemoved".to_string()),
                 ("maxResults", "500".to_string()),
             ];
             if let Some(p) = &page {
@@ -546,7 +603,7 @@ impl Mailbox for HttpGmail {
             let res = self
                 .call(
                     self.http
-                        .get(format!("{API}/history"))
+                        .get(format!("{}/history", self.api))
                         .bearer_auth(token)
                         .query(&q),
                 )
@@ -573,13 +630,28 @@ impl Mailbox for HttpGmail {
                     .unwrap_or(&before)
                     .to_string();
                 let mut added_here: Vec<String> = Vec::new();
-                for added in h
+                let added = h
                     .get("messagesAdded")
                     .and_then(Value::as_array)
                     .into_iter()
+                    .flatten();
+                // A label taken off: only DRAFT, SPAM or TRASH make a message worth reading
+                // again (UNREAD and the like come off all day).
+                let relabelled = h
+                    .get("labelsRemoved")
+                    .and_then(Value::as_array)
+                    .into_iter()
                     .flatten()
-                {
-                    let id = added
+                    .filter(|r| {
+                        r.get("labelIds")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .any(|l| UNSENT_LABELS.iter().any(|u| l.eq_ignore_ascii_case(u)))
+                    });
+                for change in added.chain(relabelled) {
+                    let id = change
                         .pointer("/message/id")
                         .and_then(Value::as_str)
                         .unwrap_or_default();
@@ -610,8 +682,11 @@ impl Mailbox for HttpGmail {
                 break;
             }
         }
+        // Pages left unread: the next check reads on from the last record read here, never from
+        // the mailbox's latest marker, which would skip everything between (round 2, 5.4).
+        let history_id = if page.is_some() { before } else { latest };
         Ok(Changes {
-            history_id: latest,
+            history_id,
             message_ids: ids,
             resume_marks: marks,
         })
@@ -622,7 +697,7 @@ impl Mailbox for HttpGmail {
             &self
                 .call(
                     self.http
-                        .get(format!("{API}/messages"))
+                        .get(format!("{}/messages", self.api))
                         .bearer_auth(token)
                         .query(&[("q", query), ("maxResults", &max.min(500).to_string())]),
                 )
@@ -644,7 +719,7 @@ impl Mailbox for HttpGmail {
         let body = self
             .call(
                 self.http
-                    .get(format!("{API}/messages/{id}"))
+                    .get(format!("{}/messages/{id}", self.api))
                     .bearer_auth(token)
                     .query(&[("format", "full")]),
             )
@@ -655,7 +730,11 @@ impl Mailbox for HttpGmail {
     async fn profile(&self, token: &str) -> Result<Profile, MailError> {
         let v = json_of(
             &self
-                .call(self.http.get(format!("{API}/profile")).bearer_auth(token))
+                .call(
+                    self.http
+                        .get(format!("{}/profile", self.api))
+                        .bearer_auth(token),
+                )
                 .await?,
         )?;
         Ok(Profile {
@@ -673,6 +752,8 @@ impl Mailbox for HttpGmail {
 struct FakeBox {
     /// (history id at which it arrived, message)
     messages: Vec<(u64, InMail)>,
+    /// (history id, message id): DRAFT, SPAM or TRASH came off the message ([`FakeMailbox::relabel`]).
+    relabelled: Vec<(u64, String)>,
     /// History markers below this have expired.
     floor: u64,
     unauthorized: bool,
@@ -690,6 +771,10 @@ struct FakeMailState {
     send_delay: Option<Duration>,
     /// Gmail refuses every send as too large (`413`).
     refuse_large: bool,
+    /// Every send goes out, but its answer is lost (a timeout after Gmail took it).
+    lose_answers: bool,
+    /// Every send goes out (and is in the mailbox) this long before Gmail answers.
+    answer_delay: Option<Duration>,
 }
 
 /// In-memory mailboxes keyed by address. The token names its mailbox
@@ -772,9 +857,41 @@ impl FakeMailbox {
             .unauthorized = true;
     }
 
-    /// Sends fail as if Gmail were down.
+    /// Sends fail as if Gmail were down (the connection never opens: nothing went).
     pub fn fail_sends(&self, on: bool) {
         self.state.lock().unwrap().fail_sends = on;
+    }
+
+    /// Every send is in the mailbox at once, but Gmail answers `d` later (a slow answer, while
+    /// the mailbox check may already read it); `None` answers at once.
+    pub fn delay_answers(&self, d: Option<Duration>) {
+        self.state.lock().unwrap().answer_delay = d;
+    }
+
+    /// Every send goes out, but Gmail's answer is lost (`Unavailable("network")`).
+    pub fn lose_send_answers(&self, on: bool) {
+        self.state.lock().unwrap().lose_answers = on;
+    }
+
+    /// The message's labels become `labels`, as Gmail web does when a draft is sent or mail is
+    /// marked "Not spam". History lists it again when DRAFT, SPAM or TRASH came off.
+    pub fn relabel(&self, mailbox: &str, id: &str, labels: &[&str]) {
+        let mut s = self.state.lock().unwrap();
+        s.history += 1;
+        let h = s.history;
+        let b = s.boxes.entry(mailbox.to_lowercase()).or_default();
+        let Some((_, m)) = b.messages.iter_mut().find(|(_, m)| m.id == id) else {
+            return;
+        };
+        let now: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
+        let removed = m.labels.iter().any(|l| {
+            UNSENT_LABELS.iter().any(|u| l.eq_ignore_ascii_case(u))
+                && !now.iter().any(|n| n.eq_ignore_ascii_case(l))
+        });
+        m.labels = now;
+        if removed {
+            b.relabelled.push((h, id.to_string()));
+        }
     }
 
     /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
@@ -812,13 +929,14 @@ impl Mailbox for FakeMailbox {
             let mut s = self.state.lock().unwrap();
             Self::open(&mut s, token)?;
             if s.fail_sends {
-                return Err(MailError::Unavailable("fake outage".into()));
+                return Err(MailError::Unavailable("connect".into()));
             }
             if s.refuse_large {
                 return Err(MailError::TooLarge);
             }
             s.sent.push((email.clone(), mail.clone()));
         }
+        let lose = self.state.lock().unwrap().lose_answers;
         let (id, thread_id) = self.deliver(
             &email,
             InMail {
@@ -830,9 +948,17 @@ impl Mailbox for FakeMailbox {
                 snippet: mail.body_text.chars().take(100).collect(),
                 body_text: mail.body_text.clone(),
                 has_attachments: !mail.attachments.is_empty(),
+                labels: vec!["SENT".into()],
                 ..InMail::default()
             },
         );
+        if lose {
+            return Err(MailError::Unavailable("network".into()));
+        }
+        let answer_delay = self.state.lock().unwrap().answer_delay;
+        if let Some(d) = answer_delay {
+            tokio::time::sleep(d).await;
+        }
         Ok(SentMail { id, thread_id })
     }
 
@@ -844,12 +970,25 @@ impl Mailbox for FakeMailbox {
         if from < b.floor {
             return Err(MailError::HistoryExpired);
         }
-        let added: Vec<(u64, String)> = b
+        let mut added: Vec<(u64, String)> = b
             .messages
             .iter()
             .filter(|(h, _)| *h > from)
             .map(|(h, m)| (*h, m.id.clone()))
+            .chain(
+                b.relabelled
+                    .iter()
+                    .filter(|(h, _)| *h > from)
+                    .map(|(h, id)| (*h, id.clone())),
+            )
             .collect();
+        added.sort();
+        let mut seen: Vec<String> = Vec::new();
+        added.retain(|(_, id)| {
+            let new = !seen.contains(id);
+            seen.push(id.clone());
+            new
+        });
         Ok(Changes {
             history_id: current.to_string(),
             resume_marks: added.iter().map(|(h, _)| h.to_string()).collect(),
@@ -1149,6 +1288,90 @@ mod tests {
                 .unwrap()
                 .is_unsent()
         );
+    }
+
+    /// Round 2 (5.3): a NUL in a message stopped the rep's mail check for good (Postgres cannot
+    /// store it). It never leaves the parser.
+    #[test]
+    fn nul_never_survives_parsing() {
+        let body = json!({
+            "id": "m4", "threadId": "t4", "snippet": "Hi\0 there",
+            "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                    {"name": "From", "value": "An\0ita <anita@brightleaf.example>"},
+                    {"name": "Subject", "value": "Re:\0 Films"}
+                ],
+                "body": {"data": URL_SAFE_NO_PAD.encode("Thanks\0 a lot")}
+            }
+        });
+        let m = parse_message(body.to_string().as_bytes()).unwrap();
+        assert_eq!(m.snippet, "Hi there");
+        assert_eq!(m.subject, "Re: Films");
+        assert_eq!(m.from_name.as_deref(), Some("Anita"));
+        assert_eq!(m.body_text, "Thanks a lot");
+        assert!(!format!("{m:?}").contains("\\0"));
+    }
+
+    /// Round 2 (5.8): only a connection that never opened, or "too many requests", surely sent
+    /// nothing; any other failure to answer may come after the mail went.
+    #[test]
+    fn only_a_closed_connection_or_429_surely_sent_nothing() {
+        assert!(MailError::Unavailable("connect".into()).surely_not_done());
+        assert!(MailError::Unavailable("status 429".into()).surely_not_done());
+        for maybe in ["network", "status 500", "status 503"] {
+            assert!(
+                !MailError::Unavailable(maybe.into()).surely_not_done(),
+                "{maybe}"
+            );
+        }
+        assert!(!MailError::TooLarge.surely_not_done());
+    }
+
+    /// Round 2 (5.1, 5.2): a draft sent from Gmail web, or a reply marked "Not spam", is a label
+    /// change; the fake lists the message again then, once.
+    #[tokio::test]
+    async fn the_fake_lists_a_message_again_when_draft_or_spam_comes_off() {
+        let f = FakeMailbox::new();
+        let token = "fake-access.asha@xperie.nz.1";
+        let start = f.profile(token).await.unwrap().history_id;
+        let (draft, _) = f.deliver(
+            "asha@xperie.nz",
+            InMail {
+                labels: vec!["DRAFT".into()],
+                ..InMail::default()
+            },
+        );
+        let c = f.changes_since(token, &start).await.unwrap();
+        assert_eq!(c.message_ids, vec![draft.clone()]);
+        // Only UNREAD came off: nothing new.
+        f.relabel("asha@xperie.nz", &draft, &["DRAFT"]);
+        let none = f.changes_since(token, &c.history_id).await.unwrap();
+        assert!(none.message_ids.is_empty());
+        f.relabel("asha@xperie.nz", &draft, &["SENT"]);
+        let again = f.changes_since(token, &none.history_id).await.unwrap();
+        assert_eq!(again.message_ids, vec![draft.clone()]);
+        assert_eq!(again.resume_marks, vec![again.history_id.clone()]);
+        assert_eq!(f.message(token, &draft).await.unwrap().labels, vec!["SENT"]);
+        // From the start, the message is listed once.
+        let all = f.changes_since(token, &start).await.unwrap();
+        assert_eq!(all.message_ids, vec![draft]);
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_still_sends() {
+        let f = FakeMailbox::new();
+        let token = "fake-access.asha@xperie.nz.1";
+        f.lose_send_answers(true);
+        let mut m = mail();
+        m.from_addr = "asha@xperie.nz".into();
+        let e = f.send(token, &m).await.unwrap_err();
+        assert!(!e.surely_not_done());
+        assert_eq!(f.sent().len(), 1);
+        f.lose_send_answers(false);
+        f.fail_sends(true);
+        assert!(f.send(token, &m).await.unwrap_err().surely_not_done());
+        assert_eq!(f.sent().len(), 1);
     }
 
     #[tokio::test]
