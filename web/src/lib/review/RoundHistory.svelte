@@ -89,7 +89,7 @@
 						<span class="detail" data-testid="round-note">{noteDetail(row(r).on_behalf?.note)}</span>
 					{/if}
 					{#if audience === 'studio' && canMarkNotCounted && r.counted && !(r.extra && r.extra_status === 'pending')}
-						<button type="button" class="btn quiet small" onclick={() => ask(r.id)}>
+						<button type="button" class="btn quiet small not-counted" onclick={() => ask(r.id)}>
 							Mark not counted<span class="sr-only"> (round {r.number})</span>
 						</button>
 					{/if}
@@ -128,6 +128,10 @@
 	}
 	.rounds li > span {
 		display: block;
+	}
+	/* Clear of the sentence above it (UI audit 23 Dec, 69). */
+	.not-counted {
+		margin-top: var(--space-2);
 	}
 	.detail {
 		font: var(--t-label);

@@ -557,12 +557,12 @@ export const DIALOGS: DialogRow[] = [
 			await change.getByRole('button', { name: 'Move the end 1 week later' }).click();
 			await change.getByRole('button', { name: 'Save' }).click();
 			// In the world, Lumen film's plan waits for the client: that is asked first.
-			const consent = c.page.getByRole('dialog', { name: /^Before this changes/ });
+			const consent = c.page.getByRole('dialog', { name: /^(Before this changes|Take the plan back to draft)/ });
 			const first = await Promise.race([
 				consent.waitFor().then(() => 'consent'),
 				c.page.getByRole('dialog', { name: 'Past the client date' }).waitFor().then(() => 'crossing')
 			]);
-			if (first === 'consent') await consent.getByRole('button', { name: /^Confirm/ }).click();
+			if (first === 'consent') await consent.getByRole('button', { name: /^(Confirm|Change it and reopen)/ }).click();
 			return bar;
 		},
 		dialog: dialogNamed('Past the client date'),
@@ -575,7 +575,7 @@ export const DIALOGS: DialogRow[] = [
 		who: 'Lead Artist (Lena)',
 		where: "/schedule (by person), a bar of a plan waiting for the client moved a day",
 		shell: 'sidebar',
-		mainName: 'Confirm',
+		mainName: 'Change it and reopen the plan',
 		open: async (c) => {
 			await schedule(c, 'person');
 			const bar = await changeBar(c, { bar: /^Client review,/, item: /^Client review,/ });
@@ -584,8 +584,8 @@ export const DIALOGS: DialogRow[] = [
 			await change.getByRole('button', { name: 'Save' }).click();
 			return bar;
 		},
-		dialog: dialogNamed(/^Before this changes/),
-		main: (d) => d.getByRole('button', { name: /^Confirm/ })
+		dialog: dialogNamed(/^(Before this changes|Take the plan back to draft)/),
+		main: (d) => d.getByRole('button', { name: /^(Confirm|Change it and reopen)/ })
 	},
 	{
 		family: 'planning',

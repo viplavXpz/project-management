@@ -97,7 +97,8 @@ test('reviewer_drafts_lead_reviews_and_sends @ci', async ({ page }) => {
 	await expect(sendDialog(page)).toContainText('Tick at least one comment.');
 	await sendDialog(page).getByRole('checkbox').check();
 	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('Uses round 1 of 3');
-	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('This is round 1 of 3');
+	// The round is said once (UI audit 23 Dec, 69); the line under it says what a round is.
+	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('We change what you send, then show you a new version.');
 	await sendNow(page);
 	await expect(actions(page)).toContainText('Sent to the studio, 1 comment.');
 	// High 2: no invitation to a second round, only a quiet way to add.

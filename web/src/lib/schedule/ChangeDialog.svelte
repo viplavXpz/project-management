@@ -110,7 +110,7 @@
 </script>
 
 <Dialog bind:open title={`Change: ${bar.name}`} size="lg">
-	<BarDetails {bar} {weekdays} {holidays} {names} />
+	<BarDetails {bar} {weekdays} {holidays} {names} named={false} />
 	{#if canDates || canPerson}
 		<form
 			class="form"
@@ -119,6 +119,15 @@
 				void save();
 			}}
 		>
+			<!-- Who first: below the eight nudges it fell under the phone's sticky footer (UI audit 23 Dec, 69). -->
+			{#if canPerson}
+				{#if bar.people.length > 1}
+					<label for="chg-replace">Replace</label>
+					<Select id="chg-replace" bind:value={replacing} options={replaceOptions} />
+				{/if}
+				<label for="chg-person">{bar.people.length > 1 ? 'With' : 'Person'}</label>
+				<Select id="chg-person" bind:value={person} {options} placeholder="Choose a person" />
+			{/if}
 			{#if canDates}
 				<div class="dates">
 					<div>
@@ -147,14 +156,6 @@
 						</button>
 					{/each}
 				</div>
-			{/if}
-			{#if canPerson}
-				{#if bar.people.length > 1}
-					<label for="chg-replace">Replace</label>
-					<Select id="chg-replace" bind:value={replacing} options={replaceOptions} />
-				{/if}
-				<label for="chg-person">{bar.people.length > 1 ? 'With' : 'Person'}</label>
-				<Select id="chg-person" bind:value={person} {options} placeholder="Choose a person" />
 			{/if}
 			<FormMessage {message} {attempt} />
 			<div class="ui-dialog__actions">

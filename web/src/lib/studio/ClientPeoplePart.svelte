@@ -379,7 +379,36 @@
 		font-weight: 600;
 	}
 	.line {
+		max-width: 360px;
 		color: var(--text-strong);
+	}
+	/* The contact is chosen from a list: drawn as a select, edge and arrow, like "Choose people"
+	   in the plan, not as grey text (UI audit 23 Dec, 39). */
+	.line :global(.ui-inline) {
+		justify-content: space-between;
+		gap: var(--space-2);
+		width: 100%;
+		padding: 0 14px;
+		background: var(--surface-2);
+		color: var(--text-strong);
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-input);
+	}
+	.line :global(.ui-inline.none) {
+		color: var(--text-2);
+	}
+	.line :global(.ui-inline > span) {
+		border-bottom: 0;
+	}
+	.line :global(.ui-inline::after) {
+		content: '';
+		flex: none;
+		width: 7px;
+		height: 7px;
+		margin: -4px 2px 0 0;
+		border-right: 1.5px solid var(--text-2);
+		border-bottom: 1.5px solid var(--text-2);
+		transform: rotate(45deg);
 	}
 	form {
 		display: grid;

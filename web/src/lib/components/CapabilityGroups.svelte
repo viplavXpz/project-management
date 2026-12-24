@@ -151,4 +151,28 @@
 		flex: none;
 		margin: var(--space-1) 0 0;
 	}
+	/* On a phone a group is a row under a line, not a box: folded, an outlined box with its heading on
+	   the edge looked as if its content had failed to load (UI audit 23 Dec, 60). */
+	@media (max-width: 767px) {
+		.groups {
+			gap: 0;
+		}
+		fieldset {
+			padding: 0 0 var(--space-2);
+			border: 0;
+			border-bottom: 1px solid var(--border);
+			border-radius: 0;
+		}
+		fieldset:has(> .caps[hidden]) {
+			padding-bottom: 0;
+		}
+		legend {
+			float: left;
+			width: 100%;
+			padding: 0;
+		}
+		.caps {
+			clear: both;
+		}
+	}
 </style>

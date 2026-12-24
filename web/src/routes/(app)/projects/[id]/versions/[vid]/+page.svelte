@@ -1041,7 +1041,8 @@
 	const KEYS: [string, string][] = [
 		['Tab, then Enter on the picture', 'Comment with the keyboard'],
 		['J / K', 'Next or previous comment'],
-		['C', 'Before'],
+		// Says what it does, not the button's name (UI audit 23 Dec, 69).
+		['C', 'Show the version before (hold, or press again)'],
 		['+ / − / 0', 'Zoom in, out, fit'],
 		['Space or Alt and drag', 'Move the zoomed picture'],
 		['Ctrl + Enter', 'Add the comment']
@@ -1218,7 +1219,7 @@
 						{numbers}
 						{changes}
 						{mayAnswer}
-						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length, clientPanel?.approved ? { contact: contact?.name } : null)}
+						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length, clientPanel?.approved ? { contact: contact?.name } : null, coarse ? 'Tap' : 'Click', !(manifest && manifest.file_id === stageFile && manifest.sources.length === 0))}
 						rows={board?.comments}
 						rounds={board?.rounds ?? [...waitingRounds].map((id) => ({ id, number: 0, milestone_name: '', extra_status: 'pending' }))}
 						people={data.side === 'studio' ? data.people : null}

@@ -171,7 +171,9 @@
 	{#if check}
 		<p data-testid="share-what">{lines.what}</p>
 		{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
-		<p class="where" data-testid="share-wait">{lines.wait}</p>
+		<!-- With nobody there to sign in no message goes out: "goes out right away" contradicted the
+		     next line (UI audit 23 Dec, 67). -->
+		{#if !nobodyIn}<p class="where" data-testid="share-wait">{lines.wait}</p>{/if}
 	{/if}
 	{#if nobodyIn}
 		<p class="warn" data-testid="share-nobody">Nobody at {company} can sign in, so nobody there can open it yet. <a href="/projects/{projectId}/people">Invite someone first?</a></p>
@@ -230,6 +232,10 @@
 	}
 	.warn {
 		color: var(--warning);
+	}
+	/* The text button starts on the text's edge, not indented by its padding. */
+	.link-line .btn {
+		padding-inline: 0;
 	}
 	.link-line {
 		display: flex;

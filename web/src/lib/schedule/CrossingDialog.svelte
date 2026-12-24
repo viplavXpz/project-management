@@ -4,7 +4,7 @@
 	 * date agreed with the client never moves it. Instead:
 	 * - **Ask the client** raises a move request with a reason the client reads; the bar stays,
 	 *   shows "Change waiting for the client", and lands where it was dropped once they agree.
-	 * - **They already agreed: record it** asks how and when (`AgreedFields`, as in "Client
+	 * - **They already agreed** ("Record their agreement") asks how and when (`AgreedFields`, as in "Client
 	 *   said…"); confirming records their agreement and moves the bar in the same save.
 	 * - **Cancel** leaves everything where it was.
 	 * Each choice shows only to someone the server says may make it; while the plan or another
@@ -68,6 +68,7 @@
 			message = '';
 			giveTo = '';
 			recording = false;
+			route = '';
 			open = true;
 		}
 	});
@@ -84,6 +85,17 @@
 			.filter((id) => !taken.has(id) && names.has(id))
 			.map((id) => ({ value: id, label: names.get(id) as string }));
 	});
+	const canGive = $derived(!choices.blocked && free.length > 0 && !!span);
+	/** The ways this crossing can go for this person, in the order offered. */
+	const routes = $derived<Route[]>([...(choices.ask ? ['ask' as const] : []), ...(choices.record ? ['record' as const] : []), ...(canGive ? ['give' as const] : [])]);
+	type Route = 'ask' | 'record' | 'give';
+	let route = $state<Route | ''>('');
+	$effect(() => {
+		if (!route || !routes.includes(route)) route = routes[0] ?? '';
+	});
+	const mainLabel = $derived(
+		route === 'ask' ? 'Ask the client' : route === 'record' ? 'Record their agreement' : `Give it to ${free.find((f) => f.value === giveTo)?.label ?? 'them'}`
+	);
 	const projectLink = $derived(current && c ? `/projects/${current.bar.projectId}#milestone-${c.milestone}` : '');
 
 	function close() {
@@ -97,8 +109,19 @@
 		attempt++;
 	}
 
-	async function ask(event: SubmitEvent) {
+	function go(event: SubmitEvent) {
 		event.preventDefault();
+		if (sending) return;
+		if (route === 'ask') void ask();
+		else if (route === 'record') {
+			recording = true;
+			message = '';
+		} else if (route === 'give') {
+			if (!giveTo) say('Choose who gets it.');
+			else void give();
+		}
+	}
+	async function ask() {
 		if (sending || !current?.crossing) return;
 		if (!reason.trim()) {
 			say('Write the reason the client will read.');
@@ -194,82 +217,79 @@
 			</p>
 		{/if}
 
-		{#if choices.ask}
-			<form class="choice" onsubmit={ask} aria-labelledby="crossing-ask" novalidate>
-				<h3 id="crossing-ask">Ask the client</h3>
-				<label for="crossing-reason">Reason</label>
-				<textarea
-					id="crossing-reason"
-					class="input"
-					rows="2"
-					maxlength="500"
-					required
-					aria-describedby="crossing-reason-hint"
-					bind:value={reason}
-				></textarea>
-				<p id="crossing-reason-hint" class="hint">The client sees this reason.</p>
-				<button type="submit" class="btn" aria-disabled={sending}>Ask the client</button>
-			</form>
-		{/if}
+		<!-- The ways out as one choice and one main button named by it, in the footer (UI audit 23 Dec,
+		     64: an orange "Ask the client" mid-dialog, three more actions under it, Cancel alone). -->
+		<form class="choose" onsubmit={go} novalidate>
+			{#if routes.length > 1}
+				<fieldset class="routes">
+					<legend class="sr-only">What to do</legend>
+					{#if choices.ask}<label class="check"><input type="radio" name="crossing-route" value="ask" bind:group={route} />Ask the client</label>{/if}
+					{#if choices.record}<label class="check"><input type="radio" name="crossing-route" value="record" bind:group={route} />They already agreed</label>{/if}
+					{#if canGive}<label class="check"><input type="radio" name="crossing-route" value="give" bind:group={route} />Keep the client date: give it to someone free</label>{/if}
+				</fieldset>
+			{/if}
 
-		{#if choices.record}
-			<div class="choice">
-				<h3>They already agreed</h3>
-				{#if current.needs.includes('extends_milestone')}
-					<p class="hint">{extendsSentence(c, current.needs)}</p>
+			{#if route === 'ask'}
+				<div class="field">
+					<label for="crossing-reason">Reason</label>
+					<textarea
+						id="crossing-reason"
+						class="input"
+						rows="2"
+						maxlength="500"
+						required
+						aria-describedby="crossing-reason-hint"
+						bind:value={reason}
+					></textarea>
+					<p id="crossing-reason-hint" class="hint">The client sees this reason.</p>
+				</div>
+			{:else if route === 'record'}
+				{#if current.needs.includes('extends_milestone')}<p class="hint">{extendsSentence(c, current.needs)}</p>{/if}
+				<p class="hint">Next you say how and when they agreed.</p>
+			{:else if route === 'give' && span}
+				<div class="field">
+					<Select label="Give it to" bind:value={giveTo} options={free} placeholder="Someone free…" />
+					<p class="hint">Free on {formatRange(span.start, span.end)}. The dates stay as they are.</p>
+				</div>
+			{/if}
+
+			<FormMessage {message} {attempt} />
+
+			{#if split && !choices.blocked}
+				<p class="muted"><a href={projectLink}>Split it into tasks <Icon path={ARROW_RIGHT} size={16} /></a></p>
+			{/if}
+
+			<div class="ui-dialog__actions">
+				<button type="button" class="btn quiet" aria-disabled={sending} onclick={close}>Cancel</button>
+				{#if route}
+					<button type="submit" class="btn" aria-disabled={sending}>{mainLabel}</button>
 				{/if}
-				<button type="button" class="btn quiet" aria-disabled={sending} onclick={() => ((recording = true), (message = ''))}
-					>They already agreed: record it</button
-				>
 			</div>
-		{/if}
-
-		<FormMessage {message} {attempt} />
-
-		{#if !choices.blocked}
-			<div class="help">
-				{#if free.length && span}
-					<p class="muted">Or keep the client date: give it to someone free on {formatRange(span.start, span.end)}:</p>
-					<div class="give">
-						<Select label="Give it to" bind:value={giveTo} options={free} placeholder="Someone free…" />
-						<button type="button" class="btn quiet" aria-disabled={sending || !giveTo} onclick={give}
-							>Give it to them</button
-						>
-					</div>
-				{/if}
-				{#if split}
-					<p class="muted"><a href={projectLink}>Split it into tasks <Icon path={ARROW_RIGHT} size={16} /></a></p>
-				{/if}
-			</div>
-		{/if}
-
-		<div class="ui-dialog__actions">
-			<button type="button" class="btn quiet" aria-disabled={sending} onclick={close}>Cancel</button>
-		</div>
+		</form>
 		{/if}
 	</Dialog>
 {/if}
 
 <style>
-	.choice {
+	.choose {
 		display: grid;
-		gap: var(--space-2);
-		margin-block: var(--space-3);
-		padding-top: var(--space-3);
-		border-top: 1px solid var(--border);
+		gap: var(--space-3);
+		margin-top: var(--space-3);
 	}
-	.choice h3 {
+	.routes {
+		display: grid;
 		margin: 0;
-		font: var(--t-strong);
+		padding: 0;
+		border: 0;
 	}
-	.choice .btn {
-		justify-self: start;
+	.field {
+		display: grid;
+		gap: var(--space-1);
 	}
 	/* The kit's field label, as in every other dialog (UI audit 23 Dec, no. 75). */
-	.choice > label {
-		margin-bottom: calc(-1 * var(--space-1));
-		color: var(--text-2);
+	.field label {
 		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.hint {
 		margin: 0;
@@ -277,21 +297,15 @@
 		font: var(--t-label);
 		font-weight: 400;
 	}
+	.choose p {
+		margin: 0;
+	}
 	.record {
 		display: grid;
 		gap: var(--space-4);
 	}
 	.record p {
 		margin: 0;
-	}
-	.help {
-		margin-top: var(--space-3);
-	}
-	.give {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2);
 	}
 	.muted {
 		color: var(--text-2);

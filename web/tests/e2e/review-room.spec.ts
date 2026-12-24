@@ -221,7 +221,8 @@ test('a_second_review_one_change_at_a_time_on_a_phone', async ({ browser, reques
 		const b = (await good.boundingBox())!;
 		const bar = (await actions(page).boundingBox())!;
 		expect(b.y + b.height).toBeLessThanOrEqual(bar.y);
-		expect(bar.height).toBeLessThanOrEqual(72);
+		// The note on its own line, the button under it (UI audit 23 Dec, 36).
+		expect(bar.height).toBeLessThanOrEqual(120);
 		if (i === 9) await expect(step).toContainText('Not made yet');
 		await good.tap();
 		taps += 1;
@@ -410,7 +411,7 @@ test('sixty_comments_fold_by_item_and_filter_and_long_text_folds', async ({ page
 	// Thirty marks on one still overlap where the client put them (the position is essential, WCAG 2.5.8).
 	await axe(page, '[data-testid="marker-layer"]');
 	await page.getByTestId('send-feedback').click();
-	await expect(sendDialog(page)).toContainText('By you, 62');
+	await expect(sendDialog(page)).toContainText('Yours (62)');
 	await expect(page.getByTestId('send-confirm')).toHaveText('Send 62 comments');
 });
 

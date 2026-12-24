@@ -171,13 +171,13 @@ test('sent_plan_asks_before_moving @ci', async ({ page }) => {
 	await signIn(page);
 	await open(page, fx.today, 'person');
 	await drag(page, bar(page, /^Client review,/), DAY);
-	const dialog = page.getByRole('dialog', { name: 'Before this changes' });
+	const dialog = page.getByRole('dialog', { name: 'Take the plan back to draft?' });
 	await expect(dialog).toContainText("This project's plan is waiting for the client's confirmation");
 	// Cancel leaves it as it was.
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(bar(page, /^Client review,/)).toHaveAttribute('aria-label', new RegExp(words(addDays(fx.today, 7), addDays(fx.today, 12))));
 	await drag(page, bar(page, /^Client review,/), DAY);
-	await page.getByRole('dialog', { name: 'Before this changes' }).getByRole('button', { name: 'Confirm' }).click();
+	await page.getByRole('dialog', { name: 'Take the plan back to draft?' }).getByRole('button', { name: 'Change it and reopen the plan' }).click();
 	await expect(bar(page, /^Client review,/)).toHaveAttribute('aria-label', new RegExp(words(addDays(fx.today, 8), addDays(fx.today, 13))));
 });
 

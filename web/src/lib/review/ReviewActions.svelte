@@ -557,16 +557,20 @@
 		onasked={() => void changed()}
 	/>
 	<Dialog bind:open={giveOpen} title="Give the comments to" size="sm">
-		<div class="give">
-			<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => giveAll({ user_id: me, name: 'me' })}>Give them to me</button>
-			{#if people?.length}
-				<AssigneePicker {people} label="Give them to" id="give-all" onpick={(id) => {
+		<!-- One picker, then the footer as in every dialog: Cancel and the main button last (UI audit
+		     23 Dec, 65). -->
+		{#if people?.length}
+			<div class="give">
+				<AssigneePicker {people} label="Give them to someone else" id="give-all" onpick={(id) => {
 					const p = people?.find((x) => x.user_id === id);
 					if (p) void giveAll(p);
 				}} />
-			{/if}
+			</div>
+		{/if}
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (giveOpen = false)}>Cancel</button>
+			<button type="button" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => giveAll({ user_id: me, name: 'me' })}>Give them to me</button>
 		</div>
-		<div class="ui-dialog__actions"><button type="button" class="btn quiet small" onclick={() => (giveOpen = false)}>Cancel</button></div>
 	</Dialog>
 {/if}
 
