@@ -152,6 +152,7 @@ export const LABELS: Record<string, string> = {
 
 	// Sales CRM
 	'sales.owner_changed': 'Moved sales leads to another rep',
+	'sales.contact_flag_changed': "Turned a lead's Do not contact or an opt-out on or off",
 	'sales.bulk_changed': 'Changed several sales leads at once',
 	'sales.bulk_undone': 'Undid a change to several sales leads',
 	'sales.settings_changed': 'Changed a sales setting',

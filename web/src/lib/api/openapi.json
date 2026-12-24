@@ -18535,10 +18535,11 @@
           },
           {
             "type": "object",
-            "description": "Leads a person qualified (CB, MB, MS, FP, DC...) whose last `calls` calls all went\nunanswered (sdr #1, 23 Dec): their rep keeps them (they are never parked or moved on), so\nthe sales manager is told instead. `calls` is the retry rule's tries.",
+            "description": "Leads a person qualified (CB, MB, MS, FP, DC...) whose last `calls` calls all went\nunanswered (sdr #1, 23 Dec): their rep keeps them (they are never parked or moved on), so\nthe sales manager is told instead. `calls` is the retry rule's tries. `leads` names them\nand their reps (sdr #5), at most [`UNANSWERED_NAMED`] of the `count`.",
             "required": [
               "count",
               "calls",
+              "leads",
               "kind"
             ],
             "properties": {
@@ -18557,6 +18558,12 @@
                 "enum": [
                   "qualified_unanswered"
                 ]
+              },
+              "leads": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UnansweredLead"
+                }
               }
             }
           }
@@ -19882,6 +19889,7 @@
           "dials_via_portal_today",
           "dials_by_hand_today",
           "no_number_closes_week",
+          "qualified_unanswered",
           "pickup_rate_3d",
           "team_pickup_rate_3d",
           "meetings_week",
@@ -19988,6 +19996,11 @@
             "type": "number",
             "format": "double",
             "description": "Pick-up rate over the last working days, 0 to 1."
+          },
+          "qualified_unanswered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Their qualified leads whose last calls all went unanswered (the board's alert, sdr #5)."
           },
           "rep_id": {
             "type": "string",
@@ -43372,6 +43385,37 @@
           "studio",
           "client"
         ]
+      },
+      "UnansweredLead": {
+        "type": "object",
+        "description": "One qualified lead whose last calls all went unanswered, and whose it is.",
+        "required": [
+          "person_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "rep_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null: nobody's, or a rep no longer here."
+          }
+        }
       },
       "UnattachedFile": {
         "type": "object",

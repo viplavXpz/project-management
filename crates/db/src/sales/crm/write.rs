@@ -840,9 +840,14 @@ pub async fn patch_person(
         q.push(", follow_up_on = ").push_bind(new_on);
         q.push(", follow_up_time = ")
             .push_bind(if new_on.is_some() { new_time } else { None });
-        // A new next action cancels the old retry (sdr #11, 23 Dec): it is what happens next.
-        if new_on.is_some() {
-            q.push(", tries = 0, next_try_at = null");
+        // A new next action cancels the old retry (sdr #11, 23 Dec): it is what happens next. Only
+        // a new day or time does (data #4): the dialog sends the date with every change of the
+        // action or "waiting for". The count of tries stays (B1, the owner, 24 Dec).
+        let new_time_kept = if new_on.is_some() { new_time } else { None };
+        if new_on.is_some()
+            && (new_on, new_time_kept) != (before.follow_up_on, before.follow_up_time)
+        {
+            q.push(", next_try_at = null");
         }
     }
     // The next action goes with the follow-up: set with it, and cleared with a cleared date.
@@ -949,6 +954,57 @@ pub async fn patch_person(
     };
     let studio = StudioId(studio);
     let who = Some(actor.user);
+    // Do not contact and the two opt-outs: every change is on the lead's history and in the audit
+    // log, with who and when (priv #3). Any rep may turn one off, but never unseen (B6, the
+    // owner, 24 Dec).
+    for (field, label, was, asked) in [
+        (
+            "do_not_contact",
+            "Do not contact",
+            before.do_not_contact,
+            patch.do_not_contact,
+        ),
+        (
+            "whatsapp_opt_out",
+            "No WhatsApp",
+            before.whatsapp_opt_out,
+            patch.whatsapp_opt_out,
+        ),
+        (
+            "email_opt_out",
+            "No email",
+            before.email_opt_out,
+            patch.email_opt_out,
+        ),
+    ] {
+        let Some(on) = asked.filter(|b| *b != was) else {
+            continue;
+        };
+        change_entry(
+            conn,
+            studio,
+            who,
+            person,
+            field,
+            format!("{label} turned {}", if on { "on" } else { "off" }),
+            json!({ "from": was, "to": on }),
+            now,
+        )
+        .await?;
+        crate::audit::record(
+            conn,
+            crate::audit::AuditEntry {
+                actor: Some(actor.user),
+                preview_of: None,
+                action: "sales.contact_flag_changed",
+                target_type: "sales_person",
+                target_id: Some(person.as_uuid()),
+                data: json!({ "field": field, "from": was, "to": on }),
+                at: now,
+            },
+        )
+        .await?;
+    }
     if let Some(now_company) = new_company
         && now_company != before.company_id
     {
@@ -1103,11 +1159,10 @@ pub async fn set_follow_up(
     }
     sqlx::query(
         // A cleared date clears its next action too (CRM feedback, 14 Dec); a date set cancels
-        // the old retry (sdr #11, 23 Dec).
+        // the old retry (sdr #11, 23 Dec) and keeps the count of tries (B1, the owner, 24 Dec).
         "update app.sales_people set follow_up_on = $2, follow_up_time = $3, updated_at = $4, \
            follow_up_action = case when $2::date is null then null else follow_up_action end, \
            waiting_for = case when $2::date is null then null else waiting_for end, \
-           tries = case when $2::date is null then tries else 0 end, \
            next_try_at = case when $2::date is null then next_try_at end \
          where id = $1",
     )
@@ -1528,7 +1583,7 @@ pub async fn delete_phone(
             .bind(person.as_uuid())
             .fetch_one(&mut *conn)
             .await?;
-    let settled = numbers::settle(conn, Some(actor), person, !left, now).await?;
+    let settled = numbers::settle_removed(conn, Some(actor), person, !left, now).await?;
     people::hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(settled == numbers::Settled::Closed)
 }

@@ -959,8 +959,9 @@ async fn re_picking_the_same_status_with_a_new_day_cancels_the_old_retry(pool: P
         .await
         .unwrap()
         .unwrap();
-    // A new next action is what happens next: the old retry is cancelled (sdr #11, 23 Dec).
-    assert_eq!((row.tries, row.follow_up_on), (0, Some(day)));
+    // A new next action is what happens next: the old retry is cancelled (sdr #11, 23 Dec), and
+    // the count of tries stays (B1, the owner, 24 Dec).
+    assert_eq!((row.tries, row.follow_up_on), (2, Some(day)));
 }
 
 /// I6: a sales grant can be written only by someone who holds every capability of the role.

@@ -12,7 +12,7 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
+	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, unansweredLine, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
@@ -71,6 +71,7 @@
 				{/if}
 				{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
 				{#if closesLine(rep)}<span class="why" data-testid="board-closes">{closesLine(rep)}</span>{/if}
+				{#if unansweredLine(rep)}<span class="why" data-testid="board-unanswered">{unansweredLine(rep)}</span>{/if}
 				</span>
 			{/snippet}
 		</ListRow>

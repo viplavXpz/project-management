@@ -93,8 +93,26 @@ pub enum Alert {
     NumberRatingDropped { rating: String },
     /// Leads a person qualified (CB, MB, MS, FP, DC...) whose last `calls` calls all went
     /// unanswered (sdr #1, 23 Dec): their rep keeps them (they are never parked or moved on), so
-    /// the sales manager is told instead. `calls` is the retry rule's tries.
-    QualifiedUnanswered { count: u32, calls: u8 },
+    /// the sales manager is told instead. `calls` is the retry rule's tries. `leads` names them
+    /// and their reps (sdr #5), at most [`UNANSWERED_NAMED`] of the `count`.
+    QualifiedUnanswered {
+        count: u32,
+        calls: u8,
+        leads: Vec<UnansweredLead>,
+    },
+}
+
+/// How many of the qualified leads with every call unanswered the alert names.
+pub const UNANSWERED_NAMED: usize = 20;
+
+/// One qualified lead whose last calls all went unanswered, and whose it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct UnansweredLead {
+    pub person_id: uuid::Uuid,
+    pub name: String,
+    pub rep_id: Option<uuid::Uuid>,
+    /// Null: nobody's, or a rep no longer here.
+    pub rep_name: Option<String>,
 }
 
 /// A market's fresh pool against the targets of the SDRs who draw on it.
@@ -109,11 +127,11 @@ pub struct FreshPool {
 }
 
 /// The alerts: each market's fresh `pools`, `parked` leads waiting, `unanswered` qualified leads
-/// (`count` of them, after `calls` unanswered calls each), the number's health.
+/// (all of them, after `calls` unanswered calls each), the number's health.
 pub fn alerts(
     pools: &[FreshPool],
     parked: u32,
-    unanswered: (u32, u8),
+    unanswered: (&[UnansweredLead], u8),
     health: &NumberHealth,
     rules: &BoardRules,
 ) -> Vec<Alert> {
@@ -132,10 +150,16 @@ pub fn alerts(
     if parked > 0 {
         out.push(Alert::ParkedWaiting { count: parked });
     }
-    if unanswered.0 > 0 {
+    if !unanswered.0.is_empty() {
         out.push(Alert::QualifiedUnanswered {
-            count: unanswered.0,
+            count: u32::try_from(unanswered.0.len()).unwrap_or(u32::MAX),
             calls: unanswered.1,
+            leads: unanswered
+                .0
+                .iter()
+                .take(UNANSWERED_NAMED)
+                .cloned()
+                .collect(),
         });
     }
     if let Some(r) = health.rating.as_deref() {
@@ -280,7 +304,7 @@ mod tests {
         let got = alerts(
             &team(310, 80),
             0,
-            (0, 5),
+            (&[], 5),
             &NumberHealth::default(),
             &rules(),
         );
@@ -297,7 +321,7 @@ mod tests {
             alerts(
                 &team(400, 80),
                 0,
-                (0, 5),
+                (&[], 5),
                 &NumberHealth::default(),
                 &rules()
             )
@@ -321,7 +345,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            alerts(&pools, 0, (0, 5), &NumberHealth::default(), &rules()),
+            alerts(&pools, 0, (&[], 5), &NumberHealth::default(), &rules()),
             vec![Alert::FreshLeadsLow {
                 days_left: 2,
                 left: 20,
@@ -344,9 +368,9 @@ mod tests {
             rating: Some("GREEN".into()),
             checked_at: None,
         };
-        assert!(alerts(&team(5000, 80), 0, (0, 5), &health, &rules()).is_empty());
+        assert!(alerts(&team(5000, 80), 0, (&[], 5), &health, &rules()).is_empty());
         // No targets at all: nothing to run out of.
-        assert!(alerts(&team(0, 0), 0, (0, 5), &health, &rules()).is_empty());
+        assert!(alerts(&team(0, 0), 0, (&[], 5), &health, &rules()).is_empty());
     }
 
     #[test]
@@ -356,28 +380,51 @@ mod tests {
             checked_at: None,
         };
         assert_eq!(
-            alerts(&team(5000, 80), 0, (0, 5), &with("RED"), &rules()),
+            alerts(&team(5000, 80), 0, (&[], 5), &with("RED"), &rules()),
             vec![Alert::NumberRatingDropped {
                 rating: "RED".into()
             }]
         );
         assert_eq!(
-            alerts(&team(5000, 80), 0, (0, 5), &with("YELLOW"), &rules()).len(),
+            alerts(&team(5000, 80), 0, (&[], 5), &with("YELLOW"), &rules()).len(),
             1
         );
-        assert!(alerts(&team(5000, 80), 0, (0, 5), &with("GREEN"), &rules()).is_empty());
-        let parked = alerts(&team(5000, 80), 46, (0, 5), &with("GREEN"), &rules());
+        assert!(alerts(&team(5000, 80), 0, (&[], 5), &with("GREEN"), &rules()).is_empty());
+        let parked = alerts(&team(5000, 80), 46, (&[], 5), &with("GREEN"), &rules());
         assert_eq!(parked, vec![Alert::ParkedWaiting { count: 46 }]);
     }
 
+    fn unanswered_lead(n: u128) -> UnansweredLead {
+        UnansweredLead {
+            person_id: uuid::Uuid::from_u128(n),
+            name: format!("Lead {n}"),
+            rep_id: Some(uuid::Uuid::from_u128(1000)),
+            rep_name: Some("Ravi Rep".into()),
+        }
+    }
+
     #[test]
-    fn qualified_leads_with_every_call_unanswered_are_told_to_the_manager() {
+    fn qualified_leads_with_every_call_unanswered_are_told_to_the_manager_by_name() {
         let health = NumberHealth::default();
+        let two = [unanswered_lead(1), unanswered_lead(2)];
         assert_eq!(
-            alerts(&team(5000, 80), 0, (2, 5), &health, &rules()),
-            vec![Alert::QualifiedUnanswered { count: 2, calls: 5 }]
+            alerts(&team(5000, 80), 0, (&two, 5), &health, &rules()),
+            vec![Alert::QualifiedUnanswered {
+                count: 2,
+                calls: 5,
+                leads: two.to_vec()
+            }]
         );
-        assert!(alerts(&team(5000, 80), 0, (0, 5), &health, &rules()).is_empty());
+        assert!(alerts(&team(5000, 80), 0, (&[], 5), &health, &rules()).is_empty());
+        // Many: all counted, the first few named.
+        let many: Vec<UnansweredLead> = (0..30).map(unanswered_lead).collect();
+        let Alert::QualifiedUnanswered { count, leads, .. } =
+            alerts(&team(5000, 80), 0, (&many, 5), &health, &rules()).remove(0)
+        else {
+            panic!("no alert");
+        };
+        assert_eq!((count, leads.len()), (30, UNANSWERED_NAMED));
+        assert_eq!(leads[0], many[0]);
     }
 
     #[test]

@@ -851,3 +851,77 @@ async fn undo_is_refused_once_the_closer_job_has_moved_the_lead_and_after_an_own
     );
     assert_eq!(snap(&h, q).await.owner_id, None, "nothing was put back");
 }
+
+/// (tries, next try, follow-up date)
+async fn retry_and_date(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (
+    i32,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::NaiveDate>,
+) {
+    sqlx::query_as("select tries, next_try_at, follow_up_on from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 2, 2.10 (tc #4): Undo of a bulk next action puts back the retry the new date cancelled;
+/// an Undo saved before 0141 (no retry kept) leaves the retry as it is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_bulk_next_action_puts_the_retry_back(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let retrying = "tries = 2, next_try_at = '2026-12-03 10:30+05:30', \
+                    last_try_at = '2026-12-01 10:30+05:30', follow_up_on = '2026-12-02'";
+    let at: chrono::DateTime<chrono::Utc> = "2026-12-03T05:00:00Z".parse().unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 2);
+    let one = person_with(&h, &w, Some(w.rep_a), "Retry One", "NR", retrying).await;
+    let two = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Retry Two",
+        "NR",
+        "tries = 2, next_try_at = '2026-12-03 10:30+05:30', last_try_at = '2026-12-01 10:30+05:30'",
+    )
+    .await;
+    let change = |p: SalesPersonId| json!({ "ids": [p], "change": { "kind": "follow_up", "follow_up_on": "2026-12-20" } });
+
+    // The new date cancels the retry and keeps the count (B1); Undo puts all three back.
+    let (st, b) = bulk(&h, w.rep_a, change(one)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        retry_and_date(&h, one).await,
+        (2, None, chrono::NaiveDate::from_ymd_opt(2026, 12, 20))
+    );
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(retry_and_date(&h, one).await, (2, Some(at), day));
+
+    // Saved before 0141: no retry in what Undo keeps. The empty date comes back; the retry the
+    // lead has now (a new one since) is left as it is.
+    let (st, b) = bulk(&h, w.rep_a, change(two)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "update app.sales_bulk_edits set rows = jsonb_set(rows, '{people}', \
+           (select jsonb_agg(e #- '{follow_up,retry}') from jsonb_array_elements(rows -> 'people') e)) \
+         where id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let later: chrono::DateTime<chrono::Utc> = "2026-12-04T05:00:00Z".parse().unwrap();
+    sqlx::query("update app.sales_people set tries = 3, next_try_at = $2 where id = $1")
+        .bind(two.as_uuid())
+        .bind(later)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(retry_and_date(&h, two).await, (3, Some(later), None));
+}

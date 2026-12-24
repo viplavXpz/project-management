@@ -35,6 +35,24 @@ export function alertKey(a: Alert): string {
 	return a.kind === 'fresh_leads_low' ? `${a.kind}:${a.market ?? 'all'}` : a.kind;
 }
 
+/** The leads an alert names, each a link to its page: "Anita Rao (Ravi Rep)". The qualified leads
+ *  whose calls all went unanswered (sdr #5): the only safety net left once they stopped moving
+ *  to another SDR, so the manager sees which, and whose. */
+export function alertLeads(a: Alert): { href: string; text: string }[] {
+	if (a.kind !== 'qualified_unanswered') return [];
+	return (a.leads ?? []).map((l) => ({
+		href: `/sales/people/${l.person_id}`,
+		text: l.rep_name ? `${l.name} (${l.rep_name})` : `${l.name} (nobody's)`
+	}));
+}
+
+/** "and 4 more" after the leads an alert names, when it names fewer than it counts. */
+export function alertMore(a: Alert): string {
+	if (a.kind !== 'qualified_unanswered') return '';
+	const more = a.count - (a.leads ?? []).length;
+	return more > 0 ? `and ${more} more` : '';
+}
+
 /** Where an alert leads, when somewhere does. */
 export function alertHref(a: Alert): string | null {
 	switch (a.kind) {

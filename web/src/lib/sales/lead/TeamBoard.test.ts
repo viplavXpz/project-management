@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { closesLine, dialsLine, groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
+import { closesLine, dialsLine, unansweredLine, groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -166,5 +166,12 @@ describe('the board says how calls were made and what was closed (23 Dec audit)'
 		expect(closesLine({ no_number_closes_week: 1 })).toBe('1 lead closed this week for no number');
 		expect(closesLine({ no_number_closes_week: 0 })).toBe('');
 		expect(closesLine({})).toBe('');
+	});
+
+	it('counts the rep’s qualified leads whose calls all went unanswered (sdr #5)', () => {
+		expect(unansweredLine({ qualified_unanswered: 3 })).toBe('3 qualified leads with every call unanswered');
+		expect(unansweredLine({ qualified_unanswered: 1 })).toBe('1 qualified lead with every call unanswered');
+		expect(unansweredLine({ qualified_unanswered: 0 })).toBe('');
+		expect(unansweredLine({})).toBe('');
 	});
 });
