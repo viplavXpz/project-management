@@ -3,6 +3,8 @@
 	 * The menu on every phone number (design §7.2): Call (or "Call from my phone"), WhatsApp on the
 	 * main number, Copy number. A disabled item says why. Owner: lane A. Fixed props (contract C6).
 	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_DOWN } from '$lib/ui/icons';
 	import Menu from '$lib/ui/Menu.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import type { PersonRef, PhoneRef } from '../types';
@@ -33,7 +35,7 @@
 	<Menu items={entries} label="Options for {phone.e164}">
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="num-btn" data-testid="phone-menu">
-				{display ?? phone.e164}{#if big && phone.is_main}<span class="main in">main</span>{/if}<span class="caret" aria-hidden="true">{' ▾'}</span>
+				{display ?? phone.e164}{#if big && phone.is_main}<span class="main in">main</span>{/if}<span class="caret" aria-hidden="true"><Icon path={CHEVRON_DOWN} size={big ? 16 : 14} /></span>
 			</button>
 		{/snippet}
 	</Menu>
@@ -79,8 +81,11 @@
 		margin-left: 6px;
 		font-weight: 500;
 	}
-	.big .caret {
-		font-size: 12px;
+	/* The kit's chevron, not a typed "▾" (UI audit 24 Dec, no. 20). */
+	.caret {
+		display: inline-flex;
+		vertical-align: middle;
+		margin-left: 2px;
 		color: var(--text-2);
 	}
 </style>

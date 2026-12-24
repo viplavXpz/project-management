@@ -1,8 +1,10 @@
 <script lang="ts">
 	/**
-	 * The last-resort error page, drawn without the app's menu: SvelteKit shows it when the signed-in
-	 * area itself could not be loaded (a restart, or no connection while moving between pages; the
-	 * signed-in area's own errors keep the menu, `(app)/+error.svelte`). Review 5.5: the tab's
+	 * The last-resort error page: SvelteKit shows it when the signed-in area itself could not be
+	 * loaded (a restart, or no connection while moving between pages; the signed-in area's own
+	 * errors are `(app)/+error.svelte`). When the person was already inside the app in this tab, it
+	 * is drawn inside the app's menu, with its way out (UI audit 24 Dec, no. 25); on a first load
+	 * (nobody known yet) it stands alone. Review 5.5: the tab's
 	 * title says what the heading says, focus goes to the heading, and the page tries again by
 	 * itself as soon as the connection is back (and every 10 s while the portal restarts).
 	 */
@@ -10,6 +12,11 @@
 	import { page } from '$app/state';
 	import { browser } from '$app/env';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import { shownMe } from '$lib/shell/shown-me.svelte';
+	import AppLayout from './(app)/+layout.svelte';
+
+	/** Who was signed in on the page before, in this tab (never on the server). */
+	const me = browser ? shownMe.value : null;
 
 	/** A page that could not be fetched because the device has no connection. */
 	let offline = $state(browser && navigator.onLine === false);
@@ -48,7 +55,7 @@
 	<title>{heading} · Xperienz</title>
 </svelte:head>
 
-<main class="wrap">
+{#snippet content()}
 	<div class="card" bind:this={box}>
 		<PageHeader title={heading} />
 		{#if page.status === 404}
@@ -74,7 +81,15 @@
 			{/if}
 		</p>
 	</div>
-</main>
+{/snippet}
+
+{#if me}
+	<AppLayout data={{ me } as never}>{@render content()}</AppLayout>
+{:else}
+	<main class="wrap">
+		{@render content()}
+	</main>
+{/if}
 
 <style>
 	.wrap {

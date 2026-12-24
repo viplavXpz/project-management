@@ -265,8 +265,17 @@
 	dd :global(.rest.none > span) {
 		text-decoration: none;
 	}
+	/* "Add website": the kit's plus, drawn as a mask (not a typed "+": UI audit 24 Dec, no. 20). */
 	dd :global(.rest.none > span::before) {
-		content: '+ ';
+		content: '';
+		display: inline-block;
+		width: 14px;
+		height: 14px;
+		margin-inline-end: var(--space-1);
+		vertical-align: -2px;
+		background: currentColor;
+		-webkit-mask: var(--icon-plus) center / contain no-repeat;
+		mask: var(--icon-plus) center / contain no-repeat;
 	}
 	@media (max-width: 767px) {
 		.fields {

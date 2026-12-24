@@ -297,12 +297,20 @@
 	.locks {
 		color: var(--text-strong);
 	}
+	/* Two answers of one width side by side, each date on one line: wider than its half, a button
+	   takes its own width, and the pair stands one under the other when they don't both fit
+	   ("Yes, Wed 20 Jan / 2027" broke mid-date: UI audit 24 Dec, no. 27). */
 	.two {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
+		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin-top: var(--space-2);
-		max-width: 480px;
+		max-width: 560px;
+	}
+	.two > .pick {
+		flex: 1 1 0;
+		min-width: max-content;
+		white-space: nowrap;
 	}
 	/* The label is centred in its button; the check mark sits at the left edge, out of the flow, so
 	   an empty slot never pushes the text off centre (UI audit 23 Dec, 47). */
@@ -324,7 +332,11 @@
 	/* On a phone the two answers stand one under the other, each date on one line. */
 	@media (max-width: 767px) {
 		.two:has(.pick) {
-			grid-template-columns: minmax(0, 1fr);
+			flex-direction: column;
+		}
+		.two > .pick {
+			flex: none;
+			min-width: 0;
 		}
 	}
 	/* Chosen: the "on" look of a switch (a strong edge, a lighter fill) and a check mark, so it is

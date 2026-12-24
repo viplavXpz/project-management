@@ -89,10 +89,14 @@
 	p {
 		font-weight: 400;
 	}
-	/* Under a short field (a date, a number) the sentence still gets a line's width. */
-	.date > p {
-		width: max-content;
-		max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+	/* Under a short field (a date, a number) the sentence still gets a line's width, from 768 px.
+	   On a phone it wraps under the field: a line's width ran past a sheet's edge there (UI audit
+	   24 Dec, no. 36, the Code hint of Edit status). */
+	@media (min-width: 768px) {
+		.date > p {
+			width: max-content;
+			max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+		}
 	}
 	.err {
 		color: var(--danger);

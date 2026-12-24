@@ -67,6 +67,7 @@
 	import { leadBar } from '$lib/shell/lead-bar.svelte';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
+	import { shownMe } from '$lib/shell/shown-me.svelte';
 	import { settingsLabel } from '$lib/shell/words';
 	// The setup checklist's block (Part 3, Task F2): the sidebar's foot, More on a phone (R42).
 	import SetupBlock from '$lib/shell/SetupBlock.svelte';
@@ -77,6 +78,8 @@
 
 	// The page before this one, for the "← Back" link of detail pages.
 	trackBack();
+	// Who is shown, for the root error page: a failed move inside the app keeps this menu (UI audit 24 Dec, no. 25).
+	$effect.pre(() => shownMe.note(data.me));
 
 	const preview = $derived(!!data.me.preview_of);
 	// A client's person, and the review room for everyone: today's top bar (spec "Who keeps

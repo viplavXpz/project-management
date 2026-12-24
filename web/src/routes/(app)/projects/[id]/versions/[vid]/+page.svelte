@@ -59,6 +59,10 @@
 	import { authorName, isStudioComment, isUnsent, type AnchorBody, type Comment } from '$lib/review/types';
 	import { shouldRefresh } from '$lib/review/review-rules';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { DOWNLOAD, PLUS } from '$lib/ui/icons';
+	import { contactMailto, firstName } from '$lib/project/contact';
+	import { downloadFile } from '$lib/project/download';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
@@ -312,6 +316,17 @@
 
 	let panel = $state<RoundPanel | null>(null);
 	let contact = $state<ClientContact | null>(null);
+	// A file with no preview (UI audit 24 Dec, no. 28): the stage takes only the room its sentence
+	// needs on a phone, and offers the file: a logged download to whoever may download review files
+	// (`files.view_internal`; a client never may, D20), else a message to the studio's contact.
+	const noPreviewHere = $derived(!!manifest && manifest.file_id === stageFile && manifest.sources.length === 0);
+	const mayDownload = $derived(data.side === 'studio' && !data.previewing && can.has('files.view_internal'));
+	const askFile = $derived(!studio && contact ? contactMailto(contact, `${data.project.name}: the file for ${shown?.slot_name ?? 'this item'}`) : null);
+	let fileProblem = $state('');
+	async function downloadShown() {
+		if (!manifest || mutator.busy) return;
+		fileProblem = await downloadFile(mutator, data.id, manifest.file_id);
+	}
 	/** The client's answer day: at the top of the comments on a phone (UX review 11.7). */
 	let dueText = $state('');
 	const clientPanel = $derived(panel && !isStudioPanel(panel) ? panel : null);
@@ -1068,7 +1083,7 @@
 		</p>
 	{:else}
 		<div class="left" style:--shape={shown?.file.width && shown.file.height ? shown.file.height / shown.file.width : 0.75}>
-			<section class="stage-area" aria-label="Viewer">
+			<section class="stage-area" class:no-preview={noPreviewHere} aria-label="Viewer">
 				{#if older && store.currentVersion}
 					<p class="strip-note" data-testid="earlier-version">
 						Earlier version. <a href="{base}/{store.currentVersion.id}">Go to Version {store.currentVersion.client_number}</a>
@@ -1102,6 +1117,16 @@
 							range={shownRange}
 							{onrangekey}
 						>
+							{#snippet noPreview()}
+								{#if mayDownload}
+									<button type="button" class="btn quiet" onclick={downloadShown} data-testid="no-preview-download"
+										><Icon path={DOWNLOAD} size={18} />Download the file</button
+									>
+									{#if fileProblem}<p role="alert">{fileProblem}</p>{/if}
+								{:else if askFile && contact}
+									<a class="btn quiet" href={askFile} data-testid="no-preview-ask">Email {firstName(contact.name)} for the file</a>
+								{/if}
+							{/snippet}
 							{#snippet overlay(box: ContentBox)}
 								{#if !comparing}
 									<MarkerLayer
@@ -1170,7 +1195,8 @@
 				<div class="head">
 					<!-- UX 10.10: in a check, the checker's one box is at the foot (studio only): no second box here. -->
 					{#if mayWrite && shown && !(checking.box && qc)}
-						<button type="button" class="btn quiet small add-general" data-testid="comment-whole" onclick={(e) => commentWhole(e.currentTarget)}>+ Add a general comment</button>
+						<!-- The kit's plus and a full-size target (not a typed "+" on a 28 px button: UI audit 24 Dec, no. 20). -->
+						<button type="button" class="btn quiet add-general" data-testid="comment-whole" onclick={(e) => commentWhole(e.currentTarget)}><Icon path={PLUS} size={18} />Add a general comment</button>
 						{#if kind === 'video'}<span class="sr-only" data-testid="exact-readout">{exact ? 'Exact frame' : 'Frame from the player'}</span>{/if}
 					{:else if closedWhy}
 						<p data-testid="composer-closed">{closedWhy}</p>
@@ -1627,6 +1653,10 @@
 		}
 		.left:has(:global([data-kind='model'])) .stage-area {
 			height: 46dvh;
+		}
+		/* No preview: only the sentence and its button, so the comments keep the screen. */
+		.left .stage-area.no-preview {
+			height: auto;
 		}
 		.strip-note {
 			margin: 0;

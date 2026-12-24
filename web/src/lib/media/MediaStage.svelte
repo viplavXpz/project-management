@@ -43,7 +43,8 @@
 		onsavelook,
 		marking,
 		room = false,
-		kept
+		kept,
+		noPreview
 	}: {
 		manifest: MediaManifest;
 		/** Fetch a fresh manifest (the parent then passes it in); used when a URL has expired. */
@@ -74,6 +75,8 @@
 		room?: boolean;
 		/** The still's zoom, kept by the page across versions. */
 		kept?: { zoom: number; cx: number; cy: number };
+		/** Under the sentence when there is no preview: what the viewer can do instead (the file, a comment). */
+		noPreview?: Snippet;
 	} = $props();
 
 	let player: VideoPlayer | undefined = $state();
@@ -186,8 +189,9 @@
 >
 	{#key manifest.file_id}
 	{#if notReady}
-		<div class="empty">
+		<div class="empty" data-testid="no-preview">
 			<p>{notReady}</p>
+			{#if noPreview && manifest.sources.length === 0}{@render noPreview()}{/if}
 		</div>
 	{:else if manifest.media_kind === 'video' && manifest.fps && manifest.frame_count}
 		<VideoPlayer
@@ -304,10 +308,15 @@
 	.empty {
 		height: 100%;
 		display: flex;
+		flex-direction: column;
 		align-items: center;
 		justify-content: center;
+		gap: var(--space-3);
 		padding: var(--space-5);
 		color: var(--text-2);
 		text-align: center;
+	}
+	.empty p {
+		margin: 0;
 	}
 </style>

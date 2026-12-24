@@ -25,7 +25,9 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-4);
 		min-height: var(--row);
-		padding: var(--space-3) var(--space-4);
+		/* On the content's own left edge, like the headings and rows around it (UI audit 24 Dec, no.
+		   19). Inside a boxed list (List) the list gives it its rows' inset. */
+		padding: var(--space-3) 0;
 	}
 	p {
 		margin: 0;

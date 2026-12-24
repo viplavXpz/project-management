@@ -10,6 +10,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { scrollHintY } from '$lib/ui/scroll-hint';
 	import PersonPicker from './PersonPicker.svelte';
 	import {
 		firstWord,
@@ -47,6 +48,22 @@
 	let chosen = $state('');
 	let reason = $state('');
 	let message = $state('');
+	// Focus opens on choosing a person (the search, else the first person), never on the optional
+	// Reason box, which raised a phone's keyboard first (UI audit 24 Dec, no. 32). While the list is
+	// still loading it waits on Cancel, and moves to the list once it is there.
+	let peopleBox = $state<HTMLElement | null>(null);
+	function firstPick(): HTMLElement | null {
+		return peopleBox?.querySelector<HTMLElement>('input[type="search"], button.pick') ?? null;
+	}
+	function startFocus(): HTMLElement | null {
+		return firstPick() ?? document.querySelector<HTMLElement>('.pass-on .ui-dialog__actions .btn.quiet');
+	}
+	$effect(() => {
+		const box = peopleBox;
+		if (!open || !box) return;
+		const waiting = document.activeElement?.closest('.pass-on .ui-dialog__actions');
+		if (waiting) firstPick()?.focus();
+	});
 	// Each opening asks again (who is free changes); an answer from an earlier opening is dropped.
 	let asked = 0;
 
@@ -117,7 +134,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Pass on" description={about} size="md" class="pass-on">
+<Dialog bind:open title="Pass on" description={about} size="md" class="pass-on" initialFocus={startFocus}>
 	<div class="body">
 		{#if failed}
 			<p role="alert">We could not load your colleagues. Close this and try again.</p>
@@ -125,7 +142,8 @@
 			<p role="status">Loading colleagues</p>
 		{:else}
 			<!-- The list scrolls on its own, so the Reason box stays in view above the buttons (3.7). -->
-			<div class="people">
+			<!-- A cut edge fades (scrollHintY marks it), so a person half out of sight reads as more below. -->
+			<div class="people" bind:this={peopleBox} use:scrollHintY>
 				<PersonPicker {people} bind:value={chosen} id="pass-on-{commentIds[0]}" emptyText="There is nobody to pass this on to right now." />
 			</div>
 		{/if}
@@ -165,6 +183,15 @@
 		max-height: min(40vh, 22rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
+	}
+	.people:global([data-more-bottom]) {
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+	}
+	.people:global([data-more-top]) {
+		mask-image: linear-gradient(to top, #000 calc(100% - 40px), transparent);
+	}
+	.people:global([data-more-top][data-more-bottom]) {
+		mask-image: linear-gradient(to bottom, transparent, #000 40px, #000 calc(100% - 40px), transparent);
 	}
 	.why {
 		display: grid;

@@ -4,12 +4,15 @@
 	 * with a screen reader). By person or by project, then by IST week (Monday to Sunday), four
 	 * weeks at a time with Earlier and Later. Each item reads "Lighting · LUM · 3–7 Dec (5
 	 * working days) · ◆ client date 12 Dec · Double-booked" and opens the same details as a bar.
-	 * No dragging here.
+	 * No dragging here. By project each job is listed once, under its project, and says who is on it
+	 * ("Nobody" for an open one): the Unassigned group is the by-person view's alone (UI audit 24 Dec,
+	 * no. 23: a job stood twice, under its project and under Unassigned).
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CHEVRON_RIGHT } from '$lib/ui/icons';
 	import { addDays, dayNumber, formatDay, formatRange, weekStart, workingDays } from './dates';
 	import type { BarModel, RowModel, TrayGroup } from './layout';
+	import type { ViewMode } from './types';
 
 	let {
 		rows,
@@ -19,7 +22,9 @@
 		holidays,
 		loading,
 		onpage,
-		onopen
+		onopen,
+		mode,
+		names
 	}: {
 		rows: RowModel[];
 		tray: TrayGroup[];
@@ -30,7 +35,13 @@
 		loading: boolean;
 		onpage: (weeks: number) => void;
 		onopen: (bar: BarModel, el: HTMLElement) => void;
+		/** By person or by project; read from the rows when not given. */
+		mode?: ViewMode;
+		/** People's names by id (empty when the viewer may not see them): by project, each job names who is on it. */
+		names?: Map<string, string>;
 	} = $props();
+
+	const byProject = $derived((mode ?? rows[0]?.kind) === 'project');
 
 	const to = $derived(addDays(from, 27));
 	const fromN = $derived(dayNumber(from));
@@ -71,18 +82,30 @@
 			const weeks = weeksOf(row.bars);
 			if (weeks.length) out.push({ key: row.key, label: row.label, weeks });
 		}
+		// By project the open jobs already stand under their project, with "Nobody" on them.
+		if (byProject) return out;
 		const unassigned = weeksOf(tray.flatMap((g) => g.items));
 		if (unassigned.length) out.push({ key: 'tray', label: 'Unassigned', weeks: unassigned });
 		return out;
 	});
 
-	const trayCount = $derived(tray.reduce((n, g) => n + g.items.length, 0));
+	const trayCount = $derived(byProject ? 0 : tray.reduce((n, g) => n + g.items.length, 0));
+
+	/** Who is on a job, by project: the names, or "Nobody". A band (a milestone with tasks) is its tasks' work: none. */
+	function who(b: BarModel): string {
+		if (b.kind === 'band') return '';
+		if (b.people.length === 0) return 'Nobody';
+		const known = b.people.map((id) => names?.get(id)).filter((n): n is string => !!n);
+		return known.length === b.people.length ? known.join(' and ') : '';
+	}
 
 	function line(b: BarModel): string {
 		const days = workingDays(b.start, b.end, weekdays, holidayDays);
+		const person = byProject ? who(b) : '';
 		const parts = [
 			b.name,
 			b.projectName,
+			...(person ? [person] : []),
 			`${formatRange(b.start, b.end)} (${days} working ${days === 1 ? 'day' : 'days'})`
 		];
 		if (b.agreedDate) parts.push(`Client date ${formatDay(b.agreedDate)}`);

@@ -396,6 +396,8 @@
 					loading={store.loading}
 					onpage={pageList}
 					onopen={openBar}
+					mode={effectiveMode}
+					{names}
 				/>
 			</div>
 		{/if}

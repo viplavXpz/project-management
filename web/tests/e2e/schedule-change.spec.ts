@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { pickOption } from './controls';
 import { API, WEB } from './stack';
 
 // Plan 5 S2: changing work from the schedule: drag, resize, reassign, the consent question, the
@@ -340,10 +341,15 @@ test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_click
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Schedule');
 	await expect(page.getByTestId('clash-row')).toHaveCount(1);
 	await expect(page.getByTestId('clash-row')).toContainText('Meera');
-	// Click 1: the clash row. Click 2: a free person under one of its jobs.
+	// Click 1: the clash row. Then a free person under one of its jobs, and Give. Nobody is chosen at
+	// first: a press with nobody picked gives nothing and says so (UI audit 24 Dec, stu 11).
 	await page.getByTestId('clash-row').getByRole('button', { name: /^Reassign/ }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('clash-jobs').locator('li')).toHaveCount(2);
+	await dialog.getByTestId('give-job').first().click();
+	await expect(dialog.getByRole('alert')).toContainText('Choose who gets');
+	await pickOption(dialog.getByRole('combobox', { name: /^Give / }).first(), /\S/);
+	await expect(dialog.getByTestId('give-job').first()).toHaveText(/^Give to /);
 	await dialog.getByTestId('give-job').first().click();
 	// Kavya's only work may end her access, which is asked first (the third click).
 	await endAccessIfAsked(page);
