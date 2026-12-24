@@ -3,6 +3,14 @@ import type { GuideDef } from './types';
 const PROJECT = '/projects/[id]';
 const VERSIONS = '/projects/[id]/versions';
 
+/** The sales guides on Help (UI round 2, no. 14: a rep found only "There is no guide for your work
+ *  here yet"): short articles, in the order of a call. */
+export const SALES_GUIDES: { title: string; href: string }[] = [
+	{ title: 'Calling a lead', href: '/help/calling-a-lead' },
+	{ title: 'Logging how the call went', href: '/help/logging-a-call' },
+	{ title: 'Booking a meeting', href: '/help/booking-a-meeting' }
+];
+
 /**
  * Every walk-through, in the order the Help lists show them. Each points at a real button through
  * its `data-guide` mark (the marks sit in the components behind each step). `when` is one plain

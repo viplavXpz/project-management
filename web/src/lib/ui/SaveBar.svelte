@@ -27,7 +27,8 @@
 	 *
 	 * A greyed Save is `aria-disabled` (still focusable, so a person who tabs to it hears why); a
 	 * press does nothing then. The bar sticks to the foot of the page, standing on what is fixed at
-	 * the window's foot (`--page-bottom`: the phone's bottom bar, the call strip). It sits in the
+	 * the window's foot (`--page-bottom`: the phone's bottom bar, the call strip); on a phone only
+	 * while something has changed or is saving, else it waits at the form's end. It sits in the
 	 * page's flow, so it reserves its own height: it never covers the last field, and it tells the
 	 * browser how much room it takes (`scroll-padding-bottom`), so a focused field stops above it.
 	 * Toasts lift over it (`data-bottom-bar`). While `dirty`, leaving the page (a link, Back, a
@@ -140,6 +141,12 @@
 		.buttons {
 			flex: none;
 			flex-wrap: nowrap;
+		}
+		/* Up over the page only while something has changed (UI round 2, no. 15: "Nothing has
+		   changed" covered the page above the bottom bar all the time); otherwise it waits at the
+		   form's end. */
+		.save-bar:is([data-state='clean'], [data-state='saved']) {
+			position: static;
 		}
 	}
 	/* 400% zoom or a laptop's short window: a stuck bar would eat the page (as ActionBar). */
