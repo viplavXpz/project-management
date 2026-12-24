@@ -20,7 +20,8 @@ export interface RowAction {
 	follow_up_on?: string | null;
 	follow_up_action?: string | null;
 	replied_on?: string | null;
-	/** Outside the lead's calling hours: when they may next be called (an instant). */
+	/** Held back: when the lead may next be called (an instant). Outside the lead's calling hours,
+	 *  and a timed call-back until 10 minutes before its time (round 2, 24 Dec). */
 	calls_from?: string | null;
 }
 
@@ -82,7 +83,7 @@ export function heldLine(callsFrom: string, zone: string, now: Date = new Date()
 }
 
 type Listed = {
-	sections: { total: number; items: ({ person_id: string } & RowAction)[] }[];
+	sections: { total: number; items: ({ person_id: string; worked?: boolean | null } & RowAction)[] }[];
 	target: number;
 	called_today?: number;
 	/** Of Priority's total, the leads with no next step: listed, not the day's work. */
@@ -90,10 +91,11 @@ type Listed = {
 };
 
 /** The first person to call ("Start calling"), or null when the day is empty. A row held back
- *  for the lead's calling hours is skipped. */
+ *  (calling hours, a call-back not yet come up) is skipped, and so is one the server says is
+ *  worked for now (round 2, 24 Dec: "Open first lead" opened a lead already called). */
 export function firstPerson(today: Listed, at: At = atNow()): string | null {
 	for (const s of today.sections) {
-		const open = s.items.find((i) => !isHeld(i, at));
+		const open = s.items.find((i) => !i.worked && !isHeld(i, at));
 		if (open) return open.person_id;
 	}
 	return null;
@@ -283,7 +285,8 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 	// Outside working hours is said first, before anything a narrow line could cut (UI audit, 23 Dec:
 	// "22:59 their time, outside …" hid the warning on a phone).
 	const shown = showTheirTime(row.local_time, mine);
-	const outside = shown && !row.inside_hours ? `Outside working hours, ${row.local_time} their time` : '';
+	// Short, so a phone line keeps the time (round 2, 24 Dec: "Outside working hours, 06:17 their tim…").
+	const outside = shown && !row.inside_hours ? `Outside their hours · ${row.local_time}` : '';
 	const theirs = shown && row.inside_hours ? `${row.local_time} their time` : '';
 	const note = lastNoteLine(row.last_note, 90);
 	const covering = splitCalls(COVERING.exec(row.reason)?.[1] ?? '').rest;

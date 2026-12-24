@@ -173,11 +173,9 @@ sectioned as (
                   and b.tries = 0 and b.last_call_at is null and b.last_try_at is null
                   and b.follow_up_on is null and b.next_try_at is null
                then 'fresh'
-             -- No next step (audit 23 Dec): an open working lead of the rep's own with no next
-             -- action, no retry, no reply and not fresh is listed last in Priority, never lost.
-             when not b.covered and b.lane = 'working' and b.follow_up_on is null
-                  and b.next_try_at is null
-               then 'due'
+             -- No next step (an open working lead with no next action, no retry, no reply and
+             -- not fresh): on hold, owner 24 Dec. Such a lead is not on Today, as before, so
+             -- `no_step` is 0 until the group comes back as its own section.
            end as section
     from base b
     left join app.sales_lists l on l.id = b.list_id
@@ -612,19 +610,29 @@ impl TodayData {
     }
 
     /// When a row's call may go, when it is held back now: only a row whose next thing is a
-    /// call (not a reply to answer, an email or a WhatsApp), outside 9:00 to 19:00 in the
-    /// lead's time.
+    /// call (not a reply to answer, an email or a WhatsApp). A timed call-back is held until 10
+    /// minutes before its time, on the rep's clock (round 2, 24 Dec: Save and next offered it
+    /// hours early); a call outside 9:00 to 19:00 in the lead's time until then
+    /// ([`domain::sales::day::today::held_until`]).
     pub fn calls_from(
         &self,
         key: SectionKey,
         r: &TodayRow,
         now: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
-        use domain::sales::day::today::{calls_from, is_call};
-        if !self.calling_hours || !is_call(key, r.follow_up_action.as_deref()) {
+        use domain::sales::day::today::{held_until, is_call, timed_from};
+        if !is_call(key, r.follow_up_action.as_deref()) {
             return None;
         }
-        calls_from(now, row_zone(r))
+        let comes_up = match (key, r.follow_up_on, r.follow_up_time) {
+            (SectionKey::Timed, Some(on), Some(at)) => Some(timed_from(
+                on,
+                at,
+                zone_or_default(Some(&self.rep_day.time_zone), None),
+            )),
+            _ => None,
+        };
+        held_until(comes_up, now, row_zone(r), self.calling_hours)
     }
 
     /// Every listed person, in walking order.
