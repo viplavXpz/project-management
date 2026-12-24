@@ -252,7 +252,11 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
     assert_eq!(late["local_time"], json!("10:00"));
     assert_eq!(late["inside_hours"], json!(true));
     assert_eq!(item(&body, "Due Today")["reason"], json!("today"));
-    assert_eq!(item(&body, "Timed Late")["reason"], json!("15:30"));
+    // Held until 10 minutes before its time (round 2, 24 Dec).
+    assert_eq!(
+        item(&body, "Timed Late")["reason"],
+        json!("15:30 · calls from 15:20 your time")
+    );
     assert_eq!(
         item(&body, "Retry Tonight")["reason"],
         json!("attempt 4 of 5")
@@ -463,17 +467,22 @@ async fn next_in_today_walks_due_then_timed_then_retry_then_fresh(pool: PgPool) 
     .await;
     let f = person_with(&h, &w, a, "Fresh", "UNKNOWN", "").await;
     let (studio, rep) = (w.studio, w.rep_a);
-    let next = async |after: SalesPersonId| {
+    let next = async |after: SalesPersonId, now| {
         db::tx::with_user(&h.db.app, rep, async |c| {
             next_in_today(c, studio, rep, after, now).await
         })
         .await
         .unwrap()
     };
-    assert_eq!(next(d).await, Some(t));
-    assert_eq!(next(t).await, Some(r));
-    assert_eq!(next(r).await, Some(f));
-    assert_eq!(next(f).await, Some(d), "back to the top");
+    // At 10:00 the call-back for 17:00 is held until 16:50 (round 2, 24 Dec): passed by.
+    assert_eq!(next(d, now).await, Some(r));
+    assert_eq!(next(t, now).await, Some(r));
+    assert_eq!(next(r, now).await, Some(f));
+    assert_eq!(next(f, now).await, Some(d), "back to the top");
+    // From 16:50 it is walked in its place.
+    let up = ist(TUE, 16, 50);
+    assert_eq!(next(d, up).await, Some(t));
+    assert_eq!(next(t, up).await, Some(r));
 
     // Timed is tried this morning, before its time (not answered): the call-back promised for
     // 17:00 is still to make (audit 23 Dec).
@@ -482,24 +491,25 @@ async fn next_in_today_walks_due_then_timed_then_retry_then_fresh(pool: PgPool) 
     })
     .await
     .unwrap();
-    assert_eq!(next(d).await, Some(t));
-    // Tried again after 17:00: passed by from then on.
+    assert_eq!(next(d, up).await, Some(t));
+    // Tried again once it came up: passed by from then on.
     db::tx::with_user(&h.db.app, rep, async |c| {
-        record_attempt(c, studio, t, false, ist(TUE, 17, 5)).await
+        record_attempt(c, studio, t, false, ist(TUE, 16, 52)).await
     })
     .await
     .unwrap();
-    assert_eq!(next(d).await, Some(r));
+    let later = ist(TUE, 16, 55);
+    assert_eq!(next(d, later).await, Some(r));
     // Retry is called (a call record today): skipped too.
     let mut c = h.db.admin.acquire().await.unwrap();
     fx::call(&mut c, r, rep, "busy", ist(TUE, 9, 50))
         .await
         .unwrap();
     drop(c);
-    assert_eq!(next(d).await, Some(f));
+    assert_eq!(next(d, later).await, Some(f));
     // Someone no longer on the list: the first not yet called.
     let gone = person_with(&h, &w, a, "Gone", "NI", "").await;
-    assert_eq!(next(gone).await, Some(d));
+    assert_eq!(next(gone, later).await, Some(d));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -669,9 +679,10 @@ async fn a_fresh_row_carries_the_job_title(pool: PgPool) {
 
 /// Audit 23 Dec: "Save and next" never offered a call-back promised for later today, because the
 /// lead had already been called this morning. A lead is worked for now only when the rep's last
-/// call came after it came into its section (a timed call-back: after its time).
+/// call came after it came into its section (a timed call-back: 10 minutes before its time).
+/// Round 2, 24 Dec: until then it is held, not offered hours early and over again.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_call_back_promised_this_morning_for_later_today_is_still_offered(pool: PgPool) {
+async fn a_call_back_promised_this_morning_for_later_today_is_offered_at_its_time(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     h.clock.set(ist(TUE, 10, 10));
@@ -700,13 +711,15 @@ async fn a_call_back_promised_this_morning_for_later_today_is_still_offered(pool
     assert_eq!(status, StatusCode::OK, "{body}");
     let p = item(&body, "Promised");
     assert_eq!(p["worked"], json!(false), "{p}");
-    assert_eq!(
-        p["listed_since"]
-            .as_str()
+    let instant = |v: &Value| {
+        v.as_str()
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| t.with_timezone(&chrono::Utc)),
-        Some(ist(TUE, 16, 0))
-    );
+            .map(|t| t.with_timezone(&chrono::Utc))
+    };
+    assert_eq!(instant(&p["listed_since"]), Some(ist(TUE, 15, 50)));
+    // Held, for the browser's held line and its wake-up.
+    assert_eq!(instant(&p["calls_from"]), Some(ist(TUE, 15, 50)), "{p}");
+    assert_eq!(p["reason"], json!("16:00 · calls from 15:50 your time"));
     assert_eq!(item(&body, "Due")["worked"], json!(true));
     assert_eq!(item(&body, "Fresh")["worked"], json!(false));
     let (studio, rep) = (w.studio, w.rep_a);
@@ -717,7 +730,14 @@ async fn a_call_back_promised_this_morning_for_later_today_is_still_offered(pool
         .await
         .unwrap()
     };
-    assert_eq!(next(fresh, ist(TUE, 10, 10)).await, Some(promised));
+    // Not offered at 10:10: "That was the last one" (for now).
+    assert_eq!(next(fresh, ist(TUE, 10, 10)).await, None);
+    assert_eq!(next(due, ist(TUE, 10, 10)).await, Some(fresh));
+    // Offered from 15:50.
+    assert_eq!(next(fresh, ist(TUE, 15, 50)).await, Some(promised));
+    h.clock.set(ist(TUE, 15, 50));
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(item(&body, "Promised")["calls_from"], Value::Null);
     // Called at 16:02: worked now.
     let mut c = h.db.admin.acquire().await.unwrap();
     fx::call(&mut c, promised, w.rep_a, "no_answer", ist(TUE, 16, 2))
@@ -727,11 +747,11 @@ async fn a_call_back_promised_this_morning_for_later_today_is_still_offered(pool
     assert_eq!(next(fresh, ist(TUE, 16, 5)).await, None);
 }
 
-/// Audit 23 Dec: an open working lead with no next action, no retry, no reply and not fresh was
-/// listed nowhere. It is listed last in Priority as "No next step"; the other sections keep who
-/// they had.
+/// The "No next step" group is on hold (owner, 24 Dec): an open working lead with no next action,
+/// no retry, no reply and not fresh is not on Today, as before; the other sections keep who they
+/// had, and `no_next_step` stays in the reply, at 0.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_lead_with_no_next_step_is_listed_last_in_priority(pool: PgPool) {
+async fn a_lead_with_no_next_step_is_not_listed(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     h.clock.set(ist(TUE, 10, 0));
@@ -772,11 +792,9 @@ async fn a_lead_with_no_next_step_is_listed_last_in_priority(pool: PgPool) {
     .await;
     let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(totals(&body), [0, 3, 0, 0, 1], "{body}");
-    assert_eq!(names(&body, "due"), ["Due", "Called Once", "Stuck"]);
-    assert_eq!(item(&body, "Stuck")["reason"], json!("No next step"));
-    // Listed, not the day's work: said apart, for whether the rep is short of their target.
-    assert_eq!(body["no_next_step"], json!(2));
+    assert_eq!(totals(&body), [0, 1, 0, 0, 1], "{body}");
+    assert_eq!(names(&body, "due"), ["Due"]);
+    assert_eq!(body["no_next_step"], json!(0));
     assert_eq!(item(&body, "Due")["reason"], json!("1 day late"));
     assert_eq!(names(&body, "fresh"), ["Fresh"]);
 }

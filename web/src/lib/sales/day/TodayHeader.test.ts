@@ -29,6 +29,13 @@ describe('walking the day', () => {
 		expect(firstPerson(day([0, 0, 0, 0]))).toBeNull();
 	});
 
+	it('skips a lead the server says is worked for now (round 2, 24 Dec)', () => {
+		const worked = { person_id: 'w', worked: true };
+		const open = { person_id: 'o', worked: false };
+		expect(firstPerson({ target: 5, sections: [{ total: 1, items: [worked] }, { total: 1, items: [open] }] })).toBe('o');
+		expect(firstPerson({ target: 5, sections: [{ total: 1, items: [worked] }] })).toBeNull();
+	});
+
 	it('is short when fewer people are listed than the target', () => {
 		expect(isShort(day([10, 5, 5, 20]))).toBe(true);
 		expect(isShort(day([10, 5, 5, 30]))).toBe(false);

@@ -27,6 +27,17 @@ describe('numbers we hide (the owner, 23 Dec)', () => {
 		expect(removeBody('b', [a, b], working)).toBe('Calls already made keep it.');
 	});
 
+	it('only_an_untouched_lead_closes_as_the_server_rules (round 2, 24 Dec)', () => {
+		const a = { id: 'a', e164: '+919876501234', is_main: true, valid: true };
+		// New, Fresh and No response close; a lead a rep moved on stays open.
+		for (const status of ['UNKNOWN', 'FU', 'NR']) {
+			expect(removeBody('a', [a], { lane: 'working', status })).toContain('closes as No number found');
+		}
+		for (const status of ['CB', 'MB', 'FP', 'DC', 'FOK']) {
+			expect(removeBody('a', [a], { lane: 'working', status }), status).toBe('Calls already made keep it.');
+		}
+	});
+
 	it('an_unknown_caller_or_a_lead_waiting_for_apollo_does_not_close', () => {
 		const a = { id: 'a', e164: '+919876501234', is_main: true, valid: true };
 		expect(removeBody('a', [a], { lane: 'working', unknownCaller: true })).toBe('Calls already made keep it.');

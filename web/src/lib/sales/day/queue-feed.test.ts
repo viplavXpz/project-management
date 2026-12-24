@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ browser: true, dev: false, building: false, version: 't' }));
-import { position } from './calling-queue';
+import { finished, heldUntil, position } from './calling-queue';
 import { QueueFeed, type FeedDeps } from './queue-feed.svelte';
 
 const item = (id: string) => ({ person_id: id, name: `Name ${id}`, company_name: null });
@@ -124,20 +124,35 @@ describe("the calling layout's queue feed", () => {
 		expect(position(f.rows, 'a')).toMatchObject({ index: 0, total: 2, next: { id: 'c' } });
 	});
 
-	it('Save and next comes back to a call-back saved this morning for later today (audit 23 Dec)', async () => {
+	it('a call-back saved this morning for 16:00 is held until 15:50, offered then, and passed by once called (round 2, 24 Dec)', async () => {
 		vi.useFakeTimers();
 		try {
-			vi.setSystemTime(Date.parse('2026-12-23T05:00:00Z'));
-			const later = '2026-12-23T10:30:00Z';
-			const cb = { ...item('b'), worked: false, listed_since: later };
-			const after = { sections: [{ key: 'timed', label: 'Timed', total: 1, items: [cb] }, { key: 'fresh', label: 'Fresh', total: 2, items: [item('a'), item('c')] }], done_today: [item('b')] };
-			const { f } = feed([today(['a', 'b', 'c']), after as never, after as never, after as never]);
-			await f.load();
-			// 'b' is saved as a call-back for 16:00: not ticked, and offered again when its turn comes.
+			// 10:10 in India. The call-back is for 16:00 (10:30 UTC); it comes up at 15:50 (10:20 UTC).
+			vi.setSystemTime(Date.parse('2026-12-23T04:40:00Z'));
+			const up = '2026-12-23T10:20:00Z';
+			const timed = (cb: object) => ({ sections: [{ key: 'timed', label: 'Timed', total: 1, items: [cb] }, { key: 'fresh', label: 'Fresh', total: 2, items: [item('a'), item('c')] }], done_today: [item('b')] });
+			const held = timed({ ...item('b'), worked: false, listed_since: up, calls_from: up });
+			const open = timed({ ...item('b'), worked: false, listed_since: up, calls_from: null });
+			const called = timed({ ...item('b'), worked: true, listed_since: up, calls_from: null });
+			const { f } = feed([today(['a', 'b', 'c']), held as never, held as never, held as never, open as never, called as never]);
+			f.start();
+			await vi.waitFor(() => expect(f.ready).toBe(true));
+			// 'b' is saved as a call-back for 16:00: not ticked, but held, so not offered at 10:10.
 			expect((await f.nextAfter('b'))?.id).toBe('c');
-			expect(f.rows.find((r) => r.id === 'b')?.done).toBe(false);
+			expect(f.rows.find((r) => r.id === 'b')).toMatchObject({ done: false, held: true });
 			expect((await f.nextAfter('c'))?.id).toBe('a');
-			expect((await f.nextAfter('a'))?.id).toBe('b');
+			expect(await f.nextAfter('a')).toBeNull();
+			expect(finished(f.rows, 'a')).toBe(true);
+			expect(heldUntil(f.rows, 'a')).toBe(up);
+			// At 15:50 the wake reads Today again: offered now.
+			await vi.advanceTimersByTimeAsync(Date.parse(up) - Date.now() + 3_000);
+			expect(f.rows.find((r) => r.id === 'b')?.held).toBeFalsy();
+			expect(position(f.rows, 'a').next?.id).toBe('b');
+			// Called at 16:02: passed by, and that was the last one.
+			vi.setSystemTime(Date.parse('2026-12-23T10:32:00Z'));
+			expect(await f.nextAfter('b')).toBeNull();
+			expect(finished(f.rows, 'b')).toBe(true);
+			expect(heldUntil(f.rows, 'b')).toBeNull();
 		} finally {
 			vi.useRealTimers();
 		}

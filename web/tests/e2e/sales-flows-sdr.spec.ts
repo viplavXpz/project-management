@@ -181,10 +181,12 @@ test('Log outcome by hand with Later today, then set the next action and change 
 	await (await expectReady(page)).click();
 	await expect(form(page)).toHaveCount(0);
 	await expect.poll(async () => (await person(page, p.id)).status).toBe('CB');
-	// By hand (no call) Later today is a call back today; the server sets an hour only after a
-	// connected call (`later_today_needs_a_connected_call`; outcome.ts savePlan).
+	// By hand (no call) Later today is a timed call-back: the server sets an hour only after a
+	// connected call (`later_today_needs_a_connected_call`), so the browser sends one, 3 hours on
+	// (the next morning once that is past the working day; outcome.ts laterTodayAt, round 2).
 	const later = await person(page, p.id);
-	expect(later.follow_up_on, 'Later today is today').toBe(istDay(0));
+	expect([istDay(0), istDay(1)], 'Later today is today, or the next morning').toContain(later.follow_up_on);
+	expect(later.follow_up_time, 'Later today has a time').toMatch(/^\d\d:\d\d/);
 
 	// Set the next action: a WhatsApp in three days at 15:00.
 	await page.reload();

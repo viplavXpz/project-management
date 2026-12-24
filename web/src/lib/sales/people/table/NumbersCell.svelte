@@ -40,7 +40,7 @@
 		try {
 			const detail = await personDetail(row.id);
 			phones = detail.phones;
-			at = { lane: detail.lane, unknownCaller: detail.unknown_caller, apolloNumber: detail.apollo_number };
+			at = { lane: detail.lane, status: detail.status, unknownCaller: detail.unknown_caller, apolloNumber: detail.apollo_number };
 			onchanged((phones.find((p) => p.is_main) ?? phones[0])?.e164 ?? null);
 		} catch (e) {
 			message = e instanceof Error ? e.message : 'The numbers could not be loaded.';

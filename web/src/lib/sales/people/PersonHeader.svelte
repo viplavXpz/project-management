@@ -7,6 +7,7 @@
 	import { untrack } from 'svelte';
 	import { postJson, sendJson } from '$lib/api/client';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { askToClose } from '$lib/ui/unsaved.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -19,11 +20,12 @@
 	import { HIDDEN_WHY, hiddenLine, numberEditItems, removeBody, zoneOptions } from './numbers';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { groupNumber } from './brief';
+	import { fieldChanges, fieldsDirty } from './person-fields';
 	import PhoneMenu from './PhoneMenu.svelte';
 	import CompanyPicker from './CompanyPicker.svelte';
 	import type { PersonDetail } from './types';
 
-	let { person, part = 'all', companyOpen = false, onclose }: {
+	let { person, part = 'all', companyOpen = false, onclose, dirty = $bindable(false) }: {
 		person: PersonDetail;
 		/** `contact`: the numbers and the email in a row; `main`: the lead page's header (16 Dec):
 		 *  the main number large with its menu, "+1 more number" for the others; `fields`: the
@@ -33,6 +35,9 @@
 		companyOpen?: boolean;
 		/** `fields` in the Edit dialog: Cancel, and after a save. */
 		onclose?: () => void;
+		/** `fields`: typed details or a contact switch not saved yet (the dialog asks before it
+		 *  closes; round 2, 24 Dec). Bind it: `bind:dirty`. */
+		dirty?: boolean;
 	} = $props();
 
 	// The lead's company (17 Dec: the lead page had no way to set or change it): picked from the
@@ -109,7 +114,15 @@
 		email_opt_out: !!person.email_opt_out
 	});
 	let draft = $state(untrack(startDraft));
-	let saved = untrack(startDraft);
+	let saved = $state.raw(untrack(startDraft));
+	$effect(() => {
+		dirty = fieldsDirty(draft, saved);
+	});
+	/** Cancel asks "Close without saving?" first when something typed would be lost. */
+	async function cancelFields() {
+		if (fieldsDirty(draft, saved) && !(await askToClose())) return;
+		onclose?.();
+	}
 	let nameError = $state('');
 	let fieldsMessage = $state('');
 	const formId = $derived(`person-fields-${person.id}`);
@@ -118,14 +131,7 @@
 		if (mutator.busy) return;
 		nameError = draft.name.trim() ? '' : 'Type a name.';
 		if (nameError) return;
-		const changes: Record<string, unknown> = {};
-		for (const [k, v] of Object.entries(draft) as [keyof typeof draft, string | boolean][]) {
-			const value = typeof v === 'string' ? v.trim() : v;
-			if (value === (typeof saved[k] === 'string' ? (saved[k] as string).trim() : saved[k])) continue;
-			// A time zone or a country is chosen from the list: never sent empty.
-			if ((k === 'time_zone' || k === 'country') && !value) continue;
-			changes[k] = value;
-		}
+		const changes = fieldChanges($state.snapshot(draft), saved);
 		if (Object.keys(changes).length === 0) {
 			onclose?.();
 			return;
@@ -209,6 +215,7 @@
 			title: `Remove ${ph?.e164 ?? 'this number'}?`,
 			body: removeBody(id, person.phones, {
 				lane: person.lane,
+				status: person.status,
 				unknownCaller: person.unknown_caller,
 				apolloNumber: person.apollo_number
 			}),
@@ -362,11 +369,12 @@
 		{#if draft.do_not_contact}<p class="dnc-note" data-testid="dnc-note">This lead will not appear in Today.</p>{/if}
 		<label class="check"><input type="checkbox" role="switch" class="switch" form={formId} bind:checked={draft.whatsapp_opt_out} /> No WhatsApp</label>
 		<label class="check"><input type="checkbox" role="switch" class="switch" form={formId} bind:checked={draft.email_opt_out} /> No email</label>
+		{#if part === 'fields'}<p class="dnc-note" data-testid="optouts-apply">Press Save details to apply.</p>{/if}
 	</fieldset>
 	{#if part === 'fields'}
 		<FormMessage message={fieldsMessage} />
 		<div class="ui-dialog__actions">
-			<button type="button" class="btn quiet" onclick={() => onclose?.()} data-testid="edit-cancel">Cancel</button>
+			<button type="button" class="btn quiet" onclick={() => void cancelFields()} data-testid="edit-cancel">Cancel</button>
 			<button type="submit" form={formId} class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="edit-save">Save details</button>
 		</div>
 	{/if}

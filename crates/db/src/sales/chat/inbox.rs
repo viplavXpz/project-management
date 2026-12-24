@@ -192,14 +192,16 @@ pub struct Done {
     pub undo_token: Option<Uuid>,
 }
 
-/// Clear every waiting channel of `person` whose newest wait is no later than `seen_at`.
-/// `None`: the person is not visible to the caller.
+/// Clear every waiting channel of `person` whose newest wait is no later than `seen_at`; with
+/// `only`, just those channels (the lead page's reply banner names a reply, never the missed
+/// call: round 2, 24 Dec). `None`: the person is not visible to the caller.
 pub async fn done(
     conn: &mut PgConnection,
     studio: StudioId,
     rep: UserId,
     person: SalesPersonId,
     seen_at: DateTime<Utc>,
+    only: Option<&[Channel]>,
     now: DateTime<Utc>,
 ) -> Result<Option<Done>, sqlx::Error> {
     let Some(p) = people::person(conn, person).await? else {
@@ -227,6 +229,9 @@ pub async fn done(
     let mut snapshot = serde_json::Map::new();
     for (ch, first, last) in before {
         let Some(first) = first else { continue };
+        if only.is_some_and(|o| !o.contains(&ch)) {
+            continue;
+        }
         if flags::clear(conn, person, ch, seen_at).await? {
             cleared.push(ch);
             snapshot.insert(

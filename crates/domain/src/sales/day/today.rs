@@ -207,11 +207,37 @@ pub fn calls_from_text(at: DateTime<Utc>, now: DateTime<Utc>, rep_zone: Tz) -> S
     }
 }
 
+/// How many minutes before its time a timed call-back comes up (round 2, 24 Dec: Save and next
+/// offered a call-back promised for 16:00 at 10:10, and again after every save).
+pub const TIMED_EARLY_MINUTES: i64 = 10;
+
+/// When a timed call-back for `at` on `on` (the rep's clock, `rep_zone`) comes up: 10 minutes
+/// before its time ([`TIMED_EARLY_MINUTES`]).
+pub fn timed_from(on: NaiveDate, at: NaiveTime, rep_zone: Tz) -> DateTime<Utc> {
+    super::local_instant(rep_zone, on, at) - chrono::Duration::minutes(TIMED_EARLY_MINUTES)
+}
+
+/// When a call may go, when it is held back `now`: a timed call-back until it comes up
+/// (`comes_up`, [`timed_from`]); a call outside calling hours in the lead's time (`lead_zone`,
+/// when `calling_hours` are kept) until they begin there; both, the later of the two.
+pub fn held_until(
+    comes_up: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    lead_zone: Tz,
+    calling_hours: bool,
+) -> Option<DateTime<Utc>> {
+    let early = comes_up.filter(|t| *t > now);
+    let hours = calling_hours
+        .then(|| calls_from(early.unwrap_or(now), lead_zone))
+        .flatten();
+    hours.or(early)
+}
+
 /// When a listed lead came into its section, for whether the rep has already worked it today
 /// (audit 23 Dec: a call-back promised this morning for 16:00 was taken as done all day, because
-/// the lead had been called this morning). A timed call-back comes in at its time (on the rep's
-/// clock, `rep_zone`), a reply when it came; every other section at the start of the rep's day.
-/// Never before the start of the day.
+/// the lead had been called this morning). A timed call-back comes in when it comes up, 10
+/// minutes before its time ([`timed_from`], on the rep's clock, `rep_zone`), a reply when it
+/// came; every other section at the start of the rep's day. Never before the start of the day.
 pub fn listed_since(
     key: SectionKey,
     follow_up_on: Option<NaiveDate>,
@@ -221,7 +247,7 @@ pub fn listed_since(
     rep_zone: Tz,
 ) -> DateTime<Utc> {
     let at = match (key, follow_up_on, follow_up_time) {
-        (SectionKey::Timed, Some(on), Some(t)) => Some(super::local_instant(rep_zone, on, t)),
+        (SectionKey::Timed, Some(on), Some(t)) => Some(timed_from(on, t, rep_zone)),
         (SectionKey::Replied, _, _) => replied_at,
         _ => None,
     };
@@ -300,8 +326,13 @@ mod tests {
             start,
             ist,
         );
-        assert_eq!(since, local_instant(ist, today, t(16, 0)));
+        // It comes up 10 minutes early (round 2, 24 Dec).
+        assert_eq!(since, local_instant(ist, today, t(15, 50)));
         assert!(!worked_since(Some(morning), since), "promised for 16:00");
+        assert!(worked_since(
+            Some(local_instant(ist, today, t(15, 55))),
+            since
+        ));
         assert!(worked_since(
             Some(local_instant(ist, today, t(16, 2))),
             since
@@ -319,6 +350,39 @@ mod tests {
         let old = start - chrono::Duration::hours(5);
         let r = listed_since(SectionKey::Replied, None, None, Some(old), start, ist);
         assert!(worked_since(Some(morning), r));
+    }
+
+    #[test]
+    fn a_timed_call_back_is_held_until_10_minutes_before_its_time() {
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 8);
+        let up = timed_from(today, t(16, 0), ist);
+        assert_eq!(up, local_instant(ist, today, t(15, 50)));
+        let at = |h, m| local_instant(ist, today, t(h, m));
+        // At 10:10 it is held until 15:50; from 15:50 it is not.
+        assert_eq!(held_until(Some(up), at(10, 10), ist, true), Some(up));
+        assert_eq!(held_until(Some(up), at(15, 50), ist, true), None);
+        assert_eq!(held_until(Some(up), at(16, 2), ist, true), None);
+        // Held whether or not calling hours are kept (the browser tests switch those off).
+        assert_eq!(held_until(Some(up), at(10, 10), ist, false), Some(up));
+        // Not timed: only calling hours hold it.
+        assert_eq!(held_until(None, at(10, 10), ist, true), None);
+        assert_eq!(
+            held_until(None, at(7, 0), ist, true),
+            Some(local_instant(ist, today, t(9, 0)))
+        );
+        assert_eq!(held_until(None, at(7, 0), ist, false), None);
+        // A call-back for 18:00 India time with a lead in London: it comes up at 17:50 India,
+        // 12:20 London, inside their hours; one for 08:30 India is 03:00 London, so it waits for
+        // 09:00 London.
+        let london: Tz = "Europe/London".parse().unwrap();
+        let late = timed_from(today, t(18, 0), ist);
+        assert_eq!(held_until(Some(late), at(10, 0), london, true), Some(late));
+        let early = timed_from(today, t(8, 30), ist);
+        assert_eq!(
+            held_until(Some(early), at(7, 0), london, true),
+            Some(local_instant(london, today, t(9, 0)))
+        );
     }
 
     #[test]
