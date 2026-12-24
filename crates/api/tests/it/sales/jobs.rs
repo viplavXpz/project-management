@@ -536,11 +536,17 @@ async fn enqueue_says_whether_it_added(pool: PgPool) {
 
 // ---------------------------------------------------------------- Audit of 23 Dec (A15)
 
-/// Stands in for the mailbox check: slow enough to still run while the pool is filled again.
+/// Holds each mailbox check until the test lets it finish (`MAIL_GATE.notify_one()`), so it is
+/// still running while the pool is filled again however slow the runner is. A 300 ms sleep
+/// here flaked when the enqueues and the second fill took longer than that (round-2 tc #12).
+static MAIL_GATE: std::sync::LazyLock<tokio::sync::Notify> =
+    std::sync::LazyLock::new(tokio::sync::Notify::new);
+
+/// Stands in for the mailbox check: runs until the test releases it.
 fn slow_mail(_: api::AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
     Box::pin(async move {
         assert_eq!(ctx.kind, api::sales_jobs::google::MAILBOX_CHECK);
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        MAIL_GATE.notified().await;
         bump("test.slow_mail");
         Ok(())
     })
@@ -581,11 +587,20 @@ async fn the_mailbox_check_has_its_own_slot(pool: PgPool) {
     );
     assert_eq!(pool.busy(), 3);
     assert!(pool.full());
+    assert_eq!(
+        runs("test.slow_mail"),
+        0,
+        "the mailbox check is still running"
+    );
+    assert_eq!(job(&h, "mail-2").await.0, "queued", "never two at a time");
+    // Let the first mailbox check finish; the second is claimed only once the lane is free.
+    MAIL_GATE.notify_one();
     pool.wait_all().await;
     assert_eq!(runs("test.beside_mail"), 2);
     assert_eq!(runs("test.slow_mail"), 1);
     assert_eq!(job(&h, "mail-2").await.0, "queued");
     assert_eq!(pool.fill(&h.state, &handlers).await, 1);
+    MAIL_GATE.notify_one();
     pool.wait_all().await;
     assert_eq!(runs("test.slow_mail"), 2);
 }

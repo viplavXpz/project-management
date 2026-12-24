@@ -10,7 +10,7 @@ use std::sync::Arc;
 use api::abuse::BURST_THRESHOLD;
 use api::watchdog::checks::{self, SiteProbe, SiteState};
 use api::watchdog::{self, Observed, Watchdog, WatchdogConfig, sink};
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use db::ops::{Archiver, BackupKind, DiskSample, QueueAge};
 use domain::clock::Clock;
 use providers::CaptureEmail;
@@ -24,6 +24,14 @@ const GIB: i64 = 1024 * 1024 * 1024;
 
 fn t0() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, 2, 6, 0, 0).single().unwrap()
+}
+
+/// Ten past the hour, 11:40 in India: a tick a minute or two later stays in the same hour
+/// (a stuck queue alerts again each hour) and the same IST day (dead jobs alert once a day).
+/// The database tests tick at this instant and insert their rows with it, never with the real
+/// clock or `now()`: on the real clock a run near 18:30 UTC (India's midnight) raised twice.
+fn fixed_now() -> DateTime<Utc> {
+    t0() + Duration::minutes(10)
 }
 
 fn up() -> SiteProbe {
@@ -584,7 +592,10 @@ async fn missing_backup_alerts_a_day_after_the_watchdog_first_ran(pool: PgPool) 
     assert_eq!(rep.raised, 2);
     let kinds: Vec<String> = outbox(&r).await.into_iter().map(|r| r.0).collect();
     assert_eq!(kinds, vec!["backup_missing", "backup_missing"]);
-    // A good dump and base backup recorded: quiet again the next day.
+    // A good dump and base backup recorded: quiet again the next day. The runs are dated on
+    // the test's clock (`ops_record_backup` stamps `now()`), an hour before the tick, which
+    // falls on the next IST day: a missing backup would raise again there.
+    let next_day = t0() + Duration::hours(51);
     for k in ["dump", "base"] {
         sqlx::query("select app.ops_record_backup($1, true, 10, 'x')")
             .bind(k)
@@ -592,8 +603,12 @@ async fn missing_backup_alerts_a_day_after_the_watchdog_first_ran(pool: PgPool) 
             .await
             .unwrap();
     }
-    let now = Utc::now() + Duration::hours(2);
-    let rep = r.dog.tick(&r.pool, &observed(up()), now).await;
+    sqlx::query("update app.ops_backup_runs set at = $1")
+        .bind(next_day - Duration::hours(1))
+        .execute(&r.w.h.db.admin)
+        .await
+        .unwrap();
+    let rep = r.dog.tick(&r.pool, &observed(up()), next_day).await;
     assert_eq!(rep.raised, 0);
 }
 
@@ -677,15 +692,17 @@ async fn the_sign_in_lockout_row_is_raised_even_when_the_api_failed_to(pool: PgP
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn dead_jobs_are_reported_once_a_day(pool: PgPool) {
     let mut r = rig(pool, &[], false).await;
+    let now = fixed_now();
     sqlx::query(
-        "insert into app.jobs (studio_id, kind, idempotency_key, run_after, max_attempts, status, attempts, finished_at) \
-         values ($1, 'expire_uploads', 'dead-1', now(), 3, 'dead', 3, now())",
+        "insert into app.jobs (studio_id, kind, idempotency_key, run_after, max_attempts, status, attempts, \
+           created_at, updated_at, finished_at) \
+         values ($1, 'expire_uploads', 'dead-1', $2, 3, 'dead', 3, $2, $2, $2)",
     )
     .bind(r.w.h.studio.id.as_uuid())
+    .bind(now - Duration::minutes(5))
     .execute(&r.w.h.db.admin)
     .await
     .unwrap();
-    let now = Utc::now();
     assert_eq!(r.dog.tick(&r.pool, &observed(up()), now).await.raised, 1);
     assert_eq!(
         r.dog
@@ -702,13 +719,8 @@ async fn dead_jobs_are_reported_once_a_day(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn dead_sales_jobs_and_a_stuck_queue_are_reported(pool: PgPool) {
     let mut r = rig(pool, &[], false).await;
-    // Ten minutes past the hour: the ticks below stay in one hour (a stuck queue alerts again
-    // each hour) and in one IST day, whenever the test runs. Utc::now() at 23:58:58 put the
-    // "deduped" tick in the next hour, and the queue rightly alerted again.
-    let now = Utc::now()
-        .with_minute(10)
-        .and_then(|t| t.with_second(0))
-        .expect("a valid time");
+    // A fixed instant: the ticks below stay in one hour and one IST day whenever the test runs.
+    let now = fixed_now();
     assert_eq!(r.dog.tick(&r.pool, &observed(up()), now).await.raised, 0);
     sqlx::query(
         "insert into app.sales_jobs (studio_id, kind, idempotency_key, status, run_after, attempts, \
