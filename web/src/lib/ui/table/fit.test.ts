@@ -48,9 +48,15 @@ describe('fitWidths', () => {
 });
 
 describe('headerMin', () => {
-	it('fits the whole label on its one line', () => {
-		expect(headerMin('Next action')).toBeGreaterThan(headerMin('Next'));
-		expect(headerMin('Open leads')).toBe(Math.ceil(10 * 7.5 + 68));
+	it('keeps a short label whole on its one line', () => {
+		expect(headerMin('Company')).toBe(Math.ceil(7 * 7.5 + 68));
+		expect(headerMin('Status')).toBe(Math.ceil(6 * 7.5 + 68));
+	});
+	it('lets a longer label take two lines: its longer line counts (UI round 2, no. 11)', () => {
+		expect(headerMin('Next action')).toBe(Math.ceil(6 * 7.5 + 68));
+		expect(headerMin('Open leads')).toBe(Math.ceil(5 * 7.5 + 68));
+		expect(headerMin('Their time now')).toBe(Math.ceil(8 * 7.5 + 68));
+		expect(headerMin('Job title')).toBeLessThan(Math.ceil(9 * 7.5 + 68));
 	});
 	it('is the label at 7.5 px a letter plus 68 px for padding, menu and resize edge', () => {
 		expect(headerMin('Follow-up')).toBe(Math.ceil(9 * 7.5 + 68));

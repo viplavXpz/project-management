@@ -59,11 +59,30 @@ export function fitWidths(cols: FitColumn[], boxWidth: number, fixedWidth: numbe
 	return base;
 }
 
+/** Labels up to this many letters keep their one line whatever the width. */
+export const SHORT_LABEL = 8;
+
+/** The letters of a label's longer line when it is split in two at its best space ("Next action":
+ *  6; "Their time now": 8); a label of one word is its own length. */
+function twoLines(label: string): number {
+	const words = label.split(/\s+/).filter(Boolean);
+	if (words.length < 2) return label.length;
+	let best = label.length;
+	for (let i = 1; i < words.length; i++) {
+		best = Math.min(best, Math.max(words.slice(0, i).join(' ').length, words.slice(i).join(' ').length));
+	}
+	return best;
+}
+
 /**
- * The least a heading needs so its label is never cut: the whole label on its one line (UI audit,
- * 23 Dec: "Next ac…", "Open lea…") at 7.5 px a letter, plus the heading's own padding, the small
- * menu and the resize edge. A column's `minWidth` is never below this.
+ * The least a heading needs so its label is never cut (UI audit, 23 Dec: "Next ac…", "Open lea…"),
+ * at 7.5 px a letter, plus the heading's own padding, the small menu and the resize edge. A short
+ * label (up to `SHORT_LABEL` letters) keeps its one line; a longer one may take two (the table lets
+ * headings wrap), so it needs only its longer line (UI round 2, no. 11: the whole of every label
+ * raised every column's minimum, and Status, Company and Rep were cut while empty columns stayed
+ * wide). A column's `minWidth` is never below this.
  */
 export function headerMin(label: string): number {
-	return Math.ceil(label.trim().length * 7.5 + 68);
+	const l = label.trim();
+	return Math.ceil((l.length <= SHORT_LABEL ? l.length : twoLines(l)) * 7.5 + 68);
 }

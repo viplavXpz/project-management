@@ -194,6 +194,16 @@
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
+		/* The view's name alone on a phone: "View:" took the room the name needed (UI round 2, no.
+		   12: "View: St…"). The button's name still says it (the label is kept for screen readers). */
+		.vlabel {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
 	}
 	.changed {
 		display: inline-flex;

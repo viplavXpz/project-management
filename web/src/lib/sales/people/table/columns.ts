@@ -145,6 +145,14 @@ export function statusOptions(defs: StatusDef[], current?: string): Option[] {
 		.map((d) => ({ value: d.code, label: d.label, hint: d.short_code ?? undefined }));
 }
 
+/** The Status column's least width: its longest status name whole in its pill (UI round 2, no.
+ *  11: "Discovery call …", "Fresh Unqualifi…"), at 7 px a letter plus the pill's and the cell's
+ *  padding; never under 150. */
+export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): number {
+	const longest = defs.filter((d) => !d.hidden).reduce((n, d) => Math.max(n, d.label.trim().length), 0);
+	return Math.max(150, Math.ceil(longest * 7 + 48));
+}
+
 export const noteText = (row: PersonRow): string => {
 	const n = row.last_note;
 	const t = typeof n === 'string' ? n : (n?.text ?? '');
@@ -213,9 +221,10 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			id: 'status',
 			label: 'Status',
 			kind: 'choice',
-			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5).
-			width: 230,
-			minWidth: 150,
+			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5); never
+			// narrower than the longest name.
+			width: Math.max(230, statusMinWidth(ctx.statuses)),
+			minWidth: statusMinWidth(ctx.statuses),
 			defaultShown: true,
 			options: statusOptions(ctx.statuses),
 			value: (r): StatusValue => ({ code: r.status, follow_up_on: r.follow_up_on, follow_up_time: r.follow_up_time }),

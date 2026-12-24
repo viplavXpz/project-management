@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusDef } from '../types';
-import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusNeedsMore, statusOptions } from './columns';
+import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusMinWidth, statusNeedsMore, statusOptions } from './columns';
 
 const def = (code: string, over: Partial<StatusDef> = {}): StatusDef => ({
 	code,
@@ -263,5 +263,17 @@ describe('the bulk bar’s statuses (sdr #36, 23 Dec)', () => {
 	it('leave out Meeting scheduled, Discovery call done and Company onboarded', () => {
 		const defs = ['FU', 'CB', 'MS', 'DC', 'CO', 'NI'].map((c) => def(c));
 		expect(bulkStatuses(defs).map((o) => o.value)).toEqual(['FU', 'CB', 'NI']);
+	});
+});
+
+describe('the Status column (UI round 2, no. 11)', () => {
+	it('is never narrower than its longest shown status name', () => {
+		const long = [def('FU', { label: 'Fresh Unqualified Lead' }), def('CB', { label: 'Call back' })];
+		expect(statusMinWidth(long)).toBe(Math.ceil(22 * 7 + 48));
+		expect(statusMinWidth([def('CB', { label: 'Call back' })])).toBe(150);
+		// A hidden status does not widen it.
+		expect(statusMinWidth([def('X', { label: 'A very long hidden status name here', hidden: true })])).toBe(150);
+		const cols = peopleColumns(ctx({ statuses: long }));
+		expect(cols.find((c) => c.id === 'status')?.minWidth).toBe(statusMinWidth(long));
 	});
 });
