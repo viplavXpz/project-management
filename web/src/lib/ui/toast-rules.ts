@@ -78,6 +78,27 @@ export function toastLift(
 }
 
 /**
+ * How many pixels the stack moves right so it clears a card floating at the window's foot beside
+ * it (`data-toast-beside`: the needs-email card at the bottom left, UI round 2, no. 10). `column`
+ * is the stack's box as it stands with no shift; a card counts when it meets that box both ways.
+ * The stack then starts `gap` past the card's right edge, but never runs past the window's right
+ * edge (`viewportWidth`, less `gap`). 0 when nothing is in the way.
+ */
+export function toastShift(
+	column: { left: number; right: number; top: number; bottom: number },
+	cards: { left: number; right: number; top: number; bottom: number }[],
+	viewportWidth: number,
+	gap = 8
+): number {
+	let need = 0;
+	for (const c of cards) {
+		const meets = c.left < column.right && c.right > column.left && c.top < column.bottom && c.bottom > column.top;
+		if (meets) need = Math.max(need, c.right + gap - column.left);
+	}
+	return Math.max(0, Math.min(need, viewportWidth - gap - column.right));
+}
+
+/**
  * Where the stack sits so it never covers a form the rep is filling in (a part of the page marked
  * `data-toast-clear`: the outcome form). Beside it on a wide screen (the form is the right-hand
  * column, so the stack goes bottom left); where the page stacks (1023 px and below: the form is

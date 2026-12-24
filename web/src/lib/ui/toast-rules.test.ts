@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findRepeat, placeToast, staleOkIds, toastCorner, toastLift, toastMs, toastText } from './toast-rules';
+import { findRepeat, placeToast, staleOkIds, toastCorner, toastLift, toastMs, toastText, toastShift } from './toast-rules';
 
 describe('toast_rules', () => {
 	const list = [
@@ -76,5 +76,22 @@ describe('toasts_never_cover_a_form', () => {
 	});
 	it('go_to_the_top_where_the_page_stacks_phone_and_tablet', () => {
 		expect(toastCorner({ form: true, stacked: true })).toBe('top');
+	});
+});
+
+describe('toastShift (UI round 2, no. 10)', () => {
+	const column = { left: 603, right: 1003, top: 680, bottom: 744 };
+	it('steps the stack right of a card at the foot beside it', () => {
+		const card = { left: 256, right: 640, top: 560, bottom: 752 };
+		expect(toastShift(column, [card], 1366)).toBe(640 + 8 - 603);
+	});
+	it('does nothing when the card is not in the way', () => {
+		expect(toastShift(column, [{ left: 256, right: 590, top: 560, bottom: 752 }], 1366)).toBe(0);
+		// Above the stack, not beside it.
+		expect(toastShift(column, [{ left: 256, right: 640, top: 100, bottom: 300 }], 1366)).toBe(0);
+		expect(toastShift(column, [], 1366)).toBe(0);
+	});
+	it('never runs past the window\'s right edge', () => {
+		expect(toastShift(column, [{ left: 256, right: 900, top: 560, bottom: 752 }], 1100)).toBe(1100 - 8 - 1003);
 	});
 });
