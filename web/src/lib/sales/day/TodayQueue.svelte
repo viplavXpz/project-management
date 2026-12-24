@@ -325,9 +325,13 @@
 		<div class="line1">
 			{#if readonly}<span class="who">{r.name}</span>{:else}<a class="who" href={queueHref(r.id)}>{r.name}</a>{/if}
 			<span class="pstatus" data-testid="row-status"><LeadStatus label={statusOf(r)} /></span>
+		</div>
+		<!-- The detail, up to two lines, and the day at its right (UI round 2, nos. 4 and 5: the day
+		     floated alone between the name and the company when the status filled the name line). -->
+		<div class="line2">
+			<span class="detail">{detailOf(r)}</span>
 			{#if !r.done && rowDate(r.reason)}<span class="when">{rowDate(r.reason)}</span>{/if}
 		</div>
-		<div class="line2">{detailOf(r)}</div>
 		{#if !readonly && !r.done && !(waiting && waiting.personId !== r.id)}
 			<a class="round" href={act(r).href} aria-label={`${act(r).label} ${r.name}`} data-action={act(r).label} data-testid="row-call"><Icon path={iconOf(act(r).label)} /></a>
 		{/if}
@@ -425,9 +429,9 @@
 	.prow.held .who {
 		color: var(--text-2);
 	}
-	/* The name, its status beside it, and the date at the right, on one line (the row stays two
-	   short lines). A status too long to stand beside the name takes a line of its own, whole (UI
-	   audit, 23 Dec: "Discovery call d…"); the date never gives way. */
+	/* The name and its status beside it on one line. A status too long to stand beside the name
+	   takes a line of its own, whole (UI audit, 23 Dec: "Discovery call d…"). The date is on the
+	   detail's line. */
 	.line1 {
 		grid-area: one;
 		display: flex;
@@ -506,17 +510,27 @@
 		color: var(--text-2);
 		white-space: nowrap;
 	}
-	/* One line, the key fact first ("Outside working hours, …", "Replied on WhatsApp …"): the row
-	   stays two short lines. */
+	/* The key fact first ("Outside working hours, …", "Replied on WhatsApp …"), on up to two lines
+	   (UI round 2, no. 4: one line cut it), the day at the right of its first line. */
 	.line2 {
 		grid-area: two;
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
 		min-width: 0;
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	.detail {
+		flex: 1 1 auto;
+		min-width: 0;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: anywhere;
 	}
 	@media (max-width: 767px) {
 		.prow {

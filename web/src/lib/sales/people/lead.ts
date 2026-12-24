@@ -22,8 +22,8 @@ export function callTone(formOpen: boolean): 'main' | 'quiet' {
 const dayText = (day: string): string => rowDay(day);
 
 /** The lead's next step as a sentence (UI review finding 3): "First call", "Call back today at
- *  15:00", "Call back on Fri 11 Dec", "Meeting on Fri 11 Dec, 09:00", "Try 3 of 5, due today",
- *  "Closed: Not interested". `today` is the rep's day (`YYYY-MM-DD`) and `zone` their time zone,
+ *  15:00", "Call back on Fri 11 Dec", "Call today", "Meeting on Fri 11 Dec, 09:00", "Try 3 of 5,
+ *  due today", "Closed: Not interested". `today` is the rep's day (`YYYY-MM-DD`) and `zone` their time zone,
  *  which the meeting's moment is read in. Empty until the status's name is known. */
 export function nextStep(
 	p: {
@@ -59,7 +59,9 @@ export function nextStep(
 	const at = time ? ` at ${time}` : '';
 	// By its key, not its name: a studio that renamed Call back still reads "Call back today at 15:00".
 	if (p.status === 'CB') return `Call back ${when}${at}${late}`;
-	return `${p.statusName}, next action ${when}${at}${late}`;
+	// The status is the chip in the header already (UI round 2, no. 3: "Discovery call done, next
+	// action today" read garbled): the next step is the call and its day.
+	return `Call ${when}${at}${late}`;
 }
 
 export type LastNote = string | { text: string; at?: string | null; by?: string | null };

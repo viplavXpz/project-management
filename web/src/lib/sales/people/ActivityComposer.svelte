@@ -205,9 +205,10 @@
 		background: var(--surface-3);
 		color: var(--text-strong);
 	}
-	.opt.off {
-		text-decoration: line-through;
-		text-decoration-color: var(--text-2);
+	/* A way the lead cannot be reached: its icon faded, never struck through (UI round 2, no. 8:
+	   a struck "Email" read as deleted); choosing it says why. */
+	.opt.off .oi {
+		opacity: 0.45;
 	}
 	.where {
 		margin: 0 0 0 auto;

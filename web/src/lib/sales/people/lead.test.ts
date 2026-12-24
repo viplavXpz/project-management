@@ -51,7 +51,9 @@ describe('the next step is a sentence (UI review finding 3)', () => {
 		expect(nextStep(person({ follow_up_on: '2026-12-09' }), ctx)).toBe('Call back on Wed 9 Dec, late');
 	});
 	it('names another status that needs a date by its own words', () => {
-		expect(nextStep(person({ statusName: 'Interested', status: 'IN', follow_up_on: '2026-12-14' }), ctx)).toBe('Interested, next action on Mon 14 Dec');
+		expect(nextStep(person({ statusName: 'Interested', status: 'IN', follow_up_on: '2026-12-14' }), ctx)).toBe('Call on Mon 14 Dec');
+		expect(nextStep(person({ statusName: 'Discovery call done', status: 'DC', follow_up_on: '2026-12-11' }), ctx)).toBe('Call today');
+		expect(nextStep(person({ statusName: 'Discovery call done', status: 'DC', follow_up_on: '2026-12-09', follow_up_time: '10:00' }), ctx)).toBe('Call on Wed 9 Dec at 10:00, late');
 	});
 	it('says the meeting in the rep\'s zone', () => {
 		// 03:30 UTC is 9:00 am in India.

@@ -288,6 +288,11 @@
 			? 'Say how the call went first.'
 			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : null })
 	);
+	// Booking first, then Save (UI round 2, no. 7): with a meeting status ready and no meeting booked
+	// yet, the one line beside Save says so. Save still sets the status alone (Google not connected).
+	const bookFirst = $derived(
+		why === '' && ready && !editing && chosen?.lane === 'meeting' && !bookedAt && !person.meeting_id ? 'Book the meeting to send the invitation, then Save.' : ''
+	);
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
 		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later
@@ -711,7 +716,9 @@
 			{#if chosen && !chosen.needs_follow_up}
 				<KeepNextAction {person} closed={chosen.lane === 'closed'} bind:keep={input.keepNext} />
 			{/if}
-			{#if chosen && statusNote(chosen)}
+			<!-- A meeting status says what it still needs once, beside Save (UI round 2, no. 7: "Pick the
+			     meeting day below." and "Pick the day and time of the meeting." both showed). -->
+			{#if chosen && chosen.lane !== 'meeting' && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
@@ -800,7 +807,7 @@
 	</div>
 
 	<div class="foot" use:footRoom>
-		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
+		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" data-testid="book-first">{bookFirst}</span>{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">{saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
 			{#if form === 'no_answer' && !editing && !undecided}
@@ -857,6 +864,27 @@
 		z-index: 1;
 		padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
 		border-radius: 0;
+	}
+	/* More below the foot (the sheet sets \`data-more-below\` while it is scrolled short of its end):
+	   the dialogs' line and fade, so a sentence the foot cuts reads as more, not as missing (UI
+	   round 2, no. 6: the brochure reason was sliced under it). */
+	:global(.ui-dialog[data-more-below]) .form.bare .foot {
+		box-shadow: inset 0 1px 0 var(--control-line);
+	}
+	:global(.ui-dialog[data-more-below]) .form.bare .foot::before {
+		content: '';
+		position: absolute;
+		inset: auto 0 100% 0;
+		height: var(--space-6);
+		background: linear-gradient(to bottom, transparent, var(--surface-1));
+		pointer-events: none;
+	}
+	/* 400% zoom or a phone on its side: a stuck foot would leave a thin strip (UX round 2, no. 5;
+	   as ActionBar and SaveBar). */
+	@media (max-height: 479px) {
+		.form.bare .foot {
+			position: static;
+		}
 	}
 	.top {
 		flex: none;
@@ -1014,13 +1042,11 @@
 			display: none;
 		}
 	}
+	/* The status's day, time and meeting fields sit in the form itself, never a box in the box
+	   (UI round 2, no. 7). */
 	.detail {
 		display: grid;
 		gap: var(--space-3);
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		background: var(--surface-2);
 	}
 	.row {
 		display: grid;
@@ -1037,6 +1063,13 @@
 		align-self: center;
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	/* The reason is a link for whoever can add the PDF: it reads as one (UI round 2, no. 6). */
+	a.why {
+		color: var(--text-strong);
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
 	}
 	.booked {
 		align-self: center;
