@@ -29451,6 +29451,16 @@
           "seen_at"
         ],
         "properties": {
+          "channels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/InboxChannelKind"
+            },
+            "description": "Only these channels (the lead page names a reply, not a missed call: round 2, 24 Dec).\nLeft out: every channel, as the Inbox's Done."
+          },
           "seen_at": {
             "type": "string",
             "format": "date-time",

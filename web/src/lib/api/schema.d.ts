@@ -9166,6 +9166,11 @@ export interface components {
         };
         InboxDoneBody: {
             /**
+             * @description Only these channels (the lead page names a reply, not a missed call: round 2, 24 Dec).
+             *     Left out: every channel, as the Inbox's Done.
+             */
+            channels?: components["schemas"]["InboxChannelKind"][] | null;
+            /**
              * Format: date-time
              * @description The newest wait the rep had seen (the `last_at` of the channels on screen). A reply
              *     that came after it keeps the row.

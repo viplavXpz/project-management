@@ -46,6 +46,7 @@
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
 	import { callTone, lastNote, marketTag, nextStep, placeText, replyBanner, summaryNext } from '$lib/sales/people/lead';
+	import { REPLY_DONE_LABEL, replyDoneBody } from '$lib/sales/people/reply-done';
 	import Activity from '$lib/sales/people/Activity.svelte';
 	import type { ComposeMode } from '$lib/sales/people/activity';
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
@@ -81,14 +82,28 @@
 
 	// A reply waiting for an answer (audit 23 Dec): said at the top, with Done to clear it once
 	// answered some other way (the Inbox's Done, up to the newest reply shown).
+	// Done clears only the reply the banner names (round 2, 24 Dec: it also cleared the missed
+	// call), offers Undo, and puts the focus on the lead's name, as the button goes.
 	const reply = $derived(replyBanner(person, Date.now()));
 	async function replyDone() {
-		if (mutator.busy || !person.replied_at) return;
-		const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/inbox/${person.id}/done`, { seen_at: person.replied_at }), { done: 'Reply marked done' });
-		if (r.status === 'ok') {
-			reload();
-			void invalidate('app:sales_inbox');
-		}
+		const body = replyDoneBody(person);
+		if (mutator.busy || !body) return;
+		const r = await mutator.run<{ undo_token: string | null }>(() => sendJson(fetch, 'POST', `/api/sales/inbox/${person.id}/done`, body), { invalidate: false });
+		if (r.status === 'error') toast(r.message, 'error');
+		if (r.status !== 'ok') return;
+		const token = r.data?.undo_token ?? null;
+		toast(token ? 'Reply marked done' : 'A newer reply came in, so it stays.', token ? { undo: () => void undoReplyDone(token) } : 'warning');
+		reload();
+		void invalidate('app:sales_inbox');
+		void tick().then(() => document.querySelector<HTMLElement>('.lead h1')?.focus());
+	}
+	// Never skipped because another save runs (as the toast's own Undo).
+	async function undoReplyDone(token: string) {
+		const res = await sendJson(fetch, 'POST', '/api/sales/inbox/undo', { undo_token: token }).catch(() => null);
+		if (res?.ok) toast('Undone');
+		else toast('It is too late to undo that.', 'warning');
+		reload();
+		void invalidate('app:sales_inbox');
 	}
 
 	// The next lead opens with a clean page: the last one's toasts are not about this one.
@@ -109,6 +124,8 @@
 	let booked = $state(0);
 	let editOpen = $state(false);
 	let editAt = $state<'contact' | 'company' | null>(null);
+	// Typed details or a contact switch not saved yet: Escape, Back and Cancel ask first (round 2).
+	let editDirty = $state(false);
 	let keysOpen = $state(false);
 	let addingLead = $state(false);
 	// "Find number and email" (Apollo) for this one lead (17 Dec): the sales lead and Admins, who
@@ -604,7 +621,7 @@
 				<strong>{reply.text}</strong>{#if reply.preview}<span class="replied-words">“{reply.preview}”</span>{/if}
 			</p>
 			{#if !person.read_only && !data.me.preview_of}
-				<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={replyDone} data-testid="reply-done">Done</button>
+				<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={replyDone} data-testid="reply-done">{REPLY_DONE_LABEL}</button>
 			{/if}
 		</div>
 	{/if}
@@ -710,6 +727,7 @@
 	bind:open={editOpen}
 	title="Edit {person.name}"
 	size="lg"
+	dirty={editOpen && editDirty}
 	initialFocus={() =>
 		editAt === 'contact'
 			? document.querySelector<HTMLElement>('[data-testid="opt-dnc"]')
@@ -717,7 +735,7 @@
 				? document.querySelector<HTMLElement>('[data-testid="edit-company-input"]')
 				: null}
 >
-	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} onclose={() => (editOpen = false)} />
+	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} bind:dirty={editDirty} onclose={() => (editOpen = false)} />
 </Dialog>
 
 <Dialog bind:open={keysOpen} title="Keyboard keys" size="sm">

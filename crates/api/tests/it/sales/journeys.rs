@@ -364,18 +364,30 @@ async fn save_and_next_returns_the_next_person_of_today(pool: PgPool) {
     let answered_ni = json!({
         "source": "phone", "connected": true, "status": { "code": "NI" },
     });
+    // The call-back promised for 17:00 is held until 16:50 (round 2, 24 Dec): Save and next
+    // passes it by this morning, and after the last lead says so (no next one).
     for (p, body, next) in [
-        (due, answered_cb, json!(timed)),
-        (timed, miss.clone(), json!(retry)),
-        // The call-back promised for 17:00 was tried this morning, before its time: it is still
-        // to make (audit 23 Dec). Retry has left the list, so Save and next starts from the top.
-        (retry, miss, json!(timed)),
-        (fresh, answered_ni, json!(timed)),
+        (due, answered_cb, json!(retry)),
+        (retry, miss.clone(), json!(fresh)),
+        (fresh, answered_ni, Value::Null),
     ] {
         let r = wrap_up(&h, w.rep_a, p, body).await;
         assert_eq!(r["next_person_id"], next, "after {p}: {r}");
         h.clock.set(h.clock.now() + Duration::minutes(3));
     }
+    let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+    assert_eq!(
+        item(&today, "Timed")["calls_from"],
+        json!("2026-12-08T11:20:00Z"),
+        "{today}"
+    );
+    // At 16:50 it comes up, and is called; nobody is left after it.
+    h.clock.set(ist(TUE, 16, 50));
+    let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+    assert_eq!(item(&today, "Timed")["calls_from"], Value::Null, "{today}");
+    assert_eq!(item(&today, "Timed")["worked"], json!(false), "{today}");
+    let r = wrap_up(&h, w.rep_a, timed, miss).await;
+    assert_eq!(r["next_person_id"], Value::Null, "after {timed}: {r}");
     let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
     assert_eq!(today["called_today"], 4);
 }
@@ -619,6 +631,66 @@ async fn an_email_reply_and_a_whatsapp_reply_from_one_person_are_one_inbox_row(p
     assert_eq!(cleared, set(&["email", "whatsapp"]));
     assert!(inbox(&g.h, g.w.rep_a).await.0.is_empty());
     assert_eq!(inbox_count(&g.h, g.w.rep_a).await, 0);
+}
+
+/// Round 2, 24 Dec: the lead page's "Mark reply done" also cleared the missed-call flag its
+/// banner never named. Done with `channels` clears only those; Undo puts them back.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn done_from_the_lead_page_clears_only_the_reply_it_names(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Anita Rao",
+        "CB",
+        "needs_whatsapp_at = '2026-12-08 09:00+05:30', needs_call_at = '2026-12-08 09:30+05:30'",
+    )
+    .await;
+    let flags = async || -> (bool, bool) {
+        sqlx::query_as(
+            "select needs_whatsapp_at is not null, needs_call_at is not null \
+             from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    let (st, done) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/inbox/{p}/done"),
+        Some(json!({ "seen_at": h.clock.now().to_rfc3339(), "channels": ["whatsapp"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{done}");
+    assert_eq!(done["cleared"], json!(["whatsapp"]));
+    assert_eq!(flags().await, (false, true), "the missed call stays");
+    let (st, undone) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/inbox/undo",
+        Some(json!({ "undo_token": done["undo_token"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{undone}");
+    assert_eq!(undone["restored"], json!(["whatsapp"]));
+    assert_eq!(flags().await, (true, true));
+    // Without `channels` (the Inbox's Done): every channel, as before.
+    let (_, done) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/inbox/{p}/done"),
+        Some(json!({ "seen_at": h.clock.now().to_rfc3339() })),
+    )
+    .await;
+    assert_eq!(done["cleared"], json!(["whatsapp", "call"]));
+    assert_eq!(flags().await, (false, false));
 }
 
 // ---------------------------------------------------------------------------------------------
