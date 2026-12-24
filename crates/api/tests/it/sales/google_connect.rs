@@ -361,7 +361,7 @@ async fn status_never_returns_a_token(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(
         body_json(res).await,
-        serde_json::json!({ "state": "not_connected", "email": null })
+        serde_json::json!({ "state": "not_connected", "email": null, "checked_at": null })
     );
     g.connected(g.w.rep_a, "ravi@xperie.nz").await;
     let res = g
@@ -370,7 +370,7 @@ async fn status_never_returns_a_token(pool: PgPool) {
     let text = body_json(res).await.to_string();
     assert_eq!(
         text,
-        r#"{"email":"ravi@xperie.nz","state":"connected"}"#.to_string()
+        r#"{"checked_at":null,"email":"ravi@xperie.nz","state":"connected"}"#.to_string()
     );
     assert!(!text.contains("fake-"));
 }
