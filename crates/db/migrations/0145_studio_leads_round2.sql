@@ -107,8 +107,9 @@ as $$
             and not pm.guest
             and not (exists (select 1 from app.role_capabilities rc
                              where rc.role_id = m.role_id and rc.cap_key = 'version.share')
+                     -- `is not distinct from`: a project with no creator or no contact.
                      and (r.project_scope = 'all'
-                          or p.created_by = pm.user_id
-                          or p.contact_user_id = pm.user_id))
+                          or p.created_by is not distinct from pm.user_id
+                          or p.contact_user_id is not distinct from pm.user_id))
             and app.artist_may_share(v.id, pm.user_id))
 $$;

@@ -468,11 +468,16 @@ fn one_project(
         }
     }
     {
-        // The Lead's rows, and (3.5) the artist's own draft where the artists share.
+        // The Lead's rows; and (3.5) for an artist (no share of the Lead's here), the drafts they
+        // may share themselves where the artists share.
         let lead = may(Cap::VersionShare);
         let rows = loaded.ready.iter().filter(|v| {
             v.project_id == x.id
-                && ((lead && v.for_lead) || (!v.is_final && loaded.mine.contains(&v.version)))
+                && if lead {
+                    v.for_lead
+                } else {
+                    !v.is_final && loaded.mine.contains(&v.version)
+                }
         });
         for v in rows {
             // Finals go out only once the final review is approved and a plan was confirmed.

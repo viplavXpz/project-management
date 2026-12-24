@@ -416,29 +416,27 @@ fn caps_on(me: &Value, project: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 3.1: the contact leads the project (D1), so only its Lead sets it: a colleague cannot make
-/// themselves the contact (and so the Lead); the creator can hand it to them.
+/// 3.1: the contact leads the project (D1), so only its Lead changes it: a colleague (or a guest)
+/// cannot set or clear it, even to someone who may be the contact; the creator can.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn only_the_lead_changes_the_projects_contact(pool: PgPool) {
     let w = colleagues(pool).await;
+    let lena =
+        w.h.studio
+            .staff("Lena", "lena@xperie.nz", w.h.roles.lead)
+            .await
+            .unwrap();
     let uri = format!("/api/projects/{}/contact", w.id);
     let (status, view) = send(&w.h, Method::GET, &uri, &w.omar_s, None).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["can_set"], false, "{view}");
     assert!(view["candidates"].is_null(), "{view}");
     for s in [&w.omar_s, &w.gita_s] {
-        let (status, body) = send(
-            &w.h,
-            Method::PUT,
-            &uri,
-            s,
-            Some(json!({ "user_id": w.omar.as_uuid() })),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-        let (status, body) =
-            send(&w.h, Method::PUT, &uri, s, Some(json!({ "user_id": null }))).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        for to in [json!(lena.as_uuid()), json!(w.omar.as_uuid()), json!(null)] {
+            let (status, body) =
+                send(&w.h, Method::PUT, &uri, s, Some(json!({ "user_id": to }))).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{to}: {body}");
+        }
     }
     let (_, me) = send(&w.h, Method::GET, "/api/me", &w.omar_s, None).await;
     assert!(
@@ -446,7 +444,7 @@ async fn only_the_lead_changes_the_projects_contact(pool: PgPool) {
         "{me}"
     );
 
-    // The creator may hand the project over.
+    // The creator may hand the client over to a Lead Artist.
     let (_, view) = send(&w.h, Method::GET, &uri, &w.ari_s, None).await;
     assert_eq!(view["can_set"], true, "{view}");
     let (status, body) = send(
@@ -454,15 +452,10 @@ async fn only_the_lead_changes_the_projects_contact(pool: PgPool) {
         Method::PUT,
         &uri,
         &w.ari_s,
-        Some(json!({ "user_id": w.omar.as_uuid() })),
+        Some(json!({ "user_id": lena.as_uuid() })),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.omar_s, None).await;
-    assert!(
-        caps_on(&me, &w.id).contains(&"version.share".to_string()),
-        "{me}"
-    );
 }
 
 /// 3.2: under D1 the creator and the contact are the Lead; someone who only assigns work cannot

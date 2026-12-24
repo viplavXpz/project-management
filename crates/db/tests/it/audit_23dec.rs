@@ -329,10 +329,9 @@ async fn only_a_lead_changes_the_contact_in_the_database(pool: PgPool) {
             .map(|c| c.to_string());
         assert_eq!(code.as_deref(), Some("42501"), "{who:?}: {err}");
     }
-    set_contact(&w, w.arun, w.omar).await.unwrap();
-    // Now Omar is the contact, and so the Lead.
-    set_contact(&w, w.omar, w.arun).await.unwrap();
-    set_contact(&w, w.lena, w.omar).await.unwrap();
+    // The creator hands it to a Lead Artist, who may change it again.
+    set_contact(&w, w.arun, w.lena).await.unwrap();
+    set_contact(&w, w.lena, w.arun).await.unwrap();
 }
 
 /// B3 and 3.5: a guest never shares, not even a draft they made; a colleague shares their own
