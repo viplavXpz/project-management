@@ -66,7 +66,10 @@
 	/* The folded rail's count: the number on the icon's corner (review 5.7). */
 	.rail-count {
 		top: 1px;
-		left: calc(50% + 2px);
+		/* Anchored from the button's right edge: a two-digit count grows over the icon, inward, never
+		   past the rail where it was cut (UI audit 24 Dec, no. 18). */
+		right: 4px;
+		left: auto;
 		width: auto;
 		min-width: 16px;
 		height: 18px;
@@ -78,8 +81,7 @@
 		/* The 2 px ring leaves 14 px inside: the number fits it whole. */
 		line-height: 14px;
 		text-align: center;
-		/* "15" stays one number on the icon's corner; the pill grows to the left of the edge
-		   rather than wrapping it to "1" over "5" (UI audit 23 Dec, no. 70). */
+		/* "15" stays one number on the icon's corner, never "1" over "5" (UI audit 23 Dec, no. 70). */
 		white-space: nowrap;
 	}
 	.rail-count::after {

@@ -11,7 +11,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { CHECK } from '$lib/ui/icons';
-	import { copyFor, effectOf, groupItems, levelOf, levelWord, linkName, placeOf, shownDetail, title, titleFor, whoOf, type Reachable, type SetupItem } from './setup';
+	import { copyFor, doneLabel, effectOf, groupItems, levelOf, levelWord, linkName, placeOf, shownDetail, title, titleFor, whoOf, type Reachable, type SetupItem } from './setup';
 
 	let { items, reachable, admin = false, from }: { items: SetupItem[]; reachable: Reachable; admin?: boolean; from?: string } = $props();
 
@@ -69,26 +69,40 @@
 	</section>
 {/if}
 
-{#if groups.done.length > 0}
+{#snippet doneRow(item: SetupItem)}
+	{@const detail = shownDetail(item)}
+	<li class="row done" data-testid="setup-item" data-id={item.id} data-done="true">
+		<span class="mark" aria-hidden="true"><Icon path={CHECK} size={14} /></span>
+		<div class="text">
+			<h3 class="label">{title(item)}<span class="sr-only">, done</span></h3>
+			{#if detail}<p class="detail">{detail}</p>{/if}
+		</div>
+	</li>
+{/snippet}
+
+<!-- "Done (n)" counts what the header's "1 of 3 done" counts: the person's own items. The server's
+     done items are named apart, as its open ones are (UI audit 24 Dec, no. 16). -->
+{#if groups.done.length + groups.serverDone.length > 0}
 	<section aria-labelledby="g-done" data-testid="setup-done">
 		<h2 id="g-done" class="group">
 			<button type="button" class="fold" aria-expanded={doneOpen} aria-controls="done-list" onclick={() => (doneOpen = !doneOpen)}>
-				Done ({groups.done.length}) <span class="sr-only">{doneOpen ? 'Hide' : 'Show'}</span>
+				{doneLabel(groups.done.length, groups.serverDone.length)} <span class="sr-only">{doneOpen ? 'Hide' : 'Show'}</span>
 			</button>
 		</h2>
 		{#if doneOpen}
-			<ul class="checklist" id="done-list">
-				{#each groups.done as item (item.id)}
-					{@const detail = shownDetail(item)}
-					<li class="row done" data-testid="setup-item" data-id={item.id} data-done="true">
-						<span class="mark" aria-hidden="true"><Icon path={CHECK} size={14} /></span>
-						<div class="text">
-							<h3 class="label">{title(item)}<span class="sr-only">, done</span></h3>
-							{#if detail}<p class="detail">{detail}</p>{/if}
-						</div>
-					</li>
-				{/each}
-			</ul>
+			<div id="done-list">
+				{#if groups.done.length > 0}
+					<ul class="checklist">
+						{#each groups.done as item (item.id)}{@render doneRow(item)}{/each}
+					</ul>
+				{/if}
+				{#if groups.serverDone.length > 0}
+					<p class="help sub" class:first={groups.done.length === 0}>Done on the server</p>
+					<ul class="checklist">
+						{#each groups.serverDone as item (item.id)}{@render doneRow(item)}{/each}
+					</ul>
+				{/if}
+			</div>
 		{/if}
 	</section>
 {/if}
@@ -105,6 +119,12 @@
 	.help {
 		margin: 0 0 var(--space-3);
 		color: var(--text-2);
+	}
+	.help.sub {
+		margin-top: var(--space-4);
+	}
+	.help.sub.first {
+		margin-top: 0;
 	}
 	.fold {
 		min-height: var(--hit);

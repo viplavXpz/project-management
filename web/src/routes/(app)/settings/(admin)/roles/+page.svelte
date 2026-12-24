@@ -56,11 +56,11 @@
 	};
 	const purpose = (r: Role) => (r.builtin_key ? PURPOSE[r.builtin_key] : undefined);
 
-	/** What the role reaches, up to the people: "All projects, 51 permissions, ". */
+	/** What the role reaches: "All projects, 51 permissions" (the people are on the next line). */
 	function detailText(r: Role): string {
-		if (r.area === 'sales') return 'Sales only, ';
+		if (r.area === 'sales') return 'Sales only';
 		const scope = data.side === 'studio' ? `${r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'}, ` : '';
-		return `${scope}${r.caps.length} ${r.caps.length === 1 ? 'permission' : 'permissions'}, `;
+		return `${scope}${r.caps.length} ${r.caps.length === 1 ? 'permission' : 'permissions'}`;
 	}
 	const peopleText = (r: Role) => `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
 
@@ -106,17 +106,16 @@
 		<ListRow name={r.name} href={`/settings/roles/${r.id}`} menu={menu(r)} testid="role-row">
 			{#snippet detail()}
 				{#if purpose(r)}<span class="purpose">{purpose(r)}</span>{/if}
-				<!-- The count and "See who" never part: a line broke "2 / people" and left the link alone on
-				     the next one (UI audit 23 Dec, 61). -->
-				<span>{detailText(r)}<span class="who"
-						>{peopleText(r)}{#if r.member_count > 0 && data.side === 'studio'}<a
-								class="people-link"
-								href={`/settings/people?role=${r.id}`}
-								aria-label={`See who has ${r.name} (${peopleText(r)})`}>See who</a
-							>{/if}</span
-					></span>
-				<!-- On a phone the tag sits under the title, in the detail; from 768 px it is its own column. -->
-				<span class="tag-phone">{r.is_builtin ? 'Built-in' : 'Custom'}</span>
+				<!-- Two lines that never break inside (UI audit 24 Dec, no. 22): what it reaches (and, on a
+				     phone, Built-in or Custom), then the people with "See who". -->
+				<span class="line">{detailText(r)}<span class="tag-phone">{r.is_builtin ? 'Built-in' : 'Custom'}</span><span class="sr-only">,</span></span>
+				<span class="line who"
+					>{peopleText(r)}{#if r.member_count > 0 && data.side === 'studio'}<a
+							class="people-link"
+							href={`/settings/people?role=${r.id}`}
+							aria-label={`See who has ${r.name} (${peopleText(r)})`}>See who</a
+						>{/if}</span
+				>
 			{/snippet}
 			{#snippet status()}<span class="tag-wide">{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}</span>{/snippet}
 		</ListRow>
@@ -152,6 +151,9 @@
 		min-height: var(--hit-s);
 		margin-left: var(--space-2);
 	}
+	.line {
+		display: block;
+	}
 	.who {
 		white-space: nowrap;
 	}
@@ -161,6 +163,7 @@
 	@media (max-width: 767px) {
 		.tag-phone {
 			display: inline;
+			white-space: nowrap;
 			color: var(--text-2);
 		}
 		.tag-phone::before {

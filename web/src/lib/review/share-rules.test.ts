@@ -33,6 +33,9 @@ describe('shareDialogLines', () => {
 		expect(shareDialogLines(base).deadline).toBe('Orrin has until Mon 14 Dec, 18:00 IST to answer.');
 		expect(shareDialogLines({ ...base, dueOn: '' }).deadline).toBe('');
 	});
+	it('gives no deadline when nobody at the client can sign in (UI audit 24 Dec, no. 33)', () => {
+		expect(shareDialogLines({ ...base, nobodyIn: true }).deadline).toBe('');
+	});
 	it('says the wait the server holds it for, and that it can be undone', () => {
 		expect(shareDialogLines(base).wait).toBe('The message goes out in 5 minutes. Until then you can undo this, and Orrin sees nothing.');
 		expect(shareDialogLines({ ...base, holdSeconds: 90 }).wait).toContain('in 2 minutes');

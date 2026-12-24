@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * PageHeader: the one head of every page. A "← Back to <parent>" link (`parent`, when the page
+	 * PageHeader: the one head of every page. A "Back to <parent>" link (`parent`, when the page
 	 * is inside something: see `BackLink`), one `h1` (the focus target after a navigation or a
 	 * save) with its status beside it, one meta line on its own row under the title, and the
 	 * page's buttons and the rare actions in "..." at the right.
@@ -103,6 +103,12 @@
 		max-width: 100%;
 	}
 	@media (max-width: 767px) {
+		/* A settings page inside another (a person under Staff, a role under Roles) has its own way
+		   back: the phone's "Settings" link above it goes, so there is one back link, not two in two
+		   looks (UI audit 24 Dec, no. 24). "Settings" stays on More in the bottom bar. */
+		:global(main:has(.ph > .back-link) > .phone-only:has(> .settings-back)) {
+			display: none;
+		}
 		/* A long reason ("Modelling is 3 days late") wraps inside the pill instead of widening the page. */
 		.status :global(.ui-pill) {
 			height: auto;

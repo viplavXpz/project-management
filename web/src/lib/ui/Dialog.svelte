@@ -36,6 +36,7 @@
 	import { guides } from '$lib/guides/run.svelte';
 	import { markDialogOpen } from './dialog-flag';
 	import { menuOpener } from './menu-opener';
+	import { findSpot, spotOf, usable, type Spot } from './focus-return';
 	import { edgesY } from './scroll-hint';
 	import { askToClose, holdUnsaved } from './unsaved.svelte';
 
@@ -66,7 +67,8 @@
 		class?: string;
 		/** The control that gets focus on open. Default: the first focusable control. */
 		initialFocus?: () => HTMLElement | null | undefined;
-		/** Where focus goes on close when the control that had it is gone (a dialog opened from another dialog). */
+		/** Where focus goes on close when the control that had it is gone (a dialog opened from another dialog).
+		 *  Without it, the same control drawn again, else the row that took its place (`focus-return.ts`). */
 		returnFocus?: () => HTMLElement | null | undefined;
 		/** Called when the person closes it (Escape). Not called when the caller sets `open` itself. */
 		onOpenChange?: (open: boolean) => void;
@@ -87,10 +89,16 @@
 	// Opened by a menu item: the item is gone when this closes, so the focus goes to the menu's
 	// button (menu-opener.ts; the phone's lead bar "…", sales crawl 22 Dec).
 	let fromMenu: HTMLElement | null = null;
+	// How to find the opener again when the page drew it anew while this was open (focus-return.ts;
+	// UI audit 24 Dec, no. 30: Assign and "Why is it late?" left the focus on <body>).
+	let spot: Spot | null = null;
+	let menuSpot: Spot | null = null;
 	$effect.pre(() => {
 		if (!open || typeof document === 'undefined') return;
 		returnTo = document.activeElement as HTMLElement | null;
 		fromMenu = menuOpener(returnTo);
+		spot = spotOf(returnTo);
+		menuSpot = spotOf(fromMenu);
 		const host = returnTo?.closest?.('[data-dialog-id]')?.getAttribute('data-dialog-id');
 		chained = host && host !== uid ? (openers.get(host)?.() ?? null) : null;
 	});
@@ -165,8 +173,17 @@
 	}
 
 	function closeAutoFocus(event: Event) {
-		const back = returnTo && returnTo !== document.body && returnTo.isConnected ? returnTo : null;
-		const target = back ?? (chained?.isConnected ? chained : fromMenu?.isConnected ? fromMenu : returnFocus?.());
+		const kept = returnTo && returnTo !== document.body && returnTo.isConnected ? returnTo : null;
+		// Still in the page but not drawn (drawn again elsewhere): look for it, and use it only
+		// when nothing better is found.
+		const back = kept && usable(kept) ? kept : null;
+		const target =
+			back ??
+			(chained?.isConnected
+				? chained
+				: fromMenu?.isConnected
+					? fromMenu
+					: (returnFocus?.() ?? findSpot(menuSpot ?? spot, box) ?? kept));
 		if (target) {
 			event.preventDefault();
 			target.focus();
@@ -174,6 +191,8 @@
 		returnTo = null;
 		chained = null;
 		fromMenu = null;
+		spot = null;
+		menuSpot = null;
 	}
 </script>
 

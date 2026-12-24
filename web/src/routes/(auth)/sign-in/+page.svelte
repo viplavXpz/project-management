@@ -151,10 +151,11 @@
 				{#if teamAddress}
 					<div class="team-note" role="status">
 						<p>This is a team address. Team members sign in with Google.</p>
-						<button type="button" class="btn quiet" onclick={() => pick('team')}>Use the team sign-in</button>
+						<!-- A team address: the team sign-in is the main button and the code the quiet one (UI audit 24 Dec, no. 29). -->
+						<button type="button" class="btn" onclick={() => pick('team')} data-testid="use-team-sign-in">Use the team sign-in</button>
 					</div>
 				{/if}
-				<button class="btn" type="submit" disabled={!ready} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Sending' : 'Send me a code'}</button>
+				<button class="btn" class:quiet={teamAddress} type="submit" disabled={!ready} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Sending' : 'Send me a code'}</button>
 			</form>
 			<!-- Nobody who gets no code is left without a next step (review 1, no. 3). -->
 			<p class="help" data-testid="signin-help">{NO_CODE_WAIT_TEXT} Then ask your contact at the studio to send your invitation again.</p>

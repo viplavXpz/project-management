@@ -2,10 +2,10 @@
 	/**
 	 * A double-booking, one person and one period: "Meera has 2 jobs, 7–9 Dec", each job with the
 	 * people who can take it: free artists first, then artists booked on some of its days (it says
-	 * how many), then free people who run projects. Each job has one "Give to" list, the best person
-	 * already chosen, and a Give button (UI audit 23 Dec, 66: a wall of name buttons said nothing of
-	 * what pressing one does): two clicks from the red stretch (three when the person's access would
-	 * end: the same consent dialog as after a drag). Only jobs the caller may give away are offered.
+	 * how many), then free people who run projects. Each job has one "Give to" list and a Give button
+	 * (UI audit 23 Dec, 66: a wall of name buttons said nothing of what pressing one does). Nobody is
+	 * chosen at first, so one press never gives a job to whoever is sorted first (24 Dec, stu 11):
+	 * the person is picked, then Give says to whom. Only jobs the caller may give away are offered.
 	 */
 	import { istToday } from '$lib/format';
 	import Dialog from '$lib/ui/Dialog.svelte';
@@ -35,12 +35,17 @@
 	const live = $derived(clash.jobs.filter((b) => b.end >= today));
 	const ended = $derived(clash.jobs.length - live.length);
 	const jobs = $derived(live.slice(0, 8));
-	/** Who each job goes to, by its key; until chosen, the first person offered (free artists first). */
+	/** Who each job goes to, by its key; nobody until the person picks. */
 	let chosen = $state<Record<string, string>>({});
 	const label = (p: { name: string; busy: number; days: number }) => (p.busy > 0 ? `${p.name}, busy ${p.busy} of ${p.days} days` : `${p.name}, free`);
 
 	async function give(bar: BarModel, to: string) {
 		message = '';
+		if (!to) {
+			message = `Choose who gets ${bar.name} first.`;
+			attempt++;
+			return;
+		}
 		// One click still gives it; the toast names what moved, with Undo for 10 seconds.
 		const name = free(bar).find((p) => p.id === to)?.name ?? 'them';
 		const from = clash.personId;
@@ -66,18 +71,19 @@
 				<p class="name">{bar.name}</p>
 				<p class="meta">{bar.projectName}, {formatRange(bar.start, bar.end)}</p>
 				{#if people.length > 0}
-					{@const to = chosen[bar.key] ?? people[0].id}
+					{@const to = chosen[bar.key] ?? ''}
 					<div class="give">
 						<div class="pick">
 							<Select
 								label={`Give ${bar.name} to`}
 								value={to}
+								placeholder="Choose a person"
 								options={people.map((p) => ({ value: p.id, label: label(p) }))}
 								onValueChange={(v) => (chosen[bar.key] = v)}
 							/>
 						</div>
 						<button type="button" class="btn quiet" aria-disabled={flow.saving !== null} onclick={() => give(bar, to)} data-testid="give-job">
-							Give<span class="sr-only"> {bar.name} to {people.find((p) => p.id === to)?.name ?? 'them'}</span>
+							{#if to}Give to {people.find((p) => p.id === to)?.name.split(' ')[0] ?? 'them'}<span class="sr-only">: {bar.name}</span>{:else}Give<span class="sr-only"> {bar.name}</span>{/if}
 						</button>
 					</div>
 				{:else if bar.canAssign}

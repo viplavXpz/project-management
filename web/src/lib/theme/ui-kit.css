@@ -717,6 +717,11 @@ button.ui-pill:disabled {
 	gap: var(--space-4);
 	max-width: 32rem;
 }
+/* In a dialog the form is the dialog's width: its buttons end at the dialog's edge (UI audit 24 Dec,
+   no. 35: a 32rem form left 165 px empty in a 44rem dialog). */
+.ui-dialog .ui-form {
+	max-width: none;
+}
 .ui-form :is(.input, .ui-field, .ui-combo, select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden'])) {
 	width: 100%;
 }

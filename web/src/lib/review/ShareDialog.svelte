@@ -81,7 +81,8 @@
 			passed,
 			holdSeconds: check?.hold_seconds ?? 0,
 			dueOn: check?.feedback_due_on ?? '',
-			nextNumber: check?.becomes ?? null
+			nextNumber: check?.becomes ?? null,
+			nobodyIn
 		})
 	);
 	const wantsReason = $derived(needsReason({ required, passed, holdsShare }));
@@ -167,23 +168,34 @@
 	}
 </script>
 
-<Dialog bind:open title="Share with client" size="md" dismissible={!mutator.busy} class="share-dialog">
-	{#if check}
-		<p data-testid="share-what">{lines.what}</p>
-		{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
-		<!-- With nobody there to sign in no message goes out: "goes out right away" contradicted the
-		     next line (UI audit 23 Dec, 67). -->
-		{#if !nobodyIn}<p class="where" data-testid="share-wait">{lines.wait}</p>{/if}
-	{/if}
-	{#if nobodyIn}
-		<p class="warn" data-testid="share-nobody">Nobody at {company} can sign in, so nobody there can open it yet. <a href="/projects/{projectId}/people">Invite someone first?</a></p>
-	{/if}
-	<p>They will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
+{#snippet copyLine()}
 	<!-- UX 10.8: the link is here to copy, not only in the room's "..." menu. -->
 	<p class="link-line">
 		<button type="button" class="btn text small" onclick={copyLink} data-testid="share-copy-link">Copy the link for the client</button>
 		<span class="where" role="status">{copied}</span>
 	</p>
+{/snippet}
+
+<Dialog bind:open title="Share with client" size="md" dismissible={!mutator.busy} class="share-dialog">
+	{#if check}
+		<p data-testid="share-what">{lines.what}</p>
+		<!-- With nobody there to sign in no message goes out and no deadline runs: one block says so
+		     (UI audit 23 Dec, 67; 24 Dec, no. 33). -->
+		{#if !nobodyIn}
+			{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
+			<p class="where" data-testid="share-wait">{lines.wait}</p>
+		{/if}
+	{/if}
+	{#if nobodyIn}
+		<div class="nobody" data-testid="share-nobody">
+			<p class="warn">Nobody at {company} can sign in, so nobody there can open it yet. <a href="/projects/{projectId}/people">Invite someone first?</a></p>
+			<p>Once someone can, they will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
+			{@render copyLine()}
+		</div>
+	{:else}
+		<p>They will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
+		{@render copyLine()}
+	{/if}
 	{#if check}
 		{#if same.length > 0}
 			<p class="warn" data-testid="unchanged">
@@ -232,6 +244,15 @@
 	}
 	.warn {
 		color: var(--warning);
+	}
+	/* One block: the warning, what they will see, the link; a mark down its edge, no box. */
+	.nobody {
+		margin: 0 0 var(--space-3);
+		padding-left: var(--space-3);
+		border-left: 2px solid var(--warning);
+	}
+	.nobody > :last-child {
+		margin-bottom: 0;
 	}
 	/* The text button starts on the text's edge, not indented by its padding. */
 	.link-line .btn {
