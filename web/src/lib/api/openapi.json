@@ -14473,7 +14473,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations) and the person's meeting time follow.",
+        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations, with the agenda) and the person's meeting time follow.\n`409 opted_out` when the lead asked not to be contacted or emailed (Google would email them).",
         "operationId": "move_meeting",
         "parameters": [
           {
@@ -28412,6 +28412,14 @@
           "state"
         ],
         "properties": {
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the mailbox was last checked successfully (round 2, 5.3); none yet just after\nConnect. More than an hour ago means replies are not reaching the portal."
+          },
           "email": {
             "type": [
               "string",
@@ -42410,7 +42418,8 @@
           "backups",
           "backups_expected",
           "recent_alerts",
-          "test_alerts_left"
+          "test_alerts_left",
+          "whatsapp_webhook"
         ],
         "properties": {
           "archive": {
@@ -42459,6 +42468,9 @@
           },
           "watchdog": {
             "$ref": "#/components/schemas/WatchdogView"
+          },
+          "whatsapp_webhook": {
+            "$ref": "#/components/schemas/WhatsAppWebhookView"
           }
         }
       },
@@ -44952,6 +44964,31 @@
             "type": "integer",
             "format": "int64",
             "description": "People messaged in the last 24 hours."
+          }
+        }
+      },
+      "WhatsAppWebhookView": {
+        "type": "object",
+        "description": "Meta's WhatsApp webhook (round 2, 5.11): replies and STOP reach the portal only through it,\nand without the app secret every one is refused, in silence.",
+        "required": [
+          "live",
+          "secret_set"
+        ],
+        "properties": {
+          "last_received": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the latest WhatsApp reply from a lead arrived; none yet: null."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "WhatsApp sends for real (Meta), so its webhook matters."
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "`WHATSAPP_APP_SECRET` is set (without it every webhook is refused)."
           }
         }
       },

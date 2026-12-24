@@ -64,6 +64,65 @@ fn extension_for(mime: &str) -> &'static str {
     }
 }
 
+/// The types a lead's file may open as in the browser (round 2, 5.12): common pictures, PDF,
+/// sound and mp4. Anything else (HTML, SVG, ...) could run as a page of the CRM, so it is only
+/// ever downloaded.
+pub const INLINE_TYPES: [&str; 12] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "audio/ogg",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/amr",
+    "video/mp4",
+    "video/3gpp",
+];
+
+/// The type a lead's file is kept as: the sender's, lower case, without its parameters, when it
+/// reads as a type at all; else `application/octet-stream`.
+pub fn stored_type(given: &str) -> String {
+    let essence = given
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let token = |t: &str| {
+        !t.is_empty()
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b))
+    };
+    match essence.split_once('/') {
+        Some((kind, sub)) if token(kind) && token(sub) => essence,
+        _ => "application/octet-stream".to_string(),
+    }
+}
+
+/// Whether a kept file may open in the browser ([`INLINE_TYPES`]).
+pub fn opens_inline(content_type: &str) -> bool {
+    INLINE_TYPES.contains(&stored_type(content_type).as_str())
+}
+
+/// How a kept file is handed to the browser: its own type, opened, for [`INLINE_TYPES`]; else
+/// `application/octet-stream` as a download under its cleaned name.
+pub fn served_as(content_type: &str, file_name: &str) -> (String, storage::Disposition) {
+    if opens_inline(content_type) {
+        (stored_type(content_type), storage::Disposition::Inline)
+    } else {
+        (
+            "application/octet-stream".to_string(),
+            storage::Disposition::Attachment {
+                ascii: file_name.to_string(),
+                utf8: file_name.to_string(),
+            },
+        )
+    }
+}
+
 /// A file name that is safe to show: the sender's name when it is plain, else made from the kind.
 fn file_name(given: Option<&str>, mime: &str) -> String {
     let given = given
@@ -109,11 +168,11 @@ async fn run_fetch_media(state: &AppState, ctx: &JobCtx) -> Result<(), JobError>
     if media.bytes.len() > MAX_MEDIA_BYTES {
         return Err(JobError::Dead("media is too large to keep".into()));
     }
-    let content_type = if media.content_type.trim().is_empty() {
-        hinted_mime.unwrap_or_else(|| "application/octet-stream".into())
+    let content_type = stored_type(if media.content_type.trim().is_empty() {
+        hinted_mime.as_deref().unwrap_or("")
     } else {
-        media.content_type.clone()
-    };
+        &media.content_type
+    });
     let name = file_name(hinted_name.as_deref(), &content_type);
 
     let tmp = std::env::temp_dir().join(format!("xp-wa-media-{}", Uuid::now_v7()));
@@ -193,6 +252,46 @@ async fn run_number_health(state: &AppState, ctx: &JobCtx) -> Result<(), JobErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Round 2 (5.12): a lead's HTML or SVG file opened inline as a page of the CRM.
+    #[test]
+    fn only_common_safe_types_open_in_the_browser() {
+        assert_eq!(stored_type("Image/JPEG"), "image/jpeg");
+        assert_eq!(stored_type("audio/ogg; codecs=opus"), "audio/ogg");
+        assert_eq!(stored_type(""), "application/octet-stream");
+        assert_eq!(
+            stored_type("text/html\r\nX-Evil: 1"),
+            "application/octet-stream"
+        );
+        assert_eq!(stored_type("nonsense"), "application/octet-stream");
+        for yes in [
+            "image/png",
+            "application/pdf",
+            "audio/ogg; codecs=opus",
+            "video/mp4",
+        ] {
+            assert!(opens_inline(yes), "{yes}");
+        }
+        assert_eq!(
+            served_as("image/png", "set.png"),
+            ("image/png".to_string(), storage::Disposition::Inline)
+        );
+        let (t, d) = served_as("text/html", "invoice.html");
+        assert_eq!(t, "application/octet-stream");
+        assert_eq!(d.header_value().split(';').next(), Some("attachment"));
+        assert!(d.header_value().contains("invoice.html"));
+        for no in [
+            "text/html",
+            "image/svg+xml",
+            "application/xhtml+xml",
+            "text/xml",
+            "application/javascript",
+            "application/octet-stream",
+            "",
+        ] {
+            assert!(!opens_inline(no), "{no}");
+        }
+    }
 
     #[test]
     fn a_file_name_is_made_safe() {

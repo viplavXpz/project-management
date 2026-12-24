@@ -227,10 +227,11 @@ pub fn parse_details(body: &[u8]) -> Vec<InboundDetail> {
 }
 
 /// A STOP reply (D6, NOTIFY-6): the text, ignoring case and punctuation and extra spaces, is
-/// one of "stop", "stop all", "unsubscribe", "cancel", "end", "quit", "opt out" or "optout", or
-/// plainly asks for no more messages ("stop messaging me"), with or without polite words around
-/// it ("stop please", "please stop, thank you"). Anything longer is an ordinary reply the studio
-/// reads, also when it contains "stop".
+/// one of "stop", "stop all", "unsubscribe", "opt out" or "optout", or plainly asks for no more
+/// messages ("stop messaging me"), with or without polite words around it ("stop please",
+/// "please stop, thank you"). Anything longer is an ordinary reply the studio reads, also when it
+/// contains "stop". "Cancel", "end" and "quit" alone are ordinary replies a person reads (owner,
+/// B7 of 24 Dec: a lead may say "Cancel" about a meeting).
 pub fn is_stop(text: &str) -> bool {
     let normal: String = text
         .chars()
@@ -264,9 +265,6 @@ pub fn is_stop(text: &str) -> bool {
             | "stop these messages"
             | "unsubscribe"
             | "unsubscribe me"
-            | "cancel"
-            | "end"
-            | "quit"
             | "opt out"
             | "opt me out"
             | "optout"
@@ -380,10 +378,16 @@ mod tests {
         ] {
             assert!(is_stop(yes), "{yes}");
         }
+        // Owner, B7 (24 Dec): only STOP and UNSUBSCRIBE act alone; these reach a person.
         for no in [
             "please stop calling me about the brochure",
             "hello",
             "Stop by tomorrow?",
+            "Cancel",
+            "cancel.",
+            "END",
+            "quit",
+            "please cancel",
         ] {
             assert!(!is_stop(no), "{no}");
         }

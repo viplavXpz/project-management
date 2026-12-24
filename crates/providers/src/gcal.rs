@@ -26,6 +26,10 @@ pub struct NewEvent {
     pub attendees: Vec<String>,
     /// Ties a retried create to one Meet link.
     pub request_id: String,
+    /// Our own id for the event (create only; lower-case hex fits Google's alphabet): a create
+    /// tried again after an answer was lost gets `409` from Google, never a second event and
+    /// invitation (round 2, 5.9).
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +37,9 @@ pub struct CreatedEvent {
     pub id: String,
     pub meet_url: Option<String>,
 }
+
+/// The status Google answers a create whose own id already has an event.
+pub const DUPLICATE_ID: u16 = 409;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CalError {
@@ -46,6 +53,14 @@ pub enum CalError {
     /// message ([`google_reason`]), for the log.
     #[error("calendar rejected the request: status {status}: {reason}")]
     Rejected { status: u16, reason: String },
+}
+
+impl CalError {
+    /// Google surely did nothing: the connection never opened, or "too many requests". Any other
+    /// failure to answer may come after Google made the event.
+    pub fn surely_not_done(&self) -> bool {
+        matches!(self, CalError::Unavailable(r) if r == "connect" || r.starts_with("status 429"))
+    }
 }
 
 /// Google's short reason and message from an error body, for the log: "accessNotConfigured:
@@ -84,6 +99,8 @@ pub trait Calendar: Send + Sync {
     /// Create with a Meet link (`conferenceDataVersion=1`), inviting everyone (`sendUpdates=all`).
     async fn create(&self, token: &str, ev: &NewEvent) -> Result<CreatedEvent, CalError>;
     async fn update(&self, token: &str, id: &str, ev: &NewEvent) -> Result<(), CalError>;
+    /// The event as it is (its Meet link). Sends nothing.
+    async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError>;
     /// Cancelling an event that is already gone is Ok.
     async fn cancel(&self, token: &str, id: &str) -> Result<(), CalError>;
 }
@@ -102,6 +119,9 @@ pub fn event_body(ev: &NewEvent, with_meet: bool) -> Value {
         "attendees": ev.attendees.iter().map(|a| json!({ "email": a })).collect::<Vec<_>>(),
     });
     if with_meet {
+        if let Some(id) = &ev.id {
+            v["id"] = json!(id);
+        }
         v["conferenceData"] = json!({
             "createRequest": {
                 "requestId": ev.request_id,
@@ -142,10 +162,10 @@ impl HttpCalendar {
     }
 
     async fn call(&self, req: reqwest::RequestBuilder) -> Result<Value, CalError> {
-        let res = req
-            .send()
-            .await
-            .map_err(|_| CalError::Unavailable("network".into()))?;
+        // A connection that never opened reached nothing; anything else may have.
+        let res = req.send().await.map_err(|e| {
+            CalError::Unavailable(if e.is_connect() { "connect" } else { "network" }.into())
+        })?;
         let status = res.status().as_u16();
         let body = res
             .bytes()
@@ -167,6 +187,17 @@ impl HttpCalendar {
     }
 }
 
+fn created_of(v: &Value) -> CreatedEvent {
+    CreatedEvent {
+        id: v
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        meet_url: meet_url_of(v),
+    }
+}
+
 fn safe_id(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
@@ -183,14 +214,18 @@ impl Calendar for HttpCalendar {
                     .json(&event_body(ev, true)),
             )
             .await?;
-        Ok(CreatedEvent {
-            id: v
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            meet_url: meet_url_of(&v),
-        })
+        Ok(created_of(&v))
+    }
+
+    async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError> {
+        let v = self
+            .call(
+                self.http
+                    .get(format!("{EVENTS}/{}", safe_id(id)))
+                    .bearer_auth(token),
+            )
+            .await?;
+        Ok(created_of(&v))
     }
 
     async fn update(&self, token: &str, id: &str, ev: &NewEvent) -> Result<(), CalError> {
@@ -241,6 +276,8 @@ struct FakeCalState {
     unauthorized: Vec<String>,
     /// The next create is refused with this status and reason (`refuse_next`).
     refuse: Option<(u16, String)>,
+    /// The next create makes the event but its answer is lost (`lose_next_answer`).
+    lose_answer: bool,
 }
 
 /// In-memory calendars keyed by the token's account ([`fake_token_email`]).
@@ -272,6 +309,12 @@ impl FakeCalendar {
         self.state.lock().unwrap().refuse = Some((status, reason.to_string()));
     }
 
+    /// The next create makes the event (and sends its invitations), but Google's answer never
+    /// arrives: a timeout after Google did it.
+    pub fn lose_next_answer(&self) {
+        self.state.lock().unwrap().lose_answer = true;
+    }
+
     fn account(s: &FakeCalState, token: &str) -> Result<String, CalError> {
         let a = fake_token_email(token)
             .map(str::to_lowercase)
@@ -295,8 +338,19 @@ impl Calendar for FakeCalendar {
                 CalError::Rejected { status, reason }
             });
         }
+        // Our own id, taken already (also by a cancelled event): Google's 409.
+        if let Some(own) = &ev.id
+            && s.events
+                .iter()
+                .any(|e| &e.id == own && e.calendar == calendar)
+        {
+            return Err(CalError::Rejected {
+                status: DUPLICATE_ID,
+                reason: "duplicate: The requested identifier already exists.".into(),
+            });
+        }
         s.next += 1;
-        let id = format!("ev{}", s.next);
+        let id = ev.id.clone().unwrap_or_else(|| format!("ev{}", s.next));
         let meet_url = format!("https://meet.google.com/fak-{:04}-xyz", s.next);
         s.events.push(FakeEvent {
             calendar,
@@ -306,10 +360,26 @@ impl Calendar for FakeCalendar {
             cancelled: false,
             updates_sent: 1,
         });
+        if std::mem::take(&mut s.lose_answer) {
+            return Err(CalError::Unavailable("network".into()));
+        }
         Ok(CreatedEvent {
             id,
             meet_url: Some(meet_url),
         })
+    }
+
+    async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError> {
+        let s = self.state.lock().unwrap();
+        let calendar = Self::account(&s, token)?;
+        s.events
+            .iter()
+            .find(|e| e.id == id && e.calendar == calendar && !e.cancelled)
+            .map(|e| CreatedEvent {
+                id: e.id.clone(),
+                meet_url: Some(e.meet_url.clone()),
+            })
+            .ok_or(CalError::NotFound)
     }
 
     async fn update(&self, token: &str, id: &str, ev: &NewEvent) -> Result<(), CalError> {
@@ -367,6 +437,7 @@ mod tests {
             time_zone: "Asia/Kolkata".into(),
             attendees: vec!["anita@brightleaf.example".into(), "ravi@xperie.nz".into()],
             request_id: "req-1".into(),
+            id: None,
         }
     }
 
@@ -382,6 +453,42 @@ mod tests {
             "hangoutsMeet"
         );
         assert!(event_body(&ev(), false).get("conferenceData").is_none());
+        assert!(event_body(&ev(), true).get("id").is_none());
+    }
+
+    /// Round 2 (5.9): our own id goes with a create (never a change), and a create tried again
+    /// after its answer was lost gets Google's 409, not a second event.
+    #[tokio::test]
+    async fn our_own_id_makes_a_retried_create_a_conflict() {
+        let mut e = ev();
+        e.id = Some("0190abcdef0123456789abcdef012345".into());
+        assert_eq!(
+            event_body(&e, true)["id"],
+            "0190abcdef0123456789abcdef012345"
+        );
+        assert!(event_body(&e, false).get("id").is_none());
+        let c = FakeCalendar::new();
+        let t = "fake-access.asha@xperie.nz.3";
+        c.lose_next_answer();
+        let lost = c.create(t, &e).await.unwrap_err();
+        assert!(!lost.surely_not_done());
+        assert_eq!(c.events().len(), 1);
+        assert_eq!(
+            c.create(t, &e).await.map(|_| ()),
+            Err(CalError::Rejected {
+                status: DUPLICATE_ID,
+                reason: "duplicate: The requested identifier already exists.".into()
+            })
+        );
+        assert_eq!(c.events().len(), 1);
+        let got = c.get(t, "0190abcdef0123456789abcdef012345").await.unwrap();
+        assert_eq!(
+            got.meet_url.as_deref(),
+            Some(c.events()[0].meet_url.as_str())
+        );
+        assert!(CalError::Unavailable("connect".into()).surely_not_done());
+        assert!(CalError::Unavailable("status 429: rateLimitExceeded".into()).surely_not_done());
+        assert!(!CalError::Unavailable("status 503: backendError".into()).surely_not_done());
     }
 
     #[test]

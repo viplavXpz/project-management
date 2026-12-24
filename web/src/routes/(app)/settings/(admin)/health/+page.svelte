@@ -101,6 +101,14 @@
 		message = messageOf(result, { confirmed: true });
 	}
 
+	/** Meta's WhatsApp webhook (round 2, 5.11): replies and STOP arrive only through it. */
+	function webhookSentence(w: { live: boolean; secret_set: boolean; last_received?: string | null }): string {
+		const last = w.last_received ? `The latest WhatsApp reply arrived ${formatInstant(w.last_received)}.` : 'No WhatsApp reply has arrived yet.';
+		if (w.live && !w.secret_set) return `WhatsApp replies cannot arrive: the server has no WHATSAPP_APP_SECRET, so every message from Meta is refused (STOP replies too). ${last}`;
+		if (!w.live) return `WhatsApp is not sending for real on this server. ${last}`;
+		return last;
+	}
+
 	function actionOf(p: Problem) {
 		if (!p.action || !data.canAct) return null;
 		const a = p.action;
@@ -232,6 +240,16 @@
 					<p data-testid="archive">{archiveSentence(s.archive)}</p>
 				{/if}
 			</section>
+
+			{#if s.whatsapp_webhook}
+				{@const w = s.whatsapp_webhook}
+				<section aria-labelledby="h-webhook">
+					<h2 id="h-webhook" class="label">WhatsApp replies</h2>
+					<p data-testid="whatsapp-webhook" class:warn={w.live && !w.secret_set} role={w.live && !w.secret_set ? 'alert' : undefined}>
+						{webhookSentence(w)}
+					</p>
+				</section>
+			{/if}
 
 			{#if data.jobs.length > 0}
 				<section id="jobs" aria-labelledby="h-jobs">

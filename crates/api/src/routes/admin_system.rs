@@ -95,6 +95,18 @@ pub struct WatchdogView {
     pub last_seen: Option<String>,
 }
 
+/// Meta's WhatsApp webhook (round 2, 5.11): replies and STOP reach the portal only through it,
+/// and without the app secret every one is refused, in silence.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WhatsAppWebhookView {
+    /// WhatsApp sends for real (Meta), so its webhook matters.
+    pub live: bool,
+    /// `WHATSAPP_APP_SECRET` is set (without it every webhook is refused).
+    pub secret_set: bool,
+    /// When the latest WhatsApp reply from a lead arrived; none yet: null.
+    pub last_received: Option<String>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SystemView {
     pub watchdog: WatchdogView,
@@ -109,6 +121,7 @@ pub struct SystemView {
     pub recent_alerts: Vec<RecentAlertView>,
     /// Test alerts left this hour for the person asking.
     pub test_alerts_left: i64,
+    pub whatsapp_webhook: WhatsAppWebhookView,
 }
 
 #[utoipa::path(
@@ -136,6 +149,18 @@ async fn overview(
     })
     .await?;
     let (checks, disks, backups, archive, alerts, sent) = view;
+    // The latest reply a webhook brought (the sales side keeps them; system context, as the
+    // webhook itself writes them).
+    let last_received: Option<DateTime<Utc>> =
+        db::sales::with_system(&state.db, p.studio_id, async |c| {
+            sqlx::query_scalar(
+                "select max(created_at) from app.sales_wa_messages where direction = 'in'",
+            )
+            .fetch_one(c)
+            .await
+        })
+        .await?;
+    let config = &state.config;
     let seen = checks
         .iter()
         .find(|c| c.kind == "watchdog")
@@ -194,6 +219,12 @@ async fn overview(
             })
             .collect(),
         test_alerts_left: (TEST_ALERTS_PER_HOUR - sent).max(0),
+        whatsapp_webhook: WhatsAppWebhookView {
+            live: config.whatsapp_provider == crate::config::WhatsAppProvider::Meta
+                || config.notify_whatsapp_on,
+            secret_set: !config.whatsapp_app_secret.is_empty(),
+            last_received: last_received.map(instant),
+        },
     }))
 }
 
@@ -256,7 +287,8 @@ async fn test_alert(
         DiskView,
         BackupView,
         ArchiveView,
-        WatchdogView
+        WatchdogView,
+        WhatsAppWebhookView
     ))
 )]
 pub struct Doc;

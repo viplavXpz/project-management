@@ -484,7 +484,13 @@ impl MetaCloudWhatsApp {
             .send()
             .await
             .map_err(|e| {
-                ProviderError::Unavailable(format!("whatsapp request failed: {}", e.without_url()))
+                // A connection that never opened sent nothing ([`surely_not_sent`]).
+                let what = if e.is_connect() {
+                    CONNECT_FAILED
+                } else {
+                    "whatsapp request failed"
+                };
+                ProviderError::Unavailable(format!("{what}: {}", e.without_url()))
             })?;
         let status = res.status();
         // Error bodies are reduced to the numeric error codes: the message text may echo
@@ -528,6 +534,26 @@ fn envelope(to_e164: &str, template: &str, language: &str, components: Vec<Value
 /// 130429 (throughput reached), 131056 (too many messages to this number), 131048 (spam rate
 /// limit), 4 / 80007 (app or account rate limit), 1 / 2 / 131000 / 131016 (unknown or temporary
 /// service error). Everything else (an invalid number, a template problem) is final.
+/// How a send that never reached Meta (the connection did not open) begins.
+pub const CONNECT_FAILED: &str = "whatsapp connect failed";
+
+/// Meta surely sent nothing: the connection never opened, or Meta said "too many requests"
+/// (HTTP 429, or its rate-limit codes). Any other `Unavailable` (a timeout, a dropped
+/// connection, a 5xx) may come after Meta took the message, so it is not sent again (round 2,
+/// 5.8). A refusal sent nothing either.
+pub fn surely_not_sent(e: &ProviderError) -> bool {
+    match e {
+        ProviderError::Rejected(_) => true,
+        ProviderError::Unavailable(m) => {
+            m.starts_with(CONNECT_FAILED)
+                || m.starts_with("whatsapp http 429")
+                || [" 4/", " 80007/", " 130429/", " 131056/"]
+                    .iter()
+                    .any(|c| m.contains(&format!("meta error{c}")))
+        }
+    }
+}
+
 pub fn meta_error_is_transient(http_status: u16, code: i64) -> bool {
     http_status == 429
         || http_status >= 500
@@ -651,6 +677,32 @@ mod tests {
             invite_language: "en".into(),
         })
         .unwrap()
+    }
+
+    /// Round 2 (5.8): only a send that surely reached nobody is worth sending again.
+    #[tokio::test]
+    async fn only_a_send_that_never_reached_meta_is_surely_not_sent() {
+        // Nothing listens on port 1: the connection never opens.
+        let e = meta()
+            .send_named_template("+919800000001", "meeting_reminder", "en", &[])
+            .await
+            .unwrap_err();
+        assert!(surely_not_sent(&e), "{e}");
+        for (detail, sure) in [
+            ("whatsapp http 429, meta error 130429/0", true),
+            ("whatsapp http 400, meta error 131056/0", true),
+            ("whatsapp http 400, meta error 4/0", true),
+            ("whatsapp request failed: operation timed out", false),
+            ("whatsapp http 503, meta error 0/0", false),
+            ("whatsapp http 500, meta error 131000/0", false),
+        ] {
+            assert_eq!(
+                surely_not_sent(&ProviderError::Unavailable(detail.into())),
+                sure,
+                "{detail}"
+            );
+        }
+        assert!(surely_not_sent(&ProviderError::Rejected("x".into())));
     }
 
     #[test]

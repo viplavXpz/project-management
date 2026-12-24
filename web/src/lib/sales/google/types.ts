@@ -1,9 +1,31 @@
 /** Lane E's API shapes (the generated contract has them too; these keep the folder standalone). */
+import { shortWhen } from '$lib/format';
 import type { EmptyField, TemplateChoice } from './composer';
 
 export type GoogleState = 'not_set_up' | 'not_connected' | 'connected' | 'needs_reconnect';
 
-export type GoogleStatus = { state: GoogleState | string; email?: string | null };
+export type GoogleStatus = {
+	state: GoogleState | string;
+	email?: string | null;
+	/** When the mailbox was last checked successfully; none yet just after Connect. */
+	checked_at?: string | null;
+};
+
+/** A mailbox not checked for this long is late: replies are not reaching the portal. */
+export const MAIL_CHECK_LATE_MS = 60 * 60 * 1000;
+
+/** "Mail last checked Thu 24 Dec, 10:30." for a connected account, and whether it is late
+ *  (round 2, 5.3: one bad message stopped a rep's mail check and nobody was told). */
+export function mailCheckLine(status: GoogleStatus, now: Date = new Date(), zone?: string): { text: string; late: boolean } | null {
+	if (status.state !== 'connected') return null;
+	if (!status.checked_at) return { text: 'Your mail has not been checked yet. It is checked every few minutes.', late: false };
+	const at = new Date(status.checked_at);
+	const when = shortWhen(at, zone, now);
+	const late = now.getTime() - at.getTime() > MAIL_CHECK_LATE_MS;
+	return late
+		? { text: `Your mail was last checked ${when}. Replies from your leads may be missing; an Admin has been told.`, late: true }
+		: { text: `Mail last checked ${when}.`, late: false };
+}
 
 export type EmailMessage = {
 	id: string;

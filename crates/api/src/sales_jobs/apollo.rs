@@ -13,7 +13,8 @@
 //!   opened): Apollo surely did nothing, so the batch is given back and the job tries again later.
 //! - No answer after sending (a timeout, a dropped connection, a 5xx from Apollo): Apollo may
 //!   have done it, so nothing is sent again; the leads keep waiting for numbers that may still
-//!   come.
+//!   come. [`UNANSWERED_STOP`] such batches in a row stop the press (round 2, 5.10): Apollo is
+//!   down, and every further batch would be claimed and lost the same way.
 //! - Any other refusal of one batch: its leads get nothing (no number) and the press goes on.
 //!
 //! `imports.apollo_waits_end` (every 15 minutes) ends the waits for numbers that ran out: a lead
@@ -34,6 +35,9 @@ use crate::routes::sales::apollo_fetch::{JOB_KIND, token_hash, webhook_url};
 
 /// How long one run works before it hands over to a follow-up job.
 const TIME_BUDGET: Duration = Duration::from_secs(150);
+
+/// Batches in a row with no answer from Apollo that stop the press (`failed`).
+pub const UNANSWERED_STOP: usize = 2;
 
 /// Every 15 minutes: the waits for Apollo's numbers that ran out end, and a lead left with only
 /// office lines closes as NNF ([`fetch_db::end_waits`]; the owner, 23 Dec).
@@ -116,6 +120,7 @@ pub async fn run_batches(
 ) -> Result<Step, JobError> {
     let started = Instant::now();
     let mut batches = 0usize;
+    let mut unanswered = 0usize;
     let retry = |e: sqlx::Error| JobError::Retry(e.to_string());
     loop {
         let now = state.clock.now();
@@ -131,6 +136,12 @@ pub async fn run_batches(
             if leads.is_empty() {
                 fetch_db::finish(c, fetch_id, now).await?;
                 return Ok(Some((fetch, leads, None)));
+            }
+            // Apollo left the last batches unanswered: the press stops before taking another,
+            // and the leads not yet sent are free again.
+            if unanswered >= UNANSWERED_STOP {
+                fetch_db::stop(c, fetch_id, "failed", now).await?;
+                return Ok(None);
             }
             // A batch is uniform: all want a number, or none does.
             let token = if leads.iter().any(|l| l.want_phone) {
@@ -184,6 +195,7 @@ pub async fn run_batches(
             Err(ApolloError::Unanswered(e)) => {
                 // Apollo may have done it: never sent again; numbers may still come.
                 tracing::warn!("apollo fetch: a batch got no answer: {e}");
+                unanswered += 1;
                 batches += 1;
                 if max_batches.is_some_and(|m| batches >= m) || started.elapsed() >= budget {
                     let done = fetch.done + leads.len() as i32;
@@ -206,6 +218,7 @@ pub async fn run_batches(
             })
             .collect();
 
+        unanswered = 0;
         // 3. Write what came back.
         let now = state.clock.now();
         let done = record(

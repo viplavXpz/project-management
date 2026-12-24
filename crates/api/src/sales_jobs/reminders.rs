@@ -10,7 +10,10 @@
 //!   (booked before this feature, or through the release before).
 //!
 //! A reminder is marked `sending` before anything leaves, so a run that died in the middle is
-//! never repeated.
+//! never repeated. A provider that did not answer is tried again only when it surely sent
+//! nothing (the connection never opened, or "too many requests"); any other silence may come
+//! after the message went, so the reminder is marked "may have gone" and not sent again (round 2,
+//! 5.8: one reminder could reach the client up to 4 times).
 
 use chrono::{DateTime, Utc};
 use db::sales::chat::{messages, templates as wa_templates};
@@ -50,6 +53,9 @@ const LAST_ATTEMPT: i32 = 4;
 
 /// Why a WhatsApp reminder is not sent to a lead with only office lines (kept on the reminder).
 pub const NO_MOBILE_FOR_WHATSAPP: &str = "the lead has no mobile number, only office lines";
+
+/// Why a reminder is not tried again after the provider took it but did not answer.
+pub const MAY_HAVE_GONE: &str = "it may or may not have gone out, so it was not sent again";
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![(SEND_JOB, send as Handler), (SWEEP, sweep as Handler)]
@@ -245,12 +251,7 @@ async fn prepare(
         row,
     };
     if job.row.state == "sending" {
-        job.fail(
-            c,
-            ctx,
-            "it may or may not have gone out, so it was not sent again",
-        )
-        .await?;
+        job.fail(c, ctx, MAY_HAVE_GONE).await?;
         return Ok(Go::Nothing);
     }
     if meeting.at <= ctx.now {
@@ -595,7 +596,7 @@ async fn send_whatsapp(
             .await
             .map_err(retry)
         }
-        Err(ProviderError::Unavailable(_)) => {
+        Err(e @ ProviderError::Unavailable(_)) if providers::whatsapp::surely_not_sent(&e) => {
             not_answered(
                 state,
                 ctx,
@@ -604,6 +605,16 @@ async fn send_whatsapp(
                 domain::sales::chat::refusal::UNREACHABLE,
             )
             .await
+        }
+        // Meta may have taken it: never sent again.
+        Err(ProviderError::Unavailable(detail)) => {
+            tracing::warn!(reason = %detail, "meeting reminder on WhatsApp got no answer");
+            with_system(&state.db, ctx.studio, async |c| {
+                messages::fail_send(c, go.message, MAY_HAVE_GONE).await?;
+                job.fail(c, ctx, MAY_HAVE_GONE).await
+            })
+            .await
+            .map_err(retry)
         }
     }
 }
@@ -660,9 +671,18 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
         Err(MailError::TooLarge) => {
             return failed(state, ctx, job, "Gmail refused it as too large").await;
         }
-        Err(e) => {
+        Err(e) if e.surely_not_done() => {
             tracing::warn!(reason = %e, "meeting reminder email failed");
             return not_answered(state, ctx, job, None, "Gmail did not answer").await;
+        }
+        // Gmail may have sent it: never sent again.
+        Err(e @ MailError::Unavailable(_)) => {
+            tracing::warn!(reason = %e, "meeting reminder email got no answer");
+            return failed(state, ctx, job, MAY_HAVE_GONE).await;
+        }
+        Err(e) => {
+            tracing::warn!(reason = %e, "meeting reminder email failed");
+            return failed(state, ctx, job, "Gmail refused it").await;
         }
     };
     let now: DateTime<Utc> = ctx.now;

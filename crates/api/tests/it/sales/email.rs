@@ -227,7 +227,8 @@ async fn a_reply_in_the_thread_is_picked_up_and_raises_the_inbox(pool: PgPool) {
 
 /// Audit of 23 Dec (A6): a reply the rep only started in Gmail (a saved draft, which Gmail lists
 /// as an added message from the rep to the lead) is not "Email sent" and leaves the lead waiting
-/// in the Inbox; nor does mail in the trash or spam count. The reply really sent does.
+/// in the Inbox; nor does the rep's own mail in the trash or spam count. The reply really sent
+/// does.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_draft_is_not_email_sent_and_the_lead_keeps_waiting(pool: PgPool) {
     let g = g_harness(pool).await;
@@ -255,13 +256,7 @@ async fn a_draft_is_not_email_sent_and_the_lead_keeps_waiting(pool: PgPool) {
     g.mail.deliver("ravi@xperie.nz", mine(&["DRAFT"]));
     g.mail.deliver("ravi@xperie.nz", mine(&["DRAFT"]));
     g.mail.deliver("ravi@xperie.nz", mine(&["TRASH"]));
-    g.mail.deliver(
-        "ravi@xperie.nz",
-        InMail {
-            labels: vec!["SPAM".into()],
-            ..g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Question", "t-q")
-        },
-    );
+    g.mail.deliver("ravi@xperie.nz", mine(&["SPAM"]));
     let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     assert_eq!(done.kept, 0, "{done:?}");
     assert!(
@@ -289,6 +284,199 @@ async fn a_draft_is_not_email_sent_and_the_lead_keeps_waiting(pool: PgPool) {
         g.timeline(anita)
             .await
             .contains(&"Email sent: Re: Question".to_string())
+    );
+}
+
+async fn preview(g: &G, person: SalesPersonId) -> Option<String> {
+    sqlx::query_scalar("select needs_preview from app.sales_people where id = $1")
+        .bind(person.as_uuid())
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 2 (5.1): a lead's reply Gmail put in spam (or the trash) is still a reply: kept, in the
+/// Inbox, its preview saying where it is. "Not spam" later (a label change) reads it once only.
+/// It was lost for good: skipped as spam, and the history marker moved past it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_leads_reply_in_spam_is_kept_and_says_where_it_is(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (spam, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        InMail {
+            labels: vec!["SPAM".into(), "UNREAD".into()],
+            ..g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-s")
+        },
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert!(g.needs_email(anita).await);
+    assert_eq!(
+        preview(&g, anita).await.as_deref(),
+        Some("(In your spam folder) Re: Films snippet")
+    );
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
+    // Marked "Not spam" in Gmail: read again, kept once.
+    g.mail.relabel("ravi@xperie.nz", &spam, &["INBOX"]);
+    let again = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(again.kept, 0, "{again:?}");
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_messages")
+            .await,
+        1
+    );
+    // One in the trash says so too.
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        InMail {
+            labels: vec!["TRASH".into()],
+            ..g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films again", "t-s")
+        },
+    );
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(
+        preview(&g, anita).await.as_deref(),
+        Some("(In your trash) Re: Films again snippet")
+    );
+}
+
+/// Round 2 (5.2): Gmail web saves a reply as a draft first; sending it takes DRAFT off the same
+/// message, which history shows as a label change. It is read then: "Email sent", and the lead
+/// no longer waits.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_draft_sent_from_gmail_web_is_email_sent(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Question", "t-d"),
+    );
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert!(g.needs_email(anita).await);
+    g.h.clock.set(g.h.clock.now() + Duration::minutes(5));
+    let (draft, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        InMail {
+            labels: vec!["DRAFT".into()],
+            ..g.incoming("ravi@xperie.nz", &[ANITA], "Re: Question", "t-d")
+        },
+    );
+    assert_eq!(
+        check_rep(&g.h.state, g.w.studio, g.w.rep_a)
+            .await
+            .unwrap()
+            .kept,
+        0
+    );
+    g.mail.relabel("ravi@xperie.nz", &draft, &["SENT"]);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert!(!g.needs_email(anita).await);
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email sent: Re: Question".to_string())
+    );
+}
+
+/// Round 2 (5.3): a message the database cannot store (a NUL in its text) stopped the rep's mail
+/// check for ever. It is skipped and counted; the mail after it is read, and the next check goes
+/// on from there.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_message_the_database_refuses_never_stops_the_check(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        InMail {
+            body_text: "Hello\0 there".into(),
+            snippet: "Hello\0 there".into(),
+            ..g.incoming(ANITA, &["ravi@xperie.nz"], "Broken", "t-b")
+        },
+    );
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Fine", "t-f"),
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.kept, done.refused), (1, 1), "{done:?}");
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: Fine".to_string())
+    );
+    let next = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((next.kept, next.refused), (0, 0), "{next:?}");
+}
+
+/// Round 2 (5.3): a connected rep whose mailbox has not been checked for an hour raises one Admin
+/// alert (not again within 6 hours); a rep checked lately raises none. Email settings show when
+/// it was last checked.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_mailbox_not_checked_for_an_hour_raises_an_alert(pool: PgPool) {
+    use api::sales_jobs::google::{LATE_AFTER_MINUTES, alert_late_checks};
+    let g = g_harness(pool).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let res = g
+        .req(Method::GET, "/api/sales/google", &s, None, None)
+        .await;
+    assert!(body_json(res).await["checked_at"].is_null());
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let checked = g.h.clock.now();
+    let res = g
+        .req(Method::GET, "/api/sales/google", &s, None, None)
+        .await;
+    let v = body_json(res).await;
+    assert!(v["checked_at"].is_string(), "{v}");
+    let now = checked + Duration::minutes(LATE_AFTER_MINUTES - 1);
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, now)
+            .await
+            .unwrap(),
+        0
+    );
+    let late = checked + Duration::minutes(LATE_AFTER_MINUTES + 1);
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, late)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, late + Duration::minutes(3))
+            .await
+            .unwrap(),
+        0,
+        "one alert, not one every run"
+    );
+    assert_eq!(
+        g.count(
+            "select count(*) from app.notify_outbox where source = 'alert' \
+             and action = 'queue_stuck'"
+        )
+        .await,
+        1
+    );
+    let detail: String = sqlx::query_scalar(
+        "select data ->> 'detail' from app.notify_outbox where source = 'alert'",
+    )
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert!(
+        !detail.contains("ravi@"),
+        "no address in an alert: {detail}"
     );
 }
 
@@ -848,6 +1036,51 @@ async fn templates_are_kept_by_the_lead_and_unknown_tokens_reported(pool: PgPool
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
+/// Round 2 (5.7): the mailbox check kept the sent mail before the send was recorded (a slow
+/// answer from Gmail). The send still succeeds, the timeline has one entry (the rep's), and the
+/// next action moves on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_send_the_mailbox_check_kept_first_is_still_a_success(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail
+        .delay_answers(Some(std::time::Duration::from_secs(3)));
+    let mailbox_first = async {
+        while g.mail.sent().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // In the mailbox now, the answer still on its way.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+        assert_eq!(done.kept, 1, "the mailbox check kept it first: {done:?}");
+    };
+    let ((status, body), ()) = tokio::join!(g.send(&s, anita, hello(), None), mailbox_first);
+    g.mail.delay_answers(None);
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_messages")
+            .await,
+        1
+    );
+    let sent: Vec<String> = g
+        .timeline(anita)
+        .await
+        .into_iter()
+        .filter(|e| e.starts_with("Email sent"))
+        .collect();
+    assert_eq!(sent, vec!["Email sent: Films for Brightleaf"]);
+    let actor: Option<uuid::Uuid> = sqlx::query_scalar(
+        "select actor_id from app.sales_timeline where person_id = $1 and kind = 'email'",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(actor, Some(g.w.rep_a.as_uuid()));
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_same_idempotency_key_sends_once(pool: PgPool) {
     let g = g_harness(pool).await;
@@ -898,7 +1131,11 @@ async fn an_expired_history_marker_falls_back_to_a_bounded_search(pool: PgPool) 
     assert!(g.needs_email(anita).await);
     let searches = g.mail.searches();
     let last = searches.last().unwrap();
-    assert!(last.starts_with("newer_than:14d -in:draft ("), "{last}");
+    // A lead's reply in spam or the trash is found too (round 2, 5.1); drafts never.
+    assert!(
+        last.starts_with("newer_than:14d in:anywhere -in:draft ("),
+        "{last}"
+    );
     assert!(last.contains(&format!("from:{ANITA} OR to:{ANITA}")));
     // 120 known people: searched 50 at a time.
     for i in 0..119 {

@@ -472,9 +472,11 @@ async fn a_disconnected_google_fails_onto_the_activity(pool: PgPool) {
 async fn whatsapp_not_answering_is_tried_again_and_a_refusal_is_not(pool: PgPool) {
     let r = booked(pool).await;
     approve(&r.g).await;
-    r.g.h
-        .wa
-        .refuse_next(FakeRefusal::Unavailable("timeout".into()));
+    // Meta could not be reached at all: surely nothing went, so it is tried again.
+    r.g.h.wa.refuse_next(FakeRefusal::Unavailable(format!(
+        "{}: connection refused",
+        providers::whatsapp::CONNECT_FAILED
+    )));
     run_at(&r.g, three_days_before()).await;
     assert!(r.g.h.wa.named_templates().is_empty());
     run_at(&r.g, three_days_before() + Duration::minutes(1)).await;
@@ -491,6 +493,63 @@ async fn whatsapp_not_answering_is_tried_again_and_a_refusal_is_not(pool: PgPool
     assert_eq!(r.g.h.wa.named_templates().len(), 1);
     assert_eq!(reasons(&r.g, "failed").await.len(), 1);
     assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+/// Round 2 (5.8): Meta took the reminder but its answer never came (a timeout). It may have gone,
+/// so it is never sent again: the client got it once at most, not up to four times.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn whatsapp_silence_after_sending_is_never_sent_again(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'email'",
+    )
+    .await;
+    r.g.h.wa.refuse_next(FakeRefusal::Unavailable(
+        "whatsapp request failed: operation timed out".into(),
+    ));
+    let mut t = three_days_before();
+    for wait in [0, 1, 3, 10] {
+        t += Duration::minutes(wait);
+        run_at(&r.g, t).await;
+    }
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [api::sales_jobs::reminders::MAY_HAVE_GONE]
+    );
+    assert_eq!(activity(&r.g, r.anita).await.len(), 1);
+    let status: String = sqlx::query_scalar("select status from app.sales_wa_messages")
+        .fetch_one(&r.g.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+/// Round 2 (5.8): Gmail sent the reminder but its answer was lost: marked "may have gone", and
+/// the client gets it once.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gmail_silence_after_sending_is_never_sent_again(pool: PgPool) {
+    let r = booked(pool).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'whatsapp'",
+    )
+    .await;
+    r.g.mail.lose_send_answers(true);
+    let mut t = three_days_before();
+    for wait in [0, 1, 3, 10] {
+        t += Duration::minutes(wait);
+        run_at(&r.g, t).await;
+    }
+    assert_eq!(mails(&r.g).len(), 1, "sent once, never again");
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [api::sales_jobs::reminders::MAY_HAVE_GONE]
+    );
+    assert_eq!(activity(&r.g, r.anita).await.len(), 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
