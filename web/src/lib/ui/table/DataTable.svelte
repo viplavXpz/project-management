@@ -1201,7 +1201,9 @@
 		.bar :global(.switcher .btn) {
 			padding-inline: var(--space-2);
 		}
-		.bar > .pickbtn {
+		/* Svelte scopes the second class with :where(), so the button's own classes carry the weight
+		   over the rule above. */
+		.bar > .btn.text.pickbtn {
 			margin-left: auto;
 			padding-inline: 0;
 		}
