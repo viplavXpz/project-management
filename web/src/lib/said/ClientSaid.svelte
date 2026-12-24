@@ -32,6 +32,7 @@
 	import { createMutator, messageOf, NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import AgreedFields from './AgreedFields.svelte';
 	import Permanent from './Permanent.svelte';
+	import { projectCaps } from '$lib/project/versions';
 	import {
 		choicesOf,
 		recordLabel,
@@ -72,10 +73,8 @@
 	let round = 0;
 
 	const base = $derived(`/api/projects/${encodeURIComponent(projectId)}`);
-	const caps = $derived.by(() => {
-		const me = page.data.me as S['MeResponse'] | undefined;
-		return new Set([...(me?.studio_caps ?? []), ...((me?.project_caps as Record<string, string[]> | undefined)?.[projectId] ?? [])]);
-	});
+	// The project's own rights (D1, D2), not the whole role's.
+	const caps = $derived(projectCaps(page.data.me as { studio_caps?: string[]; project_caps?: Record<string, string[]> } | undefined, projectId));
 	const choices = $derived(
 		overview ? choicesOf(overview, { record: caps.has('client_decision.record'), sendPlan: caps.has('plan.send') }, planVersion) : []
 	);
@@ -613,6 +612,8 @@
 					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
 						{mutator.busy ? 'Recording' : label}
 					</button>
+					<!-- On a phone the full warning reads last in the form: this stays in sight with the buttons. -->
+					<p class="undo" data-testid="said-undo">Can't be undone.</p>
 				</div>
 			</div>
 		</form>
@@ -760,5 +761,28 @@
 	}
 	form .ui-dialog__actions {
 		margin-top: 0;
+	}
+	/* One divider over the foot: the foot's own line, not the kit's "more below" line as well
+	   (UI audit 23 Dec, round 2, 34). */
+	.foot .ui-dialog__actions {
+		box-shadow: none;
+	}
+	/* The short warning beside the buttons, on a phone only (above them: the row runs bottom up). */
+	.undo {
+		display: none;
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+		text-align: center;
+	}
+	@media (max-width: 767px) {
+		.undo {
+			display: block;
+		}
+		/* Here the foot is not drawn: the row carries the one divider. */
+		.foot .ui-dialog__actions {
+			border-top: 1px solid var(--border);
+		}
 	}
 </style>

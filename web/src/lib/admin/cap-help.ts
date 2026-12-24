@@ -26,7 +26,7 @@ export const CAP_HELP: Readonly<Record<string, string>> = {
 	'version.view_internal': 'See versions that have not been shared with the client.',
 	'version.view_shared': 'See the versions that have been shared.',
 	'version.upload': 'Add a new version of the work.',
-	'version.share': 'Make a version visible to the client for their feedback.',
+	'version.share': 'Show a version to the client: only on projects they started or are the contact for, unless the role sees all.',
 	'version.approve': 'Approve a version as final.',
 	'comment.create': 'Write comments on a version.',
 	'comment.assign': 'Hand a comment to someone to deal with.',

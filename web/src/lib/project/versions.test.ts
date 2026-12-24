@@ -9,6 +9,7 @@ import {
 	groupByMilestone,
 	hasOpenFinal,
 	latestShared,
+	projectCaps,
 	shareBlockReason,
 	versionActions
 } from './versions';
@@ -264,5 +265,24 @@ describe('latestShared', () => {
 		const v = (n: number) => ({ kind: 'review', shared_at: '2026-12-02T06:00:00Z', client_number: n });
 		expect(latestShared([v(1), v(2)])?.client_number).toBe(2);
 		expect(latestShared([v(2), v(1)])?.client_number).toBe(2);
+	});
+});
+
+describe('projectCaps', () => {
+	const role = ['project.view', 'version.upload', 'version.share', 'client.invite'];
+	it('takes the project’s own rights where the person is on it (D1, D2)', () => {
+		// An artist on a colleague's project: their role holds the share, the project does not.
+		const me = { studio_caps: role, project_caps: { p1: ['project.view', 'version.upload', 'client.invite'] } };
+		expect(projectCaps(me, 'p1').has('version.share')).toBe(false);
+		expect(projectCaps(me, 'p1').has('client.invite')).toBe(true);
+		// A QC guest: a freelancer's rights only.
+		const guest = { studio_caps: role, project_caps: { p1: ['project.view', 'version.upload'] } };
+		expect([...projectCaps(guest, 'p1')].sort()).toEqual(['project.view', 'version.upload']);
+	});
+	it('falls back to the role with no membership (a role reaching every project)', () => {
+		const lead = { studio_caps: role, project_caps: {} };
+		expect(projectCaps(lead, 'p2').has('version.share')).toBe(true);
+		expect(projectCaps(lead, null).has('version.share')).toBe(true);
+		expect(projectCaps(null, 'p1').size).toBe(0);
 	});
 });

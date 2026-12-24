@@ -275,6 +275,8 @@
 			</div>
 		{:else}
 			<p data-testid="contact-readonly">{contact.contact ? contact.contact.name : 'No contact set.'}</p>
+			<!-- 3.1: the contact leads the project, so only its Lead changes it. -->
+			{#if !contact.can_set}<p class="dim" data-testid="contact-lead-only">Only the person who leads this project, an Admin or a Lead Artist changes this.</p>{/if}
 		{/if}
 		<!-- UX 10.7: one line, the true one: the warning when there is no contact, else what the client sees. -->
 		{#if warning}<p class="dim" data-testid="contact-warning">{warning}</p>

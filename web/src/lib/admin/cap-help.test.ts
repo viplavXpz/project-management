@@ -3,7 +3,7 @@ import { CAP_HELP, capHelp } from './cap-help';
 
 describe('capHelp', () => {
 	test('a known right has a one-line sentence', () => {
-		expect(capHelp('version.share')).toBe('Make a version visible to the client for their feedback.');
+		expect(capHelp('version.share')).toBe('Show a version to the client: only on projects they started or are the contact for, unless the role sees all.');
 	});
 	test('an unknown right has no line, never an invented one', () => {
 		expect(capHelp('nope.nothing')).toBe('');
