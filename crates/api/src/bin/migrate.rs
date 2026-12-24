@@ -4,6 +4,14 @@
 //!
 //! `MIGRATE_CREATE_DATABASE=1` first creates the database when it does not exist (the parallel
 //! browser tests give each worker its own database). Never set in production.
+//!
+//! `MIGRATE_DB_MAY_BE_AHEAD=1`: the database may hold migrations of a newer release (after
+//! `deploy/rollback.sh` or `deploy/backup/restore.sh`, which set `XP_MIGRATE_DB_AHEAD=1` in
+//! deploy/.env; compose passes it on). Without it such a database is refused, and every service
+//! that waits for `migrate` stays down (round 2, 6.4). `release.sh` always runs it strict.
+//!
+//! Exit 75 (EX_TEMPFAIL): a lock was not granted within `db::MIGRATION_LOCK_TIMEOUT`; nothing of
+//! that migration was applied, and running it again is safe (`release.sh` does, up to 3 times).
 
 use std::process::ExitCode;
 
@@ -37,10 +45,21 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match db::migrate(&pool).await {
+    let ahead = std::env::var("MIGRATE_DB_MAY_BE_AHEAD").as_deref() == Ok("1");
+    if ahead {
+        println!("the database may be ahead of this release: migrations it does not know are kept");
+    }
+    match db::migrate_with(&pool, ahead).await {
         Ok(()) => {
             println!("migrations are up to date");
             ExitCode::SUCCESS
+        }
+        Err(e) if db::is_lock_timeout(&e) => {
+            eprintln!(
+                "migration failed: a lock was not granted within {} (55P03, another session holds it); nothing of that migration was applied, run it again: {e}",
+                db::MIGRATION_LOCK_TIMEOUT
+            );
+            ExitCode::from(75)
         }
         Err(e) => {
             eprintln!("migration failed: {e}");

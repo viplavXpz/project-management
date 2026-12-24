@@ -29,8 +29,8 @@ command still matches.
 - [ ] **GHCR storage:** each `xperienz-*` package grants this repository the **Admin** role
   (package settings > Manage Actions access); the `ghcr-cleanup` workflow run once by hand with
   `dry_run` shows sensible deletions; storage use checked under Settings > Billing after a month.
-- [ ] **Server's repository access:** a read-only deploy key (or read-only fine-grained token) for
-  the server, never a personal key with write access (`deploy.md` section 3).
+- [ ] **Server's repository access:** the repository is public (D10), so none; never put a
+  personal key with write access on the server (`deploy.md` section 3).
 - [ ] **Backup bucket** (private B2): lifecycle set (every file hidden after 35 days, hidden
   versions deleted after 30) and the **server's key created without `deleteFiles`** with the B2
   command-line tool (`deploy/backup/README.md` section 1, steps 1 to 3). Verify: section 4.

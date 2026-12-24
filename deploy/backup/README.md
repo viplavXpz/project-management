@@ -255,9 +255,8 @@ instead of carrying on. A base backup fetched for a later restore also has any s
 first. (Before this fix a left-over target made the NEXT restore stop at the OLD time and lose the rows
 written after it.)
 
-If the live database is destroyed (disk lost): provision the server, restore `deploy/.env` from
-the password manager, `xp up -d --no-deps postgres` (an empty cluster comes up), then
-`restore.sh --pitr latest --skip-safety`, then `xp up -d`.
+If the live database is destroyed (disk lost) or the whole server is gone: follow "Server lost"
+below, in its order.
 
 **The empty cluster must not overwrite the old archive.** A brand-new cluster starts again at
 timeline 1, segment 1, names the old archive already holds. `xp-walg` therefore runs WAL-G with
@@ -292,9 +291,46 @@ and removes again every agreement note redacted after it (idempotent). The scrip
 it re-applied. Backups themselves keep the old details until they age out (about 65 days: 35 visible, 30 hidden); that is what
 the erasure dialog tells the Admin. See `docs/operations/personal-data.md`.
 
-If the server itself is gone: provision a new one (`docs/operations/deploy.md`), check out the
-same release, restore `deploy/.env` from the password manager, `xp up -d --no-deps postgres`
-(first start creates the roles from the same passwords), then restore as above and `xp up -d`.
+### Server lost (or its disk)
+
+One order, from nothing to a running site on the last release (round 2 of the 23 Dec audit, 6.6).
+What it needs, kept off the server: the **copy of `deploy/.env` in the team password manager**
+(re-saved after every release, so it names the release that ran: `XP_IMAGE_TAG`), the WAL-G
+archive and the dumps in the backup bucket, and the release's images in GHCR, kept as `:live`
+(`ghcr-cleanup` with `live_tag=<sha>` after every release; the weekly clean-up never deletes it).
+
+1. **A new server:** `docs/operations/deploy.md` section 1 (provision, Docker, the `xp` user)
+   and section 2 (point the DNS name at the new address; Caddy gets a new certificate on its own
+   once the name resolves).
+2. **The code of the release that ran.** Read `XP_IMAGE_TAG=<sha>` in the password manager's copy
+   of `deploy/.env` (if it has none, an `.env` saved before 24 Dec: GHCR > `xperienz-api` > the
+   version tagged `live` names the sha). The repository is public (D10):
+
+   ```bash
+   cd /opt/xperienz && git clone https://github.com/viplavXpz/project-management.git . && git checkout <sha>
+   ```
+
+3. **`deploy/.env`** from the password manager, `chmod 600 deploy/.env`. Check it names the same
+   sha: `grep -E '^XP_(IMAGE_TAG|POSTGRES_TAG|REGISTRY)=' deploy/.env`.
+4. **The images:** log in to GHCR if the packages are private (`deploy.md` section 3), then
+   `xp pull` (the tags in `deploy/.env`). If the `:<sha>` images were pruned, pull `:live` and
+   tag it locally as the sha, for each of `xperienz-api`, `-web`, `-worker` and `-render`:
+
+   ```bash
+   docker pull ghcr.io/viplavxpz/xperienz-api:live && docker tag ghcr.io/viplavxpz/xperienz-api:live ghcr.io/viplavxpz/xperienz-api:<sha>
+   ```
+
+5. **An empty database:** `xp up -d --no-deps postgres` (its first start creates the roles from the
+   passwords in `deploy/.env`). Its archiver reports failures until the restore: expected (below).
+6. **The restore:** `deploy/backup/restore.sh --pitr latest --skip-safety` (the WAL-G archive), or,
+   if that cannot be read, the newest dump: `restore.sh --list-bucket`, then
+   `restore.sh --from-bucket <file>`. It starts the writers itself on `XP_IMAGE_TAG` (with
+   `XP_MIGRATE_DB_AHEAD=1`, so a database a little ahead of that release still starts).
+7. **Everything else:** `xp up -d` (Caddy, the watchdog, render). Check: `xp ps` all running or
+   healthy, `curl -fsS https://<APP_HOST>/api/health/ready`, sign in.
+8. **After:** a new base backup at once (`deploy/backup/basebackup.sh`), the cron lines (section 1,
+   step 7), the media bucket is the same (nothing to restore: section 7), and save `deploy/.env`
+   in the password manager again.
 
 ## 3. Updating to a new release, and rolling back
 
@@ -313,15 +349,23 @@ deploy/rollback.sh <tag>             # back to a given tag
 placeholder or short secrets (every database password, `OTP_HMAC_SECRET`, `RENDER_SECRET` and
 `NOTIFY_UNSUBSCRIBE_SECRET` must be at least 32 hex characters; the WAL-G key exactly 64; the storage
 and backup-bucket keys must be set and not placeholders; with `XP_REGISTRY` set, `XP_POSTGRES_TAG`
-must be `main` or a sha), starts postgres if it is not running (first deploy), takes a local
+must be `main` or a sha) or a `deploy/Caddyfile` the pinned Caddy refuses (`caddy validate`),
+starts postgres if it is not running (first deploy), takes a local
 pre-release dump (skipped on the very first release: an empty, never-migrated database is not worth
-a dump and would only be counted as a backup), pulls the images,
-writes `action=release-started` to `deploy/releases.log`, runs the migrations (**if they fail,
+a dump; it is never reported as a backup either, round 2 of the 23 Dec audit), pulls the images,
+writes `action=release-started` to `deploy/releases.log`, runs the migrations (each waits at most
+3 s for a lock and is run again, up to 3 times, when it did not get one; **if they fail,
 nothing running is touched**), then replaces `api` and waits until it is healthy (at most 90 s),
 checks `https://<APP_HOST>/api/health/ready` **through Caddy right after the api was replaced** (a
 bad image then stops the release after one service, with web and the workers untouched, instead of
 minutes later), then `web`, the workers, `render` (and the notifier and watchdog), checks the same
-address again, writes `action=release` and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
+address again, recreates Caddy when its Caddyfile is not `deploy/Caddyfile` any more (a
+single-file mount keeps the old file after `git pull`), writes `action=release` and sets
+`XP_IMAGE_TAG=<tag>` and `XP_MIGRATE_DB_AHEAD=0` in `deploy/.env`. `rollback.sh` and `restore.sh`
+set `XP_MIGRATE_DB_AHEAD=1`: the database may then hold migrations the release does not know, and
+its `migrate` (which `xp up -d <service>` runs first) accepts them. A release from before 24 Dec
+2026 does not know the switch: after rolling back to one, start single services with
+`xp up -d --no-deps <service>` (`docs/operations/deploy.md`, section 5).
 
 `deploy/releases.log`, one line per event:
 `<utc> tag=<t> previous=<p> migrations=expand|contract action=release-started|release|rollback [from=<f>]`.

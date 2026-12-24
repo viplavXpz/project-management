@@ -11,19 +11,24 @@
 #                                        recorded, and rollback.sh then refuses to roll it back
 #
 # <tag> is the image tag CI published: the commit SHA (or `main`). The steps, in order:
-#   1. refuse unless deploy/.env is accepted by compose and holds real secrets;
+#   1. refuse unless deploy/.env is accepted by compose and holds real secrets, and unless the
+#      pinned Caddy accepts deploy/Caddyfile (`caddy validate`; nothing running is touched);
 #   2. start postgres if it is not running (the first deploy on an empty server) and wait for it;
 #   3. a local database dump (deploy/backup/backup.sh --local-only);
 #   4. pull (or build) the images;
 #   5. stop the notifier (an old one would drop the messages of events it does not know; they wait
 #      for the new one), then record `action=release-started` (with the migration mode) in deploy/releases.log, then run
 #      the migrations; on failure NOTHING running is touched and the old
-#      notifier starts again;
+#      notifier starts again. A migration waits at most 3 s for a lock (lock_timeout); one that
+#      did not get it (exit 75) is run again, up to 3 times, 10 s apart;
 #   6. replace api, wait until healthy; put back the history rows a rollback over migration 0128 set
 #      aside (lib/delay-history.sh), if there are any; then the notifier, web, the workers, render and watchdog;
-#   7. check https://$APP_HOST/api/health/ready through Caddy;
-#   8. record `action=release` in deploy/releases.log and XP_IMAGE_TAG=<tag> in deploy/.env (the
-#      release this server runs: restore.sh, drill.sh and `xp up -d` use it);
+#   7. recreate Caddy when the Caddyfile it runs is not deploy/Caddyfile (a single-file mount
+#      keeps the old file after `git pull`), then check https://$APP_HOST/api/health/ready through it;
+#   8. record `action=release` in deploy/releases.log, and XP_IMAGE_TAG=<tag> and
+#      XP_MIGRATE_DB_AHEAD=0 in deploy/.env (the release this server runs: restore.sh, drill.sh and
+#      `xp up -d` use it). After a failure past the migration it writes XP_MIGRATE_DB_AHEAD=1:
+#      the database is then ahead of the release in deploy/.env;
 #   9. remove the images of every older release: only this one and the previous one stay (disk).
 # Migrations follow the expand-contract rule, so the previous release keeps working on the new
 # schema and a rollback never needs a database restore (docs/operations/deploy.md).
@@ -67,6 +72,7 @@ if $build && [[ "${XP_ALLOW_SERVER_BUILD:-0}" != 1 ]]; then
 fi
 
 check_env
+validate_caddyfile
 
 previous="$(field "$(last_release)" tag)"
 # The same tag released again is not its own previous release: the rollback target and the
@@ -74,6 +80,9 @@ previous="$(field "$(last_release)" tag)"
 if [[ "$previous" == "$tag" ]]; then previous="$(last_other_release "$tag")"; fi
 previous="${previous:-none}"
 export XP_IMAGE_TAG="$tag"
+# Round 2, 6.4: this release's own migrate runs strict (it must know every applied migration),
+# whatever a rollback left in deploy/.env; the shell's value wins over the file's.
+export XP_MIGRATE_DB_AHEAD=0
 app_services=(api web worker-video worker-general render notifier watchdog)
 
 stage="before the migration"
@@ -82,6 +91,10 @@ on_exit() {
 	local status=$?
 	if [[ $status -ne 0 ]]; then
 		echo "release $tag FAILED (exit $status) $stage." >&2
+		if [[ "$stage" == "after the migration" ]]; then
+			# deploy/.env still names the previous release, and the database is ahead of it.
+			persist_db_ahead 1 || true
+		fi
 		if [[ "$stage" == "after the migration" && "$previous" != "none" ]]; then
 			echo "The database is already migrated; the previous release works on it (expand-contract)." >&2
 			echo "Roll back with:  deploy/rollback.sh $previous" >&2
@@ -131,7 +144,16 @@ printf '%s tag=%s previous=%s migrations=%s action=release-started\n' "$(date -u
 if has_service notifier; then notifier_id="$("${compose[@]}" ps -q notifier 2>/dev/null | head -n 1)" || notifier_id=""; fi
 if [[ -n "$notifier_id" ]]; then "${compose[@]}" stop notifier; fi
 # The migrate service uses the new api image; --no-deps leaves the database container alone.
-"${compose[@]}" run --rm --no-deps migrate
+# Round 2, 6.5: exit 75 is a lock the migration did not get within its 3 s; that migration was
+# rolled back whole, so running it again is safe.
+migrate_try=1
+until "${compose[@]}" run --rm --no-deps migrate; do
+	migrate_status=$?
+	if ((migrate_status != 75 || migrate_try >= 3)); then exit "$migrate_status"; fi
+	say "a migration waited too long for a lock (a long query held it); trying again ($migrate_try of 3 failed)"
+	sleep "${XP_MIGRATE_RETRY_SECS:-10}"
+	migrate_try=$((migrate_try + 1))
+done
 stage="after the migration"
 
 # A rollback over 0128 set history rows aside. This release knows them: a release without 0128
@@ -150,6 +172,15 @@ roll_services
 
 printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
 persist_tag "$tag"
+persist_db_ahead 0
 stage="(finished)"
 prune_old_images "$tag" "$(last_other_release "$tag")"
 say "release $tag done"
+# Round 2, 6.6: what a lost server needs to come back on this release (deploy/backup/README.md,
+# "Server lost").
+cat <<NOTE
+Two owner steps for this release (deploy/backup/README.md, "Server lost"):
+  - save deploy/.env again in the team password manager (XP_IMAGE_TAG=$tag is in it now);
+  - GitHub > Actions > ghcr-cleanup > Run workflow with live_tag=$tag (keeps these images in the
+    registry as :live, whatever the clean-up removes).
+NOTE

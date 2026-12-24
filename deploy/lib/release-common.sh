@@ -135,10 +135,67 @@ roll_services() {
 		"${compose[@]}" up -d --no-deps "$svc"
 		wait_healthy "$svc"
 	done
-	# Caddy is only recreated when its own configuration changed; a new Caddyfile is reloaded.
-	"${compose[@]}" up -d --no-deps caddy
-	"${compose[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1 || true
+	apply_caddyfile
 	probe_site "all services replaced"
+}
+
+# Round 2, 6.2: the Caddyfile is a single-file bind mount, so after `git pull` (which writes a new
+# file) a running Caddy still sees the OLD one, and `caddy reload` inside it reloads the old one.
+#
+# validate_caddyfile: checks deploy/Caddyfile with the pinned Caddy image of the compose file, in
+# a throwaway container with the caddy service's settings (APP_HOST, ACME_EMAIL...). Nothing
+# running is touched. Fails, with Caddy's message, when Caddy would refuse it. Once per run.
+caddyfile_checked=false
+validate_caddyfile() {
+	$caddyfile_checked && return 0
+	[[ -f "$deploy/Caddyfile" ]] || { echo "release: $deploy/Caddyfile does not exist" >&2; return 1; }
+	local email host
+	email="$(setting ACME_EMAIL)"
+	host="$(setting APP_HOST)"
+	# The caddy service's start command refuses an empty ACME_EMAIL for a real host, and fills in
+	# a placeholder on localhost. `validate` bypasses that command: the same rule here.
+	if [[ -z "$email" ]]; then
+		case "$host" in
+		localhost | *.localhost | 127.0.0.1 | ::1) email=acme-contact-not-set@localhost.invalid ;;
+		*)
+			echo "release: ACME_EMAIL is empty in deploy/.env, and Caddy does not start without it for APP_HOST=$host" >&2
+			return 1
+			;;
+		esac
+	fi
+	say "checking deploy/Caddyfile with the pinned Caddy image"
+	if ! "${compose[@]}" run --rm --no-deps -T -e "ACME_EMAIL=$email" \
+		--entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null; then
+		echo "release: Caddy refuses deploy/Caddyfile (its message is above); the running Caddy keeps its configuration." >&2
+		return 1
+	fi
+	caddyfile_checked=true
+}
+
+# apply_caddyfile: starts Caddy, and recreates it when the file it runs with is not
+# deploy/Caddyfile (the site is away for a second or two). A Caddy that runs the same file is
+# left alone (`up -d` still recreates it when its compose settings changed).
+apply_caddyfile() {
+	local running
+	if [[ -z "$("${compose[@]}" ps -q caddy 2>/dev/null)" ]]; then
+		validate_caddyfile || return 1
+		"${compose[@]}" up -d --no-deps caddy
+		return
+	fi
+	running="$("${compose[@]}" exec -T caddy cat /etc/caddy/Caddyfile </dev/null 2>/dev/null)" || running=""
+	if [[ "$running" == "$(cat "$deploy/Caddyfile")" ]]; then
+		"${compose[@]}" up -d --no-deps caddy
+		return
+	fi
+	validate_caddyfile || return 1
+	say "deploy/Caddyfile changed: recreating Caddy so it reads the new file"
+	"${compose[@]}" up -d --no-deps --force-recreate caddy
+	wait_healthy caddy
+	running="$("${compose[@]}" exec -T caddy cat /etc/caddy/Caddyfile </dev/null 2>/dev/null)" || running=""
+	if [[ "$running" != "$(cat "$deploy/Caddyfile")" ]]; then
+		echo "release: Caddy still does not run deploy/Caddyfile after it was recreated: xp up -d --no-deps --force-recreate caddy" >&2
+		return 1
+	fi
 }
 
 # releases.log has one line per event (Plan 8 H8; fix round C-2):
@@ -184,6 +241,18 @@ persist_tag() {
 		sed -i "s/^XP_IMAGE_TAG=.*/XP_IMAGE_TAG=$tag/" "$env_file"
 	else
 		printf '\n# Written by release.sh and rollback.sh: the release this server runs.\nXP_IMAGE_TAG=%s\n' "$tag" >>"$env_file"
+	fi
+}
+
+# Round 2, 6.4: XP_MIGRATE_DB_AHEAD in deploy/.env (0 or 1). 1 when the database may hold
+# migrations newer than XP_IMAGE_TAG (after a rollback, or a release that failed after migrating),
+# so `xp up -d <service>`, whose `migrate` runs first, does not refuse it. 0 after a release.
+persist_db_ahead() {
+	local v="$1"
+	if grep -q '^XP_MIGRATE_DB_AHEAD=' "$env_file"; then
+		sed -i "s/^XP_MIGRATE_DB_AHEAD=.*/XP_MIGRATE_DB_AHEAD=$v/" "$env_file"
+	else
+		printf '\n# Written by release.sh, rollback.sh and restore.sh: 1 when the database may be ahead of XP_IMAGE_TAG.\nXP_MIGRATE_DB_AHEAD=%s\n' "$v" >>"$env_file"
 	fi
 }
 # The value of key=... on a releases.log line.

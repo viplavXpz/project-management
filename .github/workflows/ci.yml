@@ -75,6 +75,12 @@ jobs:
           # OPS-2/3: real WAL-G + Postgres + S3 point-in-time chain (several minutes).
           bash deploy/tests/pitr-integration.sh
           pwsh -NoProfile -File scripts/b2-bucket.ps1 -SelfTest
+      # Round 2 of the 23 Dec audit (6.1, 6.2, 6.8): the real Caddyfile in the pinned Caddy image of
+      # the compose file: `caddy validate` (what release.sh runs before it touches anything), the
+      # ACME_EMAIL start rule, both logs' filters (also on the 502 Caddy answers itself while the
+      # api is away) and the response headers. About a minute (one 30 s upstream wait).
+      - name: Caddy, for real (scripts/check-caddy.ps1)
+        run: pwsh -NoProfile -File scripts/check-caddy.ps1
       - name: Secret scan (patterns)
         run: pwsh -NoProfile -File scripts/ci-secret-scan.ps1
       - name: Secret scan self-test

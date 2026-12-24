@@ -40,8 +40,10 @@ fi
 FAKE
 	chmod +x "$d/release.sh" "$d/rollback.sh"
 	: >"$d/docker-compose.yml"
+	printf 'portal.example.test {\n\trespond "the new Caddyfile"\n}\n' >"$d/Caddyfile"
 	{
 		echo "APP_HOST=portal.example.test"
+		echo "ACME_EMAIL=ops@example.test"
 		for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD NOTIFIER_DB_PASSWORD WATCHDOG_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET NOTIFY_UNSUBSCRIBE_SECRET; do
 			echo "$k=$(hex $RANDOM)"
 		done
@@ -65,6 +67,8 @@ run_in() {
 	out="$(env XP_DEPLOY_DIR="$d" XP_DOCKER="$here/fake-compose.sh" XP_CURL="$here/fake-curl.sh" \
 		FAKE_LOG="$d/calls.log" XP_WAIT_MAX=2 XP_WAIT_STEP=1 \
 		FAKE_FAIL="${FAKE_FAIL:-}" FAKE_UNHEALTHY="${FAKE_UNHEALTHY:-}" \
+		FAKE_FAIL_STATUS="${FAKE_FAIL_STATUS:-}" FAKE_FAIL_TIMES="${FAKE_FAIL_TIMES:-}" \
+		FAKE_CADDY_STALE="${FAKE_CADDY_STALE:-}" FAKE_CADDY_CURRENT="${FAKE_CADDY_CURRENT:-}" XP_MIGRATE_RETRY_SECS=0 \
 		FAKE_NO_POSTGRES="${FAKE_NO_POSTGRES:-}" FAKE_FAIL_CURL="${FAKE_FAIL_CURL:-}" FAKE_ANSWERS="${FAKE_ANSWERS:-}" \
 		FAKE_SLOW_SERVICES="${FAKE_SLOW_SERVICES:-}" \
 		RESTORE_ARCHIVE_WAIT_SECS=3 RESTORE_WAIT_STEP=1 RESTORE_WAIT_SECS=3 \
@@ -879,6 +883,119 @@ case_delay_history_back() {
 	pass $name
 }
 
+# --- round 2, 6.2: a changed Caddyfile is checked first and then really loaded -------------------
+case_caddyfile() {
+	local d name=release_checks_and_loads_a_changed_caddyfile validate backup migrate api recreate
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	validate="$(line_of 'caddy validate --config /etc/caddy/Caddyfile')"
+	backup="$(line_of 'backup.sh --local-only')"
+	migrate="$(line_of 'run --rm --no-deps migrate')"
+	api="$(line_of 'up -d --no-deps api')"
+	recreate="$(line_of 'up -d --no-deps --force-recreate caddy')"
+	((validate > 0 && validate < backup && backup < migrate)) || { fail $name "validate at $validate, dump at $backup, migrate at $migrate"; return; }
+	((recreate > api)) || { fail $name "Caddy with the old file was not recreated after the roll (at $recreate)"; return; }
+	grep -F 'caddy validate' <<<"$log" | grep -q -- '-e ACME_EMAIL=ops@example.test' || { fail $name "validated without the ACME_EMAIL: $(grep -F 'caddy validate' <<<"$log")"; return; }
+	if grep -q 'caddy reload' <<<"$log"; then fail $name "still reloads inside the old container"; return; fi
+	# Caddy already runs this file: not recreated.
+	FAKE_CADDY_CURRENT=1 run_in "$d" release.sh def456
+	((status == 0)) || { fail $name "second release failed: $out"; return; }
+	if grep -q -- '--force-recreate caddy' <<<"$log"; then fail $name "recreated a Caddy that runs the same file"; return; fi
+	grep -q '^up -d --no-deps caddy ' <<<"$log" || { fail $name "caddy not started: $log"; return; }
+	# Caddy refuses the file: nothing is touched, not even the dump.
+	d="$(new_dir)"
+	FAKE_FAIL="caddy validate" run_in "$d" release.sh abc123
+	if ((status == 0)) || grep -qE "backup.sh|^pull|run --rm --no-deps migrate|^up -d|^stop" <<<"$log"; then
+		fail $name "an invalid Caddyfile did not stop the release first ($status): $log"
+		return
+	fi
+	grep -q "Caddy refuses deploy/Caddyfile" <<<"$out" || { fail $name "no message: $out"; return; }
+	# An empty ACME_EMAIL for a real host: refused the same way, before anything.
+	d="$(new_dir)"
+	sed -i 's/^ACME_EMAIL=.*/ACME_EMAIL=/' "$d/.env"
+	run_in "$d" release.sh abc123
+	if ((status == 0)) || grep -qE "backup.sh|run --rm --no-deps migrate|^up -d" <<<"$log"; then fail $name "empty ACME_EMAIL: release went on"; return; fi
+	# A Caddy that still has the old file after being recreated fails the release loudly.
+	d="$(new_dir)"
+	FAKE_CADDY_STALE=1 run_in "$d" release.sh abc123
+	if ((status == 0)); then fail $name "a Caddy left on the old file passed"; return; fi
+	grep -q "Caddy still does not run deploy/Caddyfile" <<<"$out" || { fail $name "no message for the stale Caddy: $out"; return; }
+	pass $name
+}
+
+# --- round 2, 6.5: a migration that did not get its lock in 3 s is run again ----------------------
+case_migrate_lock_retry() {
+	local d name=release_runs_a_migration_again_after_a_lock_timeout n
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" FAKE_FAIL_STATUS=75 FAKE_FAIL_TIMES=2 run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "two lock timeouts then success failed the release: $out"; return; }
+	n="$(grep -c 'run --rm --no-deps migrate' <<<"$log")"
+	((n == 3)) || { fail $name "$n migrate runs, not 3"; return; }
+	# Three in a row: the release stops before anything was rolled.
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" FAKE_FAIL_STATUS=75 run_in "$d" release.sh abc123
+	((status == 75)) || { fail $name "three lock timeouts: exit $status"; return; }
+	n="$(grep -c 'run --rm --no-deps migrate' <<<"$log")"
+	((n == 3)) || { fail $name "$n migrate runs after three timeouts, not 3"; return; }
+	if grep -q "up -d --no-deps api" <<<"$log"; then fail $name "api rolled after the migration failed"; return; fi
+	# Any other failure is not retried.
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" FAKE_FAIL_TIMES=1 run_in "$d" release.sh abc123
+	if ((status == 0)); then fail $name "a failed migration (exit 1) was retried into a release"; return; fi
+	n="$(grep -c 'run --rm --no-deps migrate' <<<"$log")"
+	((n == 1)) || { fail $name "exit 1 was retried ($n runs)"; return; }
+	pass $name
+}
+
+# --- round 2, 6.4: deploy/.env says when the database may be ahead of its release ----------------
+case_db_ahead() {
+	local d name=env_records_when_the_database_is_ahead
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	grep -qx "XP_MIGRATE_DB_AHEAD=0" "$d/.env" || { fail $name "a release did not write 0: $(grep AHEAD "$d/.env")"; return; }
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" || { fail $name "a rollback did not write 1: $(grep AHEAD "$d/.env")"; return; }
+	((1 == $(grep -c '^XP_MIGRATE_DB_AHEAD=' "$d/.env"))) || { fail $name "more than one line"; return; }
+	grep -q "xp up -d --no-deps" <<<"$out" || { fail $name "the rollback does not say how to start one service: $out"; return; }
+	# The next release migrates strict, whatever the file says, and writes 0 again.
+	run_in "$d" release.sh ccc333
+	((status == 0)) || { fail $name "release after the rollback failed: $out"; return; }
+	grep -F 'run --rm --no-deps migrate' <<<"$log" | grep -q 'ahead=0\]' || { fail $name "release migrated leniently: $(grep -F migrate <<<"$log")"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=0" "$d/.env" || { fail $name "release after the rollback did not write 0"; return; }
+	# A release that fails after migrating leaves the old tag with a database ahead of it.
+	FAKE_UNHEALTHY=api run_in "$d" release.sh ddd444
+	((status != 0)) || { fail $name "the unhealthy release passed"; return; }
+	grep -qx "XP_IMAGE_TAG=ccc333" "$d/.env" && grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" ||
+		{ fail $name "after a failure past the migration: $(grep -E 'TAG|AHEAD' "$d/.env")"; return; }
+	# A restore starts the writers with it, and keeps it in the file.
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	((status == 0)) || { fail $name "restore failed: $out"; return; }
+	grep -F 'up -d web api worker-video worker-general' <<<"$log" | grep -q 'ahead=1\]' || { fail $name "restore started the writers strict: $(grep -F 'up -d' <<<"$log")"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" || { fail $name "restore did not write 1"; return; }
+	pass $name
+}
+
+# --- round 2, 6.3: a pre-release dump is not reported as the nightly backup -----------------------
+case_local_dump_not_recorded() {
+	local d name=local_dump_is_not_a_backup_run
+	d="$(new_dir)"
+	run_in "$d" backup/real-backup.sh --local-only
+	((status == 0)) || { fail $name "backup.sh --local-only failed: $out"; return; }
+	if grep -q "ops_record_backup" <<<"$log"; then fail $name "a local dump was recorded: $(grep ops_record <<<"$log")"; return; fi
+	d="$(new_dir)"
+	run_in "$d" backup/real-backup.sh
+	((status == 0)) || { fail $name "backup.sh failed: $out"; return; }
+	grep -q "ops_record_backup" <<<"$log" || { fail $name "the nightly dump was not recorded"; return; }
+	pass $name
+}
+
 case_delay_history
 case_delay_history_back
 case_notifier_first
@@ -909,6 +1026,10 @@ case_restore_notifier
 case_early_probe
 case_restore_future
 case_backup_secret
+case_caddyfile
+case_migrate_lock_retry
+case_db_ahead
+case_local_dump_not_recorded
 
 echo "release-selftest: $passes passed, $fails failed"
 ((fails == 0))

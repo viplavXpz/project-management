@@ -8,6 +8,7 @@
 #
 #   deploy/backup/backup.sh                 # dump + upload
 #   deploy/backup/backup.sh --local-only    # dump to deploy/backup/local/ only (e.g. before an update)
+#                                           # (not reported as a backup: round 2, 6.3, below)
 #   deploy/backup/backup.sh --safety        # a local dump that deletes no other dump (restore.sh)
 #
 # Settings come from deploy/.env (BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID,
@@ -17,7 +18,10 @@
 # Optional BACKUP_ALERT_URL (a dead-man's-switch check such as healthchecks.io): pinged after a
 # good backup and at `<url>/fail` after a failed one, so a backup that fails or stops running
 # altogether gets noticed. Cron: see README.md ("Schedule it").
-# Each run reports its outcome to app.ops_backup_runs (record_backup in lib/backup-common.sh).
+# Each nightly run reports its outcome to app.ops_backup_runs (record_backup in
+# lib/backup-common.sh). A --local-only or --safety dump reports nothing (round 2, 6.3): it never
+# leaves the server, so it is no off-site backup, and counting it as `dump` reset the watchdog's
+# "no good backup in 26 hours" at every release while the bucket upload was broken.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -30,14 +34,12 @@ rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6
 
 local_only=false
 prune=true
-safety=false
 case "${1:-}" in
 "") ;;
 --local-only) local_only=true ;;
 --safety)
 	local_only=true
 	prune=false
-	safety=true
 	;;
 *)
 	echo "usage: $0 [--local-only | --safety]" >&2
@@ -60,9 +62,12 @@ on_exit() {
 	# Exit 2 (bucket not configured, the local dump was kept) is a failure worth an alert too.
 	if [[ $status -ne 0 ]]; then
 		echo "[$(date -u +%FT%TZ)] backup FAILED (exit $status)" >&2
-		$local_only || alert /fail
-		# Plan 8 H8: tell the watchdog (a --safety dump before a restore is not a nightly backup).
-		$safety || record_backup dump false "$dump_bytes" "pg_dump failed or was not uploaded (exit $status)"
+		# Plan 8 H8: tell the monitor and the watchdog (a --local-only or --safety dump is not the
+		# nightly backup; its caller fails loudly by itself).
+		if ! $local_only; then
+			alert /fail
+			record_backup dump false "$dump_bytes" "pg_dump failed or was not uploaded (exit $status)"
+		fi
 	fi
 }
 trap on_exit EXIT
@@ -94,7 +99,6 @@ if $prune; then
 fi
 
 if $local_only; then
-	$safety || record_backup dump true "$dump_bytes" "local dump $file"
 	exit 0
 fi
 

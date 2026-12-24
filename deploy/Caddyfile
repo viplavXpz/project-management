@@ -8,10 +8,25 @@
 	email {$ACME_EMAIL}
 	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
 
-	# Access logs go to stdout as JSON; Docker rotates them (json-file max-size/max-file).
+	# Caddy's own log (errors such as the 502 it answers while api restarts, TLS, start-up) goes
+	# to stdout as JSON; Docker rotates it (json-file max-size/max-file). An error line carries the
+	# whole request, so it gets the access log's filter below, field for field (audit of 23 Dec,
+	# round 2, 6.1): without it a 502 during a release logged query strings, Referers and Apollo's
+	# webhook token. Keep the two `fields` blocks the same (the test
+	# logs::caddy_logs_drop_query_strings_and_the_apollo_token checks it).
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				resp_headers>Set-Cookie delete
+				request>uri regexp "^(/api/sales/apollo/numbers/)[^?]*|[?].*$" "$1"
+				request>headers>Referer regexp "[?].*$"
+				resp_headers>Location regexp "[?].*$"
+			}
+		}
 	}
 }
 
@@ -51,7 +66,16 @@
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "DENY"
+	}
+	# Round 2, 6.8: Caddy sets `Server` before any handler runs and the proxy adds `Via`; a
+	# deferred delete runs when the response is written, after both. Not on a 502 Caddy answers
+	# itself (the upstream stayed away past the 30 s wait): that goes out on Caddy's bare writer
+	# with `Server: Caddy`. A `handle_errors` block would cover it, but Caddy then logs the
+	# error at DEBUG only, and the reason for the 502 would be missing from its log.
+	header {
+		defer
 		-Server
+		-Via
 	}
 
 	# Plan 7 (S6): live updates over server-sent events. Each event is flushed at once, and the
