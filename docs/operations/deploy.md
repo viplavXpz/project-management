@@ -223,23 +223,23 @@ The server needs the repository checkout (for `deploy/`) and the images.
 ```sh
 sudo -u xp -i                      # or ssh in as xp
 cd /opt/xperienz
-git clone <the private repo url> .     # needs the server's read-only deploy key (below)
-cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+git clone https://github.com/viplavXpz/project-management.git .   # the repository is public (D10)
+git checkout <the sha this server is to run>                     # a new server: the :live release
+cp deploy/.env.example deploy/.env && chmod 600 deploy/.env      # or the copy from the password manager
 ```
 
-**(owner)** The repository is private, so the server needs its own read access: on the server
-run `ssh-keygen -t ed25519 -f ~/.ssh/xperienz_repo -N "" -C "xperienz server (read-only)"`, then
-in GitHub, the repository > Settings > Deploy keys > Add deploy key, paste
-`~/.ssh/xperienz_repo.pub`, **leave "Allow write access" off**. Clone with
-`GIT_SSH_COMMAND='ssh -i ~/.ssh/xperienz_repo' git clone git@github.com:viplavXpz/project-management.git .`
-and keep it for pulls: `git config core.sshCommand 'ssh -i ~/.ssh/xperienz_repo'`. (A
-fine-grained token limited to this repository with read-only Contents works too.)
+The repository is public (owner decision D10, 23 Dec 2026), so the clone and every later
+`git pull` need no key. (Until then it was private and the server read it with a read-only deploy
+key; a server set up that way keeps working, and `git remote set-url origin
+https://github.com/viplavXpz/project-management.git` drops the key.)
 
 **Images from GHCR.** CI (the `publish` job on `main`) pushes
 `ghcr.io/viplavxpz/xperienz-{api,web,worker,render,postgres}:<commit sha>` and `:main`, once the
-repository variable `REGISTRY` is set to `ghcr.io/viplavxpz` (owner task). The repository is
-private, so the packages are too: **(owner)** create a **read-only token** (a GitHub fine-grained
-or classic personal access token with only `read:packages`) and log the server in once:
+repository variable `REGISTRY` is set to `ghcr.io/viplavxpz` (owner task). A package keeps the
+visibility it was created with (GitHub > the package > Package settings shows it), and the
+`xperienz-*` packages were created while the repository was private: while they are private,
+**(owner)** create a **read-only token** (a GitHub fine-grained or classic personal access token
+with only `read:packages`) and log the server in once:
 
 ```sh
 echo "<token>" | docker login ghcr.io -u viplavxpz --password-stdin
@@ -293,21 +293,37 @@ deploy/rollback.sh                                # if it misbehaves: back to th
 What `release.sh` does, and what it will not do:
 
 1. Refuses a `deploy/.env` that compose rejects or that holds weak secrets (names the keys, never
-   the values).
-2. Takes a local database dump (`backup.sh --local-only`).
+   the values), and a `deploy/Caddyfile` that the pinned Caddy image refuses (`caddy validate` in a
+   throwaway container with the caddy service's settings; an empty `ACME_EMAIL` for a real host is
+   refused here too). Nothing running has been touched yet.
+2. Takes a local database dump (`backup.sh --local-only`). It stays on the server and is not
+   reported as a backup: the watchdog's "No good backup in 26 hours" counts the nightly upload only.
 3. Pulls the images for the tag (it never builds them: `--build` is refused, section 1).
-4. Runs the migrations. **If this fails, nothing running has been touched** and the old release
-   keeps serving.
+4. Runs the migrations, strict (the release must know every migration already applied). Each
+   migration waits at most 3 seconds for a lock (`lock_timeout`), so a migration stuck behind a
+   long query fails at once instead of stalling the site; one that did not get its lock is rolled
+   back whole and run again, up to 3 times, 10 seconds apart. **If this fails, nothing running has
+   been touched** and the old release keeps serving.
 5. Replaces `api` and waits until it is healthy (at most 90 seconds), then `web`, then the workers,
-   `render` and the watchdog, each after the previous is healthy. Postgres and Caddy are not
-   restarted (Caddy reloads its configuration).
-6. Checks `https://<APP_HOST>/api/health/ready` through Caddy.
-7. Appends `action=release` to `deploy/releases.log` (an `action=release-started` line was
-   written just before the migration) and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
-8. Removes the images of every older release: only this one and the previous one stay on disk
+   `render` and the watchdog, each after the previous is healthy. Postgres is not restarted.
+6. **Caddy:** its Caddyfile is a single-file mount, so after `git pull` a running Caddy still has
+   the old file (and `caddy reload` inside it reloads the old one). `release.sh` compares the file
+   Caddy runs (`xp exec -T caddy cat /etc/caddy/Caddyfile`) with `deploy/Caddyfile`; when they
+   differ it recreates Caddy (`up -d --no-deps --force-recreate caddy`: the site is away for a
+   second or two), and fails if Caddy still runs the old file afterwards. An unchanged Caddyfile
+   leaves Caddy alone.
+7. Checks `https://<APP_HOST>/api/health/ready` through Caddy.
+8. Appends `action=release` to `deploy/releases.log` (an `action=release-started` line was
+   written just before the migration) and sets `XP_IMAGE_TAG=<tag>` and `XP_MIGRATE_DB_AHEAD=0` in
+   `deploy/.env`.
+9. Removes the images of every older release: only this one and the previous one stay on disk
    (the database image is never touched; a rollback to an older tag pulls it again).
+10. Prints the two owner steps of every release: save `deploy/.env` again in the team password
+    manager, and run `ghcr-cleanup` with `live_tag=<tag>` (`deploy/backup/README.md`, "Server
+    lost").
 
-If anything fails after the migration, it prints the rollback command. `rollback.sh [<tag>]` goes
+If anything fails after the migration, it prints the rollback command and writes
+`XP_MIGRATE_DB_AHEAD=1` (the database is now ahead of the release `deploy/.env` names). `rollback.sh [<tag>]` goes
 back to the previous tag (or the one you name) the same way, without migrating: the old images
 run on the new schema because migrations follow expand then contract
 (`deploy/backup/README.md` section 5). The exception, a release with a *contract* migration, is
@@ -316,6 +332,21 @@ release failed after migrating) and points to a point-in-time restore
 (`restore.sh --pitr "<time before the release>"`). Format and rules of `deploy/releases.log`:
 `deploy/backup/README.md` section 3. Release notes say when a release is a
 contract release; it should be rare and always follows a release that stopped using the old shape.
+
+**After a rollback: the database is ahead of the release.** `rollback.sh` and `restore.sh` write
+`XP_MIGRATE_DB_AHEAD=1` in `deploy/.env`; compose hands it to the one-shot `migrate`, whose
+release then accepts migrations it does not know (it still applies any it knows and the database
+lacks). That matters because `xp up -d <service>` (and `restore.sh`) runs `migrate` first for every
+service that waits for it (`api`, `notifier`, the workers): with a strict `migrate` the old release
+refuses the newer database ("migration ... was previously applied but is missing") and the
+service does not start. **A release from before 24 Dec 2026 does not know the switch.** After a
+rollback to one, start single services with `--no-deps`, which skips `migrate`:
+
+```sh
+xp up -d --no-deps api            # never a plain `xp up -d api` while an older release runs
+```
+
+The next `release.sh` runs strict again and writes `XP_MIGRATE_DB_AHEAD=0`.
 
 **The one-company clean-up (migration 0113, a contract release).** 0097 (released 17 Dec 2026,
 df97f8d) moved `app.client_companies` and `app.sales_companies` into `app.companies` and
@@ -481,7 +512,7 @@ None of these block the build; all block launch.
   command-line tool (`deploy/backup/README.md` section 1, steps 1 to 3).
 - **Offline copy:** monthly, download the newest dump to an encrypted disk kept offline
   (`deploy/backup/README.md` section 1, step 8).
-- **Server's repository access:** a read-only deploy key for the server (section 3).
+- **Server's repository access:** none needed since the repository is public (D10, section 3).
 - **GitHub plan:** branch protection (requiring the `ci` check before merging to `main`) on a
   **private** repository needs GitHub Pro (personal account) or Team (organisation); on the Free
   plan the setting is not available. GHCR storage for private packages counts against the plan's
@@ -523,8 +554,10 @@ The correction guide for decisions recorded by mistake is in the portal at
 then Caddy's access log kept most query strings and both logs kept Apollo's webhook path, so the
 Docker log files on the server may still hold the Exotel webhook key (`EXOTEL_VOIP_WEBHOOK_KEY`),
 callers' numbers, lead searches, Meta's verify token and Apollo webhook tokens. The release
-replaces `api` (its old container, and the old API log with it, is removed); Caddy is not
-replaced by a release, and it reads the Caddyfile only when it starts.
+replaces `api` (its old container, and the old API log with it, is removed). Until 24 Dec
+Caddy was not replaced by a release, and it reads the Caddyfile only when it starts; since the
+release of 24 Dec (audit round 2) `release.sh` recreates it whenever its Caddyfile changed, so
+step 1 is done by the release itself (check it as step 1 says).
 
 1. **Load the new Caddyfile.** The file is mounted on its own, so a running Caddy still sees the
    old one: recreate the container (the site is away for a second or two; do it in a quiet
@@ -571,6 +604,67 @@ replaced by a release, and it reads the Caddyfile only when it starts.
    (a support ticket, a file in a home directory). Database dumps never held these logs.
 
 Record the date in the launch checklist's notes when done.
+
+## Release of 24 Dec (audit round 2): the operator's steps
+
+For the server operator, once, for the first release that carries round 2 of the 23 Dec audit
+(Caddy's own log filtered, the Caddyfile check and reload, the migration lock limit and retry,
+`XP_MIGRATE_DB_AHEAD`, the `:live` image tag). In this order:
+
+1. **Before:** CI on `main` is green for the sha, including the lint job's step "Caddy, for real
+   (scripts/check-caddy.ps1)". Pick a quiet minute: Caddy is recreated once (a second or two
+   away).
+2. **Get the scripts of the release** (the new `release.sh` does the Caddy part itself):
+
+   ```bash
+   cd /opt/xperienz && git pull --ff-only && git checkout <sha>
+   grep -c 'format filter' deploy/Caddyfile        # 2: Caddy's own log and the access log
+   ```
+
+3. **Release:** `deploy/release.sh <sha>` (add `--contract` only if the release notes say so).
+   Expect, in its output: `checking deploy/Caddyfile with the pinned Caddy image` before the dump,
+   and `deploy/Caddyfile changed: recreating Caddy so it reads the new file` near the end. A line
+   `a migration waited too long for a lock ... trying again` is fine; three in a row stop the
+   release before anything was replaced: find the long query
+   (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
+   and run the release again.
+4. **Check Caddy runs the new file and sends the right headers:**
+
+   ```bash
+   xp exec -T caddy cat /etc/caddy/Caddyfile | diff - deploy/Caddyfile && echo same     # same
+   curl -sI https://<APP_HOST>/sign-in | grep -iE '^(server|via):'                       # nothing
+   curl -sI https://<APP_HOST>/sign-in | grep -i '^strict-transport-security'            # one line
+   ```
+
+5. **Check `deploy/.env`:** `grep -E '^XP_(IMAGE_TAG|MIGRATE_DB_AHEAD)=' deploy/.env` shows the
+   sha and `XP_MIGRATE_DB_AHEAD=0`.
+6. **Clear the old Caddy log lines.** The recreated Caddy started a new log; the old container's
+   files went with it. Make sure no copy with a query string or an Apollo token is left:
+
+   ```bash
+   sudo grep -lE '"uri":"[^"]*[?]|"Referer":\["[^"]*[?]|apollo/numbers/[A-Za-z0-9]' /var/lib/docker/containers/*/*-json.log* 2>/dev/null
+   ```
+
+   It should list nothing; a listed file belongs to a container from before the fix: recreate
+   that service (`xp up -d --no-deps --force-recreate <service>`) or `sudo truncate -s 0 <file>`.
+   Then the 24-hour check: `xp logs --since 24h caddy | grep -c '"uri":"[^"]*?'` stays 0 (also
+   after a release, when Caddy answers 502 for a moment).
+7. **Rotate the Exotel webhook key** if one was ever set (step 3 of the section above); with
+   calling off since 23 Dec this can wait until calling is switched on, but not past it.
+8. **(owner) Save `deploy/.env` again** in the team password manager (it now holds
+   `XP_IMAGE_TAG=<sha>` and `XP_MIGRATE_DB_AHEAD`), and **(owner) mark the release `:live`:**
+   GitHub > Actions > ghcr-cleanup > Run workflow, `live_tag=<sha>` (`dry_run` may stay on: the tag
+   moves anyway, nothing is deleted). Check its log says `:live is now :<sha>` for
+   `xperienz-api`, `-web`, `-worker` and `-render`. The tag needs the same package access the
+   clean-up has (each package grants this repository Admin, section 7). From now on: both after
+   every release (`release.sh` prints them).
+9. **Next morning:** the System page's newest dump is the nightly upload (02:45 IST), not the
+   pre-release dump: since this release a `--local-only` dump is no longer counted as a backup,
+   so a broken bucket upload can no longer hide behind releases. If "No good backup in 26 hours"
+   fires, the nightly upload is what is broken (`docs/operations/alerts.md`, "Backups").
+
+After a rollback from now on: `xp up -d --no-deps <service>` for single services while a release
+from before this one runs (section 5, "After a rollback").
 
 ## Rehearsal (what was run locally, and what was not)
 

@@ -89,6 +89,20 @@ the default in the production compose file.
   read its output; check the backup bucket and key (`scripts/b2-bucket.ps1 -Check`).
 - **WAL archiving:** `docker compose logs postgres | grep -i archive`; usually the bucket key or a
   full bucket. Until it is fixed, point-in-time recovery stops at the last archived segment.
+  **It also fills the disk.** Postgres deletes no WAL segment it has not archived, so while the
+  archiver fails, `pg_wal` grows by every change (16 MB a segment; a busy day or a big import is
+  gigabytes), whatever `max_wal_size` says, until the disk is full and Postgres stops (the site
+  with it). Watch it: `xp exec -T postgres sh -c 'du -sh "$PGDATA/pg_wal"'` and the "Disk space
+  is low" alert. **Fix the archiving first**
+  (the key, the bucket, then `select pg_switch_wal()` and watch `archived_count` rise in
+  `select * from pg_stat_archiver`): the segments then go out and are removed at the next
+  checkpoint. **Never delete files in `pg_wal` by hand, and never set `archive_mode = off` to
+  get space**: the first corrupts the database, the second breaks point-in-time recovery from that
+  moment. To win time while it is being fixed, free space elsewhere on the same disk: old local
+  dumps (`deploy/backup/local/xperienz-*.dump` beyond the newest one), the old data directory a
+  point-in-time restore left aside (printed by `restore.sh`), the worker scratch of jobs that are
+  stuck, and unused Docker build cache (`docker builder prune`); not `docker image prune -a`
+  (it removes the rollback image). After it is fixed, take a base backup (`basebackup.sh`).
 - **Dead jobs:** Admin > Jobs: read the error, fix the file or replay the job. Dead **sales**
   jobs are not on that page yet; read them on the server:
 
