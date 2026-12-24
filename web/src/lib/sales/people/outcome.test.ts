@@ -11,6 +11,7 @@ import {
 	saveReady,
 	saveWhy,
 	savePlan,
+	laterTodayAt,
 	statusKeys,
 	statusNote,
 	bookedPick,
@@ -118,9 +119,22 @@ describe('what is sent on Save and next', () => {
 		const p = savePlan({ pending: null, form: 'connected', status: { code: 'RE' }, later: false, remark: 'wrote back', today: '2026-12-10' });
 		expect(p).toEqual({ kind: 'manual', status: { code: 'RE' }, note: 'wrote back' });
 	});
-	it('Later today with no call is a call-back today', () => {
-		const p = savePlan({ pending: null, form: 'connected', status: null, later: true, remark: '', today: '2026-12-10' });
-		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', follow_up_on: '2026-12-10' }, note: '' });
+	it('Later today with no call is a timed call-back, the server\'s gap on, on the rep\'s clock (round 2, 24 Dec)', () => {
+		// 11:07 in India: back at 14:07, the same as after a call (`later_today`, 3 hours).
+		const now = new Date('2026-12-10T05:37:20Z');
+		const p = savePlan({ pending: null, form: 'connected', status: null, later: true, remark: '', today: '2026-12-10', now, zone: 'Asia/Kolkata' });
+		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', follow_up_on: '2026-12-10', follow_up_time: '14:07' }, note: '' });
+	});
+	it('Later today by hand follows the rep\'s own zone', () => {
+		// 05:37 UTC is 05:37 in London: three hours on is 08:37, before the day starts, so 09:00.
+		expect(laterTodayAt(new Date('2026-12-10T05:37:00Z'), 'Europe/London')).toEqual({ on: '2026-12-10', time: '09:00' });
+		expect(laterTodayAt(new Date('2026-12-10T09:00:00Z'), 'Europe/London')).toEqual({ on: '2026-12-10', time: '12:00' });
+	});
+	it('Later today by hand past the working day is the next morning, as the server does', () => {
+		// 16:00 in India: 19:00 is past 18:00.
+		expect(laterTodayAt(new Date('2026-12-11T10:30:00Z'), 'Asia/Kolkata')).toEqual({ on: '2026-12-12', time: '09:00' });
+		// Late at night: three hours on is tomorrow.
+		expect(laterTodayAt(new Date('2026-12-11T17:30:00Z'), 'Asia/Kolkata')).toEqual({ on: '2026-12-12', time: '09:00' });
 	});
 });
 
