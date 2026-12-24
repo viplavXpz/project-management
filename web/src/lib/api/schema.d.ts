@@ -4296,7 +4296,8 @@ export interface paths {
         head?: never;
         /**
          * `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
-         *     calendar event (and its invitations) and the person's meeting time follow.
+         *     calendar event (and its invitations, with the agenda) and the person's meeting time follow.
+         *     `409 opted_out` when the lead asked not to be contacted or emailed (Google would email them).
          */
         patch: operations["move_meeting"];
         trace?: never;
@@ -8800,6 +8801,12 @@ export interface components {
         };
         /** @description The connection as the rep sees it. Never a token. */
         GoogleStatus: {
+            /**
+             * Format: date-time
+             * @description When the mailbox was last checked successfully (round 2, 5.3); none yet just after
+             *     Connect. More than an hour ago means replies are not reaching the portal.
+             */
+            checked_at?: string | null;
             /** @description The connected Google address. */
             email?: string | null;
             /**
@@ -13669,6 +13676,7 @@ export interface components {
              */
             test_alerts_left: number;
             watchdog: components["schemas"]["WatchdogView"];
+            whatsapp_webhook: components["schemas"]["WhatsAppWebhookView"];
         };
         /** @description Which fresh leads a rep takes. Empty = no limit. */
         Takes: {
@@ -14569,6 +14577,18 @@ export interface components {
              * @description People messaged in the last 24 hours.
              */
             unique_24h: number;
+        };
+        /**
+         * @description Meta's WhatsApp webhook (round 2, 5.11): replies and STOP reach the portal only through it,
+         *     and without the app secret every one is refused, in silence.
+         */
+        WhatsAppWebhookView: {
+            /** @description When the latest WhatsApp reply from a lead arrived; none yet: null. */
+            last_received?: string | null;
+            /** @description WhatsApp sends for real (Meta), so its webhook matters. */
+            live: boolean;
+            /** @description `WHATSAPP_APP_SECRET` is set (without it every webhook is refused). */
+            secret_set: boolean;
         };
         /** @description When a reminder goes. */
         When: {
