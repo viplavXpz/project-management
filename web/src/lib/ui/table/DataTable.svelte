@@ -1199,7 +1199,7 @@
 		   (still 44 px tall), so the view's name is not cut on a 390 px phone. */
 		.bar > :global(.btn:not(.icon)),
 		.bar :global(.switcher .btn) {
-			padding-inline: var(--space-3);
+			padding-inline: var(--space-2);
 		}
 		.bar > .pickbtn {
 			margin-left: auto;
