@@ -30,23 +30,6 @@
 	}
 }
 
-# The headers of every response, also of an error Caddy answers itself (handle_errors below).
-(response_headers) {
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		X-Frame-Options "DENY"
-	}
-	# Round 2, 6.8: Caddy sets `Server` before any handler runs and the proxy adds `Via`; a
-	# deferred delete runs when the response is written, after both.
-	header {
-		defer
-		-Server
-		-Via
-	}
-}
-
 {$APP_HOST} {
 	# Plan 7: the live stream (/api/live) is never compressed (a compressor buffers events).
 	@compressible not path /api/live
@@ -78,15 +61,21 @@
 		}
 	}
 
-	import response_headers
-
-	# What Caddy answers itself (a 502 while api restarts and the 30 s wait ran out): the same
-	# headers as every other response, and the status in a short text body. Without this the
-	# error went out on Caddy's bare writer, `Server: Caddy` included (round 2, 6.8).
-	handle_errors {
-		import response_headers
-		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
-		respond "{err.status_code} {err.status_text}" {err.status_code}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+	}
+	# Round 2, 6.8: Caddy sets `Server` before any handler runs and the proxy adds `Via`; a
+	# deferred delete runs when the response is written, after both. Not on a 502 Caddy answers
+	# itself (the upstream stayed away past the 30 s wait): that goes out on Caddy's bare writer
+	# with `Server: Caddy`. A `handle_errors` block would cover it, but Caddy then logs the
+	# error at DEBUG only, and the reason for the 502 would be missing from its log.
+	header {
+		defer
+		-Server
+		-Via
 	}
 
 	# Plan 7 (S6): live updates over server-sent events. Each event is flushed at once, and the

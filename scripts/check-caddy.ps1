@@ -9,8 +9,9 @@
 #      webhook token in the path, while the path itself is logged;
 #   4. no `Server` or `Via` header goes out, and the security headers do (round 2, 6.8);
 #   5. with the api upstream stopped (a release, a crash), Caddy answers 502 itself after its
-#      30 s wait, with the same headers, and NOTHING in the whole container log (its own error
-#      log included) holds a secret of those requests (round 2, 6.1).
+#      30 s wait and writes its own error-log line (the whole request) for it, and NOTHING in the
+#      whole container log holds a secret of those requests (round 2, 6.1). (That 502 still has
+#      `Server: Caddy`: deploy/Caddyfile says why.)
 # Containers are named xp-check-caddy-* and removed at the end. Needs Docker; touches no stack.
 # Runs on Windows PowerShell 5.1 and on pwsh (CI's lint job, Linux).
 #
@@ -121,8 +122,8 @@ try {
     # 5. The api upstream is gone: Caddy waits 30 s for it, then answers 502 itself and writes its
     # own error log line (the whole request). The requests run side by side (one wait, not three).
     $before = $failures.Count
+    $linesBefore = @((docker logs $a 2>&1)).Count
     docker stop xp-check-caddy-api | Out-Null
-    $since = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $requests = @(
       @("-H", "Cookie: xp_session=SECRETCOOKIE", "-H", "Authorization: Bearer SECRETBEARER",
         "-H", "Referer: https://localhost:$Port/sales/people?q=SECRETSEARCH",
@@ -140,17 +141,23 @@ try {
     if ($heads.Count -ne $requests.Count) { Fail "only $($heads.Count) of $($requests.Count) answers with the upstream stopped" }
     foreach ($h in $heads) {
       if ($h -notmatch "(?m)^HTTP/\S+ 502") { Fail "with the upstream stopped the answer was not a 502: $(($h -split "`n")[0])" }
-      Test-Headers "Caddy's own 502" $h
     }
-    $log = (docker logs --since $since $a 2>&1) -join "`n"
-    $errors = @($log -split "`n" | Where-Object { $_ -match '"logger":"http\.log\.error' })
-    if (-not $errors) { Fail "no error-log line for the 502s (the case did not run): $($log.Substring(0, [Math]::Min(400, $log.Length)))" }
-    elseif (-not ($errors | Where-Object { $_ -match [regex]::Escape("apollo/numbers/") })) { Fail "the error log lost the path itself" }
+    # What Caddy wrote for them: every logger (the access log, its own error log, the proxy's).
+    $after = @(@(docker logs $a 2>&1) | Select-Object -Skip $linesBefore)
+    $kinds = @($after | ForEach-Object {
+        if ($_ -match '"level":"([a-z]+)".*?"logger":"([^"]+)"') { "$($Matches[2]) ($($Matches[1]))" } else { "(not JSON)" }
+      } | Sort-Object -Unique)
+    Write-Host "   Caddy's log lines for the 502s: $($kinds -join ', ')"
+    $errors = @($after | Where-Object { $_ -match '"level":"error".*"logger":"http\.log\.error' })
+    if (-not $errors) { Fail "no error-level line from Caddy's own log for the 502s (the case did not run)" }
+    elseif (-not ($errors | Where-Object { $_ -match [regex]::Escape('"uri":"/api/sales/apollo/numbers/"') })) {
+      Fail "Caddy's own log lost the Apollo path, or kept its token: $($errors -join ' | ')"
+    }
     # The whole log of the container, every logger, start to end.
     $all = (docker logs $a 2>&1) -join "`n"
     foreach ($s in $secrets) { if ($all -match $s) { Fail "with the upstream stopped, the container log holds $s" } }
     if ($all -match "xp_session") { Fail "with the upstream stopped, the session cookie is in the log" }
-    if ($failures.Count -eq $before) { Write-Host "ok: Caddy's own 502 has the same headers, and its error log holds no secret" }
+    if ($failures.Count -eq $before) { Write-Host "ok: Caddy's own 502 is in its error log, and the log holds no secret" }
   }
 
   # 2. A real host, empty email: refused before Caddy starts.
