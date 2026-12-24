@@ -66,21 +66,39 @@ test('Enter on a status that is not chosen chooses it and saves nothing', async 
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
+	// Every save of an outcome this page sends (round-2 tc #10: a save refused or landing late
+	// went unseen by "no toast, no new timeline entry").
+	const saves: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && /\/api\/sales\/people\/[^/]+\/(wrap-up|status)$/.test(new URL(r.url()).pathname)) saves.push(r.url());
+	});
 	const before = await page.getByTestId('timeline-entry').count();
 	await page.getByTestId('log-outcome').click();
 	const form = page.getByTestId('outcome-form');
 	await expect(form).toBeVisible();
-	const statuses = form.locator('[data-status]');
-	await statuses.nth(0).click();
-	await expect(statuses.nth(0)).toHaveAttribute('aria-pressed', 'true');
-	// The next status, reached by Tab, and Enter: it is chosen; nothing is saved.
-	await statuses.nth(1).focus();
+	// Two quick statuses that save with nothing more to fill in (no date, no email): had Enter
+	// saved the one chosen before, the save would have gone through.
+	const ni = form.getByTestId('status-NI');
+	const fok = form.getByTestId('status-FOK');
+	await ni.click();
+	await expect(ni).toHaveAttribute('aria-pressed', 'true');
+	// Another status, reached by Tab, and Enter: it is chosen; nothing is saved.
+	await fok.focus();
 	await page.keyboard.press('Enter');
-	await expect(statuses.nth(1)).toHaveAttribute('aria-pressed', 'true');
-	await expect(statuses.nth(0)).toHaveAttribute('aria-pressed', 'false');
+	await expect(fok).toHaveAttribute('aria-pressed', 'true');
+	await expect(ni).toHaveAttribute('aria-pressed', 'false');
+	await page.waitForTimeout(1000);
+	expect(saves, 'Enter on a status that was not chosen sends no save').toEqual([]);
 	await expect(form).toBeVisible();
 	await expect(page.getByText('Outcome saved')).toHaveCount(0);
 	await expect(page.getByTestId('timeline-entry')).toHaveCount(before);
+	// Enter on the chosen one saves it, once.
+	await fok.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByText('Outcome saved')).toBeVisible();
+	await page.waitForTimeout(500);
+	expect(saves).toHaveLength(1);
+	await expect.poll(() => page.getByTestId('timeline-entry').count()).toBeGreaterThan(before);
 });
 
 test('Close asks before it throws away a typed outcome, and closes an empty one at once', async ({ page }) => {

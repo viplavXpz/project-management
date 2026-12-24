@@ -22,6 +22,16 @@ async function signInAs(page: Page, email: string) {
 	expect(res.status()).toBe(204);
 }
 
+/** What the page sends from now on to an address matching `path`, other than GETs: a press that
+ *  only says what is missing must send nothing (round-2, "tests changed" table). */
+function writesTo(page: Page, path: RegExp): string[] {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && path.test(new URL(r.url()).pathname)) seen.push(`${r.method()} ${r.url()}`);
+	});
+	return seen;
+}
+
 async function open(page: Page, url: string) {
 	await page.goto(url);
 	await page.locator('html[data-hydrated]').waitFor();
@@ -45,8 +55,13 @@ test('admin_deletes_and_restores_archived_media', async ({ page }) => {
 	await expect(dialog).toContainText('Its history, comments and decisions stay.');
 	const confirm = dialog.getByRole('button', { name: 'Delete media' });
 	// Pressed before the name is typed, it says so and deletes nothing (UI audit 23 Dec, no. 76).
+	const deletes = writesTo(page, /\/media\/delete$/);
 	await confirm.click();
 	await expect(dialog.getByRole('alert')).toContainText('exactly as it is written here');
+	expect(deletes, 'nothing was sent').toEqual([]);
+	const stored = await (await page.request.get(`/api/admin/projects/${seed.project_visible}/media`)).json();
+	expect(stored.live_files, 'the file is still stored').toBe(1);
+	expect(stored.deleted ?? null).toBeNull();
 	await dialog.getByTestId('media-confirm-code').fill(String(project.name).toLowerCase());
 	await confirm.click();
 	await expect(dialog).toBeHidden();

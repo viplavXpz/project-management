@@ -28,6 +28,16 @@ async function signInAs(page: Page, email: string) {
 	expect(res.status()).toBe(204);
 }
 
+/** What the page sends from now on to an address matching `path`, other than GETs: a press that
+ *  only says what is missing must send nothing (round-2, "tests changed" table). */
+function writesTo(page: Page, path: RegExp): string[] {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && path.test(new URL(r.url()).pathname)) seen.push(`${r.method()} ${r.url()}`);
+	});
+	return seen;
+}
+
 async function open(page: Page, url: string) {
 	await page.goto(url);
 	await page.locator('html[data-hydrated]').waitFor();
@@ -100,8 +110,12 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	const boxes = dialog.getByTestId('redact-note');
 	await expect(boxes.first()).not.toBeChecked();
 	// Pressed too soon, it says what is missing under each field and erases nothing (UI audit 23 Dec, no. 76).
+	const erases = writesTo(page, /\/erase$/);
 	await dialog.getByRole('button', { name: 'Erase their data' }).click();
 	await expect(dialog.getByRole('alert')).toHaveText(['Write why, in 300 characters at most.', 'Type Riya exactly as it is written here.']);
+	expect(erases, 'nothing was sent').toEqual([]);
+	const users = (await (await page.request.get('/api/admin/users')).json()) as { email?: string }[];
+	expect(users.some((u) => u.email === 'riya@kestrel.com'), 'Riya is not erased').toBe(true);
 	await boxes.first().check();
 	await dialog.getByTestId('erase-reason').fill('Asked by email on 1 Dec');
 	await dialog.getByTestId('erase-confirm-name').fill('Riya');
@@ -170,8 +184,12 @@ test('admin_removes_one_note_after_erasure', async ({ page }) => {
 	await expect(notes).toContainText('Riya agreed on the Monday call.');
 	await notes.getByTestId('remove-note').first().click();
 	const dialog = page.getByRole('dialog');
+	const redactions = writesTo(page, /\/redact$/);
 	await dialog.getByRole('button', { name: 'Remove note' }).click();
 	await expect(dialog.getByRole('alert')).toHaveText('Write why, in 300 characters at most.');
+	expect(redactions, 'nothing was sent').toEqual([]);
+	const kept = await (await page.request.get(`/api/admin/people/${riyaId}/privacy`)).text();
+	expect(kept, 'the note is still there').toContain('Riya agreed on the Monday call.');
 	await dialog.getByTestId('redact-reason').fill('Found after the erasure');
 	await dialog.getByRole('button', { name: 'Remove note' }).click();
 	await expect(dialog).toBeHidden();

@@ -49,6 +49,16 @@ async function open(page: Page, f: Fixture, version = f.version_id) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
+/** What the page sends from now on to an address matching `path`, other than GETs: a press that
+ *  only says what is missing must send nothing (round-2, "tests changed" table). */
+function writesTo(page: Page, path: RegExp): string[] {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && path.test(new URL(r.url()).pathname)) seen.push(`${r.method()} ${r.url()}`);
+	});
+	return seen;
+}
+
 /** A draft through Slice A's comment route, as the signed-in client. */
 async function draft(page: Page, f: Fixture, body: string, item = f.items[0].item_id, version = f.version_id) {
 	const res = await page.request.post(`/api/projects/${f.project_id}/versions/${version}/comments`, {
@@ -221,10 +231,15 @@ test('decline_extra_needs_reason_and_client_sees_it', async ({ page }) => {
 	await open(page, f);
 	await page.getByTestId('request-card').getByRole('button', { name: 'Decline' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Decline the extra round?' });
-	// Pressed without a reason, it says what is missing (UI audit 23 Dec, no. 76) and sends nothing.
+	// Pressed without a reason, it says what is missing (UI audit 23 Dec, no. 76) and sends nothing:
+	// the request is still open.
+	const decisions = writesTo(page, /\/decide$/);
 	await dialog.getByRole('button', { name: 'Decline' }).click();
 	await expect(dialog.getByRole('alert')).toHaveText('Write the reason: the client reads it.');
 	await expect(dialog).toBeVisible();
+	expect(decisions, 'nothing was sent').toEqual([]);
+	const waiting = (await (await page.request.get(`/api/projects/${f.project_id}/requests`)).json()) as { id: string; kind: string }[];
+	expect(waiting.some((r) => r.kind === 'extra_round'), 'the extra round still waits').toBe(true);
 	await dialog.getByLabel('Reason (the client reads it)').fill('Out of scope');
 	await dialog.getByRole('button', { name: 'Decline' }).click();
 	await signInAs(page, f.client_lead!.email);

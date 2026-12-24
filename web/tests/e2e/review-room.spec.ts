@@ -223,6 +223,12 @@ test('a_second_review_one_change_at_a_time_on_a_phone', async ({ browser, reques
 		expect(b.y + b.height).toBeLessThanOrEqual(bar.y);
 		// The note on its own line, the button under it (UI audit 23 Dec, 36).
 		expect(bar.height).toBeLessThanOrEqual(120);
+		// And the picture keeps its room (round-2 tc #16): whole on the screen, above the bar, at
+		// least the phone layout's floor of 180 px.
+		const stage = (await page.getByTestId('media-stage').boundingBox())!;
+		expect(stage.y).toBeGreaterThanOrEqual(0);
+		expect(stage.y + stage.height).toBeLessThanOrEqual(bar.y);
+		expect(stage.height).toBeGreaterThanOrEqual(180);
 		if (i === 9) await expect(step).toContainText('Not made yet');
 		await good.tap();
 		taps += 1;

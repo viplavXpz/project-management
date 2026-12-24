@@ -33,6 +33,16 @@ test.beforeEach(async ({ request }) => {
 async function signInAs(page: Page, email: string) {
 	expect((await page.request.post('/api/test/sign-in-as', { data: { email } })).status()).toBe(204);
 }
+
+/** What the page sends from now on to an address matching `path`, other than GETs: a press that
+ *  only says what is missing must send nothing (round-2, "tests changed" table). */
+function writesTo(page: Page, path: RegExp): string[] {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && path.test(new URL(r.url()).pathname)) seen.push(`${r.method()} ${r.url()}`);
+	});
+	return seen;
+}
 async function openMyWork(page: Page, email = fx.artist_email) {
 	await signInAs(page, email);
 	await page.goto('/my-work');
@@ -74,9 +84,14 @@ test('pass_one_with_a_reason_then_the_new_holder_sees_who_and_why_and_undo_takes
 	await openPassOn(page);
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await expect(dialog.getByText('Suggested')).toBeVisible();
-	// Pressed before anyone is chosen, it says so (UI audit 23 Dec, no. 76: one rule for main buttons).
+	// Pressed before anyone is chosen, it says so (UI audit 23 Dec, no. 76: one rule for main buttons)
+	// and passes nothing on: the fix is still Meera's.
+	const handOvers = writesTo(page, /\/hand-over$/);
 	await dialog.getByTestId('pass-on-submit').click();
 	await expect(dialog.getByTestId('form-message')).toContainText('Choose who to pass it on to.');
+	expect(handOvers, 'nothing was sent').toEqual([]);
+	const work = (await (await page.request.get('/api/me/work')).json()) as { groups: { fixes: { comment_id: string }[] }[] };
+	expect(work.groups.flatMap((g) => g.fixes.map((x) => x.comment_id))).toContain(fx.fix.comment);
 	await dialog.locator(`[data-person="${who.user_id}"]`).click();
 	await expect(dialog.getByTestId('pass-on-submit')).toBeEnabled();
 	await expect(dialog.getByTestId('pass-on-submit')).toHaveText(`Pass on to ${first(who.name)}`);

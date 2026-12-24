@@ -39,6 +39,12 @@ test.describe('on a 375 px phone', () => {
 		expect(list[0].y + list[0].height).toBeLessThanOrEqual(812 + 1);
 		const strip = (await page.getByTestId('item-strip').boundingBox())!;
 		expect(strip.y + strip.height).toBeLessThanOrEqual(list[0].y);
+		// The taller bar leaves the picture its room (round-2 tc #16): the stage is whole on the
+		// screen, above the bar, and keeps the phone layout's floor of 180 px.
+		const stage = (await page.getByTestId('media-stage').boundingBox())!;
+		expect(stage.y).toBeGreaterThanOrEqual(0);
+		expect(stage.y + stage.height).toBeLessThanOrEqual(list[0].y);
+		expect(stage.height).toBeGreaterThanOrEqual(180);
 		// What is at the centre of the button is the button (it can be pressed).
 		const hit = await send.evaluate((el) => {
 			const r = el.getBoundingClientRect();
