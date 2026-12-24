@@ -138,7 +138,7 @@ printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -
 persist_tag "$target"
 persist_db_ahead 1
 say "rollback to $target done"
-say "start single services with: xp up -d --no-deps <service> (a plain 'xp up -d' runs $target's migrate first)"
+say "if $target is from before 24 Dec 2026, start single services with: xp up -d --no-deps <service> (its migrate refuses a database that is ahead)"
 if [[ "$over_delays" == yes ]]; then
 	cat <<-NOTE
 

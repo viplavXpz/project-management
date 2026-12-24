@@ -885,7 +885,7 @@ case_delay_history_back() {
 
 # --- round 2, 6.2: a changed Caddyfile is checked first and then really loaded -------------------
 case_caddyfile() {
-	local d name=release_checks_and_loads_a_changed_caddyfile validate backup migrate api recreate probe
+	local d name=release_checks_and_loads_a_changed_caddyfile validate backup migrate api recreate
 	d="$(new_dir)"
 	run_in "$d" release.sh abc123
 	((status == 0)) || { fail $name "release failed: $out"; return; }
@@ -921,8 +921,6 @@ case_caddyfile() {
 	FAKE_CADDY_STALE=1 run_in "$d" release.sh abc123
 	if ((status == 0)); then fail $name "a Caddy left on the old file passed"; return; fi
 	grep -q "Caddy still does not run deploy/Caddyfile" <<<"$out" || { fail $name "no message for the stale Caddy: $out"; return; }
-	probe="$(grep -c 'fake-curl' <<<"$log" || true)"
-	: "$probe"
 	pass $name
 }
 
