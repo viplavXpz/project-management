@@ -603,19 +603,28 @@ for (const size of [
 		const form = page.getByTestId('outcome-form');
 		await expect(form).toBeVisible();
 
+		const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 		const check = async (state: string) => {
 			await page.evaluate(() => window.scrollTo(0, 0));
-			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-			// The first screen shows the quick choices (1 to 6) uncovered, without scrolling.
+			await frames();
 			const choices = form.getByTestId('status-picker').getByRole('button');
 			await expect(choices.nth(5), state).toBeVisible(); // the statuses are read when the form opens
 			const n = Math.min(6, await choices.count());
 			expect(n, state).toBeGreaterThanOrEqual(6);
-			for (let i = 0; i < n; i++) expect(await reachable(choices.nth(i)), `${state}: choice ${i + 1}`).toBe(true);
+			// The first screen shows the first choice uncovered, without scrolling.
+			expect(await reachable(choices.first()), `${state}: choice 1 on the first screen`).toBe(true);
+			// Every quick choice (1 to 6), scrolled to, is not under the card. Since the call card has a
+			// row of its own under the name (UI audit, 23 Dec), 1280x720 no longer shows all six on the
+			// first screen: the panel's middle scrolls, as it is meant to, and the card stays above it.
+			for (let i = 0; i < n; i++) {
+				await choices.nth(i).scrollIntoViewIfNeeded();
+				await frames();
+				expect(await reachable(choices.nth(i)), `${state}: choice ${i + 1}`).toBe(true);
+			}
 			// Save, scrolled to, is not under the card.
 			const save = form.getByTestId('wrapup-save');
 			await save.scrollIntoViewIfNeeded();
-			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			await frames();
 			expect(await reachable(save), `${state}: Save`).toBe(true);
 			// The card's own buttons can be pressed.
 			expect(await reachable(card.getByTestId('call-hang-up')), `${state}: Hang up`).toBe(true);

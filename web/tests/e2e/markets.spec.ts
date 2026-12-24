@@ -19,7 +19,7 @@
  *
  * Runs against the e2e stack (fakes only, `localOnly`). From web/:  npx playwright test markets
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { pickOption } from './controls';
 import { call, catchCopies, hydrated, noDialler, person } from './sales-crawl-world';
 import { callingHoursOn, nightZone, setLeadZone } from './markets-helpers';
@@ -52,6 +52,18 @@ async function rinaInternational(page: Page) {
 		away: [],
 		market: 'international'
 	});
+	expect(r.status, r.text).toBe(200);
+}
+
+/**
+ * The signed-in SDR's fifth unanswered try on `lead`, which parks it (the retry limit, 5). The
+ * owner's rule of 23 Dec counts at most one try per lead per half-day, so the test route sets 4
+ * tries (and no last try) and this makes the fifth miss itself.
+ */
+async function lastMiss(page: Page, request: APIRequestContext, lead: { id: string; phone: string }) {
+	const set = await request.post(`${API}/api/dev/sales/tries`, { data: { person_id: lead.id, tries: 4 } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false, number_e164: lead.phone });
 	expect(r.status, r.text).toBe(200);
 }
 
@@ -109,15 +121,12 @@ test('the hand-out stays in the market after the sales manager sets an SDR and a
 	}
 });
 
-test('a reshuffle never crosses to the other market: with nobody left in India the lead stays, COLD', async ({ page }) => {
+test('a reshuffle never crosses to the other market: with nobody left in India the lead stays, COLD', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await rinaInternational(page);
 	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 	await plainSignIn(page, f.rep_a.email);
-	for (let i = 0; i < 5; i++) {
-		const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false });
-		expect(r.status, r.text).toBe(200);
-	}
+	await lastMiss(page, request, lead);
 	await plainSignIn(page, f.lead.email);
 	await expect.poll(async () => ((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
 	// Give the reshuffle job time to run: it must leave the lead with Ravi.
@@ -464,15 +473,12 @@ test('the Team board groups the SDRs by market', async ({ page }) => {
 
 // ---- Hand changes that cross markets ask first, and hand-overs go by market (review, 23 Dec) ----
 
-test('Parked: bringing a lead back to an SDR of the other market asks first', async ({ page }) => {
+test('Parked: bringing a lead back to an SDR of the other market asks first', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await rinaInternational(page);
 	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 	await plainSignIn(page, f.rep_a.email);
-	for (let i = 0; i < 5; i++) {
-		const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false });
-		expect(r.status, r.text).toBe(200);
-	}
+	await lastMiss(page, request, lead);
 	await signInAs(page, f.lead.email);
 	await expect.poll(async () => ((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
 	await open(page, '/sales/parked');
