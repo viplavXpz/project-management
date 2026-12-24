@@ -197,13 +197,22 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             else {
                 continue;
             };
-            let data = row_data(w, step, &cal, deliveries.get(&w.project.as_uuid()).copied());
+            let mut data = row_data(w, step, &cal, deliveries.get(&w.project.as_uuid()).copied());
             let again = resumed.contains(&w.project.as_uuid());
-            let mut data = data;
             // D15: whoever had the due-day reminder the evening before is not told again.
             if step == Step::DueDay {
                 let told = told_early(&mut conn, studio, w, &cal).await?;
                 let to: Vec<UserId> = w.to.iter().copied().filter(|u| !told.contains(u)).collect();
+                if to.is_empty() {
+                    continue;
+                }
+                data["to"] = json!(to);
+            }
+            // B5 (owner, 24 Dec 2026): a client behind IST has only the evening-before due-day
+            // reminder (below) that day, not this morning's "due tomorrow" as well.
+            if step == Step::DayBefore && due_next_working_day(today, w.due, w.since, &cal) {
+                let west = behind_ist_now(&mut conn, &w.to, now).await?;
+                let to: Vec<UserId> = w.to.iter().copied().filter(|u| !west.contains(u)).collect();
                 if to.is_empty() {
                     continue;
                 }
@@ -493,6 +502,8 @@ pub fn load(
         .unwrap_or(false);
     let today = today_ist(row.at);
     let delivery_on = date(d, "delivery_on");
+    // D15: the evening-before reminder of a client behind IST, worded in their own day.
+    let early = d.get("early").and_then(Value::as_bool) == Some(true);
     let facts = EventFacts::Reminder {
         project: label.clone(),
         what: what.clone(),
@@ -505,6 +516,7 @@ pub fn load(
         holidays: studio_cal.holidays.clone(),
         delivery_on,
         contact: None,
+        your_time: early,
     };
     // The day's list of a person is built from these items (one message per person per day).
     // An item carries what the wording needs, so the message is worded when it is sent, from
@@ -524,6 +536,7 @@ pub fn load(
             today,
             local_today: today,
             after_deadline: false,
+            your_time: early,
             cal: &cal,
             delivery_on,
             contact: None,
@@ -549,6 +562,7 @@ pub fn load(
         "ask": ask,
         "nobody": nobody,
         "delivery_on": delivery_on,
+        "early": early,
         // The app path of this item, for the line of a list (SPEC-9).
         "target": target,
     });
@@ -606,6 +620,7 @@ fn item_text(
             today,
             local_today,
             after_deadline,
+            your_time: i.get("early").and_then(Value::as_bool) == Some(true),
             cal,
             delivery_on: date(i, "delivery_on"),
             contact: i.get("contact").and_then(Value::as_str),
