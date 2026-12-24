@@ -208,3 +208,168 @@ async fn client_contacts_and_companies_stay_with_who_may_see_them(pool: PgPool) 
     assert_eq!(count(&db, artist, clients).await, 2);
     assert_eq!(count(&db, artist, companies).await, 2);
 }
+
+/// Round 2 (0145): Lena (Lead Artist), Arun who created the project, Omar a colleague on it and
+/// Gita on it only as a guest. The project's artists share their own drafts.
+struct Round2 {
+    db: TestDb,
+    s: db::testing::StudioFixture,
+    lena: UserId,
+    arun: UserId,
+    omar: UserId,
+    gita: UserId,
+    p: ProjectId,
+}
+
+async fn round2(pool: PgPool) -> Round2 {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let roles = {
+        let mut conn = db.admin.acquire().await.unwrap();
+        seed_builtin_roles(&mut conn, s.id).await.unwrap()
+    };
+    let lena = s
+        .staff("Lena Lead", "lena@xperie.nz", roles.lead)
+        .await
+        .unwrap();
+    let arun = s
+        .staff("Arun Artist", "arun@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    let omar = s
+        .staff("Omar Artist", "omar@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    let gita = s
+        .staff("Gita Guest", "gita@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    let company = s.client_company("Brightleaf").await.unwrap();
+    let p = s.project(company, "BRI-1", "Lumen film").await.unwrap();
+    sqlx::query("update app.projects set created_by = $2, contact_user_id = $2 where id = $1")
+        .bind(p.as_uuid())
+        .bind(arun.as_uuid())
+        .execute(&db.admin)
+        .await
+        .unwrap();
+    s.assign(p, arun).await.unwrap();
+    s.assign(p, omar).await.unwrap();
+    sqlx::query(
+        "insert into app.project_members (project_id, user_id, studio_id, role_id, status, guest) \
+         values ($1, $2, $3, null, 'active', true)",
+    )
+    .bind(p.as_uuid())
+    .bind(gita.as_uuid())
+    .bind(s.id.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    Round2 {
+        db,
+        s,
+        lena,
+        arun,
+        omar,
+        gita,
+        p,
+    }
+}
+
+/// A ready review draft made by `by` on a new review milestone of the project.
+async fn draft(w: &Round2, by: UserId, position: i32) -> Uuid {
+    use db::testing::{NewFile, NewVersion};
+    use domain::planning::MilestoneKind;
+    let day = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+    let m =
+        w.s.milestone(
+            w.p,
+            position,
+            &format!("Look {position}"),
+            MilestoneKind::Review,
+            day,
+            day,
+        )
+        .await
+        .unwrap();
+    let slot = w.s.slot(m, 1, "Shot", by).await.unwrap();
+    let file =
+        w.s.file(NewFile::ready(w.p, "review", "shot.mp4", by))
+            .await
+            .unwrap();
+    w.s.version(NewVersion {
+        items: &[(slot, file)],
+        ..NewVersion::internal(m, 1, by)
+    })
+    .await
+    .unwrap()
+}
+
+async fn set_contact(w: &Round2, by: UserId, to: UserId) -> Result<(), sqlx::Error> {
+    with_user(&w.db.app, by, async |c| {
+        sqlx::query("update app.projects set contact_user_id = $2 where id = $1")
+            .bind(w.p.as_uuid())
+            .bind(to.as_uuid())
+            .execute(c)
+            .await
+            .map(|_| ())
+    })
+    .await
+}
+
+/// 3.1: the database refuses a contact change by anyone but the project's Lead (its creator, its
+/// contact, an Admin or a Lead Artist), as the API does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_a_lead_changes_the_contact_in_the_database(pool: PgPool) {
+    let w = round2(pool).await;
+    for who in [w.omar, w.gita] {
+        let err = set_contact(&w, who, who).await.unwrap_err();
+        let code = err
+            .as_database_error()
+            .and_then(|e| e.code())
+            .map(|c| c.to_string());
+        assert_eq!(code.as_deref(), Some("42501"), "{who:?}: {err}");
+    }
+    set_contact(&w, w.arun, w.omar).await.unwrap();
+    // Now Omar is the contact, and so the Lead.
+    set_contact(&w, w.omar, w.arun).await.unwrap();
+    set_contact(&w, w.lena, w.omar).await.unwrap();
+}
+
+/// B3 and 3.5: a guest never shares, not even a draft they made; a colleague shares their own
+/// draft, so it is not the Lead's row; a guest's draft is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_never_shares_and_a_colleagues_draft_is_not_the_leads(pool: PgPool) {
+    let w = round2(pool).await;
+    let omars = draft(&w, w.omar, 1).await;
+    let gitas = draft(&w, w.gita, 2).await;
+    let aruns = draft(&w, w.arun, 3).await;
+    let may = async |user: UserId, version: Uuid| -> bool {
+        with_user(&w.db.app, w.lena, async |c| {
+            sqlx::query_scalar("select app.artist_may_share($1, $2)")
+                .bind(version)
+                .bind(user.as_uuid())
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    assert!(may(w.omar, omars).await, "the colleague who made it");
+    assert!(!may(w.gita, gitas).await, "B3: a guest, even their own");
+    let leads: Vec<Uuid> = with_user(&w.db.app, w.lena, async |c| {
+        sqlx::query_scalar("select app.not_for_artists($1)")
+            .bind(vec![omars, gitas, aruns])
+            .fetch_all(c)
+            .await
+    })
+    .await
+    .unwrap();
+    let mut want = vec![gitas, aruns];
+    want.sort();
+    let mut got = leads;
+    got.sort();
+    assert_eq!(
+        got, want,
+        "Omar shares his own; Gita's and the creator's are the Lead's"
+    );
+}

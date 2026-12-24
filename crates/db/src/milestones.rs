@@ -1175,7 +1175,9 @@ pub(crate) async fn all_active_studio_users(
 }
 
 /// Make `user` an active studio member of the project (what gives an Assigned-scope person
-/// access). An existing client membership is never touched: only studio users get here.
+/// access). An existing client membership is never touched: only studio users get here. A guest
+/// (on the project only to QC a draft, or for work passed on to them) given real work here becomes
+/// a full member: their role's rights, no longer a freelancer's (audit 23 Dec, round 2, 3.4).
 pub(crate) async fn ensure_member(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1185,7 +1187,7 @@ pub(crate) async fn ensure_member(
         "insert into app.project_members as pm (project_id, user_id, studio_id, role_id, status) \
          values ($1, $2, app.current_studio_id(), null, 'active') \
          on conflict (project_id, user_id) do update set status = 'active', guest = false \
-         where pm.status <> 'active' and pm.role_id is null",
+         where pm.role_id is null and (pm.status <> 'active' or pm.guest)",
     )
     .bind(project.as_uuid())
     .bind(user)

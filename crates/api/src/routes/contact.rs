@@ -4,9 +4,14 @@
 //! - `GET /api/projects/{id}/contact` (`project.view`): the current contact, whether the caller may
 //!   set it, who can be chosen, how many client logins the project has and whether the note's
 //!   "Also send to the client" is on.
-//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit`; choosing a person
-//!   also needs `people.view_artist_names`, since the picker lists names): `204`, `404`,
-//!   `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
+//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit` and `version.share` on
+//!   the project; choosing a person also needs `people.view_artist_names`, since the picker lists
+//!   names): `204`, `404`, `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
+//!
+//! Only a Lead sets it (audit 23 Dec, round 2, 3.1): the contact leads the project (D1), so whoever
+//! could set it could make themselves the Lead. `version.share` on the project is the Lead's: its
+//! creator, its contact, an Admin or a Lead Artist (`db::principal_loader::project_grant`).
+//! Migration 0145 refuses the same in the database.
 //!
 //! Eligible: an active studio user, not a freelancer, who holds `studio_note.post` on the project.
 //! An unknown id gives the same `422` as an ineligible one, so nothing is learned from it.
@@ -93,7 +98,7 @@ async fn read(
     if p.side != Side::Studio {
         return Err(ApiError::NotFound);
     }
-    let can_set = can(&p, Cap::ProjectEdit, Some(project));
+    let can_set = may_set(&p, project);
     let names_ok = can(&p, Cap::PeopleViewArtistNames, Some(project));
     let view = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
@@ -141,6 +146,11 @@ async fn read(
     Ok(Json(view))
 }
 
+/// Whether `p` may change the project's contact: its Lead only (`replace` checks the same).
+fn may_set(p: &domain::principal::Principal, project: domain::ids::ProjectId) -> bool {
+    can(p, Cap::ProjectEdit, Some(project)) && can(p, Cap::VersionShare, Some(project))
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetContact {
@@ -165,6 +175,7 @@ async fn replace(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::ProjectEdit, project)?;
+    require_in(&p, Cap::VersionShare, project)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.user_id.is_some() {
         require_in(&p, Cap::PeopleViewArtistNames, project)?;

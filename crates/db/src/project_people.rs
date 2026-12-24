@@ -658,6 +658,25 @@ pub async fn led_by(
     Ok(rows.into_iter().map(|(id, n)| (ProjectId(id), n)).collect())
 }
 
+/// Whether `user` leads `project`: they created it or are its client contact (D1, the narrowed
+/// `version.share`, `db::principal_loader::MEMBERSHIPS`). Locks the project row (as a change of
+/// contact does, `crate::contact::set`), so it cannot change until the caller's transaction ends.
+pub async fn leads_project(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    let leads: Option<bool> = sqlx::query_scalar(
+        "select coalesce(created_by = $2 or contact_user_id = $2, false) from app.projects \
+         where id = $1 for update",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(leads.unwrap_or(false))
+}
+
 /// Take a studio person off the project by hand: their membership ends (and with it the access
 /// of an assigned-scope role) and their milestone and task assignments on the project go.
 /// `false` when they had no studio membership of the project.
