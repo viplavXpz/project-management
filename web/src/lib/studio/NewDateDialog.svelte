@@ -5,6 +5,7 @@
 -->
 <script lang="ts" module>
 	import type { ChangeKind } from '$lib/project/types';
+	import { projectCaps } from '$lib/project/versions';
 
 	export interface NewDate {
 		projectId: string;
@@ -26,7 +27,6 @@
 	import { tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
-	import type { components } from '$lib/api/schema';
 	import { formatDay, rowDay } from '$lib/format';
 	import { loadReach, loadSending, planNotified, type Reach, type Sending } from '$lib/notify/sending';
 	import AgreedFields from '$lib/said/AgreedFields.svelte';
@@ -53,11 +53,10 @@
 	let before = $state('');
 
 	const kind = $derived<ChangeKind>(request?.kind ?? 'move');
-	const canRecord = $derived.by(() => {
-		const me = page.data.me as components['schemas']['MeResponse'] | undefined;
-		const own = (me?.project_caps as Record<string, string[]> | undefined)?.[request?.projectId ?? ''] ?? [];
-		return [...(me?.studio_caps ?? []), ...own].includes('client_decision.record');
-	});
+	// The project's own rights (D1, D2), not the whole role's.
+	const canRecord = $derived(
+		projectCaps(page.data.me as { studio_caps?: string[]; project_caps?: Record<string, string[]> } | undefined, request?.projectId).has('client_decision.record')
+	);
 	$effect(() => {
 		const r = request;
 		if (!r) return;

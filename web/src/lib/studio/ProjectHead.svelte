@@ -15,6 +15,7 @@
 	import Status from '$lib/ui/Status.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { healthText } from './things';
+	import { loadTwinStarts, twinName } from './twins';
 
 	let { id, head, menu = [], message = '', people = true, onsaid }: {
 		id: string;
@@ -35,9 +36,15 @@
 	const back = $derived(page.data.me ? ownPlace(page.data.me) : { label: 'Home', href: '/' });
 	/** The steps' names, for "Look 1 of 2" when each review step has its rounds (0125). */
 	const stepNames = $derived(Object.fromEntries((project.step_rounds ?? []).map((s) => [s.milestone_id, s.milestone_name ?? ''])));
+	// Another project with the same name: the title says when this one was started (UI audit, round 2, 26).
+	let starts = $state<Record<string, string>>({});
+	$effect(() => {
+		void loadTwinStarts().then((s) => (starts = s));
+	});
+	const title = $derived(twinName(project.name, starts[id], today));
 </script>
 
-<PageHeader title={project.name} parent={back} {menu} menuGuide={onsaid ? undefined : 'record-decision'}>
+<PageHeader {title} parent={back} {menu} menuGuide={onsaid ? undefined : 'record-decision'}>
 	{#snippet status()}
 		{#if project.archived}<Status kind="not_started" text="Archived" />
 		{:else if project.on_hold}<span data-testid="head-on-hold"><Status kind="on_hold" text="On hold since {rowDay(project.on_hold.since, today)}" /></span>

@@ -331,3 +331,318 @@ async fn only_the_projects_lead_changes_its_sharing(pool: PgPool) {
     let (_, me) = send(&h, Method::GET, "/api/me", &ari_s, None).await;
     assert!(caps(&me).contains(&"version.share".to_string()), "{me}");
 }
+
+/// Round 2 of the 23 Dec audit: Ari (built-in Artist) created "Aurora", so Ari leads it; Omar, a
+/// colleague on it, and Gita, on it only as a guest (to QC a draft), do not.
+struct Colleagues {
+    h: Harness,
+    ari: UserId,
+    omar: UserId,
+    gita: UserId,
+    ari_s: String,
+    omar_s: String,
+    gita_s: String,
+    id: String,
+    project: domain::ids::ProjectId,
+}
+
+async fn colleagues(pool: PgPool) -> Colleagues {
+    let h = harness(pool).await;
+    let artist = builtin_artist(&h).await;
+    let ari = h
+        .studio
+        .staff("Ari", "ari@xperie.nz", artist)
+        .await
+        .unwrap();
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", artist)
+        .await
+        .unwrap();
+    let gita = h
+        .studio
+        .staff("Gita", "gita@xperie.nz", artist)
+        .await
+        .unwrap();
+    let (ari_s, omar_s, gita_s) = (
+        h.session_for(ari).await,
+        h.session_for(omar).await,
+        h.session_for(gita).await,
+    );
+    let company = h.studio.client_company("Kestrel").await.unwrap();
+    let (status, made) = send(
+        &h,
+        Method::POST,
+        "/api/projects",
+        &ari_s,
+        Some(json!({ "company_id": company.as_uuid(), "name": "Aurora", "delivery_date": d(12, 20) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    let project = domain::ids::ProjectId(uuid::Uuid::parse_str(&id).unwrap());
+    h.studio.assign(project, omar).await.unwrap();
+    sqlx::query(
+        "insert into app.project_members (project_id, user_id, studio_id, role_id, status, guest) \
+         values ($1, $2, $3, null, 'active', true)",
+    )
+    .bind(project.as_uuid())
+    .bind(gita.as_uuid())
+    .bind(h.studio.id.as_uuid())
+    .execute(&h.studio.admin)
+    .await
+    .unwrap();
+    Colleagues {
+        h,
+        ari,
+        omar,
+        gita,
+        ari_s,
+        omar_s,
+        gita_s,
+        id,
+        project,
+    }
+}
+
+fn caps_on(me: &Value, project: &str) -> Vec<String> {
+    me["project_caps"][project]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 3.1: the contact leads the project (D1), so only its Lead changes it: a colleague (or a guest)
+/// cannot set or clear it, even to someone who may be the contact; the creator can.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_lead_changes_the_projects_contact(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let lena =
+        w.h.studio
+            .staff("Lena", "lena@xperie.nz", w.h.roles.lead)
+            .await
+            .unwrap();
+    let uri = format!("/api/projects/{}/contact", w.id);
+    let (status, view) = send(&w.h, Method::GET, &uri, &w.omar_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["can_set"], false, "{view}");
+    assert!(view["candidates"].is_null(), "{view}");
+    for s in [&w.omar_s, &w.gita_s] {
+        for to in [json!(lena.as_uuid()), json!(w.omar.as_uuid()), json!(null)] {
+            let (status, body) =
+                send(&w.h, Method::PUT, &uri, s, Some(json!({ "user_id": to }))).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{to}: {body}");
+        }
+    }
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.omar_s, None).await;
+    assert!(
+        !caps_on(&me, &w.id).contains(&"version.share".to_string()),
+        "{me}"
+    );
+
+    // The creator may hand the client over to a Lead Artist.
+    let (_, view) = send(&w.h, Method::GET, &uri, &w.ari_s, None).await;
+    assert_eq!(view["can_set"], true, "{view}");
+    let (status, body) = send(
+        &w.h,
+        Method::PUT,
+        &uri,
+        &w.ari_s,
+        Some(json!({ "user_id": lena.as_uuid() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// 3.2: under D1 the creator and the contact are the Lead; someone who only assigns work cannot
+/// take them off the project. Anyone else can still be taken off.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_colleague_cannot_take_the_lead_off_the_project(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let off = |who: UserId| format!("/api/projects/{}/studio-people/{}", w.id, who.as_uuid());
+    let (status, body) = send(&w.h, Method::DELETE, &off(w.ari), &w.omar_s, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let on: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.project_members \
+                        where project_id = $1 and user_id = $2 and status = 'active')",
+    )
+    .bind(w.project.as_uuid())
+    .bind(w.ari.as_uuid())
+    .fetch_one(&w.h.studio.admin)
+    .await
+    .unwrap();
+    assert!(on, "the creator stays on it");
+
+    // A Lead Artist (every project) may, and the creator may take a colleague off.
+    let lena =
+        w.h.studio
+            .staff("Lena", "lena@xperie.nz", w.h.roles.lead)
+            .await
+            .unwrap();
+    let lena_s = w.h.session_for(lena).await;
+    let (status, body) = send(&w.h, Method::DELETE, &off(w.omar), &w.ari_s, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(&w.h, Method::DELETE, &off(w.ari), &lena_s, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// 3.4: a guest (here to QC a draft) who is then given real work on the project becomes a full
+/// member there, with their role's rights rather than a freelancer's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_given_work_on_the_project_is_no_longer_a_guest(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.gita_s, None).await;
+    assert!(
+        !caps_on(&me, &w.id).contains(&"client_decision.record".to_string()),
+        "a guest: {me}"
+    );
+    let m =
+        w.h.studio
+            .milestone(
+                w.project,
+                1,
+                "Lighting",
+                MilestoneKind::Internal,
+                d(12, 2),
+                d(12, 4),
+            )
+            .await
+            .unwrap();
+    let (status, body) = send(
+        &w.h,
+        Method::PUT,
+        &format!(
+            "/api/projects/{}/milestones/{}/assignees",
+            w.id,
+            m.as_uuid()
+        ),
+        &w.ari_s,
+        Some(json!({ "user_ids": [w.gita.as_uuid()] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let guest: bool = sqlx::query_scalar(
+        "select guest from app.project_members where project_id = $1 and user_id = $2",
+    )
+    .bind(w.project.as_uuid())
+    .bind(w.gita.as_uuid())
+    .fetch_one(&w.h.studio.admin)
+    .await
+    .unwrap();
+    assert!(!guest);
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.gita_s, None).await;
+    let caps = caps_on(&me, &w.id);
+    assert!(caps.contains(&"client_decision.record".to_string()), "{me}");
+    assert!(
+        !caps.contains(&"version.share".to_string()),
+        "still not the Lead: {me}"
+    );
+}
+
+/// 3.5 and B3: where the artists share, the colleague who made a ready draft gets its Home row and
+/// the Lead does not; a guest's own draft is the Lead's (a guest never shares).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_maker_not_the_lead_gets_the_ready_draft_where_artists_share(pool: PgPool) {
+    use db::testing::{NewFile, NewVersion};
+    let w = colleagues(pool).await;
+    let m =
+        w.h.studio
+            .milestone(
+                w.project,
+                1,
+                "Look",
+                MilestoneKind::Review,
+                d(12, 2),
+                d(12, 4),
+            )
+            .await
+            .unwrap();
+    let draft = async |by: UserId, number: i32| -> uuid::Uuid {
+        let s = &w.h.studio;
+        let slot = s
+            .slot(m, number, &format!("Shot {number}"), by)
+            .await
+            .unwrap();
+        let file = s
+            .file(NewFile::ready(w.project, "review", "shot.mp4", by))
+            .await
+            .unwrap();
+        s.version(NewVersion {
+            items: &[(slot, file)],
+            ..NewVersion::internal(m, number, by)
+        })
+        .await
+        .unwrap()
+    };
+    let ready = async |s: &str| -> Vec<String> {
+        let (status, home) = send(&w.h, Method::GET, "/api/home/studio", s, None).await;
+        assert_eq!(status, StatusCode::OK, "{home}");
+        home["needs_you"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "version_ready_to_share")
+            .filter_map(|i| i["version_id"].as_str().map(str::to_string))
+            .collect()
+    };
+    let omars = draft(w.omar, 1).await.to_string();
+    assert_eq!(
+        ready(&w.omar_s).await,
+        std::slice::from_ref(&omars),
+        "the maker's row"
+    );
+    assert!(ready(&w.ari_s).await.is_empty(), "not the Lead's");
+
+    // A guest's draft (the newest of the milestone): the guest never shares it (B3).
+    let gitas = draft(w.gita, 2).await.to_string();
+    assert!(ready(&w.gita_s).await.is_empty());
+    assert_eq!(ready(&w.ari_s).await, std::slice::from_ref(&gitas));
+    let (status, body) = send(
+        &w.h,
+        Method::POST,
+        &format!("/api/projects/{}/versions/{gitas}/share", w.id),
+        &w.gita_s,
+        None,
+    )
+    .await;
+    assert!(
+        status == StatusCode::NOT_FOUND || status == StatusCode::FORBIDDEN,
+        "{status} {body}"
+    );
+}
+
+/// 3.6: "Preview as Artist" shows an Assigned role as on a colleague's project: no share.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_role_preview_shows_an_artist_without_the_leads_share(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let artist = builtin_artist(&w.h).await;
+    let asha = w.h.admin_user().await;
+    let asha_s = w.h.session_for(asha).await;
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("/api/admin/preview/role/{}", artist.0),
+            Some(&asha_s),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let cookies = set_cookies(&res);
+    let token = cookie_value(&cookies, "xp_session").unwrap();
+    let admin = cookie_value(&cookies, "xp_session_admin").unwrap();
+    let me = body_json(
+        w.h.get(
+            "/api/me",
+            Some(&format!("xp_session={token}; xp_session_admin={admin}")),
+        )
+        .await,
+    )
+    .await;
+    let caps = caps_on(&me, &w.id);
+    assert!(caps.contains(&"version.upload".to_string()), "{me}");
+    assert!(!caps.contains(&"version.share".to_string()), "{me}");
+}

@@ -14,7 +14,7 @@
 //! **Cost.** A fixed number of statements, however many projects (test
 //! `tests/statement_count.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::can::{can, sees_artist_names};
@@ -87,6 +87,10 @@ struct Ready {
     ready_at: DateTime<Utc>,
     qc_required: bool,
     by_artist: bool,
+    /// A review version where the artists share that none of them can share
+    /// (`app.not_for_artists`): it is the Lead's row (finals and "the Lead shares" always are).
+    #[sqlx(skip)]
+    for_lead: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -141,6 +145,9 @@ struct Loaded {
     needs: HashMap<Uuid, NeedsFacts>,
     unassigned: Vec<Unassigned>,
     ready: Vec<Ready>,
+    /// Of `ready`, the review versions the person may share as an artist (they made it, on a
+    /// project where the artists share; `app.artist_may_share`): their own row (3.5).
+    mine: HashSet<Uuid>,
     /// Who passed QC on the review versions in `ready`.
     qc_passed: HashMap<Uuid, String>,
     extra: Vec<Extra>,
@@ -263,6 +270,21 @@ pub async fn load(
     if crate::versions::is_freelancer(conn, p.user_id).await? {
         loaded.ready.clear();
     }
+    let own: Vec<Uuid> = loaded
+        .ready
+        .iter()
+        .filter(|r| !r.is_final && r.by_artist)
+        .map(|r| r.version)
+        .collect();
+    // Always the one statement, however many there are (`tests/statement_count.rs`).
+    loaded.mine =
+        sqlx::query_scalar("select x from unnest($1::uuid[]) x where app.artist_may_share(x, $2)")
+            .bind(&own)
+            .bind(p.user_id.as_uuid())
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
 
     let mut out = StudioHome::default();
     for x in projects.iter().filter(|x| !x.archived) {
@@ -445,8 +467,19 @@ fn one_project(
                 .push(row.due(milestone_due(u.milestone), day.today));
         }
     }
-    if may(Cap::VersionShare) {
-        for v in loaded.ready.iter().filter(|v| v.project_id == x.id) {
+    {
+        // The Lead's rows; and (3.5) for an artist (no share of the Lead's here), the drafts they
+        // may share themselves where the artists share.
+        let lead = may(Cap::VersionShare);
+        let rows = loaded.ready.iter().filter(|v| {
+            v.project_id == x.id
+                && if lead {
+                    v.for_lead
+                } else {
+                    !v.is_final && loaded.mine.contains(&v.version)
+                }
+        });
+        for v in rows {
             // Finals go out only once the final review is approved and a plan was confirmed.
             if v.is_final && !(f.ever_confirmed && final_review_approved(reviews)) {
                 continue;
@@ -806,11 +839,11 @@ async fn rows(
             .is_some_and(|q| matches!(q.state, QcState::Asked | QcState::NeedsWork))
     };
     ready.retain(|r| {
-        !review(r)
-            || ((!r.by_artist || leads.contains(&r.version))
-                && !in_qc(&r.version)
-                && (!r.qc_required || passed.contains_key(&r.version)))
+        !review(r) || (!in_qc(&r.version) && (!r.qc_required || passed.contains_key(&r.version)))
     });
+    for r in &mut ready {
+        r.for_lead = !review(r) || !r.by_artist || leads.contains(&r.version);
+    }
 
     let extra: Vec<Extra> = sqlx::query_as(
         "select q.project_id, q.id as request, r.number as round, (select count(*) from app.comments c where c.round_id = r.id and c.deleted_at is null)::int as comments, \
@@ -893,6 +926,7 @@ async fn rows(
             .collect(),
         unassigned,
         ready,
+        mine: HashSet::new(),
         qc_passed: passed,
         extra,
         delays,
