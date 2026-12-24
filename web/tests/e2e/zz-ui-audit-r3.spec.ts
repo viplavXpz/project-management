@@ -495,6 +495,30 @@ for (const size of SIZES) {
 		w.done();
 	});
 
+	test(`audit my phone ${size.name}`, async ({ page, context, request }) => {
+		await localOnly(context);
+		await page.route('tel:*', (r) => r.abort());
+		const world = await start(page, request, size);
+		await signInAs(page, world.people.rep.email);
+		const w = new Walk(page, 'myphone', size.name);
+		await w.step('my-phone-call', async () => {
+			await w.go(`/sales/people/${world.detail.sales_person}?queue=today`);
+			await w.view('lead-queue');
+			await page.getByTestId('call-main').click();
+			await page.waitForTimeout(1000);
+			await w.view('after-dial');
+			await w.shot('after-dial');
+			await w.go(`/sales/people/${world.detail.sales_person}?queue=today`);
+			await page.waitForTimeout(800);
+			await w.view('after-reload');
+			await w.go('/sales/today');
+			await page.waitForTimeout(800);
+			await w.view('today-unlogged');
+			await w.shot('today-unlogged');
+		});
+		w.done();
+	});
+
 	test(`audit sales manager ${size.name}`, async ({ page, context, request }) => {
 		await localOnly(context);
 		const world = await start(page, request, size);
