@@ -5,7 +5,7 @@
 	 * the same button; colour (the warning edge and mark) is kept for the urgent ones (UX review 7.8).
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
-	import { alertHref, alertKey, alertLabel, alertText, alertTone } from './alerts';
+	import { alertHref, alertKey, alertLabel, alertLeads, alertMore, alertText, alertTone } from './alerts';
 	import type { Alert } from './board';
 
 	let { alerts }: { alerts: Alert[] } = $props();
@@ -22,7 +22,11 @@
 			{@const href = alertHref(a)}
 			<li class="notice" class:warn={alertTone(a) === 'warn'} data-tone={alertTone(a)}>
 				<Icon path={MARK} size={18} />
-				<span class="said">{alertText(a)}</span>
+				<span class="said"
+					>{alertText(a)}{#if alertLeads(a).length > 0}<span class="leads" data-testid="alert-leads"
+							>{#each alertLeads(a) as l, i (l.href)}{#if i > 0}, {/if}<a href={l.href}>{l.text}</a>{/each}{#if alertMore(a)}{` ${alertMore(a)}`}{/if}</span
+						>{/if}</span
+				>
 				{#if href}<a class="btn quiet small" {href}>{alertLabel(a)}<span class="sr-only">: {alertText(a)}</span></a>{/if}
 			</li>
 		{/each}
@@ -62,6 +66,15 @@
 	.said {
 		flex: 1;
 		min-width: 0;
+	}
+	/* The leads it names, under the sentence (sdr #5). */
+	.leads {
+		display: block;
+		margin-top: var(--space-1);
+		color: var(--text-2);
+	}
+	.leads a {
+		color: var(--text-strong);
 	}
 	/* A phone: the sentence keeps the width, its button under it (UI audit, 23 Dec: one word a line
 	   beside the button). */

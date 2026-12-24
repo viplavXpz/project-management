@@ -3,6 +3,7 @@
 
 mod assignments;
 mod audit_23dec;
+mod audit_r2_sales;
 mod audit_read;
 mod auth_data;
 mod client_aware_rls;

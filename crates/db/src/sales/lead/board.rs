@@ -40,7 +40,8 @@ pub struct RepCounts {
     pub owned_people: i64,
     pub owned_companies: i64,
     /// Leads they closed as "No number found" this week by taking away the last number to call
-    /// (the no-mobile rule's closes done by them, D13).
+    /// (the no-mobile rule's closes made by a number they removed, D13; data #3), less those put
+    /// back in play since.
     pub no_number_closes_week: i64,
 }
 
@@ -95,7 +96,11 @@ pub async fn rep_counts(
               and p.owner_id = r.rep), \
            (select count(*) from app.sales_timeline t where t.studio_id = $1 \
               and t.kind = 'status' and t.actor_id = r.rep and t.data ->> 'rule' = 'no_mobile' \
-              and t.at >= r.week_from and t.at < r.today_to) \
+              and t.data @> '{\"emptied\": true}' \
+              and t.at >= r.week_from and t.at < r.today_to \
+              and not exists (select 1 from app.sales_timeline b \
+                where b.person_id = t.person_id and b.kind = 'status' \
+                  and b.data @> '{\"reopened\": true}' and (b.at, b.id) > (t.at, t.id))) \
          from unnest($2::uuid[], $3::date[], $4::timestamptz[], $5::timestamptz[], \
                      $6::timestamptz[], $7::timestamptz[]) \
               as r(rep, today, today_from, today_to, window_from, week_from)",
@@ -166,31 +171,36 @@ pub async fn fresh_pools(
     .await
 }
 
+/// One qualified lead whose calls all went unanswered: (person, name, owner).
+pub type UnansweredRow = (Uuid, String, Option<Uuid>);
+
 /// Open leads someone qualified (any status but the untouched ones, [`COUNTS_TRIES`]) whose
 /// last `calls` calls all went unanswered (sdr #1, 23 Dec): they stay with their rep, so the
-/// sales manager is told. A status set by hand is an answered call, so it starts them again.
+/// sales manager is told which, and whose (sdr #5), by name. A status set by hand is an answered
+/// call, so it starts them again.
 pub async fn qualified_unanswered(
     conn: &mut PgConnection,
     studio: StudioId,
     calls: u8,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Vec<UnansweredRow>, sqlx::Error> {
     if calls == 0 {
-        return Ok(0);
+        return Ok(Vec::new());
     }
-    sqlx::query_scalar(
-        "select count(*) from app.sales_people p \
+    sqlx::query_as(
+        "select p.id, p.name, p.owner_id from app.sales_people p \
          where p.studio_id = $1 and p.lane <> 'closed' and p.last_try_at is not null \
            and p.status <> all($3) \
            and (select count(*) filter (where x.result is distinct from 'answered') \
                 from (select c.result from app.sales_calls c \
                       where c.person_id = p.id and c.direction = 'out' and c.counted \
                         and c.result is not null \
-                      order by c.started_at desc limit $2) x) >= $2",
+                      order by c.started_at desc limit $2) x) >= $2 \
+         order by p.name, p.id",
     )
     .bind(studio.as_uuid())
     .bind(i64::from(calls))
     .bind(COUNTS_TRIES.to_vec())
-    .fetch_one(conn)
+    .fetch_all(conn)
     .await
 }
 

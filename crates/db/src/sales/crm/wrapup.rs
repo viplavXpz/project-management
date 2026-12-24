@@ -6,9 +6,8 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{WrapUpError, plan, summary_text};
 use domain::sales::day::{half_day_start, zone_or_default};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
-use domain::sales::settings::RepDayKey;
 use domain::sales::status::{
-    Lane, SetStatus, StatusError, apply_status, is_no_answer, plain_change,
+    Lane, SetStatus, StatusError, apply_status, counts_tries, is_no_answer, plain_change,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
@@ -179,15 +178,17 @@ pub async fn status_by_hand(
     let current = current.ok_or(WrapUpFail::NotFound)?;
     let connected = !is_no_answer(&req.code);
     let since = now - Duration::minutes(SAME_CALL_MINUTES);
-    let called: bool = sqlx::query_scalar(
-        "select exists (select 1 from app.sales_calls \
-         where person_id = $1 and rep_id = $2 and started_at > $3)",
+    // The actor's latest call to them in the last 30 minutes, if any.
+    let last_call: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "select max(started_at) from app.sales_calls \
+         where person_id = $1 and rep_id = $2 and started_at > $3",
     )
     .bind(person.as_uuid())
     .bind(actor.as_uuid())
     .bind(since)
     .fetch_one(&mut *conn)
     .await?;
+    let called = last_call.is_some();
     // NR again after NR is another unanswered try; CB again after CB only moves the date. MS
     // logged just after this rep booked the meeting (the booking set MS) is the call it came of.
     let booked_now = current == req.code
@@ -221,9 +222,11 @@ pub async fn status_by_hand(
     }
     let change = change_status(conn, actor, person, req, now).await?;
     people::mark_no_call(conn, change.timeline_id).await?;
-    // An answered outcome answers the lead's reply too (audit 23 Dec).
-    if connected {
-        crate::sales::inbox::clear_replies(conn, person, now).await?;
+    // An answered outcome answers the lead's reply too (audit 23 Dec), when it is about a call
+    // on record, and only up to that call's start (tc #6, sdr #10): a reply that came after the
+    // call, or a new date set with no call at all, still waits.
+    if connected && let Some(started) = last_call {
+        crate::sales::inbox::clear_replies(conn, person, started).await?;
     }
     // Said to be unanswered just after an answered call: no second call, but the lead must not
     // be left with no next try. A call still to be wrapped up will set it.
@@ -252,9 +255,11 @@ pub async fn status_by_hand(
     Ok(settled == numbers::Settled::Closed)
 }
 
-/// A call logged by hand as unanswered, when the rep already logged an unanswered one to the same
-/// lead in this half-day (their clock): kept, but not counted again (D11, the owner, 23 Dec: at
-/// most one counted try per lead per half-day). Every count of dials reads `counted`.
+/// A call logged by hand as unanswered, when the rep already had an unanswered one to the same
+/// lead in this half-day, logged by hand or made through the portal: kept, but not counted again
+/// (D11, the owner, 23 Dec: at most one counted try per lead per half-day). The half-day is the
+/// lead's, as for its tries (`day::record_attempt`), so the two never disagree (data #2, sdr #11).
+/// Every count of dials reads `counted`.
 async fn uncount_repeat(
     conn: &mut PgConnection,
     actor: UserId,
@@ -262,12 +267,16 @@ async fn uncount_repeat(
     call: SalesCallId,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    let rep_day = crate::sales::settings::rep_get::<RepDayKey>(conn, actor).await?;
-    let since = half_day_start(now, zone_or_default(Some(&rep_day.time_zone), None));
+    let (zone, country): (Option<String>, Option<String>) =
+        sqlx::query_as("select time_zone, country::text from app.sales_people where id = $1")
+            .bind(person.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    let since = half_day_start(now, zone_or_default(zone.as_deref(), country.as_deref()));
     sqlx::query(
         "update app.sales_calls set counted = false where id = $1 and exists ( \
            select 1 from app.sales_calls e where e.person_id = $2 and e.rep_id = $3 \
-             and e.id <> $1 and e.direction = 'out' and e.source = 'phone' and e.counted \
+             and e.id <> $1 and e.direction = 'out' and e.counted \
              and e.result is distinct from 'answered' and e.started_at >= $4)",
     )
     .bind(call.as_uuid())
@@ -350,7 +359,13 @@ pub async fn wrap_up(
             .await?
             .ok_or(StatusError::UnknownStatus)?;
         let req = with_reason(&current, &def, req)?;
-        status_write = Some(apply_status(&def, &req)?);
+        let mut sw = apply_status(&def, &req)?;
+        // A lead nobody had reached that the rep moves on after a miss keeps its count (B1, the
+        // owner, 24 Dec): the new status does not start its tries again, the miss is one more.
+        if !w.connected && counts_tries(&current) && sw.lane != Lane::Closed {
+            sw.reset_retry = false;
+        }
+        status_write = Some(sw);
         // Mail brochure and Meeting scheduled need the client's email: the one typed in the
         // outcome form is saved with this wrap-up (owner's decision, 23 Dec).
         crate::sales::email::take_email(conn, person, &req, now)
@@ -432,7 +447,23 @@ pub async fn wrap_up(
                 }
             })?;
     }
-    let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
+    let outcome = day::record_call(
+        conn,
+        studio,
+        person,
+        day::CallOutcome {
+            connected: w.connected,
+            before: &current,
+            closed: status_write
+                .as_ref()
+                .is_some_and(|s| s.lane == Lane::Closed && s.code != current),
+            dated: status_write
+                .as_ref()
+                .is_some_and(|s| s.follow_up_on.is_some()),
+        },
+        now,
+    )
+    .await?;
     // A connected call answers the lead's reply, up to the call's start (audit 23 Dec).
     if w.connected {
         let started: DateTime<Utc> =

@@ -24,7 +24,7 @@ use domain::sales::lead::days::{
     day_bounds, is_away, local_today, week_start, working_window_start, zone,
 };
 use domain::sales::lead::flags::{
-    Alert, FreshPool, RepFlag, RepStats, TeamStats, alerts, rate, rep_flags,
+    Alert, FreshPool, RepFlag, RepStats, TeamStats, UnansweredLead, alerts, rate, rep_flags,
 };
 use domain::sales::lead::mine::{
     CallTotals, DEFAULT_TARGET, DayCalls, PeriodKind, StatusCount, StatusName, by_day, by_status,
@@ -193,6 +193,8 @@ pub struct BoardRep {
     /// Leads they closed as "No number found" this week by taking away the last number to call
     /// (D13).
     pub no_number_closes_week: i64,
+    /// Their qualified leads whose last calls all went unanswered (the board's alert, sdr #5).
+    pub qualified_unanswered: i64,
     /// Pick-up rate over the last working days, 0 to 1.
     pub pickup_rate_3d: f64,
     pub team_pickup_rate_3d: f64,
@@ -380,6 +382,28 @@ async fn board(
     // sales lead or an Admin who takes leads when they own open leads (their Today list) or made
     // calls in the window, idle or not. The viewer's own row goes last.
     let me = p.user_id.as_uuid();
+    // The qualified leads with every call unanswered, by name and rep (sdr #5).
+    let unanswered_leads: Vec<UnansweredLead> = unanswered
+        .0
+        .iter()
+        .map(|(id, name, owner)| UnansweredLead {
+            person_id: *id,
+            name: name.clone(),
+            rep_id: *owner,
+            rep_name: owner.and_then(|o| {
+                meta.iter()
+                    .find(|(r, _, _)| r.user_id.as_uuid() == o)
+                    .map(|(r, _, _)| r.name.clone())
+            }),
+        })
+        .collect();
+    let unanswered_of = |rep: Uuid| -> i64 {
+        unanswered
+            .0
+            .iter()
+            .filter(|(_, _, o)| *o == Some(rep))
+            .count() as i64
+    };
     let rows: Vec<_> = meta
         .into_iter()
         .zip(counts)
@@ -427,6 +451,7 @@ async fn board(
                 dials_via_portal_today: n.dials_via_portal_today,
                 dials_by_hand_today: n.dials_by_hand_today,
                 no_number_closes_week: n.no_number_closes_week,
+                qualified_unanswered: unanswered_of(r.user_id.as_uuid()),
                 pickup_rate_3d: rate(stats.answered, stats.dials),
                 team_pickup_rate_3d: team_rate,
                 meetings_week: n.meetings_week,
@@ -472,7 +497,7 @@ async fn board(
         alerts: alerts(
             &alert_pools,
             small(parked),
-            (small(unanswered.0), unanswered.1),
+            (&unanswered_leads, unanswered.1),
             &health,
             &rules,
         ),

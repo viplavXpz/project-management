@@ -56,8 +56,8 @@ pub fn parse_phone(raw: &str, default_country: Option<&str>) -> Result<Phone, Ph
 }
 
 /// The country a number typed for a lead without its `+` country code is read in (sdr #41, the
-/// owner, 23 Dec): the lead's own country (else its company's), else its market's, which is India
-/// for the India market. An International lead whose country is not known has none: a UK
+/// owner, 23 Dec): the lead's own `country` (never its company's, sdr #4), else its market's,
+/// which is India for the India market. An International lead whose country is not known has none: a UK
 /// "07911 123456" must never become an Indian mobile, so its numbers are typed with their `+`
 /// code ([`needs_country_code`]).
 pub fn typed_country(
@@ -75,9 +75,11 @@ pub fn typed_country(
     }
 }
 
-/// The second reading of a typed number for a lead of the India market: India, when the
-/// lead's own country does not read it as a mobile (an Indian mobile typed for a lead whose
-/// company is abroad). None for an International lead: India is never assumed for it.
+/// The other reading of a typed number for a lead of the India market: India, tried first for a
+/// number that is an Indian mobile as typed (an Indian mobile of a lead whose country is abroad),
+/// and last for a number the lead's country cannot read at all
+/// ([`crate::sales::crm::record::parse_phones_or`]). None for an International lead: India is
+/// never assumed for it.
 pub fn typed_fallback(market: crate::sales::market::Market) -> Option<&'static str> {
     match market {
         crate::sales::market::Market::India => Some("IN"),

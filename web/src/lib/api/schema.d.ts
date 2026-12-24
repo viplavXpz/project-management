@@ -5381,6 +5381,7 @@ export interface components {
             count: number;
             /** @enum {string} */
             kind: "qualified_unanswered";
+            leads: components["schemas"]["UnansweredLead"][];
         };
         /** @description Which people: the same `f` and `q` as the list (the old parameters are not accepted). */
         AllMatching: {
@@ -5866,6 +5867,11 @@ export interface components {
              * @description Pick-up rate over the last working days, 0 to 1.
              */
             pickup_rate_3d: number;
+            /**
+             * Format: int64
+             * @description Their qualified leads whose last calls all went unanswered (the board's alert, sdr #5).
+             */
+            qualified_unanswered: number;
             /** Format: uuid */
             rep_id: string;
             /** Format: int32 */
@@ -14025,6 +14031,16 @@ export interface components {
         };
         /** @enum {string} */
         Turn: "studio" | "client";
+        /** @description One qualified lead whose last calls all went unanswered, and whose it is. */
+        UnansweredLead: {
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            rep_id?: string | null;
+            /** @description Null: nobody's, or a rep no longer here. */
+            rep_name?: string | null;
+        };
         /**
          * @description One of the caller's uploads no live version holds. No original name: like every list a
          *     client could ever be shown, it is picked by kind, size and time (the studio item shows the

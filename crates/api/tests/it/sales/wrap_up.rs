@@ -1194,3 +1194,68 @@ async fn an_answered_status_set_by_hand_answers_the_reply(pool: PgPool) {
     by_hand(&h, w.rep_a, r, json!({ "code": "NR" })).await;
     assert_eq!(flags(&h, r).await, (true, true));
 }
+
+/// Round 2, 2.3 (tc #6, sdr #10): a status set by hand clears only the replies that came before a
+/// call on record; with no call (a new date), nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_by_hand_leaves_a_reply_that_came_after_the_call_or_with_no_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // A call 3 minutes ago, a WhatsApp 1 minute ago, an email before the call.
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(
+        &mut c,
+        p,
+        w.rep_a,
+        "answered",
+        h.clock.now() - chrono::Duration::minutes(3),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    replied(&h, p, 1, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "FP", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(
+        flags(&h, p).await,
+        (true, false),
+        "the WhatsApp still waits"
+    );
+    // CB again with a new day and no call at all: the reply waits.
+    let q = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Second Co",
+        "Bina Shah",
+        "CB",
+        "+919876501299",
+    )
+    .await;
+    sqlx::query("update app.sales_people set follow_up_on = '2027-02-01' where id = $1")
+        .bind(q.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    replied(&h, q, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "code": "CB", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(flags(&h, q).await, (true, true));
+    let calls: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_calls where person_id = $1")
+            .bind(q.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(calls, 0, "a new date is no call");
+}

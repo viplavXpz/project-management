@@ -42,6 +42,21 @@ type AttemptRow = (
     Option<DateTime<Utc>>,
 );
 
+/// How a call's outcome left the lead, for [`record_call`] (B1, the owner, 24 Dec).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallOutcome<'a> {
+    pub connected: bool,
+    /// The status before the call: it alone decides whether a miss is a try (tc #1). A lead
+    /// nobody had reached counts the miss whatever the rep then sets; a lead someone qualified
+    /// does not, even when the rep logs this miss as No response (from then on it is at NR).
+    pub before: &'a str,
+    /// The outcome closed the lead: there is nothing left to try.
+    pub closed: bool,
+    /// The outcome set a next-action date (a call-back): that is what happens next, so the miss
+    /// counts but no retry is planned (the count is kept; it still parks when it runs out).
+    pub dated: bool,
+}
+
 /// Called by the wrap-up after every call (design §9.1). Connected: tries back to 0, no retry
 /// date, out of Parked. Not connected: one more try, and the next try by the studio's retry
 /// rule (the person's zone and working hours, the owner's working days and the studio's
@@ -55,12 +70,39 @@ type AttemptRow = (
 /// (`last_try_at`) but leaves its tries, retry and park as they are, so it never leaves its rep;
 /// the team board tells the sales manager when its calls keep going unanswered. And at most one
 /// try counts per lead per half-day (D11): a second miss in the same morning or afternoon on the
-/// person's clock is recorded the same way.
+/// person's clock is recorded the same way. The status read is the one the lead has now:
+/// [`record_call`] judges by the status before the call.
 pub async fn record_attempt(
     conn: &mut PgConnection,
     studio: StudioId,
     person: SalesPersonId,
     connected: bool,
+    now: DateTime<Utc>,
+) -> Result<AttemptOutcome, sqlx::Error> {
+    attempt(conn, studio, person, connected, None, now).await
+}
+
+/// [`record_attempt`] for a call whose outcome may have changed the status (the wrap-up): the
+/// miss is a try when the lead was untouched *before* the call (B1, the owner, 24 Dec; tc #1). An
+/// untouched lead the rep then moves on (Call back on a day, Mail brochure) counts the try and
+/// keeps its count, with no retry planned, out of Parked (a qualified lead is never parked); one
+/// the outcome closes counts none.
+pub async fn record_call(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    person: SalesPersonId,
+    call: CallOutcome<'_>,
+    now: DateTime<Utc>,
+) -> Result<AttemptOutcome, sqlx::Error> {
+    attempt(conn, studio, person, call.connected, Some(call), now).await
+}
+
+async fn attempt(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    person: SalesPersonId,
+    connected: bool,
+    call: Option<CallOutcome<'_>>,
     now: DateTime<Utc>,
 ) -> Result<AttemptOutcome, sqlx::Error> {
     let row: Option<AttemptRow> = sqlx::query_as(
@@ -75,6 +117,15 @@ pub async fn record_attempt(
         row.ok_or(sqlx::Error::RowNotFound)?;
     let owner = owner.map(UserId);
     let zone = zone_or_default(zone.as_deref(), country.as_deref());
+    // Whether the miss is a try: judged on the status before the call when the caller knows it.
+    let (counts, untouched_now, dated) = match call {
+        None => (counts_tries(&status), true, false),
+        Some(c) => (
+            counts_tries(c.before) && !c.closed,
+            counts_tries(&status),
+            c.dated,
+        ),
+    };
     // A miss that is not a try: the call is on record, the retry state stays.
     let not_a_try = || AttemptOutcome {
         tries,
@@ -89,14 +140,21 @@ pub async fn record_attempt(
             parked: false,
             moving_on: false,
         }
-    } else if !counts_tries(&status)
-        || (tries > 0 && last_try_at.is_some_and(|t| same_half_day(t, now, zone)))
-    {
+    } else if !counts || (tries > 0 && last_try_at.is_some_and(|t| same_half_day(t, now, zone))) {
         // A qualified lead, or a second miss in the same half-day.
         not_a_try()
     } else {
         let tries_after = tries.saturating_add(1);
-        if parked_at.is_some() {
+        if !untouched_now {
+            // Moved on by this outcome (B1): the try counts, and the lead stays with its rep, on
+            // its Today (a qualified lead is never parked: nothing would ever move it on).
+            AttemptOutcome {
+                tries: tries_after,
+                next_try_at: None,
+                parked: false,
+                moving_on: false,
+            }
+        } else if parked_at.is_some() {
             AttemptOutcome {
                 tries: tries_after,
                 next_try_at: None,
@@ -110,7 +168,8 @@ pub async fn record_attempt(
             match next_try(&rule, after, now, zone, &hours, |d| days.is_working(d)) {
                 Retry::At(at) => AttemptOutcome {
                     tries: tries_after,
-                    next_try_at: Some(at),
+                    // A call-back set by the outcome is what happens next: no retry as well.
+                    next_try_at: (!dated).then_some(at),
                     parked: false,
                     moving_on: false,
                 },

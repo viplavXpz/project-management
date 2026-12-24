@@ -437,7 +437,8 @@ pub async fn set_status(
 /// Write a status change's fields on the person: the one statement every status write uses
 /// (the person page, the wrap-up, the tables). The follow-up, its next action and what we wait
 /// for are left as they are when `w.keep_follow_up` (CRM feedback, 14 Dec). A follow-up date
-/// written cancels the old retry: no retry date, tries back to 0 (sdr #11, 23 Dec).
+/// written cancels the old retry (sdr #11, 23 Dec) and keeps the count of tries (B1, the owner,
+/// 24 Dec): a lead nobody reaches still parks. `reset_retry` starts the tries again.
 pub async fn write_status_fields(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -454,7 +455,7 @@ pub async fn write_status_fields(
            meeting_at = coalesce($6, meeting_at), \
            meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
            lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
-           tries = case when $9 or ($4::date is not null and not $11) then 0 else tries end, \
+           tries = case when $9 then 0 else tries end, \
            next_try_at = case when $9 or ($4::date is not null and not $11) then null \
                               else next_try_at end, \
            parked_at = case when $9 then null else parked_at end, \

@@ -218,10 +218,9 @@ test('a call back from the no answer form sets Call back', async ({ page }) => {
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await saveAndBack(page, p.id);
-	// The miss is logged; it is no try toward parking, because Call back is a lead the rep moved on
-	// (audit 23 Dec, A1: only untouched leads count tries).
-	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' })).toBeVisible();
-	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toHaveCount(0);
+	// The miss is try 1: nobody had reached the lead before the call, so it counts whatever the rep
+	// then sets, and the call-back keeps the count (B1, the owner, 24 Dec).
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 });
 

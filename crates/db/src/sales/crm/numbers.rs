@@ -54,6 +54,31 @@ pub async fn settle(
     emptied: bool,
     now: DateTime<Utc>,
 ) -> Result<Settled, sqlx::Error> {
+    settle_as(conn, actor, person, emptied, false, now).await
+}
+
+/// [`settle`] after the actor removed one of the lead's numbers: a close it makes is marked
+/// `emptied`, the rep having taken away the last number to call (D13), which is all the team
+/// board counts (data #3). A close of a lead with only office lines after a call, a status or a
+/// bulk Undo is not.
+pub async fn settle_removed(
+    conn: &mut PgConnection,
+    actor: Option<UserId>,
+    person: SalesPersonId,
+    emptied: bool,
+    now: DateTime<Utc>,
+) -> Result<Settled, sqlx::Error> {
+    settle_as(conn, actor, person, emptied, true, now).await
+}
+
+async fn settle_as(
+    conn: &mut PgConnection,
+    actor: Option<UserId>,
+    person: SalesPersonId,
+    emptied: bool,
+    removed: bool,
+    now: DateTime<Utc>,
+) -> Result<Settled, sqlx::Error> {
     let locked: Option<Uuid> =
         sqlx::query_scalar("select id from app.sales_people where id = $1 for update")
             .bind(person.as_uuid())
@@ -114,20 +139,24 @@ pub async fn settle(
     ) {
         return Ok(Settled::Unchanged);
     }
-    Ok(if close_no_number(conn, actor, person, now).await? {
-        Settled::Closed
-    } else {
-        Settled::Unchanged
-    })
+    Ok(
+        if close_no_number(conn, actor, person, removed, now).await? {
+            Settled::Closed
+        } else {
+            Settled::Unchanged
+        },
+    )
 }
 
 /// Close a lead as NNF for having no number to call (the normal status write: history entry,
 /// why, hints). The entry is marked as the rule's ([`RULE_NO_MOBILE`]: only such a close is put
-/// back by a mobile) and as no call (My numbers does not count it).
+/// back by a mobile) and as no call (My numbers does not count it); `removed`: as made by taking
+/// away the last number to call (`emptied`, D13).
 async fn close_no_number(
     conn: &mut PgConnection,
     actor: Option<UserId>,
     person: SalesPersonId,
+    removed: bool,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
     let req = SetStatus {
@@ -139,7 +168,11 @@ async fn close_no_number(
         Ok(change) => {
             sqlx::query("update app.sales_timeline set data = data || $2 where id = $1")
                 .bind(change.timeline_id)
-                .bind(json!({ "rule": RULE_NO_MOBILE, "no_call": true }))
+                .bind(if removed {
+                    json!({ "rule": RULE_NO_MOBILE, "no_call": true, "emptied": true })
+                } else {
+                    json!({ "rule": RULE_NO_MOBILE, "no_call": true })
+                })
                 .execute(&mut *conn)
                 .await?;
             Ok(true)
@@ -430,7 +463,7 @@ pub async fn tidy(
         .await?;
     let mut closed: HashMap<Uuid, bool> = HashMap::new();
     for person in &plan.close {
-        let done = close_no_number(conn, None, SalesPersonId(*person), now).await?;
+        let done = close_no_number(conn, None, SalesPersonId(*person), false, now).await?;
         closed.insert(*person, done);
     }
     let mut counts = plan.counts;

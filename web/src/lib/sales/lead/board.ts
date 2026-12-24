@@ -34,6 +34,8 @@ export type BoardRepExtra = {
 	dials_by_hand_today?: number;
 	/** Leads they closed as No number found this week by taking away the last number (D13). */
 	no_number_closes_week?: number;
+	/** Their qualified leads whose last calls all went unanswered (sdr #5). */
+	qualified_unanswered?: number;
 };
 
 /** Today's calls, split (D11, the owner, 23 Dec): "14 calls today: 12 logged by hand, 2 via the
@@ -49,6 +51,13 @@ export function closesLine(rep: BoardRepExtra): string {
 	const n = rep.no_number_closes_week ?? 0;
 	if (n === 0) return '';
 	return `${n} ${n === 1 ? 'lead' : 'leads'} closed this week for no number`;
+}
+
+/** "2 qualified leads with every call unanswered" (sdr #5): theirs of the board's alert. */
+export function unansweredLine(rep: BoardRepExtra): string {
+	const n = rep.qualified_unanswered ?? 0;
+	if (n === 0) return '';
+	return `${n} qualified ${n === 1 ? 'lead' : 'leads'} with every call unanswered`;
 }
 
 type Check = Pick<BoardRep, 'away_today'> & { flags: readonly string[]; dials_today?: number; called_today?: number } & Pick<BoardRepExtra, 'expected_called_by_now'>;
