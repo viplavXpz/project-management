@@ -12,7 +12,7 @@ use db::delays::{
     keep_dates, move_dates, pause, resume, resume_plan, suggestions,
 };
 use db::roles::seed_builtin_roles;
-use db::testing::{MemberStatus, NewVersion, StudioFixture, TestDb};
+use db::testing::{MemberStatus, NewFile, NewVersion, StudioFixture, TestDb};
 use db::tx::with_user;
 use domain::delays::{Cause, Scope};
 use domain::ids::{MilestoneId, ProjectId, UserId};
@@ -196,7 +196,7 @@ async fn a_late_answer_moves_the_open_dates_agreed_ones_too(pool: PgPool) {
     let w = w(pool).await;
     let version = w.late_answer(d(1, 7)).await;
     let all = with_user(&w.db.app, w.lead, async |c| {
-        suggestions(c, w.p, d(1, 7)).await
+        suggestions(c, w.p, t(1, 7)).await
     })
     .await
     .unwrap();
@@ -272,7 +272,7 @@ async fn a_late_answer_moves_the_open_dates_agreed_ones_too(pool: PgPool) {
         1
     );
     let left = with_user(&w.db.app, w.lead, async |c| {
-        suggestions(c, w.p, d(1, 7)).await
+        suggestions(c, w.p, t(1, 7)).await
     })
     .await
     .unwrap();
@@ -315,7 +315,7 @@ async fn keeping_the_dates_settles_the_suggestion(pool: PgPool) {
     assert!(matches!(o, MoveOutcome::Kept { .. }), "{o:?}");
     assert_eq!(w.dates(w.delivery).await, (d(1, 22), Some(d(1, 22))));
     let left = with_user(&w.db.app, w.lead, async |c| {
-        suggestions(c, w.p, d(1, 6)).await
+        suggestions(c, w.p, t(1, 6)).await
     })
     .await
     .unwrap();
@@ -342,7 +342,7 @@ async fn the_studio_late_on_agreed_dates_asks_the_client_once(pool: PgPool) {
         .await
         .unwrap();
     let all = with_user(&w.db.app, w.lead, async |c| {
-        db::delays::suggestions_for(c, w.p, d(1, 18), Some(d(1, 19))).await
+        db::delays::suggestions_for(c, w.p, t(1, 18), Some(d(1, 19))).await
     })
     .await
     .unwrap();
@@ -441,7 +441,7 @@ async fn a_pause_stops_the_clock_and_moves_the_dates_on_resume(pool: PgPool) {
     assert_eq!(again, PauseOutcome::Refused("already_paused"));
     // On hold: nothing is suggested, the project is not late, the client reads the pause.
     let all = with_user(&w.db.app, w.lead, async |c| {
-        suggestions(c, w.p, d(1, 20)).await
+        suggestions(c, w.p, t(1, 20)).await
     })
     .await
     .unwrap();
@@ -505,7 +505,7 @@ async fn a_pause_stops_the_clock_and_moves_the_dates_on_resume(pool: PgPool) {
     // The paused days never count against the client: Thu 7 Jan arrived 3 days late, the
     // pause does not add to it.
     let all = with_user(&w.db.app, w.lead, async |c| {
-        suggestions(c, w.p, d(1, 25)).await
+        suggestions(c, w.p, t(1, 25)).await
     })
     .await
     .unwrap();
@@ -581,7 +581,7 @@ async fn a_declined_ask_is_suggested_again(pool: PgPool) {
     .unwrap();
     let read = async || {
         with_user(&w.db.app, w.lead, async |c| {
-            suggestions(c, w.p, d(1, 18)).await
+            suggestions(c, w.p, t(1, 18)).await
         })
         .await
         .unwrap()
@@ -764,7 +764,7 @@ impl W {
     /// "Move dates" on the client's late answer; what the screen said of the client's email.
     async fn move_for_the_late_answer(&self) -> bool {
         let s = with_user(&self.db.app, self.lead, async |c| {
-            suggestions(c, self.p, d(1, 7)).await
+            suggestions(c, self.p, t(1, 7)).await
         })
         .await
         .unwrap()
@@ -852,7 +852,7 @@ impl W {
     /// Wed 6 Jan: Look (agreed for Mon 4) comes on Thu 7, 3 working days on; the client is asked.
     async fn ask_for_look(&self) -> Uuid {
         let s = with_user(&self.db.app, self.lead, async |c| {
-            db::delays::suggestions_for(c, self.p, d(1, 6), Some(d(1, 7))).await
+            db::delays::suggestions_for(c, self.p, t(1, 6), Some(d(1, 7))).await
         })
         .await
         .unwrap()
@@ -1040,4 +1040,202 @@ async fn a_resume_does_not_set_template_dates(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(sent, db::plans::SendOutcome::Refused("dates_not_set"));
+}
+
+impl W {
+    /// Look's review with the client: Version 1 shared on Mon 28 Dec, feedback due Mon 4 Jan.
+    async fn look_with_client(&self) -> (Uuid, Uuid, Uuid) {
+        let slot = self
+            .s
+            .slot(self.look, 1, "Hero shot", self.lead)
+            .await
+            .unwrap();
+        let file = self
+            .s
+            .file(NewFile::ready(self.p, "review", "look.mp4", self.lead))
+            .await
+            .unwrap();
+        let version = self
+            .s
+            .version(NewVersion {
+                shared_as: Some(1),
+                items: &[(slot, file)],
+                ..NewVersion::internal(self.look, 1, self.lead)
+            })
+            .await
+            .unwrap();
+        self.s.set_feedback_due(version, d(1, 4)).await.unwrap();
+        sqlx::query("update app.versions set review_opened_at = $2 where id = $1")
+            .bind(version)
+            .bind(t(12, 28))
+            .execute(&self.db.admin)
+            .await
+            .unwrap();
+        (version, slot, file)
+    }
+
+    async fn zone(&self, user: UserId, tz: &str) {
+        sqlx::query(
+            "insert into app.notify_profiles (user_id, studio_id, time_zone, time_zone_source) \
+             values ($1, $2, $3, 'browser') on conflict (user_id) do update \
+             set time_zone = excluded.time_zone",
+        )
+        .bind(user.as_uuid())
+        .bind(self.s.id.as_uuid())
+        .bind(tz)
+        .execute(&self.db.admin)
+        .await
+        .unwrap();
+    }
+}
+
+/// `day` January 2027 at `h:m` IST.
+fn ist(day: u32, h: u32, m: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2027, 1, day, h, m, 0).unwrap() - chrono::Duration::minutes(330)
+}
+
+/// D15, round 2 (4.1): a client behind IST is late only once their due day is over in their own
+/// time. At 09:20 IST on Tue 5 Jan a New York client is still on Mon 4 Jan, their feedback day:
+/// no "Client late" and no "Move dates". From their midnight (10:30 IST) the move is offered, by
+/// one day. A client in IST is late from the IST midnight.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_behind_ist_is_late_only_after_their_own_due_day(pool: PgPool) {
+    let w = w(pool).await;
+    let (version, ..) = w.look_with_client().await;
+    w.zone(w.cl, "America/New_York").await;
+    let late = async |at: DateTime<Utc>| -> Vec<(Uuid, u32)> {
+        with_user(&w.db.app, w.lead, async |c| suggestions(c, w.p, at).await)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.cause == Cause::ClientLate)
+            .map(|s| (s.subject, s.days))
+            .collect()
+    };
+    assert_eq!(late(ist(5, 9, 20)).await, vec![], "still their due day");
+    assert_eq!(late(ist(5, 10, 31)).await, vec![(version, 1)]);
+    // Moving the dates at 09:20 IST is refused as the banner shows nothing to move.
+    let input = MoveInput {
+        cause: Cause::ClientLate,
+        subject: version,
+        days: 1,
+        scope: Scope::FromHere,
+        expected_on: None,
+        shown: vec![],
+        note: None,
+    };
+    let o = with_user(&w.db.app, w.lead, async |c| {
+        move_dates(c, w.p, &input, w.lead, ist(5, 9, 20)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(o, MoveOutcome::Refused("not_suggested"));
+    w.zone(w.cl, "Asia/Kolkata").await;
+    assert_eq!(late(ist(5, 9, 20)).await, vec![(version, 1)]);
+}
+
+/// D15, round 2 (4.1, stu suspicion 2): a review a New York client approved in their afternoon of
+/// Mon 4 Jan (already Tue 5 Jan in IST) reads "approved Mon 4 Jan", the day the approval counted
+/// as arriving on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_approval_is_dated_by_the_approvers_own_day(pool: PgPool) {
+    let w = w(pool).await;
+    let (version, slot, file) = w.look_with_client().await;
+    w.zone(w.cl, "America/New_York").await;
+    sqlx::query(
+        "insert into app.approvals (studio_id, project_id, milestone_id, version_id, slot_id, \
+         file_id, approved_by, approved_at) \
+         select v.studio_id, v.project_id, v.milestone_id, v.id, $2, $3, $4, $5 \
+         from app.versions v where v.id = $1",
+    )
+    .bind(version)
+    .bind(slot)
+    .bind(file)
+    .bind(w.cl.as_uuid())
+    .bind(ist(5, 3, 0))
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let approved_on = async || {
+        with_user(&w.db.app, w.lead, async |c| {
+            db::review_state::for_project(c, w.p, domain::principal::Side::Studio).await
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.milestone_id == w.look)
+        .and_then(|r| r.approved_on)
+    };
+    assert_eq!(approved_on().await, Some(d(1, 4)));
+    w.zone(w.cl, "Asia/Kolkata").await;
+    assert_eq!(approved_on().await, Some(d(1, 5)));
+}
+
+/// tc #13: an approved date change lands on a step whose work began: a task done and a task in
+/// progress. The step keeps its start (the first begun task's), the begun task keeps its own, and
+/// the step can still be edited afterwards.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_approved_move_keeps_begun_work_and_the_step_stays_editable(pool: PgPool) {
+    let w = w(pool).await;
+    let done =
+        w.s.task(w.grade, 0, "Base grade", d(1, 5), d(1, 6), None)
+            .await
+            .unwrap();
+    let going =
+        w.s.task(w.grade, 1, "Final grade", d(1, 7), d(1, 12), None)
+            .await
+            .unwrap();
+    sqlx::query("update app.tasks set status = 'done' where id = $1")
+        .bind(done.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("update app.tasks set status = 'in_progress' where id = $1")
+        .bind(going.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let group = w.ask_for_look().await;
+    let o = with_user(&w.db.app, w.cl, async |c| {
+        decide_group(c, w.p, group, true, None, w.cl, None, t(1, 6)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(o, GroupOutcome::Decided { requests: 3 });
+    // Three working days on, but the step starts where its work did.
+    assert_eq!(w.span(w.grade).await, (d(1, 5), d(1, 15)));
+    let task = |id: domain::ids::TaskId| {
+        let pool = w.db.admin.clone();
+        async move {
+            sqlx::query_as::<_, (NaiveDate, NaiveDate)>(
+                "select planned_start, planned_end from app.tasks where id = $1",
+            )
+            .bind(id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(task(done).await, (d(1, 5), d(1, 6)), "done work stays");
+    assert_eq!(task(going).await, (d(1, 7), d(1, 15)), "its start is kept");
+    // A later edit of the step is not refused.
+    let o = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::update(
+            c,
+            w.grade,
+            &db::milestones::MilestonePatch {
+                planned_end: Some(d(1, 18)),
+                ..Default::default()
+            },
+            t(1, 7),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(o, db::milestones::EditOutcome::Applied { .. }),
+        "{o:?}"
+    );
+    assert_eq!(w.span(w.grade).await, (d(1, 5), d(1, 18)));
 }

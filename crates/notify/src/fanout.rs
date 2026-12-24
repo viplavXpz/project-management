@@ -161,8 +161,10 @@ fn round_added_facts(facts: &EventFacts, items: &[Value]) -> EventFacts {
 }
 
 /// Join the open in-app notice of `batch_key` (D12): one notice per person for the comments
-/// added to a round within its window, its words recounted, unread again. `None` when there is
-/// none open (the caller writes a new one).
+/// added to a round within its window, its words recounted, unread again, and dated now, so the
+/// bell lists it with the newest (round 2, 4.3; the update is a live hint, as an insert is). The
+/// window runs from the notice's first addition (its outbox row), never from the latest. `None`
+/// when there is none open (the caller writes a new one).
 #[allow(clippy::too_many_arguments)]
 async fn merge_into_notice(
     conn: &mut PgConnection,
@@ -179,10 +181,11 @@ async fn merge_into_notice(
         .execute(&mut *conn)
         .await?;
     let open: Option<(Uuid, Option<Value>)> = sqlx::query_as(
-        "select id, batch_items from app.notifications \
-         where user_id = $1 and batch_key = $2 and outbox_id is distinct from $3 \
-           and created_at > $4 - make_interval(mins => $5) \
-         order by created_at desc limit 1 for update",
+        "select n.id, n.batch_items from app.notifications n \
+         join app.notify_outbox o on o.id = n.outbox_id \
+         where n.user_id = $1 and n.batch_key = $2 and n.outbox_id <> $3 \
+           and o.at > $4 - make_interval(mins => $5) \
+         order by o.at desc limit 1 for update of n",
     )
     .bind(user.as_uuid())
     .bind(batch_key)
@@ -212,13 +215,15 @@ async fn merge_into_notice(
         count,
     );
     sqlx::query(
-        "update app.notifications set title = $2, body = $3, batch_items = $4, read_at = null \
+        "update app.notifications set title = $2, body = $3, batch_items = $4, read_at = null, \
+           created_at = greatest(created_at, $5) \
          where id = $1",
     )
     .bind(id)
     .bind(clip(&composed.title, 500))
     .bind(clip(&composed.body, 4000))
     .bind(Value::Array(items))
+    .bind(row.at)
     .execute(conn)
     .await?;
     Ok(Some(id))

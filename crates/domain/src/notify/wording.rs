@@ -199,6 +199,9 @@ pub enum EventFacts {
         delivery_on: Option<NaiveDate>,
         /// The first name of the project's contact, when the client may see it.
         contact: Option<String>,
+        /// The evening-before due-day reminder of a client behind IST (D15): worded in their
+        /// own day (`ReminderTiming::your_time`).
+        your_time: bool,
     },
     /// A client colleague is done commenting; only the client leads read it.
     ClientReady {
@@ -615,6 +618,9 @@ pub struct ReminderTiming<'a> {
     /// It is read after 18:00 IST on `today` (a message held for a client behind IST, or caught up
     /// late): "today by 18:00 IST" would already be untrue on the last day (audit D15).
     pub after_deadline: bool,
+    /// The evening-before due-day reminder of a client behind IST (D15): their last day is their
+    /// own calendar day, so it is named as theirs and no IST hour is said (round 2, 4.2).
+    pub your_time: bool,
 }
 
 /// Whether `at` is past the day's deadline, 18:00 IST.
@@ -672,13 +678,23 @@ pub fn reminder_text(
     t: &ReminderTiming<'_>,
 ) -> ReminderText {
     let due = day(t.due);
+    // Worded in the client's own day (D15): never late before their due day is over.
+    let mine = t.your_time && t.local_today <= t.due;
     // The one count: the bar's (`urgency`), on the calendar of the day of sending.
-    let late = i64::from(crate::urgency::urgency(t.due, t.due, t.today, None, t.cal).late);
+    let late = if mine {
+        0
+    } else {
+        i64::from(crate::urgency::urgency(t.due, t.due, t.today, None, t.cal).late)
+    };
     let helper = t.contact.map_or_else(
         || "The studio can help if something is in the way.".to_string(),
         |name| format!("{name} can help if something is in the way."),
     );
-    let (title, when, body) = if t.due < t.today && late > 0 {
+    let (title, when, body) = if mine {
+        // D15, round 2 (4.2): the evening before, a client behind IST reads of their own last
+        // day, never of an IST hour that falls in their early morning.
+        your_day(t, action, ask, nobody, &due)
+    } else if t.due < t.today && late > 0 {
         let days = plural(late, "working day", "working days");
         let mut body =
             vec![nobody.map_or_else(|| format!("Your answer was due {due}."), str::to_string)];
@@ -736,7 +752,11 @@ pub fn reminder_text(
         )
     };
     // As one clause among several things: the most urgent one, in plain words.
-    let among = if late > 0 && t.due < t.today {
+    let among = if mine && t.local_today < t.due {
+        format!("the next has its {}", your_last_day(t, &due))
+    } else if mine {
+        "the most urgent has its last day today".to_string()
+    } else if late > 0 && t.due < t.today {
         let move_part = if t.delivery_on.is_some() {
             ", your delivery may move"
         } else {
@@ -759,6 +779,52 @@ pub fn reminder_text(
         body: format!("{project}: {}", body.join(" ")),
         late: u32::try_from(late).unwrap_or(0),
         among,
+    }
+}
+
+/// "last day tomorrow, Thu 24 Dec (your time)": the due day as the client's own day.
+fn your_last_day(t: &ReminderTiming<'_>, due: &str) -> String {
+    if t.local_today + chrono::Duration::days(1) == t.due {
+        format!("last day tomorrow, {due} (your time)")
+    } else {
+        format!("last day {due} (your time)")
+    }
+}
+
+/// The title, "when" and sentence of a reminder worded in the client's own day (`your_time`):
+/// before it, the day as theirs with no IST hour; on it, "today".
+fn your_day(
+    t: &ReminderTiming<'_>,
+    action: &str,
+    ask: &str,
+    nobody: Option<&str>,
+    due: &str,
+) -> (String, String, Vec<String>) {
+    if t.local_today < t.due {
+        let when = your_last_day(t, due);
+        let mut title = when.clone();
+        if let Some(first) = title.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        (
+            format!("{title}: {action}"),
+            when,
+            vec![nobody.map_or_else(
+                || format!("{ask} by the end of {due}, your time."),
+                str::to_string,
+            )],
+        )
+    } else {
+        let mut ask_now = "We need your answer today".to_string();
+        if let Some(on) = t.delivery_on {
+            ask_now.push_str(&format!(", so that your delivery stays on {}", day(on)));
+        }
+        ask_now.push('.');
+        (
+            format!("Last day today: {action}"),
+            "last day, today".to_string(),
+            vec![nobody.map_or(ask_now, str::to_string)],
+        )
     }
 }
 
@@ -1738,6 +1804,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             holidays,
             delivery_on,
             contact,
+            your_time,
             ..
         } => {
             let what_text = reminder_what_text(what, *cannot_act);
@@ -1756,6 +1823,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     today: *today,
                     local_today: *local_today,
                     after_deadline: false,
+                    your_time: *your_time,
                     cal: &calendar,
                     delivery_on: *delivery_on,
                     contact: contact.as_deref(),
@@ -2965,6 +3033,7 @@ mod tests {
             holidays: vec![],
             delivery_on: delivery,
             contact: None,
+            your_time: false,
         });
         let t = reminder_text(
             "Lumen film",
@@ -2976,6 +3045,7 @@ mod tests {
                 today,
                 local_today: today,
                 after_deadline: false,
+                your_time: false,
                 cal: &studio(),
                 delivery_on: delivery,
                 contact: None,
@@ -3014,6 +3084,7 @@ mod tests {
                             today,
                             local_today: today,
                             after_deadline: false,
+                            your_time: false,
                             cal: &cal,
                             delivery_on: None,
                             contact: None,
@@ -3047,6 +3118,7 @@ mod tests {
                 today: d(12, 9),
                 local_today: d(12, 9),
                 after_deadline: true,
+                your_time: false,
                 cal: &cal,
                 delivery_on: None,
                 contact: None,
@@ -3066,6 +3138,81 @@ mod tests {
         assert!(past_ist_deadline(at(19)));
     }
 
+    /// D15, round 2 (4.2): the evening-before reminder of a client behind IST names their own last
+    /// day, never "18:00 IST" (07:30 in New York); read on that day itself, "today", never late.
+    #[test]
+    fn the_evening_before_names_the_clients_own_last_day() {
+        let cal = studio();
+        let at = |due, today, local_today| {
+            reminder_text(
+                "P",
+                "review X",
+                "Please approve it, or send your changes",
+                None,
+                &ReminderTiming {
+                    due,
+                    today,
+                    local_today,
+                    after_deadline: false,
+                    your_time: true,
+                    cal: &cal,
+                    delivery_on: Some(d(12, 30)),
+                    contact: None,
+                },
+            )
+        };
+        // Wed 23 Dec, 18:00 in New York: Thu 24 Dec, 04:30 in IST.
+        let t = at(d(12, 24), d(12, 24), d(12, 23));
+        assert_eq!(
+            t.title,
+            "Last day tomorrow, Thu 24 Dec (your time): review X"
+        );
+        assert_eq!(t.when, "last day tomorrow, Thu 24 Dec (your time)");
+        assert_eq!(
+            t.body,
+            "P: Please approve it, or send your changes by the end of Thu 24 Dec, your time."
+        );
+        assert_eq!(
+            t.among,
+            "the next has its last day tomorrow, Thu 24 Dec (your time)"
+        );
+        assert!(!format!("{t:?}").contains("IST"), "{t:?}");
+        assert_eq!(t.late, 0);
+        // London at 18:00 is still Wed 23 Dec in IST too: the same words.
+        assert_eq!(at(d(12, 24), d(12, 23), d(12, 23)).title, t.title);
+        // The eve of a Monday is a Sunday, not a working day: still their "tomorrow".
+        assert_eq!(
+            at(d(12, 28), d(12, 28), d(12, 27)).title,
+            "Last day tomorrow, Mon 28 Dec (your time): review X"
+        );
+        // Read on their due day (held, or sent again): today, and not late, though IST is past it.
+        let t = at(d(12, 24), d(12, 25), d(12, 24));
+        assert_eq!(t.title, "Last day today: review X");
+        assert_eq!(
+            t.body,
+            "P: We need your answer today, so that your delivery stays on Wed 30 Dec."
+        );
+        assert_eq!(t.late, 0);
+        // Without the mark, the same evening still reads the IST hour (everyone else's words).
+        let ist = reminder_text(
+            "P",
+            "review X",
+            "Please",
+            None,
+            &ReminderTiming {
+                due: d(12, 24),
+                today: d(12, 23),
+                local_today: d(12, 23),
+                after_deadline: false,
+                your_time: false,
+                cal: &cal,
+                delivery_on: None,
+                contact: None,
+            },
+        );
+        assert_eq!(ist.title, "Tomorrow: review X by 18:00 IST");
+    }
+
     #[test]
     fn the_late_sentence_names_the_contact_the_client_may_see() {
         let cal = studio();
@@ -3074,6 +3221,7 @@ mod tests {
             today: d(12, 9),
             local_today: d(12, 9),
             after_deadline: false,
+            your_time: false,
             cal: &cal,
             delivery_on: None,
             contact,
@@ -3106,6 +3254,7 @@ mod tests {
                     today,
                     local_today: today,
                     after_deadline: false,
+                    your_time: false,
                     cal: &studio(),
                     delivery_on: delivery,
                     contact: None,
@@ -3211,6 +3360,7 @@ mod tests {
                 today: d(12, 6),
                 local_today: d(12, 6),
                 after_deadline: false,
+                your_time: false,
                 cal: &studio(),
                 delivery_on: None,
                 contact: None,
@@ -3234,6 +3384,7 @@ mod tests {
                     today,
                     local_today: today,
                     after_deadline: false,
+                    your_time: false,
                     cal: &studio(),
                     delivery_on: None,
                     contact: None,
@@ -3261,6 +3412,7 @@ mod tests {
             holidays: vec![],
             delivery_on: None,
             contact: None,
+            your_time: false,
         });
         assert_eq!(
             c.body,

@@ -74,6 +74,21 @@ pub fn arrival_day(at: DateTime<Utc>, stored: Option<&str>) -> chrono::NaiveDate
     ist.min(local)
 }
 
+/// The client's own day at `at` (owner, 23 Dec 2026: audit D15; round 2, 4.1): the day of the
+/// latest-placed of the people at the client who may answer (send feedback or approve), whose
+/// answer would still arrive on it ([`arrival_day`]). IST when there is nobody. The client is late
+/// only once a due day is over on this day.
+pub fn client_day<'a>(
+    at: DateTime<Utc>,
+    zones: impl IntoIterator<Item = Option<&'a str>>,
+) -> chrono::NaiveDate {
+    zones
+        .into_iter()
+        .map(|z| arrival_day(at, z))
+        .min()
+        .unwrap_or_else(|| at.with_timezone(&studio_tz()).date_naive())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +121,32 @@ mod tests {
             arrival_day(afternoon, None),
             NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
             "no zone: IST"
+        );
+    }
+
+    /// 4.1: at 09:20 IST on Thu 24 Dec a New York client is still on Wed 23 Dec, so a review due
+    /// on the 23rd is not late yet; with nobody behind IST it is the IST day.
+    #[test]
+    fn the_client_day_is_the_one_of_the_latest_placed_answerer() {
+        let ist = studio_tz();
+        let morning = at(ist, 2026, 12, 24, 9, 20);
+        let (wed, thu) = (
+            NaiveDate::from_ymd_opt(2026, 12, 23).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
+        );
+        assert_eq!(
+            client_day(
+                morning,
+                [Some("Asia/Tokyo"), Some("America/New_York"), None]
+            ),
+            wed
+        );
+        assert_eq!(client_day(morning, [Some("Asia/Tokyo"), None]), thu);
+        assert_eq!(client_day(morning, std::iter::empty()), thu);
+        // Their day is over at midnight New York time: 10:30 IST.
+        assert_eq!(
+            client_day(at(ist, 2026, 12, 24, 10, 31), [Some("America/New_York")]),
+            thu
         );
     }
 

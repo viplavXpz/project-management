@@ -354,7 +354,9 @@ async fn no_client_login_no_client_sends(pool: PgPool) {
 
 /// D12 (owner, 23 Dec 2026): the comments a client adds to an open round within 15 minutes are one
 /// notice and one message per person, naming everyone who added and all their changes; an addition
-/// after the window is a new one.
+/// after the window is a new one. Round 2: the grouped notice is dated by its latest addition (the
+/// bell lists it with the newest, and the merge is a live hint), the window still runs from the
+/// first addition, and it ends exactly 15 minutes after it.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     let w = world(pool).await;
@@ -376,21 +378,56 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
         json!({ "project": w.project, "milestone": w.milestone, "version": w.version,
                 "number": 1, "extra": false, "comment_count": n, "recorded": false })
     };
+    let hints = async || -> i64 {
+        sqlx::query_scalar(
+            "select count(*) from app.live_events where user_id = $1 and topic = 'notices'",
+        )
+        .bind(w.lead.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+    };
+    let grouped_at = async || -> Vec<chrono::DateTime<Utc>> {
+        sqlx::query_scalar(
+            "select created_at from app.notifications where user_id = $1 \
+             and batch_key like 'round_added:%' order by created_at, id",
+        )
+        .bind(w.lead.as_uuid())
+        .fetch_all(&w.db.admin)
+        .await
+        .unwrap()
+    };
+    // The lead's emails of the additions (the round's own went at once).
+    let added_emails = async || {
+        let s = sends(&w).await;
+        of(&s, w.lead, "email")
+            .into_iter()
+            .filter(|x| x.event == "feedback_arrived" && x.send_after > mins(10))
+            .collect::<Vec<_>>()
+    };
     audit(&w, w.riya, "round.sent", "round", round, data(3), t0()).await;
     audit(&w, w.lou, "round.added", "round", round, data(1), mins(5)).await;
     fanout(&w, mins(5)).await;
     audit(&w, w.riya, "round.added", "round", round, data(2), mins(9)).await;
     fanout(&w, mins(9)).await;
+    assert_eq!(
+        grouped_at().await,
+        vec![mins(9)],
+        "dated by its latest addition"
+    );
     // Read meanwhile: the next addition makes it unread again.
     sqlx::query("update app.notifications set read_at = now() where user_id = $1")
         .bind(w.lead.as_uuid())
         .execute(&w.db.admin)
         .await
         .unwrap();
+    let before = hints().await;
     audit(&w, w.lou, "round.added", "round", round, data(4), mins(12)).await;
     fanout(&w, mins(12)).await;
+    assert!(hints().await > before, "the merge tells the open bell");
     // Replaying a row changes nothing.
     fanout(&w, mins(12)).await;
+    assert_eq!(grouped_at().await, vec![mins(12)]);
     let lead = notices_of(&notices(&w).await, w.lead);
     let titles: Vec<&str> = lead.iter().map(|n| n.3.as_str()).collect();
     let added = "Kestrel film: comments were added to round 1 on Lighting V3";
@@ -407,39 +444,39 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(unread, 1);
-    // Each of them gets exactly one email for the three additions, apart from the round's own.
-    let added_emails = |s: &[SendView], user| -> Vec<SendView> {
-        of(s, user, "email")
-            .into_iter()
-            .filter(|x| x.event == "feedback_arrived" && x.send_after > mins(10))
-            .collect()
-    };
-    let s = sends(&w).await;
-    for user in [w.lead, w.artist] {
-        let added_sends = added_emails(&s, user);
-        assert_eq!(added_sends.len(), 1, "{user:?}: {added_sends:?}");
-        assert_eq!(added_sends[0].batch_count, 3);
-        assert_eq!(added_sends[0].send_after, mins(20));
-    }
+    // Lena has email on: one email for the three additions, 15 minutes after the first.
+    let one = added_emails().await;
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!(
+        (
+            one[0].status.as_str(),
+            one[0].batch_count,
+            one[0].send_after
+        ),
+        ("queued", 3, mins(20))
+    );
 
-    // Exactly 15 minutes after the first addition the window has closed (it is open while
-    // `created_at > at - 15 min`): a new notice, and a new email.
-    audit(&w, w.riya, "round.added", "round", round, data(1), mins(20)).await;
+    // A minute before the window ends: the same notice and email.
+    audit(&w, w.riya, "round.added", "round", round, data(1), mins(19)).await;
+    fanout(&w, mins(19)).await;
+    let lead = notices_of(&notices(&w).await, w.lead);
+    assert_eq!(lead.len(), 2);
+    assert_eq!(lead[1].4, "8 more changes from Lou Lane and Riya Rao.");
+    let one = added_emails().await;
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert_eq!((one[0].batch_count, one[0].send_after), (4, mins(20)));
+
+    // 15 minutes after the first addition the window is over, though the notice was dated at
+    // 19: a new notice and a new email.
+    audit(&w, w.lou, "round.added", "round", round, data(1), mins(20)).await;
     fanout(&w, mins(20)).await;
     let lead = notices_of(&notices(&w).await, w.lead);
     assert_eq!(lead.len(), 3);
-    assert_eq!(lead[2].4, "1 more change from Riya Rao.");
-    let s = sends(&w).await;
-    for user in [w.lead, w.artist] {
-        let added_sends = added_emails(&s, user);
-        assert_eq!(added_sends.len(), 2, "{user:?}: {added_sends:?}");
-        assert_eq!(
-            added_sends[0].batch_count, 3,
-            "the first batch is unchanged"
-        );
-        assert_eq!(added_sends[1].batch_count, 1);
-        assert_eq!(added_sends[1].send_after, mins(35));
-    }
+    assert_eq!(lead[2].4, "1 more change from Lou Lane.");
+    assert_eq!(grouped_at().await, vec![mins(19), mins(20)]);
+    let two = added_emails().await;
+    assert_eq!(two.len(), 2, "{two:?}");
+    assert_eq!((two[1].batch_count, two[1].send_after), (1, mins(35)));
 }
 
 /// "I'm done" goes to the client leads, on their channels, and to nobody at the studio.

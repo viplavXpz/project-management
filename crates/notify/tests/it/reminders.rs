@@ -812,7 +812,9 @@ fn reminder_items_are_worded_on_the_day_of_sending() {
 
 /// D15 (owner, 23 Dec 2026): a client behind IST would read the due-day reminder after the day's
 /// 18:00 IST deadline, so theirs goes the evening before at 18:00 their time, as its own message;
-/// on the due day only the others hear it.
+/// on the due day only the others hear it. B5 (owner, 24 Dec 2026): that evening's is their only
+/// reminder of the day, not the morning's "due tomorrow" as well: one message a day. Round 2
+/// (4.2): it names their own last day, never "18:00 IST" (07:30 in New York).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_client_behind_ist_hears_of_the_due_day_the_evening_before(pool: PgPool) {
     let w = world(pool).await;
@@ -832,18 +834,38 @@ async fn a_client_behind_ist_hears_of_the_due_day_the_evening_before(pool: PgPoo
     assert_eq!(early.len(), 1, "{rows:?}");
     assert_eq!(early[0].0, "due_day");
     assert_eq!(early[0].2, serde_json::json!([w.riya]));
-    // Thu 3 Dec, 18:00 in New York.
+    // The morning's "due tomorrow" is Lou's only.
+    let morning: Vec<_> = rows.iter().filter(|r| r.0 == "day_before").collect();
+    assert_eq!(morning.len(), 1, "{rows:?}");
+    assert_eq!(morning[0].2, serde_json::json!([w.lou]));
+    // Thu 3 Dec, 18:00 in New York: Riya's one message that day, one per channel.
     let evening = Utc.with_ymd_and_hms(2026, 12, 3, 23, 0, 0).unwrap();
     let riya: Vec<_> = sends(&w)
         .await
         .into_iter()
         .filter(|s| s.user == w.riya && s.event == "reminder")
         .collect();
-    assert!(riya.iter().any(|s| s.send_after == evening), "{riya:?}");
-    // The morning's "tomorrow" reminder is a message of its own.
-    assert!(riya.iter().any(|s| s.send_after < evening), "{riya:?}");
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == evening), "{riya:?}");
+    assert_eq!(
+        riya.iter().filter(|s| s.channel == "email").count(),
+        1,
+        "{riya:?}"
+    );
+    let words = "Last day tomorrow, Fri 4 Dec (your time): review Lighting";
+    assert_eq!(titles(&w, w.riya).await, vec![words]);
     // Scanning again changes nothing.
     assert_eq!(scan(&w, ist(3, 10, 0)).await, 0);
+    deliver(&w, evening).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].subject, words);
+    assert!(!mail[0].text.contains("18:00"), "{}", mail[0].text);
 
     // Fri 4 Dec, the due day: only Lou is told now.
     scan(&w, ist(4, 9, 31)).await;
@@ -855,4 +877,57 @@ async fn a_client_behind_ist_hears_of_the_due_day_the_evening_before(pool: PgPoo
     .await
     .unwrap();
     assert_eq!(due, vec![serde_json::json!([w.lou])]);
+}
+
+/// The titles of `user`'s reminder notices, oldest first.
+async fn titles(w: &World, user: UserId) -> Vec<String> {
+    notices_of(&notices(w).await, user)
+        .into_iter()
+        .filter(|n| n.2 == "reminder")
+        .map(|n| n.3)
+        .collect()
+}
+
+/// D15 and B5 when the eve is not a working day: due Mon 7 Dec (the studio works Saturdays, not
+/// Sundays), the reminder is written on Sat 5 and reaches the New York client on Sunday at 18:00
+/// their time, the evening before their last day; nothing on Saturday morning.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_evening_before_a_monday_is_sunday_evening(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "America/New_York").await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 7)).await;
+    for day in 3..=5 {
+        scan(&w, ist(day, 9, 31)).await;
+        fanout(&w, ist(day, 9, 31)).await;
+    }
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    // Sun 6 Dec, 18:00 in New York.
+    let sunday = Utc.with_ymd_and_hms(2026, 12, 6, 23, 0, 0).unwrap();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == sunday), "{riya:?}");
+    let lou: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.lou && s.event == "reminder")
+        .collect();
+    assert!(
+        lou.iter().all(|s| s.send_after < ist(5, 12, 0)),
+        "Lou hears on Saturday morning: {lou:?}"
+    );
+    deliver(&w, sunday).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1);
+    assert_eq!(
+        mail[0].subject,
+        "Last day tomorrow, Mon 7 Dec (your time): review Lighting"
+    );
 }
