@@ -214,7 +214,9 @@ test('the Admin sees "Setup: 1 of 3"; WhatsApp is the server owner\'s, said plai
 	await expect(wa.getByRole('link')).toHaveCount(0);
 	await expect(wa.getByRole('button', { name: /^Copy for the person who runs the server/ })).toBeVisible();
 	// Done: what is true; a line only when it adds a fact; the owner's sentence only while open.
-	await page.getByRole('button', { name: /^Done \(3\)/ }).click();
+	// "Done (n)" counts what "1 of 3 done" counts; the server's done ones are named apart (UI audit 24 Dec, 16).
+	await expect(page.getByText('1 of 3 done', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: /^Done \(1\), and 2 on the server/ }).click();
 	await expect(page.getByTestId('setup-item')).toHaveCount(8);
 	const team = row(page, 'invite_team');
 	await expect(team).toHaveAttribute('data-done', 'true');
