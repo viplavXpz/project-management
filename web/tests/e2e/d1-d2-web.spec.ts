@@ -72,9 +72,8 @@ test('a_qc_guest_holds_a_freelancers_rights_on_the_page', async ({ page }) => {
 	await expect(page.getByTestId('project-settings')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: "Record the client's answer" })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Invite someone' })).toHaveCount(0);
-	// The draft he checks: no Share for him (a guest never shares, B3).
-	await page.goto(`/projects/${project}/versions/${draft}`);
-	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('review-actions')).toBeVisible();
-	await expect(page.getByTestId('review-actions').getByRole('button', { name: /^Share/ })).toHaveCount(0);
+	// The draft he checks is not his to share (a guest never shares, B3).
+	const seen = (await (await page.request.get(`/api/projects/${project}/versions/${draft}`)).json()) as { may_share: boolean };
+	expect(seen.may_share).toBe(false);
+	expect((await page.request.post(`/api/projects/${project}/versions/${draft}/share`)).status()).toBe(404);
 });
