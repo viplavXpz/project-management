@@ -467,7 +467,9 @@ impl Ground {
         })
     }
 
-    fn all(&self, today: NaiveDate) -> Vec<Suggestion> {
+    /// `client_today`: the client's own day ([`client_today`]); their review is late only once its
+    /// feedback day is over on it (D15).
+    fn all(&self, today: NaiveDate, client_today: NaiveDate) -> Vec<Suggestion> {
         if self.paused() {
             return Vec::new();
         }
@@ -505,14 +507,14 @@ impl Ground {
             else {
                 continue;
             };
-            if seen.contains(&version.as_uuid()) || today <= due {
+            if seen.contains(&version.as_uuid()) || client_today <= due {
                 continue;
             }
             let Some(m) = by_id.get(&r.milestone_id.as_uuid()) else {
                 continue;
             };
             let covered = self.covered(Cause::ClientLate, version.as_uuid(), None);
-            let days = late_days(due, today, &spans, covered, &cal);
+            let days = late_days(due, client_today, &spans, covered, &cal);
             if days == 0 {
                 continue;
             }
@@ -571,13 +573,58 @@ impl Ground {
     }
 }
 
-/// What the portal suggests for the project today (empty when paused, archived or not visible).
+/// Per project (of `projects`, else every one the caller reads), the stored time zones of its
+/// active client members who may answer: send feedback or approve (with "anyone at the client"
+/// sending, whoever may comment). `None` for a member with no zone stored (IST).
+pub async fn answerer_zones(
+    conn: &mut PgConnection,
+    projects: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, Vec<Option<String>>>, sqlx::Error> {
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "select pm.project_id, np.time_zone from app.project_members pm \
+         join app.projects p on p.id = pm.project_id \
+         join app.users u on u.id = pm.user_id and u.side = 'client' and u.status = 'active' \
+         left join app.notify_profiles np on np.user_id = pm.user_id \
+         where ($1::uuid[] is null or pm.project_id = any($1)) \
+           and pm.status = 'active' and pm.role_id is not null \
+           and exists (select 1 from app.role_capabilities rc where rc.role_id = pm.role_id \
+                       and (rc.cap_key in ('feedback.send', 'version.approve') \
+                            or (rc.cap_key = 'comment.create' \
+                                and p.feedback_send_mode = 'any_member')))",
+    )
+    .bind(projects)
+    .fetch_all(conn)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<Option<String>>> = HashMap::new();
+    for (project, zone) in rows {
+        out.entry(project).or_default().push(zone);
+    }
+    Ok(out)
+}
+
+/// The client's own day at `now` (owner, 23 Dec 2026: audit D15; round 2, 4.1): the day of the
+/// latest-placed of [`answerer_zones`], as `domain::notify::quiet::client_day`. A New York client
+/// is not late at 09:20 IST on the day after their due day: it is still their due day. Read in the
+/// caller's context; nobody readable is IST.
+async fn client_today(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<NaiveDate, sqlx::Error> {
+    let zones = answerer_zones(conn, Some(&[project.as_uuid()])).await?;
+    Ok(domain::notify::quiet::client_day(
+        now,
+        zones.values().flatten().map(Option::as_deref),
+    ))
+}
+
+/// What the portal suggests for the project at `now` (empty when paused, archived or not visible).
 pub async fn suggestions(
     conn: &mut PgConnection,
     project: ProjectId,
-    today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Result<Vec<Suggestion>, sqlx::Error> {
-    suggestions_for(conn, project, today, None).await
+    suggestions_for(conn, project, now, None).await
 }
 
 /// [`suggestions`], with the studio's lateness worked out to `expected_on` (the day the person
@@ -585,16 +632,18 @@ pub async fn suggestions(
 pub async fn suggestions_for(
     conn: &mut PgConnection,
     project: ProjectId,
-    today: NaiveDate,
+    now: DateTime<Utc>,
     expected_on: Option<NaiveDate>,
 ) -> Result<Vec<Suggestion>, sqlx::Error> {
+    let today = today_ist(now);
     let Some(mut g) = ground(conn, project, today).await? else {
         return Ok(Vec::new());
     };
     if expected_on.is_some() {
         g.expected = expected_on;
     }
-    Ok(g.all(today))
+    let client = client_today(conn, project, now).await?;
+    Ok(g.all(today, client))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -966,7 +1015,7 @@ pub async fn move_dates(
     if plan == PlanStatus::Sent {
         return Ok(MoveOutcome::Refused("plan_sent"));
     }
-    let all = suggestions(conn, project, today).await?;
+    let all = suggestions(conn, project, now).await?;
     let s = match matching(&all, input) {
         Ok(s) => s,
         Err(code) => return Ok(MoveOutcome::Refused(code)),
@@ -1195,7 +1244,7 @@ pub async fn keep_dates(
         return Ok(MoveOutcome::NotFound);
     }
     let now = crate::history::after_lock(conn, project, now).await?;
-    let all = suggestions(conn, project, today_ist(now)).await?;
+    let all = suggestions(conn, project, now).await?;
     let s = match matching(&all, input) {
         Ok(s) => s.clone(),
         Err(code) => return Ok(MoveOutcome::Refused(code)),
@@ -1276,7 +1325,7 @@ pub async fn ask_client(
     if plan == PlanStatus::Sent {
         return Ok(MoveOutcome::Refused("plan_sent"));
     }
-    let all = suggestions(conn, project, today_ist(now)).await?;
+    let all = suggestions(conn, project, now).await?;
     let s = match matching(&all, input) {
         Ok(s) => s.clone(),
         Err(code) => return Ok(MoveOutcome::Refused(code)),

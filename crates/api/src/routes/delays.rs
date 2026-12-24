@@ -232,14 +232,15 @@ async fn read(
     crate::scope::check_dates(&[q.expected_on])?;
     let can_move = can(&p, Cap::DateChangeRequest, Some(project));
     let can_pause = can(&p, Cap::ProjectEdit, Some(project));
-    let today = today_ist(state.clock.now());
+    let now = state.clock.now();
+    let today = today_ist(now);
     let view = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
         let names = names(c, project).await?;
         let suggestions = if can_move {
-            db::delays::suggestions_for(c, project, today, q.expected_on)
+            db::delays::suggestions_for(c, project, now, q.expected_on)
                 .await?
                 .iter()
                 .map(|s| suggestion_view(s, &names))
