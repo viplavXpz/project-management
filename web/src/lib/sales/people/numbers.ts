@@ -27,22 +27,30 @@ export function hiddenLine(hidden: number | null | undefined): string {
 /** Why they are hidden, in full. */
 export const HIDDEN_WHY = 'Landline, toll-free and company numbers are hidden: they cannot be called.';
 
+/** The statuses of a lead no rep has moved on yet (New, Fresh, No response): the only ones the
+ *  server closes when their last number goes (`domain::sales::crm::numbers::UNTOUCHED`). */
+export const UNTOUCHED = ['UNKNOWN', 'FU', 'NR'];
+
 /** Where the lead stands, for what removing a number does to it. */
 export interface RemoveContext {
 	lane: string;
+	/** The lead's status code. Left out (not known yet): taken as untouched, so the warning is
+	 *  never missing where it would close. */
+	status?: string | null;
 	/** Someone who rang us, not yet a lead. */
 	unknownCaller?: boolean;
 	/** "waiting" while Apollo's numbers are on their way. */
 	apolloNumber?: string | null;
 }
 
-/** What "Remove the number…" asks. Removing the last number we can show closes an open lead as
- *  No number found (the owner, 23 Dec), so the question says so first; as the server rules, a
- *  lead in a meeting, a closed one, an unknown caller and one waiting for Apollo's numbers stay
- *  as they are. */
+/** What "Remove the number…" asks. Removing the last number we can show closes an untouched open
+ *  lead as No number found (the owner, 23 Dec), so the question says so first; as the server
+ *  rules, a lead a rep moved on (CB, MB, FP, DC, FOK...: round 2, 24 Dec), a lead in a meeting, a
+ *  closed one, an unknown caller and one waiting for Apollo's numbers stay as they are. */
 export function removeBody(id: string, phones: PhoneRef[], at: RemoveContext): string {
 	const rest = phones.filter((p) => p.id !== id);
-	const closes = at.lane === 'working' && !at.unknownCaller && at.apolloNumber !== 'waiting';
+	const untouched = at.status == null || UNTOUCHED.includes(at.status);
+	const closes = untouched && at.lane === 'working' && !at.unknownCaller && at.apolloNumber !== 'waiting';
 	if (rest.length === 0 && closes) {
 		return 'This closes the lead: it is the lead’s last number, so the lead closes as No number found. Calls already made keep it.';
 	}
