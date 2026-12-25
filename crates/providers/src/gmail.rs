@@ -160,12 +160,58 @@ pub enum MailError {
 }
 
 impl MailError {
-    /// Gmail surely did nothing: the connection never opened, or it said "too many requests".
-    /// Any other failure to answer may come after Gmail did it (a send that went out), so a
-    /// send is not tried again then (round 2, 5.8).
+    /// Gmail surely did nothing: the connection never opened, or it said "too many requests"
+    /// (a 429, or a 403 whose reason is a rate limit: [`rate_limited`]). Any other failure to
+    /// answer may come after Gmail did it (a send that went out), so a send is not tried again
+    /// then (round 2, 5.8).
     pub fn surely_not_done(&self) -> bool {
         matches!(self, MailError::Unavailable(r) if r == "connect" || r == "status 429")
     }
+
+    /// This one message can never be read, however often it is asked for: larger than Gmail
+    /// gives or than the portal reads, an answer that is not a message, or a `400` for its id.
+    /// Anything else (a rate limit, a missing scope, an outage) is the mailbox's, not the
+    /// message's: the check stops there and reads it again next time (round 3, 5.1).
+    pub fn refused_for_good(&self) -> bool {
+        match self {
+            MailError::TooLarge => true,
+            MailError::Rejected(r) => matches!(
+                r.as_str(),
+                "answer too large" | "unreadable message" | "unreadable answer" | "status 400"
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// Google's reasons for a `403` that is a rate limit, not a refusal: try again later
+/// (Gmail's error guide lists them under 403; round 3, 5.1).
+const RATE_LIMIT_REASONS: [&str; 4] = [
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "dailyLimitExceeded",
+    "quotaExceeded",
+];
+
+/// Whether an error answer from Google says "too many requests" (`error.errors[].reason`, or
+/// `error.status` `RESOURCE_EXHAUSTED`).
+pub fn rate_limited(body: &[u8]) -> bool {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let Some(err) = v.get("error") else {
+        return false;
+    };
+    let reasons = err
+        .get("errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.get("reason").and_then(Value::as_str));
+    reasons
+        .chain(err.pointer("/details/0/reason").and_then(Value::as_str))
+        .any(|r| RATE_LIMIT_REASONS.contains(&r))
+        || err.get("status").and_then(Value::as_str) == Some("RESOURCE_EXHAUSTED")
 }
 
 #[async_trait]
@@ -174,6 +220,9 @@ pub trait Mailbox: Send + Sync {
     async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError>;
     async fn search(&self, token: &str, query: &str, max: u32) -> Result<Vec<MsgRef>, MailError>;
     async fn message(&self, token: &str, id: &str) -> Result<InMail, MailError>;
+    /// One message's headers only (`format=metadata`): who, to whom, the subject, the labels.
+    /// For a message whose full text cannot be read, so it is not lost without a trace.
+    async fn message_headers(&self, token: &str, id: &str) -> Result<InMail, MailError>;
     async fn profile(&self, token: &str) -> Result<Profile, MailError>;
 }
 
@@ -533,6 +582,9 @@ impl HttpGmail {
             404 => Err(MailError::NotFound),
             413 => Err(MailError::TooLarge),
             429 | 500.. => Err(MailError::Unavailable(format!("status {status}"))),
+            // A rate limit Google answers with 403: "too many requests", tried again later. It
+            // was "refused for good", and a lead's reply was skipped for ever (round 3, 5.1).
+            403 if rate_limited(&body) => Err(MailError::Unavailable("status 429".into())),
             _ => Err(MailError::Rejected(format!("status {status}"))),
         }
     }
@@ -727,6 +779,26 @@ impl Mailbox for HttpGmail {
         parse_message(&body)
     }
 
+    async fn message_headers(&self, token: &str, id: &str) -> Result<InMail, MailError> {
+        let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let body = self
+            .call(
+                self.http
+                    .get(format!("{}/messages/{id}", self.api))
+                    .bearer_auth(token)
+                    .query(&[
+                        ("format", "metadata"),
+                        ("metadataHeaders", "From"),
+                        ("metadataHeaders", "To"),
+                        ("metadataHeaders", "Cc"),
+                        ("metadataHeaders", "Subject"),
+                        ("metadataHeaders", "Message-ID"),
+                    ]),
+            )
+            .await?;
+        parse_message(&body)
+    }
+
     async fn profile(&self, token: &str) -> Result<Profile, MailError> {
         let v = json_of(
             &self
@@ -775,6 +847,13 @@ struct FakeMailState {
     lose_answers: bool,
     /// Every send goes out (and is in the mailbox) this long before Gmail answers.
     answer_delay: Option<Duration>,
+    /// Every send goes out (and is in the mailbox), then waits for this gate before Gmail
+    /// answers ([`FakeMailbox::hold_answers`]).
+    answer_gate: Option<std::sync::Arc<tokio::sync::Notify>>,
+    /// Reading these messages (full text) fails with the error, this many more times.
+    failing_reads: HashMap<String, (MailError, u32)>,
+    /// Every full read asked, by message id.
+    reads: Vec<String>,
 }
 
 /// In-memory mailboxes keyed by address. The token names its mailbox
@@ -894,6 +973,27 @@ impl FakeMailbox {
         }
     }
 
+    /// Every send is in the mailbox at once, but Gmail answers only once `gate` is notified (a
+    /// slow answer the test releases when it wants); `None` answers at once.
+    pub fn hold_answers(&self, gate: Option<std::sync::Arc<tokio::sync::Notify>>) {
+        self.state.lock().unwrap().answer_gate = gate;
+    }
+
+    /// Reading message `id` (its full text) fails with `error` the next `times` times
+    /// (`u32::MAX`: always). Its headers can still be read.
+    pub fn fail_reads(&self, id: &str, error: MailError, times: u32) {
+        self.state
+            .lock()
+            .unwrap()
+            .failing_reads
+            .insert(id.to_string(), (error, times));
+    }
+
+    /// Every full read asked so far, by message id.
+    pub fn reads(&self) -> Vec<String> {
+        self.state.lock().unwrap().reads.clone()
+    }
+
     /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
     pub fn delay_sends(&self, d: Option<Duration>) {
         self.state.lock().unwrap().send_delay = d;
@@ -934,7 +1034,6 @@ impl Mailbox for FakeMailbox {
             if s.refuse_large {
                 return Err(MailError::TooLarge);
             }
-            s.sent.push((email.clone(), mail.clone()));
         }
         let lose = self.state.lock().unwrap().lose_answers;
         let (id, thread_id) = self.deliver(
@@ -952,12 +1051,22 @@ impl Mailbox for FakeMailbox {
                 ..InMail::default()
             },
         );
+        // Listed as sent once it is in the mailbox, so a test that waits for it can read it there.
+        self.state
+            .lock()
+            .unwrap()
+            .sent
+            .push((email.clone(), mail.clone()));
         if lose {
             return Err(MailError::Unavailable("network".into()));
         }
         let answer_delay = self.state.lock().unwrap().answer_delay;
         if let Some(d) = answer_delay {
             tokio::time::sleep(d).await;
+        }
+        let gate = self.state.lock().unwrap().answer_gate.clone();
+        if let Some(g) = gate {
+            g.notified().await;
         }
         Ok(SentMail { id, thread_id })
     }
@@ -1025,11 +1134,36 @@ impl Mailbox for FakeMailbox {
 
     async fn message(&self, token: &str, id: &str) -> Result<InMail, MailError> {
         let mut s = self.state.lock().unwrap();
+        Self::open(&mut s, token)?;
+        s.reads.push(id.to_string());
+        if let Some((e, left)) = s.failing_reads.get_mut(id)
+            && *left > 0
+        {
+            if *left != u32::MAX {
+                *left -= 1;
+            }
+            return Err(e.clone());
+        }
         let b = Self::open(&mut s, token)?;
         b.messages
             .iter()
             .find(|(_, m)| m.id == id)
             .map(|(_, m)| m.clone())
+            .ok_or(MailError::NotFound)
+    }
+
+    async fn message_headers(&self, token: &str, id: &str) -> Result<InMail, MailError> {
+        let mut s = self.state.lock().unwrap();
+        let b = Self::open(&mut s, token)?;
+        b.messages
+            .iter()
+            .find(|(_, m)| m.id == id)
+            .map(|(_, m)| InMail {
+                snippet: String::new(),
+                body_text: String::new(),
+                has_attachments: false,
+                ..m.clone()
+            })
             .ok_or(MailError::NotFound)
     }
 
@@ -1326,6 +1460,78 @@ mod tests {
             );
         }
         assert!(!MailError::TooLarge.surely_not_done());
+    }
+
+    /// Round 3 (5.1): a 403 that is Google's rate limit is "too many requests", not a refusal;
+    /// only the message's own trouble is refused for good.
+    #[test]
+    fn a_rate_limit_403_is_not_a_refusal() {
+        for body in [
+            r#"{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}"#,
+            r#"{"error":{"code":403,"errors":[{"domain":"usageLimits","reason":"userRateLimitExceeded"}]}}"#,
+            r#"{"error":{"code":403,"status":"RESOURCE_EXHAUSTED"}}"#,
+        ] {
+            assert!(rate_limited(body.as_bytes()), "{body}");
+        }
+        for body in [
+            r#"{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}],"status":"PERMISSION_DENIED"}}"#,
+            "<html>Forbidden</html>",
+            "",
+        ] {
+            assert!(!rate_limited(body.as_bytes()), "{body}");
+        }
+        for e in [
+            MailError::TooLarge,
+            MailError::Rejected("answer too large".into()),
+            MailError::Rejected("unreadable message".into()),
+            MailError::Rejected("status 400".into()),
+        ] {
+            assert!(e.refused_for_good(), "{e}");
+        }
+        for e in [
+            MailError::Rejected("status 403".into()),
+            MailError::Unavailable("status 429".into()),
+            MailError::Unavailable("network".into()),
+            MailError::NotFound,
+            MailError::Unauthorized,
+        ] {
+            assert!(!e.refused_for_good(), "{e}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_fake_fails_reads_as_asked_and_still_gives_headers() {
+        let f = FakeMailbox::new();
+        let t = "fake-access.ravi@xperie.nz.1";
+        let (id, _) = f.deliver(
+            "ravi@xperie.nz",
+            InMail {
+                from_addr: "anita@brightleaf.example".into(),
+                subject: "Re: Films".into(),
+                body_text: "Yes".into(),
+                ..InMail::default()
+            },
+        );
+        f.fail_reads(&id, MailError::Rejected("status 403".into()), 1);
+        assert_eq!(
+            f.message(t, &id).await,
+            Err(MailError::Rejected("status 403".into()))
+        );
+        assert_eq!(f.message(t, &id).await.unwrap().body_text, "Yes");
+        f.fail_reads(
+            &id,
+            MailError::Rejected("unreadable message".into()),
+            u32::MAX,
+        );
+        for _ in 0..3 {
+            assert!(f.message(t, &id).await.is_err());
+        }
+        let h = f.message_headers(t, &id).await.unwrap();
+        assert_eq!(
+            (h.subject.as_str(), h.body_text.as_str()),
+            ("Re: Films", "")
+        );
+        assert_eq!(f.reads().len(), 5);
     }
 
     /// Round 2 (5.1, 5.2): a draft sent from Gmail web, or a reply marked "Not spam", is a label
