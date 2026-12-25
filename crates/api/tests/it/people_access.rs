@@ -1067,6 +1067,224 @@ async fn the_last_unassignment_ends_project_access(pool: PgPool) {
     );
 }
 
+/// Audit 23 Dec, round 3, 3.1: the project's creator or contact leads it (D1), so moving their
+/// last milestone and task to someone else never takes them off it, with or without consent.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_the_leads_last_work_keeps_the_lead_on_the_project(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    // Built-in Artists: they assign work, and share on the projects they lead.
+    let artist = builtin_artist(h).await;
+    sqlx::query("update app.studio_memberships set role_id = $2 where user_id = $1")
+        .bind(wk.arjun.as_uuid())
+        .bind(artist.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", artist)
+        .await
+        .unwrap();
+    let omar_s = h.session_for(omar).await;
+    h.studio.assign(w.p1, omar).await.unwrap();
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", artist)
+        .await
+        .unwrap();
+    h.studio.assign(w.p1, lena).await.unwrap();
+    // Arjun made the project; Lena is the client's contact.
+    sqlx::query("update app.projects set created_by = $2, contact_user_id = $3 where id = $1")
+        .bind(w.p1.as_uuid())
+        .bind(wk.arjun.as_uuid())
+        .bind(lena.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    let lena_task = h
+        .studio
+        .task(
+            wk.other,
+            1,
+            "Grade",
+            day(2026, 12, 13),
+            day(2026, 12, 14),
+            Some(lena),
+        )
+        .await
+        .unwrap();
+    let project = format!("/api/projects/{}", w.p1);
+    // Omar, an artist, takes the milestone with consent: nobody is asked about, nobody goes.
+    let (status, body) = call(
+        h,
+        Method::PUT,
+        &format!("{project}/milestones/{}/assignees", wk.review),
+        &omar_s,
+        Some(json!({"user_ids": [omar], "accept_access_ends": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    // ...and the creator's last task, without consent: no question names the Lead.
+    let task: uuid::Uuid =
+        sqlx::query_scalar("select id from app.tasks where assignee_user_id = $1")
+            .bind(wk.arjun.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let (status, body) = call(
+        h,
+        Method::PATCH,
+        &format!("{project}/milestones/{}/tasks/{task}", wk.other),
+        &omar_s,
+        Some(json!({"assignee_user_id": omar})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    // The contact's only task goes too, with consent.
+    let (status, body) = call(
+        h,
+        Method::DELETE,
+        &format!(
+            "{project}/milestones/{}/tasks/{lena_task}?accept_access_ends=true",
+            wk.other
+        ),
+        &omar_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(assignments(h, wk.arjun).await, (0, 0));
+    assert_eq!(assignments(h, lena).await, (0, 0));
+    for (who, s) in [(wk.arjun, &wk.arjun_s), (lena, &lena_s)] {
+        assert_eq!(member_status(h, w.p1, who).await.as_deref(), Some("active"));
+        let (status, me) = call(h, Method::GET, "/api/me", s, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            me["project_caps"][w.p1.to_string()]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|k| k == "version.share")),
+            "{me}"
+        );
+    }
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
+        0
+    );
+    // An assignment-only artist still goes with their last work: asked first.
+    let (status, body) = call(
+        h,
+        Method::PUT,
+        &format!("{project}/milestones/{}/assignees", wk.review),
+        &w.asha_s,
+        Some(json!({"user_ids": [lena]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = call(
+        h,
+        Method::PATCH,
+        &format!("{project}/milestones/{}/tasks/{task}", wk.other),
+        &w.asha_s,
+        Some(json!({"assignee_user_id": lena})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["people"][0]["user_id"], json!(omar), "{body}");
+}
+
+/// Audit 23 Dec, round 3, 3.4: setting the contact and taking the creator or contact off the
+/// project follow one rule: the project's `version.share` or `users.manage` (migration 0145's).
+/// A role reaching every project without either does neither.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_rule_sets_the_contact_and_removes_the_lead(pool: PgPool) {
+    use domain::capability::Cap;
+    use domain::principal::{ProjectScope, Side};
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    sqlx::query("update app.projects set created_by = $2 where id = $1")
+        .bind(w.p1.as_uuid())
+        .bind(wk.arjun.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let base = [
+        Cap::ProjectView,
+        Cap::ProjectEdit,
+        Cap::TaskAssign,
+        Cap::PeopleViewArtistNames,
+    ];
+    let coordinator = h
+        .studio
+        .role(Side::Studio, "Coordinator", Some(ProjectScope::All), &base)
+        .await
+        .unwrap();
+    let people = h
+        .studio
+        .role(
+            Side::Studio,
+            "People manager",
+            Some(ProjectScope::All),
+            &[base.as_slice(), &[Cap::UsersManage]].concat(),
+        )
+        .await
+        .unwrap();
+    let pat = h
+        .studio
+        .staff("Pat", "pat@xperie.nz", coordinator)
+        .await
+        .unwrap();
+    let pat_s = h.session_for(pat).await;
+    let uma = h
+        .studio
+        .staff("Uma", "uma@xperie.nz", people)
+        .await
+        .unwrap();
+    let uma_s = h.session_for(uma).await;
+    let contact = format!("/api/projects/{}/contact", w.p1);
+    let remove = format!("/api/projects/{}/studio-people/{}", w.p1, wk.arjun);
+
+    // Pat reaches every project but neither leads nor manages people.
+    let (status, body) = call(h, Method::GET, &contact, &pat_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_set"], json!(false));
+    let clear = json!({ "user_id": null });
+    assert_eq!(
+        call(h, Method::PUT, &contact, &pat_s, Some(clear.clone()))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(h, Method::DELETE, &remove, &pat_s, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        member_status(h, w.p1, wk.arjun).await.as_deref(),
+        Some("active")
+    );
+
+    // Uma manages people: she may do both.
+    let (status, body) = call(h, Method::GET, &contact, &uma_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_set"], json!(true));
+    let (status, body) = call(h, Method::PUT, &contact, &uma_s, Some(clear)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = call(h, Method::DELETE, &remove, &uma_s, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        member_status(h, w.p1, wk.arjun).await.as_deref(),
+        Some("removed")
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn deactivating_someone_removes_their_assignments(pool: PgPool) {
     let w = world(pool).await;

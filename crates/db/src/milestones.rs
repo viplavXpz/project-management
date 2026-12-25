@@ -848,9 +848,54 @@ pub(crate) async fn release_people(
     if people.is_empty() {
         return Ok(());
     }
+    // Audit 23 Dec, round 3: the project's creator and contact lead it and stay (3.1); someone
+    // whose review work is still open stays as a guest (3.2), whom `app.release_unassigned`
+    // keeps. Where the caller may not change memberships (a client approving a removal), the
+    // second asks nothing and changes nothing.
+    let people: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "select u from unnest($2::uuid[]) u where not exists ( \
+           select 1 from app.project_members pm where pm.project_id = $1 and pm.user_id = u \
+           and {})",
+        crate::project_people::LEADS_IT
+    ))
+    .bind(project.as_uuid())
+    .bind(people)
+    .fetch_all(&mut *conn)
+    .await?;
+    let kept: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "update app.project_members pm set guest = true \
+         where pm.project_id = $1 and pm.user_id = any($2) and pm.role_id is null \
+           and pm.status = 'active' and not pm.guest and not {} \
+           and not exists (select 1 from app.milestone_assignees a \
+                           where a.project_id = $1 and a.user_id = pm.user_id) \
+           and not exists (select 1 from app.tasks t \
+                           where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
+           and app.guest_has_review_work($1, pm.user_id) \
+         returning pm.user_id",
+        crate::project_people::REACHES_ALL
+    ))
+    .bind(project.as_uuid())
+    .bind(&people)
+    .fetch_all(&mut *conn)
+    .await?;
+    for user in kept {
+        crate::audit::record(
+            conn,
+            crate::audit::AuditEntry {
+                actor: by,
+                preview_of: None,
+                action: "project_member.guest_added",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: serde_json::json!({ "user": user, "reason": "review_work_open" }),
+                at: now,
+            },
+        )
+        .await?;
+    }
     let released: Vec<Uuid> = sqlx::query_scalar("select app.release_unassigned($1, $2)")
         .bind(project.as_uuid())
-        .bind(people)
+        .bind(&people)
         .fetch_all(&mut *conn)
         .await?;
     for user in released {
@@ -1177,7 +1222,9 @@ pub(crate) async fn all_active_studio_users(
 /// Make `user` an active studio member of the project (what gives an Assigned-scope person
 /// access). An existing client membership is never touched: only studio users get here. A guest
 /// (on the project only to QC a draft, or for work passed on to them) given real work here becomes
-/// a full member: their role's rights, no longer a freelancer's (audit 23 Dec, round 2, 3.4).
+/// a full member: their role's rights, no longer a freelancer's (audit 23 Dec, round 2, 3.4). When
+/// that work goes while their review work is still open, they are a guest again
+/// ([`crate::project_people::release_if_unassigned`]).
 pub(crate) async fn ensure_member(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1284,9 +1331,10 @@ pub async fn set_assignees_consented(
              and a.milestone_id <> $3) \
              and not exists (select 1 from app.tasks t \
              where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
-             and not (pm.guest and app.guest_has_review_work($1, pm.user_id)) \
-             and not {} order by pm.user_id",
-            crate::project_people::REACHES_ALL
+             and not app.guest_has_review_work($1, pm.user_id) \
+             and not {} and not {} order by pm.user_id",
+            crate::project_people::REACHES_ALL,
+            crate::project_people::LEADS_IT
         ))
         .bind(found.project_id.as_uuid())
         .bind(&leaving)

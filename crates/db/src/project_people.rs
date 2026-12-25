@@ -262,9 +262,16 @@ pub(crate) const REACHES_ALL: &str = "exists (select 1 from app.studio_membershi
      join app.roles r on r.id = sm.role_id \
      where sm.user_id = pm.user_id and r.project_scope = 'all')";
 
-/// The studio people whose access to the project comes from their assignments on it. The caller
-/// holds the project lock ([`lock`]): comparing the list before and after a write tells whose
-/// access the write ended (STUDIO-2).
+/// SQL: the member `pm` is the project's creator or its contact, so its Lead (D1): no assignment
+/// gives or ends their access, and moving their last work never takes them off the project (audit
+/// 23 Dec, round 3, 3.1). Inside `exists`, so a project with no contact counts as no match.
+pub(crate) const LEADS_IT: &str = "exists (select 1 from app.projects lp \
+     where lp.id = pm.project_id and pm.user_id in (lp.created_by, lp.contact_user_id))";
+
+/// The studio people whose access to the project comes from their assignments on it: not a role
+/// reaching every project, not its creator or contact (they lead it). The caller holds the
+/// project lock ([`lock`]): comparing the list before and after a write tells whose access the
+/// write ended (STUDIO-2).
 pub async fn assigned_members(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -272,7 +279,7 @@ pub async fn assigned_members(
     sqlx::query_scalar(&format!(
         "select pm.user_id from app.project_members pm \
          where pm.project_id = $1 and pm.role_id is null and pm.status = 'active' \
-         and not {REACHES_ALL} order by pm.user_id",
+         and not {REACHES_ALL} and not {LEADS_IT} order by pm.user_id",
     ))
     .bind(project.as_uuid())
     .fetch_all(conn)
@@ -747,9 +754,16 @@ pub async fn remove_studio_member(
 /// left on `project`, their studio membership of it ends, so an assigned-scope person loses
 /// access with their last assignment. Call it after any write that may remove an assignment
 /// (milestone assignees replaced, a task unassigned, reassigned or deleted, a milestone split or
-/// deleted). Does nothing while an assignment remains, and never touches a client membership. A
-/// guest ([`crate::hand_over`]) also stays while comments passed on to them are open.
-/// Audited as `project_member.released`. Returns whether a membership ended.
+/// deleted). Does nothing while an assignment remains, and never touches a client membership.
+///
+/// Two people stay (audit 23 Dec, round 3):
+/// - The project's creator or contact (its Lead, D1) is never taken off it this way (3.1).
+/// - Someone with review work still open on the project (comments passed on to them, a QC check
+///   they were asked for, a share they asked for: `app.guest_has_review_work`) stays as a guest,
+///   with a freelancer's rights again (D2), until `app.release_spent_guests` ends it once that
+///   work is done (3.2). Audited as `project_member.guest_added` (reason `review_work_open`).
+///
+/// An ended membership is audited as `project_member.released`. Returns whether one ended.
 pub async fn release_if_unassigned(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -757,15 +771,44 @@ pub async fn release_if_unassigned(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let changed = sqlx::query(
+    let unassigned = format!(
+        "pm.project_id = $1 and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' \
+         and not exists (select 1 from app.milestone_assignees a \
+                         where a.project_id = $1 and a.user_id = $2) \
+         and not exists (select 1 from app.tasks t \
+                         where t.project_id = $1 and t.assignee_user_id = $2) \
+         and not {LEADS_IT}"
+    );
+    let kept = sqlx::query(&format!(
+        "update app.project_members pm set guest = true \
+         where {unassigned} and not pm.guest and not {REACHES_ALL} \
+           and app.guest_has_review_work($1, pm.user_id)"
+    ))
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if kept > 0 {
+        record(
+            conn,
+            AuditEntry {
+                actor: Some(by),
+                preview_of: None,
+                action: "project_member.guest_added",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: serde_json::json!({ "user": user, "reason": "review_work_open" }),
+                at: now,
+            },
+        )
+        .await?;
+        return Ok(false);
+    }
+    let changed = sqlx::query(&format!(
         "update app.project_members pm set status = 'removed' \
-         where pm.project_id = $1 and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' \
-           and not exists (select 1 from app.milestone_assignees a \
-                           where a.project_id = $1 and a.user_id = $2) \
-           and not exists (select 1 from app.tasks t \
-                           where t.project_id = $1 and t.assignee_user_id = $2) \
-           and not (pm.guest and app.guest_has_review_work($1, pm.user_id))",
-    )
+         where {unassigned} and not app.guest_has_review_work($1, pm.user_id)"
+    ))
     .bind(project.as_uuid())
     .bind(user.as_uuid())
     .execute(&mut *conn)

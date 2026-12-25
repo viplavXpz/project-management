@@ -43,7 +43,7 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{RoleId, UserId};
 use domain::notify::quiet;
-use domain::principal::{ProjectScope, Side};
+use domain::principal::Side;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -447,11 +447,9 @@ async fn remove_studio_person(
     require_in(&p, Cap::TaskAssign, project)?;
     let user: UserId = parse_id(&raw_user)?;
     let now = state.clock.now();
-    // Under D1 the creator and the contact are the project's Lead: taking them off takes it over.
-    let lead_ok = can(&p, Cap::VersionShare, Some(project))
-        || p.studio_role
-            .as_ref()
-            .is_some_and(|r| r.scope == ProjectScope::All);
+    // Under D1 the creator and the contact are the project's Lead: taking them off takes it over,
+    // so it needs what setting the contact needs (audit 23 Dec, round 3, 3.4).
+    let lead_ok = crate::routes::contact::lead_ok(&p, project);
     with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);

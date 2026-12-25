@@ -57,8 +57,8 @@ pub(crate) const MEMBERSHIPS: &str = "select pm.user_id, pm.project_id, pm.guest
 /// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2).
 ///
 /// - A guest (someone on the project only to QC a draft or for work passed on to them) gets no
-///   more than a freelancer would ([`crate::roles::FREELANCER_CAPS`]); they still share a draft
-///   they made themselves (`app.artist_may_share`), where the project's artists share.
+///   more than a freelancer would ([`crate::roles::FREELANCER_CAPS`]) and never shares, not even a
+///   draft they made themselves (owner, B3; `app.artist_may_share`): the project's Lead shares it.
 /// - `version.share` is the Lead's: on a project it reaches only because they are on it, a role
 ///   holds it only where the person created the project or is its contact. Artists keep full control
 ///   of their own projects (9 Dec 2026), and "the Lead shares" and "QC required" bite on everyone

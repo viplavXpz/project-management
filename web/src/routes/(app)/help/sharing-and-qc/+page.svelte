@@ -22,8 +22,8 @@
 	</ul>
 	<p>Final files always stay with the Lead Artist, whatever this says.</p>
 	<p>
-		Someone asked only to check one draft, or given one comment to answer, can upload, comment and share the draft they made, and
-		nothing more on that project.
+		Someone asked only to check one draft, or given one comment to answer, can upload and comment on that project, and nothing more.
+		The project's Lead shares what they make.
 	</p>
 
 	<h2>QC by a colleague</h2>
