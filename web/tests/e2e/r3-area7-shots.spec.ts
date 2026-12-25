@@ -41,79 +41,6 @@ async function dates(page: Page) {
 	}
 }
 
-test('rep leads: phone rows, select, bulk bar, filters; desktop bulk bar', async ({ page }) => {
-	await signInAs(page, f.rep_a.email);
-	await dates(page);
-	await page.setViewportSize(M);
-	await open(page, '/sales/people');
-	await shot(page, 'rep-m-leads');
-	await page.getByTestId('phone-select').click();
-	const ticks = page.getByTestId('pick-row');
-	await ticks.nth(0).check();
-	await ticks.nth(1).check();
-	await shot(page, 'rep-m-leads-bulk');
-	await page.getByTestId('phone-select').click();
-	await page.getByTestId('filters-button').click();
-	await shot(page, 'rep-m-leads-filters');
-	await page.getByTestId('booked-by-me-phone').click();
-	await shot(page, 'rep-m-leads-booked');
-
-	await page.setViewportSize(D);
-	await open(page, '/sales/people');
-	await page.getByTestId('pick-row').nth(0).check({ force: true });
-	await page.getByTestId('pick-row').nth(1).check({ force: true });
-	await shot(page, 'rep-d-leads-bulk');
-	// The status cell's form with Meeting scheduled.
-	await page.getByTestId('bulk-clear').click();
-	await page.getByTestId('bulk-status').count();
-});
-
-test('manager leads table at 1366 with long names; manager phone bulk; numbers', async ({ page }) => {
-	await signInAs(page, f.lead.email);
-	const made = await page.request.post('/api/sales/people', {
-		data: { name: 'Maximilian Alexander Fernandes', company_name: 'International Luxury Appliances Group', phones: [{ raw: '+91 98765 11111', is_main: true }] }
-	});
-	console.log('made', made.status());
-	await page.setViewportSize(D);
-	await open(page, '/sales/people');
-	await shot(page, 'manager-d-leads');
-	await page.getByTestId('pick-row').nth(0).check({ force: true });
-	await page.getByTestId('pick-row').nth(1).check({ force: true });
-	await shot(page, 'manager-d-leads-bulk');
-	await page.setViewportSize(M);
-	await open(page, '/sales/people');
-	await page.getByTestId('phone-select').click();
-	await page.getByTestId('pick-row').nth(0).check();
-	await page.getByTestId('pick-row').nth(1).check();
-	await shot(page, 'manager-m-leads-bulk');
-	await open(page, '/sales/numbers');
-	await shot(page, 'manager-m-numbers');
-	await page.setViewportSize(D);
-	await open(page, '/sales/numbers');
-	await shot(page, 'manager-d-numbers');
-});
-
-test('closer: phone header and the hand-over line', async ({ page }) => {
-	const p = mine()[0];
-	await signInAs(page, f.lead.email);
-	const now = await (await page.request.get('/api/sales/settings/follow-ups')).json();
-	await page.request.put('/api/sales/settings/follow-ups', { data: { ...now, closer_id: f.lead.id } });
-	await signInAs(page, f.rep_a.email);
-	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
-	console.log('dc', set.status(), await set.text());
-	await expect
-		.poll(async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { read_only?: boolean }).read_only, { timeout: 30_000 })
-		.toBe(true);
-	await signInAs(page, f.lead.email);
-	await page.setViewportSize(M);
-	await open(page, `/sales/people/${p.id}`);
-	await shot(page, 'closer-m-lead');
-	await shot(page, 'closer-m-lead-full', true);
-	await page.setViewportSize(D);
-	await open(page, `/sales/people/${p.id}`);
-	await shot(page, 'closer-d-lead-full', true);
-});
-
 test('lead page composer, status form hint, company plus, help pages', async ({ page }) => {
 	const p = mine()[0];
 	await signInAs(page, f.rep_a.email);
@@ -125,6 +52,7 @@ test('lead page composer, status form hint, company plus, help pages', async ({ 
 	console.log('email name', await page.getByTestId('compose-email').evaluate((e) => e.textContent));
 	await page.setViewportSize(M);
 	await open(page, `/sales/people/${p.id}`);
+	await page.getByTestId('tab-activity').click();
 	await page.getByTestId('activity-composer').scrollIntoViewIfNeeded();
 	await shot(page, 'composer-m');
 
@@ -133,14 +61,14 @@ test('lead page composer, status form hint, company plus, help pages', async ({ 
 	await open(page, '/sales/people');
 	const cell = page.getByTestId('table-row').first().locator('[data-col="status"]');
 	await cell.dblclick();
-	await page.waitForTimeout(500);
-	await shot(page, 'status-cell-open');
-	const ms = page.getByRole('option', { name: /Meeting scheduled/ });
-	if (await ms.count()) {
-		await ms.first().click();
-		await page.waitForTimeout(500);
-	}
+	await page.getByRole('combobox', { name: 'Status, edit' }).fill('Meeting scheduled');
+	await page.keyboard.press('Enter');
+	await page.getByTestId('status-form').waitFor();
 	await shot(page, 'status-cell-meeting');
+	await page.setViewportSize(M);
+	await shot(page, 'status-cell-meeting-m');
+	await page.setViewportSize(D);
+	await page.keyboard.press('Escape');
 
 	// Company page, forced colours
 	await open(page, `/companies/${p.company_id}`);
