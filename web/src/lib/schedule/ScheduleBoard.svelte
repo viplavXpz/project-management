@@ -14,7 +14,7 @@
 	import { DragController, finePointer } from '$lib/schedule/drag.svelte';
 	import ClashPicker from '$lib/schedule/ClashPicker.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
-	import { CHEVRON_LEFT, CHEVRON_RIGHT, INFO, LIST, SLIDERS } from '$lib/ui/icons';
+	import { CHEVRON_LEFT, CHEVRON_RIGHT, INFO, LIST } from '$lib/ui/icons';
 	import Select from '$lib/ui/Select.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Legend from '$lib/schedule/Legend.svelte';
@@ -318,7 +318,7 @@
 	<!-- Phone: one button for the three filters, beside the view switch (round 3, ui 9). From
 	     768 px the button is not drawn and the filters stand in the row as before. -->
 	<button type="button" class="btn quiet filters-toggle" aria-expanded={filtersOpen} aria-controls="schedule-filters" onclick={() => (filtersOpen = !filtersOpen)} data-testid="filters-toggle"
-		><Icon path={SLIDERS} size={18} /> Filters{hideFinished || who !== 'all' ? ' (on)' : ''}</button
+			>Filters{#if hideFinished || who !== 'all'}<span class="on-dot" aria-hidden="true"></span><span class="sr-only">, some on</span>{/if}</button
 	>
 	<div class="filters" class:open={filtersOpen} id="schedule-filters">
 	{#if effectiveMode === 'person'}
@@ -371,14 +371,14 @@
 	<ul class="clashes" aria-label="Double-bookings" data-testid="clash-list">
 		{#each showAllClashes ? clashPeople : clashPeople.slice(0, 3) as g (g.person)}
 			<li class="clash" data-testid="clash-row">
-				<span class="who">{g.person}<span class="brief"> is double-booked{g.clashes.length > 1 ? ` ${g.clashes.length} times` : ''}</span></span>
+				<span class="who">{g.person}<span class="brief">{' '}is double-booked</span></span>
 				<span class="what"
 					>{g.clashes.map((c) => `${c.jobs.length} at once, ${formatRange(c.start, c.end)}`).join('; ')}<span class="jobs">{g.clashes.map(jobNames).join('; ')}</span></span
 				>
 				<span class="fixes">
 					{#each g.clashes as c (c.key)}
 						<button type="button" class="btn quiet small" aria-label="Reassign {formatRange(c.start, c.end)}: {c.person}, {c.jobs.length} at once" onclick={() => resolveClash(c)}
-							>Reassign{#if g.clashes.length > 1}<span class="range"> {formatRange(c.start, c.end)}</span>{/if}</button
+							>Reassign{#if g.clashes.length > 1}<span class="range">{formatRange(c.start, c.end)}</span>{/if}</button
 						>
 					{/each}
 				</span>
@@ -510,6 +510,13 @@
 	.idle {
 		margin-top: var(--space-2);
 	}
+	/* A filter is on: a dot on the phone's "Filters". */
+	.on-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--text-strong);
+	}
 	.clashes {
 		list-style: none;
 		margin: 0 0 var(--space-4);
@@ -601,6 +608,14 @@
 		.filters-toggle {
 			display: inline-flex;
 			order: 2;
+		}
+		/* The view switch and "Filters" share one line at 360 px and up. */
+		.rows-seg .btn,
+		.filters-toggle {
+			padding-inline: var(--space-3);
+		}
+		.controls {
+			column-gap: var(--space-2);
 		}
 		.filters {
 			display: none;

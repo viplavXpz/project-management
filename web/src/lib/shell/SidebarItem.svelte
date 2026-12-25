@@ -72,15 +72,17 @@
 		right: 0;
 		left: auto;
 		width: auto;
-		min-width: 16px;
-		height: 16px;
+		min-width: 14px;
+		height: 14px;
 		padding: 0 3px;
+		/* A thin ring, not the dot's 2 px border: the pill stays small, off the glyph but its corner. */
+		border: 0;
+		box-shadow: 0 0 0 1px var(--surface-1);
 		border-radius: var(--radius-round);
 		/* Dark on the light dot and on the orange one alike; 12 px, the smallest text (system 3.6). */
 		color: var(--bg);
 		font: var(--t-tiny);
-		/* The 2 px ring leaves 12 px inside: the number fits it whole. */
-		line-height: 12px;
+		line-height: 14px;
 		text-align: center;
 		/* "15" stays one number on the icon's corner, never "1" over "5" (UI audit 23 Dec, no. 70). */
 		white-space: nowrap;
