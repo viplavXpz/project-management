@@ -273,16 +273,20 @@ pub async fn for_projects(
 
     if !approved_versions.is_empty() {
         // The approval that completed each: the latest of the version's items, with the zone of
-        // whoever approved (when the caller may read it).
+        // whoever approved. Read through `app.client_time_zones` (round 3, 4.4): the date is the
+        // same for the studio, the approver and a client colleague.
         let last: Vec<Approval> = sqlx::query_as(
-            "select distinct on (vi.version_id) vi.version_id, a.approved_at, a.on_behalf_id, \
-                    np.time_zone \
-             from app.approvals a \
-             join app.version_items vi on vi.slot_id = a.slot_id and vi.file_id = a.file_id \
-             join app.versions v on v.id = vi.version_id and v.milestone_id = a.milestone_id \
-             left join app.notify_profiles np on np.user_id = a.approved_by \
-             where vi.version_id = any($1) \
-             order by vi.version_id, a.approved_at desc, a.id desc",
+            "with l as ( \
+                 select distinct on (vi.version_id) vi.version_id, a.approved_at, a.on_behalf_id, \
+                        a.approved_by \
+                 from app.approvals a \
+                 join app.version_items vi on vi.slot_id = a.slot_id and vi.file_id = a.file_id \
+                 join app.versions v on v.id = vi.version_id and v.milestone_id = a.milestone_id \
+                 where vi.version_id = any($1) \
+                 order by vi.version_id, a.approved_at desc, a.id desc) \
+             select l.version_id, l.approved_at, l.on_behalf_id, z.time_zone from l \
+             left join app.client_time_zones(array(select distinct approved_by from l)) z \
+               on z.user_id = l.approved_by",
         )
         .bind(&approved_versions)
         .fetch_all(&mut *conn)

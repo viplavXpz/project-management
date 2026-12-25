@@ -145,9 +145,13 @@ struct Loaded {
     needs: HashMap<Uuid, NeedsFacts>,
     unassigned: Vec<Unassigned>,
     ready: Vec<Ready>,
-    /// Of `ready`, the review versions the person may share as an artist (they made it, on a
-    /// project where the artists share; `app.artist_may_share`): their own row (3.5).
+    /// Of `ready`, the review versions the person made or uploaded to (`app.version_makers`) and
+    /// may share as an artist, on a project where the artists share (`app.artist_may_share`):
+    /// their own row (3.5). A draft only freelancers made is the Lead's row (round 3, 4.1).
     mine: HashSet<Uuid>,
+    /// The stored time zones of each project's client people who may answer
+    /// (`delays::answerer_zones`): the client's own day (D15).
+    zones: HashMap<Uuid, Vec<Option<String>>>,
     /// Who passed QC on the review versions in `ready`.
     qc_passed: HashMap<Uuid, String>,
     extra: Vec<Extra>,
@@ -217,6 +221,22 @@ struct Day<'a> {
     cal: Calendar<'a>,
 }
 
+impl Day<'_> {
+    /// The client's own day on project `x` (D15; round 3, 4.2): a New York client is not late
+    /// during their own due day, though it is already the next day in IST.
+    fn client_today(&self, loaded: &Loaded, x: Uuid) -> NaiveDate {
+        domain::notify::quiet::client_day(
+            self.now,
+            loaded
+                .zones
+                .get(&x)
+                .into_iter()
+                .flatten()
+                .map(Option::as_deref),
+        )
+    }
+}
+
 /// The lists of `p` on the IST day of `now`. With `only`, one project's rows (a double-booking
 /// counts when one of its things is in the project); an archived project then has its facts and
 /// no rows. Anyone who is not studio gets nothing.
@@ -276,15 +296,19 @@ pub async fn load(
         .filter(|r| !r.is_final && r.by_artist)
         .map(|r| r.version)
         .collect();
-    // Always the one statement, however many there are (`tests/statement_count.rs`).
-    loaded.mine =
-        sqlx::query_scalar("select x from unnest($1::uuid[]) x where app.artist_may_share(x, $2)")
-            .bind(&own)
-            .bind(p.user_id.as_uuid())
-            .fetch_all(&mut *conn)
-            .await?
-            .into_iter()
-            .collect();
+    // Always the one statement, however many there are (`tests/statement_count.rs`). Only what
+    // the person made or uploaded to (4.1): the help says artists share the versions they made.
+    loaded.mine = sqlx::query_scalar(
+        "select x from unnest($1::uuid[]) x \
+         where $2 = any(app.version_makers(x)) and app.artist_may_share(x, $2)",
+    )
+    .bind(&own)
+    .bind(p.user_id.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    loaded.zones = crate::delays::answerer_zones(conn, Some(&ids)).await?;
 
     let mut out = StudioHome::default();
     for x in projects.iter().filter(|x| !x.archived) {
@@ -653,6 +677,8 @@ fn one_project(
         });
     }
 
+    // Whether the client is late is counted on their own day, as the delay suggestions do.
+    let client_today = day.client_today(loaded, x.id);
     // The date the client agreed for the delivery (a planned one promises nothing).
     let agreed_delivery = plan
         .milestones
@@ -681,9 +707,9 @@ fn one_project(
             blocked_by_plan: w.blocked_by_plan.then_some(true),
             ..item(w.kind.into(), w.key)
         }
-        .due(w.due_on, day.today);
+        .due(w.due_on, client_today);
         row.urgency = w.due_on.map(|due| {
-            domain::urgency::urgency(w.since_on, due, day.today, agreed_delivery, &day.cal)
+            domain::urgency::urgency(w.since_on, due, client_today, agreed_delivery, &day.cal)
         });
         match w.detail {
             NeedDetail::Plan { version, update } => {
@@ -729,7 +755,7 @@ fn one_project(
                 .find(|r| r.current_version.map(|v| v.as_uuid()) == row.version_id)
                 .and_then(|r| Some((r.feedback_due_on?, r.decided_days)))
                 .is_some_and(|(due, decided)| {
-                    domain::delays::late_days(due, day.today, &f.pauses, decided, &day.cal) > 0
+                    domain::delays::late_days(due, client_today, &f.pauses, decided, &day.cal) > 0
                 });
         if undecided && may(Cap::DateChangeRequest) {
             row.actions.push(HomeAction::MoveDates);
@@ -927,6 +953,7 @@ async fn rows(
         unassigned,
         ready,
         mine: HashSet::new(),
+        zones: HashMap::new(),
         qc_passed: passed,
         extra,
         delays,
