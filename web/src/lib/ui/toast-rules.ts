@@ -13,15 +13,38 @@ export interface ToastLike {
 	slot?: number;
 	/** Stays until dismissed. */
 	sticky?: boolean;
+	/** Not about the page in view (a call-back reminder): never pushed out by a save's toast. */
+	keep?: boolean;
+	/** Where its link goes (a reminder's lead). */
+	link?: { href: string };
 }
 
-/** At most two toasts: the place for a new one, and the id of the toast that makes room (the
- *  oldest that would go by itself, else the oldest). */
+/** At most two toasts: the place for a new one, and the id of the toast that makes room: the
+ *  oldest that would go by itself, else the oldest. A kept toast (a call-back reminder) is pushed
+ *  out only when every toast is kept (round 3, sdr #6: a save's toast or its Undo pushed a
+ *  reminder out for good). */
 export function placeToast(list: ToastLike[], max = 2): { slot: number; drop: number | null } {
 	const taken = new Set(list.map((t) => t.slot));
 	for (let slot = 0; slot < max; slot++) if (!taken.has(slot)) return { slot, drop: null };
-	const out = list.find((t) => !t.sticky) ?? list[0];
+	const out = list.find((t) => !t.keep && !t.sticky) ?? list.find((t) => !t.keep) ?? list.find((t) => !t.sticky) ?? list[0];
 	return { slot: out.slot ?? 0, drop: out.id };
+}
+
+/** Where pressing a toast's link takes it down: at once, or for a kept toast (a reminder's Open)
+ *  only once the page has moved to this path (round 3, ux #4: "Keep editing" on a half-logged
+ *  outcome stopped the move and the reminder was gone for good). */
+export function closeOnLink(t: Pick<ToastLike, 'keep' | 'link'>, base: string): { now: true } | { now: false; path: string } {
+	if (!t.keep || !t.link) return { now: true };
+	return { now: false, path: new URL(t.link.href, base).pathname };
+}
+
+/** The call-back reminders to take down (round 3, sdr #6): every kept toast whose lead is no
+ *  longer one to remind about (`due`: the lead ids of the timed call-backs still to make), and,
+ *  when a new reminder comes (`incoming`), the older ones, so a newer reminder replaces an older
+ *  one instead of both holding the two places. */
+export function staleReminders(list: ToastLike[], due: ReadonlySet<string>, incoming = false): number[] {
+	const lead = (t: ToastLike) => /\/sales\/people\/([^/?#]+)/.exec(t.link?.href ?? '')?.[1] ?? null;
+	return list.filter((t) => t.keep).filter((t) => incoming || !due.has(lead(t) ?? '')).map((t) => t.id);
 }
 
 /** How long it stays: 8 s with Undo, 4 s without; an error stays until closed (0). */

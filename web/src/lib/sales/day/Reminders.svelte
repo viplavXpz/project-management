@@ -6,11 +6,16 @@
 	 * round 2, no. 10). The browser notification, which can show on a locked screen, keeps the
 	 * words without the name. The day is fetched when the area opens and again on a `sales_today`
 	 * live hint; the timer only compares clock times, it never asks the server.
+	 *
+	 * Round 3 (sdr #6): a reminder goes once its lead is called (worked) or leaves the timed
+	 * call-backs, read on that hint; one reminder shows at a time (a newer one replaces it), and a
+	 * save's toast never pushes it out (`placeToast`).
 	 */
 	import { browser } from '$app/env';
 	import { api } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { dismiss, toast, toasts } from '$lib/ui/toast.svelte';
+	import { staleReminders } from '$lib/ui/toast-rules';
 	import { repZone, zoneFromToday } from '../rep-zone';
 	import { due, reminderKey, REMINDER_TEXT, type Timed } from './reminders';
 	import type { Today } from './types';
@@ -26,9 +31,11 @@
 			const today = (await res.json()) as Today & { time_zone?: string | null };
 			// The rep's own zone, from their day settings (read once here for the whole app).
 			repZone.set(zoneFromToday(today));
+			// A call-back already called (worked for now) is not reminded about, and its reminder goes.
 			timed = today.sections
 				.filter((s) => s.key === 'timed')
-				.flatMap((s) => s.items.map((i) => ({ person_id: i.person_id, due_at: i.due_at ?? null, name: i.name })));
+				.flatMap((s) => s.items.filter((i) => !i.worked).map((i) => ({ person_id: i.person_id, due_at: i.due_at ?? null, name: i.name })));
+			for (const id of staleReminders(toasts, new Set(timed.map((t) => t.person_id)))) dismiss(id);
 			check();
 		} catch {
 			// Offline for a moment: the next hint or page load tries again.
@@ -38,6 +45,8 @@
 	function check() {
 		for (const item of due(timed, new Date(), shown)) {
 			shown.add(reminderKey(item));
+			// One reminder at a time: the newer replaces the older.
+			for (const id of staleReminders(toasts, new Set(), true)) dismiss(id);
 			toast(item.name ? `${REMINDER_TEXT}: ${item.name}` : REMINDER_TEXT, {
 				tone: 'warning',
 				ms: 0,

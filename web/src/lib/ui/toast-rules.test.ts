@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findRepeat, placeToast, staleOkIds, toastCorner, toastLift, toastMs, toastText, toastShift } from './toast-rules';
+import { closeOnLink, findRepeat, placeToast, staleOkIds, staleReminders, toastCorner, toastLift, toastMs, toastText, toastShift } from './toast-rules';
 
 describe('toast_rules', () => {
 	const list = [
@@ -93,5 +93,31 @@ describe('toastShift (UI round 2, no. 10)', () => {
 	});
 	it('never runs past the window\'s right edge', () => {
 		expect(toastShift(column, [{ left: 256, right: 900, top: 560, bottom: 752 }], 1100)).toBe(1100 - 8 - 1003);
+	});
+});
+
+describe('call-back reminders (round 3, sdr #6)', () => {
+	const reminder = (id: number, slot: number, lead: string) => ({ id, slot, sticky: true, keep: true, text: `Call-back in 5 minutes: ${lead}`, tone: 'warning' as const, link: { href: `/sales/people/${lead}` } });
+	const saved = (id: number, slot: number) => ({ id, slot, text: 'Call saved', tone: 'ok' as const });
+	it('a save toast never pushes a reminder out', () => {
+		// A reminder and a save toast: the next save pushes the save toast out, not the reminder.
+		expect(placeToast([reminder(1, 0, 'a'), saved(2, 1)])).toEqual({ slot: 1, drop: 2 });
+		expect(placeToast([saved(2, 1), reminder(1, 0, 'a')])).toEqual({ slot: 1, drop: 2 });
+		// A sticky error that is not a reminder goes before a reminder too.
+		expect(placeToast([reminder(1, 0, 'a'), { id: 3, slot: 1, sticky: true, text: 'Failed', tone: 'error' as const }])).toEqual({ slot: 1, drop: 3 });
+		// Only reminders up: the oldest makes room.
+		expect(placeToast([reminder(1, 0, 'a'), reminder(2, 1, 'b')])).toEqual({ slot: 0, drop: 1 });
+	});
+	it("a reminder's Open takes it down only once the page has moved (ux #4)", () => {
+		expect(closeOnLink(reminder(1, 0, 'a'), 'https://studio.test/sales/today')).toEqual({ now: false, path: '/sales/people/a' });
+		expect(closeOnLink({ link: { href: '/companies/c1' } }, 'https://studio.test/')).toEqual({ now: true });
+		expect(closeOnLink({ keep: true }, 'https://studio.test/')).toEqual({ now: true });
+	});
+	it('a reminder goes once its lead was called or left the timed call-backs, and a newer one replaces it', () => {
+		const list = [reminder(1, 0, 'a'), saved(2, 1), reminder(3, 1, 'b')];
+		expect(staleReminders(list, new Set(['a', 'b']))).toEqual([]);
+		expect(staleReminders(list, new Set(['b']))).toEqual([1]);
+		expect(staleReminders(list, new Set())).toEqual([1, 3]);
+		expect(staleReminders(list, new Set(['a', 'b']), true)).toEqual([1, 3]);
 	});
 });
