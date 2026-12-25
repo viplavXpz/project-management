@@ -4,7 +4,9 @@
 	inviting someone behind a button. Sections the reader may not see are not there.
 -->
 <script lang="ts">
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
+	import { projectCaps } from '$lib/project/versions';
 	import type { ContactView, PeopleStudio, StudioProjectPerson } from '$lib/project/types';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -46,6 +48,14 @@
 	const tags = (p: StudioProjectPerson) =>
 		[p.role_name, p.creator ? 'made this project' : '', p.contact ? 'the client’s contact' : ''].filter(Boolean).join(', ');
 	const members = $derived((studioPeople ?? []).some((p) => !p.reaches_all));
+	/**
+	 * Audit round 3, 3.3: taking the creator or the contact off the project takes over who leads it, so only
+	 * someone who leads it (the project's `version.share`) or manages people may (the server's rule).
+	 */
+	const leadOk = $derived(
+		projectCaps(page.data.me ?? null, projectId).has('version.share') || !!page.data.me?.studio_caps?.includes('users.manage')
+	);
+	const removable = (p: StudioProjectPerson) => !p.reaches_all && (leadOk || !(p.creator || p.contact));
 
 	const mutator = useMutator();
 	let listMessage = $state('');
@@ -79,7 +89,7 @@
 				{#each studioPeople as p (p.user_id)}
 					<li data-testid="studio-person">
 						<div class="who"><strong>{p.name}</strong><span class="small">{tags(p)}{#if p.is_freelancer && !/freelancer/i.test(p.role_name)}, freelancer{/if}</span></div>
-						{#if !p.reaches_all}
+						{#if removable(p)}
 							<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
 						{/if}
 					</li>
