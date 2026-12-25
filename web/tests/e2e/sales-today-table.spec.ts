@@ -212,8 +212,10 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	await page.getByTestId('call-main').click().catch(() => {});
 	await toTodayInTheApp(page, a.id);
 	const banner = page.getByTestId('outcome-waiting');
-	await expect(banner).toContainText('Wrap up the last call first');
-	await expect(banner.getByTestId('waiting-open')).toHaveAttribute('href', new RegExp(`/sales/people/${a.id}\\?queue=today$`));
+	// One sentence, and the header's one way to the call (round 3, ui #23).
+	await expect(banner).toHaveText(/has no outcome yet\. Save it before the next call\.$/);
+	await expect(banner.getByRole('link')).toHaveCount(0);
+	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}`);
 	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${b.id}"]`) });
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-disabled', 'true');
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-describedby', 'outcome-waiting');
@@ -224,7 +226,7 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	expect(btn.x + btn.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
 });
 
-test('on a phone, while an outcome waits, its line with "Open <name>" shows once above the list, in view', async ({ page }) => {
+test('on a phone, while an outcome waits, its line shows once above the list, in view, with Open the outcome', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signInAs(page, f.rep_a.email);
 	await page.route('tel:*', (r) => r.abort());
@@ -236,7 +238,8 @@ test('on a phone, while an outcome waits, its line with "Open <name>" shows once
 	const line = page.getByTestId('outcome-waiting');
 	await expect(line).toHaveCount(1);
 	await expect(line).toBeInViewport();
-	await expect(line.getByTestId('waiting-open')).toHaveAttribute('href', new RegExp(`/sales/people/${a.id}\\?queue=today$`));
+	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}`);
+	await expect(page.getByTestId('open-outcome')).toBeInViewport();
 	// The round Call is hidden on the other rows (the line above says why); the waiting lead keeps its own.
 	const other = f.people.filter((p) => p.owner_id === f.rep_a.id).find((p) => p.id !== a.id)!;
 	await expect(page.locator('[data-testid^="today-row"]', { has: page.locator(`a[href*="${other.id}"]`) }).getByTestId('row-call')).toHaveCount(0);

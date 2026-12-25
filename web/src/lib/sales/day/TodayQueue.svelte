@@ -95,12 +95,14 @@
 		today: () => repZone.today()
 	});
 	const plain = untrack(() => todayColumns(ctx, () => localTime(zone)));
-	// The cells People draws for Status, Owner, Company, Numbers and Next action.
+	// The cells People draws for Status, Owner, Company, Numbers and Next action. The name takes the
+	// table's spare width, not Company: the line under the name (why the lead is listed) was cut
+	// while Company had room (round 3, ui #73).
 	const drawn = $derived<Record<string, Partial<ColumnDef<TodayRow>>>>({
-		name: { cell: nameCell },
+		name: { cell: nameCell, grow: true },
 		status: { cell: statusCell, editor: statusEditor },
 		owner: { editor: ownerEditor },
-		company: { editor: companyEditor },
+		company: { editor: companyEditor, grow: false },
 		main_number: { editor: numbersEditor },
 		follow_up: { editor: followUpEditor }
 	});

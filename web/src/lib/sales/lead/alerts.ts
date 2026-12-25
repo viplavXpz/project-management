@@ -42,7 +42,8 @@ export function alertLeads(a: Alert): { href: string; text: string }[] {
 	if (a.kind !== 'qualified_unanswered') return [];
 	return (a.leads ?? []).map((l) => ({
 		href: `/sales/people/${l.person_id}`,
-		text: l.rep_name ? `${l.name} (${l.rep_name})` : `${l.name} (nobody's)`
+		// An owner who is no longer a rep is named as such, not as nobody's (round 3, ux #8).
+		text: l.rep_name ? `${l.name} (${l.rep_name})` : l.rep_id ? `${l.name} (former rep)` : `${l.name} (nobody's)`
 	}));
 }
 
