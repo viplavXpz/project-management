@@ -11,8 +11,10 @@
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{plan, summary_text};
-use domain::sales::ids::SalesPersonId;
-use domain::sales::status::{SetStatus, StatusError, apply_status, plain_change};
+use domain::sales::ids::{SalesCallId, SalesPersonId};
+use domain::sales::status::{
+    Lane, SetStatus, StatusError, apply_status, counts_tries, missed_call_back, plain_change,
+};
 use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -282,7 +284,10 @@ pub struct ChangeOutcome {
 }
 
 /// Change your latest outcome in place (same entry, same time): the lead is put back as it was
-/// before it, then the new choice is applied as a fresh outcome would.
+/// before it, then the new choice is applied as a fresh outcome would, by the wrap-up's own rules
+/// (data #7, round 3): a miss on a lead nobody had reached counts its try and keeps the count
+/// whatever status follows (B1), "Call back on…" after such a miss keeps it at No response (B9),
+/// and a call changed into a second miss of the half-day is not counted again (D11).
 pub async fn change_outcome(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -313,7 +318,8 @@ pub async fn change_outcome(
     // changed to No answer with none, the wrap-up's own rule (NR from a fresh lead, else no
     // change); otherwise the status the outcome set.
     let req: Option<SetStatus> = match (&ch.status, is_call && !connected) {
-        (Some(s), _) => Some(s.clone()),
+        (Some(s), true) => Some(missed_call_back(&before.status, false, s).unwrap_or(s.clone())),
+        (Some(s), false) => Some(s.clone()),
         (None, true) => {
             plan(
                 &before.status,
@@ -344,7 +350,11 @@ pub async fn change_outcome(
                 .ok_or(StatusError::UnknownStatus)?;
             plain_change(&before.status, &req.code)?;
             let req = with_reason(&before.status, &def, req)?;
-            let w = apply_status(&def, &req)?;
+            let mut w = apply_status(&def, &req)?;
+            // A miss on a lead nobody had reached keeps its count (B1), as in the wrap-up.
+            if is_call && !connected && counts_tries(&before.status) && w.lane != Lane::Closed {
+                w.reset_retry = false;
+            }
             // A status chosen in the change: Mail brochure and Meeting scheduled need the client's
             // email, and an email typed with it is saved (owner's decision, 23 Dec).
             if ch.status.is_some() {
@@ -397,9 +407,23 @@ pub async fn change_outcome(
         data["handed_on"] = json!(true);
     }
     let summary = if is_call {
-        // The try is counted again on the lead as it was: a change to No answer counts it, a
-        // change to Answered does not.
-        let outcome = day::record_attempt(conn, studio, person, connected, now).await?;
+        // The try is counted again on the lead as it was, judged on the status before the call
+        // (B1): a change to No answer counts it, a change to Answered does not.
+        let outcome = day::record_call(
+            conn,
+            studio,
+            person,
+            day::CallOutcome {
+                connected,
+                before: &before.status,
+                closed: w
+                    .as_ref()
+                    .is_some_and(|w| w.lane == Lane::Closed && w.code != before.status),
+                dated: w.as_ref().is_some_and(|w| w.follow_up_on.is_some()),
+            },
+            now,
+        )
+        .await?;
         data["connected"] = json!(connected);
         data["attempt"] = json!(outcome.tries);
         if let Some(call) = e.ref_id {
@@ -414,6 +438,16 @@ pub async fn change_outcome(
             .bind(connected)
             .execute(&mut *conn)
             .await?;
+            // Now a miss: not counted again when the half-day already has one (D11).
+            if !connected && e.data["connected"].as_bool() == Some(true) {
+                let started: DateTime<Utc> =
+                    sqlx::query_scalar("select started_at from app.sales_calls where id = $1")
+                        .bind(call)
+                        .fetch_one(&mut *conn)
+                        .await?;
+                super::wrapup::uncount_repeat(conn, actor, person, SalesCallId(call), started)
+                    .await?;
+            }
         }
         if outcome.parked || outcome.moving_on {
             data["handed_on"] = json!(true);

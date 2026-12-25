@@ -1749,7 +1749,7 @@ async fn delete_phone(
     params(("id" = Uuid, Path)),
     request_body = SetStatus,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB)"))
 )]
 async fn set_status(
     State(state): State<AppState>,

@@ -564,7 +564,7 @@ async fn two_phone_calls_with_new_keys_are_both_saved(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn call_back_on_a_date_from_the_no_answer_form_sets_cb(pool: PgPool) {
+async fn call_back_on_a_date_from_the_no_answer_form_keeps_an_untouched_lead_at_nr(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_of(
         &h,
@@ -584,10 +584,36 @@ async fn call_back_on_a_date_from_the_no_answer_form_sets_cb(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    let (status, _, follow, entries, _) = state(&h, p).await;
+    // Nobody has reached the lead: it stays at No response with the day, and the try counts (B9,
+    // the owner, 25 Dec).
+    let (status, tries, follow, entries, _) = state(&h, p).await;
     assert_eq!(
-        (status.as_str(), follow.as_deref(), entries),
-        ("CB", Some("2026-12-03"), 1)
+        (status.as_str(), tries, follow.as_deref(), entries),
+        ("NR", 1, Some("2026-12-03"), 1)
+    );
+    // A lead someone has reached gets the call-back it asked for.
+    let reached = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Kestrel",
+        "Meera Pillai",
+        "DC",
+        "+919876501288",
+    )
+    .await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        reached,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (status, tries, follow, _, _) = state(&h, reached).await;
+    assert_eq!(
+        (status.as_str(), tries, follow.as_deref()),
+        ("CB", 0, Some("2026-12-03"))
     );
     // Without the date nothing is saved.
     let q = person_of(
@@ -940,14 +966,18 @@ async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    // Said to be unanswered after an answered one, on the lead now qualified: no second call, and
+    // the status stays (sdr #1, round 3).
     by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
-    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(retry(&h, p).await, (0, false, false));
     assert_eq!(call_rows(&h, p).await.len(), 2);
-    // Half an hour on it is another call, but not another try the same half-day (D11, 23 Dec).
+    assert_eq!(state(&h, p).await.0, "DC");
+    // Half an hour on it is another call, unanswered, and still no try on a qualified lead.
     h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
     by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
-    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(retry(&h, p).await, (0, false, false));
     assert_eq!(call_rows(&h, p).await.len(), 3);
+    assert_eq!(state(&h, p).await.0, "DC");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

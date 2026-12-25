@@ -842,12 +842,14 @@ pub async fn patch_person(
             .push_bind(if new_on.is_some() { new_time } else { None });
         // A new next action cancels the old retry (sdr #11, 23 Dec): it is what happens next. Only
         // a new day or time does (data #4): the dialog sends the date with every change of the
-        // action or "waiting for". The count of tries stays (B1, the owner, 24 Dec).
+        // action or "waiting for". The count of tries stays (B1, the owner, 24 Dec), and a parked
+        // lead comes out of Parked, so the day brings it back to Today; its next miss parks it
+        // again (data #5, round 3).
         let new_time_kept = if new_on.is_some() { new_time } else { None };
         if new_on.is_some()
             && (new_on, new_time_kept) != (before.follow_up_on, before.follow_up_time)
         {
-            q.push(", next_try_at = null");
+            q.push(", next_try_at = null, parked_at = null");
         }
     }
     // The next action goes with the follow-up: set with it, and cleared with a cleared date.
@@ -1159,11 +1161,13 @@ pub async fn set_follow_up(
     }
     sqlx::query(
         // A cleared date clears its next action too (CRM feedback, 14 Dec); a date set cancels
-        // the old retry (sdr #11, 23 Dec) and keeps the count of tries (B1, the owner, 24 Dec).
+        // the old retry (sdr #11, 23 Dec), keeps the count of tries (B1, the owner, 24 Dec) and
+        // takes the lead out of Parked (data #5, round 3).
         "update app.sales_people set follow_up_on = $2, follow_up_time = $3, updated_at = $4, \
            follow_up_action = case when $2::date is null then null else follow_up_action end, \
            waiting_for = case when $2::date is null then null else waiting_for end, \
-           next_try_at = case when $2::date is null then next_try_at end \
+           next_try_at = case when $2::date is null then next_try_at end, \
+           parked_at = case when $2::date is null then parked_at end \
          where id = $1",
     )
     .bind(person.as_uuid())

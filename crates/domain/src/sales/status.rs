@@ -127,6 +127,16 @@ pub struct SetStatus {
     /// edit; blank is none. Only a change of one lead uses it (never a bulk change).
     #[serde(default)]
     pub email: Option<String>,
+    /// "Later today" on an outcome logged by hand (only `POST /api/sales/people/{id}/status`
+    /// reads it): the code must be CB, and the server sets the call-back's day and time by the
+    /// studio's setting, its hours and the rep's working days (sdr #5, round 3).
+    #[serde(default)]
+    pub later_today: bool,
+    /// Sent by Log outcome (the outcome form; only `POST /api/sales/people/{id}/status` reads
+    /// it): an answered outcome that keeps the status still answers the lead's waiting reply (B11,
+    /// the owner, 25 Dec). The table's status cell and Set next action do not send it.
+    #[serde(default)]
+    pub log_outcome: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -223,16 +233,19 @@ pub fn is_no_answer(code: &str) -> bool {
 
 /// Rules of design §6.2: a follow-up date is kept only when `needs_follow_up` (and is then
 /// required); a meeting-lane status needs `meeting_at`; a closed lane clears follow-up and retry.
+/// An open no-answer status (NR) keeps a date when one is sent (B9, the owner, 25 Dec: a lead
+/// nobody has reached stays at No response with the day the rep will try again).
 pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, StatusError> {
     if def.code != req.code {
         return Err(StatusError::UnknownStatus);
     }
     let closed = def.lane == Lane::Closed;
     let waiting_for = clean_waiting_for(req.waiting_for.as_deref())?;
+    let dated_miss = !closed && is_no_answer(&def.code) && req.follow_up_on.is_some();
     // The next action (the owner's rule, 14 Dec): a status that needs a follow-up sets it; one
     // that needs none keeps the lead's by default, a closed one removes it by default.
     let (follow_up_on, follow_up_time, follow_up_action, waiting_for, keep_follow_up) =
-        if def.needs_follow_up && !closed {
+        if (def.needs_follow_up && !closed) || dated_miss {
             let Some(day) = req.follow_up_on else {
                 return Err(StatusError::FollowUpDateRequired);
             };
@@ -280,6 +293,18 @@ pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, Sta
 /// at UNKNOWN, NR or FU. Not NC: it is closed (the owner, 23 Dec), and NR would reopen it.
 pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "FU")
+}
+
+/// "Call back on…" after an unanswered call to a lead nobody has reached (UNKNOWN, FU, NR): the
+/// lead stays at No response with that day (B9, the owner, 25 Dec), so its try counts and it still
+/// parks when its tries run out; a lead someone has reached keeps the call-back. `None` when the
+/// request stands as sent.
+pub fn missed_call_back(before: &str, connected: bool, req: &SetStatus) -> Option<SetStatus> {
+    (!connected && may_auto_no_response(before) && req.code == "CB" && req.follow_up_on.is_some())
+        .then(|| SetStatus {
+            code: NO_RESPONSE.into(),
+            ..req.clone()
+        })
 }
 
 /// The untouched statuses (sdr #1, the owner, 23 Dec): a lead nobody has qualified yet, or one
@@ -479,6 +504,71 @@ mod tests {
 
     fn day(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
+    }
+
+    #[test]
+    fn no_response_keeps_a_date_when_one_is_sent_and_needs_none() {
+        let nr = def("NR", Lane::Working, false);
+        let dated = SetStatus {
+            code: "NR".into(),
+            follow_up_on: Some(day(8)),
+            follow_up_time: Some(NaiveTime::from_hms_opt(16, 0, 0).unwrap()),
+            ..Default::default()
+        };
+        let w = apply_status(&nr, &dated).unwrap();
+        assert_eq!(w.follow_up_on, Some(day(8)));
+        assert_eq!(w.follow_up_time, NaiveTime::from_hms_opt(16, 0, 0));
+        assert_eq!(w.follow_up_action, Some(FollowUpAction::Call));
+        assert!(!w.keep_follow_up && !w.reset_retry);
+        // Without a date it is the plain No response, keeping the next action.
+        let plain = SetStatus {
+            code: "NR".into(),
+            ..Default::default()
+        };
+        let w = apply_status(&nr, &plain).unwrap();
+        assert_eq!(w.follow_up_on, None);
+        assert!(w.keep_follow_up);
+        // A closed no-answer status (Not contactable) never keeps one.
+        let nc = SetStatus {
+            code: "NC".into(),
+            follow_up_on: Some(day(8)),
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_status(&def("NC", Lane::Closed, false), &nc)
+                .unwrap()
+                .follow_up_on,
+            None
+        );
+    }
+
+    #[test]
+    fn call_back_after_a_miss_keeps_a_lead_nobody_reached_at_no_response() {
+        let cb = SetStatus {
+            code: "CB".into(),
+            follow_up_on: Some(day(8)),
+            follow_up_time: NaiveTime::from_hms_opt(11, 0, 0),
+            ..Default::default()
+        };
+        for before in ["UNKNOWN", "FU", "NR"] {
+            let kept = missed_call_back(before, false, &cb).expect(before);
+            assert_eq!(kept.code, "NR", "{before}");
+            assert_eq!(
+                (kept.follow_up_on, kept.follow_up_time),
+                (cb.follow_up_on, cb.follow_up_time)
+            );
+        }
+        // Someone reached the lead, or the call was answered, or it is closed: as sent.
+        assert_eq!(missed_call_back("DC", false, &cb), None);
+        assert_eq!(missed_call_back("CB", false, &cb), None);
+        assert_eq!(missed_call_back("NC", false, &cb), None);
+        assert_eq!(missed_call_back("FU", true, &cb), None);
+        // Another status after a miss is not a call-back.
+        let mb = SetStatus {
+            code: "MB".into(),
+            ..cb.clone()
+        };
+        assert_eq!(missed_call_back("FU", false, &mb), None);
     }
 
     #[test]

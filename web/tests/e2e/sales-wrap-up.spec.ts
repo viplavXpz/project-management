@@ -207,7 +207,7 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 });
 
-test('a call back from the no answer form sets Call back', async ({ page }) => {
+test('a call back from the no answer form keeps a lead nobody has reached at No response, with the day', async ({ page }) => {
 	const p = mineAt(3);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -218,10 +218,13 @@ test('a call back from the no answer form sets Call back', async ({ page }) => {
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await saveAndBack(page, p.id);
-	// The miss is try 1: nobody had reached the lead before the call, so it counts whatever the rep
-	// then sets, and the call-back keeps the count (B1, the owner, 24 Dec).
+	// The miss is try 1: nobody had reached the lead before the call, so it counts (B1, the owner,
+	// 24 Dec), and the lead stays at No response with the day the rep picked (B9, 25 Dec).
 	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toBeVisible();
-	await expect(page.getByTestId('next-step')).toContainText('Call back');
+	await expect(page.getByTestId('next-step')).toContainText(/Try 2 of \d+, due /);
+	const saved = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { status: string; follow_up_on: string | null };
+	expect(saved.status).toBe('NR');
+	expect(saved.follow_up_on).not.toBeNull();
 });
 
 test('an outcome can be logged by hand, without a call', async ({ page }) => {

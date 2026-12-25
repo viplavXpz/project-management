@@ -53,7 +53,9 @@ pub struct CallOutcome<'a> {
     /// The outcome closed the lead: there is nothing left to try.
     pub closed: bool,
     /// The outcome set a next-action date (a call-back): that is what happens next, so the miss
-    /// counts but no retry is planned (the count is kept; it still parks when it runs out).
+    /// counts but no retry is planned (the count is kept; it still parks when this miss runs its
+    /// tries out, B9). A lead already parked comes out of Parked with it (data #5, round 3): the
+    /// day the rep set brings it back to Today, and its next miss parks it again.
     pub dated: bool,
 }
 
@@ -70,8 +72,9 @@ pub struct CallOutcome<'a> {
 /// (`last_try_at`) but leaves its tries, retry and park as they are, so it never leaves its rep;
 /// the team board tells the sales manager when its calls keep going unanswered. And at most one
 /// try counts per lead per half-day (D11): a second miss in the same morning or afternoon on the
-/// person's clock is recorded the same way. The status read is the one the lead has now:
-/// [`record_call`] judges by the status before the call.
+/// person's clock is recorded the same way. A miss that is no try never leaves a qualified lead
+/// parked or with a retry date (data #2 and #5, round 3). The status read is the one the lead has
+/// now: [`record_call`] judges by the status before the call.
 pub async fn record_attempt(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -119,18 +122,21 @@ async fn attempt(
     let zone = zone_or_default(zone.as_deref(), country.as_deref());
     // Whether the miss is a try: judged on the status before the call when the caller knows it.
     let (counts, untouched_now, dated) = match call {
-        None => (counts_tries(&status), true, false),
+        None => (counts_tries(&status), counts_tries(&status), false),
         Some(c) => (
             counts_tries(c.before) && !c.closed,
             counts_tries(&status),
             c.dated,
         ),
     };
-    // A miss that is not a try: the call is on record, the retry state stays.
+    // A miss that is not a try: the call is on record and the count stays. A lead someone has
+    // qualified keeps no retry and is never parked (nothing would ever move it on), and a day the
+    // outcome set is what happens next.
+    let kept = untouched_now && !dated;
     let not_a_try = || AttemptOutcome {
         tries,
-        next_try_at,
-        parked: parked_at.is_some(),
+        next_try_at: next_try_at.filter(|_| kept),
+        parked: parked_at.is_some() && kept,
         moving_on: false,
     };
     let outcome = if connected {
@@ -155,10 +161,11 @@ async fn attempt(
                 moving_on: false,
             }
         } else if parked_at.is_some() {
+            // Out of Parked when the rep set a day to try again (data #5).
             AttemptOutcome {
                 tries: tries_after,
                 next_try_at: None,
-                parked: true,
+                parked: !dated,
                 moving_on: false,
             }
         } else {
