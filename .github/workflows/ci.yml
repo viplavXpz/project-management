@@ -251,6 +251,12 @@ jobs:
         run: |
           cargo run --locked -q -p api --bin bootstrap -- \
             --studio-name "CI studio" --admin-email admin@example.com --admin-name "CI Admin"
+      # The SQL the release and its operator run by hand (deploy/sql), on the upgraded schema.
+      - name: Release SQL runs on the upgraded schema
+        run: |
+          for f in deploy/sql/*.sql; do
+            psql "postgres://postgres:postgres_dev@127.0.0.1:5544/xperienz" -v ON_ERROR_STOP=1 -qtA -f "$f"
+          done
 
   web:
     if: ${{ !inputs.e2e_only && !inputs.rust_only }}

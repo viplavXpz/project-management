@@ -23,10 +23,11 @@ backup_secret="BKSECRET-$RANDOM-do-not-print"
 new_dir() {
 	local d
 	d="$(mktemp -d)"
-	mkdir -p "$d/lib" "$d/backup" "$d/rollback"
+	mkdir -p "$d/lib" "$d/backup" "$d/rollback" "$d/sql"
 	cp "$deploy_src/release.sh" "$deploy_src/rollback.sh" "$d/"
 	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$deploy_src/lib/delay-history.sh" "$d/lib/"
 	cp "$deploy_src/rollback/"*.sql "$d/rollback/"
+	cp "$deploy_src/sql/"*.sql "$d/sql/"
 	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
 	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
 	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
@@ -982,6 +983,41 @@ case_db_ahead() {
 	pass $name
 }
 
+# --- round 3, 6.3: a migration that fails part way leaves a database that may be ahead ----------
+case_failed_migrate_db_ahead() {
+	local d name=a_failed_migration_marks_the_database_as_ahead
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "a failed migration was no failure"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" || { fail $name "not written: $(grep AHEAD "$d/.env")"; return; }
+	grep -qF 'Start single services with `--no-deps`; fix the cause and run the release again.' <<<"$out" ||
+		{ fail $name "the operator is not told: $out"; return; }
+	# A failure before the migration says nothing of the kind.
+	d="$(new_dir)"
+	FAKE_FAIL="pull " run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "a failed pull was no failure"; return; }
+	if grep -q "AHEAD" "$d/.env" || grep -qF -- "--no-deps" <<<"$out"; then fail $name "marked before the migration: $out"; return; fi
+	pass $name
+}
+
+# --- round 3, 6.4: 0144's UPDATE runs again once the new api serves -----------------------------
+case_retag_bulk() {
+	local d name=release_tags_the_bulk_changes_made_during_the_deploy retag api
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	retag="$(line_of 'task=retag-bulk')"
+	api="$(line_of 'up -d --no-deps api')"
+	((api > 0 && retag > api)) || { fail $name "api $api, retag $retag"; return; }
+	# It fails: the release stands, loudly.
+	d="$(new_dir)"
+	FAKE_FAIL="task=retag-bulk" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed retag failed the release: $out"; return; }
+	grep -qF "WARNING: the bulk status changes" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -q " tag=abc123 .*action=release$" "$d/releases.log" || { fail $name "release not recorded"; return; }
+	pass $name
+}
+
 # --- round 2, 6.3: a pre-release dump is not reported as the nightly backup -----------------------
 case_local_dump_not_recorded() {
 	local d name=local_dump_is_not_a_backup_run
@@ -1028,6 +1064,8 @@ case_restore_future
 case_backup_secret
 case_caddyfile
 case_migrate_lock_retry
+case_failed_migrate_db_ahead
+case_retag_bulk
 case_db_ahead
 case_local_dump_not_recorded
 

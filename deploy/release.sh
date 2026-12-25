@@ -23,12 +23,14 @@
 #      did not get it (exit 75) is run again, up to 3 times, 10 s apart;
 #   6. replace api, wait until healthy; put back the history rows a rollback over migration 0128 set
 #      aside (lib/delay-history.sh), if there are any; then the notifier, web, the workers, render and watchdog;
+#      then tag the bulk status changes the old api made during the deploy (sql/retag-bulk-entries.sql);
 #   7. recreate Caddy when the Caddyfile it runs is not deploy/Caddyfile (a single-file mount
 #      keeps the old file after `git pull`), then check https://$APP_HOST/api/health/ready through it;
 #   8. record `action=release` in deploy/releases.log, and XP_IMAGE_TAG=<tag> and
 #      XP_MIGRATE_DB_AHEAD=0 in deploy/.env (the release this server runs: restore.sh, drill.sh and
-#      `xp up -d` use it). After a failure past the migration it writes XP_MIGRATE_DB_AHEAD=1:
-#      the database is then ahead of the release in deploy/.env;
+#      `xp up -d` use it). After a failure once the migration has started (also a migration that
+#      failed part way) it writes XP_MIGRATE_DB_AHEAD=1: the database may then be ahead of the
+#      release in deploy/.env;
 #   9. remove the images of every older release: only this one and the previous one stay (disk).
 # Migrations follow the expand-contract rule, so the previous release keeps working on the new
 # schema and a rollback never needs a database restore (docs/operations/deploy.md).
@@ -91,15 +93,16 @@ on_exit() {
 	local status=$?
 	if [[ $status -ne 0 ]]; then
 		echo "release $tag FAILED (exit $status) $stage." >&2
-		if [[ "$stage" == "after the migration" ]]; then
-			# deploy/.env still names the previous release, and the database is ahead of it.
+		if [[ "$stage" != "before the migration" && "$stage" != "(finished)" ]]; then
+			# deploy/.env still names the previous release, and the database is (or, after a migration
+			# that failed part way, may be) ahead of it.
 			persist_db_ahead 1 || true
 		fi
 		if [[ "$stage" == "after the migration" && "$previous" != "none" ]]; then
 			echo "The database is already migrated; the previous release works on it (expand-contract)." >&2
 			echo "Roll back with:  deploy/rollback.sh $previous" >&2
 			echo "Messages wait until the notifier runs again (the rollback or the next release starts it)." >&2
-		elif [[ "$stage" == "before the migration" ]]; then
+		elif [[ "$stage" == "before the migration" || "$stage" == "during the migration" ]]; then
 			# The container that was stopped, with the release it had. Not `compose start`: that wants a
 			# migrate container too, which no release leaves behind.
 			if [[ -n "$notifier_id" ]]; then
@@ -107,6 +110,10 @@ on_exit() {
 					echo "The notifier did not start again, so no messages go out. Type:  docker start $notifier_id" >&2
 			fi
 			echo "Nothing running was touched." >&2
+			if [[ "$stage" == "during the migration" ]]; then
+				echo "Some of this release's migrations may have been applied." >&2
+				echo "Start single services with \`--no-deps\`; fix the cause and run the release again." >&2
+			fi
 		fi
 	fi
 }
@@ -147,6 +154,7 @@ if [[ -n "$notifier_id" ]]; then "${compose[@]}" stop notifier; fi
 # Round 2, 6.5: exit 75 is a lock the migration did not get within its 3 s; that migration was
 # rolled back whole, so running it again is safe.
 migrate_try=1
+stage="during the migration"
 until "${compose[@]}" run --rm --no-deps migrate; do
 	migrate_status=$?
 	if ((migrate_status != 75 || migrate_try >= 3)); then exit "$migrate_status"; fi
@@ -169,6 +177,14 @@ after_api_roll() {
 }
 
 roll_services
+
+# 0144, part 1, once more: the old api served between the migration and its replacement, and its
+# bulk status changes carry no `bulk` mark. A failure does not fail a release that is serving.
+"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -v task=retag-bulk -qtA \
+	-f - <"$here/sql/retag-bulk-entries.sql" || {
+	echo "WARNING: the bulk status changes made during the release are not tagged yet and count as calls. Run by hand:" >&2
+	echo "         xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/retag-bulk-entries.sql" >&2
+}
 
 printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
 persist_tag "$tag"
