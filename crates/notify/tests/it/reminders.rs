@@ -931,3 +931,98 @@ async fn the_evening_before_a_monday_is_sunday_evening(pool: PgPool) {
         "Last day tomorrow, Mon 7 Dec (your time): review Lighting"
     );
 }
+
+/// IST at `h:m` on `day` of `month`, 2026.
+fn ist_on(month: u32, day: u32, h: u32, m: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, month, day, h, m, 0).unwrap() - Duration::minutes(330)
+}
+
+/// D15 and B5 far west (round 3, 9.8): in Honolulu the evening before is already the due day in
+/// IST (18:00 HST on Thu 3 Dec is 09:30 IST on Fri 4 Dec). The client still gets that evening's
+/// message, and only that one: not Thursday morning's "due tomorrow", and not the due day's
+/// reminder written by Friday's scan at that same moment.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn far_west_the_evening_before_falls_on_the_ist_due_day(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "Pacific/Honolulu").await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
+    let thu = ist(3, 9, 31);
+    scan(&w, thu).await;
+    fanout(&w, thu).await;
+    let morning: Vec<serde_json::Value> = sqlx::query_scalar(
+        "select data -> 'to' from app.notify_outbox where source = 'scan' and action = 'reminder' \
+         and data ->> 'step' = 'day_before'",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(morning, vec![serde_json::json!([w.lou])]);
+    // Thu 3 Dec, 18:00 in Honolulu (UTC-10) = Fri 4 Dec, 04:00 UTC = 09:30 IST.
+    let evening = Utc.with_ymd_and_hms(2026, 12, 4, 4, 0, 0).unwrap();
+    assert_eq!(evening, ist(4, 9, 30));
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == evening), "{riya:?}");
+
+    // Friday's scan runs at that very moment: the due day's reminder is Lou's only.
+    scan(&w, evening).await;
+    fanout(&w, evening).await;
+    let due: Vec<serde_json::Value> = sqlx::query_scalar(
+        "select data -> 'to' from app.notify_outbox where source = 'scan' and action = 'reminder' \
+         and data ->> 'step' = 'due_day' and data ->> 'early' is null",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(due, vec![serde_json::json!([w.lou])]);
+    deliver(&w, evening).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(
+        mail[0].subject,
+        "Last day tomorrow, Fri 4 Dec (your time): review Lighting"
+    );
+}
+
+/// D15 across a US clock change (round 3, 9.8): due Mon 2 Nov 2026, the evening before is Sun 1
+/// Nov, the day New York goes back from EDT (UTC-4) to EST (UTC-5). The scan on Saturday is
+/// still in EDT; the message goes at 18:00 EST, 23:00 UTC, not 22:00.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_evening_before_follows_the_clients_clock_change(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "America/New_York").await;
+    open_review_at(&w, ist_on(10, 27, 9, 0), d(11, 2)).await;
+    for (month, day) in [(10, 29), (10, 30), (10, 31)] {
+        scan(&w, ist_on(month, day, 9, 31)).await;
+        fanout(&w, ist_on(month, day, 9, 31)).await;
+    }
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    let sunday = Utc.with_ymd_and_hms(2026, 11, 1, 23, 0, 0).unwrap();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == sunday), "{riya:?}");
+    deliver(&w, sunday).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(
+        mail[0].subject,
+        "Last day tomorrow, Mon 2 Nov (your time): review Lighting"
+    );
+}

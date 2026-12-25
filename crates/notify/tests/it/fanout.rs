@@ -397,10 +397,10 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
         .await
         .unwrap()
     };
-    // The lead's emails of the additions (the round's own went at once).
-    let added_emails = async || {
+    // A person's emails of the additions (the round's own went at once).
+    let added_emails = async |user: UserId| {
         let s = sends(&w).await;
-        of(&s, w.lead, "email")
+        of(&s, user, "email")
             .into_iter()
             .filter(|x| x.event == "feedback_arrived" && x.send_after > mins(10))
             .collect::<Vec<_>>()
@@ -444,17 +444,20 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(unread, 1);
-    // Lena has email on: one email for the three additions, 15 minutes after the first.
-    let one = added_emails().await;
-    assert_eq!(one.len(), 1, "{one:?}");
-    assert_eq!(
-        (
-            one[0].status.as_str(),
-            one[0].batch_count,
-            one[0].send_after
-        ),
-        ("queued", 3, mins(20))
-    );
+    // Both have email on: one email each for the three additions, 15 minutes after the first.
+    for user in [w.lead, w.artist] {
+        let one = added_emails(user).await;
+        assert_eq!(one.len(), 1, "{user:?}: {one:?}");
+        assert_eq!(
+            (
+                one[0].status.as_str(),
+                one[0].batch_count,
+                one[0].send_after
+            ),
+            ("queued", 3, mins(20)),
+            "{user:?}"
+        );
+    }
 
     // A minute before the window ends: the same notice and email.
     audit(&w, w.riya, "round.added", "round", round, data(1), mins(19)).await;
@@ -462,9 +465,15 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     let lead = notices_of(&notices(&w).await, w.lead);
     assert_eq!(lead.len(), 2);
     assert_eq!(lead[1].4, "8 more changes from Lou Lane and Riya Rao.");
-    let one = added_emails().await;
-    assert_eq!(one.len(), 1, "{one:?}");
-    assert_eq!((one[0].batch_count, one[0].send_after), (4, mins(20)));
+    for user in [w.lead, w.artist] {
+        let one = added_emails(user).await;
+        assert_eq!(one.len(), 1, "{user:?}: {one:?}");
+        assert_eq!(
+            (one[0].batch_count, one[0].send_after),
+            (4, mins(20)),
+            "{user:?}"
+        );
+    }
 
     // 15 minutes after the first addition the window is over, though the notice was dated at
     // 19: a new notice and a new email.
@@ -474,9 +483,15 @@ async fn comments_added_to_a_round_are_one_notice_per_15_minutes(pool: PgPool) {
     assert_eq!(lead.len(), 3);
     assert_eq!(lead[2].4, "1 more change from Lou Lane.");
     assert_eq!(grouped_at().await, vec![mins(19), mins(20)]);
-    let two = added_emails().await;
-    assert_eq!(two.len(), 2, "{two:?}");
-    assert_eq!((two[1].batch_count, two[1].send_after), (1, mins(35)));
+    for user in [w.lead, w.artist] {
+        let two = added_emails(user).await;
+        assert_eq!(two.len(), 2, "{user:?}: {two:?}");
+        assert_eq!(
+            (two[0].batch_count, two[1].batch_count, two[1].send_after),
+            (4, 1, mins(35)),
+            "{user:?}: the first batch is unchanged"
+        );
+    }
 }
 
 /// "I'm done" goes to the client leads, on their channels, and to nobody at the studio.
