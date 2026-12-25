@@ -1191,6 +1191,92 @@ async fn moving_the_leads_last_work_keeps_the_lead_on_the_project(pool: PgPool) 
     assert_eq!(body["people"][0]["user_id"], json!(omar), "{body}");
 }
 
+/// Audit 23 Dec, round 3, 3.4: setting the contact and taking the creator or contact off the
+/// project follow one rule: the project's `version.share` or `users.manage` (migration 0145's).
+/// A role reaching every project without either does neither.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_rule_sets_the_contact_and_removes_the_lead(pool: PgPool) {
+    use domain::capability::Cap;
+    use domain::principal::{ProjectScope, Side};
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    sqlx::query("update app.projects set created_by = $2 where id = $1")
+        .bind(w.p1.as_uuid())
+        .bind(wk.arjun.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let base = [
+        Cap::ProjectView,
+        Cap::ProjectEdit,
+        Cap::TaskAssign,
+        Cap::PeopleViewArtistNames,
+    ];
+    let coordinator = h
+        .studio
+        .role(Side::Studio, "Coordinator", Some(ProjectScope::All), &base)
+        .await
+        .unwrap();
+    let people = h
+        .studio
+        .role(
+            Side::Studio,
+            "People manager",
+            Some(ProjectScope::All),
+            &[base.as_slice(), &[Cap::UsersManage]].concat(),
+        )
+        .await
+        .unwrap();
+    let pat = h
+        .studio
+        .staff("Pat", "pat@xperie.nz", coordinator)
+        .await
+        .unwrap();
+    let pat_s = h.session_for(pat).await;
+    let uma = h
+        .studio
+        .staff("Uma", "uma@xperie.nz", people)
+        .await
+        .unwrap();
+    let uma_s = h.session_for(uma).await;
+    let contact = format!("/api/projects/{}/contact", w.p1);
+    let remove = format!("/api/projects/{}/studio-people/{}", w.p1, wk.arjun);
+
+    // Pat reaches every project but neither leads nor manages people.
+    let (status, body) = call(h, Method::GET, &contact, &pat_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_set"], json!(false));
+    let clear = json!({ "user_id": null });
+    assert_eq!(
+        call(h, Method::PUT, &contact, &pat_s, Some(clear.clone()))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(h, Method::DELETE, &remove, &pat_s, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        member_status(h, w.p1, wk.arjun).await.as_deref(),
+        Some("active")
+    );
+
+    // Uma manages people: she may do both.
+    let (status, body) = call(h, Method::GET, &contact, &uma_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["can_set"], json!(true));
+    let (status, body) = call(h, Method::PUT, &contact, &uma_s, Some(clear)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = call(h, Method::DELETE, &remove, &uma_s, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        member_status(h, w.p1, wk.arjun).await.as_deref(),
+        Some("removed")
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn deactivating_someone_removes_their_assignments(pool: PgPool) {
     let w = world(pool).await;
