@@ -4,14 +4,15 @@
 //! - `GET /api/projects/{id}/contact` (`project.view`): the current contact, whether the caller may
 //!   set it, who can be chosen, how many client logins the project has and whether the note's
 //!   "Also send to the client" is on.
-//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit` and `version.share` on
-//!   the project; choosing a person also needs `people.view_artist_names`, since the picker lists
-//!   names): `204`, `404`, `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
+//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit`, and [`lead_ok`];
+//!   choosing a person also needs `people.view_artist_names`, since the picker lists names):
+//!   `204`, `404`, `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
 //!
 //! Only a Lead sets it (audit 23 Dec, round 2, 3.1): the contact leads the project (D1), so whoever
 //! could set it could make themselves the Lead. `version.share` on the project is the Lead's: its
 //! creator, its contact, an Admin or a Lead Artist (`db::principal_loader::project_grant`).
-//! Migration 0145 refuses the same in the database.
+//! Whoever manages people (`users.manage`) may too. Migration 0145 refuses the same in the
+//! database; taking the creator or contact off the project uses the same rule (round 3, 3.4).
 //!
 //! Eligible: an active studio user, not a freelancer, who holds `studio_note.post` on the project.
 //! An unknown id gives the same `422` as an ineligible one, so nothing is learned from it.
@@ -146,9 +147,16 @@ async fn read(
     Ok(Json(view))
 }
 
+/// Whether `p` may change who leads the project: set its contact, or take its creator or contact
+/// off it. The project's `version.share` (its Lead: creator, contact, an Admin or a Lead Artist)
+/// or `users.manage`, as migration 0145's trigger decides (audit 23 Dec, round 3, 3.4).
+pub(crate) fn lead_ok(p: &domain::principal::Principal, project: domain::ids::ProjectId) -> bool {
+    can(p, Cap::VersionShare, Some(project)) || can(p, Cap::UsersManage, None)
+}
+
 /// Whether `p` may change the project's contact: its Lead only (`replace` checks the same).
 fn may_set(p: &domain::principal::Principal, project: domain::ids::ProjectId) -> bool {
-    can(p, Cap::ProjectEdit, Some(project)) && can(p, Cap::VersionShare, Some(project))
+    can(p, Cap::ProjectEdit, Some(project)) && lead_ok(p, project)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -174,8 +182,9 @@ async fn replace(
     body: Result<Json<SetContact>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
-    require_in(&p, Cap::ProjectEdit, project)?;
-    require_in(&p, Cap::VersionShare, project)?;
+    if !may_set(&p, project) {
+        return Err(ApiError::NotFound);
+    }
     let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.user_id.is_some() {
         require_in(&p, Cap::PeopleViewArtistNames, project)?;
