@@ -531,6 +531,13 @@
 				ok = r.status === 'ok';
 				if (r.status === 'error') failed(r.code ?? '', r.message);
 			}
+			// An answered outcome logged here answers the lead's waiting reply (B11, owner 25 Dec): reps
+			// log the calls of their own phones here, a same-status re-date included. Up to the reply
+			// the page showed; a newer one still waits. The table's status cell and Set next action
+			// leave it.
+			if (ok && plan.status && !['NR', 'NC'].includes(plan.status.code) && person.replied_at) {
+				await sendJson(fetch, 'POST', `/api/sales/inbox/${person.id}/done`, { seen_at: person.replied_at }).catch(() => null);
+			}
 			if (ok && plan.note) {
 				// One "Outcome saved" is enough: the note has no toast of its own.
 				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/notes`, { text: plan.note }), {

@@ -18,7 +18,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { pickDate, pickOption } from './controls';
-import { hydrated, istDay, noDialler, noTopUp } from './sales-crawl-world';
+import { hydrated, incomingWhatsApp, istDay, noDialler, noTopUp } from './sales-crawl-world';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -182,4 +182,21 @@ test("a WhatsApp template's Undo keeps its time while the rep is on it, and the 
 	await expect(held).toHaveCount(0, { timeout: 15_000 });
 	await expect(said).toHaveText('Sending “Intro”…');
 	expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="wa-templates"]'))).toBe(true);
+});
+
+test('an answered outcome logged by hand, the same status with a new date, answers the waiting reply (B11)', async ({ page, request }) => {
+	const p = mine()[6];
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'MB', follow_up_on: istDay(2), email: 'client@example.test' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await incomingWhatsApp(request, p.phone, 'Got the brochure, call me Friday.');
+	const waiting = async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { replied_at: string | null }).replied_at;
+	await expect.poll(waiting).not.toBeNull();
+	await openLead(page, p.id);
+	await page.getByTestId('log-outcome').click();
+	await pickOption(form(page).getByTestId('status-more'), 'Mail brochure');
+	await form(page).getByTestId('chip-3 days').click();
+	await form(page).getByTestId('wrapup-save').click();
+	await expect(form(page)).toHaveCount(0);
+	await expect.poll(waiting).toBeNull();
 });
