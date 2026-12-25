@@ -20,7 +20,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
-	import { clockIn, guestText, inputsFor, instantOf, oddHour, shownMeetings } from './book-meeting';
+	import { NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import type { MeetingList } from './types';
 
@@ -62,7 +62,7 @@
 	// Shown and moved in the rep's own zone (design §8.8; review P10).
 	const zone = $derived(repZone.zone);
 	const day = (at: Date) => dayAt(at, zone);
-	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.' };
+	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.', not_confirmed: NOT_CONFIRMED };
 
 	// The schedule is the sales manager's: reps read the reminders, they do not change them.
 	const canCancelReminders = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
@@ -93,8 +93,8 @@
 		const odd = oddHour(at, list?.person_time_zone, zone, 'Move');
 		if (odd && !(await confirmAction({ title: odd, body: 'Google sends the new time to everyone invited.', confirmLabel: 'Move anyway', cancelLabel: 'Change the time' })))
 			return;
-		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
-			done: 'Meeting moved. Google sent the new time to everyone invited',
+		const r = await mutator.run<{ invitation_sent?: boolean | null }>(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
+			done: (m) => movedText(m),
 			invalidate: false,
 			messages,
 			onOk: () => {
@@ -127,7 +127,13 @@
 					Meeting {day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}{' '}({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes}{' · '}{m.minutes} min{/if}{#if m.remarks}{' · '}{m.remarks}{/if}
 					{#if m.meetUrl}· <a href={m.meetUrl} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
 				</p>
-				{#if m.id && m.mine}
+				{#if m.unconfirmed}
+					<p class="unconfirmed" role="status" data-testid="meeting-not-confirmed">{NOT_CONFIRMED}</p>
+				{/if}
+				{#if m.id && m.mine && m.unconfirmed}
+					{@const id = m.id}
+					<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
+				{:else if m.id && m.mine}
 					{@const id = m.id}
 					{#if moving === id}
 						<form class="move" onsubmit={(e) => move(e, id)}>
@@ -182,6 +188,11 @@
 	.meeting p,
 	.note {
 		margin: 0;
+	}
+	.unconfirmed {
+		flex: 1 1 100%;
+		color: var(--warning);
+		font-size: 0.875rem;
 	}
 	.guests {
 		flex: 1 1 100%;

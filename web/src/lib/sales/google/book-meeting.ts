@@ -251,7 +251,19 @@ export type ShownMeeting = {
 	reminders?: MeetingList['meetings'][number]['reminders'];
 	/** Who was invited (booked meetings only). */
 	guests?: Guest[];
+	/** Google never confirmed this booking (round 3, 5.2): Book again, or cancel it. */
+	unconfirmed?: boolean;
 };
+
+/** What the meeting line says under a booking Google never confirmed. */
+export const NOT_CONFIRMED = "Google didn't confirm this booking: press Book again or cancel.";
+
+/** The toast after a move: whether Google told everyone invited (round 3, 5.2). */
+export function movedText(m: { invitation_sent?: boolean | null } | null | undefined): string {
+	return m?.invitation_sent === false
+		? 'Meeting moved here only. The event was gone from your Google calendar, so nobody was told'
+		: 'Meeting moved. Google sent the new time to everyone invited';
+}
 
 /** The meetings the person page shows: the booked calendar meetings; else the meeting time set
  *  with the status (MS), when there is one. */
@@ -261,7 +273,7 @@ export function shownMeetings(
 ): ShownMeeting[] {
 	const booked = (list?.meetings ?? [])
 		.filter((m) => m.state === 'booked')
-		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}), ...(m.guests?.length ? { guests: m.guests } : {}) }));
+		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}), ...(m.guests?.length ? { guests: m.guests } : {}), ...(m.confirmed === false ? { unconfirmed: true } : {}) }));
 	if (booked.length > 0 || !fromStatus) return booked;
 	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, remarks: fromStatus.remarks ?? null }];
 }
@@ -270,7 +282,7 @@ export function shownMeetings(
  *  an outage says the meeting was not booked. */
 export const GOOGLE_REFUSALS: Record<string, string> = {
 	calendar_refused: 'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.',
-	google_unavailable: 'Google Calendar did not answer. The meeting was not booked. Try again in a moment.',
+	google_unavailable: "We couldn't confirm the booking. Press Book again; the client won't be invited twice.",
 	already_booked: 'This lead already has a meeting booked. Move it from the meeting line instead.'
 };
 

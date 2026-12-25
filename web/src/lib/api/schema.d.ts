@@ -4296,8 +4296,10 @@ export interface paths {
         head?: never;
         /**
          * `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
-         *     calendar event (and its invitations, with the agenda) and the person's meeting time follow.
-         *     `409 opted_out` when the lead asked not to be contacted or emailed (Google would email them).
+         *     calendar event (and its invitations, with the agenda sent at booking) and the person's
+         *     meeting time follow; `invitation_sent` says whether Google told the guests. `409 opted_out`
+         *     when the lead asked not to be contacted or emailed (Google would email them);
+         *     `409 not_confirmed` for a booking Google never confirmed (Book again, or cancel it).
          */
         patch: operations["move_meeting"];
         trace?: never;
@@ -9821,12 +9823,23 @@ export interface components {
             at: string;
             /** @description The invited addresses, as sent to Google. */
             attendees: string[];
+            /**
+             * @description Google confirmed the booking. A booked meeting that is not confirmed is a reservation
+             *     whose answer from Google never came: no reminders, no Move; Book again or cancel it
+             *     (round 3, 5.2).
+             */
+            confirmed: boolean;
             /** @description Ready to paste into WhatsApp. */
             copy_text: string;
             /** @description Who the invitation went to, named: the client, the rep (organizer) and the colleagues. */
             guests: components["schemas"]["MeetingGuest"][];
             /** Format: uuid */
             id: string;
+            /**
+             * @description After a move only: whether Google sent the guests the new time (`false`: the event was
+             *     gone from the calendar, so nobody was told). Absent otherwise.
+             */
+            invitation_sent?: boolean | null;
             meet_url?: string | null;
             /** @description On the caller's own calendar (they can move or cancel it). */
             mine: boolean;

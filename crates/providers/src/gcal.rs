@@ -18,7 +18,10 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEvent {
     pub summary: String,
-    pub description: String,
+    /// The agenda. `None` leaves it out of the request: a change (PATCH) then keeps the one
+    /// Google has, the agenda sent at booking (round 3, 5.4: a move mailed the lead's current
+    /// internal remarks to the client).
+    pub description: Option<String>,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     /// The rep's IANA zone (how the event shows on their calendar).
@@ -113,11 +116,13 @@ fn rfc3339(t: DateTime<Utc>) -> String {
 pub fn event_body(ev: &NewEvent, with_meet: bool) -> Value {
     let mut v = json!({
         "summary": ev.summary,
-        "description": ev.description,
         "start": { "dateTime": rfc3339(ev.start), "timeZone": ev.time_zone },
         "end": { "dateTime": rfc3339(ev.end), "timeZone": ev.time_zone },
         "attendees": ev.attendees.iter().map(|a| json!({ "email": a })).collect::<Vec<_>>(),
     });
+    if let Some(d) = &ev.description {
+        v["description"] = json!(d);
+    }
     if with_meet {
         if let Some(id) = &ev.id {
             v["id"] = json!(id);
@@ -390,7 +395,15 @@ impl Calendar for FakeCalendar {
             .iter_mut()
             .find(|e| e.id == id && e.calendar == calendar && !e.cancelled)
             .ok_or(CalError::NotFound)?;
-        e.event = ev.clone();
+        // A PATCH: a field left out keeps what Google has.
+        let description = ev
+            .description
+            .clone()
+            .or_else(|| e.event.description.take());
+        e.event = NewEvent {
+            description,
+            ..ev.clone()
+        };
         e.updates_sent += 1;
         Ok(())
     }
@@ -431,7 +444,7 @@ mod tests {
         let start = Utc.with_ymd_and_hms(2026, 12, 11, 10, 0, 0).unwrap();
         NewEvent {
             summary: "Xperienz and Brightleaf".into(),
-            description: "Call".into(),
+            description: Some("Call".into()),
             start,
             end: start + chrono::Duration::minutes(30),
             time_zone: "Asia/Kolkata".into(),
@@ -454,6 +467,23 @@ mod tests {
         );
         assert!(event_body(&ev(), false).get("conferenceData").is_none());
         assert!(event_body(&ev(), true).get("id").is_none());
+        assert_eq!(event_body(&ev(), false)["description"], "Call");
+    }
+
+    /// Round 3 (5.4): a change without an agenda leaves it out of the PATCH, so Google keeps the
+    /// one sent at booking (the fake does as Google does).
+    #[tokio::test]
+    async fn a_change_without_an_agenda_keeps_googles() {
+        let moved = NewEvent {
+            description: None,
+            ..ev()
+        };
+        assert!(event_body(&moved, false).get("description").is_none());
+        let c = FakeCalendar::new();
+        let t = "fake-access.asha@xperie.nz.3";
+        let made = c.create(t, &ev()).await.unwrap();
+        c.update(t, &made.id, &moved).await.unwrap();
+        assert_eq!(c.events()[0].event.description.as_deref(), Some("Call"));
     }
 
     /// Round 2 (5.9): our own id goes with a create (never a change), and a create tried again

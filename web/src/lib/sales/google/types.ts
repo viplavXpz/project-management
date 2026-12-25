@@ -60,6 +60,11 @@ export type Meeting = {
 	minutes: number;
 	meet_url?: string | null;
 	state: 'booked' | 'cancelled' | string;
+	/** Google confirmed the booking. A booked meeting that is not is a reservation whose answer
+	 *  never came: Book again or cancel it (round 3, 5.2). */
+	confirmed?: boolean;
+	/** After a move only: whether Google sent the guests the new time. */
+	invitation_sent?: boolean | null;
 	attendees: string[];
 	/** Who was invited, named: the client, the organizer (the rep) and the colleagues. */
 	guests?: MeetingGuest[];

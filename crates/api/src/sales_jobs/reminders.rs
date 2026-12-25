@@ -236,6 +236,12 @@ async fn prepare(
         reminders::cancel_meeting(c, meeting.id, ctx.now).await?;
         return Ok(Go::Nothing);
     }
+    // A booking Google never confirmed is no meeting to remind the client of (round 3, 5.2).
+    // The reminder is dropped, not marked: a booking confirmed later gets its own.
+    if meeting.confirmed_at.is_none() {
+        reminders::delete(c, row.id).await?;
+        return Ok(Go::Nothing);
+    }
     if meeting.at != row.meeting_at {
         reminders::sync(c, ctx.studio, &meeting, ctx.now).await?;
         return Ok(Go::Nothing);

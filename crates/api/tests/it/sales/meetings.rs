@@ -2,6 +2,7 @@
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, TimeZone, Utc};
+use domain::clock::Clock;
 use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -178,6 +179,8 @@ async fn booking_a_lead_in_a_meeting_status_keeps_it_and_moves_its_time(pool: Pg
         g.cal.events()[0]
             .event
             .description
+            .as_deref()
+            .unwrap_or_default()
             .contains("Bring the reel")
     );
 }
@@ -886,6 +889,8 @@ async fn moving_keeps_the_agenda_on_the_invitation(pool: PgPool) {
         g.cal.events()[0]
             .event
             .description
+            .as_deref()
+            .unwrap_or_default()
             .contains("Walk through the product film plan")
     );
     g.move_meeting(
@@ -896,13 +901,187 @@ async fn moving_keeps_the_agenda_on_the_invitation(pool: PgPool) {
     .await;
     let e = &g.cal.events()[0];
     assert_eq!(e.updates_sent, 2);
+    let agenda = e.event.description.clone().unwrap_or_default();
     assert!(
-        e.event
-            .description
-            .contains("Walk through the product film plan"),
-        "{}",
-        e.event.description
+        agenda.contains("Walk through the product film plan"),
+        "{agenda}"
     );
+}
+
+/// Round 3 (5.4): the lead's "Remarks" are the studio's own notes. Changed after the booking
+/// (any status save with a meeting time writes them), a move never mails them to the client:
+/// the change leaves the agenda out, so Google keeps the one sent at booking.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_never_mails_the_current_remarks_to_the_client(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "remarks": "Product film plan" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    g.set_person(
+        anita,
+        "meeting_remarks = 'Budget is tight, push the cheaper package'",
+    )
+    .await;
+    let moved = g
+        .move_meeting(
+            &s,
+            m["id"].as_str().unwrap(),
+            at() + chrono::Duration::hours(1),
+        )
+        .await;
+    assert_eq!(moved["invitation_sent"], true);
+    let e = &g.cal.events()[0];
+    assert_eq!(e.updates_sent, 2);
+    let agenda = e.event.description.clone().unwrap_or_default();
+    assert!(!agenda.contains("Budget"), "{agenda}");
+    assert!(agenda.contains("Product film plan"), "{agenda}");
+}
+
+impl G {
+    /// The meeting rows: (state, confirmed).
+    async fn meeting_rows(&self) -> Vec<(String, bool)> {
+        sqlx::query_as(
+            "select state, confirmed_at is not null from app.sales_meetings order by created_at",
+        )
+        .fetch_all(&self.h.db.admin)
+        .await
+        .unwrap()
+    }
+
+    async fn reminder_rows(&self) -> i64 {
+        self.count("select count(*) from app.sales_meeting_reminders")
+            .await
+    }
+
+    /// The lead page's booked meeting (`meeting_id`).
+    async fn booked_meeting(&self, s: &str, p: SalesPersonId) -> Value {
+        let res = self
+            .req(
+                Method::GET,
+                &format!("/api/sales/people/{p}"),
+                s,
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        body_json(res).await["meeting_id"].clone()
+    }
+
+    /// Book's pre-check holds the lead; the sweep and the schedule read every meeting.
+    async fn sweep_reminders(&self) {
+        let now = self.h.clock.now();
+        let studio = self.w.studio;
+        db::sales::with_system(&self.h.state.db, studio, async |c| {
+            db::sales::reminders::sweep(c, studio, now).await?;
+            db::sales::reminders::sync_all(c, studio, now).await
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// Round 3 (5.2, tc #11): a booking whose answer from Google never came is no meeting. The sweep
+/// and the schedule give it no reminders, the lead page shows no booked meeting (so Book is
+/// offered), the list says it is not confirmed, and Move is refused. Book again confirms it once:
+/// then it is a meeting like any other.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_booking_google_never_confirmed_is_not_a_meeting(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.lose_next_answer();
+    let body = json!({ "person_id": anita, "at": at(), "minutes": 30 });
+    let (status, out) = g.book(&s, body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{out}");
+    assert_eq!(g.meeting_rows().await, vec![("booked".to_string(), false)]);
+    g.sweep_reminders().await;
+    assert_eq!(g.reminder_rows().await, 0, "no reminder for a reservation");
+    assert!(g.booked_meeting(&s, anita).await.is_null());
+    let list = g.meeting_list(&s, anita).await;
+    assert_eq!(list["meetings"][0]["confirmed"], false, "{list}");
+    let id = list["meetings"][0]["id"].as_str().unwrap().to_string();
+    let res = g
+        .req(
+            Method::PATCH,
+            &format!("/api/sales/meetings/{id}"),
+            &s,
+            None,
+            Some(json!({ "at": at() + chrono::Duration::hours(1) })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await["code"], "not_confirmed");
+    assert_eq!(g.cal.events()[0].updates_sent, 1, "Google not asked");
+    // Book again: confirmed, once.
+    let (status, m) = g.book(&s, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(m["confirmed"], true);
+    assert_eq!(g.meeting_rows().await, vec![("booked".to_string(), true)]);
+    assert_eq!(g.booked_meeting(&s, anita).await, json!(id));
+}
+
+/// Round 3 (5.2): a reminder that was not sent (its entry on the lead's history is a meeting
+/// entry too) never makes Book read a reservation as booked: Book again still takes it up.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminders_entry_never_reads_as_a_booking(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.lose_next_answer();
+    let body = json!({ "person_id": anita, "at": at(), "minutes": 30 });
+    let (status, _) = g.book(&s, body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    sqlx::query(
+        "insert into app.sales_timeline (studio_id, person_id, at, kind, summary, data, ref_id) \
+         select m.studio_id, m.person_id, now(), 'meeting', \
+                'Meeting reminder not sent by email (no email)', \
+                jsonb_build_object('meeting_id', m.id, 'reminder', true, 'skipped', true), m.id \
+         from app.sales_meetings m",
+    )
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    let (status, m) = g.book(&s, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(g.cal.events().len(), 1);
+}
+
+/// Round 3 (5.3): two presses of Book at once make one event and one booking, written once; the
+/// second never deletes the first's booking nor cancels the shared event.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_presses_of_book_at_once_book_once(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let body = json!({ "person_id": anita, "at": at(), "minutes": 30 });
+    let ((a, ma), (b, mb)) = tokio::join!(g.book(&s, body.clone()), g.book(&s, body.clone()));
+    let codes = [a, b];
+    assert!(codes.contains(&StatusCode::CREATED), "{ma} {mb}");
+    for (code, out) in [(a, &ma), (b, &mb)] {
+        assert!(
+            code == StatusCode::CREATED
+                || (code == StatusCode::CONFLICT && out["code"] == "already_booked"),
+            "{code} {out}"
+        );
+    }
+    let events = g.cal.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(!events[0].cancelled);
+    assert_eq!(g.meeting_rows().await, vec![("booked".to_string(), true)]);
+    let booked = g
+        .summaries(anita)
+        .await
+        .into_iter()
+        .filter(|l| l.starts_with("Meeting booked"))
+        .count();
+    assert_eq!(booked, 1);
 }
 
 /// Round 2 (5.9): Google made the event but its answer never came. The booking was reserved first
@@ -966,4 +1145,79 @@ async fn booking_again_after_a_lost_answer_never_makes_a_second_event(pool: PgPo
             .await,
         0
     );
+}
+
+/// Migration 0146's backfill (round 3, 5.2), run again on rows as the release before left them
+/// (no `confirmed_at`): a meeting with a Meet link, or with its "Meeting booked" entry, is
+/// confirmed; a reservation Google never answered stays unconfirmed. Running it twice changes
+/// nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_backfill_confirms_only_meetings_google_confirmed(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let bob = g
+        .person(g.w.rep_a, "Bob Iyer", Some("bob@kestrel.example"))
+        .await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, a) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    g.cal.lose_next_answer();
+    let (status, _) = g
+        .book(&s, json!({ "person_id": bob, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    // A cancelled meeting from long ago, with its Meet link and no history entry.
+    let old: uuid::Uuid = sqlx::query_scalar(
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, meet_url, \
+           state, created_at) \
+         select studio_id, id, $2, now() - interval '30 days', 30, 'https://meet.google.com/old', \
+           'cancelled', now() - interval '40 days' from app.sales_people where id = $1 \
+         returning id",
+    )
+    .bind(anita.as_uuid())
+    .bind(g.w.rep_a.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    // As the release before left them: nothing confirmed, and the booking's Meet link lost (only
+    // its "Meeting booked" entry says it was booked).
+    sqlx::query("update app.sales_meetings set confirmed_at = null")
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let a_id = uuid::Uuid::parse_str(a["id"].as_str().unwrap()).unwrap();
+    sqlx::query("update app.sales_meetings set meet_url = null where id = $1")
+        .bind(a_id)
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let backfill = include_str!("../../../../db/migrations/0146_meeting_confirmed.sql");
+    for _ in 0..2 {
+        sqlx::raw_sql(backfill)
+            .execute(&g.h.db.admin)
+            .await
+            .unwrap();
+    }
+    let rows: Vec<(uuid::Uuid, bool)> = sqlx::query_as(
+        "select person_id, confirmed_at is not null from app.sales_meetings where id <> $1 \
+         order by created_at",
+    )
+    .bind(old)
+    .fetch_all(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(anita.as_uuid(), true), (bob.as_uuid(), false)],
+        "the booking is confirmed, the reservation is not"
+    );
+    let old_confirmed: bool =
+        sqlx::query_scalar("select confirmed_at is not null from app.sales_meetings where id = $1")
+            .bind(old)
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    assert!(old_confirmed, "a Meet link means Google confirmed it");
 }
