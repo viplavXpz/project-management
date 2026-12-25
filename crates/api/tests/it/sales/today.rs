@@ -492,7 +492,8 @@ async fn next_in_today_walks_due_then_timed_then_retry_then_fresh(pool: PgPool) 
     .await
     .unwrap();
     assert_eq!(next(d, up).await, Some(t));
-    // Tried again once it came up: passed by from then on.
+    // Tried again once it came up, at 16:52, and not answered: not done for the day (round 3,
+    // sdr #3). Held for 15 minutes, then offered again at 17:07.
     db::tx::with_user(&h.db.app, rep, async |c| {
         record_attempt(c, studio, t, false, ist(TUE, 16, 52)).await
     })
@@ -500,6 +501,14 @@ async fn next_in_today_walks_due_then_timed_then_retry_then_fresh(pool: PgPool) 
     .unwrap();
     let later = ist(TUE, 16, 55);
     assert_eq!(next(d, later).await, Some(r));
+    assert_eq!(next(d, ist(TUE, 17, 7)).await, Some(t));
+    // Tried at its time (17:01): passed by from then on.
+    db::tx::with_user(&h.db.app, rep, async |c| {
+        record_attempt(c, studio, t, false, ist(TUE, 17, 1)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(next(d, ist(TUE, 17, 7)).await, Some(r));
     // Retry is called (a call record today): skipped too.
     let mut c = h.db.admin.acquire().await.unwrap();
     fx::call(&mut c, r, rep, "busy", ist(TUE, 9, 50))
@@ -797,4 +806,218 @@ async fn a_lead_with_no_next_step_is_not_listed(pool: PgPool) {
     assert_eq!(body["no_next_step"], json!(0));
     assert_eq!(item(&body, "Due")["reason"], json!("1 day late"));
     assert_eq!(names(&body, "fresh"), ["Fresh"]);
+}
+
+fn instant(v: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    v.as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
+}
+
+/// Round 3, sdr #3: Pooja asked for 16:00. She comes up at 15:50, the rep dials at 15:52 and she
+/// is in a meeting. She is not ticked for the day: she comes up again at 16:07. A call while she
+/// was still held (15:45) brings her back at 16:00; a call that got through ticks her.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_call_back_missed_in_its_early_minutes_comes_up_again(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let a = Some(w.rep_a);
+    let timed = "follow_up_on = '2026-12-08', follow_up_time = '16:00'";
+    let pooja = person_with(&h, &w, a, "Pooja", "CB", timed).await;
+    let held = person_with(&h, &w, a, "Held", "CB", timed).await;
+    let fresh = person_with(&h, &w, a, "Fresh", "UNKNOWN", "").await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(&mut c, pooja, w.rep_a, "answered", ist(TUE, 10, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pooja, w.rep_a, "no_answer", ist(TUE, 15, 52))
+        .await
+        .unwrap();
+    fx::call(&mut c, held, w.rep_a, "no_answer", ist(TUE, 15, 45))
+        .await
+        .unwrap();
+    drop(c);
+    h.clock.set(ist(TUE, 15, 55));
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let p = item(&body, "Pooja");
+    assert_eq!(p["worked"], json!(false), "{p}");
+    assert_eq!(instant(&p["listed_since"]), Some(ist(TUE, 16, 7)), "{p}");
+    assert_eq!(instant(&p["calls_from"]), Some(ist(TUE, 16, 7)), "{p}");
+    assert_eq!(p["reason"], json!("16:00 · calls from 16:07 your time"));
+    let q = item(&body, "Held");
+    assert_eq!(q["worked"], json!(false), "{q}");
+    assert_eq!(instant(&q["calls_from"]), Some(ist(TUE, 16, 0)), "{q}");
+
+    let (studio, rep) = (w.studio, w.rep_a);
+    let next = async |after: SalesPersonId, now| {
+        db::tx::with_user(&h.db.app, rep, async |c| {
+            next_in_today(c, studio, rep, after, now).await
+        })
+        .await
+        .unwrap()
+    };
+    // Neither is offered while held; Held at 16:00, Pooja again at 16:07.
+    assert_eq!(next(fresh, ist(TUE, 15, 55)).await, None);
+    assert_eq!(next(fresh, ist(TUE, 16, 0)).await, Some(held));
+    assert_eq!(next(held, ist(TUE, 16, 7)).await, Some(pooja));
+    // She answers at 16:08: worked.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(&mut c, pooja, w.rep_a, "answered", ist(TUE, 16, 8))
+        .await
+        .unwrap();
+    drop(c);
+    h.clock.set(ist(TUE, 16, 9));
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(item(&body, "Pooja")["worked"], json!(true));
+    assert_eq!(item(&body, "Held")["worked"], json!(false));
+}
+
+/// Round 3, sdr #9: a timed Email or WhatsApp next action was offered from the morning, again
+/// and again. It is held until it comes up, as a timed call is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_timed_email_or_whatsapp_is_held_until_it_comes_up(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let a = Some(w.rep_a);
+    let mail = person_with(
+        &h,
+        &w,
+        a,
+        "Mail",
+        "MB",
+        "follow_up_on = '2026-12-08', follow_up_time = '16:00', follow_up_action = 'email'",
+    )
+    .await;
+    let fresh = person_with(&h, &w, a, "Fresh", "UNKNOWN", "").await;
+    h.clock.set(ist(TUE, 10, 10));
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let m = item(&body, "Mail");
+    assert_eq!(instant(&m["calls_from"]), Some(ist(TUE, 15, 50)), "{m}");
+    assert_eq!(m["worked"], json!(false));
+    let (studio, rep) = (w.studio, w.rep_a);
+    let next = async |after: SalesPersonId, now| {
+        db::tx::with_user(&h.db.app, rep, async |c| {
+            next_in_today(c, studio, rep, after, now).await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(next(fresh, ist(TUE, 10, 10)).await, None);
+    assert_eq!(next(fresh, ist(TUE, 15, 50)).await, Some(mail));
+    // Come up, it is not held: its calls_from is gone.
+    h.clock.set(ist(TUE, 15, 50));
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(item(&body, "Mail")["calls_from"], Value::Null);
+}
+
+/// Round 3, sdr #8: the sidebar counted a call-back at its time, while the queue offered it 10
+/// minutes early. Both use the moment it comes up.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_sidebar_counts_a_call_back_when_it_comes_up(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let a = Some(w.rep_a);
+    person_with(
+        &h,
+        &w,
+        a,
+        "Timed",
+        "CB",
+        "follow_up_on = '2026-12-08', follow_up_time = '16:00'",
+    )
+    .await;
+    let count = async |at| {
+        h.clock.set(at);
+        let (status, body) = send(&h, Method::GET, "/api/me/nav-counts", w.rep_a, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["today"].as_i64().unwrap_or(0)
+    };
+    assert_eq!(count(ist(TUE, 15, 49)).await, 0);
+    assert_eq!(count(ist(TUE, 15, 50)).await, 1);
+    assert_eq!(count(ist(TUE, 16, 30)).await, 1);
+}
+
+/// Tc #8: a rep in London. Their 16:00 call-back comes up at 15:50 London, and the reason says so
+/// on their clock.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_london_reps_call_back_comes_up_on_their_clock(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    super::topup::set_day(
+        &h,
+        &w,
+        w.rep_a,
+        json!({ "target": 50, "time_zone": "Europe/London" }),
+    )
+    .await;
+    person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "London",
+        "CB",
+        "follow_up_on = '2026-12-08', follow_up_time = '16:00', time_zone = 'Europe/London'",
+    )
+    .await;
+    let utc =
+        |h, m| chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 12, 8, h, m, 0).unwrap();
+    // 10:00 London (winter: UTC).
+    h.clock.set(utc(10, 0));
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let l = item(&body, "London");
+    assert_eq!(instant(&l["calls_from"]), Some(utc(15, 50)), "{l}");
+    assert_eq!(instant(&l["due_at"]), Some(utc(16, 0)), "{l}");
+    assert_eq!(l["reason"], json!("16:00 · calls from 15:50 your time"));
+    h.clock.set(utc(15, 50));
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(item(&body, "London")["calls_from"], Value::Null);
+}
+
+/// Tc #8: a covered lead whose owner works on another clock. Ravi (London) promised 16:00
+/// London; Rina covers for him from India. The call-back comes up at 15:50 London (21:20 in
+/// India), not at 15:50 India, hours early; its reminder is at 16:00 London.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_covered_call_back_comes_up_on_its_owners_clock(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    super::topup::set_day(
+        &h,
+        &w,
+        w.rep_a,
+        json!({ "target": 50, "time_zone": "Europe/London" }),
+    )
+    .await;
+    h.clock.set(ist(TUE, 10, 0));
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        "/api/sales/cover",
+        w.lead,
+        Some(json!({
+            "covered_rep": w.rep_a,
+            "covering_rep": w.rep_b,
+            "from_on": "2026-12-08",
+            "to_on": "2026-12-08"
+        })),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {body}");
+    person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Covered",
+        "CB",
+        "follow_up_on = '2026-12-08', follow_up_time = '16:00', time_zone = 'Europe/London'",
+    )
+    .await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let c = item(&body, "Covered");
+    assert_eq!(instant(&c["calls_from"]), Some(ist(TUE, 21, 20)), "{c}");
+    assert_eq!(instant(&c["due_at"]), Some(ist(TUE, 21, 30)), "{c}");
+    assert_eq!(instant(&c["listed_since"]), Some(ist(TUE, 21, 20)), "{c}");
 }

@@ -390,6 +390,14 @@ async fn save_and_next_returns_the_next_person_of_today(pool: PgPool) {
     assert_eq!(r["next_person_id"], Value::Null, "after {timed}: {r}");
     let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
     assert_eq!(today["called_today"], 4);
+    // Missed at 16:50, before its time: not done for the day (round 3, sdr #3). It comes up
+    // again at 17:05, 15 minutes after the miss.
+    assert_eq!(item(&today, "Timed")["worked"], json!(false), "{today}");
+    assert_eq!(
+        item(&today, "Timed")["calls_from"],
+        json!("2026-12-08T11:35:00Z"),
+        "{today}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
