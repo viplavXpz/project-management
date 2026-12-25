@@ -18,7 +18,12 @@
 		</li>
 		<li>Write a short note, then press <strong>Save</strong> (Ctrl+Enter). From Today it says <strong>Save and next</strong> and opens the next lead.</li>
 	</ol>
-	<p>To log something that was not a call, press <strong>Log outcome</strong> on the lead's page.</p>
+	<!-- Log outcome counts what it saves as a call from your phone (round 3, B12): never point
+	     email and WhatsApp follow-ups at it, or a rep's dials rise with no call made. -->
+	<p>
+		<strong>Log outcome</strong> saves a call from your phone. For an email or WhatsApp, use <strong>Set next action</strong> or the reply's own
+		button.
+	</p>
 	<p>Next: <a href="/help/booking-a-meeting">Booking a meeting</a>.</p>
 </article>
 

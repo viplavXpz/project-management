@@ -378,15 +378,20 @@ pub async fn to_closer(
     else {
         return Ok(None);
     };
-    let row: Option<(String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "select status, owner_id, company_id from app.sales_people \
-         where id = $1 and studio_id = $2 for update",
+    // Had a meeting: a meeting time on the lead, or a meeting booked through the portal (the
+    // timeline line says "after the meeting" only then).
+    let row: Option<(String, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
+        "select p.status, p.owner_id, p.company_id, \
+           (p.meeting_at is not null or exists (select 1 from app.sales_meetings m \
+              where m.person_id = p.id and m.state = 'booked')) \
+         from app.sales_people p \
+         where p.id = $1 and p.studio_id = $2 for update of p",
     )
     .bind(person.as_uuid())
     .bind(studio.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, owner, company)) = row else {
+    let Some((status, owner, company, had_meeting)) = row else {
         return Ok(None);
     };
     if status != domain::sales::followups::DISCOVERY_DONE || owner == Some(closer) {
@@ -423,7 +428,14 @@ pub async fn to_closer(
         }
         None => vec![person.as_uuid()],
     };
-    owner_entry_text(conn, studio, &moved, now, &closer_text(&rep.name)).await?;
+    owner_entry_text(
+        conn,
+        studio,
+        &moved,
+        now,
+        &closer_text(&rep.name, had_meeting),
+    )
+    .await?;
     system_audit(
         conn,
         "sales.owner_changed",
