@@ -3,9 +3,10 @@
 //! mode is fixed once a round exists.
 
 use axum::http::{Method, StatusCode};
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use db::testing::MemberStatus;
-use domain::ids::ProjectId;
+use db::testing::{NewFile, NewVersion};
+use domain::ids::{ProjectId, UserId};
 use domain::planning::MilestoneKind;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -17,6 +18,8 @@ struct W {
     p: ProjectId,
     lead: String,
     client: String,
+    lena: UserId,
+    riya: UserId,
 }
 
 fn d(m: u32, day: u32) -> NaiveDate {
@@ -79,9 +82,17 @@ async fn world(pool: PgPool) -> W {
     // Mon 11 Jan 2027, 14:30 IST.
     h.clock
         .set(Utc.with_ymd_and_hms(2027, 1, 11, 9, 0, 0).unwrap());
-    let lead = h.session_for(lead).await;
+    let lena = lead;
+    let lead = h.session_for(lena).await;
     let client = h.session_for(riya).await;
-    W { h, p, lead, client }
+    W {
+        h,
+        p,
+        lead,
+        client,
+        lena,
+        riya,
+    }
 }
 
 impl W {
@@ -404,4 +415,126 @@ async fn on_hold_nothing_is_late_anywhere(pool: PgPool) {
     let list = get("/api/projects").await;
     assert_eq!(list[0]["health"], "on_track");
     assert!(list[0].get("client_overdue_days").is_none(), "{list}");
+}
+
+/// `day` January 2027 at `h:m` IST.
+fn ist(day: u32, h: u32, m: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2027, 1, day, h, m, 0).unwrap() - chrono::Duration::minutes(330)
+}
+
+/// Round 3 (4.4, tc #9; audit D15): the days worked out from a New York client's zone are the
+/// same whoever reads them. At 09:20 IST on Tue 5 Jan an artist on the project sees Riya still on
+/// her due day (Mon 4 Jan), not late. Her approval at 03:00 IST on Tue 5 Jan (Mon 4 Jan in New
+/// York) reads "Mon 4 Jan" for the Lead, for Riya and for Kai, her colleague, alike.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_york_clients_days_are_the_same_for_every_reader(pool: PgPool) {
+    let w = world(pool).await;
+    let (h, s) = (&w.h, &w.h.studio);
+    let arjun = s
+        .staff("Arjun", "arjun@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
+    s.assign(w.p, arjun).await.unwrap();
+    let arjun_s = h.session_for(arjun).await;
+    let company: uuid::Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(w.p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let kai = s
+        .client(
+            domain::ids::ClientCompanyId(company),
+            "Kai",
+            "kai@brightleaf.com",
+        )
+        .await
+        .unwrap();
+    s.member(
+        w.p,
+        kai,
+        Some(h.roles.client_reviewer),
+        MemberStatus::Active,
+    )
+    .await
+    .unwrap();
+    let kai_s = h.session_for(kai).await;
+    sqlx::query(
+        "insert into app.notify_profiles (user_id, studio_id, time_zone, time_zone_source) \
+         values ($1, $2, 'America/New_York', 'browser')",
+    )
+    .bind(w.riya.as_uuid())
+    .bind(s.id.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+
+    // Look review with the client: Version 1, feedback due Mon 4 Jan.
+    let look: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.milestones where project_id = $1 and name = 'Look review'",
+    )
+    .bind(w.p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    let look = domain::ids::MilestoneId(look);
+    let slot = s.slot(look, 1, "Hero shot", w.lena).await.unwrap();
+    let file = s
+        .file(NewFile::ready(w.p, "review", "look.mp4", w.lena))
+        .await
+        .unwrap();
+    let version = s
+        .version(NewVersion {
+            shared_as: Some(1),
+            items: &[(slot, file)],
+            ..NewVersion::internal(look, 1, w.lena)
+        })
+        .await
+        .unwrap();
+    s.set_feedback_due(version, d(1, 4)).await.unwrap();
+
+    // 09:20 IST on Tue 5 Jan: still Riya's due day.
+    h.clock.set(ist(5, 9, 20));
+    let res = h
+        .call(Method::GET, "/api/home/studio", Some(&arjun_s), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let home = body_json(res).await;
+    let row = home["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "review" && r["project_id"] == json!(w.p))
+        .cloned()
+        .unwrap_or_else(|| panic!("{home}"));
+    assert!(row["overdue_days"].is_null(), "{row}");
+    assert_ne!(row["urgency"]["state"], "late", "{row}");
+
+    // Riya approves at 03:00 IST on Tue 5 Jan: Mon 4 Jan, 16:30, in New York.
+    sqlx::query(
+        "insert into app.approvals (studio_id, project_id, milestone_id, version_id, slot_id, \
+         file_id, approved_by, approved_at) \
+         select v.studio_id, v.project_id, v.milestone_id, v.id, $2, $3, $4, $5 \
+         from app.versions v where v.id = $1",
+    )
+    .bind(version)
+    .bind(slot)
+    .bind(file)
+    .bind(w.riya.as_uuid())
+    .bind(ist(5, 3, 0))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    for (who, session) in [("Lena", &w.lead), ("Riya", &w.client), ("Kai", &kai_s)] {
+        let (status, v) = w.call(Method::GET, "/review", session, None).await;
+        assert_eq!(status, StatusCode::OK, "{who}: {v}");
+        let m = v["milestones"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["milestone_id"] == json!(look))
+            .cloned()
+            .unwrap_or_else(|| panic!("{who}: {v}"));
+        assert_eq!(m["approved_on"], "2027-01-04", "{who}: {m}");
+    }
 }

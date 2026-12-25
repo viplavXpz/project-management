@@ -575,22 +575,27 @@ impl Ground {
 
 /// Per project (of `projects`, else every one the caller reads), the stored time zones of its
 /// active client members who may answer: send feedback or approve (with "anyone at the client"
-/// sending, whoever may comment). `None` for a member with no zone stored (IST).
+/// sending, whoever may comment). `None` for a member with no zone stored (IST). The zones are
+/// read through `app.client_time_zones` (round 3, 4.4), so a client reads their colleagues' as
+/// the studio does.
 pub async fn answerer_zones(
     conn: &mut PgConnection,
     projects: Option<&[Uuid]>,
 ) -> Result<HashMap<Uuid, Vec<Option<String>>>, sqlx::Error> {
     let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-        "select pm.project_id, np.time_zone from app.project_members pm \
-         join app.projects p on p.id = pm.project_id \
-         join app.users u on u.id = pm.user_id and u.side = 'client' and u.status = 'active' \
-         left join app.notify_profiles np on np.user_id = pm.user_id \
-         where ($1::uuid[] is null or pm.project_id = any($1)) \
-           and pm.status = 'active' and pm.role_id is not null \
-           and exists (select 1 from app.role_capabilities rc where rc.role_id = pm.role_id \
-                       and (rc.cap_key in ('feedback.send', 'version.approve') \
-                            or (rc.cap_key = 'comment.create' \
-                                and p.feedback_send_mode = 'any_member')))",
+        "with m as ( \
+             select pm.project_id, pm.user_id from app.project_members pm \
+             join app.projects p on p.id = pm.project_id \
+             join app.users u on u.id = pm.user_id and u.side = 'client' and u.status = 'active' \
+             where ($1::uuid[] is null or pm.project_id = any($1)) \
+               and pm.status = 'active' and pm.role_id is not null \
+               and exists (select 1 from app.role_capabilities rc where rc.role_id = pm.role_id \
+                           and (rc.cap_key in ('feedback.send', 'version.approve') \
+                                or (rc.cap_key = 'comment.create' \
+                                    and p.feedback_send_mode = 'any_member')))) \
+         select m.project_id, z.time_zone from m \
+         left join app.client_time_zones(array(select distinct user_id from m)) z \
+           on z.user_id = m.user_id",
     )
     .bind(projects)
     .fetch_all(conn)
@@ -605,7 +610,7 @@ pub async fn answerer_zones(
 /// The client's own day at `now` (owner, 23 Dec 2026: audit D15; round 2, 4.1): the day of the
 /// latest-placed of [`answerer_zones`], as `domain::notify::quiet::client_day`. A New York client
 /// is not late at 09:20 IST on the day after their due day: it is still their due day. Read in the
-/// caller's context; nobody readable is IST.
+/// caller's context; nobody who may answer is IST.
 async fn client_today(
     conn: &mut PgConnection,
     project: ProjectId,

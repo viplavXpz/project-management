@@ -1154,6 +1154,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "client_leads",
         "client_mate_user_ids",
         "client_review_started",
+        // Round 3 of the 23 Dec audit (0145, 4.4): client time zones alone, the same for every
+        // reader (D15).
+        "client_time_zones",
         "client_unsent",
         "close_extra_on_approval",
         // 0048: busy days without project names, for whoever passes work on.

@@ -1111,8 +1111,11 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     t.v = t.version(3, t.w.lead, Some(t.file(t.w.lead).await)).await;
     assert_eq!(ready_rows(&t).await, 1, "made by the Lead");
 
+    // Round 3 (4.1): a freelancer's is the Lead's, though Arjun may share it too.
     t.v = t.version(4, fay, Some(t.file(fay).await)).await;
-    assert_eq!(ready_rows(&t).await, 0, "a freelancer's: Arjun can");
+    assert_eq!(ready_rows(&t).await, 1, "a freelancer's: no artist made it");
+    let (_, seen) = t.call(Method::GET, &t.uri(""), &t.w.artist_s, None).await;
+    assert_eq!(seen["may_share"], true, "{seen}");
     let off = "update app.project_members set status = 'removed' where user_id = $1";
     t.sql(off, t.w.artist.as_uuid()).await;
     assert_eq!(ready_rows(&t).await, 1, "no full-time artist is left");
@@ -1121,7 +1124,7 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     assert_eq!(ready_rows(&t).await, 1);
     let back = "update app.project_members set status = 'active' where user_id = $1";
     t.sql(back, t.w.artist.as_uuid()).await;
-    assert_eq!(ready_rows(&t).await, 0);
+    assert_eq!(ready_rows(&t).await, 1);
 
     // Taken back.
     t.v = t
@@ -1154,6 +1157,30 @@ async fn a_guest_who_made_the_draft_leaves_the_row_with_the_lead(pool: PgPool) {
         1,
         "the guest made it, and a guest never shares"
     );
+}
+
+/// Round 3 (4.5, tc #3): a guest's share that was already waiting when B3 shipped is refused at
+/// the end of the 5 minutes, nothing reaches the client, and the Lead's row comes back.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guests_share_waiting_from_before_b3_is_refused(pool: PgPool) {
+    let t = s(pool).await;
+    // Arjun uploaded the draft's file and pressed share before B3; since then he is a guest.
+    sqlx::query(
+        "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+         asked_by, asked_at, due_at) \
+         select id, studio_id, project_id, milestone_id, $2, $3, $3 from app.versions where id = $1",
+    )
+    .bind(t.v)
+    .bind(t.w.artist.as_uuid())
+    .bind(t.now())
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let make = "update app.project_members set guest = true where user_id = $1";
+    t.sql(make, t.w.artist.as_uuid()).await;
+    assert_eq!(ready_rows(&t).await, 0, "its share waits");
+    t.fails_with("not_allowed").await;
+    assert_eq!(ready_rows(&t).await, 1, "the Lead's again");
 }
 
 /// A passed request.
