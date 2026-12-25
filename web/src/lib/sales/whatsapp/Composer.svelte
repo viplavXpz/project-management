@@ -32,7 +32,9 @@
 		/** Inside the lead page's Activity box: no frame, and the box shows the 24-hour line. */
 		bare?: boolean;
 		onsend: (text: string) => Promise<boolean> | boolean;
-		ontemplate: (name: string) => void;
+		/** A template to send now. When it answers with the send's result, the line says "sent"
+		 *  or "not sent"; else the page's own result (the thread, its sentence) says it. */
+		ontemplate: (name: string) => void | Promise<boolean>;
 	} = $props();
 
 	let text = $state('');
@@ -46,10 +48,39 @@
 	const HOLD_MS = 5000;
 	let held = $state<{ name: string; label: string } | null>(null);
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	/** What is left of the hold, and since when its clock runs (stopped: `since` is null). */
+	let left = HOLD_MS;
+	let since: number | null = null;
 	// The focus goes to Undo and a region that is always there says what happens (UX round 2, no. 8:
 	// a status inserted already filled was not read, and the focus stayed on the list).
 	let undoBtn = $state<HTMLButtonElement>();
+	let heldLine = $state<HTMLElement>();
+	/** The focus was put on Undo by the hold itself: that does not stop the clock (round 3, ux #3). */
+	let placed = false;
 	let said = $state('');
+	function run(ms: number) {
+		clearTimeout(holdTimer);
+		left = ms;
+		since = Date.now();
+		holdTimer = setTimeout(sendHeld, ms);
+	}
+	/** The rep moved the focus into the held line (Undo, Send now): its clock stands still until the
+	 *  focus leaves it, so the Undo they reach for still works (round 3, ux #3). */
+	function paused(e: FocusEvent) {
+		if (placed && e.target === undoBtn) {
+			placed = false;
+			return;
+		}
+		placed = false;
+		if (since === null) return;
+		clearTimeout(holdTimer);
+		left = Math.max(1000, left - (Date.now() - since));
+		since = null;
+	}
+	function resumed(e: FocusEvent) {
+		if (heldLine?.contains(e.relatedTarget as Node | null)) return;
+		if (held && since === null) run(left);
+	}
 	// A second template picked while one is held: the held one goes now (it was asked for) and the
 	// new one waits its 5 seconds, with its own Undo. Sends go one after the other (the page queues them).
 	function pickTemplate(name: string) {
@@ -58,23 +89,43 @@
 		const t = thread.templates.find((x) => x.name === name);
 		held = { name, label: t?.label ?? 'template' };
 		said = `Sending “${held.label}” in 5 seconds. Undo stops it.`;
-		holdTimer = setTimeout(sendHeld, HOLD_MS);
-		void tick().then(() => undoBtn?.focus());
+		run(HOLD_MS);
+		void tick().then(() => {
+			placed = true;
+			undoBtn?.focus();
+		});
+	}
+	/** The hold has ended: if the focus was in the held line (it goes away), it goes to the template
+	 *  list, or the message box (round 3, ux #3: it was lost with the line). */
+	function focusOut(had: boolean) {
+		if (!had) return;
+		void tick().then(() => {
+			const to = mode === 'text' && !asTemplate ? box : document.querySelector<HTMLElement>('[data-testid="wa-templates"] button:not(:disabled)');
+			to?.focus();
+		});
 	}
 	function sendHeld() {
 		clearTimeout(holdTimer);
 		const h = held;
+		const had = !!heldLine?.contains(document.activeElement);
 		held = null;
+		since = null;
 		if (h) {
-			said = `“${h.label}” sent.`;
-			ontemplate(h.name);
+			// "Sending": the page's own result says it was sent, or that it failed (round 3, ux #3).
+			said = `Sending “${h.label}”…`;
+			const result = ontemplate(h.name);
+			if (result instanceof Promise) void result.then((ok) => (said = ok ? `“${h.label}” sent.` : `“${h.label}” not sent.`)).catch(() => {});
 		}
+		focusOut(had);
 	}
 	function undoHeld() {
 		clearTimeout(holdTimer);
 		const h = held;
+		const had = !!heldLine?.contains(document.activeElement);
 		held = null;
+		since = null;
 		if (h) said = `“${h.label}” not sent.`;
+		focusOut(had);
 	}
 	onDestroy(() => {
 		if (held) sendHeld();
@@ -124,7 +175,7 @@
 			</div>
 		{:else}
 			{#if held}
-				<p class="held" data-testid="wa-template-held">
+				<p class="held" bind:this={heldLine} onfocusin={paused} onfocusout={resumed} data-testid="wa-template-held">
 					Sending “{held.label}” in 5 seconds.
 					<button type="button" class="btn quiet small" bind:this={undoBtn} onclick={undoHeld} data-testid="wa-template-undo">Undo</button>
 					<button type="button" class="btn text small" onclick={sendHeld}>Send now</button>
