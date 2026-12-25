@@ -25,8 +25,11 @@
 	 *   in it, Escape and Back close it and the focus goes back to Show (UX round 2, no. 2). The
 	 *   toasts lift over the pill or card there (`data-toast-above`: the stack is the screen's
 	 *   width); on a wider screen they step aside of the card (`data-toast-beside`, UI round 2, no. 10).
-	 * - "Won't share" waits 8 seconds before it is sent, with Undo on its toast (an allowed undo:
-	 *   the lead's own record): Undo puts the lead back. Leaving the page sends it at once.
+	 * - "Won't share" is sent when its toast goes (8 seconds, standing still while the pointer or
+	 *   the focus is on it: one clock for both, round 3, ux #2), with Undo on the toast (an allowed
+	 *   undo: the lead's own record): Undo puts the lead back. Leaving the page sends it at once.
+	 *   In the phone's sheet (a modal: the toast outside it cannot be reached) the row itself says
+	 *   "Noted" with its own Undo until then.
 	 * - After a save or "won't share" the focus goes to the next lead's email box, else the heading.
 	 *   Enter while a save is in flight does nothing.
 	 * - Read again on a `sales_today` live hint (an email added anywhere, a status changed).
@@ -39,7 +42,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { MAIL } from '$lib/ui/icons';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { hold, release, toast, toasts, undoToast } from '$lib/ui/toast.svelte';
 	import { EMAIL_INVALID, cleanEmail } from '../email-rule';
 	import LeadStatus from '../people/table/LeadStatus.svelte';
 	import { refusalSentence } from '../people/table/query';
@@ -67,8 +70,9 @@
 		try {
 			const res = await api(fetch, '/api/sales/me/needs-email');
 			if (!res.ok || mine !== seq) return;
-			// A "won't share" still held for its Undo stays out of the list.
-			list = [...held.keys()].reduce((l, id) => without(l, id), (await res.json()) as NeedsEmail);
+			// A "won't share" still held for its Undo stays out of the list (in the phone's sheet it
+			// stays, saying "Noted", with its Undo).
+			list = [...held.keys()].reduce((l, id) => (noted[id] ? l : without(l, id)), (await res.json()) as NeedsEmail);
 		} catch {
 			// Offline for a moment: the next hint or page tries again.
 		}
@@ -194,17 +198,44 @@
 		}
 	}
 
-	// "Won't share" is held for the toast's Undo (8 s), then sent; leaving the page sends it at once.
+	// "Won't share" is held for the toast's Undo and sent when the toast goes (its 8 s, paused while
+	// the pointer or the focus is on it: round 3, ux #2); leaving the page sends it at once.
 	const HOLD_MS = 8000;
-	const held = new Map<string, { timer: ReturnType<typeof setTimeout>; item: NeedsEmailItem; index: number; name: string }>();
+	const held = new Map<string, { toastId: number | null; timer?: ReturnType<typeof setTimeout>; item: NeedsEmailItem; index: number; name: string }>();
+	/** In the phone's sheet: the leads noted as "won't share", still in their place with Undo. */
+	let noted = $state<Record<string, string>>({});
+	const inSheet = $derived(phone && mode === 'open');
+	const unnoted = (id: string) => Object.fromEntries(Object.entries(noted).filter(([k]) => k !== id));
 
 	async function wontShare(id: string, name: string) {
 		const index = list.people.findIndex((p) => p.id === id);
 		if (index < 0 || held.has(id)) return;
 		const item = list.people[index];
-		held.set(id, { timer: setTimeout(() => void sendWont(id), HOLD_MS), item, index, name });
-		await left(id);
-		toast(`Noted: ${name} won't share an email`, { undo: () => undoWont(id), ms: HOLD_MS });
+		const text = `Noted: ${name} won't share an email`;
+		toast(text, { undo: () => undoWont(id), ms: HOLD_MS });
+		const shown = toasts.findLast((t) => t.text === text)?.id ?? null;
+		// No toast to follow (it could not be shown): the hold keeps its own 8 s.
+		held.set(id, { toastId: shown, timer: shown === null ? setTimeout(() => void sendWont(id), HOLD_MS) : undefined, item, index, name });
+		if (inSheet) {
+			noted = { ...noted, [id]: name };
+			const next = nextFocus(list, id);
+			await tick();
+			(next ? document.getElementById(`needs-email-${next}`) : null)?.focus();
+		} else await left(id);
+	}
+
+	// The toast went (its time ran out, or another toast made room): the "won't share" goes now.
+	// Undo takes the hold away before the toast goes, so nothing is sent then.
+	$effect(() => {
+		const up = new Set(toasts.map((t) => t.id));
+		for (const [id, h] of held) if (h.toastId !== null && !up.has(h.toastId)) void sendWont(id);
+	});
+
+	/** The row's own Undo in the sheet: the toast's Undo (one clock, one undo). */
+	function undoInRow(id: string) {
+		const h = held.get(id);
+		if (h?.toastId != null && undoToast(h.toastId)) return;
+		undoWont(id);
 	}
 
 	/** Undo: the lead comes back where it was, and nothing is sent. */
@@ -216,6 +247,7 @@
 		}
 		clearTimeout(h.timer);
 		held.delete(id);
+		if (noted[id]) noted = unnoted(id);
 		list = putBack(list, h.item, h.index);
 	}
 
@@ -224,6 +256,10 @@
 		if (!h) return;
 		clearTimeout(h.timer);
 		held.delete(id);
+		if (noted[id]) {
+			noted = unnoted(id);
+			list = without(list, id);
+		}
 		try {
 			const res = await postJson(fetch, `/api/sales/people/${id}/email-wont-share`, {}, { keepalive: leaving });
 			if (leaving) return;
@@ -268,6 +304,21 @@
 	<ul id="needs-email-list" class="list" class:sheet data-testid="needs-email-list">
 		{#each list.people as p (p.id)}
 			<li class="row" data-testid="needs-email-row" data-person={p.id}>
+				{#if sheet && noted[p.id]}
+				<!-- Noted, in the row's own place inside the sheet (the toast outside it cannot be
+				     reached there): its Undo holds the same clock as the toast's. -->
+				<p class="noted" data-testid="needs-email-noted">
+					Noted: {p.name} won't share an email.
+					<button
+						type="button"
+						class="btn quiet small"
+						onclick={() => undoInRow(p.id)}
+						onfocusin={() => held.get(p.id)?.toastId != null && hold(held.get(p.id)!.toastId!)}
+						onfocusout={() => held.get(p.id)?.toastId != null && release(held.get(p.id)!.toastId!)}
+						data-testid="needs-email-noted-undo">Undo</button
+					>
+				</p>
+				{:else}
 				<div class="who">
 					<a href="/sales/people/{p.id}" class="name" data-testid="needs-email-name">{p.name}</a>
 					<LeadStatus label={p.status_label} />
@@ -297,6 +348,7 @@
 				<button type="button" class="btn text small wont" aria-disabled={busy === p.id ? 'true' : undefined} onclick={() => !busy && wontShare(p.id, p.name)} data-testid="needs-email-wont-share">
 					Client won't share an email
 				</button>
+				{/if}
 			</li>
 		{/each}
 	</ul>
@@ -411,10 +463,12 @@
 		border: 1px solid var(--control-line);
 		box-shadow: var(--shadow-float);
 	}
+	/* The focus ring of the first and last boxes stays inside the scroller (round 3, ui #7: it was
+	   clipped): room inside, given back outside. */
 	.list {
 		display: grid;
-		margin: 0;
-		padding: 0;
+		margin: calc(-1 * var(--space-1));
+		padding: var(--space-1);
 		list-style: none;
 		max-height: min(50vh, 26rem);
 		overflow-y: auto;
@@ -425,6 +479,14 @@
 	.list.sheet {
 		max-height: none;
 		overflow: visible;
+	}
+	.noted {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin: 0;
+		color: var(--text-strong);
 	}
 	/* Ruled rows, never a box in the box (UI audit, 23 Dec). */
 	.row {
