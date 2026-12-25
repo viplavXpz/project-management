@@ -63,6 +63,9 @@
 	const MAX_DOM_BARS = 1500;
 	const NAME_W = 200;
 	const HEADER_H = 48;
+	/** A strip under the last row: room to let go "below the rows" (which cancels a drag, QA-1) now
+	 *  that the board ends on its last row with work (round 3, ui 10). */
+	const FOOT_H = 12;
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let scrollLeft = $state(0);
@@ -82,7 +85,7 @@
 		if (!winH || !outerH) return null;
 		const edges = Math.max(0, outerH - vh);
 		const room = Math.max(360, winH - 300) - edges;
-		if (HEADER_H + totalH <= room) return null;
+		if (HEADER_H + totalH + FOOT_H <= room) return null;
 		let best = 0;
 		for (const o of offsets) {
 			if (HEADER_H + o > room) break;
@@ -90,6 +93,9 @@
 		}
 		return best > 0 ? HEADER_H + best + edges : null;
 	});
+	/** Rows hidden below the board's foot, and the height of its own horizontal scrollbar. */
+	const moreBelow = $derived(vh > 0 && HEADER_H + totalH + FOOT_H - (scrollTop + vh) > FOOT_H + 1);
+	const scrollbarH = $derived(Math.max(0, outerH - vh - 2));
 	const todayN = $derived(dayNumber(data.today));
 	const holidays = $derived(new Map(data.holidays.map((h) => [h.date, h.name])));
 	const holidayDays = $derived(data.holidays.map((h) => h.date));
@@ -306,6 +312,7 @@
 </script>
 
 <svelte:window bind:innerHeight={winH} />
+<div class="wrap">
 <div
 	class="scroller"
 	bind:this={scroller}
@@ -318,7 +325,7 @@
 	style="--name-w:{NAME_W}px;--header-h:{HEADER_H}px"
 	style:max-height={fitHeight ? `${fitHeight}px` : undefined}
 >
-	<div class="canvas" style="width:{totalW}px;height:{HEADER_H + totalH}px">
+	<div class="canvas" style="width:{totalW}px;height:{HEADER_H + totalH + FOOT_H}px">
 		<div class="header" data-timeline-header style="width:{totalW}px;height:{HEADER_H}px">
 			<div class="corner" style="width:{NAME_W}px">
 				<span class="muted">Dates are IST</span>
@@ -402,6 +409,10 @@
 		</div>
 	</div>
 </div>
+<!-- More rows below the board's foot: the standard fade says so (round 3, ui 10), drawn over the
+     rows only, never over the scrollbar under them. -->
+{#if moreBelow}<div class="fade" aria-hidden="true" style:bottom="{scrollbarH + 1}px" data-testid="timeline-more-below"></div>{/if}
+</div>
 
 <style>
 	.scroller {
@@ -417,6 +428,19 @@
 		border-radius: var(--radius-input);
 		background: var(--bg);
 		overscroll-behavior: contain;
+	}
+	.wrap {
+		position: relative;
+	}
+	.fade {
+		position: absolute;
+		left: 1px;
+		right: 1px;
+		height: 36px;
+		z-index: 8;
+		background: linear-gradient(to bottom, transparent, var(--bg));
+		border-radius: 0 0 var(--radius-input) var(--radius-input);
+		pointer-events: none;
 	}
 	.canvas {
 		position: relative;

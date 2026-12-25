@@ -25,7 +25,7 @@
 	import { messageFor } from './message';
 	import { sendPlan } from './send-plan';
 	import { loadTwinStarts, twinName } from './twins';
-	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, withHeadings, groupByKind, type HomeAction, type Thing } from './things';
+	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, thingWhere, withHeadings, groupByKind, type HomeAction, type Thing } from './things';
 
 	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, headings = false, onassign, ondates, testid }: {
 		/** Names the list. */
@@ -223,6 +223,7 @@
 			{@const late = lateText(t)}
 			{@const sentence = thingSentence(t, today)}
 			{@const title = thingTitle(named(t), today, showProject)}
+			{@const where = thingWhere(named(t), showProject)}
 			{@const split0 = rowActions(readOnly ? [] : t.actions)}
 			{@const primary = waitingPrimary(t, split0)}
 			{@const split = primary?.action ? { shown: null, more: split0.more.filter((x) => x !== primary.action) } : split0}
@@ -233,6 +234,7 @@
 					<a class="what" href={hrefOf(t)}>{title}</a>
 				</div>
 				<div class="detail">
+					{#if where}<p class="where" data-testid="thing-where">{where}</p>{/if}
 					<p class="facts">
 						<span>{capital(facts.join(', '))}</span>
 						{#if late}<Status kind="late" text={late} />{/if}
@@ -387,6 +389,13 @@
 	}
 	.bar {
 		margin: var(--space-1) 0 0;
+	}
+	/* The project and the client of a client's step, above its facts. */
+	.where {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text);
 	}
 	.action,
 	.menu {

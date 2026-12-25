@@ -416,11 +416,15 @@
 	{/if}
 
 	{#if all.length === 0 && changes.length === 0}
-		<EmptyState testid="no-comments" line={rows ? 'No feedback has been sent yet.' : 'No comments yet.'} />
+		<!-- The panel's own inset, as the hint and rows above have (round 3, 15). -->
+		<div class="empty-inset"><EmptyState testid="no-comments" line={rows ? 'No feedback has been sent yet.' : 'No comments yet.'} /></div>
 	{/if}
 </div>
 
 <style>
+	.empty-inset {
+		padding-inline: var(--space-4);
+	}
 	.hint {
 		margin: 0;
 		padding: var(--space-3) var(--space-4);

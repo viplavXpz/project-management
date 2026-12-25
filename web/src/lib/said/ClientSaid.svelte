@@ -605,15 +605,19 @@
 				min={overview.project.created_on ? addYears(overview.project.created_on, -1) : undefined}
 			/>
 			<FormMessage {message} />
-			<div class="foot">
-				<Permanent reader={client} nobody={nobodySignsIn} />
-				<div class="ui-dialog__actions">
-					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Cancel</button>
-					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
-						{mutator.busy ? 'Recording' : label}
-					</button>
-					<!-- On a phone the full warning reads last in the form: this stays in sight with the buttons. -->
-					<p class="undo" data-testid="said-undo">Can't be undone.</p>
+			<!-- Round 3, 13: only "Kestrel Films sees this. It can't be undone." stays in sight with the
+			     buttons, at both widths; how to correct it reads with the form. The wrapper draws no box
+			     (the foot sticks to the form) and names the whole warning for the tests. -->
+			<div class="permanent" data-testid="record-permanent">
+				<Permanent reader={client} nobody={nobodySignsIn} part="rest" />
+				<div class="foot">
+					<Permanent reader={client} nobody={nobodySignsIn} part="short" />
+					<div class="ui-dialog__actions">
+						<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Cancel</button>
+						<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
+							{mutator.busy ? 'Recording' : label}
+						</button>
+					</div>
 				</div>
 			</div>
 		</form>
@@ -740,7 +744,11 @@
 		text-decoration-color: var(--control-line);
 		text-underline-offset: 4px;
 	}
-	/* The button stays in sight however many comments there are. */
+	/* No box of its own: the rest of the warning is a row of the form and the foot sticks to it. */
+	.permanent {
+		display: contents;
+	}
+	/* The buttons and the short warning stay in sight however many comments there are. */
 	.foot {
 		position: sticky;
 		bottom: calc(-1 * var(--space-5));
@@ -751,38 +759,32 @@
 		border-top: 1px solid var(--border);
 		background: var(--surface-1);
 	}
-	/* On a phone only the buttons stay in sight: the warning with them took a quarter of the screen
-	   and hid "When" and the note (UI audit 23 Dec, 69). The warning reads last in the form; the kit
-	   keeps the buttons at the sheet's foot. */
-	@media (max-width: 767px) {
-		.foot {
-			display: contents;
-		}
-	}
 	form .ui-dialog__actions {
 		margin-top: 0;
 	}
 	/* One divider over the foot: the foot's own line, not the kit's "more below" line as well
-	   (UI audit 23 Dec, round 2, 34). */
+	   (UI audit 23 Dec, round 2, 34); and no fade from the row, which greyed the warning above it
+	   (round 3, 13). */
 	.foot .ui-dialog__actions {
 		box-shadow: none;
 	}
-	/* The short warning beside the buttons, on a phone only (above them: the row runs bottom up). */
-	.undo {
-		display: none;
-		margin: 0;
-		font: var(--t-label);
-		font-weight: 400;
-		color: var(--text-2);
-		text-align: center;
+	.foot .ui-dialog__actions::before {
+		content: none;
 	}
+	/* A phone's sheet has narrower sides and the safe area at its foot. */
 	@media (max-width: 767px) {
-		.undo {
-			display: block;
+		.foot {
+			bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+			gap: var(--space-2);
+			margin: 0 calc(-1 * var(--space-4)) calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+			padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
 		}
-		/* Here the foot is not drawn: the row carries the one divider. */
 		.foot .ui-dialog__actions {
-			border-top: 1px solid var(--border);
+			padding-top: 0;
+		}
+		/* A field reached by Tab stops above the foot (the warning and two full-width buttons). */
+		:global(.ui-dialog.said) {
+			scroll-padding-bottom: 12rem;
 		}
 	}
 </style>

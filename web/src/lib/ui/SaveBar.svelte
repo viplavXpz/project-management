@@ -28,7 +28,9 @@
 	 * A greyed Save is `aria-disabled` (still focusable, so a person who tabs to it hears why); a
 	 * press does nothing then. The bar sticks to the foot of the page, standing on what is fixed at
 	 * the window's foot (`--page-bottom`: the phone's bottom bar, the call strip); on a phone only
-	 * while something has changed or is saving, else it waits at the form's end. It sits in the
+	 * while something has changed or is saving, else it waits at the form's end. Just after a save
+	 * it stays stuck ("Saved" in sight, the pressed button where it was) until focus leaves the bar
+	 * or the person scrolls (round 3, ux 5: it jumped to the form's end, out of view). It sits in the
 	 * page's flow, so it reserves its own height: it never covers the last field, and it tells the
 	 * browser how much room it takes (`scroll-padding-bottom`), so a focused field stops above it.
 	 * Toasts lift over it (`data-bottom-bar`). While `dirty`, leaving the page (a link, Back, a
@@ -66,6 +68,32 @@
 	// 1.1: a settings page with unsaved changes asks before a link, Back or a reload loses them.
 	useUnsaved(() => dirty && !busy, 'Your changes on this page are not saved yet.');
 
+	// A save that has just worked keeps the bar where it was, until focus leaves it or the page scrolls.
+	let held = $state(false);
+	// A change or a save was seen since the last "Saved" (a page may pass through "clean" between them).
+	let pending = false;
+	$effect(() => {
+		const now = phase;
+		if (now === 'saving' || now === 'dirty') pending = true;
+		if (now !== 'saved') {
+			held = false;
+			return;
+		}
+		if (pending) held = true;
+		pending = false;
+	});
+	$effect(() => {
+		if (!held) return;
+		const release = () => (held = false);
+		window.addEventListener('scroll', release, { passive: true, once: true });
+		return () => window.removeEventListener('scroll', release);
+	});
+	let bar: HTMLDivElement | undefined = $state();
+	function focusout(e: FocusEvent) {
+		const to = e.relatedTarget as Node | null;
+		if (held && !(to && bar?.contains(to))) held = false;
+	}
+
 	let height = $state(0);
 	$effect(() => {
 		const root = document.documentElement;
@@ -76,7 +104,18 @@
 	});
 </script>
 
-<div class="save-bar" role="group" aria-label="Save" data-bottom-bar data-state={phase} data-testid={testid} bind:offsetHeight={height}>
+<div
+	class="save-bar"
+	role="group"
+	aria-label="Save"
+	data-bottom-bar
+	data-state={phase}
+	data-held={held ? '' : undefined}
+	data-testid={testid}
+	bind:this={bar}
+	bind:offsetHeight={height}
+	onfocusout={focusout}
+>
 	<p class="line" role="status" aria-live="polite" data-testid="{testid}-line">{line}</p>
 	<div class="buttons">
 		{@render children?.()}
@@ -144,8 +183,8 @@
 		}
 		/* Up over the page only while something has changed (UI round 2, no. 15: "Nothing has
 		   changed" covered the page above the bottom bar all the time); otherwise it waits at the
-		   form's end. */
-		.save-bar:is([data-state='clean'], [data-state='saved']) {
+		   form's end. "Saved" stays up while it is held (above). */
+		.save-bar:is([data-state='clean'], [data-state='saved']:not([data-held])) {
 			position: static;
 		}
 	}

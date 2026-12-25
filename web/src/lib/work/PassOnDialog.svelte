@@ -179,8 +179,11 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
+	/* Inner room so the search box's focus ring isn't sliced by the scroll box (it clips x too). */
 	.people {
 		max-height: min(40vh, 22rem);
+		padding: var(--space-1);
+		margin: calc(-1 * var(--space-1));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}

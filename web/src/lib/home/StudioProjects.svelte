@@ -68,7 +68,9 @@
 		<EmptyState line={query.trim() ? `No project matches “${query.trim()}”.` : only === 'trouble' ? 'Nothing is late or at risk.' : 'No projects yet.'} />
 	{/snippet}
 	{#each shown as p (p.id)}
-		{#snippet nextCell()}{@const n = nextOf(p.id)}<span class:none={!data.next[p.id]}>{n}</span>{/snippet}
+		<!-- On a phone the next date says what it is ("Next: "), and is left out when it is the delivery
+		     itself, which the line under it already gives (round 3, 19). -->
+		{#snippet nextCell()}{@const n = nextOf(p.id)}<span class="next" class:same={!!p.delivery_date && data.next[p.id]?.due_on === p.delivery_date}><span class="phone-label">{'Next: '}</span><span class:none={!data.next[p.id]}>{n}</span></span>{/snippet}
 		{#snippet stateCell()}
 			{#if p.archived}<Status kind="neutral" text="Archived" />
 			{:else if p.stage === 'delivered'}<Status kind="done" text="Delivered" />
@@ -130,6 +132,9 @@
 		/* On a phone the date has no column heading: it says what it is. */
 		.phone-label {
 			display: inline;
+		}
+		.next.same {
+			display: none;
 		}
 	}
 </style>

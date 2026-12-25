@@ -567,7 +567,7 @@
 		{#if people?.length}
 			<div class="give">
 				<!-- Picking only chooses; the main button names the result and gives (UI audit 24 Dec, ux 7). -->
-				<AssigneePicker {people} label="Give them to someone else" id="give-all" onpick={(id) => {
+				<AssigneePicker {people} label="Give them to someone else" id="give-all" nobody={false} onpick={(id) => {
 					giveTo = people?.find((x) => x.user_id === id) ?? null;
 				}} />
 			</div>

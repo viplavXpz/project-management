@@ -21,6 +21,7 @@
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 	import Things from './Things.svelte';
 	import { healthText, type Running } from './things';
+	import { loadTwinStarts, twinName } from './twins';
 
 	let { data }: { data: StudioHomeData } = $props();
 
@@ -47,6 +48,9 @@
 	}
 
 	const RUNNING_FOLD = 5;
+	// Two projects with one name: Running says when each was started, as "Needs you" does (round 3, ui 11).
+	let starts = $state<Record<string, string>>({});
+	onMount(() => void loadTwinStarts().then((s) => (starts = s)));
 	const home = $derived(data.home);
 	const needs = $derived(home.needs_you);
 	const waiting = $derived(home.waiting);
@@ -138,7 +142,7 @@
 			{@const flagged = r.stage !== 'delivered' && r.health !== 'on_track'}
 			<!-- The label says how it stands in a word; the reason reads after the client's name. -->
 			<ListRow
-				name={r.name}
+				name={twinName(r.name, starts[r.project_id], home.today)}
 				href="/projects/{r.project_id}"
 				detail={flagged && !listedAbove.has(r.project_id) ? [r.client_company_name, healthText(r.health, r.health_reason, home.today).replace(/^(Late|At risk)(: )?/, '')].filter(Boolean).join(' · ') : r.client_company_name}
 				date={next(r)}
