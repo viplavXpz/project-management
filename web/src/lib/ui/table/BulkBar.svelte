@@ -160,7 +160,7 @@
 		{/each}
 		{#if extra}{@render extra()}{/if}
 		{#if canSelectAll}
-			<button type="button" class="btn text all" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)}<span class="wide"> matching</span></button>
+			<button type="button" class="btn text all" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)}<span class="wide">{' '}matching</span></button>
 		{/if}
 		{#if allMatching}<span class="note" data-testid="bulk-all-note">All {n(count)} matching are selected.</span>{/if}
 		<span class="break" aria-hidden="true"></span>
