@@ -5,7 +5,7 @@
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::day::settings::{Hours, RetryRule};
-use domain::sales::day::today::SectionKey;
+use domain::sales::day::today::{CallsToday, SectionKey};
 use domain::sales::day::{day_bounds, local_day, zone_or_default};
 use domain::sales::settings::{RepDay, RepDayKey};
 use sqlx::PgConnection;
@@ -38,6 +38,8 @@ pub struct TodayRow {
     pub last_try_at: Option<DateTime<Utc>>,
     /// The person belongs to a colleague this rep covers for.
     pub covered: bool,
+    /// Whose lead it is (a covered lead's timed call-back was promised on its owner's clock).
+    pub owner_id: Option<Uuid>,
     pub owner_name: Option<String>,
     /// The person's job title (a fresh lead's row says it).
     pub job_title: Option<String>,
@@ -80,6 +82,12 @@ pub struct TodayData {
     /// The rep's last touch of each listed person today: their last call (or its wrap-up), or the
     /// last try recorded, whichever is later. For [`TodayData::worked`].
     pub touched: std::collections::HashMap<Uuid, DateTime<Utc>>,
+    /// The rep's answered and unanswered calls to each listed person today, for a timed
+    /// call-back ([`domain::sales::day::today::timed_worked`], round 3).
+    pub calls: std::collections::HashMap<Uuid, CallsToday>,
+    /// The clock of each colleague this rep covers for: a covered lead's timed call-back was
+    /// promised on its owner's clock, not the covering rep's (round 3, tc #8).
+    pub owner_zones: std::collections::HashMap<Uuid, chrono_tz::Tz>,
 }
 
 impl TodayData {
@@ -99,24 +107,74 @@ impl TodayData {
             .unwrap_or(0)
     }
 
-    /// When a listed person came into their section (a timed call-back at its time, a reply when
-    /// it came, else the start of the day): [`domain::sales::day::today::listed_since`].
+    /// The clock a row's timed call-back was promised on: the rep's own, or for a lead they cover
+    /// for, its owner's (round 3, tc #8: a covering rep in another zone saw it hours off).
+    pub fn promise_zone(&self, r: &TodayRow) -> chrono_tz::Tz {
+        let own = zone_or_default(Some(&self.rep_day.time_zone), None);
+        if !r.covered {
+            return own;
+        }
+        r.owner_id
+            .and_then(|o| self.owner_zones.get(&o).copied())
+            .unwrap_or(own)
+    }
+
+    /// A timed call-back's moment ([`TodayData::promise_zone`]), for its reminder.
+    pub fn due_at(&self, key: SectionKey, r: &TodayRow) -> Option<DateTime<Utc>> {
+        match (key, r.follow_up_on, r.follow_up_time) {
+            (SectionKey::Timed, Some(on), Some(at)) => Some(domain::sales::day::local_instant(
+                self.promise_zone(r),
+                on,
+                at,
+            )),
+            _ => None,
+        }
+    }
+
+    /// When a timed call-back comes up: 10 minutes before its time, or again after a miss just
+    /// before it ([`domain::sales::day::today::timed_comes_up`]). `None` for any other row.
+    pub fn comes_up(&self, key: SectionKey, r: &TodayRow) -> Option<DateTime<Utc>> {
+        match (key, r.follow_up_on, r.follow_up_time) {
+            (SectionKey::Timed, Some(on), Some(at)) => {
+                Some(domain::sales::day::today::timed_comes_up(
+                    on,
+                    at,
+                    self.promise_zone(r),
+                    self.calls.get(&r.person_id).and_then(|c| c.missed),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// When a listed person came into their section (a timed call-back when it comes up, a reply
+    /// when it came, else the start of the day): [`domain::sales::day::today::listed_since`].
     pub fn listed_since(&self, key: SectionKey, r: &TodayRow) -> DateTime<Utc> {
-        let rep_zone = zone_or_default(Some(&self.rep_day.time_zone), None);
         domain::sales::day::today::listed_since(
             key,
             r.follow_up_on,
             r.follow_up_time,
             r.replied_at,
             self.day_start,
-            rep_zone,
+            self.promise_zone(r),
+            self.calls.get(&r.person_id).and_then(|c| c.missed),
         )
     }
 
     /// Already worked for now: the rep's last call (or try) came after the person came into their
     /// section (audit 23 Dec: a call-back promised this morning for later today is still to make).
-    /// Save and next, here and in the browser, passes such a person by.
+    /// A timed call-back only by a call that got through once it came up, or any call at or
+    /// after its time (round 3, sdr #3: a miss in its early minutes ticked it for the day). Save
+    /// and next, here and in the browser, passes such a person by.
     pub fn worked(&self, key: SectionKey, r: &TodayRow) -> bool {
+        if let (SectionKey::Timed, Some(on), Some(at)) = (key, r.follow_up_on, r.follow_up_time) {
+            return domain::sales::day::today::timed_worked(
+                on,
+                at,
+                self.promise_zone(r),
+                self.calls.get(&r.person_id).copied().unwrap_or_default(),
+            );
+        }
         domain::sales::day::today::worked_since(
             self.touched.get(&r.person_id).copied(),
             self.listed_since(key, r),
@@ -208,7 +266,8 @@ macro_rules! final_select {
 select r.section, r.total, r.no_step, r.id as person_id, r.name, c.name as company_name, r.status,
        r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
        (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
-       r.last_try_at, r.covered, u.display_name as owner_name, r.job_title, r.follow_up_action,
+       r.last_try_at, r.covered, r.owner_id, u.display_name as owner_name, r.job_title,
+       r.follow_up_action,
        r.waiting_for,
        case when r.section = 'replied' then greatest(r.wa_at, r.mail_at) end as replied_at,
        case when r.section = 'replied'
@@ -276,8 +335,10 @@ where s.section is not null
 );
 
 /// How many follow-ups on a rep's Today are due now: the `due` section, and the timed call-backs
-/// of today whose time has come. `$1`..`$4` as for [`TODAY_SQL`], `$5` the rep's clock now. A
-/// follow-up listed under Replied still counts (the reply has its own count in the Inbox).
+/// of today that have come up. `$1`..`$4` as for [`TODAY_SQL`], `$5` the latest time on the
+/// rep's clock that has come up now (the clock now plus the 10 minutes a timed call-back comes up
+/// early: the queue's own moment, round 3, sdr #8). A follow-up listed under Replied still counts
+/// (the reply has its own count in the Inbox).
 pub const DUE_NOW_SQL: &str = concat!(
     today_cte!(),
     "
@@ -298,7 +359,7 @@ pub async fn due_now(
     now: DateTime<Utc>,
 ) -> Result<i64, sqlx::Error> {
     let zone = zone_or_default(Some(&progress.rep_day.time_zone), None);
-    let clock = now.with_timezone(&zone).time();
+    let clock = up_to(now, zone, progress.today);
     sqlx::query_scalar(DUE_NOW_SQL)
         .bind(studio.as_uuid())
         .bind(rep.as_uuid())
@@ -307,6 +368,19 @@ pub async fn due_now(
         .bind(clock)
         .fetch_one(conn)
         .await
+}
+
+/// The latest time of `today` (the rep's clock, `zone`) whose timed call-backs have come up at
+/// `now` ([`domain::sales::day::today::timed_from`]): the clock now plus the 10 minutes, kept
+/// inside the day.
+fn up_to(now: DateTime<Utc>, zone: chrono_tz::Tz, today: NaiveDate) -> NaiveTime {
+    use domain::sales::day::today::TIMED_EARLY_MINUTES;
+    let ahead = (now + chrono::Duration::minutes(TIMED_EARLY_MINUTES)).with_timezone(&zone);
+    if ahead.date_naive() > today {
+        NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).unwrap_or(NaiveTime::MIN)
+    } else {
+        ahead.time()
+    }
 }
 
 /// Where `rep` is in their day at `now`: their day settings (the target), their calendar day and
@@ -436,14 +510,27 @@ ranked as (
     };
     let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
     let calling_hours = calling_hours_kept(conn, studio).await?;
+    let today_calls = calls_today(conn, studio, rep, day_start).await?;
     let mut touched: std::collections::HashMap<Uuid, DateTime<Utc>> =
-        last_calls(conn, studio, rep, day_start).await?;
+        today_calls.iter().map(|(id, c)| (*id, c.touched)).collect();
+    let mut calls: std::collections::HashMap<Uuid, CallsToday> =
+        today_calls.iter().map(|(id, c)| (*id, c.calls)).collect();
     for r in &rows {
         if let Some(t) = r.last_try_at.filter(|t| *t >= day_start) {
             let e = touched.entry(r.person_id).or_insert(t);
             *e = (*e).max(t);
+            // A try with no call of the rep's behind it (a status said unanswered after the
+            // call, a changed outcome): an unanswered call, for a timed call-back.
+            let explained = today_calls
+                .get(&r.person_id)
+                .is_some_and(|c| c.touched >= t);
+            if !explained {
+                let c = calls.entry(r.person_id).or_default();
+                c.missed = c.missed.max(Some(t));
+            }
         }
     }
+    let owner_zones = owner_zones(conn, studio, &rows).await?;
     let mut sections: Vec<Section> = SectionKey::ALL
         .iter()
         .map(|k| Section {
@@ -470,18 +557,36 @@ ranked as (
         all_totals,
         calling_hours,
         touched,
+        calls,
+        owner_zones,
     })
 }
 
-/// The rep's last call to each person since `from` (its start, or its wrap-up when later).
-async fn last_calls(
+/// The rep's calls to one person since a moment: the last touch (a call's start, or its wrap-up
+/// when later), and the starts of the last answered and unanswered calls.
+#[derive(Debug, Clone, Copy)]
+struct PersonCalls {
+    touched: DateTime<Utc>,
+    calls: CallsToday,
+}
+
+/// The rep's calls to each person since `from` ([`PersonCalls`]).
+async fn calls_today(
     conn: &mut PgConnection,
     studio: StudioId,
     rep: UserId,
     from: DateTime<Utc>,
-) -> Result<std::collections::HashMap<Uuid, DateTime<Utc>>, sqlx::Error> {
-    let rows: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
-        "select person_id, max(greatest(started_at, coalesce(wrapped_up_at, started_at))) \
+) -> Result<std::collections::HashMap<Uuid, PersonCalls>, sqlx::Error> {
+    type Row = (
+        Uuid,
+        DateTime<Utc>,
+        Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "select person_id, max(greatest(started_at, coalesce(wrapped_up_at, started_at))), \
+                max(started_at) filter (where answered_at is not null), \
+                max(started_at) filter (where answered_at is null) \
          from app.sales_calls \
          where studio_id = $1 and rep_id = $2 and started_at >= $3 and person_id is not null \
          group by person_id",
@@ -491,7 +596,45 @@ async fn last_calls(
     .bind(from)
     .fetch_all(conn)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows
+        .into_iter()
+        .map(|(id, touched, connected, missed)| {
+            (
+                id,
+                PersonCalls {
+                    touched,
+                    calls: CallsToday { connected, missed },
+                },
+            )
+        })
+        .collect())
+}
+
+/// The day settings' zone of each owner of a covered row with a timed call-back. Read through
+/// `app.sales_reps` (the covering rep cannot read a colleague's settings themself).
+async fn owner_zones(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rows: &[TodayRow],
+) -> Result<std::collections::HashMap<Uuid, chrono_tz::Tz>, sqlx::Error> {
+    let owners: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| r.covered && r.follow_up_time.is_some())
+        .filter_map(|r| r.owner_id)
+        .collect();
+    if owners.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let zones: Vec<(Uuid, Option<String>)> =
+        sqlx::query_as("select user_id, time_zone from app.sales_reps($1) where user_id = any($2)")
+            .bind(studio.as_uuid())
+            .bind(&owners)
+            .fetch_all(conn)
+            .await?;
+    Ok(zones
+        .into_iter()
+        .map(|(id, zone)| (id, zone_or_default(zone.as_deref(), None)))
+        .collect())
 }
 
 /// Are calling hours kept in the studio? Always, but in the browser tests that switch them off.
@@ -609,10 +752,11 @@ impl TodayData {
             .collect()
     }
 
-    /// When a row's call may go, when it is held back now: only a row whose next thing is a
-    /// call (not a reply to answer, an email or a WhatsApp). A timed call-back is held until 10
-    /// minutes before its time, on the rep's clock (round 2, 24 Dec: Save and next offered it
-    /// hours early); a call outside 9:00 to 19:00 in the lead's time until then
+    /// When a row may be worked, when it is held back now. A timed call-back of any action is
+    /// held until it comes up ([`TodayData::comes_up`]: 10 minutes before its time, on the clock
+    /// it was promised on; round 2, 24 Dec: Save and next offered it hours early; round 3, sdr #9:
+    /// a timed Email or WhatsApp was offered from the morning). A call (not a reply to answer, an
+    /// email or a WhatsApp) outside 9:00 to 19:00 in the lead's time is held until then
     /// ([`domain::sales::day::today::held_until`]).
     pub fn calls_from(
         &self,
@@ -620,18 +764,11 @@ impl TodayData {
         r: &TodayRow,
         now: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
-        use domain::sales::day::today::{held_until, is_call, timed_from};
+        use domain::sales::day::today::{held_until, is_call};
+        let comes_up = self.comes_up(key, r);
         if !is_call(key, r.follow_up_action.as_deref()) {
-            return None;
+            return comes_up.filter(|t| *t > now);
         }
-        let comes_up = match (key, r.follow_up_on, r.follow_up_time) {
-            (SectionKey::Timed, Some(on), Some(at)) => Some(timed_from(
-                on,
-                at,
-                zone_or_default(Some(&self.rep_day.time_zone), None),
-            )),
-            _ => None,
-        };
         held_until(comes_up, now, row_zone(r), self.calling_hours)
     }
 

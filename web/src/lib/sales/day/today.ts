@@ -1,5 +1,5 @@
 /** Words of the Today page (design §7.1). */
-import { dayAndClock } from '$lib/format';
+import { clock, dayAndClock, rowDay, weekdayName } from '$lib/format';
 import { localTime } from '../people/local-time';
 import { zonedToday } from '../rep-zone';
 
@@ -23,6 +23,8 @@ export interface RowAction {
 	/** Held back: when the lead may next be called (an instant). Outside the lead's calling hours,
 	 *  and a timed call-back until 10 minutes before its time (round 2, 24 Dec). */
 	calls_from?: string | null;
+	/** A follow-up's time: with today's date, a timed call-back (or timed Email or WhatsApp). */
+	follow_up_time?: string | null;
 }
 
 /** When a row is looked at: the rep's calendar day (for "is the next action due") and the instant. */
@@ -47,13 +49,19 @@ export function actionLabel(row: RowAction, day: string): 'Call' | 'Email' | 'Wh
 	return 'Call';
 }
 
-/** Held back for the lead's calling hours: only a row whose action is a Call, and only until its
- *  `calls_from` passes. A reply, an Email or a WhatsApp is never held. */
+/** A timed next action of today: its date is today and it has a time (not a reply). */
+export function isTimedToday(row: RowAction, day: string): boolean {
+	return !row.replied_on && row.follow_up_on === day && !!row.follow_up_time;
+}
+
+/** Held back until its `calls_from` passes: a Call outside the lead's calling hours, and a timed
+ *  next action of any kind until it comes up (round 3, sdr #9: a timed Email or WhatsApp was
+ *  offered from the morning). A reply, and an Email or a WhatsApp with no time, are never held. */
 export function isHeld(row: RowAction, at: At): boolean {
 	if (!row.calls_from) return false;
 	const from = Date.parse(row.calls_from);
 	if (!Number.isFinite(from) || from <= at.now) return false;
-	return actionLabel(row, at.day) === 'Call';
+	return actionLabel(row, at.day) === 'Call' || isTimedToday(row, at.day);
 }
 
 /** The first moment a held row wakes up (its `calls_from`), or null when none is held. */
@@ -101,10 +109,13 @@ export function firstPerson(today: Listed, at: At = atNow()): string | null {
 	return null;
 }
 
-/** A reason without the "calls from 14:30 your time" a held row ends with, and that part. */
+/** A reason without the "calls from 14:30 your time" a held row ends with, and that part. A timed
+ *  call-back (its reason is its time, "16:00") says when it comes up instead: "comes up at 15:50"
+ *  (round 3, ux #8: "calls from" read as the lead's calling hours). */
 export function splitCalls(reason: string): { rest: string; calls: string } {
-	const calls = /calls from [^·]*?your time/.exec(reason)?.[0] ?? '';
-	const rest = calls ? reason.replace(/\s*·?\s*calls from [^·]*?your time/, '').replace(/^\s*·\s*/, '').trim() : reason;
+	const said = /calls from [^·]*?your time/.exec(reason)?.[0] ?? '';
+	const rest = said ? reason.replace(/\s*·?\s*calls from [^·]*?your time/, '').replace(/^\s*·\s*/, '').trim() : reason;
+	const calls = said && /^\d{2}:\d{2}$/.test(rest) ? said.replace(/^calls from (.*?) your time$/, 'comes up at $1') : said;
 	return { rest, calls };
 }
 
@@ -305,4 +316,18 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
  *  with 403, so the page must not make the call). */
 export function shouldTopUp(c: { takesLeads: boolean; viewing: boolean; preview: boolean; short: boolean }): boolean {
 	return c.takesLeads && !c.viewing && !c.preview && c.short;
+}
+
+/** The toast after an outcome logged by hand (round 3, sdr #5: it said only "Outcome saved"):
+ *  when the lead is back on the rep's list, from the saved lead's next action. "Back on your list
+ *  at 15:00" today, "Back on your list Thursday at 09:00" this week, "Back on your list Tue 5 Jan"
+ *  later or with no time; "Outcome saved" when it has no next action still to come. */
+export function backOnListText(p: { follow_up_on?: string | null; follow_up_time?: string | null }, today: string): string {
+	const on = p.follow_up_on;
+	if (!on || on < today) return 'Outcome saved';
+	const at = p.follow_up_time ? ` at ${clock(p.follow_up_time)}` : '';
+	if (on === today) return at ? `Back on your list${at}` : 'Back on your list today';
+	const days = Math.round((Date.parse(`${on}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
+	const day = days < 7 ? weekdayName(on) : rowDay(on, today);
+	return `Back on your list ${day}${at}`;
 }

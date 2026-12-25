@@ -69,6 +69,9 @@ describe('qualified leads whose calls go unanswered (sdr #1, 23 Dec)', () => {
 			{ href: '/sales/people/p-2', text: "Rohan Shah (nobody's)" }
 		]);
 		expect(alertMore(a)).toBe('');
+		// An owner who is no longer a rep (round 3, ux #8): not "nobody's".
+		const gone = { person_id: 'p-3', name: 'Mira Das', rep_id: 'r-9', rep_name: null };
+		expect(alertLeads({ ...a, leads: [gone] })).toEqual([{ href: '/sales/people/p-3', text: 'Mira Das (former rep)' }]);
 		// More than it names: the rest are counted.
 		expect(alertMore({ ...a, count: 7 })).toBe('and 5 more');
 		expect(alertLeads({ kind: 'parked_waiting', count: 2 })).toEqual([]);

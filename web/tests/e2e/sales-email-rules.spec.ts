@@ -178,6 +178,77 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	await expect(page.getByTestId('needs-email')).toBeHidden();
 });
 
+/** The summaries on a lead's history. */
+async function summaries(page: Page, id: string): Promise<string[]> {
+	return ((await (await page.request.get(`/api/sales/people/${id}/timeline`)).json()) as { items: { summary: string }[] }).items.map((i) => i.summary);
+}
+
+const WONT = "Client won't share an email";
+
+test('"won\'t share" goes when its toast goes: held while the focus is on it, sent at once on a reload @integration', async ({ page }) => {
+	const [b, c] = mine();
+	await signInAs(page, f.rep_a.email);
+	for (const p of [b, c]) {
+		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
+		expect(res.ok(), await res.text()).toBeTruthy();
+	}
+	await page.goto('/sales/people');
+	await hydrated(page);
+	const card = page.getByTestId('needs-email');
+	await card.getByTestId('needs-email-show').click();
+	await card.locator(`[data-person="${b.id}"]`).getByTestId('needs-email-wont-share').click();
+	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
+	// The focus on its Undo stops its clock, and the send waits with it (round 3, ux #2: the send
+	// had its own 8 s, so an Undo still on screen no longer worked).
+	await noted.getByRole('button', { name: 'Undo' }).focus();
+	await page.waitForTimeout(9_500);
+	await expect(noted).toBeVisible();
+	expect(await summaries(page, b.id)).not.toContain(WONT);
+	// The focus leaves: the clock runs on, the toast goes and the "won't share" with it.
+	await card.getByLabel(`Email for ${c.name}`).focus();
+	await expect(noted).toHaveCount(0, { timeout: 15_000 });
+	await expect.poll(() => summaries(page, b.id), { timeout: 10_000 }).toContain(WONT);
+
+	// A reload within a second sends a held one at once (the keepalive path, tc #15).
+	await card.locator(`[data-person="${c.id}"]`).getByTestId('needs-email-wont-share').click();
+	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${c.name} won't share an email` })).toBeVisible();
+	await page.reload();
+	await hydrated(page);
+	await expect.poll(() => summaries(page, c.id), { timeout: 10_000 }).toContain(WONT);
+});
+
+test('in the phone sheet "won\'t share" says Noted in its row, with an Undo that can be reached @integration', async ({ page }) => {
+	const [p, q] = mine();
+	await signInAs(page, f.rep_a.email);
+	for (const one of [p, q]) {
+		const res = await page.request.post(`/api/sales/people/${one.id}/status`, { data: { code: 'DC' } });
+		expect(res.ok(), await res.text()).toBeTruthy();
+	}
+	await page.setViewportSize({ width: 375, height: 812 });
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const card = page.getByTestId('needs-email');
+	await card.getByTestId('needs-email-pill').click();
+	await card.getByTestId('needs-email-show').click();
+	await expect(page.getByRole('dialog', { name: '2 leads need an email' })).toBeVisible();
+	const sheet = page.getByRole('dialog');
+	const row = sheet.locator(`[data-person="${p.id}"]`);
+	await row.getByTestId('needs-email-wont-share').click();
+	// In the row's own place, inside the sheet (round 3, ux #2: the toast outside a modal cannot
+	// be reached).
+	await expect(row.getByTestId('needs-email-noted')).toHaveText(new RegExp(`Noted: ${p.name} won't share an email`));
+	await row.getByTestId('needs-email-noted-undo').click();
+	await expect(row.getByTestId('needs-email-input')).toBeVisible();
+	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${p.name}` })).toHaveCount(0);
+	expect(await summaries(page, p.id)).not.toContain(WONT);
+	// Again, left alone: the row goes when the toast does, and the history says so.
+	await row.getByTestId('needs-email-wont-share').click();
+	await expect(sheet.getByTestId('needs-email-noted')).toHaveCount(1);
+	await expect.poll(() => summaries(page, p.id), { timeout: 20_000 }).toContain(WONT);
+	await expect(sheet.locator(`[data-person="${p.id}"]`)).toHaveCount(0);
+	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(1);
+});
+
 test('the card fits a phone, over the bottom bar, with no sideways scroll @integration', async ({ page }) => {
 	const [p, q] = mine();
 	await signInAs(page, f.rep_a.email);

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { onNavigate } from '$app/navigation';
+	import { afterNavigate, onNavigate } from '$app/navigation';
 	import Icon from './Icon.svelte';
 	import { CHECK, CLOSE, INFO } from './icons';
 	import { dismiss, hold, release, toasts, undoToast } from './toast.svelte';
-	import { toastCorner, toastLift, toastShift, toastText } from './toast-rules';
+	import { closeOnLink, toastCorner, toastLift, toastShift, toastText } from './toast-rules';
 
 	// QA-5: bars at the bottom of the screen (`data-bottom-bar`: the phone's bottom bar, an action
 	// bar, the settings Save bar, the call card) must stay usable, so the stack sits above them;
@@ -86,6 +86,20 @@
 		requestAnimationFrame(measure);
 	});
 
+	// A kept toast's link (a call-back reminder's Open) takes it down only once the page has moved
+	// there (round 3, ux #4): "Keep editing" on a half-logged outcome stops the move, and the
+	// reminder must still be there.
+	let opening: { id: number; path: string } | null = null;
+	function followed(t: { id: number; keep?: boolean; link?: { href: string } }) {
+		const close = closeOnLink(t, location.href);
+		if (close.now) dismiss(t.id);
+		else opening = { id: t.id, path: close.path };
+	}
+	afterNavigate((nav) => {
+		if (opening && nav.to?.url.pathname === opening.path) dismiss(opening.id);
+		opening = null;
+	});
+
 	function keys(event: KeyboardEvent) {
 		if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
 		// In a text field Ctrl+Z is the field's own.
@@ -113,7 +127,7 @@
 			{#if t}<span class="mark"><Icon path={t.tone === 'ok' ? CHECK : INFO} size={18} /></span>{/if}
 			<p class="text" role="status" aria-live="polite">{t ? toastText(t) : ''}</p>
 			{#if t?.link}
-				<a class="btn text" href={t.link.href} onclick={() => dismiss(t.id)} data-testid="toast-link">{t.link.label}</a>
+				<a class="btn text" href={t.link.href} onclick={() => followed(t)} data-testid="toast-link">{t.link.label}</a>
 			{/if}
 			{#if t?.undo}
 				<button type="button" class="btn text" onclick={() => undoToast(t.id)}>Undo</button>

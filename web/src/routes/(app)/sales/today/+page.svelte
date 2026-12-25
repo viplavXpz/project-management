@@ -12,7 +12,6 @@
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
-	import { WRAP_UP_FIRST, waitingElsewhere } from '$lib/sales/calls/menu';
 
 	let { data } = $props();
 
@@ -98,10 +97,10 @@
 </PageHeader>
 
 {#if !data.viewing && pending}
-	{@const go = waitingElsewhere({ id: '' } as never)}
+	<!-- One sentence; the way to the call is the header's one button, "Open the outcome" (round 3,
+	     ui #23: a second link said the same). -->
 	<p class="waiting" id="outcome-waiting" role="status" data-testid="outcome-waiting">
-		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} {WRAP_UP_FIRST}: save it before the next call.
-		{#if go}<a href="{go.href}?queue=today" data-testid="waiting-open">{go.label}</a>{/if}
+		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} Save it before the next call.
 	</p>
 {/if}
 

@@ -233,21 +233,73 @@ pub fn held_until(
     hours.or(early)
 }
 
+/// How long after a missed call a timed call-back is offered again, when the call came in the
+/// minutes before its time (round 3, sdr #3: a call at 15:52 for 16:00 that went unanswered
+/// ticked the lead for the rest of the day).
+pub const EARLY_MISS_GAP_MINUTES: i64 = 15;
+
+/// What the rep's calls to one lead today say, for a timed call-back: the start of their last
+/// answered call, and of their last call (or try) that went unanswered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallsToday {
+    pub connected: Option<DateTime<Utc>>,
+    pub missed: Option<DateTime<Utc>>,
+}
+
+impl CallsToday {
+    /// The later of the two.
+    pub fn last(&self) -> Option<DateTime<Utc>> {
+        self.connected.max(self.missed)
+    }
+}
+
+/// When a timed call-back for `at` on `on` (promised on the clock of `zone`) comes up: 10 minutes
+/// before its time ([`timed_from`]). A miss in the minutes before its time (one that would be
+/// offered again after it came up anyway: within [`EARLY_MISS_GAP_MINUTES`] of it) offers it again
+/// at its time, or 15 minutes after the miss, whichever is later (round 3, sdr #3).
+pub fn timed_comes_up(
+    on: NaiveDate,
+    at: NaiveTime,
+    zone: Tz,
+    missed: Option<DateTime<Utc>>,
+) -> DateTime<Utc> {
+    let promised = super::local_instant(zone, on, at);
+    let from = timed_from(on, at, zone);
+    let gap = chrono::Duration::minutes(EARLY_MISS_GAP_MINUTES);
+    match missed {
+        Some(m) if m < promised && m + gap > from => promised.max(m + gap),
+        _ => from,
+    }
+}
+
+/// A timed call-back is worked for now when the rep got through after it came up, or called
+/// (answered or not) at or after the promised time. An unanswered call before the time does not
+/// tick it: it comes up again ([`timed_comes_up`], round 3, sdr #3).
+pub fn timed_worked(on: NaiveDate, at: NaiveTime, zone: Tz, calls: CallsToday) -> bool {
+    let promised = super::local_instant(zone, on, at);
+    calls
+        .connected
+        .is_some_and(|c| c >= timed_from(on, at, zone))
+        || calls.last().is_some_and(|c| c >= promised)
+}
+
 /// When a listed lead came into its section, for whether the rep has already worked it today
 /// (audit 23 Dec: a call-back promised this morning for 16:00 was taken as done all day, because
-/// the lead had been called this morning). A timed call-back comes in when it comes up, 10
-/// minutes before its time ([`timed_from`], on the rep's clock, `rep_zone`), a reply when it
-/// came; every other section at the start of the rep's day. Never before the start of the day.
+/// the lead had been called this morning). A timed call-back comes in when it comes up
+/// ([`timed_comes_up`]: 10 minutes before its time on the clock it was promised on, `zone`, or
+/// later after a miss just before it, `missed`), a reply when it came; every other section at
+/// the start of the rep's day. Never before the start of the day.
 pub fn listed_since(
     key: SectionKey,
     follow_up_on: Option<NaiveDate>,
     follow_up_time: Option<NaiveTime>,
     replied_at: Option<DateTime<Utc>>,
     day_start: DateTime<Utc>,
-    rep_zone: Tz,
+    zone: Tz,
+    missed: Option<DateTime<Utc>>,
 ) -> DateTime<Utc> {
     let at = match (key, follow_up_on, follow_up_time) {
-        (SectionKey::Timed, Some(on), Some(t)) => Some(timed_from(on, t, rep_zone)),
+        (SectionKey::Timed, Some(on), Some(t)) => Some(timed_comes_up(on, t, zone, missed)),
         (SectionKey::Replied, _, _) => replied_at,
         _ => None,
     };
@@ -325,31 +377,120 @@ mod tests {
             None,
             start,
             ist,
+            Some(morning),
         );
-        // It comes up 10 minutes early (round 2, 24 Dec).
+        // It comes up 10 minutes early (round 2, 24 Dec); a miss this morning changes nothing.
         assert_eq!(since, local_instant(ist, today, t(15, 50)));
-        assert!(!worked_since(Some(morning), since), "promised for 16:00");
-        assert!(worked_since(
-            Some(local_instant(ist, today, t(15, 55))),
-            since
-        ));
-        assert!(worked_since(
-            Some(local_instant(ist, today, t(16, 2))),
-            since
-        ));
+        let at = |h, m| Some(local_instant(ist, today, t(h, m)));
+        let worked = |connected, missed| {
+            timed_worked(today, t(16, 0), ist, CallsToday { connected, missed })
+        };
+        assert!(!worked(Some(morning), None), "promised for 16:00");
+        assert!(!worked(None, Some(morning)));
+        // Got through once it came up, or called at its time (answered or not): worked.
+        assert!(worked(at(15, 55), None));
+        assert!(worked(None, at(16, 2)));
+        assert!(worked(at(10, 0), at(16, 0)));
         // Priority, retries and new leads: any call today.
-        let due = listed_since(SectionKey::Due, Some(today), None, None, start, ist);
+        let due = listed_since(SectionKey::Due, Some(today), None, None, start, ist, None);
         assert_eq!(due, start);
         assert!(worked_since(Some(morning), due));
         assert!(!worked_since(None, due));
         // A reply that came after the call is waiting again.
         let reply = local_instant(ist, today, t(11, 0));
-        let r = listed_since(SectionKey::Replied, None, None, Some(reply), start, ist);
+        let r = listed_since(
+            SectionKey::Replied,
+            None,
+            None,
+            Some(reply),
+            start,
+            ist,
+            None,
+        );
         assert!(!worked_since(Some(morning), r));
         // A reply from yesterday: any call today answers it.
         let old = start - chrono::Duration::hours(5);
-        let r = listed_since(SectionKey::Replied, None, None, Some(old), start, ist);
+        let r = listed_since(SectionKey::Replied, None, None, Some(old), start, ist, None);
         assert!(worked_since(Some(morning), r));
+    }
+
+    /// Round 3, sdr #3: Pooja asked for 16:00. She comes up at 15:50, the rep dials at 15:52 and
+    /// she is in a meeting: she is not ticked for the day, she comes up again at 16:07.
+    #[test]
+    fn a_miss_in_the_early_minutes_offers_the_call_back_again_at_its_time() {
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 8);
+        let at = |h, m| local_instant(ist, today, t(h, m));
+        let up = |missed| timed_comes_up(today, t(16, 0), ist, missed);
+        let worked = |missed| {
+            timed_worked(
+                today,
+                t(16, 0),
+                ist,
+                CallsToday {
+                    connected: None,
+                    missed,
+                },
+            )
+        };
+        // 15:52, unanswered: not worked, back at 16:07 (15 minutes after the miss).
+        assert!(!worked(Some(at(15, 52))));
+        assert_eq!(up(Some(at(15, 52))), at(16, 7));
+        // 15:45, a call while it was still held: back at its time, 16:00.
+        assert!(!worked(Some(at(15, 45))));
+        assert_eq!(up(Some(at(15, 45))), at(16, 0));
+        // A miss long before (the morning's) leaves it at 15:50.
+        assert_eq!(up(Some(at(10, 5))), at(15, 50));
+        assert_eq!(up(Some(at(15, 34))), at(15, 50));
+        // A miss at or after its time is a try at the promised time: worked.
+        assert!(worked(Some(at(16, 0))));
+        assert!(worked(Some(at(16, 3))));
+        assert_eq!(up(Some(at(16, 3))), at(15, 50));
+        // Held until it comes up again.
+        let again = up(Some(at(15, 52)));
+        assert_eq!(held_until(Some(again), at(15, 55), ist, true), Some(again));
+        assert_eq!(held_until(Some(again), at(16, 7), ist, true), None);
+        // The listed-since moment follows it.
+        let (start, _) = day_bounds(today, ist);
+        assert_eq!(
+            listed_since(
+                SectionKey::Timed,
+                Some(today),
+                Some(t(16, 0)),
+                None,
+                start,
+                ist,
+                Some(at(15, 52))
+            ),
+            at(16, 7)
+        );
+    }
+
+    /// Tc #8: the timed hold outside India's clock and the middle of the day.
+    #[test]
+    fn the_timed_hold_follows_the_clock_it_was_promised_on() {
+        let london: Tz = chrono_tz::Europe::London;
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 8);
+        // A London rep's 16:00 comes up at 15:50 London (21:20 India).
+        assert_eq!(
+            timed_comes_up(today, t(16, 0), london, None),
+            Utc.with_ymd_and_hms(2026, 12, 8, 15, 50, 0).unwrap()
+        );
+        // Early and late in the day: 09:05 comes up at 08:55, 19:05 at 18:55.
+        assert_eq!(
+            timed_comes_up(today, t(9, 5), ist, None),
+            local_instant(ist, today, t(8, 55))
+        );
+        assert_eq!(
+            timed_comes_up(today, t(19, 5), ist, None),
+            local_instant(ist, today, t(18, 55))
+        );
+        // 00:05 comes up at 23:55 the evening before (never lost across midnight).
+        assert_eq!(
+            timed_comes_up(today, t(0, 5), ist, None),
+            local_instant(ist, d(2026, 12, 7), t(23, 55))
+        );
     }
 
     #[test]

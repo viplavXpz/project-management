@@ -939,12 +939,7 @@ fn shape_today(
                         local_time: time_text(now.with_timezone(&lead_zone).time()),
                         inside_hours: db::sales::day::today::row_inside_hours(r, now, &data.hours),
                         main_phone: r.main_phone.clone(),
-                        due_at: match (key, r.follow_up_on, r.follow_up_time) {
-                            (SectionKey::Timed, Some(on), Some(at)) => {
-                                Some(domain::sales::day::local_instant(rep_zone, on, at))
-                            }
-                            _ => None,
-                        },
+                        due_at: data.due_at(key, r),
                         follow_up_on: r.follow_up_on,
                         follow_up_time: r.follow_up_time,
                         follow_up_action: r.follow_up_action.clone(),

@@ -72,8 +72,9 @@
 	} = $props();
 
 	const zone = $derived(currentZone());
-	// The tries count the unanswered calls since the rep last set a status (design §9.1: any
-	// status but No response starts them again), so 0 can follow a "try 1 of 5" in Activity.
+	// The tries count the unanswered calls since the lead was last reached: an answered call, or a
+	// status set by hand, starts them again. A miss that moves a lead nobody has reached on keeps
+	// the count (B1, owner 24 Dec). So 0 can follow a "try 1 of 5" in Activity.
 	const triesReset = $derived(person.tries === 0 && !!person.last_call);
 	const last = $derived(lastCallLine(person.last_call, zone));
 	const sent = $derived(sentLine(person.sent, zone));
@@ -141,7 +142,7 @@
 			<div class="fact">
 				<div class="k">Tries</div>
 				<div class="v n num" data-testid="tries">{tries}</div>
-				{#if triesReset}<div class="s">since the last status</div>{/if}
+				{#if triesReset}<div class="s">since the lead was last reached</div>{/if}
 			</div>
 		</div>
 		{#if note}
@@ -185,7 +186,7 @@
 			{/if}
 			<dt>Contact</dt>
 			<dd class="wrap">
-				<button type="button" class="rules" onclick={() => onedit('contact')} aria-label="Contact rules: {rules.map((r) => (r.ok ? r.label : `no ${r.label}, ${r.why}`)).join(', ')}. Change them" data-testid="contact-rules">
+				<button type="button" class="rules" onclick={() => onedit('contact')} aria-label="{rules.map((r) => (r.ok ? r.label : ruleOff(r))).join(', ')}. Change the contact rules" data-testid="contact-rules">
 					<!-- What is not possible says so in words, never struck through (UI round 2, no. 8: a
 					     struck "Email" read as deleted). -->
 					{#each rules as r (r.label)}

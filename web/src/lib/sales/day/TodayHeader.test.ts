@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionLabel, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, rowDate, splitCalls, viewingLine } from './today';
+import { actionLabel, backOnListText, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, rowDate, rowDetail, splitCalls, viewingLine } from './today';
 
 describe('the Today header', () => {
 	it('counts people called against the target', () => {
@@ -110,5 +110,57 @@ describe('rows held for calling hours', () => {
 		expect(splitCalls('attempt 2 of 5 · calls from 14:30 your time')).toEqual({ rest: 'attempt 2 of 5', calls: 'calls from 14:30 your time' });
 		expect(splitCalls('calls from 09:00 tomorrow your time')).toEqual({ rest: '', calls: 'calls from 09:00 tomorrow your time' });
 		expect(rowDate('today · calls from 14:30 your time')).toBe('Today');
+	});
+});
+
+describe('timed next actions (round 3)', () => {
+	// 10:00 in India on 23 Dec; a call-back for 16:00 comes up at 15:50 (10:20 UTC).
+	const at = { day: '2026-12-23', now: Date.parse('2026-12-23T04:30:00Z') };
+	const up = '2026-12-23T10:20:00Z';
+	const timed = { follow_up_on: '2026-12-23', follow_up_time: '16:00:00', calls_from: up };
+
+	it('a timed Email or WhatsApp is held until it comes up, as a timed call is (sdr #9)', () => {
+		expect(isHeld({ ...timed, follow_up_action: 'email' }, at)).toBe(true);
+		expect(isHeld({ ...timed, follow_up_action: 'whatsapp' }, at)).toBe(true);
+		expect(isHeld({ ...timed, follow_up_action: 'email' }, { ...at, now: Date.parse(up) })).toBe(false);
+		// A reply is answered at once, and an Email with no time is written at any hour.
+		expect(isHeld({ ...timed, replied_on: 'email' }, at)).toBe(false);
+		expect(isHeld({ ...timed, follow_up_time: null, follow_up_action: 'email' }, at)).toBe(false);
+	});
+
+	it('Start calling skips a held timed row, at the moment it is given (tc #8)', () => {
+		const held = { person_id: 'held', worked: false, ...timed, follow_up_action: 'email' };
+		const open = { person_id: 'open', worked: false };
+		const day = { target: 5, sections: [{ total: 1, items: [held] }, { total: 1, items: [open] }] };
+		expect(firstPerson(day, at)).toBe('open');
+		expect(firstPerson(day, { ...at, now: Date.parse(up) })).toBe('held');
+		expect(nextWake([held], at)).toBe(up);
+	});
+
+	it('a held timed row says when it comes up, not "calls from" (ux #8)', () => {
+		expect(splitCalls('16:00 · calls from 15:50 your time')).toEqual({ rest: '16:00', calls: 'comes up at 15:50' });
+		expect(splitCalls('16:00 · calls from 09:00 tomorrow your time')).toEqual({ rest: '16:00', calls: 'comes up at 09:00 tomorrow' });
+		// Any other row keeps the calling hours' words.
+		expect(splitCalls('today · calls from 14:30 your time').calls).toBe('calls from 14:30 your time');
+		expect(rowDate('16:00 · calls from 15:50 your time')).toBe('16:00');
+		const line = rowDetail({ reason: '16:00 · calls from 15:50 your time · covering for Asha', local_time: '10:00', inside_hours: true, company_name: 'Lumen' }, 'Asia/Kolkata', new Date(at.now));
+		expect(line).toContain('comes up at 15:50');
+		expect(line).not.toContain('calls from');
+	});
+});
+
+describe('the toast after an outcome logged by hand (round 3, sdr #5)', () => {
+	const today = '2026-12-23';
+	it('says when the lead is back on the list', () => {
+		expect(backOnListText({ follow_up_on: '2026-12-24', follow_up_time: '09:00:00' }, today)).toBe('Back on your list Thursday at 09:00');
+		expect(backOnListText({ follow_up_on: today, follow_up_time: '15:00' }, today)).toBe('Back on your list at 15:00');
+		expect(backOnListText({ follow_up_on: today, follow_up_time: null }, today)).toBe('Back on your list today');
+		expect(backOnListText({ follow_up_on: '2026-12-28', follow_up_time: null }, today)).toBe('Back on your list Monday');
+		expect(backOnListText({ follow_up_on: '2027-01-05', follow_up_time: '10:30' }, today)).toBe('Back on your list Tue 5 Jan 2027 at 10:30');
+	});
+	it('says only that it is saved when there is no next action to come', () => {
+		expect(backOnListText({ follow_up_on: null, follow_up_time: null }, today)).toBe('Outcome saved');
+		expect(backOnListText({}, today)).toBe('Outcome saved');
+		expect(backOnListText({ follow_up_on: '2026-12-20' }, today)).toBe('Outcome saved');
 	});
 });
