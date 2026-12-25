@@ -81,7 +81,7 @@ pub async fn rep_counts(
               and c.started_at >= r.window_from and c.started_at < r.today_to), \
            (select count(*) from app.sales_timeline t join app.sales_people p on p.id = t.person_id \
               where t.studio_id = $1 and t.data ->> 'to' = 'MS' \
-                and (t.kind = 'status' \
+                and ((t.kind = 'status' and (t.data ->> 'from') is distinct from 'MS') \
                      or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC') \
                          and (t.data ->> 'from') is distinct from (t.data ->> 'to'))) \
                 and not (t.data ?| array['bulk', 'undo_of']) \

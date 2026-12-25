@@ -2,9 +2,8 @@
  *  what Save and next sends, and the sentence when a save is refused. Pure, so it runs in the unit
  *  tests; `OutcomeForm.svelte` draws it. */
 import { laterTodayBody } from '../followups';
-import { repZone } from '../rep-zone';
 import type { PendingWrapUp } from '../wrapup.svelte';
-import { addDays, wallClock } from './status-picker';
+import { addDays } from './status-picker';
 import type { SetStatusBody } from './types';
 import { bodyFor } from './wrapup-form';
 
@@ -88,33 +87,20 @@ export function followChips(today: string): FollowChip[] {
 	];
 }
 
-/** The server's "Later today" when the browser must say the time itself (an outcome logged by
- *  hand: the server sets one only after a connected call). Its defaults: 3 hours on
- *  (`day.later_today`) inside working hours of 9:00 to 18:00. */
-export const LATER_TODAY_HOURS = 3;
-const DAY_START = '09:00';
-const DAY_END = '18:00';
-
-/** The call-back "Later today" sets on the rep's clock (`zone`), as the server's `later_today`
- *  does: `hours` from `now`, to the minute; before the day starts, its start; past its end (or
- *  past midnight), the next morning. The server also skips days off, which the browser does not
- *  know: a lead logged by hand on Saturday evening comes back on Sunday morning. */
-export function laterTodayAt(now: Date, zone: string, hours = LATER_TODAY_HOURS): { on: string; time: string } {
-	const today = wallClock(now.toISOString(), zone).day;
-	const target = wallClock(new Date(now.getTime() + hours * 3_600_000).toISOString(), zone);
-	if (target.day === today && target.time < DAY_END) return { on: today, time: target.time < DAY_START ? DAY_START : target.time };
-	return { on: addDays(today, 1), time: DAY_START };
-}
+/** A status logged by hand (`POST /api/sales/people/{id}/status`), as the outcome form sends it:
+ *  `later_today` asks the server for the call-back's day and time (the studio's gap and hours and
+ *  the rep's working days: round 3, sdr #5; the browser's clock and zone play no part), and
+ *  `log_outcome` says it is Log outcome, the rep's call from their phone (B11, the owner, 25 Dec:
+ *  an answered status kept answers the lead's waiting reply). */
+export type ManualStatus = SetStatusBody & { later_today?: boolean; log_outcome?: boolean };
 
 export type SavePlan =
 	| { kind: 'wrapup'; body: Record<string, unknown> }
-	| { kind: 'manual'; status: SetStatusBody | null; note: string };
+	| { kind: 'manual'; status: ManualStatus | null; note: string };
 
 /** What Save and next sends. After a call it is the wrap-up of that call. Logged by hand (no call)
- *  it sets the status and adds the remark as a note; "Later today" is then a call-back with a time
- *  ([`laterTodayAt`], on the rep's clock: `now` and `zone`, by default the rep's own). Without
- *  the time it was due all day: top of Priority, ticked as worked, never offered again, and "1 day
- *  late" tomorrow (round 2, 24 Dec). */
+ *  it sets the status and adds the remark as a note; "Later today" is then a call-back whose time
+ *  the server sets ([`ManualStatus`]). */
 export function savePlan(i: {
 	pending: Pick<PendingWrapUp, 'callId' | 'source' | 'key'> | null;
 	form: 'no_answer' | 'connected';
@@ -122,16 +108,14 @@ export function savePlan(i: {
 	later: boolean;
 	remark: string;
 	today: string;
-	now?: Date;
-	zone?: string;
 }): SavePlan {
 	if (i.pending) {
 		if (i.later) return { kind: 'wrapup', body: laterTodayBody(i.pending, i.remark) };
 		return { kind: 'wrapup', body: bodyFor(i.pending, i.form, { status: i.status, remark: i.remark }, null) };
 	}
-	if (!i.later) return { kind: 'manual', status: i.status, note: i.remark.trim() };
-	const at = laterTodayAt(i.now ?? new Date(), i.zone ?? repZone.zone);
-	return { kind: 'manual', status: { code: 'CB', follow_up_on: at.on, follow_up_time: at.time }, note: i.remark.trim() };
+	const note = i.remark.trim();
+	if (i.later) return { kind: 'manual', status: { code: 'CB', later_today: true, log_outcome: true }, note };
+	return { kind: 'manual', status: i.status ? { ...i.status, log_outcome: true } : null, note };
 }
 
 /** Save and next is off while a save runs, and until something is chosen (except for an

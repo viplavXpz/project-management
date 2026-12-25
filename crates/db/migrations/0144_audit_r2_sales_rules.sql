@@ -15,12 +15,23 @@
 -- 2. My numbers' calls (`sales_rep_calls`) leave out `bulk` entries as well: copied exactly from
 --    0141, with only `'bulk'` added to the list.
 -- 3. Qualified leads the old rule parked (sdr #6): an open lead at a status that counts no tries
---    (anything but UNKNOWN, FU, NR and NC) is out of Parked, with its tries back to 0. Nothing
---    would ever move it on: the reshuffle now refuses a qualified lead.
+--    (anything but UNKNOWN, FU, NR and NC) is out of Parked, with its tries back to 0 and no
+--    retry date (data #2, round 3: the old wrap-up's retry kept it under "Try again" every day).
+--    Nothing would ever move it on: the reshuffle now refuses a qualified lead.
 -- 4. Qualified leads the old rule moved to another SDR (B2, the owner, 24 Dec: back
---    automatically): an open qualified lead still with the rep the rule moved it to goes back to
---    the rep it was moved from, when that rep is still active, with an Owner entry on its history
---    and an audit entry (`sales.owner_changed`, reason `moved_back`). Live had none on 23 Dec.
+--    automatically): a lead that was qualified when the rule moved it, is open and still with the
+--    rep the rule moved it to, and that rep has not worked since (no status or call entry of
+--    theirs after the move), goes back to the rep it was moved from, when that rep is still an
+--    active SDR of the lead's market; with an Owner entry on its history and an audit entry
+--    (`sales.owner_changed`, reason `moved_back`). A lead moved while nobody had reached it, and
+--    qualified by the new rep since, stays with the new rep (data #1, round 3). Only the rule's
+--    own moves count (no actor; sec #6). Live had none on 23 Dec.
+-- 5. The board's "closed by taking away the last number" (D13) counts only closes marked
+--    `emptied`, which the release before never wrote (data #8.2, round 3). The release before
+--    wrote no entry for a removed number either, so a close is marked when it is the rule's
+--    no-mobile close made by a person, the only entry on the lead at that instant (a close after a
+--    call, a status change, a bulk change or its Undo shares its instant with that entry), on a
+--    lead a rep has taken a number from. Idempotent.
 
 set local lock_timeout = '3s';
 
@@ -92,18 +103,19 @@ $$;
 -- 3. Qualified leads the old rule parked
 ------------------------------------------------------------------------------------------
 update app.sales_people
-   set parked_at = null, tries = 0
+   set parked_at = null, tries = 0, next_try_at = null
  where lane <> 'closed'
    and status <> all (array['UNKNOWN', 'FU', 'NR', 'NC'])
-   and (parked_at is not null or tries <> 0);
+   and (parked_at is not null or tries <> 0 or next_try_at is not null);
 
 ------------------------------------------------------------------------------------------
 -- 4. Qualified leads the old rule moved: back to their rep
 ------------------------------------------------------------------------------------------
 with moved as (
-    -- Each lead's latest move by the rule.
+    -- Each lead's latest move by the rule (a system move: no actor).
     select distinct on (p.id)
-           p.id as person_id, p.studio_id, p.company_id, p.owner_id,
+           p.id as person_id, p.studio_id, p.company_id, p.owner_id, p.market,
+           a.at as moved_at,
            (a.data ->> 'from')::uuid as back_to,
            (a.data ->> 'to')::uuid as moved_to
     from app.sales_people p
@@ -111,6 +123,7 @@ with moved as (
       on a.studio_id = p.studio_id and a.target_id = p.id
      and a.action = 'sales.owner_changed' and a.target_type = 'sales_person'
      and a.data ->> 'reason' = 'no_answer'
+     and a.actor_user_id is null
     where p.reshuffled_at is not null
       and p.lane <> 'closed'
       and p.status <> all (array['UNKNOWN', 'FU', 'NR', 'NC'])
@@ -126,6 +139,26 @@ back as (
     left join app.users n on n.id = m.moved_to
     -- Still with the rep the rule gave it to (nobody has moved it since).
     where m.owner_id = m.moved_to
+      -- Qualified when the rule moved it: its latest status or call entry up to the move left it
+      -- at a status that counts no tries (none at all: it was untouched).
+      and coalesce((select t.data ->> 'to' from app.sales_timeline t
+                    where t.person_id = m.person_id and t.kind in ('status', 'call')
+                      and t.at <= m.moved_at
+                    order by t.at desc, t.id desc limit 1), 'UNKNOWN')
+          <> all (array['UNKNOWN', 'FU', 'NR', 'NC'])
+      -- The rep it was moved to has not worked it since.
+      and not exists (select 1 from app.sales_timeline t
+                      where t.person_id = m.person_id and t.kind in ('status', 'call')
+                        and t.actor_id = m.moved_to and t.at > m.moved_at)
+      -- The rep it goes back to is still an SDR (a sales grant that may use sales), of the
+      -- lead's market.
+      and exists (select 1 from app.sales_grants g
+                  join app.role_capabilities rc
+                    on rc.role_id = g.role_id and rc.cap_key = 'sales.use'
+                  where g.user_id = m.back_to and g.studio_id = m.studio_id)
+      and exists (select 1 from app.sales_rep_markets rm
+                  where rm.user_id = m.back_to and rm.studio_id = m.studio_id
+                    and rm.market = m.market)
 ),
 moved_back as (
     update app.sales_people p
@@ -133,6 +166,9 @@ moved_back as (
            next_try_at = null, updated_at = now()
       from back b
      where p.id = b.person_id
+       -- Re-checked on the row itself: a change the release before commits meanwhile wins.
+       and p.owner_id = b.moved_to
+       and p.lane <> 'closed'
     returning b.person_id, b.studio_id, b.company_id, b.moved_to, b.back_to, b.back_name,
               b.moved_name
 ),
@@ -153,3 +189,17 @@ select studio_id, null, 'sales.owner_changed', 'sales_person', person_id,
                           'person_id', person_id),
        now()
 from moved_back;
+
+------------------------------------------------------------------------------------------
+-- 5. The D13 count: no-mobile closes made by taking away the last number
+------------------------------------------------------------------------------------------
+update app.sales_timeline t
+   set data = t.data || '{"emptied": true}'::jsonb
+ where t.kind = 'status'
+   and t.data ->> 'rule' = 'no_mobile'
+   and t.actor_id is not null
+   and not t.data ? 'emptied'
+   and exists (select 1 from app.sales_people p
+               where p.id = t.person_id and cardinality(p.hand_removed_phones) > 0)
+   and not exists (select 1 from app.sales_timeline o
+                   where o.person_id = t.person_id and o.at = t.at and o.id <> t.id);

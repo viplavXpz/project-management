@@ -13125,6 +13125,18 @@ export interface components {
              *     rule, 14 Dec).
              */
             keep_next_action?: boolean | null;
+            /**
+             * @description "Later today" on an outcome logged by hand (only `POST /api/sales/people/{id}/status`
+             *     reads it): the code must be CB, and the server sets the call-back's day and time by the
+             *     studio's setting, its hours and the rep's working days (sdr #5, round 3).
+             */
+            later_today?: boolean;
+            /**
+             * @description Sent by Log outcome (the outcome form; only `POST /api/sales/people/{id}/status` reads
+             *     it): an answered outcome that keeps the status still answers the lead's waiting reply (B11,
+             *     the owner, 25 Dec). The table's status cell and Set next action do not send it.
+             */
+            log_outcome?: boolean;
             lost_reason?: string | null;
             /** Format: date-time */
             meeting_at?: string | null;
@@ -27005,7 +27017,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB) */
             422: {
                 headers: {
                     [name: string]: unknown;
