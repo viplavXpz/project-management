@@ -1578,7 +1578,17 @@ async fn b1_a_kept_count_parks_at_the_next_miss_and_a_close_or_cover_counts_as_i
     assert_eq!(run_state(&h, closed).await, (0, false, false, a, 1));
 
     // A covering rep's miss counts on the lead, which stays its owner's.
-    let covered = person_with(&h, &w, Some(w.rep_a), "Covered Lead", "FU", "").await;
+    // (Due in the cover: a covering rep sees only the leads due while it lasts.)
+    let covered = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Covered Lead",
+        "NR",
+        "tries = 1, last_try_at = '2026-12-09 10:00+05:30', \
+         next_try_at = '2026-12-10 09:00+05:30'",
+    )
+    .await;
     let (st, b) = send(
         &h,
         w.lead,
@@ -1591,7 +1601,7 @@ async fn b1_a_kept_count_parks_at_the_next_miss_and_a_close_or_cover_counts_as_i
     assert_eq!(st, StatusCode::CREATED, "{b}");
     let (st, r) = wrap(&h, w.rep_b, covered, miss.clone()).await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert_eq!(run_state(&h, covered).await, (1, true, false, a, 1));
+    assert_eq!(run_state(&h, covered).await, (2, true, false, a, 1));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1606,11 +1616,11 @@ async fn a_rep_who_does_not_own_the_lead_and_the_manager_turn_do_not_contact_off
         &w,
         Some(w.rep_a),
         "Blocked Lead",
-        "FU",
-        "do_not_contact = true",
+        "CB",
+        "do_not_contact = true, follow_up_on = '2026-12-08'",
     )
     .await;
-    // Rina covers Ravi this week: she sees his lead but does not own it.
+    // Rina covers Ravi this week: she sees his lead (due in the cover) but does not own it.
     h.clock.set(ist((2026, 12, 7), 10, 0));
     let (st, b) = send(
         &h,
