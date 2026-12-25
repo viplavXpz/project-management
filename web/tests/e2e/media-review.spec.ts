@@ -364,29 +364,47 @@ test('model_viewer_loads_ktx2_meshopt_and_resets_view', async ({ page }) => {
 	await transcoder;
 	expect(errors).toEqual([]);
 
-	const canvas = viewer.locator('canvas');
-	// The picture to come back to: steady (the page around the canvas may still be laying out).
-	let initial = await canvas.screenshot();
+	// The view is compared by the camera the viewer drew with (`data-camera`: eye, target, fov),
+	// not by pixels: a pixel-exact compare under software WebGL timed out on a loaded runner
+	// (round 3, 9.1).
+	const camera = async () => JSON.parse((await viewer.getAttribute('data-camera')) || 'null') as Camera | null;
+	// The view to come back to: steady (the page around the canvas may still be laying out).
+	let initial = await camera();
 	await expect
 		.poll(async () => {
 			const before = initial;
 			await page.waitForTimeout(300);
-			initial = await canvas.screenshot();
-			return initial.equals(before);
+			initial = await camera();
+			return initial !== null && sameView(initial, before);
 		})
 		.toBe(true);
+	const home = initial!;
 	await page.getByRole('application', { name: /Arrow keys orbit/ }).focus();
 	for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
 	await page.keyboard.press('+');
-	expect(await canvas.screenshot()).not.toEqual(initial);
+	await expect.poll(async () => sameView(await camera(), home)).toBe(false);
 	await page.getByRole('button', { name: 'Reset view' }).click();
-	await expect.poll(async () => (await canvas.screenshot()).equals(initial)).toBe(true);
+	await expect.poll(async () => sameView(await camera(), home)).toBe(true);
 	// R resets as well.
 	await page.getByRole('application', { name: /Arrow keys orbit/ }).focus();
 	await page.keyboard.press('ArrowUp');
+	await expect.poll(async () => sameView(await camera(), home)).toBe(false);
 	await page.keyboard.press('r');
-	await expect.poll(async () => (await canvas.screenshot()).equals(initial)).toBe(true);
+	await expect.poll(async () => sameView(await camera(), home)).toBe(true);
 });
+
+interface Camera {
+	eye: number[];
+	target: number[];
+	fov: number;
+}
+
+/** The same view, to well under a pixel (the numbers go through JSON and the orbit maths). */
+function sameView(a: Camera | null, b: Camera | null): boolean {
+	if (!a || !b) return false;
+	const close = (x: number, y: number) => Math.abs(x - y) < 1e-6;
+	return a.eye.every((v, i) => close(v, b.eye[i])) && a.target.every((v, i) => close(v, b.target[i])) && close(a.fov, b.fov);
+}
 
 test.describe('without WebGL 2', () => {
 	// A browser without WebGL 2: `getContext('webgl2')` returns null, as it does when the GPU

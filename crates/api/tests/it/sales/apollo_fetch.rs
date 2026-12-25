@@ -2,6 +2,7 @@
 //! 10, the webhook with the numbers, and the lead's Details line. Apollo is always the fake.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use api::sales_deps::{SalesDeps, apollo::ApolloDeps};
 use axum::{
@@ -9,7 +10,9 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use domain::clock::Clock;
-use providers::apollo::{ApolloError, FakeApollo, MatchDetail};
+use providers::apollo::{
+    Apollo, ApolloError, ApolloList, ApolloPage, FakeApollo, MatchDetail, MatchedPerson,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -726,15 +729,103 @@ async fn a_lead_with_a_number_is_never_in_a_phones_call(pool: PgPool) {
     assert_eq!(seen.len(), 18);
 }
 
+/// The fake, with some `bulk_match` calls left unanswered: call `n` (from 0) times out after
+/// sending when `unanswered[n]` is true, and later calls are answered. The fake still logs
+/// every call (`match_requests`).
+struct Patchy {
+    fake: FakeApollo,
+    unanswered: Vec<bool>,
+    calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Apollo for Patchy {
+    async fn lists(&self) -> Result<Vec<ApolloList>, ApolloError> {
+        self.fake.lists().await
+    }
+
+    async fn contacts(&self, list_id: &str, page: u32) -> Result<ApolloPage, ApolloError> {
+        self.fake.contacts(list_id, page).await
+    }
+
+    async fn bulk_match(
+        &self,
+        people: &[MatchDetail],
+        webhook_url: Option<&str>,
+    ) -> Result<Vec<Option<MatchedPerson>>, ApolloError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let answer = self.fake.bulk_match(people, webhook_url).await;
+        if self.unanswered.get(n).copied().unwrap_or(false) {
+            return Err(ApolloError::Unanswered("timed out".into()));
+        }
+        answer
+    }
+}
+
+/// [`imported`] with ten more leads of the import that want a number and an email (`Zed00` to
+/// `Zed09`, Apollo ids `ap100` to `ap109`, after the rest by name), so a press with numbers
+/// takes four batches: three that ask for numbers (Lead00..Lead18; Lead20, Lead22 and
+/// Zed00..Zed07; Zed08 and Zed09), then the six odd leads under 13 for an email only. The
+/// jobs' Apollo is [`Patchy`] over `fake`.
+async fn imported_patchy(pool: PgPool, fake: &FakeApollo, unanswered: &[bool]) -> (Lane, Uuid) {
+    let (mut l, import) = imported(pool, fake).await;
+    for k in 0..10 {
+        sqlx::query(
+            "with p as ( \
+               insert into app.sales_people (studio_id, name, status, lane, apollo_id, \
+                 apollo_person_id, data_source, list_id) \
+               select j.studio_id, $2, 'NNF', 'closed', $3, $4, 'Apollo', \
+                 (select list_id from app.sales_people where apollo_person_id = 'ap1') \
+               from app.sales_import_jobs j where j.id = $1 \
+               returning id, studio_id) \
+             insert into app.sales_people_imports (person_id, job_id, studio_id, created) \
+             select id, $1, studio_id, true from p",
+        )
+        .bind(import)
+        .bind(format!("Zed{k:02} Fetch"))
+        .bind(format!("c{}", 100 + k))
+        .bind(format!("ap{}", 100 + k))
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    }
+    l.h.state.sales = Arc::new(SalesDeps {
+        apollo: ApolloDeps::with_client(Arc::new(Patchy {
+            fake: fake.clone(),
+            unanswered: unanswered.to_vec(),
+            calls: AtomicUsize::new(0),
+        })),
+        ..SalesDeps::fake()
+    });
+    (l, import)
+}
+
+async fn fetch_state(l: &Lane, press: &Value) -> (Option<String>, Option<String>) {
+    let (_, v) = l
+        .get(
+            &format!(
+                "/api/sales/apollo/fetches/{}",
+                press["id"].as_str().unwrap()
+            ),
+            &l.lead,
+        )
+        .await;
+    (
+        v["state"].as_str().map(str::to_string),
+        v["stop_reason"].as_str().map(str::to_string),
+    )
+}
+
 /// Apollo may have done it (a timeout after sending): never sent again, never paid twice. Round
 /// 2 (5.10): two batches in a row with no answer stop the press, so it does not claim (and
-/// lose) every batch while Apollo is down; the leads not yet sent are free again.
+/// lose) every batch while Apollo is down; the leads not yet sent are free again, and a new
+/// press sends them (round 3, 9.5).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_unanswered_call_is_never_sent_again(pool: PgPool) {
     let f = fake();
-    let (l, import) = imported(pool, &f).await;
-    f.fail_with(ApolloError::Unanswered("timed out".into()));
-    let (_, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    let (l, import) = imported_patchy(pool, &f, &[true, true]).await;
+    let (st, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
     l.run_jobs().await;
     l.run_jobs().await;
     let requests = f.match_requests();
@@ -743,28 +834,70 @@ async fn an_unanswered_call_is_never_sent_again(pool: PgPool) {
         api::sales_jobs::apollo::UNANSWERED_STOP,
         "{requests:?}"
     );
+    assert!(
+        requests.iter().all(|(phones, _)| *phones),
+        "the first two batches ask for numbers: {requests:?}"
+    );
     let asked: Vec<String> = requests.into_iter().flat_map(|(_, ids)| ids).collect();
     let mut unique = asked.clone();
     unique.sort();
     unique.dedup();
     assert_eq!(asked.len(), unique.len(), "{asked:?}");
-    assert!(asked.len() < 18, "the third batch never went: {asked:?}");
-    let (_, v) = l
-        .get(
-            &format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()),
-            &l.lead,
-        )
-        .await;
+    assert_eq!(asked.len(), 20, "the third batch never went: {asked:?}");
     assert_eq!(
-        (v["state"].as_str(), v["stop_reason"].as_str()),
-        (Some("stopped"), Some("failed")),
-        "{v}"
+        fetch_state(&l, &v).await,
+        (Some("stopped".into()), Some("failed".into()))
     );
-    // The numbers of what went may still come: those leads wait.
-    let first = &asked[0];
-    if f.match_requests()[0].0 {
-        assert_eq!(number_line(&l, &l.lead, first).await, "waiting");
+    // The numbers of what went may still come: those leads wait, in both batches.
+    for sent in [&asked[0], &asked[19]] {
+        assert_eq!(number_line(&l, &l.lead, sent).await, "waiting", "{sent}");
     }
+    // The leads not yet sent are free: they wait for nothing.
+    for unsent in ["ap108", "ap109"] {
+        assert!(!asked.iter().any(|a| a == unsent), "{asked:?}");
+        assert_eq!(
+            number_line(&l, &l.lead, unsent).await,
+            Value::Null,
+            "{unsent}"
+        );
+    }
+
+    // Apollo answers again: a new press sends the leads the stop left, and asks no number of a
+    // lead that waits for one.
+    let (st, again) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{again}");
+    l.run_jobs().await;
+    let second: Vec<(bool, Vec<String>)> = f.match_requests().into_iter().skip(2).collect();
+    let phones_asked: Vec<&String> = second
+        .iter()
+        .filter(|(phones, _)| *phones)
+        .flat_map(|(_, ids)| ids)
+        .collect();
+    assert_eq!(phones_asked, vec!["ap108", "ap109"], "{second:?}");
+    let sent_again: Vec<&String> = second.iter().flat_map(|(_, ids)| ids).collect();
+    for odd in ["ap1", "ap3", "ap5", "ap7", "ap9", "ap11"] {
+        assert!(sent_again.iter().any(|s| *s == odd), "{odd}: {second:?}");
+    }
+    assert_eq!(fetch_state(&l, &again).await.0.as_deref(), Some("done"));
+}
+
+/// The stop needs the unanswered batches *in a row*: an answered batch between two unanswered
+/// ones starts the count again, and the press goes on to the end (round 3, 9.5).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_answered_batch_between_two_unanswered_ones_keeps_the_press_going(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported_patchy(pool, &f, &[true, false, true]).await;
+    let (st, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    l.run_jobs().await;
+    l.run_jobs().await;
+    let requests = f.match_requests();
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    let mut sent: Vec<String> = requests.into_iter().flat_map(|(_, ids)| ids).collect();
+    sent.sort();
+    sent.dedup();
+    assert_eq!(sent.len(), 28, "{sent:?}");
+    assert_eq!(fetch_state(&l, &v).await, (Some("done".into()), None));
 }
 
 /// Apollo matches `details[].id` as a *person* id: the press sends the person id an import kept,
