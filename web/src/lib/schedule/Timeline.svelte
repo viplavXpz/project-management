@@ -63,6 +63,9 @@
 	const MAX_DOM_BARS = 1500;
 	const NAME_W = 200;
 	const HEADER_H = 48;
+	/** A strip under the last row: room to let go "below the rows" (which cancels a drag, QA-1) now
+	 *  that the board ends on its last row with work (round 3, ui 10). */
+	const FOOT_H = 12;
 
 	let scroller: HTMLDivElement | undefined = $state();
 	let scrollLeft = $state(0);
@@ -82,7 +85,7 @@
 		if (!winH || !outerH) return null;
 		const edges = Math.max(0, outerH - vh);
 		const room = Math.max(360, winH - 300) - edges;
-		if (HEADER_H + totalH <= room) return null;
+		if (HEADER_H + totalH + FOOT_H <= room) return null;
 		let best = 0;
 		for (const o of offsets) {
 			if (HEADER_H + o > room) break;
@@ -91,7 +94,7 @@
 		return best > 0 ? HEADER_H + best + edges : null;
 	});
 	/** Rows hidden below the board's foot, and the height of its own horizontal scrollbar. */
-	const moreBelow = $derived(vh > 0 && HEADER_H + totalH - (scrollTop + vh) > 1);
+	const moreBelow = $derived(vh > 0 && HEADER_H + totalH + FOOT_H - (scrollTop + vh) > FOOT_H + 1);
 	const scrollbarH = $derived(Math.max(0, outerH - vh - 2));
 	const todayN = $derived(dayNumber(data.today));
 	const holidays = $derived(new Map(data.holidays.map((h) => [h.date, h.name])));
@@ -322,7 +325,7 @@
 	style="--name-w:{NAME_W}px;--header-h:{HEADER_H}px"
 	style:max-height={fitHeight ? `${fitHeight}px` : undefined}
 >
-	<div class="canvas" style="width:{totalW}px;height:{HEADER_H + totalH}px">
+	<div class="canvas" style="width:{totalW}px;height:{HEADER_H + totalH + FOOT_H}px">
 		<div class="header" data-timeline-header style="width:{totalW}px;height:{HEADER_H}px">
 			<div class="corner" style="width:{NAME_W}px">
 				<span class="muted">Dates are IST</span>
