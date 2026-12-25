@@ -612,7 +612,7 @@
 		/* The view switch and "Filters" share one line at 360 px and up. */
 		.rows-seg .btn,
 		.filters-toggle {
-			padding-inline: var(--space-3);
+			padding-inline: var(--space-2);
 		}
 		.controls {
 			column-gap: var(--space-2);
