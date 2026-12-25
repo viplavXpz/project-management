@@ -932,7 +932,9 @@ async fn the_sidebar_counts_a_call_back_when_it_comes_up(pool: PgPool) {
         h.clock.set(at);
         let (status, body) = send(&h, Method::GET, "/api/me/nav-counts", w.rep_a, None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        body["today"].as_i64().unwrap_or(0)
+        body["today"]["due"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("{body}"))
     };
     assert_eq!(count(ist(TUE, 15, 49)).await, 0);
     assert_eq!(count(ist(TUE, 15, 50)).await, 1);
