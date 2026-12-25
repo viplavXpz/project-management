@@ -252,6 +252,39 @@ insert into inv select 'P3 project contact not eligible', p.id::text
 from app.projects p where p.contact_user_id is not null and not app.contact_eligible_raw(p.contact_user_id, p.studio_id);
 insert into inv select 'P4 session of a deactivated user', s.id::text
 from app.sessions s join app.users u on u.id = s.user_id where u.status = 'deactivated' and s.expires_at > now();
+-- A client member always has a client role (current_user_has_project_cap joins it), a studio
+-- member never has one (round 2, data).
+insert into inv select 'P5 client member with no client role', pm.project_id::text || ' ' || pm.user_id::text
+from app.project_members pm join app.users u on u.id = pm.user_id
+where pm.role_id is null and u.side = 'client' and pm.status <> 'removed';
+insert into inv select 'P6 studio member holding a client role', pm.project_id::text || ' ' || pm.user_id::text
+from app.project_members pm join app.users u on u.id = pm.user_id
+where pm.role_id is not null and u.side = 'studio' and pm.status <> 'removed';
+
+-- ===== Sales ==================================================================================
+-- Only an untouched lead (UNKNOWN, FU, NR, NC) counts tries, parks and has a retry; a closed lead
+-- has neither (round 3, data #9).
+insert into inv select 'SA1 parked lead at a status that counts no tries', p.id::text || ' ' || p.status
+from app.sales_people p
+where p.parked_at is not null and p.lane <> 'closed' and p.status <> all (array['UNKNOWN','FU','NR','NC']);
+insert into inv select 'SA2 qualified lead with a retry date', p.id::text || ' ' || p.status
+from app.sales_people p
+where p.next_try_at is not null and p.lane <> 'closed' and p.status <> all (array['UNKNOWN','FU','NR','NC']);
+insert into inv select 'SA3 closed lead still parked or with a retry', p.id::text || ' ' || p.status
+from app.sales_people p
+where p.lane = 'closed' and (p.parked_at is not null or p.next_try_at is not null);
+-- A booking Google confirmed writes "Meeting booked" (an entry of kind meeting on the meeting).
+insert into inv select 'SA4 booked meeting ahead with no Meeting booked entry after 15 minutes', m.id::text
+from app.sales_meetings m
+where m.state = 'booked' and m.at > now() and m.created_at < now() - interval '15 minutes'
+  and not exists (select 1 from app.sales_timeline t
+                  where t.ref_id = m.id and t.kind = 'meeting' and t.data ->> 'reminder' is null
+                    and t.summary like 'Meeting booked%');
+insert into inv select 'SA5 answered call not counted', c.id::text
+from app.sales_calls c where c.result = 'answered' and not c.counted;
+insert into inv select 'SA6 more than one booked meeting ahead for one person and rep', m.person_id::text || ' ' || m.rep_id::text
+from app.sales_meetings m where m.state = 'booked' and m.at > now()
+group by m.person_id, m.rep_id having count(*) > 1;
 
 -- ===== Row-level security, as each active person ==============================================
 do $rls$

@@ -1,7 +1,9 @@
 //! Migration 0144 (round 2 of the 23 Dec audit, area 2), on a database made before 0141: a bulk
 //! status change made before #54 (no `no_call`) is tagged and counted nowhere (data #1, tc #20);
 //! a qualified lead the old rule parked is out of Parked (sdr #6); one it moved to another SDR
-//! goes back to its rep, on its history and in the audit log (B2, the owner, 24 Dec).
+//! goes back to its rep, on its history and in the audit log (B2, the owner, 24 Dec). Round 3
+//! narrows the move back to leads qualified when the rule moved them (data #1) and marks the D13
+//! closes of the release before (data #8.2).
 
 use std::borrow::Cow;
 
@@ -192,7 +194,17 @@ async fn bulk_entries_before_54_are_tagged_and_the_old_rules_qualified_leads_are
     .await;
 
     // The old rule parked a call-back and an untouched lead, and moved a discovery call from
-    // Ravi to Rina; another it moved the manager has since taken.
+    // Ravi to Rina (Ravi had reached it the day before); another it moved the manager has since
+    // taken.
+    status_entry(
+        &pool,
+        fx.id,
+        moved_dc,
+        w.rep_a,
+        t0 - Duration::days(1),
+        json!({ "from": "NR", "to": "DC" }),
+    )
+    .await;
     for p in [parked_cb, parked_nr] {
         exec(
             &pool,
@@ -323,4 +335,393 @@ async fn bulk_entries_before_54_are_tagged_and_the_old_rules_qualified_leads_are
     let _ = sqlx::query(&format!("drop database \"{name}\" with (force)"))
         .execute(&mut server)
         .await;
+}
+
+/// Drops the test's database however the test ends, a failed assertion included.
+struct DropDb {
+    base: String,
+    name: String,
+}
+
+impl Drop for DropDb {
+    fn drop(&mut self) {
+        let (base, name) = (self.base.clone(), self.name.clone());
+        let _ = std::thread::spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async {
+                if let Ok(mut c) = PgConnection::connect(&base).await {
+                    let _ =
+                        sqlx::query(&format!("drop database if exists \"{name}\" with (force)"))
+                            .execute(&mut c)
+                            .await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
+/// A new database migrated up to (not including) `before`, dropped when the guard goes.
+async fn database_before(before: i64) -> (DropDb, String, PgPool) {
+    let _ = dotenvy::dotenv();
+    let base = std::env::var("MIGRATOR_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("MIGRATOR_DATABASE_URL");
+    let name = format!("xp_r3_sales_{}", Uuid::now_v7().simple());
+    let mut server = PgConnection::connect(&base).await.unwrap();
+    sqlx::query(&format!("create database \"{name}\" template template0"))
+        .execute(&mut server)
+        .await
+        .unwrap();
+    let guard = DropDb {
+        base: base.clone(),
+        name: name.clone(),
+    };
+    let url = url_with_db(&base, &name);
+    migrate(&url, |v| v < before).await;
+    let pool = PgPoolOptions::new()
+        .max_connections(3)
+        .connect(&url)
+        .await
+        .unwrap();
+    (guard, url, pool)
+}
+
+/// A history entry of `kind` on `p`, as the release before wrote it.
+async fn entry(
+    pool: &PgPool,
+    studio: StudioId,
+    p: SalesPersonId,
+    actor: Option<UserId>,
+    at: DateTime<Utc>,
+    kind: &str,
+    data: Value,
+) -> Uuid {
+    sqlx::query_scalar(
+        "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data) \
+         values ($1, $2, $3, $4, $5, 'Before the release', $6) returning id",
+    )
+    .bind(studio.as_uuid())
+    .bind(p.as_uuid())
+    .bind(at)
+    .bind(actor.map(|u| u.as_uuid()))
+    .bind(kind)
+    .bind(data)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The rule's move of `p` from `from` to `to` at `at` (`actor`: none for the rule itself).
+#[allow(clippy::too_many_arguments)]
+async fn moved_by_rule(
+    pool: &PgPool,
+    studio: StudioId,
+    p: SalesPersonId,
+    from: UserId,
+    to: UserId,
+    actor: Option<UserId>,
+    at: DateTime<Utc>,
+) {
+    exec(
+        pool,
+        "update app.sales_people set reshuffled_at = coalesce(reshuffled_at, now()) where id = $1",
+        p,
+    )
+    .await;
+    audit(
+        pool,
+        studio,
+        actor,
+        "sales.owner_changed",
+        ("sales_person", Some(p.as_uuid())),
+        json!({ "from": from, "to": to, "reason": "no_answer", "person_id": p, "tries": 5 }),
+        at,
+    )
+    .await;
+}
+
+/// Round 3 (data #1, #2, #8.2; sec #6; tc #6): 0144 moves back only a lead that was qualified when
+/// the rule moved it and that the new rep has not worked since, only for the rule's own moves,
+/// only to an active SDR of the lead's market, and only while the lead is still open with the
+/// rep it was moved to. Part 3 clears old retries; part 5 marks the D13 closes of the release
+/// before.
+#[tokio::test]
+async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes() {
+    let (_guard, url, pool) = database_before(144).await;
+    let studio: Uuid =
+        sqlx::query_scalar("insert into app.studios (name) values ('Before 0144') returning id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let fx = StudioFixture {
+        admin: pool.clone(),
+        id: StudioId(studio),
+    };
+    let mut c = pool.acquire().await.unwrap();
+    let roles = db::roles::seed_builtin_roles(&mut c, fx.id).await.unwrap();
+    let w = db::sales::testing::world_in(&fx, &mut c, roles)
+        .await
+        .unwrap();
+    let asha = fx
+        .sales_staff("Asha Rep", "asha.rep@xperie.nz", roles.sales_rep)
+        .await
+        .unwrap();
+    let gone = fx
+        .sales_staff("Gopal Rep", "gopal.rep@xperie.nz", roles.sales_rep)
+        .await
+        .unwrap();
+    sqlx::query("update app.users set status = 'deactivated' where id = $1")
+        .bind(gone.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let person = async |c: &mut PgConnection, owner: UserId, name: &str, status: &str| {
+        db::sales::testing::person_alone(c, fx.id, Some(owner), name, status, None)
+            .await
+            .unwrap()
+    };
+    // Each moved from Ravi (rep A) to Rina (rep B) unless said otherwise.
+    let qualified = person(&mut c, w.rep_b, "Qualified Then Moved", "DC").await;
+    let won_after = person(&mut c, w.rep_b, "Won After The Move", "MS").await;
+    let still_fresh = person(&mut c, w.rep_b, "Still Fresh", "FU").await;
+    let closed = person(&mut c, w.rep_b, "Closed Discovery", "DC").await;
+    let to_inactive = person(&mut c, w.rep_b, "Back To Nobody", "DC").await;
+    let twice = person(&mut c, asha, "Moved Twice", "CB").await;
+    let by_person = person(&mut c, w.rep_b, "Moved By A Person", "DC").await;
+    let worked = person(&mut c, w.rep_b, "Worked By Rina", "DC").await;
+    let retrying = person(&mut c, w.rep_a, "Old Retry", "CB").await;
+    let emptied = person(&mut c, w.rep_a, "Number Taken Away", "NNF").await;
+    let after_call = person(&mut c, w.rep_a, "Closed After A Call", "NNF").await;
+    let by_system = person(&mut c, w.rep_a, "Closed By Apollo", "NNF").await;
+    drop(c);
+    let before: DateTime<Utc> = "2026-12-17T05:00:00Z".parse().unwrap();
+    let t0: DateTime<Utc> = "2026-12-18T05:00:00Z".parse().unwrap();
+    let later = t0 + Duration::hours(2);
+    let qual = |to: &str| json!({ "from": "NR", "to": to });
+
+    // Qualified before the move, never worked since: back to Ravi.
+    entry(
+        &pool,
+        fx.id,
+        qualified,
+        Some(w.rep_a),
+        before,
+        "status",
+        qual("DC"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, qualified, w.rep_a, w.rep_b, None, t0).await;
+    // No response at the move (the rule was right), then Rina booked a meeting: stays with Rina.
+    entry(
+        &pool,
+        fx.id,
+        won_after,
+        Some(w.rep_a),
+        before,
+        "call",
+        qual("NR"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, won_after, w.rep_a, w.rep_b, None, t0).await;
+    entry(
+        &pool,
+        fx.id,
+        won_after,
+        Some(w.rep_b),
+        later,
+        "call",
+        json!({ "from": "NR", "to": "MS" }),
+    )
+    .await;
+    // Untouched now: stays.
+    moved_by_rule(&pool, fx.id, still_fresh, w.rep_a, w.rep_b, None, t0).await;
+    // Closed since: stays.
+    entry(
+        &pool,
+        fx.id,
+        closed,
+        Some(w.rep_a),
+        before,
+        "status",
+        qual("DC"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, closed, w.rep_a, w.rep_b, None, t0).await;
+    exec(
+        &pool,
+        "update app.sales_people set lane = 'closed' where id = $1",
+        closed,
+    )
+    .await;
+    // Its rep has left: stays, with no entry.
+    entry(
+        &pool,
+        fx.id,
+        to_inactive,
+        Some(gone),
+        before,
+        "status",
+        qual("DC"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, to_inactive, gone, w.rep_b, None, t0).await;
+    // Moved twice (Ravi to Rina, then Rina to Asha): back to Rina, the rep of the latest move.
+    entry(
+        &pool,
+        fx.id,
+        twice,
+        Some(w.rep_a),
+        before,
+        "status",
+        qual("CB"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, twice, w.rep_a, w.rep_b, None, t0).await;
+    moved_by_rule(&pool, fx.id, twice, w.rep_b, asha, None, later).await;
+    // A "no_answer" move someone made by hand is not the rule's: stays.
+    entry(
+        &pool,
+        fx.id,
+        by_person,
+        Some(w.rep_a),
+        before,
+        "status",
+        qual("DC"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, by_person, w.rep_a, w.rep_b, Some(w.lead), t0).await;
+    // Qualified at the move, but Rina has worked it since: stays.
+    entry(
+        &pool,
+        fx.id,
+        worked,
+        Some(w.rep_a),
+        before,
+        "status",
+        qual("DC"),
+    )
+    .await;
+    moved_by_rule(&pool, fx.id, worked, w.rep_a, w.rep_b, None, t0).await;
+    entry(
+        &pool,
+        fx.id,
+        worked,
+        Some(w.rep_b),
+        later,
+        "call",
+        json!({ "from": "DC", "to": "DC", "connected": true }),
+    )
+    .await;
+    // Part 3: a call-back with the old wrap-up's retry, never parked.
+    exec(
+        &pool,
+        "update app.sales_people set next_try_at = '2026-12-19 09:00+05:30' where id = $1",
+        retrying,
+    )
+    .await;
+    // Part 5: three no-mobile closes of the release before.
+    for p in [emptied, after_call, by_system] {
+        exec(
+            &pool,
+            "update app.sales_people set lane = 'closed', lost_reason = 'No mobile number to call', \
+               hand_removed_phones = '{+919876509999}' where id = $1",
+            p,
+        )
+        .await;
+    }
+    let close = json!({ "from": "FU", "to": "NNF", "rule": "no_mobile", "no_call": true });
+    let emptied_close = entry(
+        &pool,
+        fx.id,
+        emptied,
+        Some(w.rep_a),
+        t0,
+        "status",
+        close.clone(),
+    )
+    .await;
+    let call_close = entry(
+        &pool,
+        fx.id,
+        after_call,
+        Some(w.rep_a),
+        t0,
+        "status",
+        close.clone(),
+    )
+    .await;
+    entry(
+        &pool,
+        fx.id,
+        after_call,
+        Some(w.rep_a),
+        t0,
+        "call",
+        json!({ "from": "FU", "to": "FU", "connected": false }),
+    )
+    .await;
+    let system_close = entry(&pool, fx.id, by_system, None, t0, "status", close).await;
+
+    migrate(&url, |_| true).await;
+
+    let owner = async |p: SalesPersonId| lead(&pool, p).await.0;
+    assert_eq!(
+        owner(qualified).await,
+        Some(w.rep_a.as_uuid()),
+        "back to Ravi"
+    );
+    assert_eq!(
+        owner(won_after).await,
+        Some(w.rep_b.as_uuid()),
+        "Rina won it"
+    );
+    assert_eq!(owner(still_fresh).await, Some(w.rep_b.as_uuid()));
+    assert_eq!(owner(closed).await, Some(w.rep_b.as_uuid()));
+    assert_eq!(owner(to_inactive).await, Some(w.rep_b.as_uuid()));
+    assert_eq!(
+        owner(twice).await,
+        Some(w.rep_b.as_uuid()),
+        "the latest move's rep"
+    );
+    assert_eq!(owner(by_person).await, Some(w.rep_b.as_uuid()));
+    assert_eq!(owner(worked).await, Some(w.rep_b.as_uuid()));
+    let moved_back: Vec<Uuid> = sqlx::query_scalar(
+        "select person_id from app.sales_timeline where kind = 'owner' \
+           and data ->> 'reason' = 'moved_back' order by person_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut expected = vec![qualified.as_uuid(), twice.as_uuid()];
+    expected.sort();
+    assert_eq!(moved_back, expected, "an entry only where it moved back");
+    let audited: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where data ->> 'reason' = 'moved_back'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 2);
+
+    // Part 3: no retry left on the call-back.
+    let next: Option<DateTime<Utc>> =
+        sqlx::query_scalar("select next_try_at from app.sales_people where id = $1")
+            .bind(retrying.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(next, None);
+
+    // Part 5: only the close made by taking a number away is marked.
+    let marked = async |e: Uuid| data_of(&pool, e).await.get("emptied") == Some(&json!(true));
+    assert!(marked(emptied_close).await);
+    assert!(!marked(call_close).await, "a close after a call");
+    assert!(!marked(system_close).await, "a close nobody made by hand");
+    pool.close().await;
 }
