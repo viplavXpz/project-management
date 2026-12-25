@@ -3,7 +3,7 @@
 //! small client-home world (`db::testing_client_home`), a `FixedClock` at Tue 2026-12-01 14:30 IST.
 
 use axum::http::{Method, StatusCode};
-use chrono::{Duration, NaiveDate};
+use chrono::{Duration, NaiveDate, TimeZone};
 use db::testing::{
     MemberStatus, NewComment, NewFile, NewInvitation, NewUser, NewVersion, UserStatus,
 };
@@ -920,6 +920,57 @@ async fn a_silent_client_offers_the_record_and_a_new_date(pool: PgPool) {
     let actions = eps["actions"].as_array().unwrap();
     assert!(!actions.contains(&json!("move_dates")), "{eps}");
     assert!(actions.contains(&json!("copy_message")), "{eps}");
+}
+
+/// Round 3 (4.2, stu #6; audit D15): a waiting row counts the client late only once their due day
+/// is over in their own time. At 09:20 IST on Tue 1 Dec a New York client is still on Mon 30 Nov,
+/// their feedback day; from their midnight (10:30 IST) they are a day late.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_behind_ist_is_not_late_on_their_own_due_day(pool: PgPool) {
+    let w = world(pool).await;
+    let (eps, riya) = (w.w.epsilon.as_uuid(), w.w.riya.as_uuid());
+    // Riya may answer on Epsilon, and works in New York.
+    sqlx::query(
+        "update app.project_members set role_id = $3 where project_id = $1 and user_id = $2",
+    )
+    .bind(eps)
+    .bind(riya)
+    .bind(w.h.roles.client_lead.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notify_profiles (user_id, studio_id, time_zone, time_zone_source) \
+         values ($1, $2, 'America/New_York', 'browser') on conflict (user_id) do update \
+         set time_zone = excluded.time_zone",
+    )
+    .bind(riya)
+    .bind(w.h.studio.id.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    w.h.studio
+        .set_feedback_due(w.w.epsilon_version.as_uuid(), d(1) - Duration::days(1))
+        .await
+        .unwrap();
+    let epsilon = async || {
+        of_kind(&w.home().await["waiting"], "review")
+            .into_iter()
+            .find(|i| i["project_name"] == "Epsilon")
+            .unwrap()
+    };
+    // Tue 1 Dec, 09:20 IST (03:50 UTC).
+    let ist_0920 = chrono::Utc.with_ymd_and_hms(2026, 12, 1, 3, 50, 0).unwrap();
+    w.h.clock.set(ist_0920);
+    let row = epsilon().await;
+    assert!(row["overdue_days"].is_null(), "{row}");
+    assert_eq!(row["urgency"]["late"], 0, "{row}");
+    assert_ne!(row["urgency"]["state"], "late", "{row}");
+    // 10:31 IST: past their midnight.
+    w.h.clock.set(ist_0920 + Duration::minutes(71));
+    let row = epsilon().await;
+    assert_eq!(row["overdue_days"], 1, "{row}");
+    assert_eq!(row["urgency"]["state"], "late", "{row}");
 }
 
 // ---------------------------------------------------------------------------------------------

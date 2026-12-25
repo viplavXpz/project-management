@@ -543,64 +543,72 @@ async fn a_guest_given_work_on_the_project_is_no_longer_a_guest(pool: PgPool) {
     );
 }
 
+/// The review milestone "Look" of Aurora.
+async fn look(w: &Colleagues) -> domain::ids::MilestoneId {
+    w.h.studio
+        .milestone(
+            w.project,
+            1,
+            "Look",
+            MilestoneKind::Review,
+            d(12, 2),
+            d(12, 4),
+        )
+        .await
+        .unwrap()
+}
+
+/// A ready internal draft of `m`, made by `by` from a file `by` uploaded.
+async fn draft(w: &Colleagues, m: domain::ids::MilestoneId, by: UserId, number: i32) -> uuid::Uuid {
+    use db::testing::{NewFile, NewVersion};
+    let s = &w.h.studio;
+    let slot = s
+        .slot(m, number, &format!("Shot {number}"), by)
+        .await
+        .unwrap();
+    let file = s
+        .file(NewFile::ready(w.project, "review", "shot.mp4", by))
+        .await
+        .unwrap();
+    s.version(NewVersion {
+        items: &[(slot, file)],
+        ..NewVersion::internal(m, number, by)
+    })
+    .await
+    .unwrap()
+}
+
+/// The drafts on the Home of whoever `s` is, ready to share.
+async fn ready(w: &Colleagues, s: &str) -> Vec<String> {
+    let (status, home) = send(&w.h, Method::GET, "/api/home/studio", s, None).await;
+    assert_eq!(status, StatusCode::OK, "{home}");
+    home["needs_you"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "version_ready_to_share")
+        .filter_map(|i| i["version_id"].as_str().map(str::to_string))
+        .collect()
+}
+
 /// 3.5 and B3: where the artists share, the colleague who made a ready draft gets its Home row and
 /// the Lead does not; a guest's own draft is the Lead's (a guest never shares).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_maker_not_the_lead_gets_the_ready_draft_where_artists_share(pool: PgPool) {
-    use db::testing::{NewFile, NewVersion};
     let w = colleagues(pool).await;
-    let m =
-        w.h.studio
-            .milestone(
-                w.project,
-                1,
-                "Look",
-                MilestoneKind::Review,
-                d(12, 2),
-                d(12, 4),
-            )
-            .await
-            .unwrap();
-    let draft = async |by: UserId, number: i32| -> uuid::Uuid {
-        let s = &w.h.studio;
-        let slot = s
-            .slot(m, number, &format!("Shot {number}"), by)
-            .await
-            .unwrap();
-        let file = s
-            .file(NewFile::ready(w.project, "review", "shot.mp4", by))
-            .await
-            .unwrap();
-        s.version(NewVersion {
-            items: &[(slot, file)],
-            ..NewVersion::internal(m, number, by)
-        })
-        .await
-        .unwrap()
-    };
-    let ready = async |s: &str| -> Vec<String> {
-        let (status, home) = send(&w.h, Method::GET, "/api/home/studio", s, None).await;
-        assert_eq!(status, StatusCode::OK, "{home}");
-        home["needs_you"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|i| i["kind"] == "version_ready_to_share")
-            .filter_map(|i| i["version_id"].as_str().map(str::to_string))
-            .collect()
-    };
-    let omars = draft(w.omar, 1).await.to_string();
+    let m = look(&w).await;
+    let omars = draft(&w, m, w.omar, 1).await.to_string();
     assert_eq!(
-        ready(&w.omar_s).await,
+        ready(&w, &w.omar_s).await,
         std::slice::from_ref(&omars),
         "the maker's row"
     );
-    assert!(ready(&w.ari_s).await.is_empty(), "not the Lead's");
+    assert!(ready(&w, &w.ari_s).await.is_empty(), "not the Lead's");
 
     // A guest's draft (the newest of the milestone): the guest never shares it (B3).
-    let gitas = draft(w.gita, 2).await.to_string();
-    assert!(ready(&w.gita_s).await.is_empty());
-    assert_eq!(ready(&w.ari_s).await, std::slice::from_ref(&gitas));
+    let gitas = draft(&w, m, w.gita, 2).await.to_string();
+    assert!(ready(&w, &w.gita_s).await.is_empty());
+    assert_eq!(ready(&w, &w.ari_s).await, std::slice::from_ref(&gitas));
     let (status, body) = send(
         &w.h,
         Method::POST,
@@ -613,6 +621,52 @@ async fn the_maker_not_the_lead_gets_the_ready_draft_where_artists_share(pool: P
         status == StatusCode::NOT_FOUND || status == StatusCode::FORBIDDEN,
         "{status} {body}"
     );
+}
+
+/// Round 3 (4.1, stu #4): where the artists share, a draft only a freelancer made is the Lead's
+/// Home row, not every staff artist's. An artist's Home has only the drafts they made or uploaded
+/// to; any artist on the project may still share the freelancer's from the review room.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancers_draft_is_the_leads_row_not_every_artists(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let artist = builtin_artist(&w.h).await;
+    let meera =
+        w.h.studio
+            .staff("Meera", "meera@xperie.nz", artist)
+            .await
+            .unwrap();
+    w.h.studio.assign(w.project, meera).await.unwrap();
+    let meera_s = w.h.session_for(meera).await;
+    let ends = NaiveDate::from_ymd_opt(2027, 12, 1).unwrap();
+    let zed =
+        w.h.studio
+            .freelancer("Zed", "zed@free.example", w.h.roles.freelancer, ends)
+            .await
+            .unwrap();
+    w.h.studio.assign(w.project, zed).await.unwrap();
+    let zed_s = w.h.session_for(zed).await;
+    let m = look(&w).await;
+
+    let zeds = draft(&w, m, zed, 1).await.to_string();
+    assert_eq!(
+        ready(&w, &w.ari_s).await,
+        std::slice::from_ref(&zeds),
+        "the Lead's: no artist made it"
+    );
+    for (who, s) in [("Omar", &w.omar_s), ("Meera", &meera_s), ("Zed", &zed_s)] {
+        assert!(ready(&w, s).await.is_empty(), "not on {who}'s Home");
+    }
+    // Omar may still share it, from the review room.
+    let uri = format!("/api/projects/{}/versions/{zeds}", w.id);
+    let (status, seen) = send(&w.h, Method::GET, &uri, &w.omar_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["may_share"], true, "{seen}");
+
+    // Meera's own draft is hers alone.
+    let meeras = draft(&w, m, meera, 2).await.to_string();
+    assert_eq!(ready(&w, &meera_s).await, std::slice::from_ref(&meeras));
+    assert!(ready(&w, &w.omar_s).await.is_empty());
+    assert!(ready(&w, &w.ari_s).await.is_empty());
 }
 
 /// 3.6: "Preview as Artist" shows an Assigned role as on a colleague's project: no share.
