@@ -59,30 +59,16 @@ export function fitWidths(cols: FitColumn[], boxWidth: number, fixedWidth: numbe
 	return base;
 }
 
-/** Labels up to this many letters keep their one line whatever the width. */
-export const SHORT_LABEL = 8;
-
-/** The letters of a label's longer line when it is split in two at its best space ("Next action":
- *  6; "Their time now": 8); a label of one word is its own length. */
-function twoLines(label: string): number {
-	const words = label.split(/\s+/).filter(Boolean);
-	if (words.length < 2) return label.length;
-	let best = label.length;
-	for (let i = 1; i < words.length; i++) {
-		best = Math.min(best, Math.max(words.slice(0, i).join(' ').length, words.slice(i).join(' ').length));
-	}
-	return best;
-}
-
 /**
- * The least a heading needs so its label is never cut (UI audit, 23 Dec: "Next ac…", "Open lea…"),
- * at 7.5 px a letter, plus the heading's own padding, the small menu and the resize edge. A short
- * label (up to `SHORT_LABEL` letters) keeps its one line; a longer one may take two (the table lets
- * headings wrap), so it needs only its longer line (UI round 2, no. 11: the whole of every label
- * raised every column's minimum, and Status, Company and Rep were cut while empty columns stayed
- * wide). A column's `minWidth` is never below this.
+ * The least a heading needs so its label stays whole on one line (round 3, ui no. 4: "Job / title",
+ * "Next / action" and "Last / note" wrapped; UI audit, 23 Dec: "Next ac…", "Open lea…"): the
+ * label's width plus 68 px for the heading's own padding, the small menu and the resize edge.
+ * `measure` gives the label's width as drawn (the table measures it in the heading's own font);
+ * without it, 7.5 px a letter. A column's `minWidth` is never below this, and a column every row
+ * leaves empty shrinks to it before Name or Company give anything up.
  */
-export function headerMin(label: string): number {
+export function headerMin(label: string, measure?: (text: string) => number): number {
 	const l = label.trim();
-	return Math.ceil((l.length <= SHORT_LABEL ? l.length : twoLines(l)) * 7.5 + 68);
+	const text = measure && l ? measure(l) : l.length * 7.5;
+	return Math.ceil(text + 68);
 }

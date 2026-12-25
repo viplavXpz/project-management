@@ -82,6 +82,11 @@
 	// "Booked by me": the leads this rep booked, now with the sales manager. Read only.
 	let booked = $state(false);
 	const NO_BOOKED_MATCH = 'No booked lead matches these filters.';
+	function toggleBooked() {
+		booked = !booked;
+		selected = [];
+		allMatching = false;
+	}
 	let triesMax = $state<number | null>(null);
 	let unsupported = $state<ReturnType<typeof toLegacyQuery>['unsupported']>([]);
 
@@ -548,6 +553,8 @@
 	{phoneRow}
 	{menu}
 	{toolbar}
+	phoneFilters={!seeAll && !legacy ? bookedFilter : undefined}
+	phoneFiltersOn={booked ? 1 : 0}
 	viewbar={changed ? viewbar : undefined}
 	emptyLine={booked ? (q.trim() ? NO_BOOKED_MATCH : 'No lead you booked yet.') : q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
 	filteredLine={booked ? NO_BOOKED_MATCH : undefined}
@@ -561,7 +568,7 @@
 		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
 	</label>
 	{#if !seeAll && !legacy}
-		<button type="button" class="btn quiet choice booked-by-me" aria-pressed={booked} onclick={() => ((booked = !booked), (selected = []), (allMatching = false))} data-testid="booked-by-me">Booked by me</button>
+		<button type="button" class="btn quiet choice booked-by-me" aria-pressed={booked} onclick={toggleBooked} data-testid="booked-by-me">Booked by me</button>
 	{/if}
 	{#if !legacy}
 		<ViewSwitcher
@@ -584,6 +591,10 @@
 			{onstart}
 		/>
 	{/if}
+{/snippet}
+<!-- A phone: "Booked by me" is in the Filters panel, not on a toolbar row of its own (round 3, ui no. 1). -->
+{#snippet bookedFilter(f: { close: () => void })}
+	<button type="button" class="btn quiet choice" aria-pressed={booked} onclick={() => (toggleBooked(), f.close())} data-testid="booked-by-me-phone">Booked by me</button>
 {/snippet}
 {#snippet viewbar()}
 	<ViewChanged current={items.find((v) => v.id === currentId)} canShare={canSettings && !preview} {busy} {onsave} ondiscard={() => (view = copy(saved))} {onsaveas} />
@@ -622,13 +633,13 @@
 		width: 100%;
 	}
 	/* A phone (UI round 2, no. 12): the search has the first row (the table puts it there), View,
-	   Filters, Sort and Select the next, and "Booked by me" the last, so nothing is cut. */
+	   Filters, Sort and Select the next; "Booked by me" is in the Filters panel (round 3, ui no. 1). */
 	@media (max-width: 767px) {
 		.search {
 			min-width: 0;
 		}
 		.booked-by-me {
-			order: 1;
+			display: none;
 		}
 	}
 	.note {
