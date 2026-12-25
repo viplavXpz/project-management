@@ -149,10 +149,12 @@ async fn digest_sections_on_fixture(pool: PgPool) {
     let texts = |lines: &[digest::DigestLine]| -> Vec<String> {
         lines.iter().map(|l| l.text.clone()).collect()
     };
+    // Round 3 (4.2, audit D15): late on the client's own day. Lou, a client lead in Los Angeles,
+    // is still on Mon 7 Dec at the start of Tue 8 Dec in IST.
     assert_eq!(
         texts(&s.waiting),
         vec![
-            "Kestrel film: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, late by 4 days"
+            "Kestrel film: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, late by 3 days"
         ]
     );
     assert_eq!(
