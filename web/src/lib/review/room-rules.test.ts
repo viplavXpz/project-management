@@ -131,7 +131,7 @@ describe('client bar by state', () => {
 		// D7 (owner, 16 Dec): "Send for changes" says what it costs (its name keeps the count), and
 		// Approve stays beside it, approving with the comments as notes.
 		expect(b.main).toEqual({ key: 'send', label: 'Send for changes (uses a round)', name: 'Send 3 comments: send for changes (uses a round)' });
-		expect(b.second).toEqual({ key: 'approve', label: 'Approve with these notes (no new round)' });
+		expect(b.second).toEqual({ key: 'approve', label: 'Approve with these notes' });
 		expect(b.note).toEqual(['2 by Dev, 1 by you. Dev is done']);
 		// The cost stands over the button in full words, from the real numbers (ruling 6).
 		expect(b.lead).toEqual([

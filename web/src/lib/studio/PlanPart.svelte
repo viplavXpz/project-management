@@ -116,6 +116,8 @@
 
 	const hasDelivery = $derived(milestones.some((m) => m.kind === 'delivery'));
 	const byDate = $derived(project.milestone_order === 'date');
+	/** Date order re-sorts a draft only (0111): a plan the client has keeps its order (round 3, 17). */
+	const sortsByDate = $derived(byDate && plan.plan_status === 'draft');
 	let adding = $state(false);
 	let addButton = $state<HTMLButtonElement>();
 	let list = $state<HTMLElement>();
@@ -294,7 +296,7 @@
 		{#if milestones.length > 0}
 			<p class="dim" data-testid="plan-order">
 				{#if allDone}Every milestone is done. For more work, reopen a review from its “…”, or add a milestone.
-				{:else}{byDate ? 'Milestones follow their start dates, Final delivery last.' : 'In your own order: Move up and Move down are in each “…”.'}{screen.phone ? '' : ' Each change is saved as you make it, with Undo.'}{/if}
+				{:else}{byDate ? (sortsByDate ? 'Milestones follow their start dates, Final delivery last.' : 'New milestones are added at the end.') : 'In your own order: Move up and Move down are in each “…”.'}{screen.phone ? '' : ' Each change is saved as you make it, with Undo.'}{/if}
 			</p>
 		{/if}
 		{#if !hasDelivery && milestones.length > 0}<p class="dim">The plan needs its final delivery before it can be sent.</p>{/if}

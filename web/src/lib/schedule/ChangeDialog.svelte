@@ -10,6 +10,7 @@
 	 */
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import BarDetails from './BarDetails.svelte';
@@ -60,6 +61,11 @@
 		bar.people.map((id, i) => ({ value: id, label: names.get(id) ?? `Person ${i + 1}` }))
 	);
 	const valid = $derived(daysBetween(start, end) >= 0);
+	/** "Now …" says the new dates only once they differ: before, the details above already say them. */
+	const moved = $derived(start !== bar.start || end !== bar.end);
+	/** It opens on its first field, not on the details' "Open the project" link (round 3, 14). */
+	const firstField = () =>
+		document.getElementById(canPerson ? (bar.people.length > 1 ? 'chg-replace' : 'chg-person') : canDates ? 'chg-start' : '');
 
 	function whole(days: number) {
 		start = addDays(start, days);
@@ -109,7 +115,7 @@
 	];
 </script>
 
-<Dialog bind:open title={`Change: ${bar.name}`} size="lg">
+<Dialog bind:open title={`Change: ${bar.name}`} size="lg" initialFocus={canDates || canPerson ? firstField : undefined}>
 	<BarDetails {bar} {weekdays} {holidays} {names} named={false} />
 	{#if canDates || canPerson}
 		<form
@@ -121,25 +127,26 @@
 		>
 			<!-- Who first: below the eight nudges it fell under the phone's sticky footer (UI audit 23 Dec, 69). -->
 			{#if canPerson}
+				<!-- The kit's field labels, as every other dialog (round 3, 14). -->
 				{#if bar.people.length > 1}
-					<label for="chg-replace">Replace</label>
-					<Select id="chg-replace" bind:value={replacing} options={replaceOptions} />
+					<Field label="Replace" id="chg-replace">
+						{#snippet children(a)}<Select bind:value={replacing} options={replaceOptions} {...a.kit} />{/snippet}
+					</Field>
 				{/if}
-				<label for="chg-person">{bar.people.length > 1 ? 'With' : 'Person'}</label>
-				<Select id="chg-person" bind:value={person} {options} placeholder="Choose a person" />
+				<Field label={bar.people.length > 1 ? 'With' : 'Person'} id="chg-person">
+					{#snippet children(a)}<Select bind:value={person} {options} placeholder="Choose a person" {...a.kit} />{/snippet}
+				</Field>
 			{/if}
 			{#if canDates}
 				<div class="dates">
-					<div>
-						<label for="chg-start">Start</label>
-						<DatePicker id="chg-start" bind:value={start} label="Start date" />
-					</div>
-					<div>
-						<label for="chg-end">End</label>
-						<DatePicker id="chg-end" bind:value={end} label="End date" />
-					</div>
+					<Field label="Start" id="chg-start" width="date">
+						{#snippet children(a)}<DatePicker bind:value={start} label="Start date" {...a.kit} />{/snippet}
+					</Field>
+					<Field label="End" id="chg-end" width="date">
+						{#snippet children(a)}<DatePicker bind:value={end} label="End date" {...a.kit} />{/snippet}
+					</Field>
 				</div>
-				<p class="muted" aria-live="polite">Now {valid ? formatRange(start, end) : 'the end is before the start'}</p>
+				<p class="muted now" aria-live="polite">{moved ? `Now ${valid ? formatRange(start, end) : 'the end is before the start'}` : ''}</p>
 				<p class="steps-label" aria-hidden="true">Move the whole bar</p>
 				<div class="steps" role="group" aria-label="Move the whole bar">
 					{#each steps as s (s.days)}
@@ -183,6 +190,18 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-4);
+		margin-top: var(--space-2);
+	}
+	/* Two fields side by side: the kit's space between stacked fields is not wanted here. */
+	.dates > :global(.fld + .fld) {
+		margin-top: 0;
+	}
+	.now {
+		margin: 0;
+	}
+	.now:empty {
+		display: block;
+		height: 0;
 	}
 	.steps-label {
 		margin: var(--space-2) 0 0;

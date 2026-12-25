@@ -122,12 +122,10 @@
 		<h2 id="list-heading">{formatRange(from, to)}</h2>
 		<button type="button" class="btn quiet" onclick={() => onpage(4)}>Later</button>
 	</div>
-	<p class="muted small">Dates are IST.{loading ? ' Loading…' : ''}</p>
-	{#if inRange.length}
-		<p class="holidays">
-			Holidays: {#each inRange as h, i (h.date)}{i ? ', ' : ''}{formatDay(h.date)} {h.name}{/each}
-		</p>
-	{/if}
+	<!-- One line for the time zone and the holidays (round 3, ui 9: each had its own). -->
+	<p class="muted small note">
+		Dates are IST.{#if inRange.length}{' '}Holidays: {#each inRange as h, i (h.date)}{i ? ', ' : ''}{formatDay(h.date)} {h.name}{/each}.{/if}{loading ? ' Loading…' : ''}
+	</p>
 	{#if trayCount > 0}
 		<p class="to-unassigned"><a href="#list-unassigned" data-testid="to-unassigned">Unassigned ({trayCount}): milestones and tasks nobody is on</a></p>
 	{/if}
@@ -181,6 +179,9 @@
 	}
 	.small {
 		font-size: 13px;
+	}
+	.note {
+		margin: var(--space-1) 0 0;
 	}
 	.group {
 		margin-top: var(--space-4);

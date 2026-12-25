@@ -254,7 +254,8 @@ export function roundCostSentence(p: Cost, studio = 'the studio'): string {
 export const APPROVE_AFTER_SEND = 'To approve this version, send or delete your comments first';
 
 /** D7 (owner, 16 Dec): the two ways on with draft comments, side by side. */
-export const APPROVE_WITH_NOTES = 'Approve with these notes (no new round)';
+/** No "(no new round)": it wrapped under the main button, and the line above already says it (round 3, 18). */
+export const APPROVE_WITH_NOTES = 'Approve with these notes';
 export const APPROVE_WITH_NOTES_LINE = 'Or approve it now: your comments go to the studio as notes, and no feedback round is used.';
 /** "Send for changes (uses a round)", or what the send really costs when it is no new round. */
 export function sendForChanges(p: Cost): string {

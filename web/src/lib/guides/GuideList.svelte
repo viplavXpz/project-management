@@ -6,7 +6,8 @@
 	 * then starts it.
 	 */
 	import { goto } from '$app/navigation';
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { loadTwinStarts, twinName } from '$lib/studio/twins';
 	import Select from '$lib/ui/Select.svelte';
 	import { guides, pathFor } from './run.svelte';
 	import { offered, onProject, type GuideWho } from './visible';
@@ -19,6 +20,12 @@
 	} = $props();
 
 	const list = $derived(offered(guides.list(), me, projects.length));
+	// Two projects with one name are told apart by the day each was started (round 3, ui 11).
+	let starts = $state<Record<string, string>>({});
+	onMount(() => {
+		if (projects.length > 1) void loadTwinStarts().then((s) => (starts = s));
+	});
+	const nameOf = (p: { id: string; name: string }) => twinName(p.name, starts[p.id]);
 	let picked = $state<string | null>(null);
 	const project = $derived(projects.find((p) => p.id === (picked ?? chosen))?.id ?? projects[0]?.id ?? null);
 	const needsProject = (id: string) => onProject(guides.list().find((g) => g.id === id) ?? { steps: [] });
@@ -41,7 +48,10 @@
 	const sections = $derived(
 		ORDER.map((name) => ({ name, guides: list.filter((g) => (GROUP[g.id] ?? 'More') === name) })).filter((s) => s.guides.length > 0)
 	);
-	const projectName = $derived(projects.find((p) => p.id === project)?.name ?? '');
+	const projectName = $derived.by(() => {
+		const p = projects.find((x) => x.id === project);
+		return p ? nameOf(p) : '';
+	});
 
 	async function show(id: string) {
 		const first = guides.list().find((g) => g.id === id)?.steps[0];
@@ -58,7 +68,7 @@
 	<div class="which">
 		<label for="guide-project">Practice on project:</label>
 		<div class="pick">
-			<Select id="guide-project" value={project ?? ''} options={projects.map((p) => ({ value: p.id, label: p.name }))} onValueChange={(v) => (picked = v)} />
+			<Select id="guide-project" value={project ?? ''} options={projects.map((p) => ({ value: p.id, label: nameOf(p) }))} onValueChange={(v) => (picked = v)} />
 		</div>
 	</div>
 {/if}

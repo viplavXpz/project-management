@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { messageFor } from './message';
-import { actionLabel, ago, dueText, healthText, kindHeading, lateText, matches, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingToneWord, withHeadings, type Thing } from './things';
+import { actionLabel, ago, dueText, healthText, kindHeading, lateText, matches, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingToneWord, thingWhere, withHeadings, type Thing } from './things';
 
 const today = '2026-12-02';
 const thing = (over: object): Thing =>
@@ -124,6 +124,17 @@ describe('screen review 13 Dec: Home rows', () => {
 		expect(thingTitle(thing({ kind: 'late_work', overdue_days: 2 }), today, true)).toBe('Juniper: Hero film is 2 days late');
 		expect(thingTitle(thing({ kind: 'plan_not_sent' }), today, false)).toBe('The plan was not sent yet');
 		expect(thingTitle(thing({ kind: 'double_booking', person_name: 'Arjun', from: '2026-12-07', to: '2026-12-07' }), today, true)).toBe('Arjun is double-booked, Mon 7 Dec');
+	});
+	it('a_client_step_keeps_its_title_short_and_names_the_project_under_it', () => {
+		// Round 3, ui 12: "Juniper: Kestrel: answer the new date for Hero film" ran to four lines.
+		const change = thing({ kind: 'decide_date_change', change_kind: 'move' });
+		expect(thingTitle(change, today, true)).toBe('Kestrel: answer the new date for Hero film');
+		expect(thingWhere(change, true)).toBe('Juniper');
+		expect(thingTitle(thing({ kind: 'confirm_plan' }), today, true)).toBe('Kestrel: confirm the plan');
+		expect(thingWhere(thing({ kind: 'review' }), true)).toBe('Juniper');
+		// Elsewhere the project leads the title, and on a project's own page there is no line.
+		expect(thingWhere(thing({ kind: 'plan_not_sent' }), true)).toBe('');
+		expect(thingWhere(change, false)).toBe('');
 	});
 	it('a_double_booking_names_two_jobs_and_counts_the_rest', () => {
 		const booked = [{ name: 'Light', project_name: 'A' }, { name: 'Grade', project_name: 'B' }, { name: 'Mix', project_name: 'C' }];

@@ -399,6 +399,15 @@ textarea {
 	-webkit-mask: var(--icon-check) center / contain no-repeat;
 	mask: var(--icon-check) center / contain no-repeat;
 }
+/* Windows contrast themes (forced colours) drop the pressed fill and the mask's painted colour:
+   the check is painted in the theme's text colour, so the chosen one still shows (round 3, ux 1). */
+@media (forced-colors: active) {
+	.btn.choice[aria-pressed='true']::before,
+	.btn.choice[aria-current='true']::before {
+		background: CanvasText;
+		forced-color-adjust: none;
+	}
+}
 .btn.choice[aria-pressed='true'] kbd {
 	color: var(--bg);
 	border-color: var(--bg);
