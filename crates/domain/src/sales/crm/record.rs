@@ -165,21 +165,17 @@ pub fn parse_phones(inputs: &[PhoneInput], default_country: Option<&str>) -> Vec
 }
 
 /// [`parse_phones`], with `fallback` the other country a number typed without `+` may be read in
-/// (an India-market lead's India, its own country abroad; [`crate::sales::phone::typed_fallback`]).
-/// A number that is a mobile there as typed, with no trunk `0` (an Indian mobile is ten digits,
-/// 6 to 9 first), is read there first: "98012 34567" is an Indian mobile, not a US number (sdr
-/// #4). Anything else is read in `default_country`, and in `fallback` only when that cannot read
-/// it at all: a UK "0800 …" stays a UK toll-free number, hidden, and never becomes an Indian
-/// mobile (tc #8).
+/// (an India-market lead's India: [`crate::sales::phone::typed_fallback`]). A number is read in
+/// `default_country` (the lead's own country, else its market's: India for an India-market lead
+/// with no country of its own), and in `fallback` only when that cannot read it at all. So an
+/// India-market lead who lives in the US has "917 555 1234" read as a US number, never as an
+/// Indian mobile (tc #7, round 3); a UK "0800 …" stays a UK toll-free number, hidden (tc #8); and
+/// "98765 01234", which no UK number is, is still the Indian mobile it can only be.
 pub fn parse_phones_or(
     inputs: &[PhoneInput],
     default_country: Option<&str>,
     fallback: Option<&str>,
 ) -> Vec<ParsedPhone> {
-    let mobile = |p: &Phone| {
-        let c = classify_phone(&p.e164, true, false);
-        c.usable && c.kind == PhoneKind::Mobile
-    };
     let mut out: Vec<ParsedPhone> = Vec::new();
     for input in inputs {
         let raw = input.raw.trim();
@@ -187,16 +183,9 @@ pub fn parse_phones_or(
             continue;
         }
         let other = fallback.filter(|f| Some(*f) != default_country && !raw.starts_with('+'));
-        let as_typed_there = other
-            .filter(|_| !raw.starts_with('0'))
-            .and_then(|f| parse_phone(raw, Some(f)).ok())
-            .filter(|p| mobile(p));
-        let read = match as_typed_there {
-            Some(p) => Ok(p),
-            None => match (parse_phone(raw, default_country), other) {
-                (Err(_), Some(f)) => parse_phone(raw, Some(f)),
-                (first, _) => first,
-            },
+        let read = match (parse_phone(raw, default_country), other) {
+            (Err(_), Some(f)) => parse_phone(raw, Some(f)),
+            (first, _) => first,
         };
         let parsed = match read {
             Ok(Phone { e164, country }) => {
@@ -250,32 +239,42 @@ mod tests {
     }
 
     #[test]
-    fn an_indian_mobile_typed_for_a_lead_abroad_falls_back_to_india_only_when_given() {
-        // A German lead of the India market: the German mobile is German, the Indian one Indian.
+    fn a_lead_abroad_reads_its_numbers_in_its_own_country_first() {
+        // A German lead of the India market: both numbers are read as German first (tc #7,
+        // round 3); India only reads what Germany cannot.
         let p = parse_phones_or(
             &[input("0151 23456789", true), input("98765 01234", false)],
             Some("DE"),
             Some("IN"),
         );
         assert_eq!(p[0].e164, "+4915123456789");
-        assert_eq!(p[1].e164, "+919876501234");
+        assert_eq!(p[1].e164, "+499876501234");
         // No fallback (an International lead): read in its own country only.
         let p = parse_phones_or(&[input("98765 01234", false)], Some("DE"), None);
         assert_ne!(p[0].e164, "+919876501234");
     }
 
     #[test]
-    fn an_indian_mobile_is_read_as_indian_first_for_an_india_market_lead() {
-        // sdr #4: a lead whose country is the US (its company's head office, once): ten digits
-        // that are an Indian mobile are one, not a North Carolina number.
+    fn a_number_is_read_in_the_leads_own_country_before_india() {
+        // tc #7 (round 3): an India-market lead who lives in the US (D17 keeps the market) has a
+        // local number typed without +1. It is a US number, not an Indian mobile.
+        let p = parse_phones_or(&[input("917 555 1234", false)], Some("US"), Some("IN"));
+        assert_eq!(p[0].e164, "+19175551234");
+        assert_eq!(p[0].country.as_deref(), Some("US"));
         let p = parse_phones_or(&[input("98045 61234", false)], Some("US"), Some("IN"));
+        assert_eq!(p[0].e164, "+19804561234");
+        // A UK mobile typed without its trunk 0, for a lead in the UK.
+        let p = parse_phones_or(&[input("7911 123456", false)], Some("GB"), Some("IN"));
+        assert_eq!(p[0].e164, "+447911123456");
+        // An India lead with no country of its own reads it in India (its market's country).
+        let p = parse_phones_or(&[input("98045 61234", false)], Some("IN"), Some("IN"));
         assert_eq!(p[0].e164, "+919804561234");
-        // The same for an International lead stays in its own country.
+        // An International lead stays in its own country.
         let p = parse_phones_or(&[input("98045 61234", false)], Some("US"), None);
         assert_eq!(p[0].e164, "+19804561234");
         // A number with its + code is read as written.
-        let p = parse_phones_or(&[input("+1 980 456 1234", false)], Some("US"), Some("IN"));
-        assert_eq!(p[0].e164, "+19804561234");
+        let p = parse_phones_or(&[input("+91 98045 61234", false)], Some("US"), Some("IN"));
+        assert_eq!(p[0].e164, "+919804561234");
     }
 
     #[test]
