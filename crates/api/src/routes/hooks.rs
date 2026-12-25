@@ -252,7 +252,7 @@ impl<'a> SalesSide<'a> {
                         .and_then(|d| d.timestamp)
                         .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
                 };
-                let stop = is_text && meta::is_stop(text);
+                let stop = (is_text && meta::is_stop(text)) || is_stop_button(kind, text);
                 let handled = db::sales::with_system(&self.state.db, studio, async |c| {
                     inbound::sales_inbound(c, studio, &msg, stop, now).await
                 })
@@ -288,6 +288,13 @@ impl<'a> SalesSide<'a> {
             }
         }
     }
+}
+
+/// Meta's own opt-out button on marketing messages, "Stop promotions" (B13, the owner, 25 Dec):
+/// a tap on it opts the lead out. Only as a tapped button (`button`, a template's quick reply),
+/// matched whole; the same words typed as a message stay an ordinary reply a person reads (B7).
+pub fn is_stop_button(kind: &str, text: &str) -> bool {
+    kind == "button" && text.trim().eq_ignore_ascii_case("stop promotions")
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -391,3 +398,18 @@ async fn unsubscribe_link(
     unsubscribe_link
 ))]
 pub struct Doc;
+
+#[cfg(test)]
+mod tests {
+    use super::is_stop_button;
+
+    /// B13: only Meta's button, tapped, and only its own words.
+    #[test]
+    fn only_a_tapped_stop_promotions_button_stops() {
+        assert!(is_stop_button("button", "Stop promotions"));
+        assert!(is_stop_button("button", " STOP PROMOTIONS "));
+        assert!(!is_stop_button("text", "Stop promotions"));
+        assert!(!is_stop_button("button", "Stop promotions please"));
+        assert!(!is_stop_button("button", "Yes, interested"));
+    }
+}

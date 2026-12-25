@@ -547,20 +547,23 @@ pub fn surely_not_sent(e: &ProviderError) -> bool {
         ProviderError::Unavailable(m) => {
             m.starts_with(CONNECT_FAILED)
                 || m.starts_with("whatsapp http 429")
-                || [" 4/", " 80007/", " 130429/", " 131056/"]
+                || RATE_LIMIT_CODES
                     .iter()
-                    .any(|c| m.contains(&format!("meta error{c}")))
+                    .any(|c| m.contains(&format!("meta error {c}/")))
         }
     }
 }
 
+/// Meta's "too many" codes: nothing was sent, try again later. The one list both
+/// [`surely_not_sent`] and [`meta_error_is_transient`] read (round 3, 5.6: 131048, the spam
+/// rate limit, was retried by one and "may have gone" to the other, so never sent).
+pub const RATE_LIMIT_CODES: [i64; 5] = [4, 80007, 130429, 131048, 131056];
+
 pub fn meta_error_is_transient(http_status: u16, code: i64) -> bool {
     http_status == 429
         || http_status >= 500
-        || matches!(
-            code,
-            1 | 2 | 4 | 80007 | 130429 | 131000 | 131016 | 131048 | 131056
-        )
+        || RATE_LIMIT_CODES.contains(&code)
+        || matches!(code, 1 | 2 | 131000 | 131016)
 }
 
 #[async_trait]
@@ -691,7 +694,9 @@ mod tests {
         for (detail, sure) in [
             ("whatsapp http 429, meta error 130429/0", true),
             ("whatsapp http 400, meta error 131056/0", true),
+            ("whatsapp http 400, meta error 131048/0", true),
             ("whatsapp http 400, meta error 4/0", true),
+            ("whatsapp http 400, meta error 14/0", false),
             ("whatsapp request failed: operation timed out", false),
             ("whatsapp http 503, meta error 0/0", false),
             ("whatsapp http 500, meta error 131000/0", false),

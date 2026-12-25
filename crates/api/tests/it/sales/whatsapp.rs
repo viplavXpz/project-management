@@ -672,6 +672,81 @@ async fn stop_opts_out_the_sales_person_and_does_not_raise_the_inbox(pool: PgPoo
     );
 }
 
+/// Whether Anita opted out, and whether a reply of hers waits in the Inbox.
+async fn opt_out_and_waiting(h: &Harness, p: SalesPersonId) -> (bool, bool) {
+    let (opt_out, waiting): (bool, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select whatsapp_opt_out, needs_whatsapp_at from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    (opt_out, waiting.is_some())
+}
+
+/// B7 (the owner, 24 Dec) through the webhook, not only the word list (round 3, 5.7): a lead's
+/// "Cancel" (about a meeting, say) is a reply a person reads, in the Inbox, and opts nobody out;
+/// "STOP" opts out, with its line on the lead's history.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cancel_reaches_the_inbox_and_stop_opts_out_with_its_history_line(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    assert_eq!(
+        webhook(&h, &text_msg("919876501234", "wamid.B7a", "Cancel")).await,
+        StatusCode::OK
+    );
+    assert_eq!(opt_out_and_waiting(&h, anita).await, (false, true));
+    assert_eq!(thread_messages(&h, w.rep_a, anita).await.len(), 1);
+    assert_eq!(
+        webhook(&h, &text_msg("919876501234", "wamid.B7b", "STOP")).await,
+        StatusCode::OK
+    );
+    assert!(opt_out_and_waiting(&h, anita).await.0);
+    let lines: Vec<String> = sqlx::query_scalar(
+        "select summary from app.sales_timeline where person_id = $1 and kind = 'whatsapp' \
+         order by at, created_at",
+    )
+    .bind(anita.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(
+        lines.contains(&"Replied STOP. No more WhatsApp messages.".to_string()),
+        "{lines:?}"
+    );
+}
+
+/// B13 (the owner, 25 Dec): a tap on Meta's own "Stop promotions" button opts the lead out. The
+/// same words typed as a message are an ordinary reply a person reads (B7).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_stop_promotions_tap_opts_out_and_the_typed_words_do_not(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    assert_eq!(
+        webhook(
+            &h,
+            &text_msg("919876501234", "wamid.B13a", "Stop promotions")
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        opt_out_and_waiting(&h, anita).await,
+        (false, true),
+        "typed, it is a reply"
+    );
+    let tap = messages(&[(
+        "919876501234",
+        "wamid.B13b",
+        json!({"type": "button", "button": {"text": "Stop promotions", "payload": "STOP_PROMOTIONS"}}),
+    )]);
+    assert_eq!(webhook(&h, &tap).await, StatusCode::OK);
+    assert!(opt_out_and_waiting(&h, anita).await.0, "the tap opts out");
+    assert_eq!(thread_messages(&h, w.rep_a, anita).await.len(), 2);
+    let s = h.session_for(w.rep_a).await;
+    let (st, out) = send(&h, &s, anita, json!({"template": "intro"}), None).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(out["code"], "opted_out");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_duplicate_delivery_stores_one_message(pool: PgPool) {
     let W { h, w, anita } = world(pool).await;
