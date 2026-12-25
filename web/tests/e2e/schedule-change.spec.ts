@@ -52,6 +52,16 @@ async function open(page: Page, today: string, view: 'person' | 'project') {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
+/** What the page sends from now on to an address matching `path`, other than GETs: a press that
+ *  only says what is missing must send nothing. */
+function writesTo(page: Page, path: RegExp): string[] {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && path.test(new URL(r.url()).pathname)) seen.push(`${r.method()} ${r.url()}`);
+	});
+	return seen;
+}
+
 function addDays(day: string, n: number): string {
 	const [y, m, d] = day.split('-').map(Number);
 	return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
@@ -333,7 +343,7 @@ test('phone_list_change_dialog', async ({ page }) => {
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_clicks', async ({ page }) => {
+test('a_double_booking_is_one_row_and_fixed_by_giving_a_job_to_someone_free', async ({ page }) => {
 	const fx = (await fixture(page)) as Small & { double_booked: { person: string; start: string; end: string } };
 	await signIn(page);
 	await open(page, fx.today, 'person');
@@ -341,20 +351,25 @@ test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_click
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Schedule');
 	await expect(page.getByTestId('clash-row')).toHaveCount(1);
 	await expect(page.getByTestId('clash-row')).toContainText('Meera');
-	// Click 1: the clash row. Then a free person under one of its jobs, and Give. Nobody is chosen at
-	// first: a press with nobody picked gives nothing and says so (UI audit 24 Dec, stu 11).
+	// The clash row opens the jobs. Nobody is chosen at first: a press with nobody picked gives
+	// nothing and says so (UI audit 24 Dec, stu 11), and sends nothing (round 3, 9.6).
 	await page.getByTestId('clash-row').getByRole('button', { name: /^Reassign/ }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('clash-jobs').locator('li')).toHaveCount(2);
+	const changes = writesTo(page, /\/schedule\/change$/);
 	await dialog.getByTestId('give-job').first().click();
 	await expect(dialog.getByRole('alert')).toContainText('Choose who gets');
-	await pickOption(dialog.getByRole('combobox', { name: /^Give / }).first(), /\S/);
+	// Someone free (the list also offers people busy on some of the days).
+	await pickOption(dialog.getByRole('combobox', { name: /^Give / }).first(), /, free\s*$/);
 	await expect(dialog.getByTestId('give-job').first()).toHaveText(/^Give to /);
+	// Checked again just before the real press, so a late save of the empty one is caught too.
+	expect(changes).toEqual([]);
 	await dialog.getByTestId('give-job').first().click();
-	// Kavya's only work may end her access, which is asked first (the third click).
+	// Kavya's only work may end her access, which is asked first.
 	await endAccessIfAsked(page);
 	await expect(page.getByTestId('toast').first()).toBeVisible();
 	await expect(page.getByTestId('clash-row')).toHaveCount(0, { timeout: 15_000 });
+	expect(changes.length).toBeGreaterThan(0);
 });
 
 test('tray_above_the_rows_shows_four_then_more', async ({ page }) => {

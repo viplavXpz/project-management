@@ -101,9 +101,16 @@ test('the company page has no Name field, renames from its menu, and "Add websit
 	const add = page.getByRole('button', { name: /Add website|change Website/ }).first();
 	await expect(add).toBeVisible();
 	if ((await add.innerText()).trim() === 'Add website') {
-		// An empty detail is a quiet field with a "+" in front of its prompt (the underline was dropped
-		// with the redesign), and the box shows it can be written in.
-		expect(await add.locator('span').evaluate((e) => getComputedStyle(e, '::before').content)).toContain('+');
+		// An empty detail is a quiet field with a plus in front of its prompt (the underline was dropped
+		// with the redesign), and the box shows it can be written in. The plus is the kit's icon drawn
+		// as a mask, not a typed "+" (UI audit 24 Dec, no. 20; round 3, 9.2).
+		const plus = await add.locator('span').evaluate((e) => {
+			const s = getComputedStyle(e, '::before');
+			return { content: s.content, mask: s.maskImage || s.webkitMaskImage, width: s.width };
+		});
+		expect(plus.content, 'a drawn plus, no typed character').toBe('""');
+		expect(plus.mask).toMatch(/^url\(/);
+		expect(plus.width).not.toBe('0px');
 	}
 	await page.getByRole('button', { name: `More for ${title}`, exact: true }).click();
 	await page.getByRole('menuitem', { name: 'Rename company…' }).click();
