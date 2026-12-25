@@ -1021,3 +1021,66 @@ async fn a_covered_call_back_comes_up_on_its_owners_clock(pool: PgPool) {
     assert_eq!(instant(&c["due_at"]), Some(ist(TUE, 21, 30)), "{c}");
     assert_eq!(instant(&c["listed_since"]), Some(ist(TUE, 21, 20)), "{c}");
 }
+
+/// B9 (owner, 25 Dec): "Call back on…" in the No answer form, on a lead nobody has reached, keeps
+/// it at No response with that day. The try counts, no retry is planned, it comes back on Today
+/// that day, and it still parks when its tries run out.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn call_back_on_after_a_miss_keeps_an_untouched_lead_at_no_response(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    let fresh = person_with(&h, &w, a, "Fresh", "UNKNOWN", "").await;
+    let last = person_with(&h, &w, a, "Last", "NR", "tries = 4").await;
+    let miss = json!({
+        "source": "phone",
+        "connected": false,
+        "status": { "code": "NR", "follow_up_on": "2026-12-10" }
+    });
+    for p in [fresh, last] {
+        let (status, body) = send(
+            &h,
+            Method::POST,
+            &format!("/api/sales/people/{p}/wrap-up"),
+            w.rep_a,
+            Some(miss.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, f) = send(
+        &h,
+        Method::GET,
+        &format!("/api/sales/people/{fresh}"),
+        w.rep_a,
+        None,
+    )
+    .await;
+    assert_eq!(f["status"], "NR", "{f}");
+    assert_eq!(f["follow_up_on"], "2026-12-10", "{f}");
+    assert_eq!(f["tries"], 1, "{f}");
+    let next_try: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select next_try_at from app.sales_people where id = $1")
+            .bind(fresh.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(next_try, None, "no retry is planned");
+    // On Thursday it is due on Today.
+    h.clock.set(ist((2026, 12, 10), 10, 0));
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert!(
+        names(&today, "due").contains(&"Fresh".to_string()),
+        "{today}"
+    );
+    // Its fifth try: parked, however dated.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let parked: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select parked_at from app.sales_people where id = $1")
+            .bind(last.as_uuid())
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+    assert!(parked.is_some(), "the fifth try parks it");
+}
