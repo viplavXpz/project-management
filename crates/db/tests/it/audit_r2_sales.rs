@@ -476,7 +476,7 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
         .sales_staff("Gopal Rep", "gopal.rep@xperie.nz", roles.sales_rep)
         .await
         .unwrap();
-    sqlx::query("update app.users set status = 'deactivated' where id = $1")
+    sqlx::query("update app.users set status = 'deactivated', deactivated_at = now() where id = $1")
         .bind(gone.as_uuid())
         .execute(&pool)
         .await
