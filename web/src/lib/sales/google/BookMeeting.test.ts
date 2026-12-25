@@ -55,9 +55,10 @@ describe('Google refuses or does not answer', () => {
 			'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.'
 		);
 	});
-	it('an_outage_says_the_meeting_was_not_booked', async () => {
+	it('an_outage_says_book_again_invites_nobody_twice', async () => {
+		// Round 3 (5.2): Google may have made it; Book again takes up the same booking.
 		expect(await errorText(answer(503, 'google_unavailable'), GOOGLE_REFUSALS)).toBe(
-			'Google Calendar did not answer. The meeting was not booked. Try again in a moment.'
+			"We couldn't confirm the booking. Press Book again; the client won't be invited twice."
 		);
 	});
 	it('another_5xx_keeps_the_general_sentence', async () => {

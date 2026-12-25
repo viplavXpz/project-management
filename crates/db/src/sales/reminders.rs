@@ -197,14 +197,15 @@ pub async fn rep_zone(conn: &mut PgConnection, rep: UserId) -> Result<String, sq
 /// ones still ahead (each with its job), move the ones whose time changed, and drop pending
 /// ones the schedule no longer has. A reminder a person cancelled stays cancelled; one already
 /// dealt with for this meeting time is left alone. Times that have passed are skipped. A lead no
-/// longer at meeting stage gets none: the ones still to go are cancelled.
+/// longer at meeting stage gets none: the ones still to go are cancelled. A booking Google never
+/// confirmed gets none either (round 3, 5.2).
 pub async fn sync(
     conn: &mut PgConnection,
     studio: StudioId,
     meeting: &MeetingRow,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    if meeting.state != "booked" {
+    if !meeting.is_booked() {
         return Ok(());
     }
     let Some(person) = people::person(conn, SalesPersonId(meeting.person_id)).await? else {
@@ -306,7 +307,7 @@ pub async fn sync_person(
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
     for m in meetings::for_person(conn, person, 100).await? {
-        if m.state == "booked" && m.at > now {
+        if m.is_booked() && m.at > now {
             sync(conn, StudioId(m.studio_id), &m, now).await?;
         }
     }
@@ -326,7 +327,8 @@ pub async fn sync_all(
 }
 
 /// [`sync`] the meetings still ahead that have no reminders (booked before this feature, or
-/// through the release before) or reminders worked out for another time.
+/// through the release before) or reminders worked out for another time. Only bookings Google
+/// confirmed (round 3, 5.2).
 pub async fn sweep(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -334,7 +336,7 @@ pub async fn sweep(
 ) -> Result<(), sqlx::Error> {
     let stale: Vec<Uuid> = sqlx::query_scalar(
         "select m.id from app.sales_meetings m \
-         where m.state = 'booked' and m.at > $1 \
+         where m.state = 'booked' and m.confirmed_at is not null and m.at > $1 \
            and (not exists (select 1 from app.sales_meeting_reminders r where r.meeting_id = m.id) \
                 or exists (select 1 from app.sales_meeting_reminders r \
                            where r.meeting_id = m.id and r.state = 'pending' \

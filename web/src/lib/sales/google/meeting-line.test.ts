@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { oddHour, shownMeetings } from './book-meeting';
+import { movedText, oddHour, shownMeetings } from './book-meeting';
 import type { Meeting } from './types';
 
 // The person page shows the meetings with their Meet link, Move and Cancel, and Book meeting
@@ -76,6 +76,22 @@ describe('a meeting at an odd hour is asked about', () => {
 			expect(oddHour(inIndia('03:00'), unknown, ist)).toBe("That's 3:00 at night for you. Book anyway?");
 			expect(oddHour(inIndia('15:00'), unknown, ist)).toBeNull();
 		}
+	});
+});
+
+describe('a booking Google never confirmed (round 3, 5.2)', () => {
+	it('is marked, and a confirmed one is not', () => {
+		const list = { meetings: [{ ...booked('m1', '2026-12-12T09:30:00Z'), meet_url: null, confirmed: false }, { ...booked('m2', '2026-12-13T09:30:00Z'), confirmed: true }], team: [] };
+		expect(shownMeetings(list, null).map((m) => [m.id, m.unconfirmed ?? false])).toEqual([
+			['m1', true],
+			['m2', false]
+		]);
+	});
+
+	it('the move toast says when nobody was told', () => {
+		expect(movedText({ invitation_sent: true })).toBe('Meeting moved. Google sent the new time to everyone invited');
+		expect(movedText({ invitation_sent: false })).toMatch(/nobody was told/);
+		expect(movedText(null)).toBe('Meeting moved. Google sent the new time to everyone invited');
 	});
 });
 

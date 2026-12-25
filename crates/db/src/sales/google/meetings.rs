@@ -1,4 +1,8 @@
 //! Meetings booked on a rep's Google calendar (`app.sales_meetings`), visible through the person.
+//!
+//! A booking is reserved before Google is asked and confirmed once Google answered and it was
+//! saved (`confirmed_at`, 0146). A reservation Google never confirmed is no meeting: it gets no
+//! reminders, is not the lead's booked meeting and cannot be moved (round 3, 5.2).
 
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
@@ -19,10 +23,19 @@ pub struct MeetingRow {
     pub calendar_event_id: Option<String>,
     pub state: String,
     pub created_at: DateTime<Utc>,
+    /// When Google confirmed the booking; `None`: a reservation whose answer never came.
+    pub confirmed_at: Option<DateTime<Utc>>,
+}
+
+impl MeetingRow {
+    /// Booked, and confirmed by Google.
+    pub fn is_booked(&self) -> bool {
+        self.state == "booked" && self.confirmed_at.is_some()
+    }
 }
 
 const COLS: &str = "id, studio_id, person_id, rep_id, at, minutes, attendees, meet_url, \
-     calendar_event_id, state, created_at";
+     calendar_event_id, state, created_at, confirmed_at";
 
 pub struct NewMeeting<'a> {
     pub studio: StudioId,
@@ -82,13 +95,15 @@ pub async fn for_person(
     .await
 }
 
-/// Booked meetings that have not started, soonest first (of the context's studio).
+/// Booked (and confirmed) meetings that have not started, soonest first (of the context's
+/// studio).
 pub async fn upcoming(
     conn: &mut PgConnection,
     now: DateTime<Utc>,
 ) -> Result<Vec<MeetingRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "select {COLS} from app.sales_meetings where state = 'booked' and at > $1 \
+        "select {COLS} from app.sales_meetings \
+         where state = 'booked' and confirmed_at is not null and at > $1 \
          order by at, id limit 2000"
     ))
     .bind(now)
@@ -96,7 +111,7 @@ pub async fn upcoming(
     .await
 }
 
-/// The person's next booked meeting.
+/// The person's next booked (and confirmed) meeting.
 pub async fn next_booked(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -104,7 +119,8 @@ pub async fn next_booked(
 ) -> Result<Option<MeetingRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "select {COLS} from app.sales_meetings \
-         where person_id = $1 and state = 'booked' and at > $2 order by at, id limit 1"
+         where person_id = $1 and state = 'booked' and confirmed_at is not null and at > $2 \
+         order by at, id limit 1"
     ))
     .bind(person.as_uuid())
     .bind(now)
@@ -131,6 +147,54 @@ pub async fn move_to(
     .bind(serde_json::json!(attendees))
     .fetch_optional(conn)
     .await
+}
+
+/// What [`confirm`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Confirmed {
+    /// Confirmed now, with Google's Meet link and the booking's time and guests.
+    Now(MeetingRow),
+    /// Confirmed already (another press of Book got there first): nothing was written.
+    Already(MeetingRow),
+}
+
+/// Confirm a reserved booking once Google answered (round 3, 5.3): the row is locked, so two
+/// presses of Book confirm it once; a booking confirmed already is given back untouched. `None`
+/// when it is not visible or no longer booked (cancelled meanwhile).
+pub async fn confirm(
+    conn: &mut PgConnection,
+    id: Uuid,
+    meet_url: Option<&str>,
+    at: DateTime<Utc>,
+    minutes: i32,
+    attendees: &[String],
+    now: DateTime<Utc>,
+) -> Result<Option<Confirmed>, sqlx::Error> {
+    let row: Option<MeetingRow> = sqlx::query_as(&format!(
+        "select {COLS} from app.sales_meetings where id = $1 and state = 'booked' for update"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if row.confirmed_at.is_some() {
+        return Ok(Some(Confirmed::Already(row)));
+    }
+    let row: MeetingRow = sqlx::query_as(&format!(
+        "update app.sales_meetings set meet_url = $2, at = $3, minutes = $4, attendees = $5, \
+           confirmed_at = $6 where id = $1 returning {COLS}"
+    ))
+    .bind(id)
+    .bind(meet_url)
+    .bind(at)
+    .bind(minutes)
+    .bind(serde_json::json!(attendees))
+    .bind(now)
+    .fetch_one(conn)
+    .await?;
+    Ok(Some(Confirmed::Now(row)))
 }
 
 pub async fn cancel(conn: &mut PgConnection, id: Uuid) -> Result<Option<MeetingRow>, sqlx::Error> {
@@ -165,8 +229,9 @@ pub async fn follow_move(
     Ok(n > 0)
 }
 
-/// Whether `rep` already has a booked meeting with `person` still ahead (review of 17 Dec: Book
-/// meeting refuses a second one, `409 already_booked`; the first is moved instead).
+/// Whether `rep` already has a booked (and confirmed) meeting with `person` still ahead (review
+/// of 17 Dec: Book meeting refuses a second one, `409 already_booked`; the first is moved
+/// instead).
 pub async fn has_upcoming(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -175,7 +240,8 @@ pub async fn has_upcoming(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "select exists (select 1 from app.sales_meetings \
-         where person_id = $1 and rep_id = $2 and state = 'booked' and at > $3)",
+         where person_id = $1 and rep_id = $2 and state = 'booked' \
+           and confirmed_at is not null and at > $3)",
     )
     .bind(person.as_uuid())
     .bind(rep.as_uuid())

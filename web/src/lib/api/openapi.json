@@ -14473,7 +14473,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations, with the agenda) and the person's meeting time follow.\n`409 opted_out` when the lead asked not to be contacted or emailed (Google would email them).",
+        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations, with the agenda sent at booking) and the person's\nmeeting time follow; `invitation_sent` says whether Google told the guests. `409 opted_out`\nwhen the lead asked not to be contacted or emailed (Google would email them);\n`409 not_confirmed` for a booking Google never confirmed (Book again, or cancel it).",
         "operationId": "move_meeting",
         "parameters": [
           {
@@ -31430,6 +31430,7 @@
           "at",
           "minutes",
           "state",
+          "confirmed",
           "attendees",
           "guests",
           "mine",
@@ -31449,6 +31450,10 @@
             },
             "description": "The invited addresses, as sent to Google."
           },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Google confirmed the booking. A booked meeting that is not confirmed is a reservation\nwhose answer from Google never came: no reminders, no Move; Book again or cancel it\n(round 3, 5.2)."
+          },
           "copy_text": {
             "type": "string",
             "description": "Ready to paste into WhatsApp."
@@ -31463,6 +31468,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invitation_sent": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "After a move only: whether Google sent the guests the new time (`false`: the event was\ngone from the calendar, so nobody was told). Absent otherwise."
           },
           "meet_url": {
             "type": [

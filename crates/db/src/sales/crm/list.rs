@@ -411,7 +411,8 @@ pub async fn recent_sends(
     .await
 }
 
-/// The person's booked meeting: the one at their meeting time, else the next one ahead.
+/// The person's booked meeting: the one at their meeting time, else the next one ahead. Only a
+/// booking Google confirmed (round 3, 5.2): a reservation whose answer never came is not one.
 pub async fn booked_meeting(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -419,7 +420,7 @@ pub async fn booked_meeting(
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
         "select m.id from app.sales_meetings m join app.sales_people p on p.id = m.person_id \
-         where m.person_id = $1 and m.state = 'booked' \
+         where m.person_id = $1 and m.state = 'booked' and m.confirmed_at is not null \
            and (m.at = p.meeting_at or m.at >= $2) \
          order by (m.at = p.meeting_at) desc nulls last, m.at limit 1",
     )

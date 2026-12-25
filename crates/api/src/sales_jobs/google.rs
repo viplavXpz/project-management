@@ -23,6 +23,14 @@
 //!   from where this one stopped; a run starts no rep after [`RUN_BUDGET`], and each run starts
 //!   with another rep. The job never queues behind itself and runs in a lane of its own
 //!   (`sales_jobs::MAIL_KINDS`).
+//! - Round 3 (5.1): only the message's own trouble refuses it for good (too large, not a
+//!   message, a `400` for its id). A rate limit (Gmail answers some with `403`) is tried again
+//!   after a short wait, then by the next check; any other refusal stops the check there, so the
+//!   history marker stays and the hour's alert speaks. A lead's reply refused for good still
+//!   leaves a trace: its sender and subject, "Could not be read: open Gmail", in the Inbox; and
+//!   an Admin is told.
+//! - Round 3 (5.5): a bounce found in spam is not acted on (it may be forged to block a lead's
+//!   email); a lead's reply found there says so on its history entry (`in_spam`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -64,6 +72,12 @@ pub const SAVE_EVERY: usize = 20;
 pub const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 /// A connected rep's mailbox not checked successfully for this long raises an Admin alert.
 pub const LATE_AFTER_MINUTES: i64 = 60;
+/// A message Gmail would not give for a moment ("too many requests") is asked again this many
+/// times in the same check, after [`RATE_LIMIT_WAIT`], then twice that; then the next check.
+pub const RATE_LIMIT_RETRIES: u32 = 2;
+pub const RATE_LIMIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+/// What a lead's reply Gmail would not give us says, in the Inbox and the thread.
+pub const UNREADABLE_PREVIEW: &str = "Could not be read: open Gmail";
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
@@ -183,6 +197,28 @@ pub fn late_check_alert(rep: UserId, app_origin: &str) -> notify::alerts::AdminA
             "One rep's mailbox has not been checked for over an hour, so replies from their \
              leads are not showing in the portal. They can see when it was last checked in \
              Settings > Email and calendar, and connect Google again there if asked. The person: \
+             {}/settings/people/{rep}",
+            app_origin.trim_end_matches('/')
+        ),
+    }
+}
+
+/// The Admin alert for a rep's mail Gmail would not give the portal (round 3, 5.1): their
+/// leads' replies among it show as "Could not be read: open Gmail". One per rep every 6 hours;
+/// no name or address in it.
+pub fn refused_mail_alert(
+    rep: UserId,
+    refused: usize,
+    app_origin: &str,
+) -> notify::alerts::AdminAlert {
+    notify::alerts::AdminAlert {
+        kind: notify::alerts::AlertKind::QueueStuck,
+        dedupe_key: format!("mail_refused:{rep}"),
+        title: "Some of a rep's mail could not be read".into(),
+        detail: format!(
+            "{refused} message(s) in one rep's mailbox could not be read by the portal and were \
+             skipped. A lead's reply among them shows in the Inbox and on the lead's history as \
+             \"{UNREADABLE_PREVIEW}\": the rep should read it in Gmail. The person: \
              {}/settings/people/{rep}",
             app_origin.trim_end_matches('/')
         ),
@@ -320,6 +356,7 @@ pub async fn check_rep(
                 Ok(Read::Skipped) => {}
                 Err(ReadError::Refused(why)) => {
                     // Never retried for ever: one bad message stopped the rep's check for good.
+                    // A lead's reply among them was kept as a trace (`read_one`).
                     tracing::warn!(
                         rep = %rep,
                         gmail_message = %id,
@@ -359,7 +396,23 @@ pub async fn check_rep(
         next_marker
     };
     save_marker(state, studio, rep, marker.as_deref()).await?;
+    if checked.refused > 0 {
+        alert_refused(state, studio, rep, checked.refused).await;
+    }
     Ok(checked)
+}
+
+/// Tell an Admin that mail was skipped (best effort: the check itself worked).
+async fn alert_refused(state: &AppState, studio: StudioId, rep: UserId, refused: usize) {
+    let a = refused_mail_alert(rep, refused, &state.config.app_origin);
+    let now = state.clock.now();
+    let raised = with_system(&state.db, studio, async |c| {
+        notify::alerts::raise_in(c, Some(studio), &a, now).await
+    })
+    .await;
+    if let Err(e) = raised {
+        tracing::warn!(rep = %rep, "mailbox check: the refused-mail alert was not raised: {e}");
+    }
 }
 
 /// Save the history marker (`None` keeps the one saved) and the time of the check.
@@ -433,6 +486,22 @@ pub fn reply_preview(m: &InMail) -> String {
     }
 }
 
+/// Fetch one message, asking again after a short wait while Gmail says "too many requests".
+async fn fetch(state: &AppState, token: &str, id: &str) -> Result<InMail, MailError> {
+    let mailbox = &state.sales.google.mail;
+    let mut wait = RATE_LIMIT_WAIT;
+    for _ in 0..RATE_LIMIT_RETRIES {
+        match mailbox.message(token, id).await {
+            Err(e) if e.surely_not_done() => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            other => return other,
+        }
+    }
+    mailbox.message(token, id).await
+}
+
 /// Fetch one message and keep it for the rep's people it concerns.
 async fn read_one(
     state: &AppState,
@@ -442,14 +511,18 @@ async fn read_one(
     id: &str,
     connected_at: DateTime<Utc>,
 ) -> Result<Read, ReadError> {
-    let m = match state.sales.google.mail.message(token, id).await {
+    let m = match fetch(state, token, id).await {
         Ok(m) => m,
         Err(MailError::NotFound) => return Ok(Read::Skipped),
         Err(MailError::Unauthorized) => return Err(ReadError::Revoked),
-        // Unreadable, or larger than we read: the same every time.
-        Err(MailError::Rejected(_) | MailError::TooLarge) => {
+        // Too large, or not a message: the same every time. A lead's reply still leaves its
+        // trace in the Inbox (round 3, 5.1).
+        Err(e) if e.refused_for_good() => {
+            keep_unreadable(state, studio, rep, token, id, connected_at).await?;
             return Err(ReadError::Refused("gmail's answer could not be read"));
         }
+        // A rate limit, a missing scope, an outage: the mailbox's trouble, not this message's.
+        // The check stops here and the next one reads it again.
         Err(e) => return Err(ReadError::Check(CheckError::Mail(e))),
     };
     if m.is_draft() {
@@ -475,6 +548,11 @@ async fn read_one(
     .await?;
     let known_set: HashSet<String> = known.keys().cloned().collect();
     if let Some(addr) = bounce {
+        // A "bounce" in spam may be forged to stop the rep emailing a lead (round 3, 5.5): it
+        // is not acted on.
+        if m.is_spam() {
+            return Ok(Read::Skipped);
+        }
         if let Some(person) = known.get(&addr) {
             bounced(state, studio, *person, &m).await?;
             return Ok(Read::Bounce);
@@ -494,7 +572,18 @@ async fn read_one(
         let Some(person) = known.get(addr) else {
             continue;
         };
-        if keep(state, studio, rep, *person, &m, rel.direction, connected_at).await? {
+        if keep(
+            state,
+            studio,
+            rep,
+            *person,
+            &m,
+            rel.direction,
+            connected_at,
+            false,
+        )
+        .await?
+        {
             kept += 1;
         }
     }
@@ -503,6 +592,73 @@ async fn read_one(
     } else {
         Read::Skipped
     })
+}
+
+/// A message Gmail will never give whole: when its headers show a lead's reply, keep a trace of
+/// it (the sender and subject, "Could not be read: open Gmail") and raise the Inbox, so the
+/// reply is not lost without anyone knowing. Best effort: headers Gmail will not give either
+/// leave only the log line and the Admin alert.
+async fn keep_unreadable(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    token: &str,
+    id: &str,
+    connected_at: DateTime<Utc>,
+) -> Result<(), ReadError> {
+    let head = match state.sales.google.mail.message_headers(token, id).await {
+        Ok(h) if !h.is_draft() => h,
+        Ok(_) => return Ok(()),
+        Err(MailError::Unauthorized) => return Err(ReadError::Revoked),
+        Err(e) => {
+            tracing::warn!(rep = %rep, gmail_message = %id, "an unreadable message's headers: {e}");
+            return Ok(());
+        }
+    };
+    let m = InMail {
+        id: id.to_string(),
+        snippet: UNREADABLE_PREVIEW.into(),
+        body_text: UNREADABLE_PREVIEW.into(),
+        has_attachments: false,
+        ..head
+    };
+    let facts = facts_of(&m);
+    let mut addrs: Vec<String> = std::iter::once(&facts.from)
+        .chain(&facts.to)
+        .chain(&facts.cc)
+        .map(|a| mail::normalise(a))
+        .filter(|a| !a.is_empty())
+        .collect();
+    addrs.sort();
+    addrs.dedup();
+    let known = with_system(&state.db, studio, async |c| {
+        threads::people_by_addresses(c, studio, rep, &addrs).await
+    })
+    .await?;
+    let known_set: HashSet<String> = known.keys().cloned().collect();
+    // Only a lead's reply: the rep's own mail is in their Sent folder.
+    let Some(rel) = mail::relevant(&facts, &known_set) else {
+        return Ok(());
+    };
+    if rel.direction != Direction::In {
+        return Ok(());
+    }
+    for addr in &rel.people {
+        if let Some(person) = known.get(addr) {
+            keep(
+                state,
+                studio,
+                rep,
+                *person,
+                &m,
+                Direction::In,
+                connected_at,
+                true,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// The bounded search: the current marker first, then messages of the last 14 days with the
@@ -560,7 +716,9 @@ fn subject_or_default(s: &str) -> String {
     }
 }
 
-/// Keep one message for one person. True when it was new.
+/// Keep one message for one person. True when it was new. `unreadable`: only its headers could
+/// be read (its text is [`UNREADABLE_PREVIEW`]).
+#[allow(clippy::too_many_arguments)]
 async fn keep(
     state: &AppState,
     studio: StudioId,
@@ -569,6 +727,7 @@ async fn keep(
     m: &InMail,
     direction: Direction,
     connected_at: DateTime<Utc>,
+    unreadable: bool,
 ) -> Result<bool, sqlx::Error> {
     let mut to = m.to.clone();
     to.extend(m.cc.iter().cloned());
@@ -600,6 +759,18 @@ async fn keep(
             Direction::In => format!("Email reply: {subject}"),
             Direction::Out => format!("Email sent: {subject}"),
         };
+        let mut data = json!({
+            "thread_id": thread,
+            "direction": direction.as_str(),
+            "from_mailbox": true,
+        });
+        // A lead's reply found in spam says so on its history (round 3, 5.5).
+        if direction == Direction::In && m.is_spam() {
+            data["in_spam"] = json!(true);
+        }
+        if unreadable {
+            data["unreadable"] = json!(true);
+        }
         timeline::add(
             c,
             studio,
@@ -609,11 +780,7 @@ async fn keep(
                 actor: None,
                 kind: EntryKind::Email,
                 summary,
-                data: json!({
-                    "thread_id": thread,
-                    "direction": direction.as_str(),
-                    "from_mailbox": true,
-                }),
+                data,
                 ref_id: Some(msg),
             },
         )
