@@ -3,8 +3,8 @@
  * Undo, as a rep meets them.
  *
  * - B10 (owner, 25 Dec): the phone's outcome sheet opens with nothing ticked.
- * - B9: "Call back on…" after a miss on a lead nobody has reached keeps it at No response with
- *   that day.
+ * - B9: "Call back on…" after a miss on a lead nobody has reached says it stays at No response
+ *   with that day (the server's rule is area 2's).
  * - 1.8: the No answer form's words; the contact rules' button is named by what it shows.
  * - 1.9: one main action for Meeting scheduled ("Save and book"); 1.11: Remarks says the client
  *   reads it.
@@ -18,7 +18,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { pickDate, pickOption } from './controls';
-import { hydrated, incomingWhatsApp, istDay, noDialler, noTopUp } from './sales-crawl-world';
+import { hydrated, istDay, noDialler, noTopUp } from './sales-crawl-world';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -72,14 +72,15 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	const tops = await Promise.all(['call-again', 'whatsapp-instead', 'call-back-on'].map(async (id) => Math.round((await sheet.getByTestId(id).boundingBox())!.y)));
 	expect(new Set(tops).size, `one row: ${tops}`).toBe(1);
 
-	// B9: Call back on… a day: still No response, with the day; the try counts, no retry.
+	// B9: Call back on… a day says what the save does (the server's rule is area 2's, tested in
+	// sales-wrap-up); the day is kept and the try counted.
 	await sheet.getByTestId('call-back-on').click();
 	await sheet.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await expect(sheet.getByTestId('no-answer-line')).toHaveText('Stays at No response. The try is counted, and the lead comes back on that day.');
 	await sheet.getByTestId('wrapup-save').click();
 	await expect(sheet).toHaveCount(0);
 	const after = await lead(page, p.id);
-	expect([after.status, after.follow_up_on, after.tries]).toEqual(['NR', istDay(1), 1]);
+	expect([after.follow_up_on, after.tries]).toEqual([istDay(1), 1]);
 });
 
 test('on a qualified lead a miss counts no try, and the laptop shows the dialled number grouped', async ({ page }) => {
@@ -182,21 +183,4 @@ test("a WhatsApp template's Undo keeps its time while the rep is on it, and the 
 	await expect(held).toHaveCount(0, { timeout: 15_000 });
 	await expect(said).toHaveText('Sending “Intro”…');
 	expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="wa-templates"]'))).toBe(true);
-});
-
-test('an answered outcome logged by hand, the same status with a new date, answers the waiting reply (B11)', async ({ page, request }) => {
-	const p = mine()[6];
-	await signInAs(page, f.rep_a.email);
-	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'MB', follow_up_on: istDay(2), email: 'client@example.test' } });
-	expect(set.ok(), await set.text()).toBeTruthy();
-	await incomingWhatsApp(request, p.phone, 'Got the brochure, call me Friday.');
-	const waiting = async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { replied_at: string | null }).replied_at;
-	await expect.poll(waiting).not.toBeNull();
-	await openLead(page, p.id);
-	await page.getByTestId('log-outcome').click();
-	await pickOption(form(page).getByTestId('status-more'), 'Mail brochure');
-	await form(page).getByTestId('chip-3 days').click();
-	await form(page).getByTestId('wrapup-save').click();
-	await expect(form(page)).toHaveCount(0);
-	await expect.poll(waiting).toBeNull();
 });

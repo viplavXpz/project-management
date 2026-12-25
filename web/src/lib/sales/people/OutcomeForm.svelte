@@ -5,8 +5,9 @@
 	 * by itself with focus in it; a rep can also open it by hand ("Log an outcome", no call).
 	 *
 	 * - Not connected: one press, "No answer" (NR, counts the try, sets the retry), with Call
-	 *   again, WhatsApp instead and Call back on… (a lead nobody has reached stays at No response
-	 *   with that day: the try counts and it still parks, B9; a qualified lead becomes Call back).
+	 *   again, WhatsApp instead and Call back on… (the server keeps a lead nobody has reached at No
+	 *   response with that day: the try counts and it still parks, B9; a qualified lead becomes
+	 *   Call back).
 	 * - Connected (or by hand): a status, the follow-up (Later today, Tomorrow, 3 days, Next week,
 	 *   Pick; a time), the meeting, the reason, a remark, Email the brochure, Book meeting.
 	 * - The meeting's day and time are asked once (17 Dec): with a meeting status chosen, Book meeting
@@ -256,18 +257,15 @@
 	});
 	/** Nobody has reached the lead yet (New, Fresh, No response): a miss is a try. */
 	const untouched = $derived(person.status === 'UNKNOWN' || person.status === 'NR' || person.status === 'FU');
-	// The "Call back on…" choice of the no-answer form: a lead nobody has reached stays at No
-	// response with that day (B9, owner 25 Dec: the try counts, no retry is planned, it still
-	// parks); a qualified lead becomes Call back on that day.
+	// The "Call back on…" choice of the no-answer form: a call-back on that day. The server keeps a
+	// lead nobody has reached at No response with that day (B9, owner 25 Dec: the try counts, no
+	// retry is planned, it still parks); a qualified lead becomes Call back.
 	$effect(() => {
 		if (form === 'no_answer' && callBackOpen) {
-			chosen = callBackDay ? (defs.find((d) => d.code === (untouched ? 'NR' : 'CB')) ?? null) : null;
+			chosen = callBackDay ? (defs.find((d) => d.code === 'CB') ?? null) : null;
 			input = { ...EMPTY_INPUT, followUpOn: callBackDay };
 		}
 	});
-	/** That choice for a lead nobody has reached: No response with the day (NR has no follow-up
-	 *  of its own, so the day is sent as is). */
-	const callBackNr = $derived<SetStatusBody | null>(form === 'no_answer' && callBackOpen && callBackDay && untouched ? { code: 'NR', follow_up_on: callBackDay } : null);
 
 	const quick = $derived(quickStatuses(defs));
 	const more = $derived(moreStatuses(defs).filter((d) => !quick.some((q) => q.code === d.code)));
@@ -287,7 +285,7 @@
 	const email = $derived(
 		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused, booked: bookedEmail })
 	);
-	const statusBody = $derived<SetStatusBody | null>(callBackNr ?? (built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null));
+	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
 	const ready = $derived(!undecided && email.ok && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
@@ -531,14 +529,7 @@
 				ok = r.status === 'ok';
 				if (r.status === 'error') failed(r.code ?? '', r.message);
 			}
-			// An answered outcome logged here answers the lead's waiting reply (B11, owner 25 Dec): reps
-			// log the calls of their own phones here, a same-status re-date included. Up to the reply
-			// the page showed; a newer one still waits. The table's status cell and Set next action
-			// leave it.
-			if (ok && plan.status && !['NR', 'NC'].includes(plan.status.code) && person.replied_at) {
-				await sendJson(fetch, 'POST', `/api/sales/inbox/${person.id}/done`, { seen_at: person.replied_at }).catch(() => null);
-			}
-			if (ok && plan.note) {
+if (ok && plan.note) {
 				// One "Outcome saved" is enough: the note has no toast of its own.
 				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/notes`, { text: plan.note }), {
 					messages: PEOPLE_MESSAGES

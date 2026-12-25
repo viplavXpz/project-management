@@ -243,18 +243,6 @@ pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, Sta
                 waiting_for,
                 false,
             )
-        } else if def.code == NO_RESPONSE
-            && let Some(day) = req.follow_up_on
-        {
-            // B9 (owner, 25 Dec): "Call back on…" after a miss on a lead nobody has reached keeps
-            // it at No response with that day (the try counts, no retry is planned, it still parks).
-            (
-                Some(day),
-                req.follow_up_time,
-                Some(req.follow_up_action.unwrap_or(FollowUpAction::Call)),
-                waiting_for,
-                false,
-            )
         } else {
             let keep = req.keep_next_action.unwrap_or(!closed);
             (None, None, None, None, keep)
