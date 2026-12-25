@@ -1074,16 +1074,24 @@ async fn moving_the_leads_last_work_keeps_the_lead_on_the_project(pool: PgPool) 
     let w = world(pool).await;
     let h = &w.h;
     let wk = work(&w).await;
+    // Built-in Artists: they assign work, and share on the projects they lead.
+    let artist = builtin_artist(h).await;
+    sqlx::query("update app.studio_memberships set role_id = $2 where user_id = $1")
+        .bind(wk.arjun.as_uuid())
+        .bind(artist.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
     let omar = h
         .studio
-        .staff("Omar", "omar@xperie.nz", h.roles.artist)
+        .staff("Omar", "omar@xperie.nz", artist)
         .await
         .unwrap();
     let omar_s = h.session_for(omar).await;
     h.studio.assign(w.p1, omar).await.unwrap();
     let lena = h
         .studio
-        .staff("Lena", "lena@xperie.nz", h.roles.artist)
+        .staff("Lena", "lena@xperie.nz", artist)
         .await
         .unwrap();
     h.studio.assign(w.p1, lena).await.unwrap();

@@ -1068,7 +1068,7 @@ async fn a_milestone_keeps_a_guest_and_open_comments_outlive_it(pool: PgPool) {
 /// rights. When the check is answered, the access ends as usual.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_checker_given_a_task_and_taken_off_it_is_a_guest_again(pool: PgPool) {
-    let t = t(pool, 0).await;
+    let t = t(pool, 1).await;
     let mut files = Vec::new();
     for name in ["a2.png", "b2.png"] {
         files.push(
