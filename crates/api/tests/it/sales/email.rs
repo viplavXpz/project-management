@@ -1855,10 +1855,12 @@ async fn every_merge_code_is_filled_and_an_empty_one_stops_the_send(pool: PgPool
     .execute(&g.h.db.admin)
     .await
     .unwrap();
-    // The booked meeting ahead gives the link.
+    // The booked (and confirmed) meeting ahead gives the link.
     sqlx::query(
-        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, meet_url, created_at) \
-         select studio_id, id, $2, '2030-01-01T09:30:00Z', 30, 'https://meet.google.com/abc', now() \
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, meet_url, \
+           created_at, confirmed_at) \
+         select studio_id, id, $2, '2030-01-01T09:30:00Z', 30, 'https://meet.google.com/abc', \
+           now(), now() \
          from app.sales_people where id = $1",
     )
     .bind(anita.as_uuid())

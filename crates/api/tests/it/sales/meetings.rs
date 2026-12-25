@@ -1200,19 +1200,20 @@ async fn the_backfill_confirms_only_meetings_google_confirmed(pool: PgPool) {
             .await
             .unwrap();
     }
-    let rows: Vec<(uuid::Uuid, bool)> = sqlx::query_as(
-        "select person_id, confirmed_at is not null from app.sales_meetings where id <> $1 \
-         order by created_at",
-    )
-    .bind(old)
-    .fetch_all(&g.h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(
-        rows,
-        vec![(anita.as_uuid(), true), (bob.as_uuid(), false)],
-        "the booking is confirmed, the reservation is not"
+    let confirmed_of = |p: SalesPersonId| {
+        sqlx::query_scalar::<_, bool>(
+            "select confirmed_at is not null from app.sales_meetings \
+             where person_id = $1 and id <> $2",
+        )
+        .bind(p.as_uuid())
+        .bind(old)
+        .fetch_one(&g.h.db.admin)
+    };
+    assert!(
+        confirmed_of(anita).await.unwrap(),
+        "the booking is confirmed"
     );
+    assert!(!confirmed_of(bob).await.unwrap(), "the reservation is not");
     let old_confirmed: bool =
         sqlx::query_scalar("select confirmed_at is not null from app.sales_meetings where id = $1")
             .bind(old)
