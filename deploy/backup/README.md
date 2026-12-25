@@ -355,12 +355,13 @@ pre-release dump (skipped on the very first release: an empty, never-migrated da
 a dump; it is never reported as a backup either, round 2 of the 23 Dec audit), pulls the images,
 writes `action=release-started` to `deploy/releases.log`, runs the migrations (each waits at most
 3 s for a lock and is run again, up to 3 times, when it did not get one; **if they fail,
-nothing running is touched**), then replaces `api` and waits until it is healthy (at most 90 s),
+nothing running is touched**, but some may be applied, so it writes `XP_MIGRATE_DB_AHEAD=1`: start
+single services with `--no-deps`, fix the cause and run the release again), then replaces `api` and waits until it is healthy (at most 90 s),
 checks `https://<APP_HOST>/api/health/ready` **through Caddy right after the api was replaced** (a
 bad image then stops the release after one service, with web and the workers untouched, instead of
 minutes later), then `web`, the workers, `render` (and the notifier and watchdog), checks the same
 address again, recreates Caddy when its Caddyfile is not `deploy/Caddyfile` any more (a
-single-file mount keeps the old file after `git pull`), writes `action=release` and sets
+single-file mount keeps the old file after a new checkout), writes `action=release` and sets
 `XP_IMAGE_TAG=<tag>` and `XP_MIGRATE_DB_AHEAD=0` in `deploy/.env`. `rollback.sh` and `restore.sh`
 set `XP_MIGRATE_DB_AHEAD=1`: the database may then hold migrations the release does not know, and
 its `migrate` (which `xp up -d <service>` runs first) accepts them. A release from before 24 Dec
@@ -486,7 +487,7 @@ the role is created by `01-roles.sh` only when the data directory is first initi
    step 4 is done, so a checkout that is already pulled does step 4 first, then the backup.)
    Keep the running images for a rollback, since the build below replaces their tags:
    `docker tag xperienz-api:latest xperienz-api:pre-plan3` and the same for `xperienz-web`.
-2. **Get the release** without building or starting it yet: `git pull --ff-only`. The next
+2. **Get the release** without building or starting it yet: `git fetch origin && git checkout <sha>`. The next
    steps need its files (`deploy/roles/add-worker-role.sql`, the `b2-cors` example, and the
    compose file that hands `WORKER_DB_PASSWORD` to the postgres container).
 3. **Bucket** (Backblaze B2, production): a private bucket for media (not the backup bucket),

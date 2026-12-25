@@ -229,7 +229,7 @@ cp deploy/.env.example deploy/.env && chmod 600 deploy/.env      # or the copy f
 ```
 
 The repository is public (owner decision D10, 23 Dec 2026), so the clone and every later
-`git pull` need no key. (Until then it was private and the server read it with a read-only deploy
+`git fetch` need no key. (Until then it was private and the server read it with a read-only deploy
 key; a server set up that way keeps working, and `git remote set-url origin
 https://github.com/viplavXpz/project-management.git` drops the key.)
 
@@ -285,7 +285,7 @@ on). Then set up the backups
 Each release is a commit that passed CI on `main`, identified by its SHA (the image tag).
 
 ```sh
-cd /opt/xperienz && git pull --ff-only           # the scripts and compose file of that release
+cd /opt/xperienz && git fetch origin && git checkout <sha>   # the scripts and compose file of that release
 deploy/release.sh <sha>                           # about 2 to 5 minutes
 deploy/rollback.sh                                # if it misbehaves: back to the previous tag
 ```
@@ -303,10 +303,15 @@ What `release.sh` does, and what it will not do:
    migration waits at most 3 seconds for a lock (`lock_timeout`), so a migration stuck behind a
    long query fails at once instead of stalling the site; one that did not get its lock is rolled
    back whole and run again, up to 3 times, 10 seconds apart. **If this fails, nothing running has
-   been touched** and the old release keeps serving.
+   been touched** and the old release keeps serving. Each migration is its own transaction, so the
+   ones before the failed one stay applied: `release.sh` writes `XP_MIGRATE_DB_AHEAD=1`. Start
+   single services with `--no-deps` (below), fix the cause and run the release again.
 5. Replaces `api` and waits until it is healthy (at most 90 seconds), then `web`, then the workers,
-   `render` and the watchdog, each after the previous is healthy. Postgres is not restarted.
-6. **Caddy:** its Caddyfile is a single-file mount, so after `git pull` a running Caddy still has
+   `render` and the watchdog, each after the previous is healthy. Postgres is not restarted. Then
+   it tags the bulk status changes the old `api` made during the deploy
+   (`deploy/sql/retag-bulk-entries.sql`, migration 0144's `UPDATE` once more; a failure only warns).
+6. **Caddy:** its Caddyfile is a single-file mount, so after the new code is checked out a running
+   Caddy still has
    the old file (and `caddy reload` inside it reloads the old one). `release.sh` compares the file
    Caddy runs (`xp exec -T caddy cat /etc/caddy/Caddyfile`) with `deploy/Caddyfile`; when they
    differ it recreates Caddy (`up -d --no-deps --force-recreate caddy`: the site is away for a
@@ -322,8 +327,9 @@ What `release.sh` does, and what it will not do:
     manager, and run `ghcr-cleanup` with `live_tag=<tag>` (`deploy/backup/README.md`, "Server
     lost").
 
-If anything fails after the migration, it prints the rollback command and writes
-`XP_MIGRATE_DB_AHEAD=1` (the database is now ahead of the release `deploy/.env` names). `rollback.sh [<tag>]` goes
+If anything fails once the migration has started, it writes `XP_MIGRATE_DB_AHEAD=1`; after the
+migration it also prints the rollback command (the database is then ahead of the release
+`deploy/.env` names). `rollback.sh [<tag>]` goes
 back to the previous tag (or the one you name) the same way, without migrating: the old images
 run on the new schema because migrations follow expand then contract
 (`deploy/backup/README.md` section 5). The exception, a release with a *contract* migration, is
@@ -556,7 +562,7 @@ Docker log files on the server may still hold the Exotel webhook key (`EXOTEL_VO
 callers' numbers, lead searches, Meta's verify token and Apollo webhook tokens. The release
 replaces `api` (its old container, and the old API log with it, is removed). Until 24 Dec
 Caddy was not replaced by a release, and it reads the Caddyfile only when it starts; since the
-release of 24 Dec (audit round 2) `release.sh` recreates it whenever its Caddyfile changed, so
+release of 25 Dec (audit rounds 2 and 3) `release.sh` recreates it whenever its Caddyfile changed, so
 step 1 is done by the release itself (check it as step 1 says).
 
 1. **Load the new Caddyfile.** The file is mounted on its own, so a running Caddy still sees the
@@ -594,40 +600,51 @@ step 1 is done by the release itself (check it as step 1 says).
 4. **Clear what is left of the old logs.** Steps 1 and the release removed the old containers'
    log files. Make sure no older copy is left on the server:
 
+   As the deploy user (the `docker` group is enough; `xp` has no `sudo`):
+
    ```bash
-   sudo grep -lE 'key=|CallFrom=|apollo/numbers/[A-Za-z0-9]' /var/lib/docker/containers/*/*-json.log* 2>/dev/null
+   for c in $(docker ps -aq); do docker logs "$c" 2>&1 | grep -qE '"uri":"[^"]*[?]|"Referer":\["[^"]*[?]|[?&]key=|CallFrom=|apollo/numbers/[A-Za-z0-9]' && docker inspect -f '{{.Name}}' "$c"; done
    ```
 
-   It should list nothing. A file it lists belongs to a container that is still running from
-   before the fix: recreate that service (`xp up -d --force-recreate <service>`), or empty the file
-   with `sudo truncate -s 0 <file>`. Delete any copy of `docker compose logs` output someone saved
-   (a support ticket, a file in a home directory). Database dumps never held these logs.
+   It should print nothing (an error it prints is a check that did not run). A name it prints is a
+   container whose log still holds such a line: recreate that service
+   (`xp up -d --no-deps --force-recreate <service>`), which removes its log files. Delete any copy
+   of `docker compose logs` output someone saved (a support ticket, a file in a home directory).
+   Database dumps never held these logs.
 
 Record the date in the launch checklist's notes when done.
 
-## Release of 24 Dec (audit round 2): the operator's steps
+## Release of 25 Dec (audit rounds 2 and 3): the operator's steps
 
-For the server operator, once, for the first release that carries round 2 of the 23 Dec audit
-(Caddy's own log filtered, the Caddyfile check and reload, the migration lock limit and retry,
-`XP_MIGRATE_DB_AHEAD`, the `:live` image tag). In this order:
+For the server operator, once, for the first release that carries rounds 2 and 3 of the 23 Dec
+audit (migrations 0140 to 0146; Caddy's own log filtered, the Caddyfile check and reload, the
+migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag). In this order:
 
-1. **Before:** CI on `main` is green for the sha, including the lint job's step "Caddy, for real
+1. **Before:** CI is green on the merge sha on `main`, **the `publish` job included** (without
+   it there are no images to pull), and the lint job's step "Caddy, for real
    (scripts/check-caddy.ps1)". Pick a quiet minute: Caddy is recreated once (a second or two
-   away).
-2. **Get the scripts of the release** (the new `release.sh` does the Caddy part itself):
+   away). Ask the sales team to make **no bulk status changes** until the release says done.
+2. **Get the code of the release**, then count, before anything migrates, the reshuffled leads
+   the new rep has worked since the move (read-only), and write the number down:
 
    ```bash
-   cd /opt/xperienz && git pull --ff-only && git checkout <sha>
+   cd /opt/xperienz && git fetch origin && git checkout <sha>
    grep -c 'format filter' deploy/Caddyfile        # 2: Caddy's own log and the access log
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql
    ```
 
-3. **Release:** `deploy/release.sh <sha>` (add `--contract` only if the release notes say so).
+   These leads must still be with the same rep after the release.
+3. **Release:** `deploy/release.sh <sha>` (no `--contract`: these migrations only add).
    Expect, in its output: `checking deploy/Caddyfile with the pinned Caddy image` before the dump,
    and `deploy/Caddyfile changed: recreating Caddy so it reads the new file` near the end. A line
-   `a migration waited too long for a lock ... trying again` is fine; three in a row stop the
-   release before anything was replaced: find the long query
+   `a migration waited too long for a lock ... trying again` is fine: each migration waits at
+   most 3 seconds (0145 needs a lock on `app.projects`, so a long open query or an idle
+   transaction can cost it a try). Three in a row stop the release before anything was replaced,
+   with the earlier migrations applied (start single services with `--no-deps` until a release
+   succeeds): find the long query
    (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
-   and run the release again.
+   and run the release again. Near the end it prints `N bulk status entries tagged`; if it prints
+   the `WARNING: the bulk status changes` line instead, run the command it shows.
 4. **Check Caddy runs the new file and sends the right headers:**
 
    ```bash
@@ -638,17 +655,18 @@ For the server operator, once, for the first release that carries round 2 of the
 
 5. **Check `deploy/.env`:** `grep -E '^XP_(IMAGE_TAG|MIGRATE_DB_AHEAD)=' deploy/.env` shows the
    sha and `XP_MIGRATE_DB_AHEAD=0`.
-6. **Clear the old Caddy log lines.** The recreated Caddy started a new log; the old container's
-   files went with it. Make sure no copy with a query string or an Apollo token is left:
+6. **Check the old logs hold no query string or Apollo token.** The recreated Caddy and api
+   started new logs; the old containers' files went with them. As the deploy user (the `docker`
+   group is enough; `xp` has no `sudo`):
 
    ```bash
-   sudo grep -lE '"uri":"[^"]*[?]|"Referer":\["[^"]*[?]|apollo/numbers/[A-Za-z0-9]' /var/lib/docker/containers/*/*-json.log* 2>/dev/null
+   for c in $(docker ps -aq); do docker logs "$c" 2>&1 | grep -qE '"uri":"[^"]*[?]|"Referer":\["[^"]*[?]|[?&]key=|CallFrom=|apollo/numbers/[A-Za-z0-9]' && docker inspect -f '{{.Name}}' "$c"; done
    ```
 
-   It should list nothing; a listed file belongs to a container from before the fix: recreate
-   that service (`xp up -d --no-deps --force-recreate <service>`) or `sudo truncate -s 0 <file>`.
-   Then the 24-hour check: `xp logs --since 24h caddy | grep -c '"uri":"[^"]*?'` stays 0 (also
-   after a release, when Caddy answers 502 for a moment).
+   It should print nothing (an error it prints is a check that did not run). For a name it prints,
+   recreate that service (`xp up -d --no-deps --force-recreate <service>`). Then the 24-hour
+   check: `xp logs --since 24h caddy | grep -c '"uri":"[^"]*?'` stays 0 (also after a release,
+   when Caddy answers 502 for a moment).
 7. **Rotate the Exotel webhook key** if one was ever set (step 3 of the section above); with
    calling off since 23 Dec this can wait until calling is switched on, but not past it.
 8. **(owner) Save `deploy/.env` again** in the team password manager (it now holds
@@ -658,7 +676,8 @@ For the server operator, once, for the first release that carries round 2 of the
    `xperienz-api`, `-web`, `-worker` and `-render`. The tag needs the same package access the
    clean-up has (each package grants this repository Admin, section 7). From now on: both after
    every release (`release.sh` prints them).
-9. **Next morning:** the System page's newest dump is the nightly upload (02:45 IST), not the
+9. **Next morning:** check that the nightly dump ran. The System page's newest dump is the
+   nightly upload (02:45 IST), not the
    pre-release dump: since this release a `--local-only` dump is no longer counted as a backup,
    so a broken bucket upload can no longer hide behind releases. If "No good backup in 26 hours"
    fires, the nightly upload is what is broken (`docs/operations/alerts.md`, "Backups").

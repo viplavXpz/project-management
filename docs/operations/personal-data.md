@@ -45,7 +45,7 @@ lines live on in Docker's log files until the containers are recreated or the fi
 the steps to clear them and rotate the Exotel key are in `deploy.md`, "Access logs: after the
 23 Dec fix". **Until round 2 of that audit (24 Dec)** Caddy's own log was still unfiltered: each
 502 it answered itself (during a release, a crash, a wait of over 30 s) wrote the request's query
-string, Referer and Apollo token there; `deploy.md`, "Release of 24 Dec (audit round 2)", step 6,
+string, Referer and Apollo token there; `deploy.md`, "Release of 25 Dec (audit rounds 2 and 3)", step 6,
 clears those lines.
 
 ## Who may do it
