@@ -48,18 +48,17 @@ describe('fitWidths', () => {
 });
 
 describe('headerMin', () => {
-	it('keeps a short label whole on its one line', () => {
+	it('keeps every label whole on one line (round 3, ui no. 4: long headings wrapped)', () => {
 		expect(headerMin('Company')).toBe(Math.ceil(7 * 7.5 + 68));
-		expect(headerMin('Status')).toBe(Math.ceil(6 * 7.5 + 68));
+		expect(headerMin('Next action')).toBe(Math.ceil(11 * 7.5 + 68));
+		expect(headerMin('Their time now')).toBe(Math.ceil(14 * 7.5 + 68));
 	});
-	it('lets a longer label take two lines: its longer line counts (UI round 2, no. 11)', () => {
-		expect(headerMin('Next action')).toBe(Math.ceil(6 * 7.5 + 68));
-		expect(headerMin('Open leads')).toBe(Math.ceil(5 * 7.5 + 68));
-		expect(headerMin('Their time now')).toBe(Math.ceil(8 * 7.5 + 68));
-		expect(headerMin('Job title')).toBeLessThan(Math.ceil(9 * 7.5 + 68));
+	it('uses the measured width when the table can measure it', () => {
+		expect(headerMin('Job title', (t) => t.length * 6)).toBe(Math.ceil(9 * 6 + 68));
+		expect(headerMin(' Rep ', (t) => (t === 'Rep' ? 24.2 : 0))).toBe(93);
 	});
-	it('is the label at 7.5 px a letter plus 68 px for padding, menu and resize edge', () => {
-		expect(headerMin('Follow-up')).toBe(Math.ceil(9 * 7.5 + 68));
+	it('is 68 px for an empty label', () => {
 		expect(headerMin('')).toBe(68);
+		expect(headerMin('', () => 50)).toBe(68);
 	});
 });

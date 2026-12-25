@@ -237,11 +237,13 @@ describe('words', () => {
 		expect(choiceOptions('country', { column: 'country', options: [{ id: 'IN', label: 'IN' }] })).toEqual([{ value: 'IN', label: 'India' }]);
 	});
 
-	it('the phone second line keeps the space before every dot and names the follow-up', () => {
+	it('the phone second line starts with the next action day and keeps the space before every dot', () => {
 		const row = { company_name: 'Nord Home', job_title: null, follow_up_on: '2026-12-15', follow_up_time: null } as PersonRow;
-		const line = phoneSecondLine(row, '2026-12-13', 'Lata Lead');
-		expect(line).toMatch(/^Nord Home · Next action .+ · Lata Lead$/);
+		expect(phoneSecondLine(row, '2026-12-13', 'Lata Lead')).toBe('Tue 15 Dec · Nord Home · Lata Lead');
 		expect(phoneSecondLine({ ...row, company_name: null, follow_up_on: null } as PersonRow, '2026-12-13')).toBe('No company');
+		// The time stays with the day; the action and what we wait for come after the company (round 3, ui no. 2).
+		const email = { ...row, follow_up_time: '10:30:00', follow_up_action: 'email', waiting_for: 'A reply to my email' } as PersonRow;
+		expect(phoneSecondLine(email, '2026-12-13')).toBe('Tue 15 Dec, 10:30 · Nord Home · Email · waiting for a reply to my email');
 	});
 });
 
@@ -269,7 +271,7 @@ describe('the bulk bar’s statuses (sdr #36, 23 Dec)', () => {
 describe('the Status column (UI round 2, no. 11)', () => {
 	it('is never narrower than its longest shown status name', () => {
 		const long = [def('FU', { label: 'Fresh Unqualified Lead' }), def('CB', { label: 'Call back' })];
-		expect(statusMinWidth(long)).toBe(Math.ceil(22 * 6.6 + 40));
+		expect(statusMinWidth(long)).toBe(Math.ceil(22 * 7.2 + 52));
 		expect(statusMinWidth([def('CB', { label: 'Call back' })])).toBe(150);
 		// A hidden status does not widen it.
 		expect(statusMinWidth([def('X', { label: 'A very long hidden status name here', hidden: true })])).toBe(150);

@@ -31,6 +31,7 @@
 		onsubmit: (body: SetStatusBody) => void;
 		oncancel: () => void;
 	} = $props();
+	const uid = $props.id();
 
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	let missing = $state('');
@@ -70,8 +71,10 @@
 			<div class="line">
 				<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
 				<div class="time"><Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} /></div>
-				<input class="input" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
+				<input class="input" placeholder="Remarks" aria-label="Meeting remarks" aria-describedby="{uid}-remarks" bind:value={input.meetingRemarks} />
 			</div>
+			<!-- The client reads it (round 3, priv no. 1): say so where it is typed. -->
+			<p class="hint" id="{uid}-remarks" data-testid="remarks-hint">Remarks: goes on the client's invitation.</p>
 		</div>
 	{/if}
 	{#if missing}<p class="missing" role="alert">{missing}</p>{/if}
@@ -102,6 +105,12 @@
 	}
 	.time {
 		width: 9rem;
+	}
+	.hint {
+		margin: 0;
+		font: var(--t-tiny);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.missing {
 		margin: 0;

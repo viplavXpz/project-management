@@ -277,6 +277,14 @@
 		-webkit-mask: var(--icon-plus) center / contain no-repeat;
 		mask: var(--icon-plus) center / contain no-repeat;
 	}
+	/* Windows contrast themes drop background colours, so the masked plus vanished (round 3, ux
+	   no. 1): paint it in the theme's own text colour. */
+	@media (forced-colors: active) {
+		dd :global(.rest.none > span::before) {
+			background: CanvasText;
+			forced-color-adjust: none;
+		}
+	}
 	@media (max-width: 767px) {
 		.fields {
 			grid-template-columns: 1fr;

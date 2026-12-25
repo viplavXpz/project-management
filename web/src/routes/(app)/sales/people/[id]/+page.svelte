@@ -860,6 +860,14 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* A phone wraps the line instead of cutting it (round 3, ui no. 3: "Handed over by Rav…" could
+	   not be read whole). */
+	@media (max-width: 767px) {
+		.meta {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+	}
 	.meta > :global(* + *)::before {
 		content: ' · ';
 		color: var(--text-2);

@@ -146,11 +146,12 @@ export function statusOptions(defs: StatusDef[], current?: string): Option[] {
 }
 
 /** The Status column's least width: its longest status name whole in its pill (UI round 2, no.
- *  11: "Discovery call …", "Fresh Unqualifi…"), at 6.6 px a letter plus the pill's and the cell's
- *  padding; never under 150. */
+ *  11: "Discovery call …", "Fresh Unqualifi…"), at 7.2 px a letter plus 52 for the pill's and the
+ *  cell's padding (round 3, ui no. 4: 6.6 + 40 was about 15 px short, "Fresh Unqualified Le…");
+ *  never under 150. */
 export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): number {
 	const longest = defs.filter((d) => !d.hidden).reduce((n, d) => Math.max(n, d.label.trim().length), 0);
-	return Math.max(150, Math.ceil(longest * 6.6 + 40));
+	return Math.max(150, Math.ceil(longest * 7.2 + 52));
 }
 
 export const noteText = (row: PersonRow): string => {
@@ -166,19 +167,27 @@ export function followUpText(
 	row: Pick<PersonRow, 'follow_up_on' | 'follow_up_time'> & { follow_up_action?: string | null; waiting_for?: string | null },
 	today: string
 ): string {
-	if (!row.follow_up_on) return '';
+	return followUpParts(row, today).join(' · ');
+}
+
+/** The parts of `followUpText`: the day (and time), then the action and what we wait for, if any. */
+function followUpParts(row: Parameters<typeof followUpText>[0], today: string): string[] {
+	if (!row.follow_up_on) return [];
 	const day = rowDay(row.follow_up_on, today);
 	const when = row.follow_up_time ? `${day}, ${row.follow_up_time.slice(0, 5)}` : day;
 	const action = row.follow_up_action === 'email' ? 'Email' : row.follow_up_action === 'whatsapp' ? 'WhatsApp' : '';
 	const waiting = row.waiting_for?.trim() ? `waiting for ${waitingWords(row.waiting_for.trim())}` : '';
-	return [when, action, waiting].filter(Boolean).join(' · ');
+	return [when, action, waiting].filter(Boolean);
 }
 
-/** The phone row's second line: company and job, "Next action Mon 14 Dec", the rep (when it is someone else). One string, joined with " · " (a space typed after a template block is lost). */
+/** The phone row's second line: the next action's day first ("Sat 26 Dec", the one fact a rep
+ *  scans for, so the line's end can be cut without losing it: round 3, ui no. 2), then company
+ *  and job, the Email or WhatsApp action and what we wait for, and the rep (when it is someone
+ *  else). One string, joined with " · " (a space typed after a template block is lost). */
 export function phoneSecondLine(row: PersonRow, today: string, owner = ''): string {
 	const where = [row.company_name, row.job_title].filter(Boolean).join(' · ') || 'No company';
-	const next = followUpText(row, today);
-	return [where, next ? `Next action ${next}` : '', owner].filter(Boolean).join(' · ');
+	const [when = '', ...rest] = followUpParts(row, today);
+	return [when, where, ...rest, owner].filter(Boolean).join(' · ');
 }
 
 const dayOfInstant = (at: string | null | undefined, today: string): string => (at ? rowDay(instantDay(at), today) : '');

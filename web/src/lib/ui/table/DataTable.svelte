@@ -119,6 +119,8 @@
 		phoneRow,
 		toolbar,
 		menu,
+		phoneFilters,
+		phoneFiltersOn = 0,
 		emptyLine,
 		filteredLine = 'Nothing matches these filters.',
 		empty
@@ -170,6 +172,11 @@
 		toolbar?: Snippet;
 		/** The toolbar's last part: the "..." menu. */
 		menu?: Snippet;
+		/** Under 768 px: the page's own filters, at the top of the Filters panel (Leads: "Booked by
+		 *  me", round 3, ui no. 1: alone on a toolbar row of its own it cost a row of the list). */
+		phoneFilters?: Snippet<[{ close: () => void }]>;
+		/** How many of those are on, counted in the Filters button's badge under 768 px. */
+		phoneFiltersOn?: number;
 		/** Said when nothing matches and no filter is on. */
 		emptyLine?: string;
 		/** Said when nothing matches and a filter is on. */
@@ -179,8 +186,34 @@
 	} = $props();
 
 	// ---- Columns, through TanStack Table -------------------------------------------------------
-	// A heading never loses a word of its label: no column is narrower than its longest word needs.
-	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headerMin(c.label)) })));
+	// A heading never loses a word of its label: no column is narrower than its label on one line,
+	// measured in the heading's own font once it has loaded (round 3, ui no. 4).
+	let measure = $state<((text: string) => number) | undefined>();
+	$effect(() => {
+		if (!root || typeof document === 'undefined') return;
+		const el = root;
+		let gone = false;
+		void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+			if (gone) return;
+			const probe = document.createElement('span');
+			probe.style.font = 'var(--t-label)';
+			el.append(probe);
+			const cs = getComputedStyle(probe);
+			const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+			probe.remove();
+			const ctx = document.createElement('canvas').getContext('2d');
+			if (!ctx || !cs.fontSize) return;
+			ctx.font = font;
+			const seen = new Map<string, number>();
+			measure = (t) => {
+				let w = seen.get(t);
+				if (w === undefined) seen.set(t, (w = ctx.measureText(t).width));
+				return w;
+			};
+		});
+		return () => (gone = true);
+	});
+	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headerMin(c.label, measure)) })));
 	let live = $state<Record<string, number>>({});
 	const baseWidths = $derived(widthsOf(view, columns));
 	const order = $derived(shownIds(columns, view.columns.map((c) => c.id)));
@@ -241,17 +274,17 @@
 	// The last column exists only for a page's own buttons (Today's Call): the name is the link, so no "Open" on every row.
 	const hasAct = $derived(actionsWidth > 0);
 	const fixedW = $derived((selectable ? TICK_WIDTH : 0) + (hasAct ? actionsWidth : 0));
-	// A column every loaded row leaves empty ("–" all the way down) starts from its least width,
-	// so the room goes to what has words (UI round 2, no. 11: Job title, Next action and Last note
-	// held only "–" at full width while Status, Company and Rep were cut).
+	// A column every loaded row leaves empty ("–" all the way down) starts from its least width (its
+	// heading on one line), so the room goes to what has words (UI round 2, no. 11: Job title, Next
+	// action and Last note held only "–" at full width while Status, Company and Rep were cut).
 	const emptyCol = (def: ColumnDef<Row>) => rows.items.length > 0 && rows.items.every((r) => /^[\s–—-]*$/.test(textOf(def, r) ?? ''));
 	const shown = $derived.by(() => {
 		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
 		const widths = fitWidths(
 			baseShown.map((s) => {
-				// Empty and not sized by the person: its heading's least width (the heading may wrap).
+				// Empty and not sized by the person: its heading's least width.
 				const empty = !set.has(s.def.id) && !s.def.alwaysShown && emptyCol(s.def);
-				const min = empty ? Math.min(s.def.minWidth, headerMin(s.def.label)) : s.def.minWidth;
+				const min = empty ? Math.min(s.def.minWidth, headerMin(s.def.label, measure)) : s.def.minWidth;
 				return { kind: s.def.kind, width: empty ? min : s.width, minWidth: min, set: set.has(s.def.id), grow: s.def.grow };
 			}),
 			boxW,
@@ -651,6 +684,7 @@
 		closeFilter();
 	}
 	const nFilters = $derived(filterCount(view));
+	const nBadge = $derived(nFilters + (phone && phoneFilters ? phoneFiltersOn : 0));
 </script>
 
 <div class="table" bind:this={root} data-testid="data-table">
@@ -659,9 +693,12 @@
 		<Popover bind:open={filterOpen} label={filterIndex !== null ? 'Change filter' : 'Add a filter'} titled align="start" onOpenChange={(o) => !o && closeFilter()}>
 			{#snippet trigger({ props })}
 				<button {...props} bind:this={filtersBtn} type="button" class="btn quiet" data-testid="filters-button">
-					Filters{#if nFilters} <span class="badge">{nFilters}</span><span class="sr-only"> on</span>{/if}
+					Filters{#if nBadge} <span class="badge">{nBadge}</span><span class="sr-only"> on</span>{/if}
 				</button>
 			{/snippet}
+			{#if phone && phoneFilters}
+				<div class="pagefilters">{@render phoneFilters({ close: closeFilter })}</div>
+			{/if}
 			{#key filterSeed}
 				<FilterEditor
 					{columns}
@@ -943,6 +980,12 @@
 	.scroller.stale {
 		opacity: 0.55;
 	}
+	.pagefilters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-bottom: var(--space-3);
+	}
 	.headrow {
 		position: sticky;
 		top: 0;
@@ -951,16 +994,8 @@
 		height: var(--hit);
 		background: var(--bg);
 	}
-	/* A long heading may take two lines at its column's least width (fit.ts \`headerMin\`, UI round
-	   2, no. 11); a short one keeps its line. */
-	.headrow :global(.head .text) {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		white-space: normal;
-		line-height: 1.15;
-	}
+	/* Headings keep one line: a column is never narrower than its label (fit.ts \`headerMin\`; round
+	   3, ui no. 4: two-line headings read as "Job / title"). */
 	.tickhead,
 	.tick {
 		position: sticky;

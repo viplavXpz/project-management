@@ -40,7 +40,9 @@
 	 * the same pickers as a cell) and Clear. It sits in one place at
 	 * the foot of the table and never moves when the count changes: the count has a fixed width,
 	 * and the buttons stand in the same order whatever is shown after them. One row on a laptop
-	 * (UI audit, 23 Dec): Clear is a small X beside the count, not a line of its own.
+	 * (UI audit, 23 Dec): Clear is a small X beside the count, not a line of its own. Two rows on a
+	 * phone (round 3, ui no. 1: it took a third of the window): the count, X and "Select all 11",
+	 * then the buttons side by side, each named by its field alone ("Status", "List").
 	 */
 	import Icon from '../Icon.svelte';
 	import { CLOSE } from '../icons';
@@ -136,7 +138,7 @@
 		{#each fields as field (field.id)}
 			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top">
 				{#snippet trigger({ props })}
-					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}>{words(field)}</button>
+					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}><span class="wide">{words(field)}</span><span class="narrow">{field.label}</span></button>
 				{/snippet}
 				<div class="panel">
 					{#if tooMany}
@@ -158,9 +160,10 @@
 		{/each}
 		{#if extra}{@render extra()}{/if}
 		{#if canSelectAll}
-			<button type="button" class="btn text" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)} matching</button>
+			<button type="button" class="btn text all" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)}<span class="wide">{' '}matching</span></button>
 		{/if}
 		{#if allMatching}<span class="note" data-testid="bulk-all-note">All {n(count)} matching are selected.</span>{/if}
+		<span class="break" aria-hidden="true"></span>
 	</div>
 </div>
 {/if}
@@ -189,14 +192,10 @@
 		box-shadow: var(--shadow-float);
 		overflow: hidden;
 	}
-	/* A phone (Select on the list): the bar floats over the foot of the window, above the bottom
-	   menu, since the list itself has no foot in view. */
-	@media (max-width: 767px) {
-		.bulk {
-			position: fixed;
-			inset-inline: var(--space-2);
-			bottom: calc(var(--bottom-bar-space) + var(--space-2));
-		}
+	/* The short words and the row break are a phone's only. */
+	.break,
+	.narrow {
+		display: none;
 	}
 	/* The count and its Clear (X) keep one width, so the buttons after them never move. */
 	.who {
@@ -228,5 +227,38 @@
 	.warn {
 		margin: 0;
 		color: var(--text);
+	}
+	/* A phone (Select on the list): the bar floats over the foot of the window, above the bottom
+	   menu, since the list itself has no foot in view. */
+	@media (max-width: 767px) {
+		.bulk {
+			position: fixed;
+			inset-inline: var(--space-2);
+			bottom: calc(var(--bottom-bar-space) + var(--space-2));
+			gap: var(--space-1) var(--space-2);
+			padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3);
+		}
+		/* First row: the count, its X and "Select all 11"; the break sends the buttons to the second. */
+		.who {
+			order: -2;
+			width: auto;
+		}
+		.all,
+		.note {
+			order: -1;
+			margin-inline-start: auto;
+		}
+		.break {
+			display: block;
+			order: -1;
+			flex-basis: 100%;
+			height: 0;
+		}
+		.wide {
+			display: none;
+		}
+		.narrow {
+			display: inline;
+		}
 	}
 </style>

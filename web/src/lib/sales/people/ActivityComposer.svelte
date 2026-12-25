@@ -96,7 +96,7 @@
 					class:off={off(m.value) !== ''}
 					aria-pressed={mode === m.value}
 					onclick={() => (mode = m.value)}
-					data-testid="compose-{m.value}"><span class="oi" aria-hidden="true"><Icon path={m.icon} size={14} /></span>{m.label}</button
+					data-testid="compose-{m.value}"><span class="oi" aria-hidden="true"><Icon path={m.icon} size={14} /></span>{m.label}{#if off(m.value)}<span class="sr-only">, not available</span>{/if}</button
 				>
 			{/each}
 		</div>
@@ -205,10 +205,23 @@
 		background: var(--surface-3);
 		color: var(--text-strong);
 	}
-	/* A way the lead cannot be reached: its icon faded, never struck through (UI round 2, no. 8:
-	   a struck "Email" read as deleted); choosing it says why. */
+	/* A way the lead cannot be reached: its icon faded with a slash through it, the word never
+	   struck (UI round 2, no. 8: a struck "Email" read as deleted), and ", not available" for a
+	   screen reader (round 3, ux no. 9: the fade alone told nobody); choosing it says why. */
 	.opt.off .oi {
+		position: relative;
+	}
+	.opt.off .oi :global(svg) {
 		opacity: 0.45;
+	}
+	.opt.off .oi::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: 18px;
+		border-top: 1.5px solid currentColor;
+		transform: translate(-50%, -50%) rotate(-45deg);
 	}
 	.where {
 		margin: 0 0 0 auto;
