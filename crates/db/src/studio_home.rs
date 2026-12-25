@@ -286,28 +286,31 @@ pub async fn load(
     let needs =
         crate::client_progress::needs_facts_loaded(conn, &typed, Some(reviews.clone())).await?;
     let mut loaded = rows(conn, &ids, needs, now).await?;
-    // A freelancer hands nothing to a client (D12), whatever their role holds.
-    if crate::versions::is_freelancer(conn, p.user_id).await? {
-        loaded.ready.clear();
-    }
     let own: Vec<Uuid> = loaded
         .ready
         .iter()
         .filter(|r| !r.is_final && r.by_artist)
         .map(|r| r.version)
         .collect();
-    // Always the one statement, however many there are (`tests/statement_count.rs`). Only what
-    // the person made or uploaded to (4.1): the help says artists share the versions they made.
-    loaded.mine = sqlx::query_scalar(
-        "select x from unnest($1::uuid[]) x \
-         where $2 = any(app.version_makers(x)) and app.artist_may_share(x, $2)",
+    // Always the one statement, however many there are (`tests/statement_count.rs`): whether the
+    // person is a freelancer, and their own drafts. Only what they made or uploaded to (4.1): the
+    // help says artists share the versions they made.
+    let (freelancer, mine): (bool, Vec<Uuid>) = sqlx::query_as(
+        "select exists (select 1 from app.studio_memberships \
+                        where user_id = $2 and is_freelancer), \
+                array(select x from unnest($1::uuid[]) x \
+                      where $2 = any(app.version_makers(x)) and app.artist_may_share(x, $2))",
     )
     .bind(&own)
     .bind(p.user_id.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .collect();
+    .fetch_one(&mut *conn)
+    .await?;
+    // A freelancer hands nothing to a client (D12), whatever their role holds.
+    if freelancer {
+        loaded.ready.clear();
+    } else {
+        loaded.mine = mine.into_iter().collect();
+    }
     loaded.zones = crate::delays::answerer_zones(conn, Some(&ids)).await?;
 
     let mut out = StudioHome::default();
