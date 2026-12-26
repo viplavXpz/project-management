@@ -228,6 +228,13 @@
 		border-radius: 50%;
 		background: var(--text-strong);
 	}
+	/* Contrast themes drop background colours: the unread dot would vanish (round 7, 6.9). */
+	@media (forced-colors: active) {
+		.dot {
+			forced-color-adjust: none;
+			background: CanvasText;
+		}
+	}
 	.panel {
 		width: min(24rem, calc(100vw - 2 * var(--space-4)));
 		max-height: min(32rem, 70vh);

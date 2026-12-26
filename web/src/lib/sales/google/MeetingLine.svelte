@@ -142,8 +142,10 @@
 				{/if}
 				{#if m.id && m.mine && m.unconfirmed}
 					{@const id = m.id}
-					<button type="button" class="btn quiet" onclick={() => bookAgain(m.at)} data-testid="meeting-book-again">Book again</button>
-					<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
+					<div class="acts" data-testid="meeting-acts">
+						<button type="button" class="btn quiet" onclick={() => bookAgain(m.at)} data-testid="meeting-book-again">Book again</button>
+						<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
+					</div>
 				{:else if m.id && m.mine}
 					{@const id = m.id}
 					{#if moving === id}
@@ -156,8 +158,10 @@
 							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>
 						</form>
 					{:else}
-						<button type="button" class="btn quiet" onclick={() => startMove(id, m.at)} data-testid="meeting-move">Move</button>
-						<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
+						<div class="acts" data-testid="meeting-acts">
+							<button type="button" class="btn quiet" onclick={() => startMove(id, m.at)} data-testid="meeting-move">Move</button>
+							<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
+						</div>
 					{/if}
 				{/if}
 				{#if m.guests?.length}
@@ -228,6 +232,14 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
+		gap: var(--space-2);
+	}
+	/* Its two buttons together on a row of their own, under the line (round 7, 6.10: Move stood at the
+	   line's end and Cancel meeting dropped to the next). */
+	.acts {
+		flex: 1 1 100%;
+		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
 	.move {
