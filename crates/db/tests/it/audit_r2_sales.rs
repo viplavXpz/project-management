@@ -1175,6 +1175,227 @@ async fn old_call_backs_of_never_reached_leads_go_back_to_no_response() {
     pool.close().await;
 }
 
+/// Round 7, 2.1 (data #3, tc #2): B20 counts a moved lead's tries as D11 does, on data like
+/// live's: every call before 0141 is `counted` (the column's default), so a repeat in one
+/// half-day (by the same rep or another) is one try; a change of rep starts them again; and no
+/// lead comes out with more than the studio's retry limit less one, so none parks on its first
+/// miss after the release. 2.2 (data #4, reg #3, tc #11): a Not contactable lead made CB moves
+/// too; one that wrote since, or whose reply waits, stays; an undated one gets a retry now and
+/// its entry doesn't say it keeps a day. 2.3: deploy/sql/b20-call-backs.sql moves what the
+/// release before wrote after 0144, leaves what came before, and changes nothing a second time.
+#[tokio::test]
+async fn old_call_back_tries_follow_d11_for_calls_before_0141() {
+    let (_guard, url, pool) = database_before(144).await;
+    let studio: Uuid =
+        sqlx::query_scalar("insert into app.studios (name) values ('Before 0144') returning id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let fx = StudioFixture {
+        admin: pool.clone(),
+        id: StudioId(studio),
+    };
+    let mut c = pool.acquire().await.unwrap();
+    let roles = db::roles::seed_builtin_roles(&mut c, fx.id).await.unwrap();
+    let w = db::sales::testing::world_in(&fx, &mut c, roles)
+        .await
+        .unwrap();
+    let person = async |c: &mut PgConnection, name: &str| {
+        db::sales::testing::person_alone(c, fx.id, Some(w.rep_a), name, "CB", None)
+            .await
+            .unwrap()
+    };
+    let repeats = person(&mut c, "Repeat In One Half Day").await;
+    let brought = person(&mut c, "Brought Back Then Missed").await;
+    let many = person(&mut c, "Seven Half Days").await;
+    let from_nc = person(&mut c, "Not Contactable Before").await;
+    let wrote = person(&mut c, "Wrote On Whatsapp").await;
+    let waiting = person(&mut c, "Email Reply Waiting").await;
+    let undated = person(&mut c, "No Day Set").await;
+    drop(c);
+    // The studio's retry limit is 4: at most 3 tries come out.
+    sqlx::query(
+        "insert into app.sales_settings (studio_id, key, value) values ($1, 'day.retry', $2)",
+    )
+    .bind(studio)
+    .bind(json!({ "max_tries": 4, "gap_working_days": 2, "alternate_half_day": true }))
+    .execute(&pool)
+    .await
+    .unwrap();
+    for p in [repeats, brought, many, from_nc, wrote, waiting] {
+        exec(
+            &pool,
+            "update app.sales_people set follow_up_on = '2026-12-30', follow_up_action = 'call' \
+             where id = $1",
+            p,
+        )
+        .await;
+    }
+    exec(
+        &pool,
+        "update app.sales_people set needs_email_at = '2026-12-19T06:00:00Z' where id = $1",
+        waiting,
+    )
+    .await;
+    // 05:00 UTC is 10:30 on an India lead's clock: a morning.
+    let t0: DateTime<Utc> = "2026-12-18T05:00:00Z".parse().unwrap();
+    let day = |d: i64| t0 + Duration::days(d);
+    let (sid, rep_a, rep_b) = (fx.id, w.rep_a, w.rep_b);
+    let miss = async |p: SalesPersonId, rep: UserId, at: DateTime<Utc>| {
+        call(&pool, sid, p, rep, at, "no_answer", true).await
+    };
+    let made_cb = async |p: SalesPersonId, from: &str, at: DateTime<Utc>| {
+        entry(
+            &pool,
+            sid,
+            p,
+            Some(rep_a),
+            at,
+            "call",
+            json!({ "from": from, "to": "CB", "connected": false }),
+        )
+        .await;
+    };
+    // Two misses 20 minutes apart (two reps), then one the next day: two half-days.
+    miss(repeats, rep_a, day(-1)).await;
+    miss(repeats, rep_b, day(-1) + Duration::minutes(20)).await;
+    miss(repeats, rep_a, t0).await;
+    made_cb(repeats, "NR", t0).await;
+    // Five misses, then the manager brought it back to another rep, then one miss: one try.
+    for d in -7..=-3 {
+        miss(brought, rep_a, day(d)).await;
+    }
+    entry(
+        &pool,
+        sid,
+        brought,
+        Some(w.lead),
+        day(-2),
+        "owner",
+        json!({ "from": rep_a, "to": rep_b }),
+    )
+    .await;
+    miss(brought, rep_b, t0).await;
+    made_cb(brought, "NR", t0).await;
+    // Seven half-days of misses: capped at the limit less one, not parked.
+    for d in -6..=0 {
+        miss(many, rep_a, day(d)).await;
+    }
+    made_cb(many, "NR", t0).await;
+    // Not contactable, then a miss with "Call back on…".
+    miss(from_nc, rep_a, t0).await;
+    made_cb(from_nc, "NC", t0).await;
+    // The lead wrote on WhatsApp after the Call back: the rep may be answering it.
+    miss(wrote, rep_a, t0).await;
+    made_cb(wrote, "NR", t0).await;
+    sqlx::query(
+        "insert into app.sales_wa_messages (studio_id, person_id, direction, body, status, at) \
+         values ($1, $2, 'in', 'Call me after 4', 'delivered', $3)",
+    )
+    .bind(studio)
+    .bind(wrote.as_uuid())
+    .bind(day(1))
+    .execute(&pool)
+    .await
+    .unwrap();
+    // An email reply waits in the rep's Inbox.
+    miss(waiting, rep_a, t0).await;
+    made_cb(waiting, "NR", t0).await;
+    // No day set at all.
+    miss(undated, rep_a, t0).await;
+    made_cb(undated, "UNKNOWN", t0).await;
+
+    migrate(&url, |_| true).await;
+
+    type Row = (String, i32, Option<chrono::NaiveDate>, bool, bool);
+    let row = async |p: SalesPersonId| -> Row {
+        sqlx::query_as(
+            "select status, tries, follow_up_on, next_try_at is not null, \
+               parked_at is not null from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let on = chrono::NaiveDate::from_ymd_opt(2026, 12, 30);
+    let nr = |tries: i32| -> Row { ("NR".into(), tries, on, false, false) };
+    assert_eq!(row(repeats).await, nr(2), "one try per half-day");
+    assert_eq!(
+        row(brought).await,
+        nr(1),
+        "the change of rep started them again"
+    );
+    assert_eq!(row(many).await, nr(3), "the retry limit less one");
+    assert_eq!(row(from_nc).await, nr(1), "Not contactable made CB");
+    let cb: Row = ("CB".into(), 0, on, false, false);
+    assert_eq!(row(wrote).await, cb, "wrote on WhatsApp since");
+    assert_eq!(row(waiting).await, cb, "a reply waits");
+    assert_eq!(
+        row(undated).await,
+        ("NR".into(), 1, None, true, false),
+        "no day: a retry now"
+    );
+    let summary = async |p: SalesPersonId| -> String {
+        sqlx::query_scalar(
+            "select summary from app.sales_timeline \
+             where person_id = $1 and data ->> 'rule' = 'b9_backfill'",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert!(summary(repeats).await.ends_with("and keeps its day"));
+    assert!(
+        summary(undated).await.ends_with("goes back to No response"),
+        "no day to keep"
+    );
+
+    // After 0144: the release before makes two more never-reached leads CB. One was saved before
+    // 0144 ran (left: the migration already decided on it), one after (moved).
+    let mut c = pool.acquire().await.unwrap();
+    let before = person(&mut c, "Call Back Before The Migration").await;
+    let after = person(&mut c, "Call Back After The Migration").await;
+    drop(c);
+    let ran: DateTime<Utc> =
+        sqlx::query_scalar("select installed_on from _sqlx_migrations where version = 144")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    miss(before, rep_a, t0).await;
+    made_cb(before, "NR", t0).await;
+    let later = ran + Duration::minutes(5);
+    miss(after, rep_a, later).await;
+    made_cb(after, "NR", later).await;
+    let helper = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/sql/b20-call-backs.sql"
+    ))
+    .unwrap();
+    let run = async || -> String {
+        let mut c = PgConnection::connect(&url).await.unwrap();
+        sqlx::raw_sql(&helper).execute(&mut c).await.unwrap();
+        let said: String = sqlx::query_scalar("select current_setting('xp.b20')")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+        said
+    };
+    assert_eq!(
+        run().await,
+        "1 never-reached Call backs moved back to No response"
+    );
+    assert_eq!(row(after).await, ("NR".into(), 1, None, true, false));
+    assert_eq!(row(before).await.0, "CB", "settled by the migration");
+    assert_eq!(
+        run().await,
+        "0 never-reached Call backs moved back to No response"
+    );
+    pool.close().await;
+}
+
 /// Round 5, 1.4 (tc #1, data #4, reg #6): a studio made after 0144 (a new server, every test
 /// database) is seeded with Not contactable closed, as 0144 made it on the live studio.
 #[sqlx::test(migrator = "db::MIGRATOR")]

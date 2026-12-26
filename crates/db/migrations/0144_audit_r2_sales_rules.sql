@@ -15,16 +15,22 @@
 -- 2. My numbers' calls (`sales_rep_calls`) leave out `bulk` entries as well: copied exactly from
 --    0141, with only `'bulk'` added to the list.
 -- 2b. Never-reached leads the old "Call back on…" made a Call back (B20, the owner, 27 Dec; round
---    6, 1.5: data #2). Before B9, a miss with "Call back on…" on a New, Fresh or No response lead
---    made it CB, which never parks. Such a lead (the latest status or call entry that changed its
---    status is that unanswered call, UNKNOWN/FU/NR to CB, and no call was answered since: later
---    misses at CB keep it a lead nobody reached) goes back to No
---    response, keeping its day, with its tries recounted (the counted unanswered calls since its
---    last answered one, D11's half-day already applied to them) and one history entry, marked as
---    the rule's (`rule` b9_backfill: no call, not undone by hand, counted in no Numbers). A lead
---    with no day left gets a retry now, so it is on its rep's Today. Runs before part 3, which
---    zeroes the tries of every open lead at CB. Idempotent: a lead moved back is at NR, with that
---    entry as its latest change.
+--    6, 1.5: data #2). Before B9, a miss with "Call back on…" on a New, Fresh, No response (or
+--    Not contactable, No number found) lead made it CB, which never parks. Such a lead (the
+--    latest status or call entry that changed its status is that unanswered call, to CB, and
+--    nobody reached it since: later misses at CB keep it a lead nobody reached; nor did it write
+--    on WhatsApp or by email since, and no reply of its waits) goes back to No response, keeping
+--    its day if it had one, with one history entry marked as the rule's (`rule` b9_backfill: no
+--    call, not undone by hand, counted in no Numbers). A lead with no day gets a retry now, so it
+--    is on its rep's Today. Its tries are recounted as D11 counts them (round 7, 2.1: data #3):
+--    one per half-day of the lead's clock with an unanswered call of anyone's (calls before 0141
+--    are all `counted`), since the last answered call or the last change of its rep, whichever is
+--    later, and at most the studio's retry limit less one, so every lead moved gets one real try
+--    before it parks. A Bring back to the same rep left no trace before this release, so it can't
+--    reset them: the limit caps those. `app.sales_b20_call_backs` does it, so
+--    deploy/sql/b20-call-backs.sql re-runs the same move after the api roll. Runs before part 3,
+--    which zeroes the tries of every open lead at CB. Idempotent: a lead moved back is at NR,
+--    with that entry as its latest change.
 -- 3. Qualified leads the old rule parked (sdr #6): an open lead at a status that counts no tries
 --    (anything but UNKNOWN, FU, NR and NC) is out of Parked, with its tries back to 0 and no
 --    retry date (data #2, round 3: the old wrap-up's retry kept it under "Try again" every day).
@@ -128,65 +134,143 @@ $$;
 ------------------------------------------------------------------------------------------
 -- 2b. Never-reached leads the old "Call back on…" made CB: back to No response (B20)
 ------------------------------------------------------------------------------------------
-with latest as (
-    -- Each open lead at CB with the latest status or call entry that changed its status (the one
-    -- that made it CB; a later miss or a new day at CB changes none).
-    select p.id as person_id, p.studio_id, p.follow_up_on, t.kind, t.at as cb_at, t.data as cb
-    from app.sales_people p
-    cross join lateral (
-        select x.kind, x.at, x.data from app.sales_timeline x
-        where x.person_id = p.id and x.kind in ('status', 'call')
-          and x.data ->> 'from' is distinct from x.data ->> 'to'
-        order by x.at desc, x.id desc limit 1
-    ) t
-    where p.status = 'CB' and p.lane <> 'closed'
-),
-found as (
-    select l.person_id, l.studio_id, l.follow_up_on,
-           (select count(*) from app.sales_calls c
-             where c.person_id = l.person_id and c.direction = 'out' and c.counted
-               and c.result is distinct from 'answered'
-               and c.started_at > coalesce((select max(a.started_at) from app.sales_calls a
-                                            where a.person_id = l.person_id
-                                              and a.result = 'answered'),
-                                           '-infinity'::timestamptz))::int as tries
-    from latest l
-    where l.kind = 'call'
-      and l.cb ->> 'connected' = 'false'
-      and l.cb ->> 'from' in ('UNKNOWN', 'FU', 'NR')
-      and l.cb ->> 'to' = 'CB'
-      -- Nobody reached the lead since: no answered call, and no call entry saved as answered.
-      and not exists (select 1 from app.sales_calls a
-                      where a.person_id = l.person_id and a.result = 'answered'
-                        and a.started_at > l.cb_at)
-      and not exists (select 1 from app.sales_timeline x
-                      where x.person_id = l.person_id and x.kind = 'call' and x.at > l.cb_at
-                        and x.data ->> 'connected' = 'true')
-),
-moved as (
-    update app.sales_people p
-       set status = 'NR', lane = s.lane, tries = f.tries, parked_at = null,
-           next_try_at = case when p.follow_up_on is null then now() end,
-           updated_at = now()
-      from found f
-      join app.sales_statuses s on s.studio_id = f.studio_id and s.code = 'NR'
-     where p.id = f.person_id
-       -- Re-checked on the row itself: a change the release before commits meanwhile wins.
-       and p.status = 'CB' and p.lane <> 'closed'
-    returning p.id, p.studio_id, p.follow_up_on, p.tries
-)
-insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data)
-select m.studio_id, m.id, now(), null, 'status',
-       coalesce(cb.label, 'Call back') || ' → ' || coalesce(nr.label, 'No response')
-           || ': never reached, so it goes back to No response and keeps its day',
-       jsonb_build_object('from', 'CB', 'to', 'NR',
-                          'from_label', coalesce(cb.label, 'Call back'),
-                          'to_label', coalesce(nr.label, 'No response'),
-                          'follow_up_on', m.follow_up_on, 'tries', m.tries,
-                          'rule', 'b9_backfill', 'reason', 'b9_backfill', 'no_call', true)
-from moved m
-left join app.sales_statuses cb on cb.studio_id = m.studio_id and cb.code = 'CB'
-left join app.sales_statuses nr on nr.studio_id = m.studio_id and nr.code = 'NR';
+-- One function, so deploy/sql/b20-call-backs.sql runs the very same move again after the api
+-- roll (and after a rollback) for what the release before writes meanwhile: `p_since` limits it
+-- to CB entries written after that instant (-infinity here: every one). It returns how many
+-- leads it moved. Runs as its caller (the migrator); no grant to xp_app.
+create or replace function app.sales_b20_call_backs(p_since timestamptz) returns bigint
+language sql volatile
+set search_path = app, pg_temp
+as $$
+    with zones as materialized (select name from pg_timezone_names),
+    latest as (
+        -- Each open lead at CB with the latest status or call entry that changed its status (the
+        -- one that made it CB; a later miss or a new day at CB changes none).
+        select p.id as person_id, p.studio_id, p.follow_up_on, p.time_zone, p.country::text,
+               p.needs_whatsapp_at, p.needs_email_at, t.kind, t.at as cb_at, t.data as cb
+        from app.sales_people p
+        cross join lateral (
+            select x.kind, x.at, x.data from app.sales_timeline x
+            where x.person_id = p.id and x.kind in ('status', 'call')
+              and x.data ->> 'from' is distinct from x.data ->> 'to'
+            order by x.at desc, x.id desc limit 1
+        ) t
+        where p.status = 'CB' and p.lane <> 'closed'
+    ),
+    found as (
+        select l.person_id, l.studio_id,
+               -- The lead's clock (D11): its own zone, else its country's, else India's.
+               coalesce((select z.name from zones z where z.name = l.time_zone limit 1),
+                        (select c.zone from (values
+                  ('AE', 'Asia/Dubai'), ('AR', 'America/Argentina/Buenos_Aires'),
+                  ('AT', 'Europe/Vienna'), ('AU', 'Australia/Sydney'), ('BD', 'Asia/Dhaka'),
+                  ('BE', 'Europe/Brussels'), ('BH', 'Asia/Bahrain'), ('BR', 'America/Sao_Paulo'),
+                  ('CA', 'America/Toronto'), ('CH', 'Europe/Zurich'), ('CL', 'America/Santiago'),
+                  ('CN', 'Asia/Shanghai'), ('CO', 'America/Bogota'), ('CZ', 'Europe/Prague'),
+                  ('DE', 'Europe/Berlin'), ('DK', 'Europe/Copenhagen'), ('EG', 'Africa/Cairo'),
+                  ('ES', 'Europe/Madrid'), ('FI', 'Europe/Helsinki'), ('FR', 'Europe/Paris'),
+                  ('GB', 'Europe/London'), ('GR', 'Europe/Athens'), ('HK', 'Asia/Hong_Kong'),
+                  ('ID', 'Asia/Jakarta'), ('IE', 'Europe/Dublin'), ('IL', 'Asia/Jerusalem'),
+                  ('IN', 'Asia/Kolkata'), ('IT', 'Europe/Rome'), ('JP', 'Asia/Tokyo'),
+                  ('KE', 'Africa/Nairobi'), ('KR', 'Asia/Seoul'), ('KW', 'Asia/Kuwait'),
+                  ('LK', 'Asia/Colombo'), ('MX', 'America/Mexico_City'),
+                  ('MY', 'Asia/Kuala_Lumpur'), ('NG', 'Africa/Lagos'), ('NL', 'Europe/Amsterdam'),
+                  ('NO', 'Europe/Oslo'), ('NP', 'Asia/Kathmandu'), ('NZ', 'Pacific/Auckland'),
+                  ('OM', 'Asia/Muscat'), ('PH', 'Asia/Manila'), ('PK', 'Asia/Karachi'),
+                  ('PL', 'Europe/Warsaw'), ('PT', 'Europe/Lisbon'), ('QA', 'Asia/Qatar'),
+                  ('RU', 'Europe/Moscow'), ('SA', 'Asia/Riyadh'), ('SE', 'Europe/Stockholm'),
+                  ('SG', 'Asia/Singapore'), ('TH', 'Asia/Bangkok'), ('TR', 'Europe/Istanbul'),
+                  ('TW', 'Asia/Taipei'), ('UA', 'Europe/Kyiv'), ('US', 'America/New_York'),
+                  ('VN', 'Asia/Ho_Chi_Minh'), ('ZA', 'Africa/Johannesburg')
+                        ) as c (code, zone) where c.code = l.country),
+                        'Asia/Kolkata') as tz,
+               -- Tries start again after the last time someone reached the lead and after the
+               -- last change of its rep (a manager's move, Bring back to another rep, the old
+               -- rule's reshuffle): each started it afresh.
+               greatest((select max(a.started_at) from app.sales_calls a
+                         where a.person_id = l.person_id and a.result = 'answered'),
+                        (select max(x.at) from app.sales_timeline x
+                         where x.person_id = l.person_id and x.kind = 'call'
+                           and x.data ->> 'connected' = 'true'),
+                        (select max(x.at) from app.sales_timeline x
+                         where x.person_id = l.person_id and x.kind = 'owner')) as since,
+               -- One real try left before it parks: the studio's retry limit less one.
+               greatest(coalesce((select (s.value ->> 'max_tries')::int from app.sales_settings s
+                                  where s.studio_id = l.studio_id and s.key = 'day.retry'), 5) - 1,
+                        0) as cap
+        from latest l
+        where l.kind = 'call'
+          and l.cb_at > p_since
+          and l.cb ->> 'connected' = 'false'
+          and l.cb ->> 'from' in ('UNKNOWN', 'FU', 'NR', 'NC', 'NNF')
+          and l.cb ->> 'to' = 'CB'
+          -- Nobody reached the lead since: no answered call, and no call entry saved as answered.
+          and not exists (select 1 from app.sales_calls a
+                          where a.person_id = l.person_id and a.result = 'answered'
+                            and a.started_at > l.cb_at)
+          and not exists (select 1 from app.sales_timeline x
+                          where x.person_id = l.person_id and x.kind = 'call' and x.at > l.cb_at
+                            and x.data ->> 'connected' = 'true')
+          -- Nor did the lead write since (a WhatsApp message or an email that is no automatic
+          -- reply), and no reply waits: the Call back may be the rep's answer to it.
+          and l.needs_whatsapp_at is null and l.needs_email_at is null
+          and not exists (select 1 from app.sales_wa_messages w
+                          where w.person_id = l.person_id and w.direction = 'in'
+                            and w.at > l.cb_at)
+          and not exists (select 1 from app.sales_timeline x
+                          where x.person_id = l.person_id and x.kind = 'email' and x.at > l.cb_at
+                            and x.data ->> 'direction' = 'in'
+                            and coalesce(x.data ->> 'auto_reply', 'false') <> 'true')
+    ),
+    tried as (
+        -- D11 on every call, those made before 0141 too (all counted then): one try per
+        -- half-day of the lead's clock (midnight to 13:00, 13:00 to midnight), whoever called.
+        select f.person_id, f.studio_id,
+               least(f.cap,
+                     (select count(distinct
+                                 date_trunc('day', c.started_at at time zone f.tz)
+                                 + case when (c.started_at at time zone f.tz)::time >= '13:00'
+                                        then interval '13 hours' else interval '0' end)
+                      from app.sales_calls c
+                      where c.person_id = f.person_id and c.direction = 'out'
+                        and c.result is distinct from 'answered'
+                        and c.started_at > coalesce(f.since, '-infinity'::timestamptz)))::int
+                   as tries
+        from found f
+    ),
+    moved as (
+        update app.sales_people p
+           set status = 'NR', lane = s.lane, tries = f.tries, parked_at = null,
+               next_try_at = case when p.follow_up_on is null then now() end,
+               updated_at = now()
+          from tried f
+          join app.sales_statuses s on s.studio_id = f.studio_id and s.code = 'NR'
+         where p.id = f.person_id
+           -- Re-checked on the row itself: a change the release before commits meanwhile wins.
+           and p.status = 'CB' and p.lane <> 'closed'
+        returning p.id, p.studio_id, p.follow_up_on, p.tries
+    ),
+    entries as (
+        insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data)
+        select m.studio_id, m.id, now(), null, 'status',
+               coalesce(cb.label, 'Call back') || ' → ' || coalesce(nr.label, 'No response')
+                   || ': never reached, so it goes back to No response'
+                   || case when m.follow_up_on is not null then ' and keeps its day' else '' end,
+               jsonb_build_object('from', 'CB', 'to', 'NR',
+                                  'from_label', coalesce(cb.label, 'Call back'),
+                                  'to_label', coalesce(nr.label, 'No response'),
+                                  'follow_up_on', m.follow_up_on, 'tries', m.tries,
+                                  'rule', 'b9_backfill', 'reason', 'b9_backfill', 'no_call', true)
+        from moved m
+        left join app.sales_statuses cb on cb.studio_id = m.studio_id and cb.code = 'CB'
+        left join app.sales_statuses nr on nr.studio_id = m.studio_id and nr.code = 'NR'
+        returning 1
+    )
+    select count(*) from entries
+$$;
+revoke all on function app.sales_b20_call_backs(timestamptz) from public;
+
+select app.sales_b20_call_backs('-infinity');
 
 ------------------------------------------------------------------------------------------
 -- 3. Qualified leads the old rule parked
