@@ -1005,6 +1005,90 @@ async fn only_the_lead_takes_a_colleague_off_by_moving_their_last_work(pool: PgP
     assert!(!active(carl).await, "the creator took Carl off");
 }
 
+/// Round 7 (5.8): Omar, on Ari's project, empties a step he shares with Erin, the only work of
+/// each. Only the Lead takes a colleague off (B16), so the `409 access_ends` names Omar alone;
+/// with his consent his own access ends and Erin stays.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_colleague_emptying_a_shared_step_is_asked_only_about_himself(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let artist = builtin_artist(&w.h).await;
+    let erin =
+        w.h.studio
+            .staff("Erin", "erin@xperie.nz", artist)
+            .await
+            .unwrap();
+    w.h.studio.assign(w.project, erin).await.unwrap();
+    let light =
+        w.h.studio
+            .milestone(
+                w.project,
+                10,
+                "Light",
+                MilestoneKind::Internal,
+                d(12, 14),
+                d(12, 16),
+            )
+            .await
+            .unwrap();
+    for u in [w.omar, erin] {
+        sqlx::query(
+            "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+             select id, $2, studio_id, project_id from app.milestones where id = $1",
+        )
+        .bind(light.as_uuid())
+        .bind(u.as_uuid())
+        .execute(&w.h.studio.admin)
+        .await
+        .unwrap();
+    }
+    let active = async |user: UserId| -> bool {
+        sqlx::query_scalar(
+            "select exists (select 1 from app.project_members \
+                            where project_id = $1 and user_id = $2 and status = 'active')",
+        )
+        .bind(w.project.as_uuid())
+        .bind(user.as_uuid())
+        .fetch_one(&w.h.studio.admin)
+        .await
+        .unwrap()
+    };
+    let uri = format!(
+        "/api/projects/{}/milestones/{}/assignees",
+        w.id,
+        light.as_uuid()
+    );
+    let (status, body) = send(
+        &w.h,
+        Method::PUT,
+        &uri,
+        &w.omar_s,
+        Some(json!({ "user_ids": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "access_ends", "{body}");
+    let named: Vec<&str> = body["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(named, ["Omar"], "{body}");
+    assert!(active(w.omar).await && active(erin).await, "nothing saved");
+
+    let (status, body) = send(
+        &w.h,
+        Method::PUT,
+        &uri,
+        &w.omar_s,
+        Some(json!({ "user_ids": [], "accept_access_ends": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(!active(w.omar).await, "Omar's own access ended");
+    assert!(active(erin).await, "Erin stays on the project");
+}
+
 /// Round 6 (6.6): a guest is never offered brief files, which the server refuses anyone held to a
 /// freelancer's limits; drafts and comments stay. B19: Omar, on Ari's project, is not offered the
 /// agreed dates, the client-visible note or the watermark; Ari is.
