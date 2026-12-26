@@ -12,6 +12,10 @@
 --
 -- Expand-only: new functions, and `notify_alert_kinds` replaced with one name more. The release
 -- before keeps calling app.sales_job_claim and app.sales_job_enqueue, which stay as they are.
+-- Re-runnable: every function is `create or replace`, and the grants repeat harmlessly. Each
+-- replace waits at most 3 s for a lock, so a slow reader cannot stall the site behind this.
+
+set local lock_timeout = '3s';
 
 ------------------------------------------------------------------------------------------
 -- 1. The alert kind
@@ -37,7 +41,7 @@ $$;
 -- As app.sales_job_enqueue, but answers false (and adds nothing) while a job of the same kind
 -- and the same payload is queued or running. Two callers at once are ordered by a lock on the
 -- kind, so they never both add one.
-create function app.sales_job_enqueue_unless_pending(
+create or replace function app.sales_job_enqueue_unless_pending(
     p_kind text, p_payload jsonb, p_key text, p_run_after timestamptz
 ) returns boolean
 language plpgsql volatile security definer
@@ -76,7 +80,7 @@ $$;
 
 -- As app.sales_job_claim, limited to the kinds in `p_kinds` (`p_only`) or to every other kind
 -- (`not p_only`).
-create function app.sales_job_claim_lane(
+create or replace function app.sales_job_claim_lane(
     p_now timestamptz, p_lease_secs int, p_kinds text[], p_only boolean
 )
 returns table (id uuid, studio_id uuid, kind text, payload jsonb, attempts int,
@@ -121,7 +125,7 @@ $$;
 ------------------------------------------------------------------------------------------
 
 -- Sales jobs that went dead since `p_since`: how many, and the newest. No kind, ids or payload.
-create function app.ops_dead_sales_jobs(p_since timestamptz)
+create or replace function app.ops_dead_sales_jobs(p_since timestamptz)
 returns table (n bigint, newest timestamptz)
 language sql stable security definer
 set search_path = app, pg_temp
@@ -141,7 +145,7 @@ $$;
 --   notify_sends   due emails and WhatsApp messages not sent yet; email of a studio whose
 --                  notification email is paused is left out (it has its own alert)
 -- One row per queue, always (zero and null when nothing waits). Counts and times only.
-create function app.ops_queue_ages(p_now timestamptz)
+create or replace function app.ops_queue_ages(p_now timestamptz)
 returns table (queue text, waiting bigint, oldest timestamptz)
 language sql stable security definer
 set search_path = app, pg_temp

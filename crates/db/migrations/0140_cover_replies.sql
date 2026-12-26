@@ -10,7 +10,10 @@
 --
 -- Expand-only: `create or replace` with the same signatures as 0057 and 0136, so the release
 -- before keeps working and the grants stay. Each body is the one before with only the cover
--- lines added.
+-- lines added. Each replace waits at most 3 s for a lock, so a slow reader cannot stall the site
+-- behind this.
+
+set local lock_timeout = '3s';
 
 create or replace function app.sales_cover_person_ids(p_rep uuid) returns setof uuid
 language sql stable security definer rows 10
