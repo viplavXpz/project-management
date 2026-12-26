@@ -293,6 +293,11 @@ from app.sales_meetings m where m.confirmed_at is null and m.meet_url is not nul
 -- Only a call logged by hand can repeat a miss uncounted (D11); a portal call always counts.
 insert into inv select 'SA8 portal call not counted', c.id::text
 from app.sales_calls c where c.source <> 'phone' and not c.counted;
+-- A closed lead has no tries: every way into the closed lane zeroes them (a status change, a
+-- relane, an Undo, 0144 part 6), so a lead reopened later starts again (round 6, 1.3).
+insert into inv select 'SA11 closed lead with tries', p.id::text || ' ' || p.status || ' ' || p.tries
+from app.sales_people p
+where p.lane = 'closed' and p.tries <> 0;
 -- (SA9, a do-not-contact lead with a follow-up ahead, was information only and always allowed:
 -- dropped in round 5, 9.7. The lead is on no Today; its date stays for a rep who undoes it.)
 -- A lead's lane is its status's lane: every status write copies it, and a relane moves every

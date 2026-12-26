@@ -1012,6 +1012,22 @@ async fn a_bulk_rep_change_brings_a_parked_lead_back_and_undo_parks_it_again(poo
     );
 }
 
+/// Round 6, 1.2 (sdr #2): the bulk Rep change to Unassigned leaves a parked lead in Parked, as it
+/// was: no rep's Today and no top-up would take it, so it must stay where the manager sees it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_change_to_unassigned_keeps_a_parked_lead_parked(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Parked One", "NR", PARKED).await;
+    let (st, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p], "change": { "kind": "owner", "user_id": null } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(retry_of(&h, p).await, (None, 5, true, true, None, None));
+}
+
 /// Round 4 (data #6): a bulk status Undo never parks a qualified lead again, even when the lead
 /// was parked before the change (as the old rule left it before 0144).
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1043,7 +1059,7 @@ async fn undo_of_a_bulk_status_never_parks_a_qualified_lead(pool: PgPool) {
 
 /// Round 5, 1.2 (data #2): a bulk status Undo puts the lead back at the lane its status has now,
 /// not the saved one. A lead saved at Not contactable while it was open (before 0144) comes back
-/// closed, with no retry and no next action.
+/// closed, with no retry and no next action; and with no tries (round 6, 1.3).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn undo_of_a_bulk_status_puts_an_old_open_not_contactable_back_closed(pool: PgPool) {
     let (h, w) = setup(pool).await;
@@ -1073,7 +1089,7 @@ async fn undo_of_a_bulk_status_puts_an_old_open_not_contactable_back_closed(pool
         ("NC", "closed", None)
     );
     let r = retry_of(&h, p).await;
-    assert_eq!((r.2, r.4), (false, None), "{r:?}");
+    assert_eq!((r.1, r.2, r.4), (0, false, None), "{r:?}");
     let action: Option<String> =
         sqlx::query_scalar("select follow_up_action from app.sales_people where id = $1")
             .bind(p.as_uuid())

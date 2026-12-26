@@ -400,6 +400,9 @@ pub async fn change_outcome(
         }
         (None, None) => None,
     };
+    // Closed before the call, by the status's lane now (round 6, 1.1).
+    let before_closed = people::lane_now(conn, person, &before.status, &before.lane).await?
+        == Lane::Closed.as_str();
     people::restore(conn, person, &before, now).await?;
     if let Some(w) = &w {
         people::write_status_fields(
@@ -450,6 +453,7 @@ pub async fn change_outcome(
             day::CallOutcome {
                 connected,
                 before: &before.status,
+                before_closed,
                 closed: w
                     .as_ref()
                     .is_some_and(|w| w.lane == Lane::Closed && w.code != before.status),

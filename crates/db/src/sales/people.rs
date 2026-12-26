@@ -841,7 +841,8 @@ pub async fn before_of(
 /// it would park the lead again. The lane is the status's lane now ([`lane_now`]), not the
 /// snapshot's (round 5, 1.2): a lead saved at Not contactable before 0144 closed it, or at a
 /// status an Admin has moved to the closed lane since, comes back closed, with no retry and no
-/// next action (as the move to the closed lane left its other leads).
+/// next action (as the move to the closed lane left its other leads). A lead put back closed has
+/// no tries either (round 6, 1.3): reopened later, it starts again.
 pub async fn restore(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -850,6 +851,7 @@ pub async fn restore(
 ) -> Result<(), sqlx::Error> {
     let lane = lane_now(conn, person, &b.status, &b.lane).await?;
     let (next_try_at, parked_at) = retry_fits(&b.status, &lane, b.next_try_at, b.parked_at);
+    let tries = tries_fit(&lane, b.tries);
     // Closed since the snapshot: the next action went with the move to the closed lane.
     let closed_since = lane == Lane::Closed.as_str() && b.lane != lane;
     let (follow_up_on, follow_up_time, follow_up_action, waiting_for) = if closed_since {
@@ -879,7 +881,7 @@ pub async fn restore(
     .bind(b.meeting_at)
     .bind(&b.meeting_remarks)
     .bind(&b.lost_reason)
-    .bind(b.tries)
+    .bind(tries)
     .bind(next_try_at)
     .bind(parked_at)
     .bind(now)
@@ -931,8 +933,21 @@ pub fn retry_fits(
     }
 }
 
+/// The tries a lead in `lane` may keep when saved values are put back: none when closed (round
+/// 6, 1.3: invariant SA11), as a change to a closed status leaves it.
+pub fn tries_fit(lane: &str, tries: i32) -> i32 {
+    if lane == Lane::Closed.as_str() {
+        0
+    } else {
+        tries
+    }
+}
+
 /// Of `ids`, the parked open leads a move to `to` would give a new rep (read before the move,
 /// with no lock: the move takes the company's lock first); [`unpark_moved`] takes them after it.
+/// None when `to` is nobody (round 6, 1.2: sdr #2): an unassigned lead is on no rep's Today and
+/// the morning top-up hands out only fresh leads, so it stays in Parked, where the sales manager
+/// sees it.
 pub async fn parked_moving(
     conn: &mut PgConnection,
     ids: &[Uuid],
@@ -941,7 +956,7 @@ pub async fn parked_moving(
     sqlx::query_scalar(
         "select id from app.sales_people \
          where id = any($1) and parked_at is not null and lane <> 'closed' \
-           and owner_id is distinct from $2 \
+           and $2::uuid is not null and owner_id is distinct from $2 \
          order by id",
     )
     .bind(ids)
@@ -967,7 +982,8 @@ pub async fn unpark_moved(
 /// (the owner's working days and the studio's holidays; with no owner, the default day). `free`:
 /// it may be moved on by the rule again (`reshuffled_at` cleared), as after a manager's move;
 /// Bring back keeps a lead the rule moved once from being moved again. Open parked leads of `ids`
-/// only; answers them. The owner's days are read once per owner, and each owner's leads are
+/// with an owner only (round 6, 1.2: a lead with no rep stays in Parked, as nobody's Today would
+/// take it); answers them. The owner's days are read once per owner, and each owner's leads are
 /// written in one update.
 pub async fn start_afresh(
     conn: &mut PgConnection,
@@ -978,7 +994,8 @@ pub async fn start_afresh(
     use domain::sales::day::{day_bounds, local_day, zone_or_default};
     let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "select id, owner_id from app.sales_people \
-         where id = any($1) and parked_at is not null and lane <> 'closed' order by id for update",
+         where id = any($1) and parked_at is not null and lane <> 'closed' \
+           and owner_id is not null order by id for update",
     )
     .bind(ids)
     .fetch_all(&mut *conn)

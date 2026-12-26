@@ -51,6 +51,12 @@ pub struct CallOutcome<'a> {
     /// nobody had reached counts the miss whatever the rep then sets; a lead someone qualified
     /// does not, even when the rep logs this miss as No response (from then on it is at NR).
     pub before: &'a str,
+    /// The lead was closed before the call (round 6, 1.1: sdr #1, sdr #4). Its status then counts
+    /// no try, whatever it is (Not contactable included): the lane after the write does not
+    /// decide it. A miss that reopens it at an untouched status (No response) is a fresh start:
+    /// try 1, and the retry the rule plans (or the day the rep set); one that reopens it at any
+    /// other status (Call back on a Not interested lead) counts none.
+    pub before_closed: bool,
     /// The outcome closed the lead: there is nothing left to try.
     pub closed: bool,
     /// The outcome set a next-action date (a call-back): that is what happens next, so the miss
@@ -143,15 +149,23 @@ async fn attempt(
     // A lead closed now (Not contactable since 0144, or any status an Admin moved to the closed
     // lane) has nothing left to try: no try, no retry, no park (round 5, 1.1).
     let open = lane != Lane::Closed.as_str();
-    let (counts, untouched_now, dated) = match call {
-        None => (counts_tries(&status), counts_tries(&status), false),
-        Some(c) => (
-            counts_tries(c.before) && !c.closed,
-            counts_tries(&status),
-            c.dated,
-        ),
+    let (counts, untouched_now, dated, fresh) = match call {
+        None => (counts_tries(&status), counts_tries(&status), false, false),
+        Some(c) => {
+            // A closed lead the miss reopens at an untouched status starts again (round 6, 1.1).
+            let fresh = c.before_closed && open && counts_tries(&status);
+            (
+                (counts_tries(c.before) && !c.before_closed && !c.closed) || fresh,
+                counts_tries(&status),
+                c.dated,
+                fresh,
+            )
+        }
     };
     let (counts, untouched_now) = (counts && open, untouched_now && open);
+    // A fresh start counts from nothing: the tries a closed lead may still carry, and its last
+    // half-day, are not this lead's any more.
+    let tries = if fresh { 0 } else { tries };
     // A miss that is not a try: the call is on record and the count stays. A lead someone has
     // qualified keeps no retry and is never parked (nothing would ever move it on), and a day the
     // outcome set is what happens next.
