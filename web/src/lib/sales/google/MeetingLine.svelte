@@ -6,7 +6,8 @@
 	 * A meeting set with the status only (MS in the status picker) shows its time, with nothing to
 	 * move or cancel. `version` reloads the line (a meeting was just booked). Under a booked
 	 * meeting, who was invited (the client with their address, the organizer, the colleagues) and
-	 * the reminders the lead will get; the sales manager and admins can cancel one.
+	 * the reminders the lead will get; the sales manager and admins can cancel one. A booking Google
+	 * never confirmed offers Book again (the same window, at its time) and Cancel meeting.
 	 */
 	import { page } from '$app/state';
 	import { dayAt } from '$lib/format';
@@ -22,6 +23,7 @@
 	import { repZone } from '../rep-zone';
 	import { NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
+	import BookMeeting from './BookMeeting.svelte';
 	import type { MeetingList } from './types';
 
 	let { personId, fromStatus = null, version = 0 }: {
@@ -37,6 +39,9 @@
 	let time = $state('');
 	let message = $state('');
 	const mutator = createMutator();
+	/** Book again for a booking Google never confirmed: the window, at that booking's time. */
+	let bookAgainOpen = $state(false);
+	let again = $state({ date: '', time: '' });
 
 	async function load() {
 		try {
@@ -79,6 +84,11 @@
 			onOk: load
 		});
 		message = messageOf(r);
+	}
+
+	function bookAgain(at: string) {
+		again = inputsFor(new Date(at), zone);
+		bookAgainOpen = true;
 	}
 
 	function startMove(id: string, at: string) {
@@ -132,6 +142,7 @@
 				{/if}
 				{#if m.id && m.mine && m.unconfirmed}
 					{@const id = m.id}
+					<button type="button" class="btn quiet" onclick={() => bookAgain(m.at)} data-testid="meeting-book-again">Book again</button>
 					<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
 				{:else if m.id && m.mine}
 					{@const id = m.id}
@@ -173,6 +184,7 @@
 		<FormMessage {message} />
 	</section>
 {/if}
+<BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={load} />
 
 <style>
 	.meetings {

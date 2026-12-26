@@ -7,7 +7,9 @@
 	 *
 	 * The meeting's day and time are asked once (17 Dec): when the outcome form (or the lead's
 	 * Meeting scheduled) already has them, they come in here as `day` and `time`, shown as one line
-	 * with Change, not asked again. The outcome's meeting remarks go on the calendar event.
+	 * with Change, not asked again. Only the note in the window's own box goes on the client's
+	 * invitation (round 4, 5.1): the outcome form's remarks (labelled as going to the client) fill
+	 * it; the lead's stored meeting remarks never do.
 	 *
 	 * The client is always invited (23 Dec): with no email on file (or a bounced one) the window
 	 * asks for it first and saves it to the lead with the booking. The guests are listed before
@@ -30,7 +32,7 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText, type Guest } from './book-meeting';
+	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, INVITATION_NOTE, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText, type Guest } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 	import { EMAIL_INVALID } from '../email-rule';
 
@@ -48,7 +50,8 @@
 		 *  shown, not asked again, while they are still ahead. */
 		day?: string;
 		time?: string;
-		/** The meeting's remarks, for the calendar event. */
+		/** Remarks for the client's invitation already typed (the outcome form's box, which says it
+		 *  goes to the client): fills the window's own box. Never the lead's stored remarks. */
 		remarks?: string;
 		/** The client's email already typed (the outcome form's box): fills the window's own. */
 		email?: string;
@@ -70,6 +73,8 @@
 	/** The client's email typed here, when the lead has none. */
 	let typedEmail = $state('');
 	let emailTouched = $state(false);
+	/** The note for the client's invitation, shown and changeable before Book. */
+	let note = $state('');
 	let members = $state<TeamMember[]>([]);
 	let google = $state<GoogleStatus | null>(null);
 	let message = $state('');
@@ -139,6 +144,7 @@
 			listed = false;
 			typedEmail = givenEmail.trim();
 			emailTouched = false;
+			note = remarks.trim();
 			optedOut = false;
 			finish = onceOnly<Booked>((m) => onbooked?.(m));
 			prepare();
@@ -174,7 +180,7 @@
 					minutes,
 					team_user_ids: team,
 					...(needsEmail ? { email: typedEmail.trim() } : {}),
-					...(remarks.trim() ? { remarks: remarks.trim() } : {})
+					...(note.trim() ? { remarks: note.trim() } : {})
 				}),
 			{
 				messages: {
@@ -293,6 +299,9 @@
 					{/each}
 				</fieldset>
 			{/if}
+			<Field label={INVITATION_NOTE} optional>
+				{#snippet children(a)}<textarea class="input" rows="2" maxlength="1000" bind:value={note} {...a.input} data-testid="meeting-note"></textarea>{/snippet}
+			</Field>
 			{#if listed}
 				<div class="guests" data-testid="meeting-guests">
 					<span class="copy-label">Guests</span>

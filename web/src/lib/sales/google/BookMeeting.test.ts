@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { errorText } from '$lib/admin/errors';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, OPTED_OUT, canBook, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
+import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, INVITATION_NOTE, OPTED_OUT, canBook, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, meetingPreset, onceOnly, resultOf, whenText } from './book-meeting';
 
 describe('book a meeting', () => {
 	it('the_default_time_is_the_next_half_hour', () => {
@@ -56,10 +56,21 @@ describe('Google refuses or does not answer', () => {
 		);
 	});
 	it('an_outage_says_book_again_invites_nobody_twice', async () => {
-		// Round 3 (5.2): Google may have made it; Book again takes up the same booking.
+		// Round 3 (5.2): Google may have made it; Book again takes up the same booking, and (round 4,
+		// 5.3) the same time pressed again sends no second invitation.
 		expect(await errorText(answer(503, 'google_unavailable'), GOOGLE_REFUSALS)).toBe(
-			"We couldn't confirm the booking. Press Book again; the client won't be invited twice."
+			"Google didn't answer, so the booking isn't confirmed. Press Book again with the same time; the client won't get a second invitation."
 		);
+	});
+	it('a_rate_limit_says_try_again_later_not_ask_an_admin', async () => {
+		// Round 4 (5.5): a 403 for a rate limit is busy, never "switch on Google Calendar".
+		const busy = await errorText(answer(503, 'calendar_busy'), GOOGLE_REFUSALS);
+		expect(busy).toBe('Google Calendar is busy right now, so nothing was booked. Try again in a few minutes.');
+		expect(busy).not.toMatch(/Admin/);
+	});
+	it('a_second_press_waits_for_the_first', async () => {
+		// Round 4 (5.3): a press while another is asking Google waits.
+		expect(await errorText(answer(409, 'request_in_progress'), GOOGLE_REFUSALS)).toBe('A booking for this lead is on its way. Wait a moment.');
 	});
 	it('another_5xx_keeps_the_general_sentence', async () => {
 		expect(await errorText(answer(500, 'internal'), GOOGLE_REFUSALS)).toMatch(/^Something went wrong on our side/);
@@ -170,5 +181,26 @@ describe('the client is always invited (23 Dec)', () => {
 	it('the result view carries the guests', () => {
 		const guests = [{ name: 'Anita Rao', email: 'anita@brightleaf.example', role: 'client' }];
 		expect(resultOf({ copy_text: '', at: '2026-12-11T10:00:00Z', guests }).guests).toEqual(guests);
+	});
+});
+
+describe('the invitation carries only what is typed for it (round 4, 5.1)', () => {
+	const dialog = readFileSync(fileURLToPath(new URL('./BookMeeting.svelte', import.meta.url)), 'utf8');
+	const page = readFileSync(fileURLToPath(new URL('../../../routes/(app)/sales/people/[id]/+page.svelte', import.meta.url)), 'utf8');
+
+	it('the lead page never hands the lead\'s stored remarks to Book meeting', () => {
+		const tag = page.match(/<BookMeeting [^\n]*/)?.[0] ?? '';
+		expect(tag).not.toBe('');
+		expect(tag).not.toContain('remarks');
+		expect(tag).not.toContain('meeting_remarks');
+	});
+
+	it('the window shows the note before Book, empty unless typed, and posts only that', () => {
+		expect(INVITATION_NOTE).toBe("Remarks · goes on the client's invitation");
+		expect(dialog).toContain('<Field label={INVITATION_NOTE} optional>');
+		expect(dialog).toContain('bind:value={note}');
+		expect(dialog).toContain('note = remarks.trim()');
+		expect(dialog).toContain('{ remarks: note.trim() }');
+		expect(dialog).not.toContain('remarks: remarks.trim()');
 	});
 });

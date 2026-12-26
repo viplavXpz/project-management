@@ -703,7 +703,9 @@
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} market={person.market ?? null} />
 	<MarketDialog bind:open={changingMarket} personId={person.id} name={person.name} market={person.market ?? null} />
 {/if}
-<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} remarks={person.meeting_remarks ?? ''} onbooked={() => booked++} />
+<!-- No remarks: the lead's meeting remarks are the studio's own notes and never go on the client's
+     invitation (round 4, 5.1); the window has its own box for that. -->
+<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} onbooked={() => booked++} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
 {#if canFind}
 	<ApolloFetchButton bind:this={finder} target={{ person_ids: [person.id] }} button={false} title="Find number and email" onstarted={reload} />

@@ -534,6 +534,33 @@ fn unavailable() -> Response {
         .into_response()
 }
 
+/// Google Calendar said "too many requests" (a 429, or a 403 for a rate limit): nothing was made,
+/// so the booking was taken back; try again in a few minutes (round 4, 5.5).
+fn calendar_busy() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "error": "calendar_busy" })),
+    )
+        .into_response()
+}
+
+/// Gmail did not answer a send it may have done (round 4, 5.4): the key stays held, so neither a
+/// retry nor a second Send mails the lead again before the mailbox check has looked.
+const MAY_HAVE_SENT: &str =
+    "Gmail didn't answer, so it may have gone. Check the conversation before sending again";
+
+fn may_have_sent() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": "may_have_sent",
+            "code": "may_have_sent",
+            "message": format!("{MAY_HAVE_SENT}."),
+        })),
+    )
+        .into_response()
+}
+
 /// A path id; anything else is `404`.
 fn path_id(raw: &str) -> Result<Uuid, ApiError> {
     raw.parse().map_err(|_| ApiError::NotFound)
@@ -1168,11 +1195,16 @@ async fn deliver(
         let subject = out.subject.clone();
         let studio = ready.studio;
         let (answer, failed) = send_and_record(&task, me, person, &key, ready, out, files).await;
+        // Gmail may have sent it: said on the timeline before the answer, whether or not the rep
+        // still waits, so the history never reads "not sent" (round 4, 5.4).
+        if failed == Some(Failed::Maybe) {
+            note_not_sent(&task, me, person, studio, &subject, None).await;
+        }
         if tx.send(answer).is_err()
-            && let Some(why) = failed
+            && let Some(Failed::Not(why)) = failed
         {
             // Nobody waits for the answer any more (it said "sending"): the rep reads it here.
-            note_not_sent(&task, me, person, studio, &subject, why).await;
+            note_not_sent(&task, me, person, studio, &subject, Some(why)).await;
         }
     });
     match tokio::time::timeout(send_deadline(state.config.request_timeout_secs), rx).await {
@@ -1190,8 +1222,18 @@ async fn deliver(
     }
 }
 
-/// Read the files, call Gmail and record the email: the answer, and the reason when it was not
-/// sent. The key is freed on every failure, so the rep can try again.
+/// Why a send did not surely go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failed {
+    /// Not sent, for this reason: the key is freed, so the rep can try again.
+    Not(&'static str),
+    /// Gmail did not answer after the message went to it: it may have gone. The key stays held.
+    Maybe,
+}
+
+/// Read the files, call Gmail and record the email: the answer, and why it did not surely go.
+/// The key is freed on every failure that surely sent nothing, so the rep can try again; a send
+/// Gmail may have done keeps it (round 4, 5.4).
 async fn send_and_record(
     state: &AppState,
     me: UserId,
@@ -1200,7 +1242,7 @@ async fn send_and_record(
     ready: Ready,
     out: Outgoing,
     files: Vec<templates::TemplateFileRow>,
-) -> (Result<Response, ApiError>, Option<&'static str>) {
+) -> (Result<Response, ApiError>, Option<Failed>) {
     let release = async || {
         let _ = with_user(&state.db, me, async |c| {
             threads::drop_send(c, me, key).await
@@ -1218,7 +1260,7 @@ async fn send_and_record(
                 Ok(d) => d.to_vec(),
                 Err(e) => {
                     release().await;
-                    return (Err(e.into()), Some("a file could not be read"));
+                    return (Err(e.into()), Some(Failed::Not("a file could not be read")));
                 }
             }
         } else {
@@ -1247,22 +1289,33 @@ async fn send_and_record(
         release().await;
         return (
             Err(ApiError::Unprocessable("files_too_large")),
-            Some("the files are more than Gmail sends in one email"),
+            Some(Failed::Not(
+                "the files are more than Gmail sends in one email",
+            )),
         );
     }
     let token = match access_token(state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => {
             release().await;
-            return (Err(e.into()), Some("something went wrong on our side"));
+            return (
+                Err(e.into()),
+                Some(Failed::Not("something went wrong on our side")),
+            );
         }
         Err(GoogleAuthError::Unavailable(_)) => {
             release().await;
-            return (Ok(unavailable()), Some("Google did not answer"));
+            return (
+                Ok(unavailable()),
+                Some(Failed::Not("Google did not answer")),
+            );
         }
         Err(e) => {
             release().await;
-            return (Ok(refused(e.code())), Some("Google needs connecting again"));
+            return (
+                Ok(refused(e.code())),
+                Some(Failed::Not("Google needs connecting again")),
+            );
         }
     };
     let sent = match state.sales.google.mail.send(&token, &mail).await {
@@ -1270,25 +1323,42 @@ async fn send_and_record(
         Err(MailError::Unauthorized) => {
             if let Err(e) = mark_needs_reconnect(state, Ctx::User(me), me, "revoked").await {
                 release().await;
-                return (Err(e.into()), Some("Google needs connecting again"));
+                return (
+                    Err(e.into()),
+                    Some(Failed::Not("Google needs connecting again")),
+                );
             }
             release().await;
             return (
                 Ok(refused("needs_reconnect")),
-                Some("Google needs connecting again"),
+                Some(Failed::Not("Google needs connecting again")),
             );
         }
         Err(MailError::TooLarge) => {
             release().await;
             return (
                 Err(ApiError::Unprocessable("files_too_large")),
-                Some("Gmail refused it as too large"),
+                Some(Failed::Not("Gmail refused it as too large")),
             );
+        }
+        // Gmail surely did nothing (no connection, or "too many requests"): free the key.
+        Err(e) if e.surely_not_done() => {
+            tracing::warn!(reason = %e, "email send failed");
+            release().await;
+            return (Ok(unavailable()), Some(Failed::Not("Gmail did not answer")));
+        }
+        // No answer after the message went to Gmail (a timeout, a dropped connection, an
+        // outage's 5xx): it may have gone. The key stays held, so neither a retry nor a second
+        // Send mails the lead again; the mailbox check finds the Sent copy if it went, and the
+        // hold ages out after a few minutes if it did not (round 4, 5.4).
+        Err(e @ MailError::Unavailable(_)) => {
+            tracing::warn!(reason = %e, "email send got no answer");
+            return (Ok(may_have_sent()), Some(Failed::Maybe));
         }
         Err(e) => {
             tracing::warn!(reason = %e, "email send failed");
             release().await;
-            return (Ok(unavailable()), Some("Gmail did not answer"));
+            return (Ok(unavailable()), Some(Failed::Not("Gmail refused it")));
         }
     };
     let now = state.clock.now();
@@ -1420,16 +1490,28 @@ async fn send_and_record(
     }
 }
 
-/// A send the rep was told is still going did not go: said on the timeline, where they look.
+/// A send that did not surely go, said on the timeline, where the rep looks: one they were told
+/// is still going that did not go (`why`), or one Gmail may have sent without answering (`None`;
+/// round 4, 5.4: it read "Email not sent", and the rep sent it again).
 async fn note_not_sent(
     state: &AppState,
     me: UserId,
     person: SalesPersonId,
     studio: StudioId,
     subject: &str,
-    why: &'static str,
+    why: Option<&'static str>,
 ) {
     let now = state.clock.now();
+    let (summary, data) = match why {
+        Some(why) => (
+            format!("Email not sent: {subject} ({why})"),
+            json!({ "failed": true }),
+        ),
+        None => (
+            format!("Email may not have been sent: {subject} ({MAY_HAVE_SENT})"),
+            json!({ "failed": true, "may_have_sent": true }),
+        ),
+    };
     let noted = with_user(&state.db, me, async |c| {
         timeline::add(
             c,
@@ -1439,8 +1521,8 @@ async fn note_not_sent(
                 at: now,
                 actor: Some(me),
                 kind: EntryKind::Email,
-                summary: format!("Email not sent: {subject} ({why})"),
-                data: json!({ "failed": true }),
+                summary,
+                data,
                 ref_id: None,
             },
         )
@@ -2297,27 +2379,50 @@ fn own_event_id() -> String {
     Uuid::now_v7().simple().to_string()
 }
 
+/// A booked meeting of the rep with the lead still ahead, as Book reads it: its id, its event id,
+/// whether Google confirmed it, and when a press took it to ask Google (round 4, 5.3).
+type ComingRow = (Uuid, Option<String>, bool, Option<DateTime<Utc>>);
+
+/// How long a press of Book holds its reservation against another press (round 4, 5.3): longer
+/// than a request may run (`REQUEST_TIMEOUT_SECS`), so a hold this old belongs to a press that is
+/// gone.
+const BOOKING_HOLD_SECS: i64 = 60;
+
 /// The booking reserved before Google is asked (round 2, 5.9): the meeting row with our own
-/// event id, so an answer that never came cannot leave an event the portal does not know.
+/// event id, so an answer that never came cannot leave an event the portal does not know. What
+/// this press wrote on it, so it takes back only a reservation it still holds (round 4, 5.3).
 struct Reserved {
     meeting: Uuid,
     event_id: String,
     /// Left by an earlier try whose answer never came: kept when this try fails too.
     earlier: bool,
+    at: DateTime<Utc>,
+    minutes: i32,
+    attendees: Vec<String>,
+    /// `held_at` as this press wrote it.
+    held_at: DateTime<Utc>,
 }
 
-/// Take back a reservation this press made that surely made nothing at Google (logged on
-/// failure). Never one an earlier press made, nor one confirmed meanwhile (round 3, 5.3).
+/// This press is done with a reservation that surely made nothing at Google (logged on failure):
+/// its own is taken back; an earlier press's stays, for Book again or Cancel, and is let go of.
+/// Only while this press still holds it, as it wrote it, unconfirmed: never a reservation another
+/// press took up meanwhile (round 4, 5.3: a press's 429 deleted the row a second press was
+/// booking, which left a live event and no meeting).
 async fn drop_reservation(state: &AppState, me: UserId, r: &Reserved) {
     if r.earlier {
-        return;
+        return let_go(state, me, r).await;
     }
     let gone = with_user(&state.db, me, async |c| {
         sqlx::query(
             "delete from app.sales_meetings \
-             where id = $1 and state = 'booked' and confirmed_at is null",
+             where id = $1 and state = 'booked' and confirmed_at is null \
+               and held_at = $2 and at = $3 and minutes = $4 and attendees = $5",
         )
         .bind(r.meeting)
+        .bind(r.held_at)
+        .bind(r.at)
+        .bind(r.minutes)
+        .bind(json!(r.attendees))
         .execute(&mut *c)
         .await
         .map(|_| ())
@@ -2328,10 +2433,32 @@ async fn drop_reservation(state: &AppState, me: UserId, r: &Reserved) {
     }
 }
 
+/// This press ended without Google's answer: the reservation stays (Google may have made the
+/// event), and Book again may take it up at once (round 4, 5.3). Only while this press holds it.
+async fn let_go(state: &AppState, me: UserId, r: &Reserved) {
+    let done = with_user(&state.db, me, async |c| {
+        sqlx::query(
+            "update app.sales_meetings set held_at = null \
+             where id = $1 and held_at = $2 and confirmed_at is null",
+        )
+        .bind(r.meeting)
+        .bind(r.held_at)
+        .execute(&mut *c)
+        .await
+        .map(|_| ())
+    })
+    .await;
+    if let Err(e) = done {
+        tracing::warn!(reason = %e, "could not let go of a meeting reservation");
+    }
+}
+
 /// Hold the lead's row until the transaction ends: Book's steps, and Move, take the lead before
-/// its meeting, one press at a time (round 3, 5.3).
+/// its meeting, one press at a time (round 3, 5.3). `for no key update`: a meeting's own write
+/// checks its lead with a key-share lock, which this does not block, so Book and Cancel never
+/// deadlock (round 4, 5.3).
 async fn lock_person(c: &mut sqlx::PgConnection, person: SalesPersonId) -> Result<(), sqlx::Error> {
-    sqlx::query("select 1 from app.sales_people where id = $1 for update")
+    sqlx::query("select 1 from app.sales_people where id = $1 for no key update")
         .bind(person.as_uuid())
         .fetch_optional(c)
         .await
@@ -2411,7 +2538,8 @@ async fn book_meeting(
     let pre = with_user(&state.db, me, async |c| {
         // One press of Book at a time for this lead (round 3, 5.3): two presses read the same
         // meetings and made two events, or recorded one booking twice. The second waits here,
-        // then finds the first's reservation and takes it up.
+        // then finds the first's reservation: held, it waits for that press (`409
+        // request_in_progress`); let go of, it takes it up (round 4, 5.3).
         lock_person(c, person_id).await?;
         let Some(person) = people::person(c, person_id).await? else {
             return Err(ApiError::NotFound);
@@ -2456,8 +2584,8 @@ async fn book_meeting(
         // never came (not confirmed) is this one, tried again: its own event id goes again, so
         // Google refuses a second event (round 2, 5.9). Confirmed means Google answered: a
         // reminder's entry on the lead's history no longer reads as a booking (round 3, 5.2).
-        let coming: Vec<(Uuid, Option<String>, bool)> = sqlx::query_as(
-            "select m.id, m.calendar_event_id, m.confirmed_at is not null \
+        let coming: Vec<ComingRow> = sqlx::query_as(
+            "select m.id, m.calendar_event_id, m.confirmed_at is not null, m.held_at \
              from app.sales_meetings m \
              where m.person_id = $1 and m.rep_id = $2 and m.state = 'booked' and m.at > $3 \
              order by m.at, m.id",
@@ -2467,17 +2595,24 @@ async fn book_meeting(
         .bind(now)
         .fetch_all(&mut *c)
         .await?;
-        let earlier = coming.iter().find_map(|(id, ev, done)| match ev {
-            Some(ev) if !done => Some((*id, ev.clone())),
+        let earlier = coming.iter().find_map(|(id, ev, done, held)| match ev {
+            Some(ev) if !done => Some((*id, ev.clone(), *held)),
             _ => None,
         });
-        if coming.iter().any(|(_, ev, done)| *done || ev.is_none()) {
+        if coming.iter().any(|(_, ev, done, _)| *done || ev.is_none()) {
             return Ok(Pre::Refuse("already_booked"));
+        }
+        // Another press is asking Google for this booking right now: taking it up would send
+        // the same event again, and the client an "Updated invitation" (round 4, 5.3).
+        if earlier.as_ref().is_some_and(|(_, _, held)| {
+            held.is_some_and(|h| h > now - Duration::seconds(BOOKING_HOLD_SECS))
+        }) {
+            return Ok(Pre::Refuse("request_in_progress"));
         }
         let (_, my_name) = connections::me(c, me).await?;
         let zone = rep_zone(c, me).await?;
         let reserved = match earlier {
-            Some((meeting, event_id)) => {
+            Some((meeting, event_id, _)) => {
                 meetings::move_to(c, meeting, body.at, body.minutes, &attendees)
                     .await?
                     .ok_or(ApiError::NotFound)?;
@@ -2485,6 +2620,10 @@ async fn book_meeting(
                     meeting,
                     event_id,
                     earlier: true,
+                    at: body.at,
+                    minutes: body.minutes,
+                    attendees: attendees.clone(),
+                    held_at: now,
                 }
             }
             None => {
@@ -2508,9 +2647,19 @@ async fn book_meeting(
                     meeting: m.id,
                     event_id,
                     earlier: false,
+                    at: body.at,
+                    minutes: body.minutes,
+                    attendees: attendees.clone(),
+                    held_at: now,
                 }
             }
         };
+        // This press holds it until Google answers (round 4, 5.3).
+        sqlx::query("update app.sales_meetings set held_at = $2 where id = $1")
+            .bind(reserved.meeting)
+            .bind(reserved.held_at)
+            .execute(&mut *c)
+            .await?;
         Ok::<_, ApiError>(Pre::Go(Box::new(Booking {
             person,
             company,
@@ -2536,20 +2685,19 @@ async fn book_meeting(
         Pre::Refuse(code) => return Ok(refused(code)),
         Pre::Go(x) => *x,
     };
-    // A lead already in a meeting status keeps it (and its remarks, when none are given): the
-    // booking only sets the meeting's time, so the status and the calendar never disagree.
-    // Anyone else becomes MS (17 Dec).
+    // A lead already in a meeting status keeps it: the booking only sets the meeting's time, so
+    // the status and the calendar never disagree. Anyone else becomes MS (17 Dec).
     let in_meeting = person.lane == "meeting";
     let code = if in_meeting {
         person.status.clone()
     } else {
         "MS".to_string()
     };
-    let remarks = if in_meeting {
-        remarks.or_else(|| person.meeting_remarks.clone())
-    } else {
-        remarks
-    };
+    // The invitation carries only the remarks typed for it in this booking. The lead's stored
+    // "Meeting remarks" are the studio's own notes (an imported sheet's "budget tight"): they
+    // never go to the client, and a booking without remarks keeps them on the lead as they are
+    // (round 4, 5.1).
+    let stored_remarks = remarks.clone().or_else(|| person.meeting_remarks.clone());
     let token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => {
@@ -2580,24 +2728,33 @@ async fn book_meeting(
     let cal = &state.sales.google.calendar;
     let made = match cal.create(&token, &ev).await {
         Ok(m) => m,
-        // An earlier try made it and its answer was lost: bring the event to this booking (an
-        // update, not a second invitation) and read its Meet link.
+        // An earlier try made it and its answer was lost: read the event, and bring it to this
+        // booking. Only a new time, length or guest list is news to the guests; the same booking
+        // pressed again changes quietly, so the client never gets an "Updated invitation" for
+        // nothing (round 4, 5.3).
         Err(CalError::Rejected {
             status: providers::gcal::DUPLICATE_ID,
             ..
         }) => {
-            let again = match cal.update(&token, &reserved.event_id, &ev).await {
-                Ok(()) => cal.get(&token, &reserved.event_id).await,
+            let again = match cal.get(&token, &reserved.event_id).await {
+                Ok(got) => {
+                    let news = !got.same_booking(&ev);
+                    cal.update(&token, &reserved.event_id, &ev, news)
+                        .await
+                        .map(|()| got)
+                }
                 Err(e) => Err(e),
             };
             match again {
                 Ok(m) => m,
                 Err(CalError::Unauthorized) => {
+                    let_go(&state, me, &reserved).await;
                     mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
                     return Ok(refused("needs_reconnect"));
                 }
                 Err(e) => {
                     tracing::warn!(reason = %e, "meeting booking failed");
+                    let_go(&state, me, &reserved).await;
                     return Ok(unavailable());
                 }
             }
@@ -2618,7 +2775,15 @@ async fn book_meeting(
         // meetings, so it can be cancelled), and Book again takes it up with the same id.
         Err(e @ CalError::Unavailable(_)) if !e.surely_not_done() => {
             tracing::warn!(reason = %e, "meeting booking got no answer");
+            let_go(&state, me, &reserved).await;
             return Ok(unavailable());
+        }
+        // Too many requests (a 429, or a 403 for a rate limit): Google made nothing. The
+        // booking is taken back; try again in a few minutes (round 4, 5.5).
+        Err(e) if e.rate_limited() => {
+            tracing::warn!(reason = %e, "meeting booking was rate limited");
+            drop_reservation(&state, me, &reserved).await;
+            return Ok(calendar_busy());
         }
         Err(e) => {
             tracing::warn!(reason = %e, "meeting booking failed");
@@ -2688,7 +2853,7 @@ async fn book_meeting(
                 follow_up_on: None,
                 follow_up_time: None,
                 meeting_at: Some(body.at),
-                meeting_remarks: remarks.clone(),
+                meeting_remarks: stored_remarks.clone(),
                 lost_reason: None,
                 ..Default::default()
             },
@@ -2729,6 +2894,9 @@ async fn book_meeting(
     // press's reservation and event stay, for Book again or Cancel (round 3, 5.3: a failed
     // second press deleted the first's booking and cancelled the shared event).
     let (row, due) = if reserved.earlier {
+        if saved.is_err() {
+            let_go(&state, me, &reserved).await;
+        }
         saved?
     } else {
         if saved.is_err() {
@@ -2923,7 +3091,13 @@ async fn move_meeting(
                 None,
             )
         };
-        match state.sales.google.calendar.update(&token, event, &ev).await {
+        match state
+            .sales
+            .google
+            .calendar
+            .update(&token, event, &ev, true)
+            .await
+        {
             Ok(()) => sent = true,
             // Gone from the calendar (deleted there): the tool keeps its own time.
             Err(CalError::NotFound) => {}

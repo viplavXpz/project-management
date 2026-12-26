@@ -255,8 +255,9 @@ export type ShownMeeting = {
 	unconfirmed?: boolean;
 };
 
-/** What the meeting line says under a booking Google never confirmed. */
-export const NOT_CONFIRMED = "Google didn't confirm this booking: press Book again or cancel.";
+/** What the meeting line says under a booking Google never confirmed; its Book again and Cancel
+ *  meeting buttons sit beside it (round 4, 5.6: the line named a button it did not draw). */
+export const NOT_CONFIRMED = "Google didn't confirm this booking. Book it again, or cancel it.";
 
 /** The toast after a move: whether Google told everyone invited (round 3, 5.2). */
 export function movedText(m: { invitation_sent?: boolean | null } | null | undefined): string {
@@ -282,9 +283,19 @@ export function shownMeetings(
  *  an outage says the meeting was not booked. */
 export const GOOGLE_REFUSALS: Record<string, string> = {
 	calendar_refused: 'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.',
-	google_unavailable: "We couldn't confirm the booking. Press Book again; the client won't be invited twice.",
-	already_booked: 'This lead already has a meeting booked. Move it from the meeting line instead.'
+	// Round 4 (5.3): Book again with the same time sends no second invitation, and nothing at all
+	// while the first press is still on its way.
+	google_unavailable: "Google didn't answer, so the booking isn't confirmed. Press Book again with the same time; the client won't get a second invitation.",
+	// Round 4 (5.5): a rate limit, not a switched-off Calendar. Nothing was booked.
+	calendar_busy: 'Google Calendar is busy right now, so nothing was booked. Try again in a few minutes.',
+	request_in_progress: 'A booking for this lead is on its way. Wait a moment.',
+	already_booked: 'This lead already has a meeting booked. Move it from the meeting line instead.',
+	invalid_remarks: 'Keep the note for the invitation to 1,000 characters.'
 };
+
+/** The label of Book meeting's box for the invitation's note (round 4, 5.1): only what is typed
+ *  here goes to the client; the lead's own meeting remarks never do. */
+export const INVITATION_NOTE = "Remarks · goes on the client's invitation";
 
 /** Book meeting's sentences about the client's email (23 Dec: no booking without the client). */
 export const EMAIL_NEEDED = 'The invite goes to the client, so their email is needed.';
