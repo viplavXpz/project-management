@@ -903,7 +903,7 @@ if (ok && plan.note) {
 					<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 					<!-- "WhatsApp", not "WhatsApp instead": the three fit one row in the desktop card (round 4, ui #10). -->
 					<button type="button" class="btn quiet small" aria-disabled={saving || !!waWhy} aria-describedby={waWhy ? `wa-why-${person.id}` : undefined} title={waWhy || undefined} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp</button>
-					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on">Call back on…</button>
+					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on">Call back<span class="on"> on</span>…</button>
 					{#if waWhy}<span class="sr-only" id="wa-why-{person.id}">{waWhy}</span>{/if}
 				</div>
 			{/if}
@@ -1218,6 +1218,10 @@ if (ok && plan.note) {
 			flex: 1 1 100%;
 			display: grid;
 			grid-template-columns: auto auto minmax(0, 1fr);
+		}
+		/* "Call back…" on a phone: with its tick, "Call back on…" still took two lines. */
+		.others .on {
+			display: none;
 		}
 		.others .btn {
 			height: auto;
