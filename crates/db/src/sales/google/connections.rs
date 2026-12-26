@@ -25,6 +25,8 @@ pub struct ConnectionRow {
     /// row stopped there.
     pub stuck_message_id: Option<String>,
     pub stuck_count: i32,
+    /// When the first of those checks stopped there (round 5, 3.1).
+    pub stuck_since: Option<DateTime<Utc>>,
 }
 
 impl std::fmt::Debug for ConnectionRow {
@@ -48,7 +50,7 @@ pub const STATE_NEEDS_RECONNECT: &str = "needs_reconnect";
 
 const COLS: &str = "user_id, studio_id, email, scopes, refresh_token_enc, access_token_enc, \
      access_expires_at, history_id, state, last_error, connected_at, checked_at, \
-     stuck_message_id, stuck_count";
+     stuck_message_id, stuck_count, stuck_since";
 
 /// What a successful consent stores.
 pub struct NewConnection<'a> {
@@ -90,7 +92,7 @@ pub async fn upsert(conn: &mut PgConnection, c: &NewConnection<'_>) -> Result<()
            access_expires_at = excluded.access_expires_at, \
            history_id = excluded.history_id, state = 'connected', last_error = null, \
            connected_at = excluded.connected_at, checked_at = null, \
-           stuck_message_id = null, stuck_count = 0",
+           stuck_message_id = null, stuck_count = 0, stuck_since = null",
     )
     .bind(c.user.as_uuid())
     .bind(c.studio.as_uuid())
@@ -166,31 +168,46 @@ pub async fn set_checked(
     Ok(())
 }
 
+/// How long a message has stopped the check: how many checks in a row, since when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stuck {
+    pub count: i32,
+    pub since: DateTime<Utc>,
+}
+
 /// The check stopped at Gmail message `message_id` (round 4, 6.2): one more stop there, or the
-/// first at a new message. Returns how many checks in a row have now stopped at it.
+/// first at a new message (from `now`). Returns how many checks in a row have now stopped at it,
+/// and since when (round 5, 3.1: a skip needs both enough checks and enough time).
 pub async fn note_stuck(
     conn: &mut PgConnection,
     user: UserId,
     message_id: &str,
-) -> Result<i32, sqlx::Error> {
-    let n: Option<i32> = sqlx::query_scalar(
+    now: DateTime<Utc>,
+) -> Result<Stuck, sqlx::Error> {
+    let row: Option<(i32, DateTime<Utc>)> = sqlx::query_as(
         "update app.sales_google_connections set \
            stuck_count = case when stuck_message_id = $2 then stuck_count + 1 else 1 end, \
+           stuck_since = case when stuck_message_id = $2 then coalesce(stuck_since, $3) \
+                              else $3 end, \
            stuck_message_id = $2 \
-         where user_id = $1 returning stuck_count",
+         where user_id = $1 returning stuck_count, stuck_since",
     )
     .bind(user.as_uuid())
     .bind(message_id)
+    .bind(now)
     .fetch_optional(conn)
     .await?;
-    Ok(n.unwrap_or(1))
+    let (count, since) = row.unwrap_or((1, now));
+    Ok(Stuck { count, since })
 }
 
 /// The check read on past the message it was stuck at: forget it.
 pub async fn clear_stuck(conn: &mut PgConnection, user: UserId) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "update app.sales_google_connections set stuck_message_id = null, stuck_count = 0 \
-         where user_id = $1 and (stuck_message_id is not null or stuck_count <> 0)",
+        "update app.sales_google_connections \
+         set stuck_message_id = null, stuck_count = 0, stuck_since = null \
+         where user_id = $1 \
+           and (stuck_message_id is not null or stuck_count <> 0 or stuck_since is not null)",
     )
     .bind(user.as_uuid())
     .execute(conn)

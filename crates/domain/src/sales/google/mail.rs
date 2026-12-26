@@ -119,16 +119,10 @@ fn addresses_in(text: &str) -> Vec<String> {
 
 /// A notice that delivery is only late and will be tried again (Gmail's "Delivery Status
 /// Notification (Delay)": "will retry for 46 more hours"): not a bounce (round 4, 6.3). Its
-/// subject says so, or its delivery report's action is `delayed` (and none `failed`), or every
-/// status it gives is a temporary `4.x.x`.
+/// subject says so, or its delivery report's action is `delayed`, or (with no `Action:` line at
+/// all) every status it gives is a temporary `4.x.x`. Any `Action: failed` is never a delay:
+/// the server gave up, even with a temporary code such as `4.4.7` (round 5, 3.5).
 pub fn is_delay(mail: &Mail) -> bool {
-    let subject = mail.subject.to_lowercase();
-    if ["(delay)", "delayed", "not delivered yet", "will retry"]
-        .iter()
-        .any(|p| subject.contains(p))
-    {
-        return true;
-    }
     let field = |name: &str| -> Vec<String> {
         mail.delivery_status
             .lines()
@@ -141,11 +135,21 @@ pub fn is_delay(mail: &Mail) -> bool {
             .collect()
     };
     let actions = field("Action");
-    if actions.iter().any(|a| a == "delayed") && !actions.iter().any(|a| a == "failed") {
+    if actions.iter().any(|a| a == "failed") {
+        return false;
+    }
+    let subject = mail.subject.to_lowercase();
+    if ["(delay)", "delayed", "not delivered yet", "will retry"]
+        .iter()
+        .any(|p| subject.contains(p))
+    {
+        return true;
+    }
+    if actions.iter().any(|a| a == "delayed") {
         return true;
     }
     let statuses = field("Status");
-    !statuses.is_empty() && statuses.iter().all(|s| s.starts_with("4."))
+    actions.is_empty() && !statuses.is_empty() && statuses.iter().all(|s| s.starts_with("4."))
 }
 
 /// The Message-IDs (`<local@domain>`) in a header value or header text, in order, once each.
@@ -313,6 +317,40 @@ mod tests {
             is_bounce(&failed).as_deref(),
             Some("anita@brightleaf.example")
         );
+    }
+
+    /// Round 5 (3.5): a server that gave up (`Action: failed`) with a temporary status code is a
+    /// bounce, not a delay notice; a temporary code with another action line is not read alone.
+    #[test]
+    fn a_failed_action_with_a_temporary_code_is_a_bounce() {
+        let gave_up = Mail {
+            from: "postmaster@brightleaf.example".into(),
+            to: vec!["asha@xperie.nz".into()],
+            subject: "Undeliverable: Films for Brightleaf".into(),
+            is_report: true,
+            delivery_status: "Final-Recipient: rfc822; anita@brightleaf.example\n\
+                              Action: failed\nStatus: 4.4.7\n"
+                .into(),
+            failed_recipients: vec!["anita@brightleaf.example".into()],
+            ..Mail::default()
+        };
+        assert!(!is_delay(&gave_up));
+        assert_eq!(
+            is_bounce(&gave_up).as_deref(),
+            Some("anita@brightleaf.example")
+        );
+        // Even under a subject that reads like a delay, a failed action is final.
+        let odd = Mail {
+            subject: "Delivery delayed".into(),
+            ..gave_up.clone()
+        };
+        assert!(!is_delay(&odd));
+        // A temporary status with an action other than failed or delayed is not a delay.
+        let relayed = Mail {
+            delivery_status: "Action: relayed\nStatus: 4.0.0".into(),
+            ..gave_up
+        };
+        assert!(!is_delay(&relayed));
     }
 
     #[test]

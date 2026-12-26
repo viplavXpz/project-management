@@ -84,7 +84,8 @@ impl CalError {
     /// Google surely did nothing: the connection never opened, or "too many requests". Any other
     /// failure to answer may come after Google made the event.
     pub fn surely_not_done(&self) -> bool {
-        matches!(self, CalError::Unavailable(r) if r == "connect" || r.starts_with("status 429"))
+        matches!(self, CalError::Unavailable(r)
+            if r == "connect" || r.starts_with("status 429") || r.starts_with(QUOTA))
     }
 }
 
@@ -213,14 +214,21 @@ impl HttpCalendar {
     }
 }
 
+/// How [`CalError::Unavailable`] starts for the project's daily or usage limit.
+const QUOTA: &str = "quota";
+
 /// The error for one of Google's non-2xx answers. A `403` whose reason is a rate limit
-/// (`rateLimitExceeded`, `userRateLimitExceeded`, … : [`crate::gmail::rate_limited`]) is "too many
+/// (`rateLimitExceeded`, `userRateLimitExceeded`: [`crate::gmail::rate_limited`]) is "too many
 /// requests", as a `429` is: Google did nothing, so try again in a few minutes (round 4, 5.5: it
-/// read as "the Calendar API is off").
+/// read as "the Calendar API is off"). The project's daily or usage limit (`dailyLimitExceeded`,
+/// `quotaExceeded`) is its own: nothing was made, and a few minutes will not help (round 5, 3.8).
 pub fn error_for(status: u16, body: &[u8]) -> CalError {
     match status {
         401 => CalError::Unauthorized,
         404 | 410 => CalError::NotFound,
+        403 | 429 if crate::gmail::quota_reached(body) => {
+            CalError::Unavailable(format!("{QUOTA}: {}", google_reason(body)))
+        }
         403 if crate::gmail::rate_limited(body) => {
             CalError::Unavailable(format!("status 429: {}", google_reason(body)))
         }
@@ -236,6 +244,12 @@ impl CalError {
     /// Google said "too many requests" (a 429, or a 403 for a rate limit): nothing was made.
     pub fn rate_limited(&self) -> bool {
         matches!(self, CalError::Unavailable(r) if r.starts_with("status 429"))
+    }
+
+    /// Google said the project's daily or usage limit is reached: nothing was made, and trying
+    /// again in a few minutes will not help (round 5, 3.8).
+    pub fn quota_reached(&self) -> bool {
+        matches!(self, CalError::Unavailable(r) if r.starts_with(QUOTA))
     }
 }
 
@@ -658,6 +672,7 @@ mod tests {
         );
         assert!(error_for(429, b"").rate_limited());
         assert!(!error_for(503, b"").rate_limited());
+        assert!(!e.quota_reached() && !error_for(403, user).quota_reached());
         assert_eq!(error_for(401, b""), CalError::Unauthorized);
         assert_eq!(error_for(410, b""), CalError::NotFound);
     }
@@ -697,6 +712,33 @@ mod tests {
         );
         c.refuse_next(403, "rateLimitExceeded");
         assert!(c.create(t, &ev()).await.unwrap_err().rate_limited());
+    }
+
+    /// Round 5 (3.8): the project's daily or usage limit is not "busy": its own error, which
+    /// Google made nothing for, and not a rate limit to try again in a few minutes.
+    #[test]
+    fn a_daily_limit_is_not_busy() {
+        for reason in ["dailyLimitExceeded", "quotaExceeded"] {
+            for status in [403, 429] {
+                let body = format!(
+                    r#"{{"error":{{"code":{status},"errors":[{{"reason":"{reason}"}}]}}}}"#
+                );
+                let e = error_for(status, body.as_bytes());
+                assert!(e.quota_reached(), "{status} {reason}: {e:?}");
+                assert!(!e.rate_limited(), "{status} {reason}");
+                assert!(e.surely_not_done());
+            }
+        }
+        let c = FakeCalendar::new();
+        c.refuse_next(403, "quotaExceeded");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let e = rt
+            .block_on(c.create("fake-access.asha@xperie.nz.3", &ev()))
+            .unwrap_err();
+        assert!(e.quota_reached());
+        assert!(c.events().is_empty());
     }
 
     #[test]
