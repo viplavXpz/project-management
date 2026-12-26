@@ -720,7 +720,13 @@ async fn alert_refused(state: &AppState, studio: StudioId, rep: UserId, checked:
             notify::alerts::raise_in(c, Some(studio), &a, now).await?;
         }
         if unread > 0 {
-            let (_, name) = connections::me(c, rep).await?;
+            let name = db::sales::access::sales_reps(c, studio)
+                .await?
+                .into_iter()
+                .find(|r| r.user_id == rep)
+                .map(|r| r.name)
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| "One rep".into());
             let a = skipped_unread_alert(rep, &name, unread, &origin);
             notify::alerts::raise_in(c, Some(studio), &a, now).await?;
         }

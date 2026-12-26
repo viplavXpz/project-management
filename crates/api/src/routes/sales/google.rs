@@ -570,11 +570,12 @@ pub fn calendar_limit_alert() -> notify::alerts::AdminAlert {
     }
 }
 
-/// Raise [`calendar_limit_alert`] (best effort: the booking already failed).
-async fn alert_calendar_limit(state: &AppState, studio: StudioId) {
+/// Raise [`calendar_limit_alert`] in the rep's own context (best effort: the booking already
+/// failed). Raising an alert is the narrow definer function `app.notify_raise_alert`.
+async fn alert_calendar_limit(state: &AppState, me: UserId, studio: StudioId) {
     let now = state.clock.now();
     let a = calendar_limit_alert();
-    let raised = db::sales::with_system(&state.db, studio, async |c| {
+    let raised = with_user(&state.db, me, async |c| {
         notify::alerts::raise_in(c, Some(studio), &a, now).await
     })
     .await;
@@ -2927,7 +2928,7 @@ async fn book_meeting(
         Err(e) if e.quota_reached() => {
             tracing::warn!(reason = %e, "meeting booking hit google calendar's limit");
             drop_reservation(&state, me, &reserved).await;
-            alert_calendar_limit(&state, StudioId(person.studio_id)).await;
+            alert_calendar_limit(&state, me, StudioId(person.studio_id)).await;
             return Ok(calendar_limit());
         }
         // Too many requests (a 429, or a 403 for a rate limit): Google made nothing. The
