@@ -899,6 +899,12 @@
 		white-space: nowrap;
 		margin-inline-end: calc(var(--space-2) - var(--space-4));
 	}
+	/* Not while the call card stands in the header: its own row comes with the form then, so the
+	   header moves anyway, and at 1280x720 the kept room put the number on a second row and the
+	   first outcome choice under the fold (R44). */
+	:global(html[data-call-card][data-call-head]) .keep-room {
+		display: none;
+	}
 	.acts {
 		display: flex;
 		align-items: center;
