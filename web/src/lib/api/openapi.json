@@ -25533,12 +25533,17 @@
         "required": [
           "suggestions",
           "can_move",
+          "can_keep",
           "can_pause"
         ],
         "properties": {
+          "can_keep": {
+            "type": "boolean",
+            "description": "The caller may keep the dates as they are (`milestone.edit`): the studio absorbs the\ndelay and nothing reaches the client."
+          },
           "can_move": {
             "type": "boolean",
-            "description": "The caller may confirm suggestions (`date_change.request`)."
+            "description": "The caller may move the dates or ask the client to (`date_change.request`: the project's\nLead, B19)."
           },
           "can_pause": {
             "type": "boolean",

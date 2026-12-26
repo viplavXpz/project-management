@@ -1213,9 +1213,11 @@ async fn a_freelancer_reprocesses_and_deletes_files_of_her_own_jobs_only(pool: P
 }
 
 /// Audit 23 Dec, round 5, 6.1 (D2): a staff artist on a project only as a guest (to QC a draft, or
-/// for a comment passed on to them) is held to a freelancer's rules there: no brief files
-/// (`freelancer_brief`) and drafts only on a milestone they work on (`not_your_job`). The same
-/// person as a full member of the project is not. The database's rule is the same function.
+/// for a comment passed on to them) is held to a freelancer's rules there: no brief files and
+/// drafts only on a milestone they work on (`not_your_job`). Since round 6 (6.6) a guest does not
+/// hold `brief.upload` on the project at all (`db::roles::GUEST_CAPS`), so the page never offers it
+/// and a brief upload is the plain `404`. The same person as a full member of the project is not
+/// held. The database's rule is the same function.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_staff_guest_is_held_to_the_freelancers_rules(pool: PgPool) {
     let w = world(pool).await;
@@ -1251,7 +1253,7 @@ async fn a_staff_guest_is_held_to_the_freelancers_rules(pool: PgPool) {
     assert!(limited().await);
     assert_eq!(
         call(&w, Method::POST, &uploads, &gita_s, Some(brief.clone())).await,
-        refused("freelancer_brief")
+        (StatusCode::NOT_FOUND, json!({ "error": "not_found" }))
     );
     assert_eq!(
         call(
