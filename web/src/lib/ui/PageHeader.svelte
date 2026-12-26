@@ -135,5 +135,14 @@
 			max-width: 100%;
 			flex-wrap: wrap;
 		}
+		/* With no button ("side" not given, or drawing nothing for this reader), "..." alone never
+		   takes a row of its own under the meta: it stays at the right end of the title line, on the
+		   content edge (round 6, ui 8). */
+		.line:has(> .side > .more:only-child) {
+			flex-wrap: nowrap;
+		}
+		.line:has(> .side > .more:only-child) > .text {
+			flex: 1 1 0;
+		}
 	}
 </style>

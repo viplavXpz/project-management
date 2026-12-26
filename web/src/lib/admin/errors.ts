@@ -156,9 +156,9 @@ export const MESSAGES: Record<string, string> = {
 	file_purpose_mismatch:
 		'That file was uploaded for a different use (review, final files or brief), so it can’t go here.',
 	not_your_job:
-		'Freelancers upload only to their own milestones. Ask the Lead Artist to give you this milestone first.',
+		'Freelancers, and anyone on this project only for one check or comment, upload only to milestones given to them. Ask the Lead Artist to give you this milestone first.',
 	freelancer_brief:
-		'Brief files go straight to the client, so a staff member adds them. Send the file to your Lead Artist.',
+		'Brief files go straight to the client, so they come from the project’s own team, not a freelancer or someone on this project only for one check or comment. Send the file to the project’s Lead.',
 	version_frozen:
 		'This version has been shown to the client, so its files can’t change any more. Make a new version instead.',
 	slot_not_found: 'That item doesn’t belong to this milestone. Reload the page and try again.',

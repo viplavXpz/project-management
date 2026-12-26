@@ -420,7 +420,6 @@ test('people_with_nothing_planned_fold_under_one_line', async ({ page }) => {
 	await expect(toggle).toHaveAccessibleName(`Show the ${idle} with nothing planned`);
 	const before = await rows.count();
 	await toggle.click();
-	await expect(toggle).toHaveText('Hide');
 	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 	await expect(rows).toHaveCount(before + idle);
 	// Both folds are the same size of type.

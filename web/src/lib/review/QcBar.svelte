@@ -55,7 +55,8 @@
 		if (open) answering = qc.id;
 	});
 	const ended = $derived(open ? '' : endedNote(qc.state, sameCheck(qc, answering)));
-	// Round 4 (7.5): on a phone the box waits behind "Add a comment", so the draft keeps the screen.
+	// Round 4 (7.5): on a phone the box waits behind "Add comment", so the draft keeps the screen.
+	// Round 6 (ui 12): "Asked by" stays in the bar's note and the button keeps its one label, open or not.
 	let phone = $state(false);
 	let writing = $state(false);
 	onMount(() => {
@@ -84,7 +85,7 @@
 		const over = section.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
 		if (over > 0) column.scrollBy({ top: over });
 	}
-	/** After the bar has taken its new height (it gains "Asked by" as the box opens). */
+	/** After the page has taken its new height (the box opened, or a line under it came). */
 	function aboveBarSoon() {
 		requestAnimationFrame(() => requestAnimationFrame(aboveBar));
 	}
@@ -183,8 +184,7 @@
 		</div>{/if}
 	{:else if open}
 		<div class="add">
-			<button type="button" class="btn quiet" onclick={() => void write()} data-testid="qc-write">Add a comment</button>
-			<span class="by">Asked by {qc.asked_by}</span>
+			<button type="button" class="btn quiet" onclick={() => void write()} data-testid="qc-write">Add comment</button>
 		</div>
 	{/if}
 	{#if open || text.trim()}<FormMessage {message} />{/if}
@@ -192,7 +192,7 @@
 {#if open}
 	<ActionBar
 		label="Check"
-		note={shown || !phone ? `Asked by ${qc.asked_by}` : undefined}
+		note={`Asked by ${qc.asked_by}`}
 		main={{ label: 'Pass', onclick: () => void answer(true), busy: sending, testid: 'qc-pass' }}
 		second={{ label: 'Needs work', onclick: () => void answer(false), testid: 'qc-needs' }}
 		testid="qc-actions"
@@ -221,11 +221,6 @@
 		justify-content: flex-start;
 		gap: var(--space-2) var(--space-3);
 	}
-	.by {
-		font: var(--t-label);
-		font-weight: 400;
-		color: var(--text-2);
-	}
 	.look {
 		color: var(--text-strong);
 	}
@@ -239,6 +234,9 @@
 		z-index: 2;
 		min-height: var(--hit);
 		padding: 0 var(--space-2);
+	}
+	:global(aside:has(> [data-testid='qc-bar']) [data-comments-scroll] > .head:not(:has(p, .add-general, .btn.text)) + [data-testid='addresses-picker']) {
+		padding-top: 0;
 	}
 	:global(aside:has(> [data-testid='qc-bar']) [data-comments-scroll] > .head:not(:has(p, .add-general, .btn.text)) + [data-testid='addresses-picker'] h3) {
 		display: flex;

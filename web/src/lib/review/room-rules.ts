@@ -180,8 +180,9 @@ export interface Bar {
 	note: string[];
 	/** Full-size lines standing over the buttons: what a send costs, why approving waits, by when. */
 	lead?: string[];
-	/** On a phone the fixed foot keeps only this line beside the buttons (UX review 11.7):
-	 *  "2 comments · uses round 1 of 3". The rest is in the send dialog. */
+	/** On a phone the fixed foot keeps only this beside the buttons (UX review 11.7): the note, the
+	 *  same words a desktop shows (round 6, ui 14), without the lines over the buttons. The rest is
+	 *  in the send dialog. */
 	short?: string;
 	/** The one orange button. */
 	main?: BarButton;
@@ -271,7 +272,8 @@ export function roundCost(p: Cost, studio = 'the studio'): string {
 	return `Uses round ${p.round_next.number} of ${p.round_next.limit}${onStep(p)}`;
 }
 
-const lowerFirst = (t: string) => (t ? t[0].toLowerCase() + t.slice(1) : t);
+/** The note as one text, a line each (the phone's foot says what a desktop's does: round 6, ui 14). */
+const lines = (...note: string[]) => note.join('\n');
 
 export function clientBar(i: ClientBarInput): Bar {
 	const p = i.panel;
@@ -340,19 +342,19 @@ export function clientBar(i: ClientBarInput): Bar {
 			// What the send costs and by when stand over the buttons, full size.
 			const lead = [roundCostSentence(p, studio), ...(i.due ? [i.due] : [])];
 			const mine: BarButton = { ...send, label: `Send my ${count(n, 'comment')}`, name: `Send my ${count(n, 'comment')} to the studio` };
-			const short = `${count(n, 'comment')} · ${lowerFirst(roundCost(p, studio))}`;
 			const rest = leads.length ? `${nameList(leads)} ${leads.length === 1 ? 'sends' : 'send'} the rest` : 'Your client lead sends the rest';
 			// They handed over to the lead: sending stays possible, never the loud thing (S9).
-			if (p.ready.done && leads.length) return { note: [first, knows], lead, short, second: mine, menu: [] };
+			if (p.ready.done && leads.length) return { note: [first, knows], lead, short: lines(first, knows), second: mine, menu: [] };
 			// A reviewer's own thing is "I'm done"; sending their own is beside it.
-			return { note: [first, `You can send yours. ${rest}.`], lead, short, main: tell, second: mine, menu: [] };
+			const yours = `You can send yours. ${rest}.`;
+			return { note: [first, yours], lead, short: lines(first, yours), main: tell, second: mine, menu: [] };
 		}
 		// D7: Approve is always there. "Send for changes" says what it costs; beside it, approving
 		// with the comments as notes uses no round. An extra round that waits holds both back.
 		const changes: BarButton = { ...send, label: sendForChanges(p), name: `${send.label}: ${sendForChanges(p).toLowerCase()}` };
 		const notes: BarButton | undefined = approve ? { key: 'approve', label: APPROVE_WITH_NOTES } : undefined;
 		const lead = [roundCostSentence(p, studio), ...(notes ? [APPROVE_WITH_NOTES_LINE] : []), ...(i.due ? [i.due] : [])];
-		const short = `${count(n, 'comment')} · ${lowerFirst(roundCost(p, studio))}`;
+		const short = lines(first);
 		// S3: not the loudest thing while only a colleague wrote and not everything was opened.
 		const loud = i.ticked > 0 && (p.unsent.some((u) => u.mine) || i.opened);
 		return loud
@@ -684,8 +686,8 @@ export function addedByLine(author: string, loggedBy: string | null | undefined)
 }
 
 /**
- * Whether the checker's comment box shows (round 4, 7.5). On a phone it waits behind one "Add a comment"
- * button, so the draft being checked keeps the screen; words already typed always show. Once the request
+ * Whether the checker's comment box shows (round 4, 7.5). On a phone it waits behind one "Add comment"
+ * button (the same label that saves it once open: round 6, ui 12), so the draft being checked keeps the screen; words already typed always show. Once the request
  * is no longer open, only words typed before show ("What you wrote").
  */
 export function qcBoxShown(o: { phone: boolean; open: boolean; writing: boolean; text: string }): boolean {

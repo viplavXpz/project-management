@@ -58,6 +58,18 @@
 		)
 	);
 
+	/** Round 6 (7.2): a reader who does not lead the project sees no client block (B16), so the list
+	 *  says who leads it and handles the client. With nobody named, B4: Admins and Lead Artists. */
+	const leadLine = $derived(
+		leads
+			? ''
+			: lead && lead.user_id !== me
+				? `${lead.name} leads this project and handles the client.`
+				: lead
+					? ''
+					: 'An Admin or a Lead Artist leads this project and handles the client.'
+	);
+
 	const mutator = useMutator();
 	let listMessage = $state('');
 
@@ -83,6 +95,7 @@
 {#if studioPeople}
 	<section aria-labelledby="people-studio-h">
 		<h2 id="people-studio-h">Studio people on this project</h2>
+		{#if leadLine}<p data-testid="project-lead-line">{leadLine}</p>{/if}
 		{#if studioPeople.length === 0}
 			<p class="small">Nobody is assigned work here yet.</p>
 		{:else}

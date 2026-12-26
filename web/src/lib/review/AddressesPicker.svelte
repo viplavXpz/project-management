@@ -96,8 +96,10 @@
 </section>
 
 <style>
+	/* In the room the heading starts a group of its own: a group's gap above it, so it never reads as
+	   the caption of "Add a general comment" over it (round 6, ui 11). */
 	.addresses.room {
-		padding: 0 var(--space-4) var(--space-3);
+		padding: var(--space-5) var(--space-4) var(--space-3);
 		border-bottom: 1px solid var(--border);
 	}
 	.addresses h3 {

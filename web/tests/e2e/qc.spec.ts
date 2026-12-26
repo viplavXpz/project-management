@@ -263,13 +263,17 @@ test('on_a_phone_the_asks_keep_their_height_when_the_check_box_opens', async ({ 
 	// The box and its button come up above the fixed bar.
 	await expect.poll(() => under(check.page.getByTestId('qc-add'))).toBeLessThanOrEqual(0);
 	await check.page.getByTestId('qc-needs').click();
-	const why = check.page.getByText('Write what needs work first, then press Needs work.');
-	await expect(why).toBeVisible();
+	// By its place, not its words (round 6, tc 14).
+	const why = check.page.getByTestId('qc-bar').getByTestId('form-message');
+	await expect(why).toContainText('Needs work');
 	// So does the line saying what is missing.
 	await expect.poll(() => under(why)).toBeLessThanOrEqual(0);
 	// Every ask keeps its height, and the list is not clipped inside a smaller box of its own: the
 	// column scrolls as a whole.
-	expect(await heights()).toEqual(atRest);
+	// Within a pixel: rounding differs between device scales (round 6, tc 14).
+	const now = await heights();
+	expect(now).toHaveLength(atRest.length);
+	now.forEach((h, i) => expect(Math.abs(h - atRest[i])).toBeLessThanOrEqual(1));
 	const clipped = await check.page.locator('[data-comments-scroll]').evaluate((el) => el.scrollHeight - el.clientHeight);
 	expect(clipped).toBeLessThanOrEqual(1);
 	for (let i = 0; i < count; i++) {

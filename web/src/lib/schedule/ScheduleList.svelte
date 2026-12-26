@@ -2,8 +2,9 @@
 	/**
 	 * The schedule as a list (D13): on phones (below 768 px) and whenever List is chosen (handy
 	 * with a screen reader). By person or by project, then by IST week (Monday to Sunday), four
-	 * weeks at a time with Earlier and Later. Each item reads "Lighting · LUM · 3–7 Dec (5
-	 * working days) · ◆ client date 12 Dec · Double-booked" and opens the same details as a bar.
+	 * weeks at a time with Earlier and Later. Each item shows "Lighting" in strong type, then "Lumen
+	 * film · 3–7 Dec (5 working days) · Client date 12 Dec", then "Double-booked" as a pill (round
+	 * 6, ui 15), is read out as one line, and opens the same details as a bar.
 	 * No dragging here. By project each job is listed once, under its project, and says who is on it
 	 * ("Nobody" for an open one): the Unassigned group is the by-person view's alone (UI audit 24 Dec,
 	 * no. 23: a job stood twice, under its project and under Unassigned).
@@ -114,6 +115,27 @@
 		if (b.done) parts.push('Done');
 		return parts.join(', ');
 	}
+
+	/** Line 2 of an item: project · who · dates · client date (round 6, ui 15). */
+	function sub(b: BarModel): string {
+		const days = workingDays(b.start, b.end, weekdays, holidayDays);
+		const person = byProject ? who(b) : '';
+		return [
+			b.projectName,
+			...(person ? [person] : []),
+			`${formatRange(b.start, b.end)} (${days} working ${days === 1 ? 'day' : 'days'})`,
+			...(b.agreedDate ? [`Client date ${formatDay(b.agreedDate)}`] : [])
+		].join(' · ');
+	}
+
+	/** What needs a look, as pills under the dates. */
+	function flags(b: BarModel): { text: string; tone: string }[] {
+		return [
+			...(b.doubleBooked ? [{ text: 'Double-booked', tone: 'red' }] : []),
+			...(b.pendingChange ? [{ text: 'Change waiting for the client', tone: 'blue' }] : []),
+			...(b.done ? [{ text: 'Done', tone: 'green' }] : [])
+		];
+	}
 </script>
 
 <section class="list" aria-labelledby="list-heading" data-schedule-list>
@@ -146,9 +168,16 @@
 								class:double={b.doubleBooked}
 								class:done={b.done}
 								data-list-item={b.id}
+								aria-label={line(b)}
 								onclick={(e) => onopen(b, e.currentTarget)}
 							>
-								<span class="txt">{line(b)}</span>
+								<!-- The milestone, then project · dates, then what needs a look: never one run-on
+								     sentence (round 6, ui 15). Read out as one line, as before. -->
+								<span class="txt">
+									<strong class="name">{b.name}</strong>
+									<span class="sub">{sub(b)}</span>
+									{#if flags(b).length}<span class="flags">{#each flags(b) as f (f.text)}<span class="ui-pill {f.tone}"><span>{f.text}</span></span>{/each}</span>{/if}
+								</span>
 								<span class="chev" aria-hidden="true"><Icon path={CHEVRON_RIGHT} size={16} /></span>
 							</button>
 						</li>
@@ -219,6 +248,35 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
+	}
+	.txt {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		gap: 2px;
+	}
+	.name {
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.sub {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.flags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		margin-top: 2px;
+	}
+	.flags .ui-pill {
+		height: auto;
+		min-height: 22px;
+		white-space: normal;
+	}
+	.item.done .name {
+		color: var(--text-2);
 	}
 	.chev {
 		flex: none;
