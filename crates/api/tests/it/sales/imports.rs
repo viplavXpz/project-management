@@ -1916,3 +1916,188 @@ async fn a_list_past_50000_contacts_is_cut_and_the_preview_says_so(pool: PgPool)
         .await;
     assert_eq!(p["rows"], 3, "{p}");
 }
+
+/// Round 6, 5.4: asking after a reading keeps it going. Asked at +90 s, its job run at +180 s
+/// reads on (90 s since the ask); and at the edge, a job run 119 s after the last ask reads on
+/// while one run 121 s after stops as `preview_abandoned`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reading_that_is_asked_after_is_not_abandoned(pool: PgPool) {
+    let fake = FakeApollo::new()
+        .with_list("l1", "Kept list", apollo_list(150, "k"))
+        .with_list("l2", "Edge list", apollo_list(20, "e"))
+        .with_list("l3", "Left list", apollo_list(20, "f"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let later = |s: i64| {
+        l.h.clock
+            .set(l.h.clock.now() + chrono::Duration::seconds(s))
+    };
+    let (st, v) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let uri = format!(
+        "/api/sales/imports/{}/preview",
+        v["token"].as_str().unwrap()
+    );
+    later(90);
+    let (st, _) = l.get(&uri, &l.lead).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    later(90);
+    l.run_jobs().await;
+    let (st, p) = l.get(&uri, &l.lead).await;
+    assert_eq!(st, StatusCode::OK, "it read on: {p}");
+    assert_eq!(p["rows"], 150);
+
+    let (_, v) = l.start_apollo_preview(&l.lead, "l2").await;
+    let edge = format!(
+        "/api/sales/imports/{}/preview",
+        v["token"].as_str().unwrap()
+    );
+    later(119);
+    l.run_jobs().await;
+    let (st, p) = l.get(&edge, &l.lead).await;
+    assert_eq!(st, StatusCode::OK, "119 s after the ask it reads on: {p}");
+
+    let (_, v) = l.start_apollo_preview(&l.lead, "l3").await;
+    let left = format!(
+        "/api/sales/imports/{}/preview",
+        v["token"].as_str().unwrap()
+    );
+    later(121);
+    l.run_jobs().await;
+    let (st, e) = l.get(&left, &l.lead).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("preview_abandoned")),
+        "121 s after the ask it stops"
+    );
+}
+
+/// Round 6, 5.3: a reading whose job died at the runner (dead, or gone) says so on the next ask
+/// (`apollo_unavailable`) instead of "still reading" for good; a queued job keeps it reading.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reading_whose_job_died_says_so(pool: PgPool) {
+    let fake = FakeApollo::new().with_list("l1", "Dev Furniture", apollo_list(30, "d"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let (st, v) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/sales/imports/{token}/preview");
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::seconds(20));
+    let (st, _) = l.get(&uri, &l.lead).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "its job is queued: still reading");
+    // The runner gave the job up (a panic or the 5-minute cut on its last attempt).
+    sqlx::query(
+        "update app.sales_jobs set status = 'dead', attempts = 4, finished_at = now(), \
+           last_error = 'timed out after 5 minutes' \
+         where kind = 'imports.apollo_stage' and payload ->> 'job_id' = $1",
+    )
+    .bind(&token)
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    // Within 15 s of the last ask nothing is looked at; after that, the ask finds no job.
+    let (st, _) = l.get(&uri, &l.lead).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::seconds(20));
+    let (st, e) = l.get(&uri, &l.lead).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("apollo_unavailable"))
+    );
+    let (st, _) = l.start(&token, "Dev Furniture", false).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("contacts:")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+/// Round 6, 5.3: on a reading's last attempt the job arms a guard; dropped armed (the run
+/// panicked, or the runner cut it off), the preview fails at once. Disarmed, nothing changes.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reading_cut_off_on_its_last_attempt_says_so(pool: PgPool) {
+    use api::sales_jobs::imports::FailIfDropped;
+    let fake = FakeApollo::new()
+        .with_list("l1", "Dev Furniture", apollo_list(30, "c"))
+        .with_list("l2", "Other list", apollo_list(30, "o"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let (_, a) = l.start_apollo_preview(&l.lead, "l1").await;
+    let (_, b) = l.start_apollo_preview(&l.lead, "l2").await;
+    let cut = Uuid::parse_str(a["token"].as_str().unwrap()).unwrap();
+    let kept = Uuid::parse_str(b["token"].as_str().unwrap()).unwrap();
+    FailIfDropped::new(&l.h.state, l.h.studio.id, kept).disarm();
+    drop(FailIfDropped::new(&l.h.state, l.h.studio.id, cut));
+    // The guard fails it on a task of its own.
+    let error = format!(
+        "select count(*) from app.sales_import_jobs where id = '{cut}' \
+         and options -> 'apollo_stage' ->> 'error' = 'apollo_unavailable' \
+         and options -> 'apollo_stage' ->> 'staging' = 'false'"
+    );
+    for _ in 0..100 {
+        if l.count(&error).await == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (st, e) = l
+        .get(&format!("/api/sales/imports/{cut}/preview"), &l.lead)
+        .await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("apollo_unavailable"))
+    );
+    let (st, _) = l
+        .get(&format!("/api/sales/imports/{kept}/preview"), &l.lead)
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "disarmed: still reading");
+    // A ready preview is never failed by a late guard.
+    l.run_jobs().await;
+    drop(FailIfDropped::new(&l.h.state, l.h.studio.id, kept));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let (st, p) = l
+        .get(&format!("/api/sales/imports/{kept}/preview"), &l.lead)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+}
+
+/// Round 6, 5.6: one stray cell far to the right of a sheet (column XFD) is not read, so the row
+/// is staged a few cells long; a header row wider than 200 columns is refused.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_far_right_cell_is_not_read_and_a_wide_header_is_refused(pool: PgPool) {
+    let l = setup(pool).await;
+    let (st, p) = l
+        .upload(&l.lead, "far_cell.xlsx", fixture("far_cell.xlsx"))
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["rows"], 1);
+    assert_eq!(p["columns"].as_array().map(Vec::len), Some(3), "{p}");
+    let token = p["token"].as_str().unwrap();
+    assert_eq!(
+        l.count(&format!(
+            "select max(jsonb_array_length(data -> 'cells')) from app.sales_import_rows \
+             where job_id = '{token}'"
+        ))
+        .await,
+        3
+    );
+    let (st, e) = l
+        .upload(&l.lead, "wide_header.xlsx", fixture("wide_header.xlsx"))
+        .await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("too_many_columns"))
+    );
+    assert_eq!(
+        l.count("select count(*) from app.sales_import_jobs").await,
+        1,
+        "nothing stays behind from the refused file"
+    );
+}

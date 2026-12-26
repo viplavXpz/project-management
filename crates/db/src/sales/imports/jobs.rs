@@ -187,6 +187,27 @@ pub async fn live_apollo_preview(
     .await
 }
 
+/// Whether a job of `kind` that reads the preview `id` is still queued or running (round 6,
+/// 5.3): a reading whose job died at the runner (a panic, a timeout, a killed process on its last
+/// attempt) has none, and would otherwise say "still reading" for good. In the sales system
+/// context (`app.sales_jobs` is read there). Each run queues the next before it ends, so a live
+/// reading always has one.
+pub async fn stage_job_pending(
+    conn: &mut PgConnection,
+    kind: &str,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_jobs \
+           where kind = $1 and (status = 'queued' or status = 'running') \
+             and payload ->> 'job_id' = $2::text)",
+    )
+    .bind(kind)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
 /// The newest imports (staged previews that were never started are left out).
 pub async fn recent(conn: &mut PgConnection, limit: i64) -> Result<Vec<ImportJob>, sqlx::Error> {
     sqlx::query_as(&format!(

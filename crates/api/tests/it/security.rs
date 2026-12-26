@@ -514,3 +514,35 @@ async fn cross_site_head_to_a_writing_get_refused(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::OK);
 }
+
+/// Round 6, 5.5: an Apollo list's preview remembers each ask (it keeps the reading going, and
+/// fails one whose job died), so another site may not start it, by GET or HEAD.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cross_site_ask_for_an_apollo_preview_refused(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = db::sales::testing::world_in(&h.studio, &mut c, h.roles)
+        .await
+        .unwrap();
+    drop(c);
+    let lead = h.session_for(w.lead).await;
+    let uri = format!("/api/sales/imports/{}/preview", Uuid::now_v7());
+    let ask = |method: &str, site: &str| {
+        Request::builder()
+            .method(method)
+            .uri(&uri)
+            .header(header::COOKIE, format!("xp_session={lead}"))
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap()
+    };
+    for method in ["GET", "HEAD"] {
+        for site in ["cross-site", "same-site"] {
+            let res = h.send(ask(method, site)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {site}");
+        }
+    }
+    // The page's own ask reaches the handler (no such preview here).
+    let res = h.send(ask("GET", "same-origin")).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
