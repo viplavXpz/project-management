@@ -129,7 +129,7 @@
 	 *  no. 1: about 190 px for "New lead" while names were cut at 1366). */
 	const contentMin = (id: string, items: PersonRow[], measure?: (text: string) => number) =>
 		id === 'status' ? statusFitWidth(items.map(statusLabelOf), items.some((r) => isLate(r, today())), measure) : undefined;
-	const screen = usePhone();
+	const viewport = usePhone();
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
@@ -629,7 +629,7 @@
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}
 	onundo={undoBulk}
-	extra={canImport && !preview && !legacy && !allMatching && !(screen.phone && data.apolloSetUp === false) ? apolloFetch : undefined}
+	extra={canImport && !preview && !legacy && !allMatching && !(viewport.phone && data.apolloSetUp === false) ? apolloFetch : undefined}
 />
 {#snippet apolloFetch()}
 	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />

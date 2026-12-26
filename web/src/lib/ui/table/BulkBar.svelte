@@ -264,5 +264,13 @@
 		.narrow {
 			display: inline;
 		}
+		/* Status, Next action, Rep and List side by side on one row (round 4, ui no. 3: Rep pushed
+		   List onto a third). */
+		.bulk {
+			column-gap: var(--space-1);
+		}
+		.bulk .btn.quiet:not(.icon) {
+			padding-inline: 10px;
+		}
 	}
 </style>

@@ -303,9 +303,9 @@
 			if (h.toastId === null || up.has(h.toastId)) continue;
 			const gone = Date.now() - h.at;
 			h.toastId = null;
-			if (gone >= HOLD_MS - 50) void sendWont(id);
+			if (gone >= HOLD_MS - 50 && !h.paused) void sendWont(id);
 			else {
-				h.left = HOLD_MS - gone;
+				h.left = Math.max(1000, HOLD_MS - gone);
 				runHold(id);
 			}
 		}

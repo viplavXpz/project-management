@@ -655,6 +655,18 @@
 
 	// ---- The view ------------------------------------------------------------------------------
 	const sort = $derived(view.sort);
+	// A heading too tight for its label and its small menu side by side (`headerMin` gives the menu
+	// no room of its own: round 4, ui no. 1) is marked `data-tight`: its menu then comes over the
+	// label's end on hover, on focus or while open, and is not drawn otherwise (CSS below). The mark
+	// is put on the heading's own element, which HeadCell draws.
+	let headrow = $state<HTMLElement>();
+	const tightIds = $derived(
+		new Set(shown.filter((s) => s.width < headerMin(s.def.label, measure) + 32 + (sort?.column === s.def.id ? 20 : 0)).map((s) => s.def.id))
+	);
+	$effect(() => {
+		const ids = tightIds;
+		headrow?.querySelectorAll<HTMLElement>('[role="columnheader"][data-col]').forEach((h) => h.toggleAttribute('data-tight', ids.has(h.dataset.col ?? '')));
+	});
 	const sortItems = $derived.by<import('../types').MenuEntry[]>(() => {
 		const shownNow = shownIds(columns, view.columns.map((x) => x.id));
 		const out: import('../types').MenuEntry[] = columns
@@ -811,7 +823,7 @@
 			{onkeydown}
 		>
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<div class="headrow" role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
+			<div class="headrow" bind:this={headrow} role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
 				{#if selectable}
 					<div class="tickhead" role="columnheader">
 						<input
@@ -1009,25 +1021,24 @@
 		background: var(--bg);
 	}
 	/* Headings keep one line: a column is never narrower than its label (fit.ts \`headerMin\`; round
-	   3, ui no. 4: two-line headings read as "Job / title"). The label keeps its whole width; the
-	   small menu after it gives way when the heading is tight (it has no room of its own in
-	   \`headerMin\`: round 4, ui no. 1), and comes back over the label's end on hover, on focus or
-	   while it is open. Where there is room it shows as always. */
-	.headrow :global(.head > .label) {
-		min-width: max-content;
+	   3, ui no. 4: two-line headings read as "Job / title"). Where a heading is tight
+	   (\`data-tight\`, above) its small menu leaves the line: the label stays whole, and the menu
+	   comes over the label's end on hover, on focus or while it is open (round 4, ui no. 1). Never
+	   half a chevron. Where there is room the menu shows as always. */
+	.headrow :global(.head[data-tight] > .menu-btn) {
+		position: absolute;
+		inset-inline-end: 24px;
+		top: 50%;
+		transform: translateY(-50%);
+		opacity: 0;
+		background: var(--bg);
 	}
-	.headrow :global(.head > .menu-btn) {
-		flex: 0 1 28px;
-		min-width: 0;
-		overflow: hidden;
+	.headrow :global(.head[data-tight]:is(:hover, :focus-within) > .menu-btn),
+	.headrow :global(.head[data-tight] > .menu-btn[data-state='open']) {
+		opacity: 1;
 	}
-	.headrow :global(.head:is(:hover, :focus-within):has(> .menu-btn) > .label),
-	.headrow :global(.head:has(> .menu-btn[data-state='open']) > .label) {
-		min-width: 0;
-	}
-	.headrow :global(.head:is(:hover, :focus-within) > .menu-btn),
-	.headrow :global(.head > .menu-btn[data-state='open']) {
-		flex-shrink: 0;
+	.headrow :global(.head[data-tight] > .menu-btn:is(:hover, [data-state='open'])) {
+		background: var(--surface-3);
 	}
 	.tickhead,
 	.tick {
