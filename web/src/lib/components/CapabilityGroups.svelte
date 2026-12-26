@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { capHelp } from '$lib/admin/cap-help';
+	import { LEAD_CAPS, LEAD_NOTE, capHelp } from '$lib/admin/cap-help';
 	import type { components } from '$lib/api/schema';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CHEVRON_DOWN, CHEVRON_RIGHT } from '$lib/ui/icons';
@@ -41,6 +41,7 @@
 </script>
 
 <div class="groups" class:fixed>
+	{#if groups.some((g) => g.caps.some((c) => LEAD_CAPS.includes(c.key)))}<p class="lead-note" data-testid="lead-note">{LEAD_NOTE}</p>{/if}
 	{#each groups as group (group.group)}
 		<fieldset>
 			<legend>
@@ -72,6 +73,14 @@
 </div>
 
 <style>
+	/* The whole row, above the groups. */
+	.lead-note {
+		grid-column: 1 / -1;
+		margin: 0 0 var(--space-2);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
 	/* UX 4.3: a fixed role's boxes look as they are: ticked and not changeable. */
 	.fixed .cap {
 		cursor: default;
