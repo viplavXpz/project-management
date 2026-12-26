@@ -245,11 +245,11 @@ pub async fn sales_status(
         .fetch_optional(&mut *conn)
         .await?;
         // Meta's 131050: they stopped marketing messages from us. Opted out as B14 (B18).
-        if status == "failed" && stopped_marketing(error_code) {
-            if let Some((message, person, _)) = row {
-                opt_out_stopped_marketing(conn, studio, SalesPersonId(person), message, now)
-                    .await?;
-            }
+        if status == "failed"
+            && stopped_marketing(error_code)
+            && let Some((message, person, _)) = row
+        {
+            opt_out_stopped_marketing(conn, studio, SalesPersonId(person), message, now).await?;
         }
         if let Some((_, person, Some(owner))) = row {
             live::hint_user(
