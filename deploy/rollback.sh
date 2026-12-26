@@ -6,8 +6,9 @@
 #                                   in the registry)
 #
 # Shares that still wait for their 5 minutes are ended and listed (lib/shares.sh).
-# At the end it runs the data fixes of deploy/sql again (the bulk-status retag and the meeting
-# confirmations), as release.sh does: the older api writes again without them. A failure warns.
+# At the end it runs the data fixes of deploy/sql again (the bulk-status retag, the meeting
+# confirmations and B20's never-reached Call backs), as release.sh does: the older api writes
+# again without them. A failure warns.
 # Over migration 0128 (pauses and moved dates) the history rows the older release cannot read are set
 # aside first, or every client on those projects would get an error; the next release forward puts
 # them back (lib/delay-history.sh; deploy/backup/README.md, section 3).
@@ -166,6 +167,12 @@ run_backfill() {
 }
 run_backfill retag-bulk retag-bulk-entries.sql "the bulk status changes made during the rollback are not tagged yet and count as calls."
 run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during the rollback are not confirmed yet: their reminders stop and Move refuses them."
+# Round 7, 7.2: the older api's "Call back on…" still makes a never-reached lead a Call back (B20).
+# This catches the ones made during the deploy; the ones it makes while it serves wait for the next
+# release, which runs the same file.
+run_backfill b20-call-backs b20-call-backs.sql "the never-reached leads the old api made Call backs are not back at No response yet: they never park."
+# MERGE (B22, area 1): on a yes, add the meeting-scheduled.sql helper here (task
+# meeting-scheduled), as in release.sh; on a no, delete this comment.
 # previous= is what ran before the target was released, so a second rollback goes further back.
 target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"

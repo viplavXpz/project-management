@@ -1112,7 +1112,11 @@ case_backfill_files_and_guards() {
 	local name=data_fixes_exist_and_skip_an_unmigrated_database f files script guard update
 	files="$(grep -ho 'run_backfill [a-z-]* [a-z-]*\.sql' "$deploy_src/release.sh" "$deploy_src/rollback.sh" | awk '{print $3}' | sort -u)"
 	[[ -n "$files" ]] || { fail $name "no run_backfill lines found"; return; }
+	# MERGE (round 7): another area's branch adds b20-call-backs.sql (item 2.3); the scripts warn
+	# while it is missing. Empty this list once that branch is in.
+	local pending=" b20-call-backs.sql "
 	for f in $files; do
+		if [[ ! -f "$deploy_src/sql/$f" && "$pending" == *" $f "* ]]; then continue; fi
 		[[ -f "$deploy_src/sql/$f" ]] || { fail $name "deploy/sql/$f is run by the release but missing"; return; }
 		# Plain SQL: the api tests run these files with sqlx, which knows no psql meta-commands.
 		if grep -q '^[[:space:]]*\\' "$deploy_src/sql/$f"; then fail $name "$f uses a psql meta-command"; return; fi
@@ -1234,6 +1238,88 @@ case_server_lost_log() {
 	pass $name
 }
 
+# --- round 7, 7.2: B20's move runs again once the new api serves, and after a rollback -----------
+case_b20_call_backs() {
+	local d name=release_and_rollback_run_the_b20_fix_again api b20 web
+	d="$(new_dir)"
+	# The file is another area's (item 2.3); a stand-in where it is not on this branch yet.
+	[[ -f "$d/sql/b20-call-backs.sql" ]] || echo "select 1;" >"$d/sql/b20-call-backs.sql"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	b20="$(line_of 'task=b20-call-backs')"
+	web="$(line_of 'up -d --no-deps web')"
+	((api > 0 && b20 > api && web > b20)) || { fail $name "release: api $api, b20 $b20, web $web"; return; }
+	# It fails: the release stands, loudly, with the command to run by hand.
+	d="$(new_dir)"
+	[[ -f "$d/sql/b20-call-backs.sql" ]] || echo "select 1;" >"$d/sql/b20-call-backs.sql"
+	FAKE_FAIL="task=b20-call-backs" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed B20 fix failed the release: $out"; return; }
+	grep -qF "WARNING: the never-reached leads the old api made Call backs" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -qF "deploy/sql/b20-call-backs.sql" <<<"$out" || { fail $name "no command to run by hand: $out"; return; }
+	grep -q " tag=abc123 .*action=release$" "$d/releases.log" || { fail $name "release not recorded"; return; }
+	# The rollback runs it too, with the target in effect.
+	d="$(new_dir)"
+	[[ -f "$d/sql/b20-call-backs.sql" ]] || echo "select 1;" >"$d/sql/b20-call-backs.sql"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	b20="$(line_of 'task=b20-call-backs')"
+	((api > 0 && b20 > api)) || { fail $name "rollback: api $api, b20 $b20"; return; }
+	grep -F 'task=b20-call-backs' <<<"$log" | grep -q "tag=aaa111" || { fail $name "rollback: not run with the target in effect: $log"; return; }
+	pass $name
+}
+
+# --- round 7, 7.3: a release run again after one that stopped keeps every pre-release dump --------
+case_rerun_keeps_dumps() {
+	local d name=rerun_of_a_stopped_release_prunes_no_dump
+	# A first release (empty log) and one after a finished release: the usual pruning dump.
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	grep -qx "backup.sh --local-only" <<<"$log" || { fail $name "first release: $(grep '^backup.sh' <<<"$log")"; return; }
+	d="$(new_dir)"
+	echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release" >"$d/releases.log"
+	run_in "$d" release.sh abc123
+	grep -qx "backup.sh --local-only" <<<"$log" || { fail $name "after a finished release: $(grep '^backup.sh' <<<"$log")"; return; }
+	# The migration failed: the log ends `release-started`. The run again prunes nothing.
+	d="$(new_dir)"
+	echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release" >"$d/releases.log"
+	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "a failed migration did not fail the release"; return; }
+	tail -n 1 "$d/releases.log" | grep -q "action=release-started$" || { fail $name "last line: $(tail -n 1 "$d/releases.log")"; return; }
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "the run again failed: $out"; return; }
+	grep -qx "backup.sh --local-only --no-prune" <<<"$log" || { fail $name "run again: $(grep '^backup.sh' <<<"$log")"; return; }
+	# Once it succeeded, the next release prunes again.
+	run_in "$d" release.sh def456
+	grep -qx "backup.sh --local-only" <<<"$log" || { fail $name "after the run again succeeded: $(grep '^backup.sh' <<<"$log")"; return; }
+	# backup.sh itself: --no-prune keeps every local dump; without it the three newest stay.
+	d="$(new_dir)"
+	mkdir -p "$d/backup/local"
+	local i
+	for i in 1 2 3 4; do
+		: >"$d/backup/local/xperienz-2026120${i}T000000Z.dump"
+		touch -d "2026-12-0${i} 00:00:00" "$d/backup/local/xperienz-2026120${i}T000000Z.dump"
+	done
+	run_in "$d" backup/real-backup.sh --local-only --no-prune
+	((status == 0)) || { fail $name "backup.sh --local-only --no-prune failed: $out"; return; }
+	[[ -f "$d/backup/local/xperienz-20261201T000000Z.dump" ]] || { fail $name "--no-prune removed the oldest dump"; return; }
+	(($(ls -1 "$d/backup/local"/xperienz-*.dump | wc -l) == 5)) || { fail $name "--no-prune: $(ls -1 "$d/backup/local")"; return; }
+	run_in "$d" backup/real-backup.sh --local-only
+	((status == 0)) || { fail $name "backup.sh --local-only failed: $out"; return; }
+	(($(ls -1 "$d/backup/local"/xperienz-*.dump | wc -l) == 3)) || { fail $name "--local-only kept: $(ls -1 "$d/backup/local")"; return; }
+	[[ ! -f "$d/backup/local/xperienz-20261201T000000Z.dump" ]] || { fail $name "--local-only kept the oldest dump"; return; }
+	# The nightly upload never skips pruning.
+	run_in "$d" backup/real-backup.sh --no-prune
+	((status == 64)) || { fail $name "--no-prune without --local-only: exit $status"; return; }
+	pass $name
+}
+
 case_delay_history
 case_delay_history_back
 case_notifier_first
@@ -1278,6 +1364,8 @@ case_rollback_not_done
 case_rollback_not_done_after_failed_release
 case_rollback_not_done_held_after_failed_release
 case_server_lost_log
+case_b20_call_backs
+case_rerun_keeps_dumps
 
 echo "release-selftest: $passes passed, $fails failed"
 ((fails == 0))
