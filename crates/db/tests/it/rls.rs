@@ -1192,6 +1192,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
+        // Round 5 of the 23 Dec audit (0142, 6.1): a freelancer, or a guest on the project, is
+        // held to the freelancer's own jobs and no brief files.
+        "current_user_limited_on",
         // 0142 (audit D14): who reads every company and every client person's contacts.
         "current_user_lists_companies",
         "current_user_sees_client_contacts",

@@ -1211,3 +1211,77 @@ async fn a_freelancer_reprocesses_and_deletes_files_of_her_own_jobs_only(pool: P
     let res = w.h.call(Method::DELETE, &delete, Some(&fay_s), None).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 }
+
+/// Audit 23 Dec, round 5, 6.1 (D2): a staff artist on a project only as a guest (to QC a draft, or
+/// for a comment passed on to them) is held to a freelancer's rules there: no brief files
+/// (`freelancer_brief`) and drafts only on a milestone they work on (`not_your_job`). The same
+/// person as a full member of the project is not. The database's rule is the same function.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_staff_guest_is_held_to_the_freelancers_rules(pool: PgPool) {
+    let w = world(pool).await;
+    let gita =
+        w.h.studio
+            .staff("Gita", "gita@xperie.nz", w.h.roles.artist)
+            .await
+            .unwrap();
+    sqlx::query(
+        "insert into app.project_members (project_id, user_id, studio_id, role_id, status, guest) \
+         values ($1, $2, $3, null, 'active', true)",
+    )
+    .bind(w.p1.as_uuid())
+    .bind(gita.as_uuid())
+    .bind(w.h.studio.id.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let gita_s = w.h.session_for(gita).await;
+    let uploads = format!("/api/projects/{}/uploads", w.p1);
+    let brief = json!({ "purpose": "brief", "filename": "brand-guide.pdf", "size": 1000 });
+    let draft = json!({ "milestone_id": w.review, "kind": "review" });
+    let limited = async || -> bool {
+        db::tx::with_user(&w.h.db.app, gita, async |c| {
+            sqlx::query_scalar("select app.current_user_limited_on($1)")
+                .bind(w.p1.as_uuid())
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    assert!(limited().await);
+    assert_eq!(
+        call(&w, Method::POST, &uploads, &gita_s, Some(brief.clone())).await,
+        refused("freelancer_brief")
+    );
+    assert_eq!(
+        call(
+            &w,
+            Method::POST,
+            &versions_uri(w.p1),
+            &gita_s,
+            Some(draft.clone())
+        )
+        .await,
+        refused("not_your_job")
+    );
+    let made: i64 = sqlx::query_scalar("select count(*) from app.versions")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(made, 0);
+
+    // A full member of the project: a staff artist's rights.
+    sqlx::query(
+        "update app.project_members set guest = false where project_id = $1 and user_id = $2",
+    )
+    .bind(w.p1.as_uuid())
+    .bind(gita.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert!(!limited().await);
+    let (status, body) = call(&w, Method::POST, &uploads, &gita_s, Some(brief)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = call(&w, Method::POST, &versions_uri(w.p1), &gita_s, Some(draft)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}

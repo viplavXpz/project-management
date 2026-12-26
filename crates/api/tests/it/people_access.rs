@@ -1446,6 +1446,215 @@ async fn a_waiting_share_alone_does_not_keep_someone_on(pool: PgPool) {
     );
 }
 
+/// A studio comment by `by` on a new draft of `milestone`, given to `to` and left at `status`.
+async fn comment_given_to(
+    h: &Harness,
+    by: UserId,
+    (project, milestone): (ProjectId, MilestoneId),
+    to: UserId,
+    status: &str,
+) -> uuid::Uuid {
+    let file = h
+        .studio
+        .file(db::testing::NewFile::ready(
+            project, "review", "hero.mp4", by,
+        ))
+        .await
+        .unwrap();
+    let slot = h.studio.slot(milestone, 0, "Hero", by).await.unwrap();
+    let v = h
+        .studio
+        .version(NewVersion {
+            items: &[(slot, file)],
+            ..NewVersion::internal(milestone, 9, by)
+        })
+        .await
+        .unwrap();
+    let item: uuid::Uuid =
+        sqlx::query_scalar("select id from app.version_items where version_id = $1")
+            .bind(v)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let comment = h
+        .studio
+        .comment(db::testing::NewComment {
+            side: "studio",
+            status: "open",
+            body: "Fix the cap",
+            ..db::testing::NewComment::draft(item, by)
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, \
+         assigned_by, assigned_at) select id, studio_id, project_id, $2, $3, now() \
+         from app.comments where id = $1",
+    )
+    .bind(comment)
+    .bind(to.as_uuid())
+    .bind(by.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("update app.comments set status = $2 where id = $1")
+        .bind(comment)
+        .bind(status)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    comment
+}
+
+/// Audit 23 Dec, round 5, 6.3: deleting a milestone takes off the project whoever had only that
+/// work there, and with them the comments still given to them (here a resolved one), as taking
+/// someone off by hand does: one `comment.unassigned` audit row, reason `left_project`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_milestone_delete_takes_the_closed_comments_of_whoever_goes(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
+    h.studio.assign(w.p1, omar).await.unwrap();
+    let extra = h
+        .studio
+        .milestone(
+            w.p1,
+            2,
+            "Extra",
+            MilestoneKind::Internal,
+            day(2026, 12, 21),
+            day(2026, 12, 22),
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+         values ($1, $2, $3, $4)",
+    )
+    .bind(extra.as_uuid())
+    .bind(omar.as_uuid())
+    .bind(h.studio.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let comment = comment_given_to(h, w.asha, (w.p1, wk.review), omar, "resolved").await;
+    let (status, body) = call(
+        h,
+        Method::DELETE,
+        &format!(
+            "/api/projects/{}/milestones/{extra}?accept_access_ends=true",
+            w.p1
+        ),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(membership(h, w.p1, omar).await, ("removed".into(), false));
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.comment_assignments where assignee_id = '{omar}'")
+        )
+        .await,
+        0
+    );
+    let unassigned: Vec<(uuid::Uuid, Value)> = sqlx::query_as(
+        "select target_id, data from app.audit_events where action = 'comment.unassigned'",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        unassigned,
+        vec![(
+            comment,
+            json!({ "project": w.p1, "before": { "assignee": omar }, "after": { "assignee": null }, "reason": "left_project" })
+        )]
+    );
+}
+
+/// Audit 23 Dec, round 5, 6.5: `app.keeps_as_guest` and `app.guest_is_spent` count a waiting share
+/// differently, on purpose. Arjun's last work goes while a fix given to him is open and his own
+/// share waits: he stays as a guest for the fix. Once the fix is resolved he still stays, because
+/// his share waits out its hold; when it is gone he is let go.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_whose_share_waits_stays_until_the_hold_ends(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    let comment = comment_given_to(h, w.asha, (w.p1, wk.review), wk.arjun, "open").await;
+    let v = draft(h, wk.review, wk.arjun).await;
+    sqlx::query(
+        "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+         asked_by, asked_at, due_at) \
+         select id, studio_id, project_id, milestone_id, $2, $3, $3 from app.versions \
+         where id = $1",
+    )
+    .bind(v)
+    .bind(wk.arjun.as_uuid())
+    .bind(domain::clock::Clock::now(&*h.clock))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let project = format!("/api/projects/{}", w.p1);
+    let (status, body) = call(
+        h,
+        Method::PUT,
+        &format!("{project}/milestones/{}/assignees", wk.review),
+        &w.asha_s,
+        Some(json!({"user_ids": []})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let task: uuid::Uuid =
+        sqlx::query_scalar("select id from app.tasks where assignee_user_id = $1")
+            .bind(wk.arjun.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let (status, body) = call(
+        h,
+        Method::PATCH,
+        &format!("{project}/milestones/{}/tasks/{task}", wk.other),
+        &w.asha_s,
+        Some(json!({"assignee_user_id": null, "accept_access_ends": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(membership(h, w.p1, wk.arjun).await, ("active".into(), true));
+
+    let spent = async || -> i32 {
+        sqlx::query_scalar("select app.release_spent_guests(now())")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+    };
+    sqlx::query("update app.comments set status = 'resolved' where id = $1")
+        .bind(comment)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(spent().await, 0, "the share still waits");
+    assert_eq!(membership(h, w.p1, wk.arjun).await, ("active".into(), true));
+    sqlx::query("delete from app.pending_shares where version_id = $1")
+        .bind(v)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(spent().await, 1, "nothing keeps him now");
+    assert_eq!(
+        membership(h, w.p1, wk.arjun).await,
+        ("removed".into(), true)
+    );
+}
+
 /// Audit 23 Dec, round 3, 3.4: setting the contact and taking the creator or contact off the
 /// project follow one rule: the project's `version.share` or `users.manage` (migration 0145's).
 /// A role reaching every project without either does neither.

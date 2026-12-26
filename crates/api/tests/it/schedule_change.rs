@@ -606,6 +606,73 @@ async fn reassigning_answers_who_lost_access(pool: PgPool) {
     assert_eq!(res["released"], json!([{ "id": arjun, "name": "Arjun" }]));
 }
 
+/// Audit 23 Dec, round 5, 6.2: the Schedule asks the question release answers
+/// (`app.keeps_as_guest`). A share Arjun pressed and that still waits does not keep him on the
+/// project (round 4, 7.2), so moving his last work to Meera asks for `removes_access` first.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_waiting_share_does_not_skip_the_access_question(pool: PgPool) {
+    let w = world(pool).await;
+    let s = w.h.studio.clone();
+    let arjun = s
+        .staff("Arjun", "arjun@xperie.nz", w.h.roles.artist)
+        .await
+        .unwrap();
+    let meera = s
+        .staff("Meera", "meera@xperie.nz", w.h.roles.artist)
+        .await
+        .unwrap();
+    sqlx::query("update app.tasks set assignee_user_id = $2 where id = $1")
+        .bind(w.task.as_uuid())
+        .bind(arjun.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    s.assign(w.alpha, arjun).await.unwrap();
+    // Arjun's draft on a review milestone of Alpha waits out its hold.
+    let look = s
+        .milestone(
+            w.alpha,
+            2,
+            "Look",
+            MilestoneKind::Review,
+            d(12, 21),
+            d(12, 22),
+        )
+        .await
+        .unwrap();
+    let v = s
+        .version(db::testing::NewVersion::internal(look, 1, arjun))
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+         asked_by, asked_at, due_at) \
+         select id, studio_id, project_id, milestone_id, $2, $3, $3 from app.versions \
+         where id = $1",
+    )
+    .bind(v)
+    .bind(arjun.as_uuid())
+    .bind(w.h.clock.now())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let session = w.h.session_for(w.lead).await;
+    let body = json!({
+        "item": { "kind": "task", "id": w.task },
+        "assignee": { "from": arjun, "to": meera },
+        "expected": { "start": "2026-12-14", "end": "2026-12-15", "assignees": [arjun] },
+        "accept": [],
+    });
+    let (status, res) = post(&w, &session, w.alpha, body).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["status"], "needs_consent", "{res}");
+    assert_eq!(res["needs"], json!(["removes_access"]));
+    assert_eq!(
+        res["removes_access"],
+        json!({ "id": arjun, "name": "Arjun" })
+    );
+}
+
 /// Gate S-6: changing a task's assignee from the schedule needs `task.edit` too, as on the
 /// project page; the read says so in `can_assign`.
 #[sqlx::test(migrator = "db::MIGRATOR")]
