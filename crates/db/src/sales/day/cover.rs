@@ -231,7 +231,8 @@ pub struct HandedOver {
 
 /// Give `from`'s whole book to `to`, evenly, each lead only to a taker of its market: the sales
 /// manager or an Admin takes any lead, an SDR their market's, an SDR with no market yet none.
-/// Audited. `dry_run`: nothing is written, the answer says what would happen (with nobody in
+/// A parked lead starts afresh with its new rep, as after any move by the sales manager
+/// ([`people::unpark_moved`], round 5, 1.6). Audited. `dry_run`: nothing is written, the answer says what would happen (with nobody in
 /// `to`, every market `from` holds leads in, as kept).
 pub async fn hand_over(
     conn: &mut PgConnection,
@@ -250,6 +251,7 @@ pub async fn hand_over(
     .await?;
     let mut got: Vec<(UserId, u32)> = to.iter().map(|(t, _)| (*t, 0)).collect();
     let mut kept: Vec<(Market, u32)> = Vec::new();
+    let mut moved: Vec<Uuid> = Vec::new();
     for m in Market::ALL {
         let people: Vec<Uuid> = rows
             .iter()
@@ -280,11 +282,15 @@ pub async fn hand_over(
                 now,
             )
             .await?;
+            if to[i].0 != from {
+                moved.push(*person);
+            }
         }
     }
     if dry_run {
         return Ok(HandedOver { got, kept });
     }
+    people::unpark_moved(conn, &moved, now).await?;
     audit::record(
         conn,
         AuditEntry {

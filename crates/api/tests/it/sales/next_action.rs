@@ -269,7 +269,7 @@ async fn a_bulk_close_clears_next_actions_and_a_bulk_status_keeps_them(pool: PgP
         w.rep_a,
         Method::POST,
         "/api/sales/people/bulk",
-        Some(json!({ "ids": [a], "change": { "kind": "status", "code": "NC" } })),
+        Some(json!({ "ids": [a], "change": { "kind": "status", "code": "FOK" } })),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");

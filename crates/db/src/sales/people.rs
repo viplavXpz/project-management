@@ -838,14 +838,30 @@ pub async fn before_of(
 /// Put the lead back as `b` says (undoing an outcome). A lead put back at a status that counts no
 /// tries, or closed, has no retry and is not parked, whatever the snapshot says (data #6, round
 /// 4): 0144 cleared those on qualified leads with no history entry, so a snapshot taken before
-/// it would park the lead again.
+/// it would park the lead again. The lane is the status's lane now ([`lane_now`]), not the
+/// snapshot's (round 5, 1.2): a lead saved at Not contactable before 0144 closed it, or at a
+/// status an Admin has moved to the closed lane since, comes back closed, with no retry and no
+/// next action (as the move to the closed lane left its other leads).
 pub async fn restore(
     conn: &mut PgConnection,
     person: SalesPersonId,
     b: &Before,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    let (next_try_at, parked_at) = retry_fits(&b.status, &b.lane, b.next_try_at, b.parked_at);
+    let lane = lane_now(conn, person, &b.status, &b.lane).await?;
+    let (next_try_at, parked_at) = retry_fits(&b.status, &lane, b.next_try_at, b.parked_at);
+    // Closed since the snapshot: the next action went with the move to the closed lane.
+    let closed_since = lane == Lane::Closed.as_str() && b.lane != lane;
+    let (follow_up_on, follow_up_time, follow_up_action, waiting_for) = if closed_since {
+        (None, None, None, None)
+    } else {
+        (
+            b.follow_up_on,
+            b.follow_up_time,
+            b.follow_up_action.clone(),
+            b.waiting_for.clone(),
+        )
+    };
     sqlx::query(
         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
            follow_up_time = $5, follow_up_action = $6, waiting_for = $7, meeting_at = $8, \
@@ -855,11 +871,11 @@ pub async fn restore(
     )
     .bind(person.as_uuid())
     .bind(&b.status)
-    .bind(&b.lane)
-    .bind(b.follow_up_on)
-    .bind(b.follow_up_time)
-    .bind(&b.follow_up_action)
-    .bind(&b.waiting_for)
+    .bind(&lane)
+    .bind(follow_up_on)
+    .bind(follow_up_time)
+    .bind(&follow_up_action)
+    .bind(&waiting_for)
     .bind(b.meeting_at)
     .bind(&b.meeting_remarks)
     .bind(&b.lost_reason)
@@ -871,6 +887,27 @@ pub async fn restore(
     .execute(&mut *conn)
     .await?;
     super::reminders::sync_person(conn, person, now).await
+}
+
+/// The lane `status` has now in `person`'s studio, for putting saved values back (an outcome's
+/// Undo or Change, a bulk Undo): a snapshot's lane may be out of date (round 5, 1.2). `saved` when
+/// the status is gone (the write then refuses it as before).
+pub async fn lane_now(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    status: &str,
+    saved: &str,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "select coalesce((select s.lane from app.sales_statuses s \
+                            join app.sales_people p on p.studio_id = s.studio_id \
+                          where p.id = $1 and s.code = $2), $3)",
+    )
+    .bind(person.as_uuid())
+    .bind(status)
+    .bind(saved)
+    .fetch_one(conn)
+    .await
 }
 
 /// May a lead at `status` in `lane` have a retry date and be parked? Only when the status counts
@@ -914,14 +951,30 @@ pub async fn parked_moving(
 }
 
 /// A parked lead the sales manager moved to another rep starts again with that rep (sdr #4,
-/// round 4), as Parked's "Bring back" does: no tries, not parked, free to move on again, and
-/// due from the start of its new owner's next working day (with no owner: the default day).
-/// Only the manager's moves: the rule's reshuffle and the closer keep the lead as it is.
+/// round 4): [`start_afresh`], free to move on again. Only the manager's moves (Assign, the
+/// table's bulk move, a leaver's Hand over, a market change that gives the lead to someone else:
+/// round 5, 1.6); the rule's reshuffle and the closer keep the lead as it is.
 pub async fn unpark_moved(
     conn: &mut PgConnection,
     ids: &[Uuid],
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    start_afresh(conn, ids, true, now).await.map(|_| ())
+}
+
+/// The one fresh start of a parked lead (round 5, 1.6), for the manager's moves and Parked's
+/// "Bring back" alike: no tries, not parked, due from the start of its owner's next working day
+/// (the owner's working days and the studio's holidays; with no owner, the default day). `free`:
+/// it may be moved on by the rule again (`reshuffled_at` cleared), as after a manager's move;
+/// Bring back keeps a lead the rule moved once from being moved again. Open parked leads of `ids`
+/// only; answers them. The owner's days are read once per owner, and each owner's leads are
+/// written in one update.
+pub async fn start_afresh(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    free: bool,
+    now: DateTime<Utc>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
     use domain::sales::day::{day_bounds, local_day, zone_or_default};
     let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "select id, owner_id from app.sales_people \
@@ -930,9 +983,14 @@ pub async fn unpark_moved(
     .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
-    for (id, owner) in rows {
-        // The holidays are read a year either way, so the default zone's day is near enough.
-        let around = local_day(now, zone_or_default(None, None));
+    let mut by_owner: std::collections::BTreeMap<Option<Uuid>, Vec<Uuid>> =
+        std::collections::BTreeMap::new();
+    for (id, owner) in &rows {
+        by_owner.entry(*owner).or_default().push(*id);
+    }
+    // The holidays are read a year either way, so the default zone's day is near enough.
+    let around = local_day(now, zone_or_default(None, None));
+    for (owner, ids) in by_owner {
         let (days, rep_day) =
             super::day::retry::working_days(conn, owner.map(UserId), around).await?;
         let zone = zone_or_default(Some(&rep_day.time_zone), None);
@@ -946,16 +1004,18 @@ pub async fn unpark_moved(
         }
         let (start, _) = day_bounds(next, zone);
         sqlx::query(
-            "update app.sales_people set tries = 0, parked_at = null, reshuffled_at = null, \
-               next_try_at = $2, updated_at = $3 where id = $1",
+            "update app.sales_people set tries = 0, parked_at = null, \
+               reshuffled_at = case when $4 then null else reshuffled_at end, \
+               next_try_at = $2, updated_at = $3 where id = any($1)",
         )
-        .bind(id)
+        .bind(&ids)
         .bind(start)
         .bind(now)
+        .bind(free)
         .execute(&mut *conn)
         .await?;
     }
-    Ok(())
+    Ok(rows.into_iter().map(|(id, _)| id).collect())
 }
 
 /// Mark a Status history entry as a change that was not a call with the lead (a bulk change,

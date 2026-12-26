@@ -507,3 +507,92 @@ async fn a_miss_changed_to_call_back_on_a_qualified_lead_keeps_its_status(pool: 
         ("DC".to_string(), 0, Some("2030-01-10".to_string()), 1)
     );
 }
+
+/// (status, lane, tries, next try set, parked, follow-up date)
+async fn closed_state(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (String, String, i32, bool, bool, Option<String>) {
+    sqlx::query_as(
+        "select status, lane, tries, next_try_at is not null, parked_at is not null, \
+           follow_up_on::text from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 5, 1.2 (data #2): Undo and Change outcome put the lead back at the lane its status has
+/// now, not the snapshot's. A lead saved at Not contactable while it was open (before 0144) comes
+/// back closed, with no retry, no park and no next action.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_and_change_put_an_old_open_not_contactable_back_closed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // As the release before left it: NC in the working lane, with a retry and a next action.
+    let old_nc = "update app.sales_people set lane = 'working', tries = 2, \
+                  next_try_at = '2026-12-03 10:30+05:30', last_try_at = '2026-12-01 10:30+05:30', \
+                  follow_up_on = '2026-12-04', follow_up_action = 'call' where id = $1";
+    let undone = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NC",
+        "+919876501234",
+    )
+    .await;
+    let changed = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "NC",
+        "+919876501235",
+    )
+    .await;
+    for p in [undone, changed] {
+        sqlx::query(old_nc)
+            .bind(p.as_uuid())
+            .execute(&h.db.admin)
+            .await
+            .unwrap();
+        // The rep reaches them: Find other KDM, saved with the old NC in its snapshot.
+        wrap(
+            &h,
+            w.rep_a,
+            p,
+            json!({ "source": "phone", "connected": true, "status": { "code": "FOK" } }),
+        )
+        .await;
+    }
+    let latest = |p: SalesPersonId| {
+        let h = &h;
+        async move {
+            page(h, w.rep_a, p).await[0]["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    let id = latest(undone).await;
+    let (st, b) = delete(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(
+        closed_state(&h, undone).await,
+        ("NC".into(), "closed".into(), 2, false, false, None),
+        "back at NC, closed"
+    );
+    // Changed into a miss: the lead is put back as it was, so at NC, closed, and the miss on a
+    // closed lead counts no try and plans no retry.
+    let id = latest(changed).await;
+    let (st, b) = edit(&h, w.rep_a, &id, json!({ "connected": false })).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(
+        closed_state(&h, changed).await,
+        ("NC".into(), "closed".into(), 2, false, false, None),
+        "back at NC, closed, no try"
+    );
+}

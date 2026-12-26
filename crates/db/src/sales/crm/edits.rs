@@ -13,8 +13,7 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{plan, summary_text};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
 use domain::sales::status::{
-    Lane, SetStatus, StatusError, apply_status, counts_tries, missed_call_back, missed_next_action,
-    plain_change,
+    Lane, SetStatus, StatusError, apply_status, missed_call_back, missed_next_action, plain_change,
 };
 use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::{Value, json};
@@ -381,8 +380,13 @@ pub async fn change_outcome(
             plain_change(&before.status, &req.code)?;
             let req = with_reason(&before.status, &def, req)?;
             let mut w = apply_status(&def, &req)?;
-            // A miss on a lead nobody had reached keeps its count (B1), as in the wrap-up.
-            if is_call && !connected && counts_tries(&before.status) && w.lane != Lane::Closed {
+            // A miss on an open lead nobody had reached keeps its count (B1), as in the wrap-up;
+            // a closed one the miss reopens starts again (round 5, 1.1).
+            if is_call
+                && !connected
+                && people::may_retry(&before.status, &before.lane)
+                && w.lane != Lane::Closed
+            {
                 w.reset_retry = false;
             }
             // A status chosen in the change: Mail brochure and Meeting scheduled need the client's

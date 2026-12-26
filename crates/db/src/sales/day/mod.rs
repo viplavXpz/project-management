@@ -12,7 +12,7 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::day::retry::{Retry, next_try};
 use domain::sales::day::{local_day, same_half_day, zone_or_default};
 use domain::sales::ids::SalesPersonId;
-use domain::sales::status::counts_tries;
+use domain::sales::status::{Lane, counts_tries};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -29,7 +29,7 @@ pub struct AttemptOutcome {
     pub moving_on: bool,
 }
 
-/// (tries, owner, zone, country, parked at, reshuffled at, status, next try, last try)
+/// (tries, owner, zone, country, parked at, reshuffled at, status, lane, next try, last try)
 type AttemptRow = (
     i32,
     Option<Uuid>,
@@ -37,6 +37,7 @@ type AttemptRow = (
     Option<String>,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
+    String,
     String,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
@@ -78,7 +79,9 @@ pub struct CallOutcome<'a> {
 /// try counts per lead per half-day (D11): a second miss in the same morning or afternoon on the
 /// person's clock is recorded the same way. A miss that is no try never leaves a qualified lead
 /// parked or with a retry date (data #2 and #5, round 3). The status read is the one the lead has
-/// now: [`record_call`] judges by the status before the call.
+/// now: [`record_call`] judges by the status before the call. A closed lead (Not contactable, or
+/// any status in the closed lane) counts no try and keeps no retry or park, whatever its status
+/// (round 5, 1.1): the miss is only on record.
 pub async fn record_attempt(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -114,19 +117,32 @@ async fn attempt(
 ) -> Result<AttemptOutcome, sqlx::Error> {
     let row: Option<AttemptRow> = sqlx::query_as(
         "select tries, owner_id, time_zone, country::text, parked_at, reshuffled_at, status, \
-           next_try_at, last_try_at \
+           lane, next_try_at, last_try_at \
          from app.sales_people where id = $1 for update",
     )
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let (tries, owner, zone, country, parked_at, reshuffled_at, status, next_try_at, last_try_at) =
-        row.ok_or(sqlx::Error::RowNotFound)?;
+    let (
+        tries,
+        owner,
+        zone,
+        country,
+        parked_at,
+        reshuffled_at,
+        status,
+        lane,
+        next_try_at,
+        last_try_at,
+    ) = row.ok_or(sqlx::Error::RowNotFound)?;
     let owner = owner.map(UserId);
     let zone = zone_or_default(zone.as_deref(), country.as_deref());
     // When the call was made: a fresh call now, an earlier one when its outcome is changed.
     let at = call.map_or(now, |c| c.at);
     // Whether the miss is a try: judged on the status before the call when the caller knows it.
+    // A lead closed now (Not contactable since 0144, or any status an Admin moved to the closed
+    // lane) has nothing left to try: no try, no retry, no park (round 5, 1.1).
+    let open = lane != Lane::Closed.as_str();
     let (counts, untouched_now, dated) = match call {
         None => (counts_tries(&status), counts_tries(&status), false),
         Some(c) => (
@@ -135,6 +151,7 @@ async fn attempt(
             c.dated,
         ),
     };
+    let (counts, untouched_now) = (counts && open, untouched_now && open);
     // A miss that is not a try: the call is on record and the count stays. A lead someone has
     // qualified keeps no retry and is never parked (nothing would ever move it on), and a day the
     // outcome set is what happens next.

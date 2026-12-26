@@ -898,11 +898,11 @@ async fn a_no_answer_status_set_by_hand_is_a_call_and_a_try(pool: PgPool) {
         "the next try moved on: {next_after_two:?}"
     );
 
-    // The tries go on across NR and NC, and the fifth parks and asks for a move.
-    for (n, code) in [(3, "NC"), (4, "NC"), (5, "NR")] {
+    // The tries go on, and the fifth parks and asks for a move.
+    for n in 3..=5 {
         h.clock.set(h.clock.now() + chrono::Duration::days(2));
-        by_hand(&h, w.rep_a, p, json!({ "code": code })).await;
-        assert_eq!(retry(&h, p).await, (n, n < 5, n == 5), "{code}");
+        by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+        assert_eq!(retry(&h, p).await, (n, n < 5, n == 5), "try {n}");
     }
     assert_eq!(call_rows(&h, p).await.len(), 5);
     let (jobs, handed_on): (i64, bool) = sqlx::query_as(
@@ -955,7 +955,7 @@ async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
     .await;
     assert_eq!(st, StatusCode::OK);
     h.clock.set(h.clock.now() + chrono::Duration::minutes(10));
-    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
     assert_eq!(retry(&h, p).await, (1, true, false));
     assert_eq!(call_rows(&h, p).await.len(), 1);
     // Said to be unanswered after an answered one: no second call, but it still comes back.
@@ -975,10 +975,89 @@ async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
     assert_eq!(state(&h, p).await.0, "DC");
     // Half an hour on it is another call, unanswered, and still no try on a qualified lead.
     h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
-    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
     assert_eq!(retry(&h, p).await, (0, false, false));
     assert_eq!(call_rows(&h, p).await.len(), 3);
     assert_eq!(state(&h, p).await.0, "DC");
+    // Not contactable is closed (the owner's rule): set by hand on the qualified lead an hour on,
+    // it is that call, and it closes the lead with no try and no retry (round 5, 1.4).
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(call_rows(&h, p).await.len(), 4);
+    assert_eq!(state(&h, p).await.0, "NC");
+    assert_eq!(lane_of(&h, p).await, "closed");
+}
+
+async fn lane_of(h: &Harness, p: SalesPersonId) -> String {
+    sqlx::query_scalar("select lane from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 5, 1.1 and 1.4 (tc #1, tc S1, data #1): Not contactable is closed. Set by hand on a lead
+/// with a retry it closes the lead, with no retry left; a later plain miss on it, or one through
+/// the wrap-up, counts no try and plans no retry or park; the form's own "No answer" on it keeps
+/// it closed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn not_contactable_by_hand_closes_the_lead_with_no_retry(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    // A miss: NR with a retry by the rule.
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(retry(&h, p).await, (1, true, false));
+    // The next day the rep rings again and picks Not contactable: closed, no retry.
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    assert_eq!(state(&h, p).await.0, "NC");
+    assert_eq!(lane_of(&h, p).await, "closed");
+    assert_eq!(
+        retry(&h, p).await,
+        (0, false, false),
+        "closed: nothing to try"
+    );
+    assert_eq!(call_rows(&h, p).await.len(), 2);
+    // A plain miss on the closed lead a day later: on record, no try, no retry, not parked.
+    for _ in 0..5 {
+        h.clock.set(h.clock.now() + chrono::Duration::days(1));
+        let (st, b) = wrap(
+            &h,
+            w.rep_a,
+            p,
+            json!({ "source": "phone", "connected": false }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        assert_eq!(
+            (
+                b["tries"].clone(),
+                b["parked"].clone(),
+                b["moving_on"].clone()
+            ),
+            (json!(0), json!(false), json!(false)),
+            "{b}"
+        );
+    }
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(state(&h, p).await.0, "NC");
+    assert_eq!(lane_of(&h, p).await, "closed");
+    assert_eq!(call_rows(&h, p).await.len(), 7);
+    let jobs: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'day.reshuffle'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(jobs, 0, "no move asked for a closed lead");
+    // Through the portal's own record (Exotel): the same.
+    let (studio, now) = (w.studio, h.clock.now());
+    let out = db::tx::with_user(&h.db.app, w.rep_a, async |c| {
+        db::sales::day::record_attempt(c, studio, p, false, now).await
+    })
+    .await
+    .unwrap();
+    assert_eq!((out.tries, out.next_try_at, out.parked), (0, None, false));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -4,11 +4,11 @@
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{CALL_BACK, WrapUpError, plan, summary_text};
-use domain::sales::day::{half_day_start, local_day, zone_or_default};
+use domain::sales::day::{half_day_start, local_day, same_half_day, zone_or_default};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
 use domain::sales::status::{
-    Lane, SetStatus, StatusError, apply_status, counts_tries, is_no_answer, missed_call_back,
-    missed_next_action, plain_change, spent_call_back,
+    Lane, SetStatus, StatusError, apply_status, is_no_answer, missed_call_back, missed_next_action,
+    plain_change, spent_call_back,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
@@ -149,6 +149,12 @@ fn valid_e164(s: &str) -> bool {
 /// How long after a call through the portal a status set by hand is taken to be about it.
 const SAME_CALL_MINUTES: i64 = 30;
 
+/// A lead someone has qualified: open, at a status that counts no tries (CB, MB, MS, FP, DC...).
+/// A miss never changes its status. The open-lead test is [`people::may_retry`]'s (round 5, 1.1).
+fn qualified(status: &str, lane: &str) -> bool {
+    !people::may_retry(status, lane) && lane != Lane::Closed.as_str()
+}
+
 /// An outcome set by hand on one lead (Log outcome on the lead page, a table cell). Reps call
 /// from their own phones and only set the status, so a change of status is saved as that call
 /// (the owner, 22 Dec): it goes through [`wrap_up`] as "Call from my phone", not answered for a
@@ -180,12 +186,13 @@ pub async fn status_by_hand(
     now: DateTime<Utc>,
 ) -> Result<bool, WrapUpFail> {
     // Locked, so that two saves at once make one call.
-    let row: Option<(String, Option<Uuid>)> =
-        sqlx::query_as("select status, owner_id from app.sales_people where id = $1 for update")
-            .bind(person.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await?;
-    let (current, owner) = row.ok_or(WrapUpFail::NotFound)?;
+    let row: Option<(String, String, Option<Uuid>)> = sqlx::query_as(
+        "select status, lane, owner_id from app.sales_people where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (current, current_lane, owner) = row.ok_or(WrapUpFail::NotFound)?;
     if req.later_today && req.code != CALL_BACK {
         return Err(WrapUpError::LaterTodayOtherStatus.into());
     }
@@ -202,14 +209,12 @@ pub async fn status_by_hand(
     .fetch_one(&mut *conn)
     .await?;
     let called = last_call.is_some();
-    // An open no-answer status (No response; Not contactable where it is open) on a qualified
-    // lead: the miss is recorded (unless a call is on record already), and the status stays. A
-    // closed lead is not qualified: it goes on and reopens (round 4, 1.4).
+    // An open no-answer status (No response; Not contactable where an Admin made it open) on a
+    // qualified lead (open, at a status that counts no tries): the miss is recorded (unless a
+    // call is on record already), and the status stays. A closed lead is not qualified: it goes
+    // on and reopens (round 4, 1.4). A closed no-answer status (Not contactable) closes it.
     if !connected
-        && !counts_tries(&current)
-        && people::status_def(conn, &current)
-            .await?
-            .is_none_or(|d| d.lane != Lane::Closed)
+        && qualified(&current, &current_lane)
         && people::status_def(conn, &req.code)
             .await?
             .is_some_and(|d| d.lane != Lane::Closed)
@@ -289,9 +294,11 @@ pub async fn status_by_hand(
     // Said to be unanswered just after an answered call: no second call, but the lead must not
     // be left with no next try. A call still to be wrapped up will set it.
     if change.from != change.to && called && !connected {
+        // A lead the change closed (Not contactable) has nothing left to try (round 5, 1.1).
         let stranded: bool = sqlx::query_scalar(
             "select exists (select 1 from app.sales_people \
-               where id = $1 and next_try_at is null and parked_at is null) \
+               where id = $1 and next_try_at is null and parked_at is null \
+                 and lane <> 'closed') \
              and not exists (select 1 from app.sales_calls \
                where person_id = $1 and rep_id = $2 and started_at > $3 \
                  and wrapped_up_at is null)",
@@ -351,9 +358,12 @@ pub(super) async fn uncount_repeat(
     Ok(())
 }
 
-/// A plain miss on a lead nobody has reached, on or after the day of its call-back: that call was
-/// the call-back, so the day is dropped and the retry rule takes over (round 4, 1.1). `before` is
-/// the lead before the call, `at` when the call was made (the lead's today is judged by it).
+/// A plain miss on an open lead nobody has reached, on or after the day of its call-back: that
+/// call was the call-back, so the day is dropped and the retry rule takes over (round 4, 1.1).
+/// `before` is the lead before the call, `at` when the call was made (the lead's today and
+/// half-day are judged by it). A miss that is no try (a second one in the lead's half-day, D11)
+/// leaves the call-back as it is (round 5, 1.5): it would plan no retry either, and the lead
+/// would drop off every Today with nothing planned. A closed lead has no call-back to spend.
 pub(super) async fn spend_due_call_back(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -362,7 +372,10 @@ pub(super) async fn spend_due_call_back(
     req: &mut SetStatus,
     at: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    if connected || !counts_tries(&before.status) || before.follow_up_on.is_none() {
+    if connected
+        || !people::may_retry(&before.status, &before.lane)
+        || before.follow_up_on.is_none()
+    {
         return Ok(());
     }
     let (zone, country): (Option<String>, Option<String>) =
@@ -370,7 +383,16 @@ pub(super) async fn spend_due_call_back(
             .bind(person.as_uuid())
             .fetch_one(&mut *conn)
             .await?;
-    let today = local_day(at, zone_or_default(zone.as_deref(), country.as_deref()));
+    let zone = zone_or_default(zone.as_deref(), country.as_deref());
+    // The same test as the try's own (`day::record_call`): a second miss in the half-day.
+    if before.tries > 0
+        && before
+            .last_try_at
+            .is_some_and(|t| same_half_day(t, at, zone))
+    {
+        return Ok(());
+    }
+    let today = local_day(at, zone);
     if spent_call_back(
         &before.status,
         connected,
@@ -397,12 +419,13 @@ pub async fn wrap_up(
 ) -> Result<WrapUpDone, WrapUpFail> {
     // One wrap-up of a person at a time; also the visibility check: an invisible person is 404
     // before anything else is touched.
-    let row: Option<(String, Option<Uuid>)> =
-        sqlx::query_as("select status, owner_id from app.sales_people where id = $1 for update")
-            .bind(person.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some((current, owner)) = row else {
+    let row: Option<(String, String, Option<Uuid>)> = sqlx::query_as(
+        "select status, lane, owner_id from app.sales_people where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((current, current_lane, owner)) = row else {
         return Err(WrapUpFail::NotFound);
     };
     // The same press sent twice (a double click, a retry after a reload): the first save stands.
@@ -482,8 +505,9 @@ pub async fn wrap_up(
         let req = with_reason(&current, &def, req)?;
         let mut sw = apply_status(&def, &req)?;
         // A lead nobody had reached that the rep moves on after a miss keeps its count (B1, the
-        // owner, 24 Dec): the new status does not start its tries again, the miss is one more.
-        if !w.connected && counts_tries(&current) && sw.lane != Lane::Closed {
+        // owner, 24 Dec): the new status does not start its tries again, the miss is one more. A
+        // closed lead (Not contactable) the miss reopens starts again (round 5, 1.1).
+        if !w.connected && people::may_retry(&current, &current_lane) && sw.lane != Lane::Closed {
             sw.reset_retry = false;
         }
         status_write = Some(sw);

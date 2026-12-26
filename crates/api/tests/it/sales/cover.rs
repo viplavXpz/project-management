@@ -702,3 +702,61 @@ async fn a_reply_from_a_covered_lead_reaches_the_covering_rep(pool: PgPool) {
     let (_, n) = send(&h, Method::GET, "/api/sales/inbox/count", w.rep_a, None).await;
     assert_eq!(n["count"], json!(1), "{n}");
 }
+
+/// Round 5, 1.6 (sdr #5): a leaver's parked lead handed over starts afresh with its new rep, as
+/// after any move by the sales manager: no tries, not parked, free to move on again, due from the
+/// start of their next working day (Saturday's hand-over: Monday).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_parked_lead_handed_over_starts_afresh_with_its_new_rep(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let parked = fx::person_alone(&mut c, w.studio, Some(w.rep_a), "Parked", "NR", None)
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.sales_people set tries = 5, parked_at = '2026-12-04 10:00+05:30', \
+           reshuffled_at = '2026-12-01 10:00+05:30', last_try_at = '2026-12-04 10:00+05:30' \
+         where id = $1",
+    )
+    .bind(parked.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    drop(c);
+    // Saturday 5 Dec.
+    h.clock.set(ist((2026, 12, 5), 15, 0));
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/reps/{}/hand-over", w.rep_a),
+        w.lead,
+        Some(json!({ "to": [w.rep_b] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row: (
+        Option<Uuid>,
+        i32,
+        bool,
+        bool,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = sqlx::query_as(
+        "select owner_id, tries, parked_at is not null, reshuffled_at is not null, \
+               next_try_at from app.sales_people where id = $1",
+    )
+    .bind(parked.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            Some(w.rep_b.as_uuid()),
+            0,
+            false,
+            false,
+            Some(ist((2026, 12, 7), 0, 0))
+        )
+    );
+}

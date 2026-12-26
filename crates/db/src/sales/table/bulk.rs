@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::status::{
-    SetStatus, StatusDef, StatusError, apply_status, plain_change, set_one_by_one,
+    Lane, SetStatus, StatusDef, StatusError, apply_status, plain_change, set_one_by_one,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,13 @@ struct FollowUpState {
     /// (data #4, round 4). Absent (`None`) in an undo saved before round 4, which leaves it.
     #[serde(default, deserialize_with = "present")]
     parked: Option<Option<DateTime<Utc>>>,
+    /// The next action and what was waited for (a cleared date clears both), put back by Undo
+    /// with the date (round 5, 1.7). Absent (`None`) in an undo saved before round 5, which
+    /// leaves them as the date's Undo does.
+    #[serde(default, deserialize_with = "present")]
+    action: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    waiting_for: Option<Option<String>>,
 }
 
 /// A field that is there, `null` included, is `Some` (absent is the default, `None`).
@@ -455,6 +462,8 @@ pub async fn apply(
                     time: r.follow_up_time,
                     retry: Some((r.tries, r.next_try_at)),
                     parked: Some(r.parked_at),
+                    action: Some(r.follow_up_action.clone()),
+                    waiting_for: Some(r.waiting_for.clone()),
                 });
             }
             Change::List(_) => p.list = Some(ListState { list_id: r.list_id }),
@@ -741,9 +750,25 @@ pub async fn undo(
                     .fetch_optional(&mut *conn)
                     .await?;
                     let Some(current) = current else { continue };
+                    // The status's lane now, not the saved one (round 5, 1.2): a status moved to
+                    // the closed lane since (Not contactable by 0144) comes back closed, with no
+                    // retry and no next action.
+                    let lane = people::lane_now(conn, person, &s.status, &s.lane).await?;
+                    let closed_since = lane == Lane::Closed.as_str() && s.lane != lane;
                     // No retry and not parked at a status that counts no tries (data #6).
                     let (next_try_at, parked_at) =
-                        people::retry_fits(&s.status, &s.lane, s.next_try_at, s.parked_at);
+                        people::retry_fits(&s.status, &lane, s.next_try_at, s.parked_at);
+                    let (follow_up_on, follow_up_time, follow_up_action, waiting_for) =
+                        if closed_since {
+                            (None, None, None, None)
+                        } else {
+                            (
+                                s.follow_up_on,
+                                s.follow_up_time,
+                                s.follow_up_action.clone(),
+                                s.waiting_for.clone(),
+                            )
+                        };
                     sqlx::query(
                         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
                            follow_up_time = $5, meeting_at = $6, meeting_remarks = $7, \
@@ -753,9 +778,9 @@ pub async fn undo(
                     )
                     .bind(p.id)
                     .bind(&s.status)
-                    .bind(&s.lane)
-                    .bind(s.follow_up_on)
-                    .bind(s.follow_up_time)
+                    .bind(&lane)
+                    .bind(follow_up_on)
+                    .bind(follow_up_time)
                     .bind(s.meeting_at)
                     .bind(&s.meeting_remarks)
                     .bind(&s.lost_reason)
@@ -763,8 +788,8 @@ pub async fn undo(
                     .bind(next_try_at)
                     .bind(parked_at)
                     .bind(now)
-                    .bind(&s.follow_up_action)
-                    .bind(&s.waiting_for)
+                    .bind(&follow_up_action)
+                    .bind(&waiting_for)
                     .execute(&mut *conn)
                     .await
                     .map_err(|e| {
@@ -792,8 +817,8 @@ pub async fn undo(
                             },
                             data: json!({ "from": current, "to": s.status,
                                           "from_label": from_label, "to_label": to_label,
-                                          "follow_up_on": s.follow_up_on,
-                                          "follow_up_time": s.follow_up_time,
+                                          "follow_up_on": follow_up_on,
+                                          "follow_up_time": follow_up_time,
                                           "undo_of": id }),
                             ref_id: None,
                         },
@@ -804,6 +829,23 @@ pub async fn undo(
                     restored += 1;
                 } else if let Some(f) = &p.follow_up {
                     write::set_follow_up(conn, actor.user, person, f.on, f.time, now).await?;
+                    // The action and what was waited for come back with the date (round 5, 1.7):
+                    // a cleared date had cleared them.
+                    if f.on.is_some() && (f.action.is_some() || f.waiting_for.is_some()) {
+                        sqlx::query(
+                            "update app.sales_people set \
+                               follow_up_action = case when $4 then $2 else follow_up_action end, \
+                               waiting_for = case when $5 then $3 else waiting_for end \
+                             where id = $1",
+                        )
+                        .bind(p.id)
+                        .bind(f.action.clone().flatten())
+                        .bind(f.waiting_for.clone().flatten())
+                        .bind(f.action.is_some())
+                        .bind(f.waiting_for.is_some())
+                        .execute(&mut *conn)
+                        .await?;
+                    }
                     // The retry the date had cancelled comes back with the old date, and a lead
                     // the date unparked is parked again (data #4, round 4); only where the lead
                     // may have them (SA1-SA3).

@@ -1,6 +1,6 @@
 -- Round 2 of the 23 Dec audit: sales rules (area 2). Expand-only: the release before keeps
--- working on it (no new column; the one function keeps its signature and grants). Locks are
--- waited for at most 3 s, so a slow reader cannot stall the site behind this migration.
+-- working on it (no new column; the functions it replaces keep their signatures and grants).
+-- Locks are waited for at most 3 s, so a slow reader cannot stall the site behind this migration.
 --
 -- A correction to 0141's header (D11): a repeated miss logged by hand is uncounted in the
 -- half-day on the LEAD's clock (its time zone, else its country's), not the rep's, the same clock
@@ -37,6 +37,13 @@
 --    migration closed it (round 4, item 2.7): the NC status is closed, and every lead at NC is
 --    closed, with no retry and not parked, as a status change to a closed status leaves it. No
 --    history entry: nobody changed the lead. Changes nothing where NC is closed already.
+--    Round 5 (1.3, 1.4): the lead's next action goes too (date, time, action, what was waited
+--    for) and its tries go back to 0, as a status change to a closed status leaves them; a new
+--    studio is seeded with NC closed (`app.sales_seed_studio`, from 0132's body, only NC's lane
+--    changes), so a server installed from scratch and every test database match production.
+-- 7. A status moved to the closed lane (`app.sales_status_relane`, from 0090's body) takes its
+--    leads out of Parked as well, and clears the next action and what was waited for with the
+--    date (round 5, 1.3: data #3): the leads of a closed status are never parked for good.
 
 set local lock_timeout = '3s';
 
@@ -217,8 +224,120 @@ update app.sales_timeline t
 update app.sales_statuses set lane = 'closed' where code = 'NC' and lane <> 'closed';
 
 update app.sales_people p
-   set lane = 'closed', next_try_at = null, parked_at = null
+   set lane = 'closed', next_try_at = null, parked_at = null, tries = 0,
+       follow_up_on = null, follow_up_time = null, follow_up_action = null, waiting_for = null
   from app.sales_statuses s
  where s.studio_id = p.studio_id and s.code = p.status
    and p.status = 'NC' and s.lane = 'closed'
-   and (p.lane <> 'closed' or p.next_try_at is not null or p.parked_at is not null);
+   and (p.lane <> 'closed' or p.next_try_at is not null or p.parked_at is not null
+        or p.tries <> 0 or p.follow_up_on is not null or p.follow_up_time is not null
+        or p.follow_up_action is not null or p.waiting_for is not null);
+
+-- The seed of a new studio (0132's, with NC closed; nothing else changes).
+create or replace function app.sales_seed_studio(p_studio uuid) returns void
+language sql volatile
+set search_path = app, pg_temp
+as $$
+    insert into app.sales_statuses
+        (studio_id, code, short_code, label, lane, colour, needs_follow_up, position,
+         quick_button, builtin, hidden)
+    select p_studio, v.code, v.short_code, v.label, v.lane, v.colour, v.fu, v.pos, v.quick, true,
+           v.code = 'UNKNOWN'
+    from (values
+        ('UNKNOWN',       'NEW',        'New lead',                'working', 'gray',      false,  0, false),
+        ('NC',            'NC',         'Not contactable',         'closed',  'blue',      false,  1, false),
+        ('CB',            'CB',         'Call back',               'working', 'yellow',    true,   2, true),
+        ('FU',            'FU',         'Fresh Unqualified Lead',  'working', 'orange',    false,  3, false),
+        ('FP',            'FP',         'Future prospect',         'working', 'turquoise', true,   4, true),
+        ('FOK',           'FOK',        'Find other KDM',          'working', 'green',     false,  5, true),
+        ('MB',            'MB',         'Mail brochure',           'working', 'green',     true,   6, false),
+        ('DC',            'DC',         'Discovery call done',     'working', 'red',       false,  7, true),
+        ('NR',            'NR',         'No response',             'working', 'gray',      false,  8, false),
+        ('MS',            'MS',         'Meeting scheduled',       'meeting', 'pink',      false,  9, true),
+        ('CO',            'CO',         'Company onboarded',       'closed',  'purple',    false, 10, false),
+        ('NI',            'NI',         'Not interested',          'closed',  'red',       false, 11, true),
+        ('NNF',           'NNF',        'No number found',         'closed',  'gray',      false, 12, false),
+        ('NS',            'NS',         'NS',                      'closed',  'gray',      false, 13, false),
+        ('IN',            'IN',         'International number',    'closed',  'purple',    false, 14, false),
+        ('IRRELEVANT',    'IRRELEVANT', 'Irrelevant',              'closed',  'gray',      false, 15, false),
+        ('LO',            'LO',         'Left org',                'closed',  'red',       false, 16, false),
+        ('UNFIT',         'UNFIT',      'Unfit',                   'closed',  'red',       false, 17, false),
+        ('RE',            'RE',         'Repetitive entry',        'closed',  'orange',    false, 18, false),
+        ('DC_IRRELEVANT', 'DC_IRREL',   'DC irrelevant',           'closed',  'gray',      false, 19, false),
+        ('COLD',          'COLD',       'Cold',                    'closed',  'sky',       false, 20, false)
+    ) as v (code, short_code, label, lane, colour, fu, pos, quick)
+    on conflict (studio_id, code) do nothing
+$$;
+revoke all on function app.sales_seed_studio(uuid) from public;
+grant execute on function app.sales_seed_studio(uuid) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 7. A status moved to the closed lane takes its leads out of Parked (0090's body; only the
+--    next action, what was waited for and the park are new in the update)
+------------------------------------------------------------------------------------------
+create or replace function app.sales_status_relane(p_code text, p_lane text, p_at timestamptz)
+returns table (moved_person uuid, moved_owner uuid)
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.sales_studio_id();
+    v_actor uuid := app.current_user_id();
+    v_status app.sales_statuses;
+    v_ids uuid[] := '{}';
+    v_owners uuid[] := '{}';
+begin
+    if v_studio is null or not app.sales_has_cap('sales.settings') then
+        raise exception 'sales_not_found' using errcode = 'P0002';
+    end if;
+    if p_code in ('UNKNOWN', 'NR', 'RE', 'NNF', 'MS', 'CO', 'DC', 'FU', 'CB') then
+        raise exception 'lane_fixed' using errcode = '23514';
+    end if;
+    select * into v_status from app.sales_statuses
+    where studio_id = v_studio and code = p_code for no key update;
+    if not found then
+        raise exception 'sales_not_found' using errcode = 'P0002';
+    end if;
+    if p_lane = v_status.lane then
+        return;
+    end if;
+    if p_lane = 'meeting' and exists (select 1 from app.sales_people
+                                      where studio_id = v_studio and status = p_code) then
+        raise exception 'meeting_lane_has_people' using errcode = '23514';
+    end if;
+    update app.sales_statuses set lane = p_lane where studio_id = v_studio and code = p_code;
+    with moved as (
+        update app.sales_people p
+        set lane = p_lane,
+            follow_up_on = case when p_lane = 'closed' then null else p.follow_up_on end,
+            follow_up_time = case when p_lane = 'closed' then null else p.follow_up_time end,
+            follow_up_action = case when p_lane = 'closed' then null else p.follow_up_action end,
+            waiting_for = case when p_lane = 'closed' then null else p.waiting_for end,
+            next_try_at = case when p_lane = 'closed' then null else p.next_try_at end,
+            parked_at = case when p_lane = 'closed' then null else p.parked_at end,
+            last_activity_at = greatest(p.last_activity_at, p_at),
+            updated_at = p_at
+        where p.studio_id = v_studio and p.status = p_code
+        returning p.id, p.owner_id
+    )
+    select coalesce(array_agg(m.id), '{}'), coalesce(array_agg(m.owner_id), '{}')
+    into v_ids, v_owners
+    from moved m;
+    insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data)
+    select v_studio, i, p_at, v_actor, 'status',
+           case when p_lane = 'closed'
+                then format('%s now counts as closed: the follow-up and next try were cleared',
+                            v_status.label)
+                else format('%s now counts as %s', v_status.label, p_lane)
+           end,
+           jsonb_build_object('from', v_status.code, 'to', v_status.code,
+                              'from_label', v_status.label, 'to_label', v_status.label,
+                              'lane_from', v_status.lane, 'lane_to', p_lane,
+                              'lane_changed', true)
+    from unnest(v_ids) as i;
+    return query select * from unnest(v_ids, v_owners);
+end
+$$;
+revoke all on function app.sales_status_relane(text, text, timestamptz) from public;
+grant execute on function app.sales_status_relane(text, text, timestamptz) to xp_app;
+

@@ -647,7 +647,8 @@ async fn a_mixed_day_records_each_call_once_and_no_call_that_was_not(pool: PgPoo
         .await
         .unwrap();
 
-    // A browser call nobody answers, then NC picked by hand ten minutes on: one call, one try.
+    // A browser call nobody answers, then NC picked by hand ten minutes on: one call, and the lead
+    // is closed (Not contactable is closed: round 5, 1.4), so no try or retry is left.
     at(h, ist(MON, 10, 0));
     let call = portal_call(h, rep, p1, false).await;
     wrap(
@@ -660,8 +661,11 @@ async fn a_mixed_day_records_each_call_once_and_no_call_that_was_not(pool: PgPoo
     at(h, ist(MON, 10, 10));
     by_hand(h, rep, p1, json!({ "code": "NC" })).await;
     assert_eq!(calls_of(h, p1).await.len(), 1);
-    let (code, tries, next, _, _) = lead_row(h, p1).await;
-    assert_eq!((code.as_str(), tries, next.is_some()), ("NC", 1, true));
+    let (code, tries, next, parked, _) = lead_row(h, p1).await;
+    assert_eq!(
+        (code.as_str(), tries, next.is_some(), parked),
+        ("NC", 0, false, false)
+    );
 
     // CB by hand, then CB again two hours on to move the date: one call; the date moves.
     at(h, ist(MON, 10, 20));
