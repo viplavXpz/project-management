@@ -409,7 +409,9 @@ test('people_with_nothing_planned_fold_under_one_line', async ({ page }) => {
 	await open(page, fx.today, 'person');
 	// Round 3, ui 10 (tested in round 4, tc 4): the double-booked first, then work, the idle folded.
 	const rows = page.locator('[data-timeline]').getByRole('group');
-	await expect(rows.first()).toHaveAccessibleName(/^Meera/);
+	// Meera (double-booked) and Kavya (work past the day her access ends) need a look: they come first.
+	await expect(rows.first()).toBeVisible();
+	expect((await rows.evaluateAll((els) => els.slice(0, 2).map((e) => e.getAttribute('aria-label')))).sort()).toEqual(['Kavya', 'Meera']);
 	const toggle = page.getByTestId('idle-toggle');
 	await expect(toggle).toHaveText(/^\d+ with nothing planned: show$/);
 	const idle = Number((await toggle.textContent())!.match(/\d+/)![0]);
