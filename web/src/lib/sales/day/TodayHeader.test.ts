@@ -40,20 +40,13 @@ describe('walking the day', () => {
 		expect(firstPerson({ target: 5, sections: [{ total: 1, items: [worked] }] })).toBeNull();
 	});
 
-	it('is short when fewer people are listed than the target', () => {
-		expect(isShort(day([10, 5, 5, 20]))).toBe(true);
-		expect(isShort(day([10, 5, 5, 30]))).toBe(false);
-	});
-
-	it('leaves out the leads with no next step, as the server does (audit 23 Dec)', () => {
-		expect(isShort({ ...day([10, 5, 5, 30]), no_next_step: 4 })).toBe(true);
-		expect(isShort({ ...day([10, 5, 5, 30]), no_next_step: 0 })).toBe(false);
-	});
-
-	it('counts the people already called today towards the target (review C2)', () => {
-		// 30 called, 20 still listed: the day is full; asking again would only give nobody.
-		expect(isShort({ ...day([10, 5, 5, 0]), called_today: 30 })).toBe(false);
-		expect(isShort({ ...day([10, 5, 5, 0]), called_today: 29 })).toBe(true);
+	it("is short only when the server says so: it counts people, as the top-up does (round 7, 2.4)", () => {
+		// 20 listed and 32 calls to 12 people: short by 18, though the calls fill the meter.
+		const busy = { ...day([10, 5, 5, 0]), dials_today: 32, called_today: 12, short: true };
+		expect(isShort(busy)).toBe(true);
+		expect(isShort({ ...day([10, 5, 5, 30]), short: false })).toBe(false);
+		// An answer without it never asks.
+		expect(isShort(day([0, 0, 0, 0]))).toBe(false);
 	});
 });
 
@@ -194,22 +187,24 @@ describe('the calls meter counts calls, as the board and My numbers do (round 6,
 		expect(peopleCalledLine(3, null)).toBe('');
 	});
 
-	it('is short by the calls made, as the server is', () => {
-		const day = { target: 50, sections: [{ total: 25, items: [] }] };
-		// 25 listed and 30 calls to 12 people: the day is full.
-		expect(isShort({ ...day, dials_today: 30, called_today: 12 })).toBe(false);
-		expect(isShort({ ...day, dials_today: 24, called_today: 24 })).toBe(true);
-	});
 });
 
 describe('the meter is drawn as progress (round 6, ui #4, ux #5)', () => {
 	const css = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 	const meter = css('../../ui/Meter.svelte');
-	const header = css('./TodayHeader.svelte');
 
-	it("is 8 rem wide on Today, not stuck at a shrinkable box's minimum", () => {
-		expect(header).toMatch(/\.bar \{[^}]*flex: 0 0 8rem;/);
-		expect(header).not.toMatch(/\.bar \{[^}]*min-width: 3rem/);
+	it('draws the meter in its own fixed box, and the header line wraps whole phrases (round 7, 2.5)', () => {
+		const { body } = render(TodayHeader, { props: { called: 30, people: 12, target: 50, waiting: 14 } });
+		// The meter sits in the .bar box, which sits in .goal, inside the .line row.
+		const before = body.slice(0, body.indexOf('data-testid="today-bar"'));
+		const opened = [...before.matchAll(/class="([^"]+)"/g)].map((m) => m[1].split(/\s+/)[0]);
+		expect(opened.indexOf('line')).toBeGreaterThanOrEqual(0);
+		expect(opened.indexOf('line')).toBeLessThan(opened.indexOf('goal'));
+		expect(opened.indexOf('goal')).toBeLessThan(opened.indexOf('bar'));
+		// "14 leads ready", the goal and "12 people called" are each one phrase of the row.
+		for (const id of ['today-waiting', 'today-progress', 'today-people']) {
+			expect(body).toMatch(new RegExp(`class="words[^"]*"[^>]*data-testid="${id}"`));
+		}
 	});
 
 	it('has a square-ended fill with no 10 px blob, on an outlined track', () => {

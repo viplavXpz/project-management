@@ -46,7 +46,7 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { atNow, isHeld, rowDate, rowDetail, todayStatus, type At } from './today';
+	import { atNow, isHeld, ready, rowDate, rowDetail, todayStatus, type At } from './today';
 	import { actionHref } from './calling-queue';
 	import { nextActionText, speaksForItself } from '../people/next-action';
 	import { reasonLine, todayColumns } from './table/columns';
@@ -258,8 +258,11 @@
 	// Held back for the lead's calling hours (a Call only, until its `calls_from` passes): muted,
 	// its reason says from when. Today is read again when the first one wakes up (the page).
 	const held = (r: TodayRow) => !r.done && isHeld(r, clock ?? atNow(repZone.today()));
-	// The lead "Start calling" opens: the first row not yet done (screen review 07).
-	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done && !held(r))?.id ?? null));
+	// The lead "Start calling" opens: the first row not done, not worked for now and not held, one
+	// rule with "Open first lead" and "N leads ready" (screen review 07; round 7, 2.6).
+	const nextUp = $derived(
+		readonly ? null : (rows.items.find((r) => ready(r as TodayRow & { worked?: boolean | null }, clock ?? atNow(repZone.today())))?.id ?? null)
+	);
 	const waiting = $derived(wrapUp.pending);
 	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
 	// feedback, 14 Dec).

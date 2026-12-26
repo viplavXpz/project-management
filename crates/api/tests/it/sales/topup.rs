@@ -637,3 +637,69 @@ async fn saving_a_reps_countries_keeps_their_segments_and_lists(pool_: PgPool) {
         takes["countries"] = json!([]);
     }
 }
+
+/// Round 7, 2.4 (sdr #5, reg #5): Today's `short` and the top-up count the same people. 20 leads
+/// listed and 32 calls to 12 people today, against 50: the calls (52) would read as a full day,
+/// but only 32 people are counted, so Today says short, and the top-up gives exactly 18. Then
+/// Today is short no more.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn top_up_and_short_agree_on_32_calls_to_12_people(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 50 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 30, "Fresh", w.list_cold).await;
+    let a = Some(w.rep_a);
+    for i in 0..20 {
+        person_with(
+            &h,
+            &w,
+            a,
+            &format!("Due {i:02}"),
+            "CB",
+            "follow_up_on = '2026-12-07'",
+        )
+        .await;
+    }
+    // Twelve people off Today (closed since), called 32 times this morning.
+    let mut called = Vec::new();
+    for i in 0..12 {
+        called.push(person_with(&h, &w, a, &format!("Called {i:02}"), "NI", "").await);
+    }
+    let mut c = h.db.admin.acquire().await.unwrap();
+    for n in 0..32 {
+        fx::call(
+            &mut c,
+            called[n % 12],
+            w.rep_a,
+            "no_answer",
+            ist(TUE, 9, 0) + chrono::Duration::minutes(i64::try_from(n).unwrap() * 5),
+        )
+        .await
+        .unwrap();
+    }
+    drop(c);
+    h.clock.set(ist(TUE, 15, 0));
+    let (status, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{today}");
+    assert_eq!(
+        (
+            &today["dials_today"],
+            &today["called_today"],
+            &today["short"]
+        ),
+        (&json!(32), &json!(12), &json!(true)),
+        "{today}"
+    );
+    let before = owned(&h, w.rep_a).await;
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(
+        owned(&h, w.rep_a).await - before,
+        18,
+        "50 less 20 listed and 12 called"
+    );
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(today["short"], json!(false), "{today}");
+}

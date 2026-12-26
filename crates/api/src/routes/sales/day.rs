@@ -500,7 +500,7 @@ pub struct ParkedBringBackBody {
     #[serde(default)]
     pub to: Option<Uuid>,
     /// Giving them to an SDR of the other market (or one with no market yet) needs this (the
-    /// confirm "This lead is International. Give it to Simran (India)?"); without it the answer
+    /// confirm "This lead is International. Give it to Anaya (India)?"); without it the answer
     /// is `409 other_market`.
     #[serde(default)]
     pub other_market_ok: bool,
@@ -744,8 +744,8 @@ pub struct TodaySection {
 pub struct TodayResponse {
     pub rep_id: Uuid,
     pub rep_name: String,
-    /// Different people the rep had a call with today (the rep's day; outgoing or incoming,
-    /// the same calls `done_today` lists): words only, beside the meter.
+    /// Different people the rep called today (the rep's day; outgoing calls only, as the team
+    /// board counts them, round 7, 2.5): words only, beside the meter.
     pub called_today: i64,
     /// Calls counted today (outgoing; a miss logged by hand again in the same half-day is not,
     /// D11): the header's "Goal: 50 calls · 18 called" and its meter, the same number as the team
@@ -761,7 +761,7 @@ pub struct TodayResponse {
     /// their target leaves them out.
     pub no_next_step: i64,
     /// The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
-    /// up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+    /// up or not), newest first, at most 100, as they are now.
     /// People moved to another rep since are left out, so the list can be shorter than the count.
     pub done_today: Vec<DoneTodayItem>,
     /// True when any `f` was sent.
@@ -771,8 +771,14 @@ pub struct TodayResponse {
     /// The rep's market (22 Dec 2026); Today holds only its leads.
     pub market: Option<Market>,
     /// "No fresh International leads left": the hand-out found the rep's market empty (the
-    /// sales manager has been told). Null while there are fresh leads.
+    /// sales manager has been told). Null while there are fresh leads, or while the rep is not
+    /// `short`.
     pub none_left: Option<String>,
+    /// The rep is short of people for the day (round 7, 2.4): the people still listed and not
+    /// worked, plus the different people worked or called today, are fewer than the target. The
+    /// same count as the top-up's, so "Get more leads" shows exactly when a top-up would give
+    /// some. The meter (`dials_today`) counts calls.
+    pub short: bool,
 }
 
 /// A person the rep called today, to go back to.
@@ -823,6 +829,7 @@ struct TodayExtras {
     filtered: bool,
     market: Option<Market>,
     none_left: Option<String>,
+    short: bool,
 }
 
 fn more_of(id: Uuid, x: &TodayExtras) -> TodayMore {
@@ -1029,6 +1036,7 @@ fn shape_today(
         tries_max: Some(data.rule.max_tries),
         market: extras.market,
         none_left: extras.none_left.clone(),
+        short: extras.short,
     }
 }
 
@@ -1125,10 +1133,11 @@ async fn today(
             Vec::new()
         };
         // "No fresh International leads left" while the hand-out finds the market empty and the
-        // rep is still short of their target.
+        // rep is still short of people for their target (the top-up's own count, round 7, 2.4).
         let market = db::sales::markets::rep_market(c, rep).await?;
-        let listed_now: i64 = data.sections.iter().map(|s| s.total).sum::<i64>() - data.no_step();
-        let short = short_of_target(listed_now, data.dials_today, data.rep_day.target);
+        let counted =
+            db::sales::day::today::counted_toward_target(c, p.studio_id, rep, &data).await?;
+        let short = domain::sales::day::topup::need(data.rep_day.target, counted) > 0;
         let none_left = match market {
             Some(m) if short => settings::get::<MarketEmptyKey>(c, p.studio_id)
                 .await?
@@ -1139,6 +1148,7 @@ async fn today(
         let extras = TodayExtras {
             market,
             none_left,
+            short,
             notes: db::sales::crm::list::last_notes(c, &listed).await?,
             names,
             done,
@@ -1685,24 +1695,3 @@ async fn put_takes_leads(
     ))
 )]
 pub struct Doc;
-
-/// Fewer people still listed plus calls made today than the day's target of calls: the rep is
-/// short. The calls, as the meter counts them, not the people called (round 6, 2.2: 30 calls to
-/// 12 people read "12 of 50" here and "30 of 50" in My numbers).
-fn short_of_target(listed_now: i64, dials_today: i64, target: u32) -> bool {
-    listed_now + dials_today < i64::from(target)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::short_of_target;
-
-    #[test]
-    fn short_counts_the_calls_made_as_the_meter_does() {
-        // 25 listed, 30 calls made (to 12 people): the day of 50 calls is full.
-        assert!(!short_of_target(25, 30, 50));
-        assert!(short_of_target(25, 24, 50));
-        assert!(!short_of_target(0, 50, 50));
-        assert!(short_of_target(0, 0, 1));
-    }
-}

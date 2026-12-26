@@ -405,7 +405,8 @@ pub struct Progress {
     /// Different people called (words only).
     pub called_today: i64,
     /// Calls counted ([`dials_between`]): the target is a number of calls, so the meter, the
-    /// short check, the team board and My numbers all count these (round 6, 2.2).
+    /// team board and My numbers all count these (round 6, 2.2). Whether the rep is short of
+    /// fresh leads counts people ([`counted_toward_target`], round 7, 2.4).
     pub dials_today: i64,
 }
 
@@ -750,7 +751,24 @@ pub async fn worked_since(
     .await
 }
 
-/// Different people `rep` called between `from` and `to`.
+/// The people counted toward `rep`'s target today, as the top-up counts them: everyone on Today
+/// (as `data` was built; its filters change nothing here) not worked yet, plus the different
+/// people worked today, or called when more. Whether a rep needs fresh leads is a question of
+/// people, so Today's `short` and the top-up's need both read this (round 7, 2.4: 32 calls to 12
+/// people with 20 listed is short by 18); the meter counts calls.
+pub async fn counted_toward_target(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    data: &TodayData,
+) -> Result<i64, sqlx::Error> {
+    let waiting = listed_not_called(conn, studio, rep, data).await?;
+    let worked = worked_since(conn, studio, rep, data.day_start).await?;
+    Ok(waiting + worked.max(data.called_today))
+}
+
+/// Different people `rep` called between `from` and `to`: outgoing calls only, as the team board
+/// counts them (round 7, 2.5: a lead who rang the rep is not one they called).
 pub async fn called_since(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -761,7 +779,7 @@ pub async fn called_since(
     sqlx::query_scalar(
         "select count(distinct person_id) from app.sales_calls \
          where studio_id = $1 and rep_id = $2 and started_at >= $3 and started_at < $4 \
-           and person_id is not null",
+           and person_id is not null and direction = 'out'",
     )
     .bind(studio.as_uuid())
     .bind(rep.as_uuid())

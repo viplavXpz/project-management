@@ -393,6 +393,24 @@ async fn called_today_counts_a_person_once(pool: PgPool) {
     assert_eq!(body["called_today"], json!(2));
     let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
     assert_eq!(body["called_today"], json!(0));
+
+    // Round 7, 2.5 (reg #6): a lead who rang the rep is not one they called ("5 people called"
+    // beside "3 called"), as the team board counts.
+    let p3 = person_with(&h, &w, a, "Three", "NR", "").await;
+    sqlx::query(
+        "insert into app.sales_calls (studio_id, person_id, rep_id, direction, source, \
+           number_e164, result, started_at, answered_at, ended_at) \
+         values ($1, $2, $3, 'in', 'browser', '+919876501234', 'answered', $4, $4, $4)",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(p3.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(ist(TUE, 14, 0))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(body["called_today"], json!(2), "{body}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

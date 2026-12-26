@@ -98,6 +98,8 @@ type Listed = {
 	dials_today?: number;
 	/** Of Priority's total, the leads with no next step: listed, not the day's work. */
 	no_next_step?: number;
+	/** The rep is short of people for the day (the server's count, round 7, 2.4). */
+	short?: boolean | null;
 };
 
 /** The calls made today, counted against the target (D11): the header's number and meter, the
@@ -111,7 +113,7 @@ export function callsMade(today: { dials_today?: number; called_today?: number }
  *  worked for now (round 2, 24 Dec: "Open first lead" opened a lead already called). */
 export function firstPerson(today: Listed, at: At = atNow()): string | null {
 	for (const s of today.sections) {
-		const open = s.items.find((i) => !i.worked && !isHeld(i, at));
+		const open = s.items.find((i) => ready(i, at));
 		if (open) return open.person_id;
 	}
 	return null;
@@ -127,13 +129,27 @@ export function splitCalls(reason: string): { rest: string; calls: string } {
 	return { rest, calls };
 }
 
-/** Fewer people listed (not yet called) plus calls already made today than the target: time to
- *  ask for fresh leads. The server counts the same way (review C2; the calls, as the meter, round
- *  6, 2.2), and leaves out the leads with no next step (listed so they are never lost, not as the
- *  day's work; audit 23 Dec). */
-export function isShort(today: Listed): boolean {
-	const listed = today.sections.reduce((n, s) => n + s.total, 0) - (today.no_next_step ?? 0);
-	return listed + callsMade(today) < today.target;
+/** Time to ask for fresh leads: the server says so (`short`, round 7, 2.4). It counts people, as
+ *  the top-up does (everyone listed and not worked yet, plus the different people worked or
+ *  called today), so Today asks exactly when a top-up would give some; the meter counts calls.
+ *  An answer without `short` never asks. */
+export function isShort(today: { short?: boolean | null; target: number }): boolean {
+	return today.short === true;
+}
+
+/** "N leads ready": the people listed who can be called now (round 7, 2.6), one rule with "Next
+ *  up" and "Open first lead": a row worked for now or held back (calling hours, a call-back not yet
+ *  come up) is not ready. Rows beyond the ones listed (a section's `total`) count as ready. */
+export function readyCount(today: Listed, at: At = atNow()): number {
+	let n = 0;
+	for (const s of today.sections) n += s.total - s.items.filter((i) => !ready(i, at)).length;
+	return Math.max(0, n);
+}
+
+/** A row "Start calling", "Next up" and "N leads ready" count: not done here, not worked for now
+ *  (the server's word), not held back. */
+export function ready(row: RowAction & { worked?: boolean | null; done?: boolean }, at: At): boolean {
+	return !row.done && !row.worked && !isHeld(row, at);
 }
 
 // ---- Today as one queue (sales redesign, Part 3) ----

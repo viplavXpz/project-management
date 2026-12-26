@@ -232,9 +232,11 @@ async fn a_count_is_the_number_its_page_shows(pool: PgPool) {
         (today["called_today"].clone(), today["target"].clone()),
         (json!(2), json!(50))
     );
-    // The sidebar shows the same counted calls as Today's meter (`dials_today`).
+    // The sidebar shows the same counted calls as Today's meter (`dials_today`): three calls to two
+    // people, so a sidebar that showed the people would fail here (round 7, 2.9: tc #6).
     let dials = today["dials_today"].clone();
-    assert!(dials.as_i64().unwrap_or(0) >= 1, "{today}");
+    assert_eq!(dials, json!(3), "{today}");
+    assert_ne!(today["dials_today"], today["called_today"]);
     assert_eq!(
         counts(&h, w.rep_a).await["today"],
         json!({ "called": dials, "target": 50, "due": 0 })

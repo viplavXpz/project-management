@@ -42,18 +42,19 @@
 {/if}
 
 <style>
-	/* Its own row under the title (PageHeader's meta): the words never wrap, the bar takes what is
-	   left, up to 8 rem. */
+	/* Its own row under the title (PageHeader's meta): no phrase breaks inside, and a phrase that
+	   doesn't fit goes to the next row whole, so "12 people called" never runs over the meter at
+	   768-1000 px (round 7, 2.5: the goal shrank below its words and the bar). */
 	.line {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-1) var(--space-3);
 	}
 	.goal {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
-		min-width: 0;
 	}
 	.words {
 		flex: none;

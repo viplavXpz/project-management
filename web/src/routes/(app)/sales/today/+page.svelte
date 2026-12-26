@@ -7,7 +7,7 @@
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
 	import { earliest, nextCrossing, watchClock } from '$lib/sales/day/clock';
-	import { atNow, callsMade, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
+	import { atNow, callsMade, firstPerson, heldLine, isShort, newlyListed, nextWake, readyCount, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
@@ -43,8 +43,9 @@
 	// Every row left is held: the header says until when, in place of "Open first lead".
 	const allHeld = $derived(!first && wake ? heldLine(wake, repZone.zone, new Date(at.now), true) : '');
 	const pending = $derived(wrapUp.pending);
-	// Still listed to call: every section's total (the people already called are not in them).
-	const waitingCount = $derived(today.sections.reduce((n, s) => n + s.total, 0));
+	// "N leads ready": the people listed who can be called now, not those worked for now or held
+	// back (round 7, 2.6: one rule with "Open first lead").
+	const waitingCount = $derived(readyCount(today, at));
 
 	const zone = $derived(repZone.zone);
 
