@@ -1474,7 +1474,8 @@ async fn undoing_an_outcome_never_parks_a_qualified_lead_again(pool: PgPool) {
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
     let entry: uuid::Uuid = sqlx::query_scalar(
-        "select id from app.sales_timeline where person_id = $1 and kind = 'status'",
+        "select id from app.sales_timeline where person_id = $1 and kind in ('status', 'call') \
+         and data ? 'before'",
     )
     .bind(p.as_uuid())
     .fetch_one(&h.db.admin)
