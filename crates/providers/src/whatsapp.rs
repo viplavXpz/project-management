@@ -506,14 +506,19 @@ impl MetaCloudWhatsApp {
                 ProviderError::Rejected(detail)
             });
         }
+        // Meta said yes (a 2xx) but the answer can't be read, or has no id: it may well have gone,
+        // so it is never reported as a refusal that invites a second copy (round 5, 4.2).
         match body["messages"][0]["id"].as_str() {
             Some(id) => Ok(ProviderMessageId(id.to_string())),
-            None => Err(ProviderError::Rejected(
-                "whatsapp response without message id".into(),
-            )),
+            None => Err(ProviderError::Unavailable(ACCEPTED_UNREADABLE.into())),
         }
     }
 }
+
+/// A send Meta answered with a 2xx whose body is unreadable or has no message id: it may have
+/// gone ([`surely_not_sent`] is false for it).
+pub const ACCEPTED_UNREADABLE: &str =
+    "whatsapp accepted the send but its answer had no message id: may have gone";
 
 fn envelope(to_e164: &str, template: &str, language: &str, components: Vec<Value>) -> Value {
     json!({
@@ -708,6 +713,58 @@ mod tests {
             );
         }
         assert!(surely_not_sent(&ProviderError::Rejected("x".into())));
+    }
+
+    /// Meta at `base` answers every send with HTTP `status` and the raw `body`.
+    async fn meta_answering(status: u16, body: &'static str) -> MetaCloudWhatsApp {
+        use axum::http::StatusCode;
+        let app = axum::Router::new().fallback(axum::routing::any(move || async move {
+            (StatusCode::from_u16(status).unwrap(), body)
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        MetaCloudWhatsApp::new(MetaConfig {
+            base_url: format!("http://{addr}"),
+            api_version: "v23.0".into(),
+            phone_number_id: "111".into(),
+            token: "t".into(),
+            otp_template: "otp".into(),
+            language: "en".into(),
+            invite_language: "en".into(),
+        })
+        .unwrap()
+    }
+
+    /// Round 5 (4.2): a 2xx Meta answered with an unreadable body, or one without an id, may
+    /// have gone: never a refusal, never "surely not sent".
+    #[tokio::test]
+    async fn a_yes_with_an_unreadable_answer_may_have_gone() {
+        for body in ["not json at all", "{}", r#"{"messages":[]}"#] {
+            let e = meta_answering(200, body)
+                .await
+                .send_text("+919800000001", "Hi")
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&e, ProviderError::Unavailable(m) if m == ACCEPTED_UNREADABLE),
+                "{body}: {e:?}"
+            );
+            assert!(!surely_not_sent(&e), "{body}");
+        }
+        // A readable yes still gives the id; a 400 is still a refusal.
+        let id = meta_answering(200, r#"{"messages":[{"id":"wamid.ok"}]}"#)
+            .await
+            .send_text("+919800000001", "Hi")
+            .await
+            .unwrap();
+        assert_eq!(id.0, "wamid.ok");
+        let e = meta_answering(400, r#"{"error":{"code":131026}}"#)
+            .await
+            .send_text("+919800000001", "Hi")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, ProviderError::Rejected(_)), "{e:?}");
     }
 
     #[test]
