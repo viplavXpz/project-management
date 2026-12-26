@@ -2331,7 +2331,11 @@ async fn mail_skipped_with_no_trace_says_so_and_names_the_rep(pool: PgPool) {
     .unwrap();
     assert!(detail.contains("Ravi Rep"), "{detail}");
     assert!(detail.contains("skipped unread"), "{detail}");
-    assert!(!detail.contains("shows in the Inbox"), "{detail}");
+    // Not the words for a kept trace.
+    assert!(
+        !detail.contains(api::sales_jobs::google::UNREADABLE_PREVIEW),
+        "{detail}"
+    );
     assert!(!detail.contains(ANITA), "no lead address: {detail}");
 }
 
