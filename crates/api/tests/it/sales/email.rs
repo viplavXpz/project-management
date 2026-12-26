@@ -1270,6 +1270,62 @@ async fn the_same_idempotency_key_sends_once(pool: PgPool) {
     assert_eq!(g.mail.sent().len(), 2);
 }
 
+/// Round 4 (5.4, int #2): Gmail took the email but its answer never came (a timeout after it
+/// sent). The rep is told it may have gone, the history says "may not have been sent" (never "not
+/// sent"), and the send stays held: neither a retry nor a second Send mails the lead again. The
+/// mailbox check then finds the Sent copy.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_send_gmail_may_have_done_is_never_sent_again(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail.lose_send_answers(true);
+    let (status, body) = g.send(&s, anita, hello(), Some("k-1")).await;
+    g.mail.lose_send_answers(false);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "may_have_sent");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Gmail didn't answer, so it may have gone"),
+        "{body}"
+    );
+    assert_eq!(g.mail.sent().len(), 1);
+    let lines = g.timeline(anita).await;
+    assert!(
+        lines.contains(
+            &"Email may not have been sent: Films for Brightleaf (Gmail didn't answer, so it may \
+              have gone. Check the conversation before sending again)"
+                .to_string()
+        ),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("Email not sent")),
+        "{lines:?}"
+    );
+    // The same key, and a new one: both wait, and nothing goes again.
+    for key in ["k-1", "k-2"] {
+        let (status, body) = g.send(&s, anita, hello(), Some(key)).await;
+        assert_eq!(
+            (status, body["error"].clone()),
+            (StatusCode::CONFLICT, json!("request_in_progress")),
+            "{key}: {body}"
+        );
+    }
+    assert_eq!(g.mail.sent().len(), 1, "the lead got it once");
+    // The mailbox check keeps the Sent copy.
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_messages")
+            .await,
+        1
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_expired_history_marker_falls_back_to_a_bounded_search(pool: PgPool) {
     let g = g_harness(pool).await;
