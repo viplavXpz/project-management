@@ -6,8 +6,8 @@
 	painted out frame by frame; with reduced motion it jumps instead of gliding. The time is
 	refreshed on every whole minute. It lives inside the stage, so it stays in fullscreen. It covers
 	the picture as drawn (the image or the film inside its frame, zoomed or panned), clipped to the
-	stage, not the stage's surround (round 5, ui S8); with no picture element (a 3D canvas) it covers
-	the stage. D18 keeps it an overlay.
+	stage, not the stage's surround (round 5, ui S8); with no picture element (a 3D canvas), and in
+	full screen, it covers the stage. D18 keeps it an overlay.
 -->
 <script lang="ts" module>
 	export interface MediaBox {
@@ -191,6 +191,14 @@
 		pointer-events: none;
 		user-select: none;
 		z-index: 3;
+	}
+	/* In full screen (the Fullscreen API's, or the iOS stand-in) it covers the whole screen, as it
+	   always did (F-11): straight away, not a frame after the fit. */
+	:global(:fullscreen) > .wm,
+	:global(.pseudo) > .wm {
+		inset: 0 !important;
+		width: auto !important;
+		height: auto !important;
 	}
 	.tiles {
 		position: absolute;
