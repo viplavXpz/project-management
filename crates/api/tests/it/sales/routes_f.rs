@@ -14,6 +14,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/apollo/numbers/{token}", &["post"]),
     ("/api/sales/imports/{id}", &["get"]),
     ("/api/sales/imports/{id}/recount", &["post"]),
+    // Round 4, 9.6: an Apollo list is read in the background; its preview is asked for here.
+    ("/api/sales/imports/{id}/preview", &["get"]),
     ("/api/sales/imports/{id}/people", &["get"]),
     ("/api/sales/imports/{id}/undo", &["post"]),
     ("/api/sales/imports/{id}/review", &["get"]),

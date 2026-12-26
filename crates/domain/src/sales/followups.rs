@@ -235,7 +235,7 @@ pub fn reshuffle_text(tries: i32, from: &str, to: &str) -> String {
     format!("No answer {times}; moved from {from} to {to}")
 }
 
-/// The timeline line of a move to the closer: "Moved to Devyani for closure after the meeting",
+/// The timeline line of a move to the closer: "Moved to Imogen for closure after the meeting",
 /// or "... after the discovery call" when the lead never had a meeting (round 3, ui no. 22: it
 /// said "after the meeting" beside "Meeting: None booked").
 pub fn closer_text(closer: &str, had_meeting: bool) -> String {
@@ -471,12 +471,12 @@ mod tests {
             "No answer once; moved from Asha to Meera"
         );
         assert_eq!(
-            closer_text("Devyani", true),
-            "Moved to Devyani for closure after the meeting"
+            closer_text("Imogen", true),
+            "Moved to Imogen for closure after the meeting"
         );
         assert_eq!(
-            closer_text("Devyani", false),
-            "Moved to Devyani for closure after the discovery call"
+            closer_text("Imogen", false),
+            "Moved to Imogen for closure after the discovery call"
         );
     }
 

@@ -13475,11 +13475,21 @@
         },
         "responses": {
           "200": {
-            "description": "",
+            "description": "A file, read",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An Apollo list, being read: ask GET /api/sales/imports/{token}/preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportStaging"
                 }
               }
             }
@@ -13637,6 +13647,62 @@
           },
           "404": {
             "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/imports/{id}/preview": {
+      "get": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "An Apollo list's preview: `202` while the list is being read (with the contacts read so\nfar), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that\nfailed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).",
+        "operationId": "get_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The preview's token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Still reading the list: ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportStaging"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "apollo_not_set_up"
+          },
+          "422": {
+            "description": "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits"
           }
         },
         "security": [
@@ -29240,6 +29306,26 @@
               "type": "string"
             },
             "description": "As the preview's."
+          }
+        }
+      },
+      "ImportStaging": {
+        "type": "object",
+        "description": "An Apollo list being read into its preview (round 4, 9.6).",
+        "required": [
+          "token",
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Contacts read so far."
+          },
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The preview's token: ask `GET /api/sales/imports/{token}/preview` until it is ready."
           }
         }
       },

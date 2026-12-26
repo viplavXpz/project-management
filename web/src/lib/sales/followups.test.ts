@@ -77,12 +77,12 @@ describe('follow-up settings', () => {
 	it('offers nobody first, then every sales user', () => {
 		expect(
 			closerOptions([
-				{ user_id: 'u1', name: 'Devyani' },
+				{ user_id: 'u1', name: 'Imogen' },
 				{ user_id: 'u2', name: 'Lata', is_lead: true }
 			])
 		).toEqual([
 			{ value: NOBODY, label: 'Nobody (leads stay with their rep)' },
-			{ value: 'u1', label: 'Devyani' },
+			{ value: 'u1', label: 'Imogen' },
 			{ value: 'u2', label: 'Lata' }
 		]);
 	});

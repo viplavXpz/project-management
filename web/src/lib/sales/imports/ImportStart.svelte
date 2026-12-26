@@ -9,7 +9,8 @@
 	import { api } from '$lib/api/client';
 	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 	import { isSheetName } from './mapping';
-	import { previewApollo, previewFile, result } from './api';
+	import { onDestroy } from 'svelte';
+	import { previewFile, readApolloList, result } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
 
 	let { onpreview, apolloSetUp = null }: { onpreview: (p: ImportPreview) => void; apolloSetUp?: boolean | null } = $props();
@@ -21,6 +22,10 @@
 	let over = $state(false);
 	let busy = $state(false);
 	let message = $state('');
+	// An Apollo list is read in the background (round 4, 9.6): the contacts read so far.
+	let read = $state<number | null>(null);
+	let gone = false;
+	onDestroy(() => (gone = true));
 
 	const ready = $derived(source === 'file' ? !!file : apolloSetUp !== false && !!listId);
 
@@ -54,10 +59,14 @@
 		if (busy || !ready) return;
 		busy = true;
 		message = '';
-		const r = await result<ImportPreview>(() =>
-			source === 'file' && file ? previewFile(fetch, file) : previewApollo(fetch, listId)
-		);
+		read = null;
+		const r =
+			source === 'file' && file
+				? await result<ImportPreview>(() => previewFile(fetch, file!))
+				: await readApolloList(fetch, listId, (n) => (read = n), undefined, () => gone);
 		busy = false;
+		read = null;
+		if (gone) return;
 		if (r.ok) onpreview(r.data);
 		else message = r.message;
 	}
@@ -116,6 +125,9 @@
 		</Field>
 	{/if}
 
+	{#if busy && read !== null}
+		<p class="note" aria-live="polite" data-testid="import-reading">Reading the list from Apollo: {read.toLocaleString('en-IN')} {read === 1 ? 'contact' : 'contacts'} so far. A long list takes a few minutes; you can stay on this page.</p>
+	{/if}
 	<FormMessage {message} />
 	<div class="actions">
 		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={check} data-testid="import-check">

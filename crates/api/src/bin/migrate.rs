@@ -10,8 +10,9 @@
 //! deploy/.env; compose passes it on). Without it such a database is refused, and every service
 //! that waits for `migrate` stays down (round 2, 6.4). `release.sh` always runs it strict.
 //!
-//! Exit 75 (EX_TEMPFAIL): a lock was not granted within `db::MIGRATION_LOCK_TIMEOUT`; nothing of
-//! that migration was applied, and running it again is safe (`release.sh` does, up to 3 times).
+//! Exit 75 (EX_TEMPFAIL): a lock was not granted within `db::MIGRATION_LOCK_TIMEOUT`, or Postgres
+//! cancelled the migration to break a deadlock; nothing of that migration was applied, and running
+//! it again is safe (`release.sh` does, up to 3 times).
 
 use std::process::ExitCode;
 
@@ -56,7 +57,7 @@ async fn main() -> ExitCode {
         }
         Err(e) if db::is_lock_timeout(&e) => {
             eprintln!(
-                "migration failed: a lock was not granted within {} (55P03, another session holds it); nothing of that migration was applied, run it again: {e}",
+                "migration failed: a lock was not granted within {} (55P03, another session holds it), or a deadlock with another session (40P01); nothing of that migration was applied, run it again: {e}",
                 db::MIGRATION_LOCK_TIMEOUT
             );
             ExitCode::from(75)

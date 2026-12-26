@@ -90,9 +90,12 @@ test('a lead\'s Activity: the Show list and the writing switch stay where they a
 	await expect(writes).toBeVisible();
 	await expect(filters).toHaveAccessibleName('Show');
 	const activity = page.getByTestId('activity');
-	for (const name of ['Note', 'WhatsApp', 'Email']) {
+	// A channel that is off reads "Email, not available" to a screen reader (the CI rep has no
+	// Google connection), so the switch's buttons are found by test id, not by their exact name.
+	for (const [name, id] of [['Note', 'compose-note'], ['WhatsApp', 'compose-whatsapp'], ['Email', 'compose-email']] as const) {
 		await expect(activity.getByRole('button', { name: new RegExp(`^${name}\\b`) }), `${name} is one control`).toHaveCount(1);
-		await expect(writes.getByRole('button', { name, exact: true })).toHaveCount(1);
+		await expect(writes.getByTestId(id)).toHaveCount(1);
+		await expect(writes.getByTestId(id)).toHaveAccessibleName(new RegExp(`^${name}\\b`));
 	}
 	await expect(activity.getByRole('button', { name: /^(Calls|Notes|Changes)\b/ })).toHaveCount(0);
 	await expect(page.getByRole('group', { name: 'Show', exact: true })).toHaveCount(0);
