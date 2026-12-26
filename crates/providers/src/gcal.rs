@@ -85,7 +85,8 @@ impl CalError {
     /// failure to answer may come after Google made the event.
     pub fn surely_not_done(&self) -> bool {
         matches!(self, CalError::Unavailable(r)
-            if r == "connect" || r.starts_with("status 429") || r.starts_with(QUOTA))
+            if r == "connect" || r.starts_with("status 429") || r.starts_with(QUOTA)
+                || r.starts_with(USER_LIMIT))
     }
 }
 
@@ -214,20 +215,28 @@ impl HttpCalendar {
     }
 }
 
-/// How [`CalError::Unavailable`] starts for the project's daily or usage limit.
+/// How [`CalError::Unavailable`] starts for the project's daily limit.
 const QUOTA: &str = "quota";
+/// How [`CalError::Unavailable`] starts for one account's own usage limits (round 6, 3.4).
+const USER_LIMIT: &str = "user limit";
 
 /// The error for one of Google's non-2xx answers. A `403` whose reason is a rate limit
 /// (`rateLimitExceeded`, `userRateLimitExceeded`: [`crate::gmail::rate_limited`]) is "too many
 /// requests", as a `429` is: Google did nothing, so try again in a few minutes (round 4, 5.5: it
-/// read as "the Calendar API is off"). The project's daily or usage limit (`dailyLimitExceeded`,
-/// `quotaExceeded`) is its own: nothing was made, and a few minutes will not help (round 5, 3.8).
+/// read as "the Calendar API is off"). The project's daily limit (`dailyLimitExceeded`) is its
+/// own: nothing was made, and a few minutes will not help (round 5, 3.8). So is one account's
+/// usage limits (`quotaExceeded`, Google's "Calendar usage limits exceeded": often too many
+/// invitations to outside guests), which lift by themselves and hold up no other rep (round 6,
+/// 3.4).
 pub fn error_for(status: u16, body: &[u8]) -> CalError {
     match status {
         401 => CalError::Unauthorized,
         404 | 410 => CalError::NotFound,
         403 | 429 if crate::gmail::quota_reached(body) => {
             CalError::Unavailable(format!("{QUOTA}: {}", google_reason(body)))
+        }
+        403 | 429 if crate::gmail::user_limit_reached(body) => {
+            CalError::Unavailable(format!("{USER_LIMIT}: {}", google_reason(body)))
         }
         403 if crate::gmail::rate_limited(body) => {
             CalError::Unavailable(format!("status 429: {}", google_reason(body)))
@@ -250,6 +259,12 @@ impl CalError {
     /// again in a few minutes will not help (round 5, 3.8).
     pub fn quota_reached(&self) -> bool {
         matches!(self, CalError::Unavailable(r) if r.starts_with(QUOTA))
+    }
+
+    /// Google said this account's own Calendar usage limits are reached: nothing was made; they
+    /// lift by themselves within a day, and other accounts can still book (round 6, 3.4).
+    pub fn user_limit_reached(&self) -> bool {
+        matches!(self, CalError::Unavailable(r) if r.starts_with(USER_LIMIT))
     }
 }
 
@@ -718,19 +733,21 @@ mod tests {
     /// Google made nothing for, and not a rate limit to try again in a few minutes.
     #[test]
     fn a_daily_limit_is_not_busy() {
-        for reason in ["dailyLimitExceeded", "quotaExceeded"] {
+        // Round 6 (3.4): the project's daily limit and one account's usage limits are apart.
+        for (reason, project) in [("dailyLimitExceeded", true), ("quotaExceeded", false)] {
             for status in [403, 429] {
                 let body = format!(
                     r#"{{"error":{{"code":{status},"errors":[{{"reason":"{reason}"}}]}}}}"#
                 );
                 let e = error_for(status, body.as_bytes());
-                assert!(e.quota_reached(), "{status} {reason}: {e:?}");
+                assert_eq!(e.quota_reached(), project, "{status} {reason}: {e:?}");
+                assert_eq!(e.user_limit_reached(), !project, "{status} {reason}: {e:?}");
                 assert!(!e.rate_limited(), "{status} {reason}");
                 assert!(e.surely_not_done());
             }
         }
         let c = FakeCalendar::new();
-        c.refuse_next(403, "quotaExceeded");
+        c.refuse_next(403, "dailyLimitExceeded");
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();

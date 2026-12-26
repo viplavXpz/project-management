@@ -644,10 +644,10 @@ async fn a_lost_connection_raises_an_admin_alert(pool: PgPool) {
     );
 }
 
-/// Round 4 (6.2): one message Gmail keeps refusing (a 5xx every time) stops the check four times,
-/// then the fifth skips it as unreadable (its trace for a lead's reply, the Admin alert) and the
-/// rep's later mail is read. Round 5 (3.1): only once the first stop is two hours old; five
-/// stops in a few minutes skip nothing. The stuck message is forgotten afterwards.
+/// Round 4 (6.2): one message Gmail keeps refusing (a 5xx every time) stops the check four times.
+/// Round 6 (3.1): the fifth reads on past it, so the rep's later mail is read; round 5 (3.1):
+/// it is skipped as unreadable (its trace for a lead's reply, the Admin alert) only once the
+/// first stop is two hours old. The stuck message is forgotten afterwards.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_message_gmail_keeps_refusing_is_skipped_after_five_checks(pool: PgPool) {
     use api::sales_jobs::google::{
@@ -670,29 +670,36 @@ async fn a_message_gmail_keeps_refusing_is_skipped_after_five_checks(pool: PgPoo
             check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err(),
             "check {n} stops at the message"
         );
-        let (id, count): (Option<String>, i32) = sqlx::query_as(
-            "select stuck_message_id, stuck_count from app.sales_google_connections",
-        )
-        .fetch_one(&g.h.db.admin)
-        .await
-        .unwrap();
-        assert_eq!((id.as_deref(), count), (Some(bad.as_str()), n));
+        assert_eq!(stuck_of(&g).await, (Some(bad.clone()), n));
         assert!(
             !summaries(&g, anita)
                 .await
                 .contains(&"Email reply: After".to_string())
         );
     }
-    // The fifth stop within minutes of the first: an outage, not a message to skip yet.
-    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    // The fifth stop, within minutes of the first: not skipped, but read past.
+    let past = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((past.kept, past.refused), (1, 0), "{past:?}");
+    assert_eq!(stuck_of(&g).await, (Some(bad.clone()), STUCK_AFTER_CHECKS));
+    let lines = summaries(&g, anita).await;
+    assert!(
+        lines.contains(&"Email reply: After".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.contains(&"Email reply: Re: Films".to_string()),
+        "{lines:?}"
+    );
+    // Two hours on, asked for again: skipped, with its trace.
     g.h.clock
         .set(g.h.clock.now() + chrono::Duration::minutes(STUCK_AFTER_MINUTES));
     let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
-    assert_eq!((done.kept, done.refused), (1, 1), "{done:?}");
-    let lines = summaries(&g, anita).await;
-    for want in ["Email reply: Re: Films", "Email reply: After"] {
-        assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
-    }
+    assert_eq!((done.kept, done.refused), (0, 1), "{done:?}");
+    assert!(
+        summaries(&g, anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
     let snippet: String = sqlx::query_scalar(
         "select snippet from app.sales_email_messages where gmail_message_id = $1",
     )
@@ -709,14 +716,36 @@ async fn a_message_gmail_keeps_refusing_is_skipped_after_five_checks(pool: PgPoo
         .await,
         1
     );
-    let (id, count): (Option<String>, i32) =
-        sqlx::query_as("select stuck_message_id, stuck_count from app.sales_google_connections")
-            .fetch_one(&g.h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!((id, count), (None, 0));
+    assert_eq!(stuck_of(&g).await, (None, 0));
     let next = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     assert_eq!((next.kept, next.refused), (0, 0), "{next:?}");
+}
+
+async fn stuck_of(g: &G) -> (Option<String>, i32) {
+    sqlx::query_as("select stuck_message_id, stuck_count from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 6 (3.6): the four mail alerts link to the person's page that exists
+/// (`/settings/people/<id>/data`); `/settings/people/<id>` was a 404.
+#[test]
+fn the_mail_alerts_link_to_the_persons_page() {
+    use api::sales_jobs::google::{
+        late_check_alert, needs_reconnect_alert, refused_mail_alert, skipped_unread_alert,
+    };
+    let rep = UserId(uuid::Uuid::nil());
+    let origin = "https://studio.example/";
+    let want = format!("https://studio.example/settings/people/{rep}/data");
+    for a in [
+        late_check_alert(rep, origin),
+        refused_mail_alert(rep, 2, origin),
+        skipped_unread_alert(rep, "Ravi Rep", 1, origin),
+        needs_reconnect_alert(rep, origin),
+    ] {
+        assert!(a.detail.ends_with(&want), "{}: {}", a.dedupe_key, a.detail);
+    }
 }
 
 async fn bounced(g: &G, person: SalesPersonId) -> bool {

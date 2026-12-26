@@ -2194,11 +2194,31 @@ async fn alerts_like(g: &G, key: &str) -> i64 {
     .unwrap()
 }
 
-/// Round 5 (3.1): Gmail failing both the full read and the headers read of a lead's reply (an
-/// outage) never skips it, however many checks and however long: the check stops there and the
-/// count goes on. Once the headers can be read, the reply's trace is kept and the check reads on.
+/// Five checks stopped at `bad` within minutes (none of them skips it); the fifth reads on past
+/// it (round 6, 3.1).
+async fn stopped_five_times(g: &G, bad: &str) {
+    use api::sales_jobs::google::STUCK_AFTER_CHECKS;
+    for n in 1..STUCK_AFTER_CHECKS {
+        assert!(
+            check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err(),
+            "check {n} stops at the message"
+        );
+        assert_eq!(stuck_row(g).await, (Some(bad.to_string()), n));
+    }
+    let past = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(past.refused, 0, "{past:?}");
+    assert_eq!(
+        stuck_row(g).await,
+        (Some(bad.to_string()), STUCK_AFTER_CHECKS)
+    );
+}
+
+/// Round 5 (3.1), round 6 (3.1): Gmail failing both the full read and the headers read of a
+/// lead's reply (an outage) never skips it within the day: five checks stop there, then the
+/// check reads on past it (the rep's later mail is read) and asks for it again each check. Once
+/// the headers can be read, the reply's trace is kept and it is forgotten.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_gmail_outage_never_skips_a_leads_reply(pool: PgPool) {
+async fn a_gmail_outage_skips_no_leads_reply_within_the_day(pool: PgPool) {
     use api::sales_jobs::google::{STUCK_AFTER_CHECKS, STUCK_AFTER_MINUTES, UNREADABLE_PREVIEW};
     let g = g_harness(pool).await;
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
@@ -2215,47 +2235,47 @@ async fn a_gmail_outage_never_skips_a_leads_reply(pool: PgPool) {
     let outage = MailError::Unavailable("status 503".into());
     g.mail.fail_reads(&bad, outage.clone(), u32::MAX);
     g.mail.fail_header_reads(&bad, outage, u32::MAX);
-    // Five checks in a few minutes: never skipped.
-    for n in 1..=STUCK_AFTER_CHECKS {
-        assert!(
-            check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err(),
-            "check {n} stops at the message"
-        );
-        assert_eq!(stuck_row(&g).await, (Some(bad.clone()), n));
-    }
-    // Long past the time too, but the headers still fail: still not skipped.
+    stopped_five_times(&g, &bad).await;
+    let lines = g.timeline(anita).await;
+    assert!(
+        lines.contains(&"Email reply: After".to_string()),
+        "{lines:?}"
+    );
+    assert!(!lines.iter().any(|l| l.contains("Films")), "{lines:?}");
+    // Long past the two hours, but the headers still fail: still not skipped, still asked for.
     g.h.clock
         .set(g.h.clock.now() + Duration::minutes(STUCK_AFTER_MINUTES + 1));
-    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.refused, done.skipped_unread), (0, 0), "{done:?}");
     assert_eq!(
         stuck_row(&g).await,
         (Some(bad.clone()), STUCK_AFTER_CHECKS + 1)
     );
-    let lines = g.timeline(anita).await;
-    assert!(
-        !lines
-            .iter()
-            .any(|l| l.contains("After") || l.contains("Films")),
-        "{lines:?}"
-    );
+    assert!(!g.timeline(anita).await.iter().any(|l| l.contains("Films")));
     assert_eq!(alerts_like(&g, "mail_refused:").await, 0);
+    assert_eq!(alerts_like(&g, "mail_skipped_unread:").await, 0);
+    // The later mail is read, so nobody is told the mailbox is not being read.
+    assert_eq!(alerts_like(&g, "mail_check_late:").await, 0);
+    let now = g.h.clock.now();
     assert_eq!(
-        alerts_like(&g, "mail_check_late:").await,
-        1,
-        "the stuck check is told"
+        api::sales_jobs::google::alert_late_checks(&g.h.state, g.w.studio, now)
+            .await
+            .unwrap(),
+        0
     );
-    // The headers come back: the reply keeps its trace, and the check reads on.
+    // The headers come back: the reply keeps its trace, and it is forgotten.
     g.mail.fail_header_reads(&bad, MailError::NotFound, 0);
     let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     assert_eq!(
         (done.kept, done.refused, done.skipped_unread),
-        (1, 1, 0),
+        (0, 1, 0),
         "{done:?}"
     );
     let lines = g.timeline(anita).await;
-    for want in ["Email reply: Re: Films", "Email reply: After"] {
-        assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
-    }
+    assert!(
+        lines.contains(&"Email reply: Re: Films".to_string()),
+        "{lines:?}"
+    );
     let snippet: String = sqlx::query_scalar(
         "select snippet from app.sales_email_messages where gmail_message_id = $1",
     )
@@ -2266,6 +2286,214 @@ async fn a_gmail_outage_never_skips_a_leads_reply(pool: PgPool) {
     assert_eq!(snippet, UNREADABLE_PREVIEW);
     assert_eq!(alerts_like(&g, "mail_refused:").await, 1);
     assert_eq!(stuck_row(&g).await, (None, 0));
+}
+
+/// Round 6 (3.1): a message Gmail will give neither whole nor its headers is never held for good:
+/// past a day it is skipped unread, and an Admin is told, naming the rep.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_message_both_reads_refuse_for_a_day_is_skipped_unread(pool: PgPool) {
+    use api::sales_jobs::google::STUCK_GIVE_UP_MINUTES;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-d"),
+    );
+    let broken = MailError::Unavailable("status 500".into());
+    g.mail.fail_reads(&bad, broken.clone(), u32::MAX);
+    g.mail.fail_header_reads(&bad, broken, u32::MAX);
+    stopped_five_times(&g, &bad).await;
+    // Just short of a day: held.
+    g.h.clock
+        .set(g.h.clock.now() + Duration::minutes(STUCK_GIVE_UP_MINUTES - 1));
+    let held = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(held.refused, 0, "{held:?}");
+    assert_eq!(stuck_row(&g).await.0, Some(bad.clone()));
+    // A day on: skipped unread.
+    g.h.clock.set(g.h.clock.now() + Duration::minutes(2));
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.refused, done.skipped_unread), (1, 1), "{done:?}");
+    assert_eq!(stuck_row(&g).await, (None, 0));
+    assert_eq!(alerts_like(&g, "mail_skipped_unread:").await, 1);
+    assert!(!g.timeline(anita).await.iter().any(|l| l.contains("Films")));
+    // Forgotten: not asked for again.
+    let reads = g.mail.reads().len();
+    let next = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((next.kept, next.refused), (0, 0), "{next:?}");
+    assert_eq!(g.mail.reads().len(), reads);
+}
+
+/// Round 6 (3.1): a `403` on the headers that is not a rate limit is the same every time: the
+/// message is skipped unread at two hours, not held for a day as for a passing outage.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_permanent_403_on_the_headers_is_gone_not_a_pause(pool: PgPool) {
+    use api::sales_jobs::google::STUCK_AFTER_MINUTES;
+    let g = g_harness(pool).await;
+    g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-f"),
+    );
+    g.mail
+        .fail_reads(&bad, MailError::Unavailable("status 500".into()), u32::MAX);
+    g.mail
+        .fail_header_reads(&bad, MailError::Rejected("status 403".into()), u32::MAX);
+    stopped_five_times(&g, &bad).await;
+    g.h.clock
+        .set(g.h.clock.now() + Duration::minutes(STUCK_AFTER_MINUTES + 1));
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.refused, done.skipped_unread), (1, 1), "{done:?}");
+    assert_eq!(stuck_row(&g).await, (None, 0));
+    assert_eq!(alerts_like(&g, "mail_skipped_unread:").await, 1);
+}
+
+/// Round 6 (3.1): while one message is stuck, a later reply is read: the check reads past it and
+/// asks for it by id at the start of each check. A second message Gmail refuses meanwhile stops
+/// the check, but never takes the first one's place (which would lose it).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_later_reply_is_read_while_one_message_is_stuck(pool: PgPool) {
+    use api::sales_jobs::google::STUCK_AFTER_CHECKS;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-s"),
+    );
+    g.mail
+        .fail_reads(&bad, MailError::Unavailable("status 500".into()), u32::MAX);
+    stopped_five_times(&g, &bad).await;
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Later", "t-l"),
+    );
+    let asked = g.mail.reads().iter().filter(|r| **r == bad).count();
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.kept, done.refused), (1, 0), "{done:?}");
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: Later".to_string())
+    );
+    assert_eq!(
+        g.mail.reads().iter().filter(|r| **r == bad).count(),
+        asked + 1,
+        "asked for by id"
+    );
+    assert_eq!(
+        stuck_row(&g).await,
+        (Some(bad.clone()), STUCK_AFTER_CHECKS + 1)
+    );
+    // Another message Gmail refuses: the check stops there, the first stays held.
+    let (other, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Other", "t-x"),
+    );
+    g.mail
+        .fail_reads(&other, MailError::Unavailable("status 500".into()), 1);
+    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    assert_eq!(
+        stuck_row(&g).await,
+        (Some(bad.clone()), STUCK_AFTER_CHECKS + 2)
+    );
+    // The stuck message reads again: kept, forgotten, and the other is read too.
+    g.mail.fail_reads(&bad, MailError::NotFound, 0);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 2, "{done:?}");
+    let lines = g.timeline(anita).await;
+    for want in ["Email reply: Re: Films", "Email reply: Other"] {
+        assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
+    }
+    assert_eq!(stuck_row(&g).await, (None, 0));
+}
+
+async fn checked_at(g: &G) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query_scalar("select checked_at from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 6 (3.2): a check that stops at a message Gmail refuses keeps what it read before, but
+/// does not say the mailbox was checked: after an hour of that, the late-check alert speaks.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_check_that_stops_part_way_does_not_say_checked(pool: PgPool) {
+    use api::sales_jobs::google::{LATE_AFTER_MINUTES, alert_late_checks};
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let first = checked_at(&g).await;
+    assert!(first.is_some());
+    // Two messages in one go: the first is read, the second stops the check.
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "First", "t-1"),
+    );
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Second", "t-2"),
+    );
+    g.mail
+        .fail_reads(&bad, MailError::Unavailable("status 500".into()), 3);
+    for _ in 0..3 {
+        g.h.clock.set(g.h.clock.now() + Duration::minutes(25));
+        assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+        assert_eq!(checked_at(&g).await, first, "not stamped part way");
+    }
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: First".to_string())
+    );
+    let now = g.h.clock.now();
+    assert!(now - first.unwrap() > Duration::minutes(LATE_AFTER_MINUTES));
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, now)
+            .await
+            .unwrap(),
+        1
+    );
+    // Gmail gives it again: the check finishes and says so.
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert_eq!(checked_at(&g).await, Some(now));
+}
+
+/// Round 6 (3.3): what is kept already is asked once per check, on an index: a fallback search
+/// over mail the portal has reads none of it again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_search_over_kept_mail_reads_none_of_it_again(pool: PgPool) {
+    let g = g_harness(pool).await;
+    g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    for (i, subject) in ["One", "Two", "Three"].iter().enumerate() {
+        g.mail.deliver(
+            "ravi@xperie.nz",
+            g.incoming(ANITA, &["ravi@xperie.nz"], subject, &format!("t-{i}")),
+        );
+    }
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 3, "{done:?}");
+    g.mail.expire_history("ravi@xperie.nz");
+    let reads = g.mail.reads().len();
+    let again = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert!(again.fell_back, "{again:?}");
+    assert_eq!(again.kept, 0, "{again:?}");
+    assert_eq!(g.mail.reads().len(), reads, "nothing read again");
+    let indexed = g
+        .count(
+            "select count(*) from pg_indexes where schemaname = 'app' \
+             and indexname = 'sales_email_messages_gmail_idx'",
+        )
+        .await;
+    assert_eq!(indexed, 1);
 }
 
 /// Round 5 (3.1): a rate limit on the headers read is asked again after a short wait, as the
@@ -2422,6 +2650,8 @@ async fn a_check_out_of_time_keeps_its_place(pool: PgPool) {
         );
     }
     let reads = g.mail.reads().len();
+    let stamped = checked_at(&g).await;
+    g.h.clock.set(g.h.clock.now() + Duration::minutes(5));
     let late = check_rep_by(&g.h.state, g.w.studio, g.w.rep_a, std::time::Instant::now())
         .await
         .unwrap();
@@ -2431,12 +2661,27 @@ async fn a_check_out_of_time_keeps_its_place(pool: PgPool) {
         reads,
         "nothing read past the deadline"
     );
+    // Round 6 (3.2): it read nothing, so it does not say the mailbox was checked.
+    assert_eq!(checked_at(&g).await, stamped);
     let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     assert_eq!(done.kept, 2, "{done:?}");
     let lines = g.timeline(anita).await;
     for want in ["Email reply: One", "Email reply: Two"] {
         assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
     }
+    assert_eq!(checked_at(&g).await, Some(g.h.clock.now()));
+    // Round 6 (3.2): the fallback search asks for nothing past the deadline either.
+    g.mail.expire_history("ravi@xperie.nz");
+    let searches = g.mail.searches().len();
+    let late = check_rep_by(&g.h.state, g.w.studio, g.w.rep_a, std::time::Instant::now())
+        .await
+        .unwrap();
+    assert!(late.fell_back, "{late:?}");
+    assert_eq!(
+        g.mail.searches().len(),
+        searches,
+        "no search past the deadline"
+    );
 }
 
 /// Round 5 (3.6): an email sent from the portal keeps the Message-ID Gmail gave it, so another

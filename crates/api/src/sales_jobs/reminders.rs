@@ -14,6 +14,10 @@
 //! nothing (the connection never opened, or "too many requests"); any other silence may come
 //! after the message went, so the reminder is marked "may have gone" and not sent again (round 2,
 //! 5.8: one reminder could reach the client up to 4 times).
+//!
+//! Round 6: Meta refusing a WhatsApp reminder at once with 131050 opts the lead out of WhatsApp
+//! (B18, 3.7); the thread then says what any WhatsApp send says, not the job's own sentence.
+//! Gmail's daily sending limit fails the email reminder in those words, not retried (3.5).
 
 use chrono::{DateTime, Utc};
 use db::sales::chat::{messages, templates as wa_templates};
@@ -592,11 +596,18 @@ async fn send_whatsapp(
         .await
         .map_err(retry),
         Err(ProviderError::Rejected(detail)) => {
-            let why = domain::sales::chat::refusal::refusal_message(
-                providers::whatsapp::refusal_code(&detail),
-            );
+            let code = providers::whatsapp::refusal_code(&detail);
+            let why = domain::sales::chat::refusal::refusal_message(code);
             with_system(&state.db, ctx.studio, async |c| {
                 messages::fail_send(c, go.message, why).await?;
+                // Meta's 131050 at once: they stopped marketing messages from us, so they are
+                // opted out of WhatsApp as B14's signal does (B18; round 6, 3.7).
+                if domain::sales::chat::refusal::stopped_marketing(code) {
+                    db::sales::chat::inbound::opt_out_stopped_marketing(
+                        c, ctx.studio, job.person, go.message, ctx.now,
+                    )
+                    .await?;
+                }
                 job.fail(c, ctx, why).await
             })
             .await
@@ -615,8 +626,11 @@ async fn send_whatsapp(
         // Meta may have taken it: never sent again.
         Err(ProviderError::Unavailable(detail)) => {
             tracing::warn!(reason = %detail, "meeting reminder on WhatsApp got no answer");
+            // The thread says what every WhatsApp send says then (round 6, 3.7); the reminder's
+            // own reason stays on the reminder and the Activity.
             with_system(&state.db, ctx.studio, async |c| {
-                messages::fail_send(c, go.message, MAY_HAVE_GONE).await?;
+                messages::fail_send(c, go.message, domain::sales::chat::refusal::MAY_HAVE_GONE)
+                    .await?;
                 job.fail(c, ctx, MAY_HAVE_GONE).await
             })
             .await
@@ -692,6 +706,12 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
         Err(MailError::TooLarge) => {
             return failed(state, ctx, job, "Gmail refused it as too large").await;
         }
+        // The rep's daily sending limit: trying again within the hour will not help (round 6,
+        // 3.5). Nothing went.
+        Err(e) if e.limit_reached() => {
+            tracing::warn!(reason = %e, "meeting reminder email hit gmail's sending limit");
+            return failed(state, ctx, job, &mail_limit_reason(&go.rep_name)).await;
+        }
         Err(e) if e.surely_not_done() => {
             tracing::warn!(reason = %e, "meeting reminder email failed");
             return not_answered(state, ctx, job, None, "Gmail did not answer").await;
@@ -752,6 +772,17 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
     })
     .await
     .map_err(retry)
+}
+
+/// Why a reminder email did not go when Gmail's daily sending limit for the booking rep's
+/// account is reached (round 6, 3.5).
+pub fn mail_limit_reason(rep_name: &str) -> String {
+    let whose = if rep_name.trim().is_empty() {
+        "the rep's".to_string()
+    } else {
+        format!("{}'s", rep_name.trim())
+    };
+    format!("Gmail's daily sending limit for {whose} account is reached; it resets within 24 hours")
 }
 
 /// Why a template is not for the lead: "the email template Meeting reminder is for India leads

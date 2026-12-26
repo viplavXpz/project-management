@@ -74,6 +74,14 @@ describe('Google refuses or does not answer', () => {
 		expect(limit).toBe("Google's daily calendar limit is reached, so nothing was booked. Try again tomorrow or ask the sales manager.");
 		expect(limit).not.toMatch(/few minutes/);
 	});
+	it('a_reps_own_calendar_limits_say_a_colleague_can_book', async () => {
+		// Round 6 (3.4): one account's usage limits are not the portal's: they lift within a day.
+		const own = await errorText(answer(503, 'calendar_account_limit'), GOOGLE_REFUSALS);
+		expect(own).toBe(
+			"Your Google account hit Google Calendar's usage limits (often too many invitations to outside guests), so nothing was booked. It lifts by itself within a day; a colleague can book this one meanwhile."
+		);
+		expect(own).not.toMatch(/tomorrow|few minutes|Admin/);
+	});
 	it('a_second_press_waits_for_the_first', async () => {
 		// Round 4 (5.3): a press while another is asking Google waits.
 		expect(await errorText(answer(409, 'request_in_progress'), GOOGLE_REFUSALS)).toBe('A booking for this lead is on its way. Wait a moment.');
