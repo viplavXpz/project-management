@@ -378,12 +378,14 @@ pub async fn to_closer(
     else {
         return Ok(None);
     };
-    // Had a meeting: a meeting time on the lead, or a meeting booked through the portal (the
-    // timeline line says "after the meeting" only then).
+    // Had a meeting: a meeting time on the lead, or a meeting booked through the portal that
+    // Google confirmed (the timeline line says "after the meeting" only then; a reservation
+    // Google never confirmed is no meeting: sdr #8, round 4).
     let row: Option<(String, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
         "select p.status, p.owner_id, p.company_id, \
            (p.meeting_at is not null or exists (select 1 from app.sales_meetings m \
-              where m.person_id = p.id and m.state = 'booked')) \
+              where m.person_id = p.id and m.state = 'booked' \
+                and m.confirmed_at is not null)) \
          from app.sales_people p \
          where p.id = $1 and p.studio_id = $2 for update of p",
     )
@@ -409,9 +411,12 @@ pub async fn to_closer(
     let sdr = booked_by.or(owner);
     people::assign_person(conn, None, person, Some(rep.user_id), now).await?;
     let zone = zone_or_default(Some(&rep.time_zone), None);
+    // Due today on the closer's Today, as a call: the SDR's own next action (an email, a reply
+    // waited for, a later day) is not the closer's (sdr #3, round 4).
     sqlx::query(
         "update app.sales_people set sdr_id = coalesce($2, sdr_id), \
-           follow_up_on = coalesce(follow_up_on, $3), updated_at = $4 where id = $1",
+           follow_up_on = $3, follow_up_time = null, follow_up_action = 'call', \
+           waiting_for = null, updated_at = $4 where id = $1",
     )
     .bind(person.as_uuid())
     .bind(sdr)

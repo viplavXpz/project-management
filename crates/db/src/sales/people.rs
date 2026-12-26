@@ -539,7 +539,8 @@ pub async fn set_status_by(
                 "follow_up_on": w.follow_up_on,
                 "follow_up_time": w.follow_up_time,
                 "meeting_at": w.meeting_at,
-                "lost_reason": w.lost_reason,
+                // A re-save at the same status is no new "not going ahead" (data #1, round 4).
+                "lost_reason": if from == w.code { None } else { w.lost_reason.clone() },
                 "follow_up_action": w.follow_up_action.map(|a| a.as_str()),
                 "waiting_for": w.waiting_for,
                 "before": snapshot,
@@ -834,13 +835,17 @@ pub async fn before_of(
     .await
 }
 
-/// Put the lead back as `b` says (undoing an outcome).
+/// Put the lead back as `b` says (undoing an outcome). A lead put back at a status that counts no
+/// tries, or closed, has no retry and is not parked, whatever the snapshot says (data #6, round
+/// 4): 0144 cleared those on qualified leads with no history entry, so a snapshot taken before
+/// it would park the lead again.
 pub async fn restore(
     conn: &mut PgConnection,
     person: SalesPersonId,
     b: &Before,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let (next_try_at, parked_at) = retry_fits(&b.status, &b.lane, b.next_try_at, b.parked_at);
     sqlx::query(
         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
            follow_up_time = $5, follow_up_action = $6, waiting_for = $7, meeting_at = $8, \
@@ -859,13 +864,98 @@ pub async fn restore(
     .bind(&b.meeting_remarks)
     .bind(&b.lost_reason)
     .bind(b.tries)
-    .bind(b.next_try_at)
-    .bind(b.parked_at)
+    .bind(next_try_at)
+    .bind(parked_at)
     .bind(now)
     .bind(b.last_try_at)
     .execute(&mut *conn)
     .await?;
     super::reminders::sync_person(conn, person, now).await
+}
+
+/// May a lead at `status` in `lane` have a retry date and be parked? Only when the status counts
+/// tries and the lead is open (invariants SA1–SA3).
+pub fn may_retry(status: &str, lane: &str) -> bool {
+    domain::sales::status::counts_tries(status) && lane != Lane::Closed.as_str()
+}
+
+/// The retry date and parked time a lead at `status` in `lane` may keep ([`may_retry`]): for
+/// every put-back of saved values.
+pub fn retry_fits(
+    status: &str,
+    lane: &str,
+    next_try_at: Option<DateTime<Utc>>,
+    parked_at: Option<DateTime<Utc>>,
+) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
+    if may_retry(status, lane) {
+        (next_try_at, parked_at)
+    } else {
+        (None, None)
+    }
+}
+
+/// Of `ids`, the parked open leads a move to `to` would give a new rep (read before the move,
+/// with no lock: the move takes the company's lock first); [`unpark_moved`] takes them after it.
+pub async fn parked_moving(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    to: Option<UserId>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from app.sales_people \
+         where id = any($1) and parked_at is not null and lane <> 'closed' \
+           and owner_id is distinct from $2 \
+         order by id",
+    )
+    .bind(ids)
+    .bind(to.map(|u| u.as_uuid()))
+    .fetch_all(conn)
+    .await
+}
+
+/// A parked lead the sales manager moved to another rep starts again with that rep (sdr #4,
+/// round 4), as Parked's "Bring back" does: no tries, not parked, free to move on again, and
+/// due from the start of its new owner's next working day (with no owner: the default day).
+/// Only the manager's moves: the rule's reshuffle and the closer keep the lead as it is.
+pub async fn unpark_moved(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    use domain::sales::day::{day_bounds, local_day, zone_or_default};
+    let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "select id, owner_id from app.sales_people \
+         where id = any($1) and parked_at is not null and lane <> 'closed' order by id for update",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, owner) in rows {
+        // The holidays are read a year either way, so the default zone's day is near enough.
+        let around = local_day(now, zone_or_default(None, None));
+        let (days, rep_day) =
+            super::day::retry::working_days(conn, owner.map(UserId), around).await?;
+        let zone = zone_or_default(Some(&rep_day.time_zone), None);
+        let today = local_day(now, zone);
+        let mut next = today.succ_opt().unwrap_or(today);
+        for _ in 0..400 {
+            if days.is_working(next) {
+                break;
+            }
+            next = next.succ_opt().unwrap_or(next);
+        }
+        let (start, _) = day_bounds(next, zone);
+        sqlx::query(
+            "update app.sales_people set tries = 0, parked_at = null, reshuffled_at = null, \
+               next_try_at = $2, updated_at = $3 where id = $1",
+        )
+        .bind(id)
+        .bind(start)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Mark a Status history entry as a change that was not a call with the lead (a bulk change,

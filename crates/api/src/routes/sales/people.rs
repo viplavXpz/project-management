@@ -2617,6 +2617,17 @@ async fn assign(
             sqlx::Error::RowNotFound => not_found(),
             other => Fail::from(other),
         };
+        // A parked lead given to another rep starts again with them (sdr #4, round 4).
+        let mut moving = persons.clone();
+        if !companies.is_empty() {
+            let at: Vec<Uuid> =
+                sqlx::query_scalar("select id from app.sales_people where company_id = any($1)")
+                    .bind(&companies)
+                    .fetch_all(&mut *c)
+                    .await?;
+            moving.extend(at);
+        }
+        let parked = people::parked_moving(c, &moving, to).await?;
         for co in &companies {
             people::assign_company(c, Some(p.user_id), SalesCompanyId(*co), to, now)
                 .await
@@ -2627,6 +2638,7 @@ async fn assign(
                 .await
                 .map_err(gone)?;
         }
+        people::unpark_moved(c, &parked, now).await?;
         Ok::<_, Fail>(AssignResult {
             companies: companies.len(),
             people: persons.len(),

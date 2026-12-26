@@ -273,10 +273,12 @@ where p.next_try_at is not null and p.lane <> 'closed' and p.status <> all (arra
 insert into inv select 'SA3 closed lead still parked or with a retry', p.id::text || ' ' || p.status
 from app.sales_people p
 where p.lane = 'closed' and (p.parked_at is not null or p.next_try_at is not null);
--- A booking Google confirmed writes "Meeting booked" (an entry of kind meeting on the meeting).
+-- A booking Google confirmed writes "Meeting booked" (an entry of kind meeting on the meeting). A
+-- reservation Google never confirmed (`confirmed_at` empty) is kept on purpose and has none.
 insert into inv select 'SA4 booked meeting ahead with no Meeting booked entry after 15 minutes', m.id::text
 from app.sales_meetings m
 where m.state = 'booked' and m.at > now() and m.created_at < now() - interval '15 minutes'
+  and m.confirmed_at is not null
   and not exists (select 1 from app.sales_timeline t
                   where t.ref_id = m.id and t.kind = 'meeting' and t.data ->> 'reminder' is null
                     and t.summary like 'Meeting booked%');
@@ -285,6 +287,17 @@ from app.sales_calls c where c.result = 'answered' and not c.counted;
 insert into inv select 'SA6 more than one booked meeting ahead for one person and rep', m.person_id::text || ' ' || m.rep_id::text
 from app.sales_meetings m where m.state = 'booked' and m.at > now()
 group by m.person_id, m.rep_id having count(*) > 1;
+-- Only a confirmed booking saves a Meet link (0146): one with a link and no confirmation is drift.
+insert into inv select 'SA7 meeting with a Meet link that was never confirmed', m.id::text
+from app.sales_meetings m where m.confirmed_at is null and m.meet_url is not null;
+-- Only a call logged by hand can repeat a miss uncounted (D11); a portal call always counts.
+insert into inv select 'SA8 portal call not counted', c.id::text
+from app.sales_calls c where c.source <> 'phone' and not c.counted;
+-- Information (scripts/invariants.allow): a do-not-contact lead is on no Today, so its next
+-- action never comes up.
+insert into inv select 'SA9 do-not-contact lead with a follow-up ahead', p.id::text
+from app.sales_people p
+where p.do_not_contact and p.follow_up_on > current_date;
 
 -- ===== Row-level security, as each active person ==============================================
 do $rls$

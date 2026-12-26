@@ -1339,3 +1339,175 @@ async fn a_rep_cannot_add_another_reps_number_to_their_own_person(pool: PgPool) 
             .unwrap();
     assert_eq!(holders, 1);
 }
+
+/// (owner, tries, parked, moved on by the rule, next try)
+async fn retry_row(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (
+    Option<uuid::Uuid>,
+    i32,
+    bool,
+    bool,
+    Option<chrono::DateTime<chrono::Utc>>,
+) {
+    sqlx::query_as(
+        "select owner_id, tries, parked_at is not null, reshuffled_at is not null, next_try_at \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 4 (sdr #4): the manager's "Move to…" on a parked lead starts it again with the new
+/// rep, as Parked's "Bring back" does: no tries, not parked, free to move on again, and on the
+/// new rep's Today from her next working morning.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_a_parked_lead_puts_it_on_the_new_reps_today(pool: PgPool) {
+    use super::retry::ist;
+    use super::today::names;
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NR",
+        "+919876501234",
+    )
+    .await;
+    // Parked with Ravi after five misses; the rule had moved it once already.
+    sqlx::query(
+        "update app.sales_people set tries = 5, parked_at = '2026-12-05 10:00+05:30', \
+           reshuffled_at = '2026-12-01 10:00+05:30', last_try_at = '2026-12-05 10:00+05:30' \
+         where id = $1",
+    )
+    .bind(p.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    // Saturday 5 Dec: Rina's next working day is Monday 7 Dec.
+    h.clock.set(ist((2026, 12, 5), 15, 0));
+    let (st, r) = send(
+        &h,
+        w.lead,
+        Method::POST,
+        "/api/sales/assign",
+        Some(json!({ "person_ids": [p], "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        retry_row(&h, p).await,
+        (
+            Some(w.rep_b.as_uuid()),
+            0,
+            false,
+            false,
+            Some(ist((2026, 12, 7), 0, 0))
+        )
+    );
+    h.clock.set(ist((2026, 12, 7), 10, 0));
+    let (st, today) = send(&h, w.rep_b, Method::GET, "/api/sales/today", None).await;
+    assert_eq!(st, StatusCode::OK, "{today}");
+    assert_eq!(names(&today, "retry"), ["Anita Rao"], "{today}");
+
+    // A lead that is not parked keeps its tries and retry when it moves.
+    let q = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen Audio",
+        "Arjun Das",
+        "NR",
+        "+919876501235",
+    )
+    .await;
+    let next: chrono::DateTime<chrono::Utc> = "2026-12-08T05:00:00Z".parse().unwrap();
+    sqlx::query("update app.sales_people set tries = 2, next_try_at = $2 where id = $1")
+        .bind(q.as_uuid())
+        .bind(next)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, r) = send(
+        &h,
+        w.lead,
+        Method::POST,
+        "/api/sales/assign",
+        Some(json!({ "person_ids": [q], "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        retry_row(&h, q).await,
+        (Some(w.rep_b.as_uuid()), 2, false, false, Some(next))
+    );
+}
+
+/// Round 4 (data #6): undoing an outcome whose snapshot has a qualified lead parked (taken
+/// before 0144 cleared such leads, with no history entry) puts the lead back unparked and with
+/// no retry.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undoing_an_outcome_never_parks_a_qualified_lead_again(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "FOK",
+        "+919876501234",
+    )
+    .await;
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "CB", "follow_up_on": "2026-12-04" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let entry: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 and kind in ('status', 'call') \
+         and data ? 'before'",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    // The snapshot as the old rule left the lead: parked at FOK with a retry.
+    sqlx::query(
+        "update app.sales_timeline set data = jsonb_set(data, '{before}', data -> 'before' \
+           || '{\"tries\": 5, \"parked_at\": \"2026-11-30T05:00:00Z\", \
+                \"next_try_at\": \"2026-12-02T05:00:00Z\"}'::jsonb) where id = $1",
+    )
+    .bind(entry)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::DELETE,
+        &format!("/api/sales/timeline/{entry}"),
+        None,
+    )
+    .await;
+    assert!(st.is_success(), "{st} {r}");
+    let (status, parked, next): (String, bool, Option<chrono::DateTime<chrono::Utc>>) =
+        sqlx::query_as(
+            "select status, parked_at is not null, next_try_at from app.sales_people \
+             where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!((status.as_str(), parked, next), ("FOK", false, None));
+}
