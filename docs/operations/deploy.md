@@ -298,6 +298,11 @@ What `release.sh` does, and what it will not do:
    refused here too). Nothing running has been touched yet.
 2. Takes a local database dump (`backup.sh --local-only`). It stays on the server and is not
    reported as a backup: the watchdog's "No good backup in 26 hours" counts the nightly upload only.
+   Local dumps are pruned to the three newest, **except** when the last line of
+   `deploy/releases.log` is `action=release-started` (a release that stopped part way, run
+   again): then it says `the last release did not finish: this dump keeps every older one` and
+   prunes nothing (`--no-prune`), so the dump taken before any data moved survives every re-run.
+   The next nightly dump prunes back to the three newest.
 3. Pulls the images for the tag (it never builds them: `--build` is refused, section 1).
 4. Runs the migrations, strict (the release must know every migration already applied). Each
    migration waits at most 3 seconds for a lock (`lock_timeout`), so a migration stuck behind a
@@ -310,8 +315,9 @@ What `release.sh` does, and what it will not do:
 5. Replaces `api` and waits until it is healthy (at most 90 seconds). Right then, before anything
    else can fail, it runs the data fixes again for what the old `api` wrote during the deploy:
    `deploy/sql/retag-bulk-entries.sql` (migration 0144's `UPDATE` once more: its bulk status
-   changes) and `deploy/sql/confirm-meetings.sql` (0146's backfill once more: its bookings). A
-   failure only warns, with the command to run by hand. Then `web`, the workers, `render` and the
+   changes), `deploy/sql/confirm-meetings.sql` (0146's backfill once more: its bookings) and
+   `deploy/sql/b20-call-backs.sql` (0144's B20 move once more: the never-reached leads its
+   "Call back on…" made Call backs). A failure only warns, with the command to run by hand. Then `web`, the workers, `render` and the
    watchdog, each after the previous is healthy. Postgres is not restarted.
 6. **Caddy:** its Caddyfile is a single-file mount, so after the new code is checked out a running
    Caddy still has
@@ -338,8 +344,9 @@ run on the new schema because migrations follow expand then contract
 (`deploy/backup/README.md` section 5). The exception, a release with a *contract* migration, is
 marked by `release.sh <tag> --contract`; `rollback.sh` refuses to go back past it (even when that
 release failed after migrating) and points to a point-in-time restore
-(`restore.sh --pitr "<time before the release>"`). At its end `rollback.sh` runs the two data
-fixes of step 5 again (the older `api` writes without them); a failure only warns. Format and rules of `deploy/releases.log`:
+(`restore.sh --pitr "<time before the release>"`). At its end `rollback.sh` runs the data
+fixes of step 5 again (the older `api` writes without them); a failure only warns. The older `api`
+keeps writing without them while it serves: the next release runs them again. Format and rules of `deploy/releases.log`:
 `deploy/backup/README.md` section 3. Release notes say when a release is a
 contract release; it should be rare and always follows a release that stopped using the old shape.
 
@@ -371,6 +378,12 @@ xp up -d --no-deps --force-recreate caddy        # a second or two away
 xp exec -T caddy cat /etc/caddy/Caddyfile | diff - deploy/Caddyfile && echo same
 deploy/rollback.sh <previous sha>                 # only now, if the images go back too
 ```
+
+**Backing out the Caddyfile brings back the logging of query strings** when the previous file is
+one from before the 23 Dec fix (or round 2's filter of Caddy's own log): lead searches, callers'
+numbers and webhook keys are written to Caddy's log again from that moment. Roll forward soon,
+recreate Caddy with the fixed file (`xp up -d --no-deps --force-recreate caddy`), then repeat
+step 6 of "Release of the audit rounds" below to clear the lines written meanwhile.
 
 **A rollback is done only when it prints `rollback to <tag> done`.** One that stops before that
 (a check through Caddy, a service that does not come up) has replaced some services and recorded
@@ -646,7 +659,15 @@ Record the date in the launch checklist's notes when done.
 
 ## Release of the audit rounds (2 to 6, migrations 0140 to 0148): the operator's steps
 
-(Planned for 25 Dec and first written then; other pages still call it "Release of 25 Dec".)
+(Planned for 25 Dec and first written then; other pages still call it "Release of 25 Dec".
+Rounds 7 and later of the audit changed the same migrations in place before any release.)
+
+**Test or staging databases first.** Migrations 0140 to 0148 were edited in place during the
+review rounds (they were never released). Production never ran any of them, so it is safe. A test
+or staging database that ran an earlier build of the audit-rounds branch is not: sqlx refuses it
+(`migration ... was previously applied but has been modified`), and 0148 renamed a column since.
+Rebuild such a database from scratch (or from a fresh copy of production) before trying this
+release on it, and check the test server before using it for that.
 
 For the server operator, once, for the first release that carries rounds 2 to 6 of the 23 Dec
 audit (migrations 0140 to 0148; Caddy's own log filtered, the Caddyfile check and reload, the
@@ -655,14 +676,23 @@ right after the new api). In this order.
 
 **What the migrations lock or rewrite** (each waits at most 3 seconds for a lock, step 3):
 - 0141 and 0144 rewrite rows of `app.sales_timeline` and `app.sales_people` (0144 also
-  `app.sales_statuses`); 0141 adds a column to `app.sales_calls`.
+  `app.sales_statuses`); 0141 adds a column to `app.sales_calls`. Two of 0144's moves change what
+  the sales team sees:
+  - **B20:** never-reached leads that the old "Call back on…" made Call backs go back to **No
+    response**, keeping their day, with their tries recounted and one history entry each (marked
+    `rule` `b9_backfill`). A lead with no day gets a retry at once, so it is on its rep's Today.
+  - **Closed leads' tries go back to 0** (a lead an earlier status change closed with its tries).
+    Nobody sees tries on a closed lead; reopened later, it starts again from 0.
 - 0142 locks `app.users`, `app.companies`, `app.versions`, `app.version_items`, `app.files` and
   `app.notifications` (row rules and a new column with its check).
-- 0145 locks `app.projects` (a new trigger) and rewrites rows of `app.project_members`.
+- 0145 locks `app.projects` (a new trigger) and `app.project_members` (a new row rule); it
+  rewrites no rows.
 - 0146 adds a column to `app.sales_meetings` and fills it.
 - 0147 locks `app.sales_google_connections` and `app.sales_email_messages` (a new column, an index).
 - 0148 locks `app.sales_people` (a new column).
 - 0140 and 0143 only add or replace functions.
+- **[MERGE placeholder, B22: migration 0149, the Meeting scheduled clean-up. On a yes, say here
+  which rows it rewrites; on a no, delete this line.]**
 
 A long query or an idle transaction on one of these tables (a report, a `psql` left open) is what
 makes a migration wait.
@@ -670,7 +700,23 @@ makes a migration wait.
 1. **Before:** CI is green on the merge sha on `main`, **the `publish` job included** (without
    it there are no images to pull), and the lint job's step "Caddy, for real
    (scripts/check-caddy.ps1)". Pick a quiet minute: Caddy is recreated once (a second or two
-   away). Ask the sales team to make **no bulk status changes** until the release says done.
+   away). Ask the sales team to make **no bulk status changes** until the release says done, and
+   tell them: **some Call backs become No response** at the release (B20: the leads nobody ever
+   reached that the old "Call back on…" made Call backs). They keep their day; one with no day is
+   on Today at once.
+
+   **Check the point-in-time backup is healthy.** It is the only way to undo 0144's data moves
+   (B20, the closed leads' tries, the reshuffled leads given back): a rollback does not undo them
+   (step 3). As the deploy user:
+
+   ```bash
+   deploy/backup/basebackup.sh --list | tail -n 2     # the newest base backup is from last night
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select last_archived_time, last_failed_time, failed_count from pg_stat_archiver"
+   ```
+
+   The last archived time is minutes old, and newer than the last failed time. If either check
+   fails, fix the backups first (`deploy/backup/README.md`, "Watching the archive") and release
+   another day.
 2. **Get the code of the release**, then list, before anything migrates, the reshuffled leads
    the new rep has worked since the move (read-only; ids only, never names), and keep the list:
 
@@ -692,6 +738,35 @@ makes a migration wait.
    Write it down. `closed` is the owner's rule. `working` (or any open lane) means NC leads are
    still on Today, counting tries and parking; 0144 closes the status and its leads, so after the
    release the same query must print `closed`.
+
+   Then the leads B20 will move back to No response, and the closed leads that still have tries
+   (read-only; ids only, never names), and keep both:
+
+   <!-- MERGE (round 7, area 2, items 2.1 and 2.2): this list must select what 0144's part 2b
+   selects (its `found` set) once area 2's change is in; check it against the final 0144. -->
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - >~/b20-before.txt <<'SQL'
+   select p.id
+   from app.sales_people p
+   cross join lateral (
+       select x.kind, x.at, x.data from app.sales_timeline x
+       where x.person_id = p.id and x.kind in ('status', 'call')
+         and x.data ->> 'from' is distinct from x.data ->> 'to'
+       order by x.at desc, x.id desc limit 1) t
+   where p.status = 'CB' and p.lane <> 'closed'
+     and t.kind = 'call' and t.data ->> 'connected' = 'false'
+     and t.data ->> 'from' in ('UNKNOWN', 'FU', 'NR') and t.data ->> 'to' = 'CB'
+     and not exists (select 1 from app.sales_calls a
+                     where a.person_id = p.id and a.result = 'answered' and a.started_at > t.at)
+     and not exists (select 1 from app.sales_timeline x
+                     where x.person_id = p.id and x.kind = 'call' and x.at > t.at
+                       and x.data ->> 'connected' = 'true')
+   order by p.id;
+   SQL
+   wc -l <~/b20-before.txt                         # B20's leads: write the number down
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people where lane = 'closed' and tries <> 0"
+   ```
 3. **Release:** `deploy/release.sh <sha>` (no `--contract`: these migrations only add).
    Expect, in its output: `checking deploy/Caddyfile with the pinned Caddy image` before the dump,
    and `deploy/Caddyfile changed: recreating Caddy so it reads the new file` near the end. A line
@@ -703,18 +778,26 @@ makes a migration wait.
    succeeds): find the long query
    (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
    and run the release again. Postgres breaking a deadlock with a live query counts as one of
-   these tries too. Right after the api line it prints `N bulk status entries tagged` and the
-   meetings line of `confirm-meetings.sql`; if it prints a `WARNING:` line for either instead, run
-   the command it shows.
+   these tries too. Right after the api line it prints `N bulk status entries tagged`, the
+   meetings line of `confirm-meetings.sql` and the line of `b20-call-backs.sql`; if it prints a
+   `WARNING:` line for any of them instead, run the command it shows.
+
+   **If you run it again after it stopped** (any failure once the migration started), its dump
+   step says `the last release did not finish: this dump keeps every older one`: no local dump is
+   pruned, so the one taken before the first try (before any data moved) stays in
+   `deploy/backup/local/`. Do not delete it by hand before the next morning's check (step 10).
 
    **If it prints `FAILED` after the migration** (the api is not healthy, a service does not come
    up, a check through Caddy fails): run the `deploy/rollback.sh <previous>` command it prints, or
    fix the cause and run the release again. **Run no other `xp up` command in between:**
    `deploy/.env` still names the previous release until one succeeds, so `xp up` would start the
    old image for that service. What stays after a rollback: 0144's data moves (the reshuffled
-   leads it gave back, the leads it closed) and every other migration; the data fixes ran as soon
-   as the new api was healthy, and `rollback.sh` runs them again (a data fix whose migration
-   never ran says `skipped` and changes nothing). If the fault is the new Caddyfile, back the
+   leads it gave back, the leads it closed, **B20's leads moved back to No response, and the
+   closed leads' tries set to 0**) and every other migration. **A rollback undoes none of them;
+   only a point-in-time restore to before the release does** (`restore.sh --pitr`, losing
+   everything written since). The data fixes ran as soon as the new api was healthy, and
+   `rollback.sh` runs them again (a data fix whose migration never ran says `skipped` and
+   changes nothing). If the fault is the new Caddyfile, back the
    Caddyfile out **first**, then run `rollback.sh` (section 5, "Backing out a Caddyfile change").
    A rollback is done only when it prints `rollback to <previous> done`; one that stops before
    that must be run again until it does.
@@ -726,7 +809,22 @@ makes a migration wait.
    grep '^PROBLEM' ~/worked-after.txt; tail -n 1 ~/worked-after.txt
    diff ~/worked-before.txt ~/worked-after.txt     # for information only
    xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select lane from app.sales_statuses where code = 'NC'"
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select person_id from app.sales_timeline where data ->> 'rule' = 'b9_backfill' order by person_id" >~/b20-after.txt
+   wc -l <~/b20-after.txt                          # about the number of step 2
+   diff ~/b20-before.txt ~/b20-after.txt           # see below
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people where lane = 'closed' and tries <> 0"   # 0
    ```
+
+   **B20:** each lead of `b20-before.txt` now has one `b9_backfill` entry and is at No response.
+   A line `< <id>` (listed before, not moved) is a lead a rep reached, moved on or closed in the
+   minutes between: no fault. A line `> <id>` (moved, not listed before) is a lead the old api
+   made a Call back during the release, which the data fix then moved: no fault while there are
+   a few. Dozens of `>` lines, or a count far above step 2's, are a fault: stop and tell the
+   owner, with the ids. The closed leads' count is 0.
+
+   **[MERGE placeholder, B22: migration 0149, the Meeting scheduled clean-up. On a yes: the
+   count before (step 2), the check after, the line of `deploy/sql/meeting-scheduled.sql` in the
+   release's output, and that a rollback does not undo it. On a no, delete this paragraph.]**
 
    0144 gives back only the reshuffled leads the new rep has not worked, and clears their mark;
    the worked ones keep it. **Only a `PROBLEM moved back though worked: <lead id> from <rep id>`

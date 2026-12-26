@@ -18,13 +18,13 @@ command still matches.
 - [ ] **VPS bought:** Ubuntu 24.04 LTS, 2 vCPU, 8 GB RAM, 80 GB SSD (one disk; the budget is in
   `docs/operations/deploy.md` section 1), IPv4, in or near Mumbai; the Builder has SSH with a key.
   Provider/plan: ____________
-- [ ] **GitHub repo** `viplavXpz/project-management` (private): Actions permissions and minutes
+- [ ] **GitHub repo** `viplavXpz/project-management` (public, D10): Actions permissions and minutes
   confirmed; repository variable `REGISTRY=ghcr.io/viplavxpz`; package write permission; a
   read-only `read:packages` token created for the VPS (GHCR pull). Verify: `docker pull` works
   on the server.
-- [ ] **GitHub plan** checked: branch protection on a **private** repository needs GitHub **Pro**
-  (personal account) or **Team** (organisation); the Free plan cannot require the `ci` check.
-  Plan: ____________
+- [ ] **GitHub plan** checked: the repository is public (D10), so the Free plan can require the
+  `ci` check on `main`. (Should it ever become private again, branch protection needs GitHub
+  **Pro** for a personal account or **Team** for an organisation.) Plan: ____________
 - [ ] **Branch protection** on `main` requires the `ci` check (after the plan branches merge to `main`).
 - [ ] **GHCR storage:** each `xperienz-*` package grants this repository the **Admin** role
   (package settings > Manage Actions access); the `ghcr-cleanup` workflow run once by hand with

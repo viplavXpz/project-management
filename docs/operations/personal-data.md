@@ -5,6 +5,11 @@ decisions behind it are D11–D15 of `docs/superpowers/plans/2026-12-01-plan-08-
 the owner's answers of 1 Dec 2026 (erasure anonymises; archived projects keep their media until
 an Admin deletes it).
 
+The sections below up to "Deleting an archived project's media" are about **portal accounts**
+(studio people and clients). **Sales leads** (the people the sales team calls) are not accounts:
+the Admin tools below do not reach them. Their own section, "Sales leads", says where their data
+lives, which outside services get it, and the manual steps for their requests.
+
 ## What the portal holds about a person
 
 | Where | What | After an erasure |
@@ -21,6 +26,7 @@ an Admin deletes it).
 | Decisions they made in the portal | plan confirmations, approvals, feedback sent | kept; the history's copy of their name is rewritten |
 | Agreement notes the studio recorded ("Recorded for the client") | free text that may name them | kept, unless the Admin ticks the note: then replaced by "[Removed at the person's request on 2 Dec 2026]" everywhere it is copied (the record, the audit log, the history) |
 | Audit log | what they did, and entries about them | kept; their email or phone inside entries becomes "[erased]" |
+| AI helper (Gemini) | what the person typed to the helper, and the cards and drafts it proposed from it (a client's name or contact details typed there stay in them) | **not covered yet**: an erasure and the export skip them, and nothing purges them (planned with D7). The helper is off by default. Until then, an Admin asks the developer to clear that person's helper cards and drafts by hand, and says so in the erasure's reason |
 | Notifications (Plan 7) | preferences, consent history, delivery metadata | Plan 7's `forget_person` deletes them and keeps a WhatsApp opt-out tombstone (a SHA-256 of the number), so an opted-out number is never messaged again |
 | Backups | everything above as it was | the old details stay in backups until they age out: about 65 days (35 days in the backup bucket, then 30 days as a hidden version; see "Where else old copies live") |
 
@@ -45,8 +51,8 @@ lines live on in Docker's log files until the containers are recreated or the fi
 the steps to clear them and rotate the Exotel key are in `deploy.md`, "Access logs: after the
 23 Dec fix". **Until round 2 of that audit (24 Dec)** Caddy's own log was still unfiltered: each
 502 it answered itself (during a release, a crash, a wait of over 30 s) wrote the request's query
-string, Referer and Apollo token there; `deploy.md`, "Release of 25 Dec (audit rounds 2 and 3)", step 6,
-clears those lines.
+string, Referer and Apollo token there; `deploy.md`, "Release of the audit rounds (2 to 6,
+migrations 0140 to 0148): the operator's steps", step 6, clears those lines.
 
 ## Who may do it
 
@@ -129,7 +135,8 @@ how many it re-applied.
   (`deploy/backup/README.md`, section 2, has the two commands).
 - **Local dumps** on the server (`deploy/backup/local/`, the three newest, plus safety dumps and
   `privacy-ledger-*.copy` from restores): safety dumps are never pruned automatically; delete
-  those older than a month by hand.
+  those older than a month by hand. A release run again after it stopped keeps every dump until
+  the next nightly run prunes back to three (`deploy.md`, section 5).
 - **Offline copies** the owner keeps (`deploy/backup/README.md`, section 1, step 8): delete those
   older than 65 days.
 - **Decision-history PDFs** (exports, Plan 8 H3) are objects in the media bucket under
@@ -156,6 +163,54 @@ it by hand:
    B2 keeps the removed objects as hidden versions for 30 more days: to recover one, un-hide it
    in B2 (see `deploy/backup/README.md`, "Restore and media") and ask the developer to clear the
    file's deletion in the database.
+
+## Sales leads
+
+A sales lead is a person the sales team calls, writes to or meets. Leads have no portal account,
+so "Personal data" in Admin does not list them, and its export and erasure never touch them. The
+owner's rule for now (D8): sales data is kept, with no automatic deletion. A lead-level export and
+erase action, a never-contact list and a privacy notice are decided (D4–D7) but not built yet.
+
+**Where a lead's data lives** (all in the database, so also in every backup for about 65 days;
+see "Where else old copies live"):
+
+| Where | What |
+|---|---|
+| The lead (`app.sales_people`, `app.sales_phones`, `app.sales_companies`) | name, job title, company, email, LinkedIn, location, time zone, phone numbers, status, next action, notes, the Do not contact, No WhatsApp and No email marks |
+| History (`app.sales_timeline`) and the audit log | every status change, note, call, message and owner change, with what was written |
+| Calls (`app.sales_calls`; with portal calling, `app.sales_call_events`) | numbers dialled, when, how long, the outcome |
+| WhatsApp (`app.sales_wa_messages`, `app.sales_wa_pending_status`) | the lead's number, every message sent and received, delivery and read marks |
+| Email (`app.sales_email_threads`, `app.sales_email_messages`, `app.sales_email_sends`, `app.sales_attachments`) | addresses, subjects and bodies of the mail the portal sent or read from the rep's Gmail, attachments (in the media bucket) |
+| Meetings (`app.sales_meetings`, `app.sales_meeting_reminders`) | the meeting's time, the lead's email, the reminders sent |
+| Imports (`app.sales_import_jobs`, `app.sales_import_rows`, `app.sales_import_companies`, `app.sales_people_imports`) | the uploaded sheet's file name and header, and every staged row as it was in the sheet (the file itself is not kept) |
+| Apollo (`app.sales_apollo_fetches`, `app.sales_apollo_fetch_people`, `app.sales_apollo_requests`) | which leads were looked up, and what Apollo sent back |
+| Outside the portal | the rep's own Gmail and Google Calendar keep their copies of the mail and the meeting invitations; the rep's phone keeps its call log and any WhatsApp chat made from the phone |
+
+**Which outside service gets which fields:**
+
+| Service | What it gets | Why |
+|---|---|---|
+| Apollo | first and last name, company name and domain, LinkedIn address, Apollo's own person id | to find a lead's email and phone numbers (Find email, the Apollo fetch); Apollo sends back the email and the numbers |
+| Meta (WhatsApp Cloud API) | the lead's WhatsApp number, every message and template sent (with its codes filled: name, meeting day and time) | to send WhatsApp messages; Meta sends the lead's replies and read marks back |
+| Google (Gmail and Calendar, through the rep's own Google account) | the lead's email address and the mail the rep sends (subject, body, attachments); the meeting's invitation (title, time, the lead's email as a guest) | to send mail and book meetings from the rep's account; the portal reads the rep's mailbox for mail with the lead's address |
+| Gemini (the AI helper) | nothing of a lead: the helper never reads sales data (its company search sees the studio's client companies only: id, name and stage) | — |
+| Exotel (portal calling, not in use since 23 Dec) | the lead's number, the rep's number, the call's recording | to place the call |
+
+**Answering a lead's request, until D7 is built** (an Admin or the sales manager; write down the
+date and what was done, without the lead's details, in the team's own record of requests):
+
+1. **Access ("what do you hold about me?"):** find the lead (People, search by name, email or
+   number). Send them, through a channel you know is theirs: the lead's row from the People
+   table's download (filter to that lead, every column), and its history from the lead page. Say
+   which services above got their details.
+2. **Objection ("stop contacting me"):** on the lead, set **Do not contact** (and **No WhatsApp**
+   and **No email**); every send and call then stops. Any rep may undo these marks (B6, logged),
+   so tell the sales team. Until the never-contact list (D4) is built, a later import or Apollo
+   fetch can add the same person again as a new lead: search for them before each import review.
+3. **Deletion ("delete my data"):** there is no erase action for a lead yet. Set Do not contact at
+   once (step 2), then ask the owner, who decides with the developer on a one-off removal from
+   the tables above. Tell the lead that backups keep the old rows for up to about 65 days, and
+   that copies in the rep's Gmail, Calendar and phone are removed by the rep by hand.
 
 ## Plan 7 (notifications) integration
 
