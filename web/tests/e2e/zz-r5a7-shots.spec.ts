@@ -157,6 +157,21 @@ test('qc guest screens', async ({ page, request, browser }) => {
 		await check.page.getByTestId('qc-needs').click();
 		await check.page.waitForTimeout(500);
 		await shot(check.page, 'qcguest-m-needs-work-empty');
+		const dbg = await check.page.evaluate(() => {
+			const info = (sel: string) => {
+				const el = document.querySelector<HTMLElement>(sel);
+				if (!el) return `${sel}: none`;
+				const r = el.getBoundingClientRect();
+				const s = getComputedStyle(el);
+				return `${sel}: top ${Math.round(r.top)} h ${Math.round(r.height)} sh ${el.scrollHeight} ch ${el.clientHeight} st ${el.scrollTop} ov ${s.overflowY} flex ${s.flex} minh ${s.minHeight} disp ${s.display} pos ${s.position}`;
+			};
+			return ['main#main', '.room', 'aside.right', '[data-comments-scroll]', '[data-testid="qc-bar"]', '[data-testid="qc-actions"]', 'aside.right > .space', '.left'].map(info).join('\n');
+		});
+		console.log('DEBUG\n' + dbg);
+		await check.page.locator('aside.right').evaluate((el) => el.scrollBy(0, 500));
+		await check.page.waitForTimeout(300);
+		console.log('DEBUG after scroll ' + (await check.page.locator('aside.right').evaluate((el) => el.scrollTop)));
+		await shot(check.page, 'qcguest-m-needs-work-scrolled');
 	});
 	await check.ctx.close();
 	expect(false, 'shots only').toBe(true);
