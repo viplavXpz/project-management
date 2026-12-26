@@ -123,15 +123,25 @@ if [[ "$over_delays" == yes ]]; then
 fi
 # Round 5, 9.2: a rollback that stops in roll_services (a service that does not come up, the check
 # through Caddy) has replaced some services and recorded nothing. Say so, and what to do.
+# Round 6, 9.1: deploy/.env and the last finished line of releases.log name $current, also after a
+# failed release (release.sh writes them only on success); the failed release is named apart.
 rolled=false
 on_exit() {
 	local status=$?
 	if ((status != 0)) && ! $rolled; then
 		if [[ "${held:-}" == yes ]]; then
-			echo "The history rows about pauses and moved dates are set aside. If you stay on ${failed:-$current}, put them back by hand:" >&2
-			echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
+			if [[ "$target" != "$current" ]]; then
+				echo "The history rows about pauses and moved dates are set aside. If you stay on $current, put them back by hand:" >&2
+				echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
+			else
+				echo "The history rows about pauses and moved dates are set aside, as $current needs them. The next deploy/release.sh" >&2
+				echo "forward puts them back (deploy/backup/README.md, section 3). Running the rollback again is fine as it is." >&2
+			fi
 		fi
-		echo "rollback: NOT done. Some services may already run $target, but deploy/.env and deploy/releases.log still name ${failed:-$current}." >&2
+		echo "rollback: NOT done. Some services may already run $target, but deploy/.env and deploy/releases.log still name $current." >&2
+		if [[ -n "$failed" ]]; then
+			echo "          The failed release was $failed; it never finished, so neither file names it." >&2
+		fi
 		echo "          Fix the cause, then run deploy/rollback.sh $target again until it prints \"rollback to $target done\"; run no other xp up in between." >&2
 		echo "          If the new Caddyfile is the fault, put the previous one back FIRST (docs/operations/deploy.md, section 5, \"Backing out a Caddyfile change\")." >&2
 	fi

@@ -1153,6 +1153,69 @@ case_rollback_not_done() {
 	pass $name
 }
 
+# --- round 6, 9.1: a rollback that stops after a FAILED release names what deploy/.env really holds
+case_rollback_not_done_after_failed_release() {
+	local d name=rollback_that_stops_after_a_failed_release_names_the_last_good_one env_tag
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	printf '\nXP_IMAGE_TAG=bbb222\n' >>"$d/.env"
+	# ccc333 fails after its migration: release.sh records release-started and leaves .env alone.
+	FAKE_UNHEALTHY=web run_in "$d" release.sh ccc333
+	((status != 0)) || { fail $name "an unhealthy web did not fail the release"; return; }
+	tail -n 1 "$d/releases.log" | grep -q " tag=ccc333 .*action=release-started" ||
+		{ fail $name "no release-started line: $(cat "$d/releases.log")"; return; }
+	env_tag="$(sed -n 's/^XP_IMAGE_TAG=//p' "$d/.env" | tail -n 1)"
+	[[ "$env_tag" == bbb222 ]] || { fail $name "the failed release changed deploy/.env to $env_tag"; return; }
+	# Back to an older release, and that stops too.
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh aaa111
+	((status != 0)) || { fail $name "an unhealthy web did not fail the rollback"; return; }
+	grep -qF "deploy/.env and deploy/releases.log still name bbb222." <<<"$out" ||
+		{ fail $name "does not name what deploy/.env holds (bbb222): $out"; return; }
+	grep -qF "The failed release was ccc333" <<<"$out" || { fail $name "the failed release is not named apart: $out"; return; }
+	if grep -qF "still name ccc333" <<<"$out"; then fail $name "names the failed release as in deploy/.env: $out"; return; fi
+	# The default target after a failure is the last good release; the message says the same.
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy web did not fail the default rollback"; return; }
+	grep -qF "still name bbb222." <<<"$out" && grep -qF "The failed release was ccc333" <<<"$out" ||
+		{ fail $name "default rollback after a failure: $out"; return; }
+	grep -qF "run deploy/rollback.sh bbb222 again" <<<"$out" || { fail $name "no 'run it again' for bbb222: $out"; return; }
+	# After an ordinary release no failed release is mentioned.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy web did not fail the plain rollback"; return; }
+	if grep -qF "failed release was" <<<"$out"; then fail $name "a failed release named after a good one: $out"; return; fi
+	grep -qF "still name bbb222." <<<"$out" || { fail $name "plain rollback: $out"; return; }
+	pass $name
+}
+
+# --- round 6, 9.1: over 0128, a stopped rollback to the release .env already starts does not say
+# "put them back by hand"; to an older one it names the release in .env
+case_rollback_not_done_held_after_failed_release() {
+	local d name=stopped_rollback_over_0128_after_a_failed_release_says_the_right_way_back applied
+	applied="$(date -u -d 2026-12-02T09:59:00Z +%s)"
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T09:58:30Z tag=bbb222 previous=aaa111 migrations=expand action=release-started"
+	} >"$d/releases.log"
+	printf '\nXP_IMAGE_TAG=aaa111\n' >>"$d/.env"
+	printf '%s\t%s\n' "_sqlx_migrations" "$applied" >"$d/answers"
+	FAKE_UNHEALTHY=api FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy api was no failure"; return; }
+	if grep -qF "put them back by hand" <<<"$out"; then fail $name "asks to put back rows aaa111 needs aside: $out"; return; fi
+	grep -qF "set aside, as aaa111 needs them" <<<"$out" || { fail $name "no word on the rows: $out"; return; }
+	grep -qF "still name aaa111." <<<"$out" && grep -qF "The failed release was bbb222" <<<"$out" ||
+		{ fail $name "wrong names: $out"; return; }
+	pass $name
+}
+
 # --- round 5, 9.9: after "Server lost", the README's releases.log line lets a later rollback come back
 case_server_lost_log() {
 	local d name=server_lost_line_makes_the_restored_release_a_rollback_target cmd
@@ -1212,6 +1275,8 @@ case_db_ahead
 case_local_dump_not_recorded
 case_backfill_files_and_guards
 case_rollback_not_done
+case_rollback_not_done_after_failed_release
+case_rollback_not_done_held_after_failed_release
 case_server_lost_log
 
 echo "release-selftest: $passes passed, $fails failed"

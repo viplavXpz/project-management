@@ -680,3 +680,95 @@ async fn the_mailbox_check_is_never_queued_behind_itself(pool: PgPool) {
         .unwrap();
     assert_eq!(count().await, 2);
 }
+
+/// Claim the one due job as a runner would (the lease it then holds is what a stop gives back).
+async fn claim_due(h: &Harness, now: DateTime<Utc>) -> db::sales::jobs::ClaimedJob {
+    let mut c = h.state.db.acquire().await.unwrap();
+    db::sales::jobs::claim(&mut c, now, api::sales_jobs::LEASE_SECS)
+        .await
+        .unwrap()
+        .expect("a job is due")
+}
+
+/// The fields of a job a give-back may change, with its lease and when it last changed.
+async fn job_row(h: &Harness, key: &str) -> serde_json::Value {
+    sqlx::query_scalar(
+        "select jsonb_build_object('status', status, 'attempts', attempts, 'run_after', run_after, \
+           'last_error', last_error, 'lease_token', lease_token, 'updated_at', updated_at, \
+           'finished_at', finished_at) \
+         from app.sales_jobs where idempotency_key = $1",
+    )
+    .bind(key)
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 6, 9.5: a job a stop cut off ([`api::sales_jobs::give_back`]) is queued again and due
+/// at once, with the attempt counted and the reason recorded. A run that recorded its outcome
+/// meanwhile is left alone (fenced by its lease token), and a job cut off on its last attempt
+/// goes dead, as when its lease runs out.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_job_cut_off_by_a_stop_is_due_again_now(pool: PgPool) {
+    use api::sales_jobs::{CUT_OFF_BY_STOP, give_back};
+    let h = harness(pool).await;
+    let t0 = h.clock.now();
+    enqueue(&h, "test.cut", "cut", t0 - Duration::minutes(1)).await;
+    let cut = claim_due(&h, t0).await;
+    assert_eq!(cut.attempts, 0);
+    // The stop comes two minutes into the run.
+    let stopped_at = t0 + Duration::minutes(2);
+    h.clock.set(stopped_at);
+    assert_eq!(give_back(&h.state, std::slice::from_ref(&cut)).await, 1);
+    let (status, attempts, run_after, error) = job(&h, "cut").await;
+    assert_eq!(
+        (status.as_str(), attempts),
+        ("queued", 1),
+        "the attempt counts"
+    );
+    assert_eq!(run_after, stopped_at, "due now, not after a back-off");
+    assert_eq!(error.as_deref(), Some(CUT_OFF_BY_STOP));
+    assert!(
+        job_row(&h, "cut").await["lease_token"].is_null(),
+        "the lease is let go"
+    );
+    // The next instance takes it at once.
+    let again = claim_due(&h, stopped_at).await;
+    assert_eq!((again.id, again.attempts), (cut.id, 1));
+
+    // Fenced: the second run recorded its outcome; a give-back of either lease changes nothing.
+    let mut tx = h.state.db.begin().await.unwrap();
+    let done = db::sales::jobs::finish(
+        &mut tx,
+        &again,
+        &db::sales::jobs::Outcome::Succeeded,
+        stopped_at + Duration::minutes(1),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(done.as_deref(), Some("succeeded"));
+    let finished = job_row(&h, "cut").await;
+    h.clock.set(stopped_at + Duration::minutes(5));
+    give_back(&h.state, &[again.clone(), cut.clone()]).await;
+    assert_eq!(
+        job_row(&h, "cut").await,
+        finished,
+        "a finished job is fenced"
+    );
+
+    // Cut off on its last attempt: dead, with the same reason.
+    enqueue(&h, "test.cut", "cut-last", t0).await;
+    sqlx::query(
+        "update app.sales_jobs set attempts = max_attempts - 1 where idempotency_key = 'cut-last'",
+    )
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let last = claim_due(&h, stopped_at + Duration::minutes(5)).await;
+    assert_eq!(last.attempts, last.max_attempts - 1);
+    give_back(&h.state, std::slice::from_ref(&last)).await;
+    let (status, attempts, _, error) = job(&h, "cut-last").await;
+    assert_eq!((status.as_str(), attempts), ("dead", last.max_attempts));
+    assert_eq!(error.as_deref(), Some(CUT_OFF_BY_STOP));
+}

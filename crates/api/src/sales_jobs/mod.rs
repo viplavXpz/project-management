@@ -590,25 +590,33 @@ mod tests {
 
     /// Round 5, 9.6: a stop waits for a job that ends within the grace period (its outcome is
     /// its own) and cuts off only the one still running, which it hands back for `give_back`.
+    /// Round 6, 9.5: no race on sleeps. The test runtime has one thread, so neither job has run
+    /// when the stop begins; the quick one ends only once the stop is waiting (its signal is sent
+    /// by a task that runs when the stop yields), and the slow one never ends.
     #[tokio::test]
     async fn a_stop_waits_out_short_jobs_and_hands_back_the_rest() {
         let mut pool = Pool::new(2);
         let quick = job("google.mailbox_check");
         let slow = job("imports.preview");
-        let slow_id = slow.id;
+        let (quick_id, slow_id) = (quick.id, slow.id);
+        let (go, wait) = tokio::sync::oneshot::channel::<()>();
         pool.start_tracked(quick, async {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = wait.await;
         });
-        pool.start_tracked(slow, async {
-            tokio::time::sleep(Duration::from_secs(600)).await;
+        pool.start_tracked(slow, std::future::pending());
+        assert_eq!(pool.busy(), 2);
+        tokio::spawn(async move {
+            let _ = go.send(());
         });
-        let started = std::time::Instant::now();
-        let cut = pool.stop(Duration::from_millis(300)).await;
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "bounded by the grace"
-        );
+        // The grace is generous for the quick job; the outer limit only catches a stop that hangs.
+        let cut = tokio::time::timeout(Duration::from_secs(60), pool.stop(Duration::from_secs(2)))
+            .await
+            .expect("the stop is bounded by its grace");
         assert_eq!(cut.iter().map(|j| j.id).collect::<Vec<_>>(), vec![slow_id]);
+        assert!(
+            !cut.iter().any(|j| j.id == quick_id),
+            "the quick job was waited for"
+        );
         assert_eq!(pool.busy(), 0, "nothing runs after a stop");
     }
 
