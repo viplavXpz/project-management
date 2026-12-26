@@ -58,6 +58,7 @@
 		type WaPhase
 	} from './activity';
 	import ActivityComposer from './ActivityComposer.svelte';
+	import FailedMessage from '../whatsapp/FailedMessage.svelte';
 	import { deleteQuestion, editableText, entryActions } from './entry-edits';
 	import { PEOPLE_MESSAGES } from './messages';
 	import { firstName, talkText } from './brief';
@@ -200,7 +201,8 @@
 			waSendingTemplate = null;
 		}
 	}
-	const retryWa = (m: WaMessage) => void (m.template ? postWa({ template: m.template }) : postWa({ text: m.body }));
+	// Retry waits for its send, so the row stays grey meanwhile and a double press sends once (4.3).
+	const retryWa = (m: WaMessage): Promise<boolean> => (m.template ? postWa({ template: m.template }) : postWa({ text: m.body }));
 
 	// ---- Email.
 	let email = $state<EmailView | null>(null);
@@ -457,9 +459,9 @@
 					</div>
 				{/if}
 				{#if i.wa?.status === 'failed'}
-					<div class="acts problem" role="alert">
-						<span>{i.wa.error ?? 'WhatsApp did not accept the message.'}</span>
-						<button type="button" class="btn text small" onclick={() => i.wa && retryWa(i.wa)}>Retry</button>
+					<!-- The shared row (round 6, 4.3): "Send again?" first when it may have gone. -->
+					<div class="acts">
+						<FailedMessage message={i.wa} busy={waSending} onretry={retryWa} messageBox={() => document.getElementById('wa-text')} />
 					</div>
 				{/if}
 			</div>
@@ -548,10 +550,11 @@
 			/>
 		</div>
 	</div>
-	<!-- While the outcome card is open the note box folds away (the card has its own Note), so it
-	     never peeks out under the card's foot as the page scrolls (round 5, 8.9). It stays mounted, so
-	     a half-written note is kept; WhatsApp and Email (WhatsApp instead, Email the brochure) still
-	     show. -->
+	<!-- While the outcome card is open the note's box folds away (the card has its own Note), so it
+	     never peeks out under the card's foot as the page scrolls (round 5, 8.9). Only the box folds:
+	     the Note · WhatsApp · Email switch stays, and keeps focus (round 6, 4.5). It stays mounted,
+	     so a half-written note is kept; WhatsApp and Email (WhatsApp instead, Email the brochure)
+	     still show. -->
 	<div class="composer" class:folded={!!outcome && mode === 'note'} data-testid="activity-composer-wrap">
 	<ActivityComposer
 		personId={person.id}
@@ -667,7 +670,9 @@
 
 	/* ---- One anatomy for every entry (owner, 17 Dec). Icon 24 px + 8 px gap: cards and
 	   buttons line up 32 px in, under the words. */
-	.composer.folded {
+	/* Folded: the note's box and its "Not sent to …" line go; the switch row stays (4.5). */
+	.composer.folded :global([data-testid='activity-composer'] > .body),
+	.composer.folded :global([data-testid='compose-where']) {
 		display: none;
 	}
 	.feed {
@@ -871,9 +876,6 @@
 	audio {
 		height: 32px;
 		max-width: 100%;
-	}
-	.problem {
-		color: var(--danger);
 	}
 	.ask span {
 		color: var(--text-strong);

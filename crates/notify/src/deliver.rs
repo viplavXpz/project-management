@@ -207,6 +207,9 @@ pub async fn claim_sends(
 #[derive(Debug, Clone)]
 enum Outcome {
     Sent(String),
+    /// The provider said yes but gave no message id (round 6, 4.1): sent, not confirmed. Never
+    /// sent again and no D7 fallback, as a second copy is the likelier harm.
+    SentUnconfirmed(String),
     Retry(DateTime<Utc>, String),
     Failed(String),
     /// Transient failures until the last attempt: failed, and Admins are told (C-10).
@@ -704,10 +707,14 @@ pub async fn deliver_once(
     Ok(report)
 }
 
-/// A provider error as an outcome: transient errors retry until the sixth attempt.
+/// A provider error as an outcome: transient errors retry until the sixth attempt, except a
+/// WhatsApp send Meta accepted without an id, which ends as sent, unconfirmed (round 6, 4.1).
 fn failure(send: &SendRow, e: &ProviderError, now: DateTime<Utc>) -> Outcome {
     // Provider errors are codes only (the adapters strip message content).
     let code: String = e.to_string().chars().take(500).collect();
+    if send.channel == Channel::WhatsApp && providers::whatsapp::accepted_unreadable(e) {
+        return Outcome::SentUnconfirmed(code);
+    }
     if e.is_transient()
         && let Some(wait) = retry_delay(u32::try_from(send.attempts).unwrap_or(u32::MAX))
         && send.attempts < MAX_ATTEMPTS
@@ -746,6 +753,7 @@ async fn finish(
     .await?;
     let outcome = match outcome {
         Outcome::Sent(id) => Outcome::Sent(id),
+        Outcome::SentUnconfirmed(code) => Outcome::SentUnconfirmed(code),
         _ if erased == Some(true) => Outcome::Cancelled("privacy"),
         other => other,
     };
@@ -760,6 +768,7 @@ async fn finish(
     );
     let (status, provider_id, retry_at, error, cancel, skip): Columns<'_> = match &outcome {
         Outcome::Sent(id) => ("sent", Some(id.as_str()), None, None, None, None),
+        Outcome::SentUnconfirmed(code) => ("sent", None, None, Some(code.as_str()), None, None),
         Outcome::Retry(at, code) => ("queued", None, Some(*at), Some(code.as_str()), None, None),
         Outcome::Failed(code) | Outcome::GaveUp(code) => {
             ("failed", None, None, Some(code.as_str()), None, None)
@@ -772,7 +781,7 @@ async fn finish(
         "update app.notify_sends set status = $3, \
            provider_message_id = coalesce($4, provider_message_id), \
            send_after = coalesce($5, send_after), \
-           last_error = case when $3 = 'sent' then null else coalesce($6, last_error) end, \
+           last_error = case when $3 = 'sent' then $6 else coalesce($6, last_error) end, \
            cancel_reason = $7, skip_reason = $8, \
            sent_at = case when $3 = 'sent' then $9 else sent_at end, \
            final_at = case when $3 in ('queued', 'held') then null else $9 end, \
@@ -800,7 +809,7 @@ async fn finish(
         return Ok(());
     }
     match &outcome {
-        Outcome::Sent(_) => report.sent += 1,
+        Outcome::Sent(_) | Outcome::SentUnconfirmed(_) => report.sent += 1,
         Outcome::Retry(..) => report.retried += 1,
         Outcome::Held(_) => report.held += 1,
         Outcome::Failed(_) | Outcome::GaveUp(_) => report.failed += 1,

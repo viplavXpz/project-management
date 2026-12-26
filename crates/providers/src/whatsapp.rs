@@ -520,6 +520,13 @@ impl MetaCloudWhatsApp {
 pub const ACCEPTED_UNREADABLE: &str =
     "whatsapp accepted the send but its answer had no message id: may have gone";
 
+/// Meta said yes to the send (a 2xx) but gave no message id ([`ACCEPTED_UNREADABLE`]): it most
+/// likely went, so the studio notifier records it as sent, unconfirmed, and never sends it again
+/// (round 6, 4.1).
+pub fn accepted_unreadable(e: &ProviderError) -> bool {
+    matches!(e, ProviderError::Unavailable(m) if m == ACCEPTED_UNREADABLE)
+}
+
 fn envelope(to_e164: &str, template: &str, language: &str, components: Vec<Value>) -> Value {
     json!({
         "messaging_product": "whatsapp",
@@ -751,6 +758,7 @@ mod tests {
                 "{body}: {e:?}"
             );
             assert!(!surely_not_sent(&e), "{body}");
+            assert!(accepted_unreadable(&e), "{body}");
         }
         // A readable yes still gives the id; a 400 is still a refusal.
         let id = meta_answering(200, r#"{"messages":[{"id":"wamid.ok"}]}"#)
@@ -765,6 +773,10 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(e, ProviderError::Rejected(_)), "{e:?}");
+        assert!(!accepted_unreadable(&e));
+        assert!(!accepted_unreadable(&ProviderError::Unavailable(
+            "whatsapp request failed: operation timed out".into()
+        )));
     }
 
     #[test]
