@@ -70,7 +70,11 @@ pub struct TodayData {
     pub today: NaiveDate,
     /// The start of the rep's day.
     pub day_start: DateTime<Utc>,
+    /// Different people the rep called today: words only, beside the calls meter.
     pub called_today: i64,
+    /// Calls counted today ([`dials_between`]): what the meter and the target count (round 6,
+    /// 2.2).
+    pub dials_today: i64,
     pub sections: Vec<Section>,
     pub rule: RetryRule,
     pub hours: Hours,
@@ -388,8 +392,9 @@ fn up_to(now: DateTime<Utc>, zone: chrono_tz::Tz, today: NaiveDate) -> NaiveTime
 }
 
 /// Where `rep` is in their day at `now`: their day settings (the target), their calendar day and
-/// its bounds, and how many different people they called in it. Today's "N of M called" and the
-/// sidebar's count (`GET /api/me/nav-counts`) are both read from here.
+/// its bounds, how many calls they made in it and how many different people they called. Today's
+/// "Goal: 50 calls · N called" and the sidebar's count (`GET /api/me/nav-counts`) are both read
+/// from here.
 #[derive(Debug, Clone)]
 pub struct Progress {
     pub rep_day: RepDay,
@@ -397,7 +402,11 @@ pub struct Progress {
     pub today: NaiveDate,
     pub day_start: DateTime<Utc>,
     pub day_end: DateTime<Utc>,
+    /// Different people called (words only).
     pub called_today: i64,
+    /// Calls counted ([`dials_between`]): the target is a number of calls, so the meter, the
+    /// short check, the team board and My numbers all count these (round 6, 2.2).
+    pub dials_today: i64,
 }
 
 /// [`Progress`] of `rep` at `now`.
@@ -412,12 +421,14 @@ pub async fn progress(
     let today = local_day(now, zone);
     let (day_start, day_end) = day_bounds(today, zone);
     let called_today = called_since(conn, studio, rep, day_start, day_end).await?;
+    let dials_today = dials_between(conn, studio, rep, day_start, day_end).await?;
     Ok(Progress {
         rep_day,
         today,
         day_start,
         day_end,
         called_today,
+        dials_today,
     })
 }
 
@@ -448,6 +459,7 @@ pub async fn build_with(
         day_start,
         day_end,
         called_today,
+        dials_today,
     } = progress(conn, studio, rep, now).await?;
     let zone = zone_or_default(Some(&rep_day.time_zone), None);
     let mut all_totals = None;
@@ -519,7 +531,15 @@ ranked as (
         today_calls.iter().map(|(id, c)| (*id, c.touched)).collect();
     let mut calls: std::collections::HashMap<Uuid, CallsToday> =
         today_calls.iter().map(|(id, c)| (*id, c.calls)).collect();
+    // A try today with no call of the rep's behind it, on a lead a colleague called today (the
+    // SDR before the hand-off, a covering rep): their try, not the rep's work. A lead is worked
+    // only by the rep's own calls today, so "Open first lead" no longer skips the closer's one lead
+    // that "1 lead ready" counts and "Next up" marks (round 6, 2.6).
+    let others = called_by_others(conn, studio, rep, day_start, &rows).await?;
     for r in &rows {
+        if !today_calls.contains_key(&r.person_id) && others.contains(&r.person_id) {
+            continue;
+        }
         if let Some(t) = r.last_try_at.filter(|t| *t >= day_start) {
             let e = touched.entry(r.person_id).or_insert(t);
             *e = (*e).max(t);
@@ -555,6 +575,7 @@ ranked as (
         today,
         day_start,
         called_today,
+        dials_today,
         sections,
         rule,
         hours,
@@ -612,6 +633,36 @@ async fn calls_today(
             )
         })
         .collect())
+}
+
+/// Of the listed people tried since `from`, those another rep called since then.
+async fn called_by_others(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+    rows: &[TodayRow],
+) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
+    let tried: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| r.last_try_at.is_some_and(|t| t >= from))
+        .map(|r| r.person_id)
+        .collect();
+    if tried.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "select distinct person_id from app.sales_calls \
+         where studio_id = $1 and person_id = any($2) and started_at >= $3 \
+           and rep_id is distinct from $4",
+    )
+    .bind(studio.as_uuid())
+    .bind(&tried)
+    .bind(from)
+    .bind(rep.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// The day settings' zone of each owner of a covered row with a timed call-back. Read through
@@ -711,6 +762,29 @@ pub async fn called_since(
         "select count(distinct person_id) from app.sales_calls \
          where studio_id = $1 and rep_id = $2 and started_at >= $3 and started_at < $4 \
            and person_id is not null",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(from)
+    .bind(to)
+    .fetch_one(conn)
+    .await
+}
+
+/// The calls `rep` made between `from` and `to` that count (D11: outgoing, and not a miss logged
+/// by hand again in the same half-day): the team board's `dials_today` and My numbers' calls
+/// today count the same (round 6, 2.2).
+pub async fn dials_between(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from app.sales_calls \
+         where studio_id = $1 and rep_id = $2 and direction = 'out' and counted \
+           and started_at >= $3 and started_at < $4",
     )
     .bind(studio.as_uuid())
     .bind(rep.as_uuid())

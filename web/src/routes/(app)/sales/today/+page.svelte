@@ -7,7 +7,7 @@
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
 	import { earliest, nextCrossing, watchClock } from '$lib/sales/day/clock';
-	import { atNow, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
+	import { atNow, callsMade, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
@@ -83,7 +83,7 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 <PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
+	{#snippet meta()}<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
 			<!-- In the calling queue, as "Open first lead" (round 4, ux #2: Save and next then went

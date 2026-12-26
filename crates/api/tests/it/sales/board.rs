@@ -132,6 +132,106 @@ async fn people_called_counts_a_person_once_and_dials_count_every_call(pool: PgP
     assert_eq!(r["called_today"], 2);
 }
 
+/// Round 6, 2.2 (sdr #3): the board judges the calls target by the calls made, as Today and My
+/// numbers count them: 30 counted calls to 12 people by mid-afternoon are not "Behind on calls",
+/// 12 calls to 12 people are; a repeated miss logged by hand (not counted, D11) adds nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn behind_on_calls_goes_by_the_calls_made_not_the_people(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co_a = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let co_b = fx::company(&mut c, w.studio, Some(w.rep_b), "Beta")
+        .await
+        .unwrap();
+    let mut a_people = Vec::new();
+    let mut b_people = Vec::new();
+    for i in 0..12 {
+        a_people.push(
+            fx::person(
+                &mut c,
+                co_a,
+                &format!("A{i}"),
+                "UNKNOWN",
+                Some(&format!("+9198000010{i:02}")),
+            )
+            .await
+            .unwrap(),
+        );
+        b_people.push(
+            fx::person(
+                &mut c,
+                co_b,
+                &format!("B{i}"),
+                "UNKNOWN",
+                Some(&format!("+9198000020{i:02}")),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    // Rep A: 30 calls to 12 people. Rep B: one call each to 12 people, and one repeated miss
+    // logged by hand that does not count.
+    for m in 0..30 {
+        fx::call(
+            &mut c,
+            a_people[m % 12],
+            w.rep_a,
+            "no_answer",
+            at(1, 4, 0) + chrono::Duration::minutes(m as i64),
+        )
+        .await
+        .unwrap();
+    }
+    for (m, p) in b_people.iter().enumerate() {
+        fx::call(
+            &mut c,
+            *p,
+            w.rep_b,
+            "no_answer",
+            at(1, 4, 0) + chrono::Duration::minutes(m as i64),
+        )
+        .await
+        .unwrap();
+    }
+    let repeat = fx::call(&mut c, b_people[0], w.rep_b, "no_answer", at(1, 5, 0))
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_calls set counted = false where id = $1")
+        .bind(repeat.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    let (_, b) = board(&h, w.lead).await;
+    let (ra, rb) = (rep(&b, w.rep_a), rep(&b, w.rep_b));
+    assert_eq!(
+        (&ra["dials_today"], &ra["called_today"]),
+        (&json!(30), &json!(12))
+    );
+    assert_eq!(
+        (&rb["dials_today"], &rb["called_today"]),
+        (&json!(12), &json!(12))
+    );
+    assert!(ra["expected_called_by_now"].as_i64().unwrap() > 12, "{b}");
+    assert!(
+        !ra["flags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("behind_on_calls")),
+        "{b}"
+    );
+    assert!(
+        rb["flags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("behind_on_calls")),
+        "{b}"
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_rep_gets_404(pool: PgPool) {
     let h = harness(pool).await;
@@ -270,12 +370,10 @@ async fn a_rep_far_below_the_team_is_flagged(pool: PgPool) {
     }
     drop(c);
     let (_, b) = board(&h, w.lead).await;
-    // UX review 7.1: calls first (one person called by mid-morning), then pick-up.
-    assert_eq!(
-        rep(&b, w.rep_a)["flags"],
-        json!(["behind_on_calls", "pickup_far_below_team"])
-    );
-    assert_eq!(flags_but_calls(rep(&b, w.rep_b)), json!([]));
+    // 60 calls by mid-afternoon are not behind on calls, though all went to one person: the
+    // target is a number of calls (round 6, 2.2). Pick-up is still far below the team.
+    assert_eq!(rep(&b, w.rep_a)["flags"], json!(["pickup_far_below_team"]));
+    assert_eq!(rep(&b, w.rep_b)["flags"], json!([]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

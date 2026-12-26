@@ -745,8 +745,12 @@ pub struct TodayResponse {
     pub rep_id: Uuid,
     pub rep_name: String,
     /// Different people the rep had a call with today (the rep's day; outgoing or incoming,
-    /// the same calls `done_today` lists), for the "18 of 50 called" header.
+    /// the same calls `done_today` lists): words only, beside the meter.
     pub called_today: i64,
+    /// Calls counted today (outgoing; a miss logged by hand again in the same half-day is not,
+    /// D11): the header's "Goal: 50 calls · 18 called" and its meter, the same number as the team
+    /// board's `dials_today` and My numbers' `today_calls` (round 6, 2.2).
+    pub dials_today: i64,
     pub target: u32,
     /// The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the
     /// zone their day, follow-up dates and call-back times are read in.
@@ -959,6 +963,7 @@ fn shape_today(
         rep_id: data.rep.as_uuid(),
         rep_name,
         called_today: data.called_today,
+        dials_today: data.dials_today,
         target: data.rep_day.target,
         time_zone: rep_zone.name().to_string(),
         sections,
@@ -1123,7 +1128,7 @@ async fn today(
         // rep is still short of their target.
         let market = db::sales::markets::rep_market(c, rep).await?;
         let listed_now: i64 = data.sections.iter().map(|s| s.total).sum::<i64>() - data.no_step();
-        let short = listed_now + data.called_today < i64::from(data.rep_day.target);
+        let short = short_of_target(listed_now, data.dials_today, data.rep_day.target);
         let none_left = match market {
             Some(m) if short => settings::get::<MarketEmptyKey>(c, p.studio_id)
                 .await?
@@ -1680,3 +1685,24 @@ async fn put_takes_leads(
     ))
 )]
 pub struct Doc;
+
+/// Fewer people still listed plus calls made today than the day's target of calls: the rep is
+/// short. The calls, as the meter counts them, not the people called (round 6, 2.2: 30 calls to
+/// 12 people read "12 of 50" here and "30 of 50" in My numbers).
+fn short_of_target(listed_now: i64, dials_today: i64, target: u32) -> bool {
+    listed_now + dials_today < i64::from(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_of_target;
+
+    #[test]
+    fn short_counts_the_calls_made_as_the_meter_does() {
+        // 25 listed, 30 calls made (to 12 people): the day of 50 calls is full.
+        assert!(!short_of_target(25, 30, 50));
+        assert!(short_of_target(25, 24, 50));
+        assert!(!short_of_target(0, 50, 50));
+        assert!(short_of_target(0, 0, 1));
+    }
+}

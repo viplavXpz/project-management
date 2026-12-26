@@ -31,10 +31,13 @@ pub struct RepCounts {
     /// status set by hand; D11, sdr #2 round 5).
     pub dials_via_portal_today: i64,
     pub dials_by_hand_today: i64,
+    /// Different people called today: words only; the Called meter counts `dials_today`
+    /// (round 6, 2.2).
     pub called_today: i64,
     pub dials_window: i64,
     pub answered_window: i64,
-    /// Meetings booked this week: a lead that already reached DC books none (B17, round 5).
+    /// Meetings booked this week, each booking once (a re-booking after a no-show counts): a lead
+    /// that already reached DC, or came in at DC, books none (B17, round 5; round 6, 2.1).
     pub meetings_week: i64,
     pub late_follow_ups: i64,
     /// People they own who are not closed (their Today list is made of these).
@@ -141,6 +144,24 @@ pub async fn rep_counts(
             )
         })
         .collect())
+}
+
+/// The calls `rep` made on their date `day` that count (D11: outgoing, not a miss logged by hand
+/// again in the same half-day), read through `app.sales_rep_dials` (whoever may read the rep's
+/// numbers): My numbers' calls meter, the same calls as [`RepCounts::dials_today`] and Today's
+/// meter (round 6, 2.2).
+pub async fn rep_dials(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: Uuid,
+    day: NaiveDate,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("select app.sales_rep_dials($1, $2, $3, $3)")
+        .bind(studio.as_uuid())
+        .bind(rep)
+        .bind(day)
+        .fetch_one(conn)
+        .await
 }
 
 /// Fresh leads left: unassigned people in the working lane at UNKNOWN or FU with a valid main

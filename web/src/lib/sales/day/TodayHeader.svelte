@@ -2,12 +2,17 @@
 	/** The line under Today's title (review 8.5): "14 leads ready", then the day's goal apart from
 	 *  it, "Goal: 50 calls · 18 called", with the calls meter (the one My numbers and the team
 	 *  board draw, round 5 ui M9); "+6 new leads added" when Today was topped up; and the banner
-	 *  when the sales lead is looking at a rep's day. */
+	 *  when the sales lead is looking at a rep's day. `called` is the calls made, the number the
+	 *  board and My numbers count against the same target; the different people called are said
+	 *  apart, in words only, when they differ (round 6, 2.2). */
 	import Meter from '$lib/ui/Meter.svelte';
-	import { addedLine, goalLine, readyLine, viewingLine } from './today';
+	import { addedLine, goalLine, peopleCalledLine, readyLine, viewingLine } from './today';
 
-	let { called, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
+	let { called, people = null, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
+		/** Calls made today (counted, D11). */
 		called: number;
+		/** Different people called today. */
+		people?: number | null;
 		target: number;
 		waiting?: number | null;
 		viewing?: string | null;
@@ -26,6 +31,7 @@
 			><Meter value={called} max={target} label="Called today" valuetext="{called} of {target} calls" testid="today-bar" /></span
 		>
 	</span>
+	{#if peopleCalledLine(called, people)}<span class="words people" data-testid="today-people">{peopleCalledLine(called, people)}</span>{/if}
 </span>
 <span class="added" role="status" data-testid="today-added">{addedLine(added)}</span>
 {#if noneLeft}
@@ -53,11 +59,14 @@
 		flex: none;
 		white-space: nowrap;
 	}
-	/* The meter takes what is left, up to 8 rem. */
+	/* The meter is 8 rem: it has no content of its own, so a shrinkable box stayed at its minimum
+	   (round 6, ui #4); the header has the room at both sizes. */
 	.bar {
 		display: block;
-		flex: 0 1 8rem;
-		min-width: 3rem;
+		flex: 0 0 8rem;
+	}
+	.people {
+		color: var(--text-2);
 	}
 	.added:empty {
 		margin: 0;

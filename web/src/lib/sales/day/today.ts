@@ -94,9 +94,17 @@ type Listed = {
 	sections: { total: number; items: ({ person_id: string; worked?: boolean | null } & RowAction)[] }[];
 	target: number;
 	called_today?: number;
+	/** Calls counted today; the server sends it from round 6 (2.2). */
+	dials_today?: number;
 	/** Of Priority's total, the leads with no next step: listed, not the day's work. */
 	no_next_step?: number;
 };
+
+/** The calls made today, counted against the target (D11): the header's number and meter, the
+ *  team board's and My numbers' (round 6, 2.2). The people called, from an older server. */
+export function callsMade(today: { dials_today?: number; called_today?: number }): number {
+	return today.dials_today ?? today.called_today ?? 0;
+}
 
 /** The first person to call ("Start calling"), or null when the day is empty. A row held back
  *  (calling hours, a call-back not yet come up) is skipped, and so is one the server says is
@@ -119,12 +127,13 @@ export function splitCalls(reason: string): { rest: string; calls: string } {
 	return { rest, calls };
 }
 
-/** Fewer people listed (not yet called) plus already called today than the target: time to ask
- *  for fresh leads. The server counts the same way (review C2), and leaves out the leads with no
- *  next step (listed so they are never lost, not as the day's work; audit 23 Dec). */
+/** Fewer people listed (not yet called) plus calls already made today than the target: time to
+ *  ask for fresh leads. The server counts the same way (review C2; the calls, as the meter, round
+ *  6, 2.2), and leaves out the leads with no next step (listed so they are never lost, not as the
+ *  day's work; audit 23 Dec). */
 export function isShort(today: Listed): boolean {
 	const listed = today.sections.reduce((n, s) => n + s.total, 0) - (today.no_next_step ?? 0);
-	return listed + (today.called_today ?? 0) < today.target;
+	return listed + callsMade(today) < today.target;
 }
 
 // ---- Today as one queue (sales redesign, Part 3) ----
@@ -175,6 +184,13 @@ export function readyLine(waiting: number): string {
 /** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */
 export function goalLine(called: number, target: number): string {
 	return `Goal: ${target} ${target === 1 ? 'call' : 'calls'} · ${called} called`;
+}
+
+/** "12 people called", beside "Goal: 50 calls · 30 called" when the calls went to fewer people
+ *  than their number (words only, round 6, 2.2); '' when they are the same or not known. */
+export function peopleCalledLine(calls: number, people: number | null | undefined): string {
+	if (people == null || people <= 0 || people === calls) return '';
+	return `${people} ${people === 1 ? 'person' : 'people'} called`;
 }
 
 /** "+6 new leads added" when Today is read again with people it did not list before. */

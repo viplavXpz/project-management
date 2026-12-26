@@ -821,3 +821,74 @@ async fn a_call_button_press_is_with_the_call_button_and_log_outcome_is_by_hand(
         "{r}"
     );
 }
+
+/// Round 6, 2.2 (sdr #3): My numbers' "Today: N of 50 calls" counts the same calls as the board's
+/// `dials_today` and Today's meter (counted, outgoing, today on the rep's clock), not one row per
+/// call of the day's report: 30 of 50 is 30 everywhere. A repeated miss logged by hand (not
+/// counted, D11) and yesterday's calls add nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn todays_calls_are_the_boards_and_todays_counted_calls(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p1 = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    let p2 = fx::person(&mut c, co, "Bela", "UNKNOWN", Some("+919800000002"))
+        .await
+        .unwrap();
+    // The harness clock is 1 Dec 09:00 UTC (14:30 in Kolkata).
+    for hour in [4, 5, 6] {
+        fx::call(&mut c, p1, w.rep_a, "no_answer", at(1, hour))
+            .await
+            .unwrap();
+    }
+    fx::call(&mut c, p2, w.rep_a, "answered", at(1, 7))
+        .await
+        .unwrap();
+    let repeat = fx::call(&mut c, p1, w.rep_a, "no_answer", at(1, 8))
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_calls set counted = false where id = $1")
+        .bind(repeat.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    fx::call(
+        &mut c,
+        p2,
+        w.rep_a,
+        "no_answer",
+        at(1, 0) - chrono::Duration::hours(12),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    let (st, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["today_calls"], 4, "{b}");
+    assert_eq!(b["report"]["people_called"], 2, "{b}");
+    // The board and Today say the same.
+    let (_, board) = get(&h, w.lead, "/api/sales/board").await;
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["dials_today"], b["today_calls"], "{board}");
+    let (_, today) = get(&h, w.rep_a, "/api/sales/today").await;
+    assert_eq!(today["dials_today"], b["today_calls"], "{today}");
+    // The sales manager reads the same number in the rep's numbers.
+    let (st, m) = get(
+        &h,
+        w.lead,
+        &format!("/api/sales/numbers/rep?rep_id={}", w.rep_a),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert_eq!(m["today_calls"], 4, "{m}");
+}
