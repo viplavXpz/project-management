@@ -2082,7 +2082,7 @@ async fn a_far_right_cell_is_not_read_and_a_wide_header_is_refused(pool: PgPool)
     let token = p["token"].as_str().unwrap();
     assert_eq!(
         l.count(&format!(
-            "select max(jsonb_array_length(data -> 'cells')) from app.sales_import_rows \
+            "select max(jsonb_array_length(data -> 'cells'))::bigint from app.sales_import_rows \
              where job_id = '{token}'"
         ))
         .await,
