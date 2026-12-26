@@ -61,6 +61,10 @@ command still matches.
   does not start with `NOTIFY_WHATSAPP=on` while one is missing. The sign-in code template is
   separate. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 21 notification names and
   `WHATSAPP_PROJECT_INVITE_TEMPLATE=xp_project_invitation`. (verify after merge)
+  **Webhook fields** (Meta App Dashboard > WhatsApp > Configuration): `messages` and
+  `user_preferences` both subscribed; Meta's Test event for `user_preferences` is answered 200 by
+  `POST /api/hooks/whatsapp` (`deploy.md`, "Release of 25 Dec", step 7). If Meta does not offer
+  `user_preferences` to the app yet (it is "gradually being rolled out"), tell the owner.
 - [ ] **WhatsApp INR billing** switched on **before 31 Dec 2026** (spec §16; messages stop
   delivering from Jan 2027 otherwise). Also check the messaging-limit tier (starts at 250 unique
   users per 24 h). Done on: ____________

@@ -20,6 +20,10 @@
 //!   [`PENDING_ONCE`] (the mailbox check) gets no new period's job while one is still queued or
 //!   running: a slow check is not followed by a pile of them.
 //! - Finished jobs are deleted after 7 days (succeeded) or 30 days (dead), checked hourly.
+//! - A stop (a deploy) stops claiming at once and waits up to the grace period for the running
+//!   jobs; a job still running then is cut off and given back at once as a retry, the attempt
+//!   counted as its lease running out would count it, instead of waiting out its lease: no
+//!   rep's mailbox goes unread for 6 minutes after every release (round 5, 9.6).
 
 pub mod apollo;
 pub mod calls;
@@ -30,13 +34,16 @@ pub mod lead;
 pub mod reminders;
 pub mod whatsapp;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use db::sales::jobs::{self, ClaimedJob, JobCtx, Outcome};
 use domain::ids::StudioId;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use crate::AppState;
 
@@ -131,6 +138,9 @@ async fn while_no_seed() -> NoSeed {
     NoSeed
 }
 
+/// The jobs a pool started whose outcome is not recorded yet, by id: what a stop gives back.
+type InFlight = Arc<Mutex<HashMap<Uuid, ClaimedJob>>>;
+
 /// The running jobs of one API instance: at most `max` of the general kinds, and at most
 /// [`MAIL_SLOTS`] of the [`MAIL_KINDS`] in a lane of their own.
 pub struct Pool {
@@ -138,6 +148,7 @@ pub struct Pool {
     max: usize,
     mail: JoinSet<()>,
     mail_max: usize,
+    in_flight: InFlight,
 }
 
 impl Pool {
@@ -147,6 +158,7 @@ impl Pool {
             max: max.max(1),
             mail: JoinSet::new(),
             mail_max: MAIL_SLOTS,
+            in_flight: Arc::default(),
         }
     }
 
@@ -179,18 +191,51 @@ impl Pool {
         };
         let mut started = 0;
         while self.running.len() < self.max {
-            if !start_one(state, handlers, general, &mut self.running).await {
+            if !start_one(state, handlers, general, &mut self.running, &self.in_flight).await {
                 break;
             }
             started += 1;
         }
         while self.mail.len() < self.mail_max {
-            if !start_one(state, handlers, mail, &mut self.mail).await {
+            if !start_one(state, handlers, mail, &mut self.mail, &self.in_flight).await {
                 break;
             }
             started += 1;
         }
         started
+    }
+
+    /// Stop: wait up to `grace` for the running jobs to finish (and record their outcomes),
+    /// then cut off the rest. Returns the jobs cut off, whose leases are still held: give them
+    /// back with [`give_back`]. Nothing new is claimed (the caller stops calling `fill`).
+    pub async fn stop(&mut self, grace: Duration) -> Vec<ClaimedJob> {
+        let _ = tokio::time::timeout(grace, self.wait_all()).await;
+        self.running.abort_all();
+        self.mail.abort_all();
+        while self.running.join_next().await.is_some() {}
+        while self.mail.join_next().await.is_some() {}
+        let mut cut = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cut.drain().map(|(_, job)| job).collect()
+    }
+
+    /// Start `job` as `work`, tracked like a claimed job: it counts as cut off by [`Pool::stop`]
+    /// until `work` returns. For tests of the stop, which claim nothing.
+    #[cfg(test)]
+    fn start_tracked(
+        &mut self,
+        job: ClaimedJob,
+        work: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        let id = job.id;
+        track(&self.in_flight, job);
+        let in_flight = self.in_flight.clone();
+        self.running.spawn(async move {
+            work.await;
+            untrack(&in_flight, id);
+        });
     }
 
     /// Wait until one running job finishes, in either lane (at once when none runs).
@@ -219,6 +264,22 @@ impl Pool {
     }
 }
 
+fn track(in_flight: &InFlight, job: ClaimedJob) {
+    in_flight
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(job.id, job);
+}
+
+/// Called only once the outcome is recorded: a run cut off before that (aborted by a stop)
+/// stays in flight, so the stop gives its lease back.
+fn untrack(in_flight: &InFlight, id: Uuid) {
+    in_flight
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&id);
+}
+
 /// Claim one due job of `lane` and start it in `set`. False when none is due (or the claim
 /// failed).
 async fn start_one(
@@ -226,6 +287,7 @@ async fn start_one(
     handlers: &Arc<Vec<(&'static str, Handler)>>,
     lane: jobs::Lane<'static>,
     set: &mut JoinSet<()>,
+    in_flight: &InFlight,
 ) -> bool {
     // Held from the claim to the recorded outcome (test builds only; see `NoSeed`).
     let hold = while_no_seed().await;
@@ -243,6 +305,8 @@ async fn start_one(
         .find(|(kind, _)| *kind == job.kind)
         .map(|(_, h)| *h);
     let state = state.clone();
+    track(in_flight, job.clone());
+    let in_flight = in_flight.clone();
     set.spawn(async move {
         let _hold = hold;
         let outcome = execute(&state, &job, handler, now).await;
@@ -250,12 +314,44 @@ async fn start_one(
         if let Err(e) = finish(&state, &job, &outcome, finished_at).await {
             tracing::error!(kind = %job.kind, "sales jobs: could not record the outcome: {e}");
         }
+        untrack(&in_flight, job.id);
     });
     true
 }
 
-/// Run sales jobs until the process stops.
-pub async fn run(state: AppState) {
+/// What a job cut off by a stop records: a retry due now, so the next instance runs it at once.
+pub const CUT_OFF_BY_STOP: &str = "stopped by a restart before it finished";
+
+/// Give back the leases of jobs a stop cut off ([`Pool::stop`]): each is queued again, due now,
+/// fenced by its lease token (a run that recorded its outcome meanwhile is left alone). The
+/// attempt counts, as it would when the lease ran out; the runner's own functions offer no
+/// uncounted give-back. Returns how many were given back.
+pub async fn give_back(state: &AppState, cut: &[ClaimedJob]) -> usize {
+    let mut given = 0;
+    for job in cut {
+        let now = state.clock.now();
+        let outcome = Outcome::Retry {
+            error: CUT_OFF_BY_STOP.into(),
+            at: now,
+        };
+        match finish(state, job, &outcome, now).await {
+            Ok(()) => given += 1,
+            Err(e) => {
+                tracing::warn!(kind = %job.kind, "sales jobs: lease not given back at stop: {e}")
+            }
+        }
+    }
+    given
+}
+
+/// Resolves once `stop` says stop (or its sender is gone).
+async fn until_stop(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|s| *s).await;
+}
+
+/// Run sales jobs until `stop` says stop; then wait up to `grace` for the running jobs and give
+/// back the leases of those still running ([`Pool::stop`], [`give_back`]).
+pub async fn run(state: AppState, mut stop: watch::Receiver<bool>, grace: Duration) {
     let handlers = Arc::new(handlers());
     let recurring = periodic();
     let mut pool = Pool::new(CONCURRENCY);
@@ -275,6 +371,9 @@ pub async fn run(state: AppState) {
     let mut last_ensure: Option<DateTime<Utc>> = None;
     let mut last_purge: Option<DateTime<Utc>> = None;
     loop {
+        if *stop.borrow() || stop.has_changed().is_err() {
+            break;
+        }
         let now = state.clock.now();
         {
             // Let go before `fill`, which holds it per job (test builds only; see `NoSeed`).
@@ -294,7 +393,10 @@ pub async fn run(state: AppState) {
         }
         pool.fill(&state, &handlers).await;
         if pool.full() {
-            pool.wait_one().await;
+            tokio::select! {
+                _ = pool.wait_one() => {}
+                _ = until_stop(&mut stop) => {}
+            }
             continue;
         }
         // A free slot and nothing due: wake on a new job, a finished one, or after 2 s.
@@ -310,10 +412,30 @@ pub async fn run(state: AppState) {
             tokio::select! {
                 _ = pool.wait_one() => {}
                 _ = wake => {}
+                _ = until_stop(&mut stop) => {}
             }
         } else {
-            wake.await;
+            tokio::select! {
+                _ = wake => {}
+                _ = until_stop(&mut stop) => {}
+            }
         }
+    }
+    let busy = pool.busy();
+    if busy > 0 {
+        tracing::info!(
+            running = busy,
+            "sales jobs: stopping, waiting for running jobs"
+        );
+    }
+    let cut = pool.stop(grace).await;
+    if !cut.is_empty() {
+        let given = give_back(&state, &cut).await;
+        tracing::warn!(
+            cut = cut.len(),
+            given,
+            "sales jobs: jobs still running at stop were cut off and given back"
+        );
     }
 }
 
@@ -447,5 +569,53 @@ async fn execute(
         Some(Ok(Err(_elapsed))) => retry("timed out after 5 minutes".into()),
         Some(Err(join)) => retry(format!("the job ended early: {join}")),
         None => retry("the job did not run".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(kind: &str) -> ClaimedJob {
+        ClaimedJob {
+            id: Uuid::now_v7(),
+            studio_id: Uuid::now_v7(),
+            kind: kind.into(),
+            payload: serde_json::json!({}),
+            attempts: 0,
+            max_attempts: 4,
+            lease_token: Uuid::now_v7(),
+        }
+    }
+
+    /// Round 5, 9.6: a stop waits for a job that ends within the grace period (its outcome is
+    /// its own) and cuts off only the one still running, which it hands back for `give_back`.
+    #[tokio::test]
+    async fn a_stop_waits_out_short_jobs_and_hands_back_the_rest() {
+        let mut pool = Pool::new(2);
+        let quick = job("google.mailbox_check");
+        let slow = job("imports.preview");
+        let slow_id = slow.id;
+        pool.start_tracked(quick, async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
+        pool.start_tracked(slow, async {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        });
+        let started = std::time::Instant::now();
+        let cut = pool.stop(Duration::from_millis(300)).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded by the grace"
+        );
+        assert_eq!(cut.iter().map(|j| j.id).collect::<Vec<_>>(), vec![slow_id]);
+        assert_eq!(pool.busy(), 0, "nothing runs after a stop");
+    }
+
+    #[tokio::test]
+    async fn a_stop_with_nothing_running_cuts_nothing() {
+        let mut pool = Pool::new(2);
+        let cut = pool.stop(Duration::from_millis(10)).await;
+        assert!(cut.is_empty());
     }
 }

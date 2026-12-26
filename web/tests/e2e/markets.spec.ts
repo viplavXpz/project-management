@@ -74,6 +74,14 @@ async function todayItems(page: Page): Promise<TodayItem[]> {
 	return sections.flatMap((s) => s.items);
 }
 
+type OwnLead = { id: string; name: string; market?: string | null };
+/** The signed-in SDR's own leads (an SDR sees only theirs), with their market. */
+async function ownLeads(page: Page): Promise<OwnLead[]> {
+	const r = await call(page, 'GET', '/api/sales/people?limit=100');
+	expect(r.status, r.text).toBe(200);
+	return (r.json?.items ?? []) as OwnLead[];
+}
+
 const coldNames = () => new Set(f.people.filter((p) => p.list_id === f.lists.cold).map((p) => p.name));
 const hotNames = () => new Set(f.people.filter((p) => p.list_id === f.lists.hot).map((p) => p.name));
 
@@ -118,14 +126,25 @@ test('the hand-out stays in the market after the sales manager sets an SDR and a
 	expect(ravi.status, ravi.text).toBe(200);
 
 	// Each SDR asks for fresh leads (Today does it when opened): Rina gets only Cold list (now
-	// International) leads, Ravi only Hot list (India) ones.
-	for (const [who, own] of [
-		[f.rep_b.email, coldNames()],
-		[f.rep_a.email, hotNames()]
+	// International) leads, Ravi only Hot list (India) ones. Round 5 (9.10): the leads handed out
+	// are counted before and after, and each one is checked for the SDR's market, not only what
+	// Today shows. Handed out = one of the fixture's unassigned leads that the SDR now owns.
+	const unassigned = new Set(f.people.filter((p) => !p.owner_id).map((p) => p.id));
+	for (const [who, market, own] of [
+		[f.rep_b.email, 'international', coldNames()],
+		[f.rep_a.email, 'india', hotNames()]
 	] as const) {
 		await plainSignIn(page, who);
+		const handedOut = async () => (await ownLeads(page)).filter((l) => unassigned.has(l.id));
+		const before = new Set((await handedOut()).map((l) => l.id));
 		await call(page, 'POST', '/api/sales/today/top-up');
-		await expect.poll(async () => (await todayItems(page)).length, { timeout: 30_000, message: who }).toBeGreaterThan(0);
+		await expect
+			.poll(async () => (await handedOut()).length, { timeout: 30_000, message: `${who}: leads handed out after the top-up` })
+			.toBeGreaterThan(0);
+		const after = await handedOut();
+		expect(after.length, `${who} got leads`).toBeGreaterThan(0);
+		for (const id of before) expect(after.some((l) => l.id === id), `${who} kept ${id}`).toBe(true);
+		for (const l of after) expect(l.market, `${who} got ${l.name} (${l.market})`).toBe(market);
 		const names = (await todayItems(page)).map((i) => i.name);
 		for (const n of names) expect(own.has(n), `${who} got ${n}`).toBe(true);
 	}

@@ -61,9 +61,10 @@ pub fn provider_post(path: &str) -> bool {
 
 /// A GET that writes (an audit entry, an allowance): the CSV history export and the
 /// personal-data export (gate S-5), and the three sales CSV exports, which audit every download
-/// (round 4, 9.5).
+/// (round 4, 9.5). A HEAD runs the same handler (axum answers it from the GET route and drops
+/// the body), so it writes too and gets the same guard (round 5, 9.3).
 pub fn is_writing_get(method: &Method, path: &str) -> bool {
-    method == Method::GET
+    (method == Method::GET || method == Method::HEAD)
         && ((path.starts_with("/api/projects/") && path.ends_with("/history/export.csv"))
             || (path.starts_with("/api/admin/people/") && path.ends_with("/data-export"))
             || matches!(
@@ -335,9 +336,15 @@ mod tests {
         }
         assert!(!is_writing_get(&Method::GET, "/api/sales/people"));
         assert!(!is_writing_get(&Method::GET, "/api/projects/x/history"));
-        assert!(!is_writing_get(
+        assert!(is_writing_get(
             &Method::HEAD,
             "/api/admin/people/x/data-export"
+        ));
+        assert!(is_writing_get(&Method::HEAD, "/api/sales/numbers.csv"));
+        assert!(!is_writing_get(&Method::HEAD, "/api/sales/people"));
+        assert!(!is_writing_get(
+            &Method::OPTIONS,
+            "/api/sales/people/export"
         ));
     }
 

@@ -930,6 +930,45 @@ async fn an_unconfirmed_reservation_is_no_meeting_for_the_hand_over(pool: PgPool
     );
 }
 
+/// Round 5 (9.10, tc #15): the other half. A CB lead with no meeting time on it, but a booking
+/// Google confirmed, had its meeting: the hand-over's line says "after the meeting".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_confirmed_booking_is_after_the_meeting(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let meera = rep(&h, "Meera Closer", "closer@xperienz.example").await;
+    set_closer(&h, &w, Some(meera)).await;
+    let anita = person_at(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "CB").await;
+    h.clock.set(ist((2026, 12, 10), 16, 0));
+    sqlx::query(
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, state, \
+           created_at, confirmed_at, calendar_event_id) \
+         values ($1, $2, $3, $4, 30, 'booked', $5, $5, 'confirmed-event')",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(anita.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(ist((2026, 12, 10), 11, 0))
+    .bind(ist((2026, 12, 9), 10, 0))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let meeting_at: Option<DateTime<Utc>> =
+        sqlx::query_scalar("select meeting_at from app.sales_people where id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(meeting_at, None, "no meeting time on the lead itself");
+    status(&h, w.rep_a, anita, json!({ "code": "DC" })).await;
+    run_jobs(&h).await;
+    assert_eq!(row(&h, anita).await.0, Some(meera.as_uuid()));
+    assert_eq!(
+        timeline(&h, anita).await.last().unwrap().1,
+        "Moved to Meera Closer for closure after the meeting"
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn with_no_closer_set_dc_changes_nothing(pool: PgPool) {
     let h = harness(pool).await;

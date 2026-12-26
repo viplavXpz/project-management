@@ -293,11 +293,14 @@ from app.sales_meetings m where m.confirmed_at is null and m.meet_url is not nul
 -- Only a call logged by hand can repeat a miss uncounted (D11); a portal call always counts.
 insert into inv select 'SA8 portal call not counted', c.id::text
 from app.sales_calls c where c.source <> 'phone' and not c.counted;
--- Information (scripts/invariants.allow): a do-not-contact lead is on no Today, so its next
--- action never comes up.
-insert into inv select 'SA9 do-not-contact lead with a follow-up ahead', p.id::text
-from app.sales_people p
-where p.do_not_contact and p.follow_up_on > current_date;
+-- (SA9, a do-not-contact lead with a follow-up ahead, was information only and always allowed:
+-- dropped in round 5, 9.7. The lead is on no Today; its date stays for a rep who undoes it.)
+-- A lead's lane is its status's lane: every status write copies it, and a relane moves every
+-- lead at the status. A lead in another lane is counted, parked or shown by the wrong rules
+-- (round 5, data #2: an Undo wrote back an old snapshot's lane).
+insert into inv select 'SA10 lead lane differs from its status''s lane', p.id::text || ' ' || p.status || ' ' || p.lane || '<>' || s.lane
+from app.sales_people p join app.sales_statuses s on s.studio_id = p.studio_id and s.code = p.status
+where p.lane <> s.lane;
 
 -- ===== Row-level security, as each active person ==============================================
 do $rls$
@@ -366,7 +369,6 @@ begin
       -- DATA-5 (0032): a client reads the company links of their own companies, no others.
       execute 'select count(*) from app.client_users cu where cu.client_company_id not in (select app.my_company_ids())' into n;
       if n > 0 then insert into inv values ('S9 client sees company links of companies that are not theirs (client_users)', u.id::text || ' n=' || n); end if;
-      if n > 0 then insert into inv values ('S9 client sees company links of clients outside their projects (client_users)', u.id::text || ' n=' || n); end if;
       execute 'select count(*) from app.project_members where role_id is null' into n;
       if n > 0 then insert into inv values ('S10 client sees studio assignees (project_members)', u.id::text || ' n=' || n); end if;
       execute 'select count(*) from app.notify_profiles where user_id <> current_setting(''app.user_id'')::uuid' into n;

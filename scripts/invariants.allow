@@ -1,4 +1,3 @@
 # Invariant codes (as printed by scripts/invariants.sql: "<code text>") that are KNOWN open findings
 # and so do not fail CI. A line is a prefix match on the code; keep each with its finding and
 # delete the line when the finding is fixed. Blank lines and # comments are ignored.
-SA9 do-not-contact lead with a follow-up ahead|information only (round 4, item 2.9): the lead is off Today, its date stays for a rep who undoes do-not-contact

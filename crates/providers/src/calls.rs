@@ -1369,10 +1369,10 @@ mod tests {
         })
         .await;
         let user = client(&base)
-            .provision_user("viplav+calls@xperie.nz", "Ravi Rep")
+            .provision_user("rep+calls@studio.example", "Ravi Rep")
             .await
             .unwrap();
-        assert_eq!(user.provider_user, "viplav+calls@xperie.nz");
+        assert_eq!(user.provider_user, "rep+calls@studio.example");
         assert_eq!(user.browser_only, Some(true));
         let seen = seen.lock().unwrap().clone();
         let devices = seen
@@ -1381,7 +1381,7 @@ mod tests {
             .expect("devices switched");
         assert_eq!(
             devices.path_and_query,
-            "/v2/integrations/cust/apps/app/users/viplav%2Bcalls%40xperie.nz/devices"
+            "/v2/integrations/cust/apps/app/users/rep%2Bcalls%40studio.example/devices"
         );
         assert_eq!(devices.body, json!({ "phone": false, "sip": true }));
     }
