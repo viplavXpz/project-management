@@ -663,8 +663,33 @@ export function commentHint(
 	// UX review 11.8: an approved version takes no comments here: say who to write to instead.
 	if (side === 'client' && approved) return `Approved. Want a change? Write to ${approved.contact ? firstName(approved.contact) : 'the studio'}.`;
 	if (side !== 'client' || !mayComment) return '';
-	if (!picture) return comments > 0 ? 'Add a general comment for anything else.' : 'Write a general comment with the changes you want.';
+	// Round 4 (7.7): with comments there and no picture, the "Add a general comment" button says it all.
+	if (!picture) return comments > 0 ? '' : 'Write a general comment with the changes you want.';
 	// With comments there, a short line stays: a person who wants a third must know the picture is pressable.
 	if (comments > 0) return `${press} the picture to add another comment.`;
 	return `${press} the picture where you want a change, or write a general comment.`;
+}
+
+/**
+ * A comment card's heading (round 4, 7.7). A comment keeps its number for good, so a list of one can
+ * hold "4": the heading says it is the comment's name, not a count. A team note has no number.
+ */
+export function cardHeading(number: number | null, who: string): string {
+	return number != null ? `Comment ${number} · ${who}` : who;
+}
+
+/** "Added by …" under a comment the studio logged, unless it only repeats the author (round 4, 7.7). */
+export function addedByLine(author: string, loggedBy: string | null | undefined): string {
+	return loggedBy && loggedBy !== author ? `Added by ${loggedBy}` : '';
+}
+
+/**
+ * Whether the checker's comment box shows (round 4, 7.5). On a phone it waits behind one "Add a comment"
+ * button, so the draft being checked keeps the screen; words already typed always show. Once the request
+ * is no longer open, only words typed before show ("What you wrote").
+ */
+export function qcBoxShown(o: { phone: boolean; open: boolean; writing: boolean; text: string }): boolean {
+	const typed = o.text.trim() !== '';
+	if (!o.open) return typed;
+	return !o.phone || o.writing || typed;
 }

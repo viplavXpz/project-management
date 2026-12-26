@@ -18,7 +18,7 @@
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
-	import { contactWarning } from '$lib/project/contact';
+	import { contactLine, contactWarning } from '$lib/project/contact';
 	import type { ContactView, PeopleStudio, ProjectPersonStudio } from '$lib/project/types';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
@@ -223,9 +223,8 @@
 		{#if !people.has_confirmer}
 			<p class="warn" data-testid="no-confirmer">{NO_CONFIRMER}</p>
 		{/if}
-		{#if people.people.length === 0}
-			<p class="dim">No client person yet. Add a client lead so they can approve.</p>
-		{:else}
+		<!-- Round 4 (7.7): an empty list adds nothing to the warning above it, which is always there then. -->
+		{#if people.people.length > 0}
 			<ul>
 				{#each people.people as p (p.user_id)}
 					<li data-testid="project-person">
@@ -274,7 +273,8 @@
 				/>
 			</div>
 		{:else}
-			<p data-testid="contact-readonly">{contact.contact ? contact.contact.name : 'No contact set.'}</p>
+			<!-- Round 4 (7.7): with no contact, the warning below says it once. -->
+			{#if contactLine(contact.contact)}<p data-testid="contact-readonly">{contactLine(contact.contact)}</p>{/if}
 			<!-- 3.1: the contact leads the project, so only its Lead changes it. -->
 			{#if !contact.can_set}<p class="dim" data-testid="contact-lead-only">Only the person who leads this project, an Admin or a Lead Artist changes this.</p>{/if}
 		{/if}

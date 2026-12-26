@@ -199,6 +199,11 @@ export function actionLabel(action: string, data?: Record<string, unknown> | nul
 	if (action === 'studio_note.posted' && data?.send_to_client === true) {
 		return 'Posted a studio note and sent it to the client';
 	}
+	// Audit 23 Dec, round 4 (7.3): the same entry is written when someone's last work goes while
+	// a check or passed-on comments are still theirs.
+	if (action === 'project_member.guest_added' && data?.reason === 'review_work_open') {
+		return 'Kept on as a guest until their review work is done';
+	}
 	return LABELS[action] ?? action;
 }
 

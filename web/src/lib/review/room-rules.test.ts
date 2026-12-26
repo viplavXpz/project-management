@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+	addedByLine,
 	approvedLines,
 	approveLabel,
 	atTime,
+	cardHeading,
 	changesOf,
 	clientBar,
 	commentHint,
 	declinedOf,
 	madeLine,
 	nameList,
+	qcBoxShown,
 	roundCostSentence,
 	SAID_LABEL,
 	shownNumbers,
@@ -387,7 +390,8 @@ describe('the hint over a client\'s comments', () => {
 		// UI audit 23 Dec, 37: a mouse clicks, and with no picture only a general comment is possible.
 		expect(commentHint('client', true, 0, null, 'Click')).toBe('Click the picture where you want a change, or write a general comment.');
 		expect(commentHint('client', true, 0, null, 'Click', false)).toBe('Write a general comment with the changes you want.');
-		expect(commentHint('client', true, 2, null, 'Tap', false)).toBe('Add a general comment for anything else.');
+		// Round 4 (7.7): nothing under the "Add a general comment" button that would only repeat it.
+		expect(commentHint('client', true, 2, null, 'Tap', false)).toBe('');
 	});
 });
 
@@ -406,5 +410,32 @@ describe("the studio's line over the comment list", () => {
 	});
 	it('leaves out the round of an extra round and counts one comment in the singular', () => {
 		expect(studioStateLine({ panel: panel({ round_next: { number: 4, limit: 3, extra: true } }), comments: [row({})] })).toBe('1 comment: 0 assigned, 0 fixed.');
+	});
+});
+
+describe('a comment card says its number and author once (round 4, 7.7)', () => {
+	it('names the number as the comment\'s, not a count', () => {
+		expect(cardHeading(4, 'Lena')).toBe('Comment 4 · Lena');
+		expect(cardHeading(null, 'Lena')).toBe('Lena');
+	});
+	it('drops "Added by" when it only repeats the author', () => {
+		expect(addedByLine('Lena', 'Lena')).toBe('');
+		expect(addedByLine('Riya', 'Lena')).toBe('Added by Lena');
+		expect(addedByLine('Riya', null)).toBe('');
+	});
+});
+
+describe("the checker's comment box on a phone (round 4, 7.5)", () => {
+	const at = (o: Partial<{ phone: boolean; open: boolean; writing: boolean; text: string }>) =>
+		qcBoxShown({ phone: true, open: true, writing: false, text: '', ...o });
+	it('waits behind "Add a comment" on a phone until pressed', () => {
+		expect(at({})).toBe(false);
+		expect(at({ writing: true })).toBe(true);
+		expect(at({ phone: false })).toBe(true);
+	});
+	it('always shows words already typed', () => {
+		expect(at({ text: 'The logo' })).toBe(true);
+		expect(at({ open: false, text: 'The logo' })).toBe(true);
+		expect(at({ open: false, phone: false })).toBe(false);
 	});
 });
