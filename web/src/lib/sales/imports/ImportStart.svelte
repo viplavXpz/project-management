@@ -10,7 +10,7 @@
 	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 	import { isSheetName } from './mapping';
 	import { onDestroy, onMount } from 'svelte';
-	import { previewFile, readApolloList, rememberReading, rememberedReading, result } from './api';
+	import { keepReading, previewFile, readApolloList, readingToResume, rememberReading, result, type ApolloReading } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
 
 	let { onpreview, apolloSetUp = null }: { onpreview: (p: ImportPreview) => void; apolloSetUp?: boolean | null } = $props();
@@ -26,17 +26,24 @@
 	let read = $state<number | null>(null);
 	let gone = false;
 	onDestroy(() => (gone = true));
+	// Each check is a run; "Stop waiting" ends the one going (round 6, 5.1), and a late answer of
+	// an ended run changes nothing.
+	let runs = 0;
+	// The run going is a wait for Apollo (it can be stopped, even with the spreadsheet chosen).
+	let waiting = $state(false);
 
 	// Back on the page while Apollo's list was being read (round 5, 5.1): go on waiting for it.
+	// With Apollo not set up, the remembered reading is forgotten (round 6, 5.1).
 	onMount(() => {
-		const r = rememberedReading();
-		if (!r || apolloSetUp === false) return;
+		const r = readingToResume(apolloSetUp);
+		if (!r) return;
 		source = 'apollo';
 		listId = r.list;
-		void check(r.token);
+		void check(r);
 	});
 
 	const ready = $derived(source === 'file' ? !!file : apolloSetUp !== false && !!listId);
+	const notSetUp = $derived(source === 'apollo' && apolloSetUp === false);
 
 	// Apollo is asked for its lists only when the person chooses it (one read, nothing spent).
 	let apolloLists = $state<ApolloListView[] | null>(null);
@@ -64,26 +71,47 @@
 		if (picker) picker.value = '';
 	}
 
-	/** `token`: go on with a reading this browser was waiting for. */
-	async function check(token?: string) {
+	/** `resume`: go on with a reading this browser was waiting for. */
+	async function check(resume?: ApolloReading) {
 		if (busy || !ready) return;
+		const run = ++runs;
+		const live = () => run === runs && !gone;
 		busy = true;
 		message = '';
 		read = null;
 		const list = listId;
-		const r =
-			source === 'file' && file
-				? await result<ImportPreview>(() => previewFile(fetch, file!))
-				: await readApolloList(fetch, list, (n) => (read = n), undefined, () => gone, {
-						token,
-						remember: (t) => rememberReading(t ? { list, token: t } : null)
-					});
+		waiting = !(source === 'file' && file);
+		const r = waiting
+			? await readApolloList(
+					fetch,
+					list,
+					(n) => {
+						if (live()) read = n;
+					},
+					undefined,
+					() => !live(),
+					{ token: resume?.token, remember: keepReading(list, resume?.started ?? Date.now(), live) }
+				)
+			: await result<ImportPreview>(() => previewFile(fetch, file!));
+		if (!live()) return;
 		busy = false;
+		waiting = false;
 		read = null;
-		if (gone) return;
 		if (r.ok) onpreview(r.data);
 		else message = r.message;
 	}
+
+	/** Stop waiting for Apollo's list (round 6, 5.1): forget the reading, so a file can be checked at once. */
+	function stopWaiting() {
+		runs += 1;
+		rememberReading(null);
+		busy = false;
+		waiting = false;
+		read = null;
+		message = '';
+	}
+
+	const reading = $derived(busy && waiting && read !== null);
 </script>
 
 <section class="start" aria-labelledby="start-h">
@@ -126,7 +154,7 @@
 			/>
 		</div>
 	{:else if apolloSetUp === false}
-		<p class="note" data-testid="apollo-unavailable"><ApolloNotSetUp /></p>
+		<p class="note" id="import-apollo-why" data-testid="apollo-unavailable"><ApolloNotSetUp /></p>
 	{:else if apolloLists === null}
 		<p class="note" data-testid="apollo-unavailable" aria-live="polite">{apolloMessage || 'Asking Apollo for your lists…'}</p>
 	{:else if apolloLists.length === 0}
@@ -140,15 +168,19 @@
 	{/if}
 
 	{#if source === 'apollo'}
-		<!-- Kept mounted while Apollo is the source, so the progress is announced (round 5, 5.1). -->
-		<p class="note" class:idle={!(busy && read !== null)} aria-live="polite" data-testid="import-reading">{#if busy && read !== null}Reading the list from Apollo: {read.toLocaleString('en-IN')} {read === 1 ? 'contact' : 'contacts'} so far. A long list takes a few minutes. Stay on this page until it finishes.{/if}</p>
+		<!-- Kept mounted while Apollo is the source, so the start is announced, once (round 6, 5.8);
+		     the running count sits outside it, so it is not read out on every ask. -->
+		<p class="note" class:idle={!reading} aria-live="polite" data-testid="import-reading">{#if reading}Reading the list from Apollo. It goes on while this page is open.{/if}</p>
+		{#if reading && read !== null}<p class="note" data-testid="import-read-count">{read.toLocaleString('en-IN')} {read === 1 ? 'contact' : 'contacts'} so far.</p>{/if}
 	{/if}
 	<FormMessage {message} />
 	<div class="actions">
-		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={() => check()} data-testid="import-check">
+		<!-- Apollo not set up: the line above says why, once (round 6, 5.10). -->
+		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={notSetUp ? 'import-apollo-why' : !ready ? 'import-check-why' : undefined} onclick={() => check()} data-testid="import-check">
 			{busy ? 'Reading' : source === 'file' ? 'Check the file' : 'Check the list'}
 		</button>
-		{#if !ready}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : apolloSetUp === false ? 'Apollo is not set up.' : 'Choose a list first.'}</span>{/if}
+		{#if busy && waiting}<button type="button" class="btn quiet" onclick={stopWaiting} data-testid="import-stop">Stop waiting</button>{/if}
+		{#if !ready && !notSetUp}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : 'Choose a list first.'}</span>{/if}
 	</div>
 </section>
 
