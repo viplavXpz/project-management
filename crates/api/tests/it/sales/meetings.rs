@@ -1716,3 +1716,140 @@ async fn a_booking_spends_a_due_call_back_and_keeps_the_rest(pool: PgPool) {
         }
     }
 }
+
+/// Round 7 (1.5): the meeting codes in a rep's email read in the lead's zone, as the automatic
+/// reminder does, and outside India the time names its zone; an India lead reads as before.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn meeting_codes_in_a_reps_email_read_in_the_leads_zone(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(json!({ "templates": [{
+                "name": "When",
+                "subject": "Our meeting",
+                "body": "{{meeting_date}}|{{meeting_time}}|{{meeting_day}}"
+            }] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // 09:30 UTC on Mon 21 Dec: 3:00 pm in India, 4:30 am in New York.
+    let cases = [
+        (
+            "New York Lead",
+            Some("America/New_York"),
+            "Mon 21 Dec|4:30 am EST|Monday, 21 December",
+        ),
+        ("India Lead", None, "Mon 21 Dec|3:00 pm|Monday, 21 December"),
+    ];
+    for (i, (name, zone, want)) in cases.into_iter().enumerate() {
+        let p = g
+            .person(
+                g.w.rep_a,
+                name,
+                Some(&format!("lead{i}@brightleaf.example")),
+            )
+            .await;
+        sqlx::query(
+            "update app.sales_people set time_zone = $2, \
+             meeting_at = '2026-12-21T09:30:00Z' where id = $1",
+        )
+        .bind(p.as_uuid())
+        .bind(zone)
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+        let res = g
+            .req(
+                Method::GET,
+                &format!("/api/sales/email/{p}"),
+                &s,
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let v = body_json(res).await;
+        let body = v["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "When")
+            .unwrap()["body"]
+            .clone();
+        assert_eq!(body, want, "{name}");
+    }
+}
+
+/// The rep's calls in December, as My numbers counts them.
+async fn rep_calls(g: &G) -> i64 {
+    db::tx::with_user(&g.h.db.app, g.w.rep_a, async |c| {
+        sqlx::query_scalar(
+            "select count(*) from app.sales_rep_calls($1, $2, '2026-11-01', '2026-12-31')",
+        )
+        .bind(g.w.studio.as_uuid())
+        .bind(g.w.rep_a.as_uuid())
+        .fetch_one(c)
+        .await
+    })
+    .await
+    .unwrap()
+}
+
+/// Whether the lead's latest status entry is marked as no call.
+async fn status_entry_no_call(g: &G, p: SalesPersonId) -> bool {
+    sqlx::query_scalar(
+        "select data ? 'no_call' from app.sales_timeline where person_id = $1 and kind = 'status' \
+         order by at desc, created_at desc limit 1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 7 (1.7): a booking with no call behind it writes a status entry My numbers does not
+/// count as an answered call logged by hand; a booking straight after a call leaves that call
+/// as the one count.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_booking_with_no_call_is_no_call_in_my_numbers(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    assert_eq!(rep_calls(&g).await, 0);
+    let (code, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    assert!(status_entry_no_call(&g, anita).await);
+    assert_eq!(rep_calls(&g).await, 0, "no call, no count");
+    // Booked ten minutes after a call: the call is the one count, and the entry is about it.
+    let bina = g
+        .person(g.w.rep_a, "Bina Shah", Some("bina@brightleaf.example"))
+        .await;
+    let mut c = g.h.db.admin.acquire().await.unwrap();
+    db::sales::testing::call(
+        &mut c,
+        bina,
+        g.w.rep_a,
+        "answered",
+        g.h.clock.now() - chrono::Duration::minutes(10),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    let (code, m) = g
+        .book(
+            &s,
+            json!({ "person_id": bina, "at": at() + chrono::Duration::hours(2), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    assert!(!status_entry_no_call(&g, bina).await);
+    assert_eq!(rep_calls(&g).await, 1);
+}

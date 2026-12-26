@@ -149,6 +149,25 @@ fn valid_e164(s: &str) -> bool {
 /// How long after a call through the portal a status set by hand is taken to be about it.
 const SAME_CALL_MINUTES: i64 = 30;
 
+/// When `actor`'s latest call to `person` started, if it was in the last 30 minutes: a status
+/// set now is about that call, which is already on record.
+pub async fn recent_call(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    actor: UserId,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select max(started_at) from app.sales_calls \
+         where person_id = $1 and rep_id = $2 and started_at > $3",
+    )
+    .bind(person.as_uuid())
+    .bind(actor.as_uuid())
+    .bind(now - Duration::minutes(SAME_CALL_MINUTES))
+    .fetch_one(conn)
+    .await
+}
+
 /// A lead someone has qualified: open, at a status that counts no tries (CB, MB, MS, FP, DC...).
 /// A miss never changes its status. The open-lead test is [`people::may_retry`]'s (round 5, 1.1).
 fn qualified(status: &str, lane: &str) -> bool {
@@ -200,15 +219,7 @@ pub async fn status_by_hand(
     let connected = !is_no_answer(&req.code);
     let since = now - Duration::minutes(SAME_CALL_MINUTES);
     // The actor's latest call to them in the last 30 minutes, if any.
-    let last_call: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "select max(started_at) from app.sales_calls \
-         where person_id = $1 and rep_id = $2 and started_at > $3",
-    )
-    .bind(person.as_uuid())
-    .bind(actor.as_uuid())
-    .bind(since)
-    .fetch_one(&mut *conn)
-    .await?;
+    let last_call = recent_call(conn, person, actor, now).await?;
     let called = last_call.is_some();
     // An open no-answer status (No response; Not contactable where an Admin made it open) on a
     // qualified lead (open, at a status that counts no tries): the miss is recorded (unless a

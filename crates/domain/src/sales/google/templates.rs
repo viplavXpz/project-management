@@ -192,15 +192,20 @@ pub fn day_label(d: NaiveDate) -> String {
     d.format("%a %-d %b").to_string()
 }
 
-/// A meeting's day and time in the rep's zone: ("Fri 18 Dec", "3:00 pm"). An unknown zone reads as
-/// India's, as the rest of the sales area does.
+/// A meeting's day and time in `zone` (the lead's, for anything a client reads):
+/// ("Fri 18 Dec", "3:00 pm"). Outside India the time carries the zone's short name
+/// ("4:30 am EST"), so a client never reads someone else's clock as their own. An unknown zone
+/// reads as India's, as the rest of the sales area does.
 pub fn meeting_parts(at: DateTime<Utc>, zone: &str) -> (String, String) {
     let tz: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::Asia::Kolkata);
     let t = at.with_timezone(&tz);
-    (
-        t.format("%a %-d %b").to_string(),
-        t.format("%-I:%M %P").to_string(),
-    )
+    let time = t.format("%-I:%M %P").to_string();
+    let time = if matches!(tz, chrono_tz::Asia::Kolkata | chrono_tz::Asia::Calcutta) {
+        time
+    } else {
+        format!("{time} {}", super::meetings::abbrev(&t))
+    };
+    (t.format("%a %-d %b").to_string(), time)
 }
 
 /// A filled subject and body, the tokens that were not understood, and the known tokens that had
@@ -463,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_and_times_read_plainly_in_the_reps_zone() {
+    fn dates_and_times_read_plainly_in_the_given_zone() {
         let d = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
         assert_eq!(day_label(d), "Fri 18 Dec");
         // 09:30 UTC is 3:00 pm in India, 4:30 am in New York.
@@ -472,10 +477,15 @@ mod tests {
             meeting_parts(at, "Asia/Kolkata"),
             ("Fri 18 Dec".to_string(), "3:00 pm".to_string())
         );
+        // Outside India the time names its zone.
         assert_eq!(
             meeting_parts(at, "America/New_York"),
-            ("Fri 18 Dec".to_string(), "4:30 am".to_string())
+            ("Fri 18 Dec".to_string(), "4:30 am EST".to_string())
         );
+        assert_eq!(meeting_parts(at, "Asia/Calcutta").1, "3:00 pm");
+        assert_eq!(meeting_parts(at, "Europe/London").1, "9:30 am GMT");
+        // A zone the database knows only by its offset reads "GMT+4".
+        assert_eq!(meeting_parts(at, "Asia/Dubai").1, "1:30 pm GMT+4");
         // The day moves with the zone.
         let late = Utc.with_ymd_and_hms(2026, 12, 18, 20, 0, 0).unwrap();
         assert_eq!(meeting_parts(late, "Asia/Kolkata").0, "Sat 19 Dec");

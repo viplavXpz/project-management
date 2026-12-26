@@ -769,7 +769,9 @@ pub(crate) struct Sender<'a> {
 }
 
 /// What a template is filled with for `person`: their facts and the sender's. Dates read like
-/// "Fri 18 Dec" and times like "3:00 pm", in the rep's zone.
+/// "Fri 18 Dec". `zone` is the rep's; the meeting codes are in the lead's zone (their own, else
+/// their country's, else the rep's), as the automatic reminder fills them, and outside India the
+/// time names its zone ("4:30 am EST").
 pub(crate) fn vars_for(
     person: &PersonRow,
     company: Option<&CompanyRow>,
@@ -777,7 +779,8 @@ pub(crate) fn vars_for(
     status_label: &str,
     zone: &str,
 ) -> TemplateVars {
-    let meeting = person.meeting_at.map(|at| meeting_parts(at, zone));
+    let theirs = lead_zone(person.time_zone.as_deref(), person.country.as_deref(), zone);
+    let meeting = person.meeting_at.map(|at| meeting_parts(at, theirs.name()));
     let some = |s: &Option<String>| {
         s.as_deref()
             .map(str::trim)
@@ -797,7 +800,7 @@ pub(crate) fn vars_for(
         follow_up_date: person.follow_up_on.map(day_label),
         meeting_date: meeting.as_ref().map(|m| m.0.clone()),
         meeting_time: meeting.map(|m| m.1),
-        meeting_day: person.meeting_at.map(|at| long_day(at, zone)),
+        meeting_day: person.meeting_at.map(|at| long_day(at, theirs.name())),
         // Filled by the caller, which knows the clock and the booked meeting.
         meeting_when: None,
         meet_link: None,
@@ -3130,7 +3133,7 @@ async fn book_meeting(
             cur.follow_up_action.as_deref(),
             lead_today,
         );
-        people::set_status(
+        let change = people::set_status(
             c,
             me,
             person_id,
@@ -3152,6 +3155,15 @@ async fn book_meeting(
             SetStatusError::Status(_) => ApiError::Unprocessable("invalid_status"),
             SetStatusError::Db(e) => e.into(),
         })?;
+        // A booking with no call behind it in the last 30 minutes is no answered call: My
+        // numbers must not count its status entry as one logged by hand (round 7, 1.7). An MS
+        // logged after the booking is that call, and records it.
+        if db::sales::crm::wrapup::recent_call(c, person_id, me, now)
+            .await?
+            .is_none()
+        {
+            people::mark_no_call(c, change.timeline_id).await?;
+        }
         timeline::add(
             c,
             studio,
