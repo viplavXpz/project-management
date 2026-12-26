@@ -532,3 +532,30 @@ export function takers(view: ScheduleView, span: { start: string; end: string })
 		.sort((a, b) => Number(a.manages) - Number(b.manages) || a.busy - b.busy)
 		.map(({ id, busy }) => ({ id, busy, days }));
 }
+
+/** By person: everyone, only people with open work, or only people with none (who can take a job). */
+export type Who = 'all' | 'work' | 'free';
+
+/** 0: a double-booking or work past their access (look first); 1: has work; 2: nothing planned. */
+function rowRank(r: RowModel): 0 | 1 | 2 {
+	if (r.overbooked.length > 0 || (r.pastAccess ?? 0) > 0 || r.bars.some((b) => b.doubleBooked)) return 0;
+	return r.bars.length > 0 || (r.busy?.length ?? 0) > 0 ? 1 : 2;
+}
+
+/**
+ * The by-person rows in the order they are shown (round 3, ui 10: the first screen was empty rows).
+ * Everyone: people to look at first, then people with work, then the people with nothing planned,
+ * each group in its own order; those last are folded (left out, and counted in `idle`) unless
+ * `showIdle`. When nobody has anything planned they all stay: they are who can take a job.
+ * "People with work" and "Free people" filter on open work, and fold nothing.
+ */
+export function orderRows(rows: RowModel[], { who, showIdle }: { who: Who; showIdle: boolean }): { rows: RowModel[]; idle: number } {
+	if (who !== 'all') {
+		const busy = (r: RowModel) => r.bars.some((b) => !b.done);
+		return { rows: rows.filter((r) => (who === 'work' ? busy(r) : !busy(r))), idle: 0 };
+	}
+	const ranked = rows.map((r, i) => ({ r, i, rank: rowRank(r) })).sort((a, b) => a.rank - b.rank || a.i - b.i);
+	const idle = ranked.filter((x) => x.rank === 2).length;
+	if (idle === ranked.length) return { rows: ranked.map((x) => x.r), idle: 0 };
+	return { rows: ranked.filter((x) => showIdle || x.rank < 2).map((x) => x.r), idle };
+}

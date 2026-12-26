@@ -146,6 +146,11 @@
 		font: var(--t-body);
 		color: var(--text-strong);
 	}
+	/* The plain label stands as far from the title as the menu's text does (margin plus its
+	   padding): round 4, ui 11 found "Review fixtureDraft 2" about 3 px apart. */
+	p.version {
+		margin-left: var(--space-4);
+	}
 	button.version {
 		padding: 0 var(--space-2);
 	}

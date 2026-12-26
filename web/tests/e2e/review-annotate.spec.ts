@@ -84,7 +84,7 @@ test('drag_rect_on_still_zoomed', async ({ page, request }) => {
 		await save(page, body);
 	};
 	await drag('At fit');
-	await page.getByRole('button', { name: '100%', exact: true }).click();
+	await page.getByRole('button', { name: 'Actual size', exact: true }).click();
 	await drag('At 100 %', 0.55);
 	const rects = (await comments(page, f)).map((c) => c.anchor);
 	expect(rects).toHaveLength(2);

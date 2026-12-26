@@ -407,6 +407,14 @@ textarea {
 		background: CanvasText;
 		forced-color-adjust: none;
 	}
+	/* Every other chosen control (a verdict, the Note/WhatsApp/Email switch, a filter chip, the
+	   person picker, "Before") says "selected" by fill or colour only, which these themes drop: a
+	   system-coloured ring inside it says it instead (round 4, ux 4). */
+	[aria-pressed='true'],
+	[aria-selected='true'] {
+		outline: 2px solid Highlight;
+		outline-offset: -4px;
+	}
 }
 .btn.choice[aria-pressed='true'] kbd {
 	color: var(--bg);
