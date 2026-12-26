@@ -733,7 +733,9 @@ async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!((&b["due_today"], &b["overdue"]), (&json!(1), &json!(1)));
 
-    // A meeting set, taken back and set again is one meeting booked.
+    // A meeting set, moved to Call back and set again is two bookings, as the board and team
+    // numbers count them (round 6, 2.3: every booking counts). An Undo (its entry carries
+    // `undo_of`) adds nothing.
     let meeting = "2026-12-30T09:30:00Z";
     for body in [
         json!({ "code": "MS", "email": "client@example.test", "meeting_at": meeting }),
@@ -751,7 +753,7 @@ async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
         assert!(st.is_success(), "{r}");
     }
     let (_, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
-    assert_eq!(b["period"]["results"]["meetings_booked"], 1, "{b}");
+    assert_eq!(b["period"]["results"]["meetings_booked"], 2, "{b}");
     assert_eq!(b["previous"]["results"]["meetings_booked"], 0);
 }
 
