@@ -28,6 +28,9 @@ new_dir() {
 	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$deploy_src/lib/delay-history.sh" "$d/lib/"
 	cp "$deploy_src/rollback/"*.sql "$d/rollback/"
 	cp "$deploy_src/sql/"*.sql "$d/sql/"
+	# Round 4: sql/confirm-meetings.sql comes with area 5's branch; until both are merged, a stand-in
+	# (the fake docker never reads it).
+	[[ -f "$d/sql/confirm-meetings.sql" ]] || echo "select 'stand-in';" >"$d/sql/confirm-meetings.sql"
 	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
 	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
 	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
@@ -1018,6 +1021,80 @@ case_retag_bulk() {
 	pass $name
 }
 
+# --- round 4, 9.2: the retag runs right after the new api, so a later failure cannot skip it -------
+case_retag_before_a_late_failure() {
+	local d name=release_retags_before_the_rest_of_the_services retag api web
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	retag="$(line_of 'task=retag-bulk')"
+	api="$(line_of 'up -d --no-deps api')"
+	web="$(line_of 'up -d --no-deps web')"
+	((api > 0 && retag > api && web > retag)) || { fail $name "api $api, retag $retag, web $web"; return; }
+	# web never becomes healthy: the release fails, but the retag already ran.
+	d="$(new_dir)"
+	FAKE_UNHEALTHY=web run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "an unhealthy web did not fail the release"; return; }
+	(($(line_of 'task=retag-bulk') > 0)) || { fail $name "a late failure skipped the retag: $log"; return; }
+	(($(line_of 'task=confirm-meetings') > 0)) || { fail $name "a late failure skipped confirm-meetings: $log"; return; }
+	pass $name
+}
+
+# --- round 4, 9.2: 0146's backfill runs again once the new api serves -----------------------------
+case_confirm_meetings() {
+	local d name=release_confirms_the_meetings_booked_during_the_deploy confirm api
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	confirm="$(line_of 'task=confirm-meetings')"
+	api="$(line_of 'up -d --no-deps api')"
+	((api > 0 && confirm > api)) || { fail $name "api $api, confirm-meetings $confirm"; return; }
+	# It fails: the release stands, loudly.
+	d="$(new_dir)"
+	FAKE_FAIL="task=confirm-meetings" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed confirm-meetings failed the release: $out"; return; }
+	grep -qF "WARNING: the meetings booked during the release" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -qF "deploy/sql/confirm-meetings.sql" <<<"$out" || { fail $name "no command to run by hand: $out"; return; }
+	grep -q " tag=abc123 .*action=release$" "$d/releases.log" || { fail $name "release not recorded"; return; }
+	# The file is missing: a warning, not a failure, and nothing is run.
+	d="$(new_dir)"
+	rm "$d/sql/confirm-meetings.sql"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a missing confirm-meetings.sql failed the release: $out"; return; }
+	grep -qF "WARNING: the meetings booked during the release" <<<"$out" || { fail $name "no warning for a missing file: $out"; return; }
+	(($(line_of 'task=confirm-meetings') == 0)) || { fail $name "ran a missing file"; return; }
+	pass $name
+}
+
+# --- round 4, 9.2: a rollback runs both data fixes again at the end -------------------------------
+case_rollback_backfills() {
+	local d name=rollback_runs_the_data_fixes_again api retag confirm
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	retag="$(line_of 'task=retag-bulk')"
+	confirm="$(line_of 'task=confirm-meetings')"
+	((api > 0 && retag > api && confirm > api)) || { fail $name "api $api, retag $retag, confirm $confirm"; return; }
+	grep -F 'task=retag-bulk' <<<"$log" | grep -q "tag=aaa111" || { fail $name "not run with the target in effect: $log"; return; }
+	# A failure warns; the rollback is done and recorded.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_FAIL="task=" run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "a failed data fix failed the rollback: $out"; return; }
+	grep -qF "WARNING: the bulk status changes made during the rollback" <<<"$out" || { fail $name "no retag warning: $out"; return; }
+	grep -qF "WARNING: the meetings booked during the rollback" <<<"$out" || { fail $name "no confirm warning: $out"; return; }
+	tail -n 1 "$d/releases.log" | grep -q "action=rollback from=bbb222" || { fail $name "rollback not recorded"; return; }
+	pass $name
+}
+
 # --- round 2, 6.3: a pre-release dump is not reported as the nightly backup -----------------------
 case_local_dump_not_recorded() {
 	local d name=local_dump_is_not_a_backup_run
@@ -1066,6 +1143,9 @@ case_caddyfile
 case_migrate_lock_retry
 case_failed_migrate_db_ahead
 case_retag_bulk
+case_retag_before_a_late_failure
+case_confirm_meetings
+case_rollback_backfills
 case_db_ahead
 case_local_dump_not_recorded
 

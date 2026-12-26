@@ -20,10 +20,12 @@
 #      for the new one), then record `action=release-started` (with the migration mode) in deploy/releases.log, then run
 #      the migrations; on failure NOTHING running is touched and the old
 #      notifier starts again. A migration waits at most 3 s for a lock (lock_timeout); one that
-#      did not get it (exit 75) is run again, up to 3 times, 10 s apart;
+#      did not get it, or that Postgres cancelled to break a deadlock (exit 75), is run again, up to 3 times, 10 s apart;
 #   6. replace api, wait until healthy; put back the history rows a rollback over migration 0128 set
-#      aside (lib/delay-history.sh), if there are any; then the notifier, web, the workers, render and watchdog;
-#      then tag the bulk status changes the old api made during the deploy (sql/retag-bulk-entries.sql);
+#      aside (lib/delay-history.sh), if there are any; then, still right after the new api, run the
+#      data fixes again for what the old api wrote during the deploy (sql/retag-bulk-entries.sql:
+#      tag its bulk status changes; sql/confirm-meetings.sql: confirm its bookings). A failure there
+#      warns and the release goes on. Then the notifier, web, the workers, render and watchdog;
 #   7. recreate Caddy when the Caddyfile it runs is not deploy/Caddyfile (a single-file mount
 #      keeps the old file after `git pull`), then check https://$APP_HOST/api/health/ready through it;
 #   8. record `action=release` in deploy/releases.log, and XP_IMAGE_TAG=<tag> and
@@ -151,14 +153,15 @@ printf '%s tag=%s previous=%s migrations=%s action=release-started\n' "$(date -u
 if has_service notifier; then notifier_id="$("${compose[@]}" ps -q notifier 2>/dev/null | head -n 1)" || notifier_id=""; fi
 if [[ -n "$notifier_id" ]]; then "${compose[@]}" stop notifier; fi
 # The migrate service uses the new api image; --no-deps leaves the database container alone.
-# Round 2, 6.5: exit 75 is a lock the migration did not get within its 3 s; that migration was
+# Round 2, 6.5: exit 75 is a lock the migration did not get within its 3 s (or, round 4, 9.4, a
+# deadlock Postgres broke by cancelling it); that migration was
 # rolled back whole, so running it again is safe.
 migrate_try=1
 stage="during the migration"
 until "${compose[@]}" run --rm --no-deps migrate; do
 	migrate_status=$?
 	if ((migrate_status != 75 || migrate_try >= 3)); then exit "$migrate_status"; fi
-	say "a migration waited too long for a lock (a long query held it); trying again ($migrate_try of 3 failed)"
+	say "a migration waited too long for a lock, or hit a deadlock (a long query held it); trying again ($migrate_try of 3 failed)"
 	sleep "${XP_MIGRATE_RETRY_SECS:-10}"
 	migrate_try=$((migrate_try + 1))
 done
@@ -167,24 +170,39 @@ stage="after the migration"
 # A rollback over 0128 set history rows aside. This release knows them: a release without 0128
 # would have failed at the migrate step (sqlx refuses a database that is ahead of it). After the api,
 # which then can show them, and before the notifier, which then sends the emails that waited.
+# Round 4, 9.2: the old api served between the migration and its replacement. What it wrote then
+# misses what this release's migrations backfilled: its bulk status changes carry no `bulk` mark
+# (0144, part 1) and its bookings no `confirmed_at` (0146). Run here, right after the new api is
+# healthy, so a later failure (a service that does not come up, the Caddy check) cannot skip them.
+# rollback.sh runs the same files. A failure warns: it does not fail a release that is serving.
+# run_backfill <task> <file in deploy/sql> <what is left undone>
+run_backfill() {
+	local task="$1" file="$2" what="$3"
+	if [[ -f "$here/sql/$file" ]] &&
+		"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -v task="$task" -qtA \
+			-f - <"$here/sql/$file"; then
+		return 0
+	fi
+	echo "WARNING: $what Run by hand:" >&2
+	echo "         xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/$file" >&2
+}
+run_backfills() {
+	run_backfill retag-bulk retag-bulk-entries.sql "the bulk status changes made during the release are not tagged yet and count as calls."
+	run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during the release are not confirmed yet: their reminders stop and Move refuses them."
+}
+
 after_api_roll() {
-	delay_history_is_held || return 0
-	say "putting back the history rows that the rollback set aside"
-	delay_history put-back || {
-		echo "WARNING: the history rows that the rollback set aside are not back yet. Clients do not see their pauses and moved dates." >&2
-		echo "         Nothing is lost (app.rollback_history_held). Run it by hand: deploy/backup/README.md, section 3." >&2
-	}
+	if delay_history_is_held; then
+		say "putting back the history rows that the rollback set aside"
+		delay_history put-back || {
+			echo "WARNING: the history rows that the rollback set aside are not back yet. Clients do not see their pauses and moved dates." >&2
+			echo "         Nothing is lost (app.rollback_history_held). Run it by hand: deploy/backup/README.md, section 3." >&2
+		}
+	fi
+	run_backfills
 }
 
 roll_services
-
-# 0144, part 1, once more: the old api served between the migration and its replacement, and its
-# bulk status changes carry no `bulk` mark. A failure does not fail a release that is serving.
-"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -v task=retag-bulk -qtA \
-	-f - <"$here/sql/retag-bulk-entries.sql" || {
-	echo "WARNING: the bulk status changes made during the release are not tagged yet and count as calls. Run by hand:" >&2
-	echo "         xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/retag-bulk-entries.sql" >&2
-}
 
 printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
 persist_tag "$tag"

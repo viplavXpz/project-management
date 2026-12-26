@@ -6,6 +6,8 @@
 #                                   in the registry)
 #
 # Shares that still wait for their 5 minutes are ended and listed (lib/shares.sh).
+# At the end it runs the data fixes of deploy/sql again (the bulk-status retag and the meeting
+# confirmations), as release.sh does: the older api writes again without them. A failure warns.
 # Over migration 0128 (pauses and moved dates) the history rows the older release cannot read are set
 # aside first, or every client on those projects would get an error; the next release forward puts
 # them back (lib/delay-history.sh; deploy/backup/README.md, section 3).
@@ -132,6 +134,20 @@ rolled=true
 # The older release may not know the shares that wait. The rollback itself is done: say it loudly.
 end_waiting_shares ||
 	echo "WARNING: the shares that still wait could not be ended: look at app.pending_shares before anybody shares again" >&2
+# Round 4, 9.2: what the api wrote during the rollback (and the failed release before it) misses
+# what the newer migrations backfilled. The same files as release.sh; a failure only warns.
+run_backfill() {
+	local task="$1" file="$2" what="$3"
+	if [[ -f "$here/sql/$file" ]] &&
+		"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -v task="$task" -qtA \
+			-f - <"$here/sql/$file"; then
+		return 0
+	fi
+	echo "WARNING: $what Run by hand:" >&2
+	echo "         xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/$file" >&2
+}
+run_backfill retag-bulk retag-bulk-entries.sql "the bulk status changes made during the rollback are not tagged yet and count as calls."
+run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during the rollback are not confirmed yet: their reminders stop and Move refuses them."
 # previous= is what ran before the target was released, so a second rollback goes further back.
 target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"

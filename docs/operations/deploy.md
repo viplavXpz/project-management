@@ -301,15 +301,18 @@ What `release.sh` does, and what it will not do:
 3. Pulls the images for the tag (it never builds them: `--build` is refused, section 1).
 4. Runs the migrations, strict (the release must know every migration already applied). Each
    migration waits at most 3 seconds for a lock (`lock_timeout`), so a migration stuck behind a
-   long query fails at once instead of stalling the site; one that did not get its lock is rolled
-   back whole and run again, up to 3 times, 10 seconds apart. **If this fails, nothing running has
+   long query fails at once instead of stalling the site; one that did not get its lock, or that
+   Postgres cancelled to break a deadlock with a live query (`40P01`), is rolled back whole and run
+   again, up to 3 times, 10 seconds apart. **If this fails, nothing running has
    been touched** and the old release keeps serving. Each migration is its own transaction, so the
    ones before the failed one stay applied: `release.sh` writes `XP_MIGRATE_DB_AHEAD=1`. Start
    single services with `--no-deps` (below), fix the cause and run the release again.
-5. Replaces `api` and waits until it is healthy (at most 90 seconds), then `web`, then the workers,
-   `render` and the watchdog, each after the previous is healthy. Postgres is not restarted. Then
-   it tags the bulk status changes the old `api` made during the deploy
-   (`deploy/sql/retag-bulk-entries.sql`, migration 0144's `UPDATE` once more; a failure only warns).
+5. Replaces `api` and waits until it is healthy (at most 90 seconds). Right then, before anything
+   else can fail, it runs the data fixes again for what the old `api` wrote during the deploy:
+   `deploy/sql/retag-bulk-entries.sql` (migration 0144's `UPDATE` once more: its bulk status
+   changes) and `deploy/sql/confirm-meetings.sql` (0146's backfill once more: its bookings). A
+   failure only warns, with the command to run by hand. Then `web`, the workers, `render` and the
+   watchdog, each after the previous is healthy. Postgres is not restarted.
 6. **Caddy:** its Caddyfile is a single-file mount, so after the new code is checked out a running
    Caddy still has
    the old file (and `caddy reload` inside it reloads the old one). `release.sh` compares the file
@@ -335,7 +338,8 @@ run on the new schema because migrations follow expand then contract
 (`deploy/backup/README.md` section 5). The exception, a release with a *contract* migration, is
 marked by `release.sh <tag> --contract`; `rollback.sh` refuses to go back past it (even when that
 release failed after migrating) and points to a point-in-time restore
-(`restore.sh --pitr "<time before the release>"`). Format and rules of `deploy/releases.log`:
+(`restore.sh --pitr "<time before the release>"`). At its end `rollback.sh` runs the two data
+fixes of step 5 again (the older `api` writes without them); a failure only warns. Format and rules of `deploy/releases.log`:
 `deploy/backup/README.md` section 3. Release notes say when a release is a
 contract release; it should be rare and always follows a release that stopped using the old shape.
 
@@ -353,6 +357,23 @@ xp up -d --no-deps api            # never a plain `xp up -d api` while an older 
 ```
 
 The next `release.sh` runs strict again and writes `XP_MIGRATE_DB_AHEAD=0`.
+
+**Backing out a Caddyfile change.** `rollback.sh` puts the old images back, but the Caddyfile
+comes from the checkout, which is still the new release's: a rollback keeps (or recreates Caddy
+with) the new file. When the new Caddyfile is the fault (it passed `caddy validate`, but the site
+misbehaves through Caddy, or Caddy does not stay up), put the previous file back by hand:
+
+```sh
+git checkout <previous sha> -- deploy/Caddyfile
+xp up -d --no-deps --force-recreate caddy        # a second or two away
+xp exec -T caddy cat /etc/caddy/Caddyfile | diff - deploy/Caddyfile && echo same
+```
+
+Before the next release, restore the checkout's own file (`git checkout HEAD -- deploy/Caddyfile`;
+`git status` shows nothing changed), or that release's `git checkout <sha>` stops on the edit.
+
+**Migrations already on `main`.** 0137, 0138 and 0139 are on `origin/main`, so they may be
+applied on a server: they are never edited. A fix to them is a new migration.
 
 **The one-company clean-up (migration 0113, a contract release).** 0097 (released 17 Dec 2026,
 df97f8d) moved `app.client_companies` and `app.sales_companies` into `app.companies` and
@@ -617,8 +638,9 @@ Record the date in the launch checklist's notes when done.
 ## Release of 25 Dec (audit rounds 2 and 3): the operator's steps
 
 For the server operator, once, for the first release that carries rounds 2 and 3 of the 23 Dec
-audit (migrations 0140 to 0146; Caddy's own log filtered, the Caddyfile check and reload, the
-migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag). In this order:
+audit, and round 4 with them (migrations 0140 to 0147; Caddy's own log filtered, the Caddyfile
+check and reload, the migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag, the data fixes run
+right after the new api). In this order:
 
 1. **Before:** CI is green on the merge sha on `main`, **the `publish` job included** (without
    it there are no images to pull), and the lint job's step "Caddy, for real
@@ -633,7 +655,17 @@ migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag). I
    xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql
    ```
 
-   These leads must still be with the same rep after the release.
+   These leads must still be with the same rep after the release (step 3 counts again).
+
+   Then the status Not contactable (read-only):
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select lane from app.sales_statuses where code = 'NC'"
+   ```
+
+   Write it down. `closed` is the owner's rule. `working` (or any open lane) means NC leads are
+   still on Today, counting tries and parking; 0144 closes the status and its leads, so after the
+   release the same query must print `closed`.
 3. **Release:** `deploy/release.sh <sha>` (no `--contract`: these migrations only add).
    Expect, in its output: `checking deploy/Caddyfile with the pinned Caddy image` before the dump,
    and `deploy/Caddyfile changed: recreating Caddy so it reads the new file` near the end. A line
@@ -643,8 +675,31 @@ migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag). I
    with the earlier migrations applied (start single services with `--no-deps` until a release
    succeeds): find the long query
    (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
-   and run the release again. Near the end it prints `N bulk status entries tagged`; if it prints
-   the `WARNING: the bulk status changes` line instead, run the command it shows.
+   and run the release again. Postgres breaking a deadlock with a live query counts as one of
+   these tries too. Right after the api line it prints `N bulk status entries tagged` and the
+   meetings line of `confirm-meetings.sql`; if it prints a `WARNING:` line for either instead, run
+   the command it shows.
+
+   **If it prints `FAILED` after the migration** (the api is not healthy, a service does not come
+   up, a check through Caddy fails): run the `deploy/rollback.sh <previous>` command it prints, or
+   fix the cause and run the release again. **Run no other `xp up` command in between:**
+   `deploy/.env` still names the previous release until one succeeds, so `xp up` would start the
+   old image for that service. What stays after a rollback: 0144's data moves (the reshuffled
+   leads it gave back, the leads it closed) and every other migration; the data fixes ran as soon
+   as the new api was healthy, and `rollback.sh` runs them again. If the fault is the new
+   Caddyfile, back it out as well (section 5, "Backing out a Caddyfile change").
+
+   **Once it says done, check the counts of step 2 again, right away:**
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select lane from app.sales_statuses where code = 'NC'"
+   ```
+
+   The first number must not be lower than the one written down (0144 gives back only the
+   reshuffled leads the new rep has not worked, and clears their mark; the worked ones keep it).
+   A lower number means 0144 moved a worked lead: stop and tell the owner. The second prints
+   `closed`.
 4. **Check Caddy runs the new file and sends the right headers:**
 
    ```bash

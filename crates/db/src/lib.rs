@@ -150,13 +150,85 @@ pub async fn migrate_with(pool: &PgPool, db_may_be_ahead: bool) -> Result<(), Mi
 }
 
 /// Whether a migration failed because a lock was not granted within
-/// [`MIGRATION_LOCK_TIMEOUT`] (`55P03`, lock_not_available): safe to run again.
+/// [`MIGRATION_LOCK_TIMEOUT`] (`55P03`, lock_not_available), or because Postgres broke a deadlock
+/// by cancelling it (`40P01`, deadlock_detected; round 4, 9.4). Either way its transaction was
+/// rolled back whole, so it is safe to run again.
 pub fn is_lock_timeout(e: &MigrateError) -> bool {
     match e {
         MigrateError::Execute(err) | MigrateError::ExecuteMigration(err, _) => err
             .as_database_error()
             .and_then(|d| d.code())
-            .is_some_and(|c| c == "55P03"),
+            .is_some_and(|c| is_retryable_lock_code(&c)),
         _ => false,
+    }
+}
+
+/// The SQLSTATEs of [`is_lock_timeout`].
+fn is_retryable_lock_code(code: &str) -> bool {
+    matches!(code, "55P03" | "40P01")
+}
+
+#[cfg(test)]
+mod lock_retry_tests {
+    use std::borrow::Cow;
+    use std::error::Error as StdError;
+    use std::fmt;
+
+    use sqlx::error::{DatabaseError, ErrorKind};
+    use sqlx::migrate::MigrateError;
+
+    use super::is_lock_timeout;
+
+    /// A database error with only a SQLSTATE, as Postgres would send it.
+    #[derive(Debug)]
+    struct Coded(&'static str);
+
+    impl fmt::Display for Coded {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "error {}", self.0)
+        }
+    }
+
+    impl StdError for Coded {}
+
+    impl DatabaseError for Coded {
+        fn message(&self) -> &str {
+            "error"
+        }
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::Other
+        }
+    }
+
+    fn failed(code: &'static str) -> MigrateError {
+        MigrateError::ExecuteMigration(sqlx::Error::Database(Box::new(Coded(code))), 147)
+    }
+
+    #[test]
+    fn a_lock_wait_and_a_deadlock_are_run_again() {
+        assert!(is_lock_timeout(&failed("55P03")));
+        assert!(is_lock_timeout(&failed("40P01")));
+        assert!(is_lock_timeout(&MigrateError::Execute(
+            sqlx::Error::Database(Box::new(Coded("40P01")))
+        )));
+    }
+
+    #[test]
+    fn other_failures_are_not() {
+        assert!(!is_lock_timeout(&failed("42P01")));
+        assert!(!is_lock_timeout(&failed("23505")));
+        assert!(!is_lock_timeout(&MigrateError::VersionMissing(147)));
     }
 }
