@@ -3,7 +3,7 @@
 //! stay with those who may see them (D14).
 
 use chrono::NaiveDate;
-use db::roles::{FREELANCER_CAPS, seed_builtin_roles};
+use db::roles::{FREELANCER_CAPS, LEAD_CAPS, seed_builtin_roles};
 use db::testing::{MemberStatus, TestDb};
 use db::tx::with_user;
 use domain::ids::{ProjectId, UserId};
@@ -43,6 +43,20 @@ async fn guest_caps_are_the_freelancers(pool: PgPool) {
         .iter()
         .map(|c| c.key().to_string())
         .collect();
+    rust.sort();
+    assert_eq!(sql, rust);
+}
+
+/// The Lead's powers in SQL are the Lead's powers in Rust (B16, round 5).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn lead_caps_are_the_same_in_sql_and_rust(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let mut sql: Vec<String> = sqlx::query_scalar("select unnest(app.lead_caps())")
+        .fetch_all(&db.admin)
+        .await
+        .unwrap();
+    sql.sort();
+    let mut rust: Vec<String> = LEAD_CAPS.iter().map(|c| c.key().to_string()).collect();
     rust.sort();
     assert_eq!(sql, rust);
 }
@@ -99,8 +113,14 @@ async fn only_a_projects_lead_shares_and_guests_hold_a_freelancers_rights(pool: 
         !has_cap(&db, other, p, "version.share").await,
         "a colleague"
     );
+    // B16: the other Lead powers follow; the day-to-day work stays.
     assert!(
-        has_cap(&db, other, p, "client.invite").await,
+        !has_cap(&db, other, p, "client.invite").await,
+        "a colleague"
+    );
+    assert!(has_cap(&db, maker, p, "client.invite").await, "the creator");
+    assert!(
+        has_cap(&db, other, p, "task.assign").await,
         "the rest stays"
     );
     assert!(

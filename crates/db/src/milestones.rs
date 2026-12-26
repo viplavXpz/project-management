@@ -838,7 +838,9 @@ pub(crate) async fn people_of(
 /// [`crate::project_people::release_if_unassigned`] for several people after their milestone
 /// went (through `app.release_or_keep_unassigned`, which also works in the client's context while
 /// it approves a removal). Each ended membership is audited as `project_member.released`, each
-/// person kept on as a guest for their open review work as `project_member.guest_added`.
+/// person kept on as a guest for their open review work as `project_member.guest_added`. Whoever
+/// is removed also loses the comments still given to them there, inside the definer (audit 23
+/// Dec, round 5, 6.3), as [`crate::project_people::remove_studio_member`] does.
 pub(crate) async fn release_people(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -866,10 +868,12 @@ pub(crate) async fn release_people(
     // 3.2), decided inside the definer for the same reason (round 4, 7.1). Where the caller may
     // not change memberships, it changes nothing.
     let outcome: Vec<(Uuid, bool)> = sqlx::query_as(
-        "select person, kept from app.release_or_keep_unassigned($1, $2) order by kept desc, person",
+        "select person, kept from app.release_or_keep_unassigned($1, $2, $3) \
+         order by kept desc, person",
     )
     .bind(project.as_uuid())
     .bind(&people)
+    .bind(now)
     .fetch_all(&mut *conn)
     .await?;
     for (user, kept) in outcome {

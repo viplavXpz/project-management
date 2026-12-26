@@ -684,9 +684,29 @@ pub async fn leads_project(
     Ok(leads.unwrap_or(false))
 }
 
+/// Whether the caller (the session's user) may take colleagues off `project` (owner, B16, 26 Dec
+/// 2026): its Lead, as for the Lead's capabilities (`db::roles::LEAD_CAPS`): a role reaching every
+/// project, or the project's creator or contact on it as a full member (not a guest); or whoever
+/// manages people. An artist on a colleague's project, who may assign its tasks, may not.
+async fn caller_leads(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "select app.current_user_has_studio_cap('users.manage') \
+             or exists (select 1 from app.studio_memberships sm join app.roles r on r.id = sm.role_id \
+                        where sm.user_id = app.current_user_id() and r.project_scope = 'all') \
+             or exists (select 1 from app.project_members pm \
+                        where pm.project_id = $1 and pm.user_id = app.current_user_id() \
+                          and pm.role_id is null and pm.status = 'active' and not pm.guest \
+                          and {LEADS_IT})"
+    ))
+    .bind(project.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
 /// Take a studio person off the project by hand: their membership ends (and with it the access
 /// of an assigned-scope role) and their milestone and task assignments on the project go.
-/// `false` when they had no studio membership of the project.
+/// `false` when they had no studio membership of the project, or when the caller is not the
+/// project's Lead (`caller_leads`).
 pub async fn remove_studio_member(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -696,6 +716,9 @@ pub async fn remove_studio_member(
 ) -> Result<bool, sqlx::Error> {
     // Assignments are planning rows: changed under the project lock (review S3-5).
     if lock_project(conn, project).await?.is_none() {
+        return Ok(false);
+    }
+    if !caller_leads(conn, project).await? {
         return Ok(false);
     }
     let now = crate::history::after_lock(conn, project, now).await?;

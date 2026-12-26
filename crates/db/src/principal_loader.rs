@@ -54,15 +54,17 @@ pub(crate) const MEMBERSHIPS: &str = "select pm.user_id, pm.project_id, pm.guest
      from app.project_members pm join app.projects p on p.id = pm.project_id \
      where pm.user_id = any($1) and pm.status = 'active'";
 
-/// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2).
+/// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2; 26 Dec: B16).
 ///
 /// - A guest (someone on the project only to QC a draft or for work passed on to them) gets no
 ///   more than a freelancer would ([`crate::roles::FREELANCER_CAPS`]) and never shares, not even a
 ///   draft they made themselves (owner, B3; `app.artist_may_share`): the project's Lead shares it.
-/// - `version.share` is the Lead's: on a project it reaches only because they are on it, a role
-///   holds it only where the person created the project or is its contact. Artists keep full control
-///   of their own projects (9 Dec 2026), and "the Lead shares" and "QC required" bite on everyone
-///   else's. A role that reaches every project (Admin, Lead Artist) is never narrowed.
+/// - The Lead's powers ([`crate::roles::LEAD_CAPS`]: sharing, settings, archiving, the plan, the
+///   client's decisions and people, extra rounds, rounds not counted) are the Lead's: on a project
+///   it reaches only because they are on it, a role holds them only where the person created the
+///   project or is its contact. Artists keep full control of their own projects (9 Dec 2026), and
+///   keep drafts, comments and tasks on everyone else's. A role that reaches every project (Admin,
+///   Lead Artist) is never narrowed.
 ///
 /// `app.current_user_has_project_cap` (migration 0142) decides the same in the database.
 pub fn project_grant(role: &RoleGrant, guest: bool, leads: bool) -> RoleGrant {
@@ -73,7 +75,7 @@ pub fn project_grant(role: &RoleGrant, guest: bool, leads: bool) -> RoleGrant {
         .caps
         .iter()
         .filter(|c| !guest || crate::roles::FREELANCER_CAPS.contains(c))
-        .filter(|c| *c != Cap::VersionShare || (leads && !guest))
+        .filter(|c| !crate::roles::LEAD_CAPS.contains(c) || (leads && !guest))
         .collect();
     RoleGrant {
         role_id: role.role_id,
@@ -236,22 +238,36 @@ mod tests {
         }
     }
 
-    /// D1: an artist shares on the projects they lead (created, or are the contact of) only.
+    /// D1 and B16: an artist holds the Lead's powers on the projects they lead (created, or are
+    /// the contact of) only; drafts, comments and tasks everywhere they are.
     #[test]
-    fn only_the_projects_lead_holds_version_share() {
+    fn only_the_projects_lead_holds_the_leads_powers() {
         let role = artist();
-        assert!(
-            project_grant(&role, false, true)
-                .caps
-                .contains(Cap::VersionShare)
-        );
+        let own = project_grant(&role, false, true);
+        assert_eq!(own, role, "their own project: everything");
         let other = project_grant(&role, false, false);
-        assert!(!other.caps.contains(Cap::VersionShare));
-        assert!(
-            other.caps.contains(Cap::ClientInvite),
-            "nothing else changes"
+        for cap in crate::roles::LEAD_CAPS {
+            assert!(
+                role.caps.contains(*cap),
+                "the built-in Artist holds {cap:?}"
+            );
+            assert!(!other.caps.contains(*cap), "a colleague's project: {cap:?}");
+        }
+        for cap in [
+            Cap::VersionUpload,
+            Cap::CommentCreate,
+            Cap::CommentAssign,
+            Cap::TaskEdit,
+            Cap::TaskAssign,
+            Cap::MilestoneEdit,
+            Cap::DateChangeRequest,
+        ] {
+            assert!(other.caps.contains(cap), "nothing else changes: {cap:?}");
+        }
+        assert_eq!(
+            other.caps.len() + crate::roles::LEAD_CAPS.len(),
+            role.caps.len()
         );
-        assert_eq!(other.caps.len() + 1, role.caps.len());
         // A role that reaches every project is never narrowed.
         let all = RoleGrant {
             scope: ProjectScope::All,

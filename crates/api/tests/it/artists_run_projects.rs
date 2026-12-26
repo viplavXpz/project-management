@@ -536,11 +536,163 @@ async fn a_guest_given_work_on_the_project_is_no_longer_a_guest(pool: PgPool) {
     assert!(!guest);
     let (_, me) = send(&w.h, Method::GET, "/api/me", &w.gita_s, None).await;
     let caps = caps_on(&me, &w.id);
-    assert!(caps.contains(&"client_decision.record".to_string()), "{me}");
-    assert!(
-        !caps.contains(&"version.share".to_string()),
-        "still not the Lead: {me}"
-    );
+    assert!(caps.contains(&"task.edit".to_string()), "{me}");
+    for lead in ["version.share", "client_decision.record"] {
+        assert!(
+            !caps.contains(&lead.to_string()),
+            "still not the Lead: {me}"
+        );
+    }
+}
+
+/// B16 (owner, 26 Dec 2026): the Lead's powers on a project (`db::roles::LEAD_CAPS`) are its
+/// creator's, its contact's, an Admin's and a Lead Artist's. Omar, an artist assigned to Ari's
+/// project, keeps drafts, comments and tasks there, and is refused the rest: the project's
+/// settings, archiving, sending the plan, recording the client's decisions, inviting client
+/// people, extra rounds, rounds not counted, and taking a colleague off. The database decides the
+/// same (`app.current_user_has_project_cap`).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_lead_holds_the_leads_powers(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let lena =
+        w.h.studio
+            .staff("Lena", "lena@xperie.nz", w.h.roles.lead)
+            .await
+            .unwrap();
+    let asha = w.h.admin_user().await;
+    let carla =
+        w.h.studio
+            .staff("Carla", "carla@xperie.nz", builtin_artist(&w.h).await)
+            .await
+            .unwrap();
+    w.h.studio.assign(w.project, carla).await.unwrap();
+    sqlx::query("update app.projects set contact_user_id = $2 where id = $1")
+        .bind(w.project.as_uuid())
+        .bind(carla.as_uuid())
+        .execute(&w.h.studio.admin)
+        .await
+        .unwrap();
+    let leads = [
+        ("creator", w.ari),
+        ("contact", carla),
+        ("Admin", asha),
+        ("Lead Artist", lena),
+    ];
+    let keys: Vec<&str> = db::roles::LEAD_CAPS.iter().map(|c| c.key()).collect();
+
+    // What the pages are told.
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.omar_s, None).await;
+    let omar_caps = caps_on(&me, &w.id);
+    for key in &keys {
+        assert!(!omar_caps.contains(&key.to_string()), "{key}: {me}");
+    }
+    for key in [
+        "version.upload",
+        "comment.create",
+        "comment.assign",
+        "task.edit",
+        "task.assign",
+    ] {
+        assert!(omar_caps.contains(&key.to_string()), "keeps {key}: {me}");
+    }
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.ari_s, None).await;
+    for key in &keys {
+        assert!(
+            caps_on(&me, &w.id).contains(&key.to_string()),
+            "{key}: {me}"
+        );
+    }
+
+    // The database says the same, for each key and each kind of Lead.
+    let has = async |user: UserId, cap: &str| -> bool {
+        db::tx::with_user(&w.h.db.app, user, async |c| {
+            sqlx::query_scalar("select app.current_user_has_project_cap($1, $2)")
+                .bind(w.project.as_uuid())
+                .bind(cap)
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    for key in &keys {
+        assert!(!has(w.omar, key).await, "an assigned artist: {key}");
+        assert!(!has(w.gita, key).await, "a guest: {key}");
+        for (who, user) in leads {
+            assert!(has(user, key).await, "{who}: {key}");
+        }
+    }
+    for key in [
+        "version.upload",
+        "comment.create",
+        "task.edit",
+        "task.assign",
+    ] {
+        assert!(has(w.omar, key).await, "an assigned artist keeps {key}");
+    }
+
+    // The routes refuse him, as if the project were not there.
+    let project = format!("/api/projects/{}", w.id);
+    let refused = (StatusCode::NOT_FOUND, json!({ "error": "not_found" }));
+    for (method, uri, body) in [
+        (
+            Method::PATCH,
+            project.clone(),
+            Some(json!({ "round_limit": 3 })),
+        ),
+        (Method::POST, format!("{project}/plan/send"), None),
+        (
+            Method::DELETE,
+            format!("{project}/studio-people/{}", w.gita.as_uuid()),
+            None,
+        ),
+        (Method::POST, format!("{project}/archive"), None),
+    ] {
+        assert_eq!(
+            send(&w.h, method.clone(), &uri, &w.omar_s, body).await,
+            refused,
+            "{method} {uri}"
+        );
+    }
+    let on: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.project_members \
+                        where project_id = $1 and user_id = $2 and status = 'active')",
+    )
+    .bind(w.project.as_uuid())
+    .bind(w.gita.as_uuid())
+    .fetch_one(&w.h.studio.admin)
+    .await
+    .unwrap();
+    assert!(on, "Gita is still on the project");
+
+    // The creator may.
+    let (status, body) = send(
+        &w.h,
+        Method::PATCH,
+        &project,
+        &w.ari_s,
+        Some(json!({ "round_limit": 3 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(
+        &w.h,
+        Method::DELETE,
+        &format!("{project}/studio-people/{}", w.gita.as_uuid()),
+        &w.ari_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(
+        &w.h,
+        Method::POST,
+        &format!("{project}/archive"),
+        &w.ari_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
 /// The review milestone "Look" of Aurora.

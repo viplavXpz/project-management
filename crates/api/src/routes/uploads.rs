@@ -145,7 +145,7 @@ async fn resolve_target(
     if v.kind.key() != purpose.key() {
         return Err(ApiError::Unprocessable("file_purpose_mismatch"));
     }
-    crate::routes::versions::own_job(c, v.milestone_id).await?;
+    crate::routes::versions::own_job(c, project, v.milestone_id).await?;
     let facts = db::versions::facts(c, version)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -253,7 +253,7 @@ async fn begin(
 
     let written = with_user(&state.db, p.user_id, async |c| {
         if body.purpose == FilePurpose::Brief && p.side == Side::Studio {
-            crate::routes::versions::not_freelancer_brief(c).await?;
+            crate::routes::versions::not_freelancer_brief(c, project).await?;
         }
         let slot = match body.version_id {
             Some(v) => {

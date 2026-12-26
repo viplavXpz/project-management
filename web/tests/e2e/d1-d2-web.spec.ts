@@ -1,7 +1,8 @@
 // Round 2 of the 23 Dec audit, area 3: the web follows the rights each project gives (D1, D2), not
-// the whole role's. Sameer (the built-in Artist) is on SCH-A, a colleague's project: he changes its
-// details but not who shares, nor the client's contact. On a project he is on only to QC a draft
-// (a guest) he holds a freelancer's rights: no settings, no inviting, no recording for the client.
+// the whole role's. Sameer (the built-in Artist) is on SCH-A, a colleague's project: the Lead's
+// powers there are not his (B16, round 5): not its settings, not who shares, not the client's
+// contact, nor inviting, recording for the client, sending the plan or archiving. On a project he
+// is on only to QC a draft (a guest) he holds a freelancer's rights: no settings at all.
 //
 // From web/:  npx playwright test d1-d2-web
 import { expect, test } from '@playwright/test';
@@ -26,14 +27,21 @@ async function capsOn(page: import('@playwright/test').Page, project: string): P
 test('an_artist_on_a_colleagues_project_sees_no_leads_buttons', async ({ page }) => {
 	const project = world.detail.project;
 	await signInAs(page, world.people.artist.email);
-	expect(await capsOn(page, project)).not.toContain('version.share');
+	const caps = await capsOn(page, project);
+	for (const cap of ['version.share', 'project.edit', 'project.archive', 'plan.send', 'client_decision.record', 'client.invite']) {
+		expect(caps).not.toContain(cap);
+	}
+	// His day-to-day work stays: drafts, comments, tasks.
+	for (const cap of ['version.upload', 'comment.create', 'task.edit']) expect(caps).toContain(cap);
 
 	await page.goto(`/projects/${project}`);
 	await page.locator('html[data-hydrated]').waitFor();
 	const settings = page.getByTestId('project-settings');
-	// The project's details are his to change; who shares is the Lead's.
-	await expect(settings.locator('[data-setting="round_limit"]')).toHaveAttribute('data-editable', 'true');
+	// The project's details and who shares are the Lead's (B16).
+	await expect(settings.locator('[data-setting="round_limit"]')).toHaveAttribute('data-editable', 'false');
 	await expect(settings.locator('[data-setting="share_by"]')).toHaveAttribute('data-editable', 'false');
+	const patch = await page.request.patch(`/api/projects/${project}`, { data: { round_limit: 3 } });
+	expect(patch.status()).toBe(404);
 
 	// The client's contact leads the project: only the Lead changes it (3.1).
 	const people = await openPeople(page);

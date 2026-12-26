@@ -596,19 +596,25 @@ async fn writable(
         .await?
         .ok_or(ApiError::NotFound)?;
     require_in(p, write_cap(v.kind), project)?;
-    own_job(c, v.milestone_id).await?;
+    own_job(c, project, v.milestone_id).await?;
     Ok(v)
 }
 
 /// UX review 12.1: whatever their role holds, a freelancer writes versions (and their items) only
 /// on a milestone she works on: one of its people, holding one of its jobs, or holding a comment
-/// on it. Migration 0100 holds the same rule in the database; this gives the clear answer
-/// `422 not_your_job` first. Staff are not affected.
-pub(crate) async fn own_job(c: &mut PgConnection, milestone: MilestoneId) -> Result<(), ApiError> {
+/// on it. So does a staff artist on `project` only as a guest (audit D2, round 5, 6.1:
+/// `app.current_user_limited_on`). Migrations 0100 and 0142 hold the same rule in the database;
+/// this gives the clear answer `422 not_your_job` first. Other staff are not affected.
+pub(crate) async fn own_job(
+    c: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+) -> Result<(), ApiError> {
     let ok: bool = sqlx::query_scalar(
-        "select not app.current_user_is_freelancer() \
-                or app.current_user_works_on_milestone($1)",
+        "select not app.current_user_limited_on($1) \
+                or app.current_user_works_on_milestone($2)",
     )
+    .bind(project.as_uuid())
     .bind(milestone.as_uuid())
     .fetch_one(c)
     .await?;
@@ -620,9 +626,14 @@ pub(crate) async fn own_job(c: &mut PgConnection, milestone: MilestoneId) -> Res
 }
 
 /// UX review 12.1: brief files show to the client at once, so a freelancer does not upload them
-/// (a staff member does). Migration 0100 holds the same rule in the database.
-pub(crate) async fn not_freelancer_brief(c: &mut PgConnection) -> Result<(), ApiError> {
-    let freelancer: bool = sqlx::query_scalar("select app.current_user_is_freelancer()")
+/// (a staff member does), nor does a staff artist on `project` only as a guest (audit D2, round 5,
+/// 6.1). Migrations 0100 and 0142 hold the same rule in the database.
+pub(crate) async fn not_freelancer_brief(
+    c: &mut PgConnection,
+    project: ProjectId,
+) -> Result<(), ApiError> {
+    let freelancer: bool = sqlx::query_scalar("select app.current_user_limited_on($1)")
+        .bind(project.as_uuid())
         .fetch_one(c)
         .await?;
     if freelancer {
@@ -803,7 +814,7 @@ async fn create(
     check_label(body.label.as_deref())?;
     let now = state.clock.now();
     let view = with_user(&state.db, p.user_id, async |c| {
-        own_job(c, MilestoneId(body.milestone_id)).await?;
+        own_job(c, project, MilestoneId(body.milestone_id)).await?;
         let id = outcome_of(
             db::versions::create_from(
                 c,
@@ -1137,19 +1148,25 @@ async fn file_writable(
         .and_then(FilePurpose::from_key)
         .ok_or(ApiError::NotFound)?;
     require_in(p, crate::routes::uploads::purpose_cap(purpose), project)?;
-    own_job_of_file(c, file).await?;
+    own_job_of_file(c, project, file).await?;
     Ok(purpose)
 }
 
 /// UX review 12.1 for a file write (re-process, delete; review of the lead page, minor 5): a
 /// freelancer writes a file only when every milestone it is known on is one of her own jobs: the
 /// versions holding it and the version its upload was for (migration 0109,
-/// `app.current_user_works_on_file`). A file known on none is left to the capability check.
-/// Staff are not affected.
-async fn own_job_of_file(c: &mut PgConnection, file: FileId) -> Result<(), ApiError> {
+/// `app.current_user_works_on_file`). A file known on none is left to the capability check. A
+/// staff artist on `project` only as a guest is held to the same (round 5, 6.1); other staff are
+/// not affected.
+async fn own_job_of_file(
+    c: &mut PgConnection,
+    project: ProjectId,
+    file: FileId,
+) -> Result<(), ApiError> {
     let ok: bool = sqlx::query_scalar(
-        "select not app.current_user_is_freelancer() or app.current_user_works_on_file($1)",
+        "select not app.current_user_limited_on($1) or app.current_user_works_on_file($2)",
     )
+    .bind(project.as_uuid())
     .bind(file.as_uuid())
     .fetch_one(c)
     .await?;

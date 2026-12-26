@@ -253,8 +253,10 @@ async fn request_pending(
 
 /// Whether taking `item` off `person` would end their access to the project (gate QA-2): they
 /// hold it through assignments only (an active membership without a role, not the project's
-/// creator or contact, no review work still open) and `item` is the last of them. The same rule [`crate::project_people::release_if_unassigned`] applies after
-/// the write; this asks it before, so the person can be told first.
+/// creator or contact, no review work that keeps them as a guest) and `item` is the last of them.
+/// The same rule [`crate::project_people::release_if_unassigned`] applies after the write
+/// (`app.keeps_as_guest`, which leaves out a waiting share: audit 23 Dec, round 5, 6.2); this asks
+/// it before, so the person can be told first.
 async fn would_release(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -268,7 +270,7 @@ async fn would_release(
     sqlx::query_scalar(&format!(
         "select exists (select 1 from app.project_members pm where pm.project_id = $1 \
          and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' and not {} \
-         and not {} and not app.guest_has_review_work($1, pm.user_id)) \
+         and not {} and not app.keeps_as_guest($1, pm.user_id)) \
          and not exists (select 1 from app.milestone_assignees a where a.project_id = $1 \
          and a.user_id = $2 and a.milestone_id is distinct from $3) \
          and not exists (select 1 from app.tasks t where t.project_id = $1 \

@@ -1,7 +1,7 @@
 -- Round 2 of the 23 Dec 2026 audit, studio permissions (area 3), with round 3's studio fixes (area
--- 4) and round 4's (area 7). Expand-only: three functions are redefined with the same signatures;
--- one trigger function and its trigger, and four functions, are added. The release before this
--- one keeps working on it.
+-- 4), round 4's (area 7) and round 5's (area 6). Expand-only: three functions are redefined with
+-- the same signatures; one trigger function and its trigger, and four functions, are added. The
+-- release before this one keeps working on it.
 --
 --  1. 3.1: only a Lead changes the client contact. Being the contact makes a person the project's
 --     Lead (0142, D1), so the contact is changed only by someone who holds `version.share` on the
@@ -24,9 +24,12 @@
 --     definer, so a client approving a milestone's removal no longer takes the project's creator
 --     or contact off it, and turns someone with open review work into a guest instead of removing
 --     them: `app.release_or_keep_unassigned`. A share someone asked for no longer keeps them
---     (`app.keeps_as_guest`).
+--     (`app.keeps_as_guest`). Round 5 (6.3): whoever it removes also loses the comments still
+--     given to them (closed ones: open ones keep them), as taking someone off by hand does, and
+--     each is audited as `comment.unassigned`.
 --
--- Every statement may run again (`create or replace`).
+-- Every statement may run again (`create or replace`; the two-argument
+-- `app.release_or_keep_unassigned` of an earlier draft of this file is dropped if it exists).
 -- Redefined from their latest definitions (0050, 0048): `app.artist_may_share`,
 -- `app.not_for_artists`, `app.release_unassigned`.
 -- Added: `app.version_makers`, `app.client_time_zones`, `app.keeps_as_guest`,
@@ -179,6 +182,11 @@ grant execute on function app.client_time_zones(uuid[]) to xp_app, xp_notifier;
 -- share they asked for (7.2): a guest never shares (B3), so keeping them for it only hid why
 -- the share was refused at the end of its hold. `app.guest_has_review_work`, which counts the
 -- share, still decides when `app.release_spent_guests` ends a guest. Runs as the caller.
+--
+-- The two differ on purpose (round 5, 6.5): a member made a guest for an open comment whose own
+-- share still waits is kept until the share's hold ends, because `app.guest_is_spent` counts the
+-- share. Only a waiting share, with nothing else, never makes anyone a guest. A test pins both
+-- (`people_access::a_guest_whose_share_waits_stays_until_the_hold_ends`).
 create or replace function app.keeps_as_guest(p_project uuid, p_user uuid) returns boolean
 language sql stable
 set search_path = app, pg_temp
@@ -205,9 +213,13 @@ grant execute on function app.keeps_as_guest(uuid, uuid) to xp_app;
 --    `app.keeps_as_guest` keeps, becomes a guest (`kept`), with a freelancer's rights (D2),
 --    until `app.release_spent_guests` ends it;
 --  - anyone else whom `app.keeps_as_guest` does not keep is removed (not `kept`).
+-- Each person removed loses the comments still given to them on the project (round 5, 6.3), one
+-- `comment.unassigned` audit row each at `p_at`, as `db::assignments::clear_for_user` does.
 -- Only for whoever may change the project's people or record the client's decision, or a client
 -- while a change window is open (XSEC-8). The caller audits both lists.
-create or replace function app.release_or_keep_unassigned(p_project uuid, p_users uuid[])
+drop function if exists app.release_or_keep_unassigned(uuid, uuid[]);
+create or replace function app.release_or_keep_unassigned(p_project uuid, p_users uuid[],
+                                                          p_at timestamptz)
 returns table (person uuid, kept boolean)
 language plpgsql volatile security definer
 set search_path = app, pg_temp
@@ -252,14 +264,26 @@ begin
           and not app.keeps_as_guest(p_project, pm.user_id)
         returning pm.user_id)
     select coalesce(array_agg(r.user_id), '{}') into v_removed from r;
+    with gone as (
+        delete from app.comment_assignments a
+        where a.project_id = p_project and a.assignee_id = any(v_removed)
+        returning a.studio_id, a.comment_id, a.assignee_id)
+    insert into app.audit_events
+        (studio_id, actor_user_id, action, target_type, target_id, data, at)
+    select gone.studio_id, null, 'comment.unassigned', 'comment', gone.comment_id,
+           jsonb_build_object('project', p_project,
+                              'before', jsonb_build_object('assignee', gone.assignee_id),
+                              'after', jsonb_build_object('assignee', null),
+                              'reason', 'left_project'), p_at
+    from gone;
     return query
         select u, true from unnest(v_kept) u
         union all
         select u, false from unnest(v_removed) u;
 end
 $$;
-revoke all on function app.release_or_keep_unassigned(uuid, uuid[]) from public;
-grant execute on function app.release_or_keep_unassigned(uuid, uuid[]) to xp_app;
+revoke all on function app.release_or_keep_unassigned(uuid, uuid[], timestamptz) from public;
+grant execute on function app.release_or_keep_unassigned(uuid, uuid[], timestamptz) to xp_app;
 
 -- Same signature, owner and grants: the people the function above removed. The release before
 -- this one calls it; the people it now keeps as guests go unaudited there until the API swap.
@@ -267,5 +291,5 @@ create or replace function app.release_unassigned(p_project uuid, p_users uuid[]
 language sql volatile security definer
 set search_path = app, pg_temp
 as $$
-    select r.person from app.release_or_keep_unassigned(p_project, p_users) r where not r.kept
+    select r.person from app.release_or_keep_unassigned(p_project, p_users, now()) r where not r.kept
 $$;

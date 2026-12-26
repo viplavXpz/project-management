@@ -117,6 +117,24 @@ pub const FREELANCER_CAPS: &[Cap] = &[
     Cap::WorkStatusOwn,
 ];
 
+/// The Lead's powers on a project (owner, D1 and B16, 26 Dec 2026): a role that reaches a project
+/// only because the person is on it holds these there only where they created it or are its
+/// contact ([`crate::principal_loader::project_grant`]). Client-facing or hard to undo: sharing,
+/// the project's settings, archiving, sending the plan, recording the client's decisions,
+/// inviting or removing client people, extra rounds, marking a round not counted. An artist on a
+/// colleague's project keeps drafts, comments and tasks. `app.lead_caps()` (migration 0142) is
+/// the same list; a test keeps the two the same.
+pub const LEAD_CAPS: &[Cap] = &[
+    Cap::VersionShare,
+    Cap::ProjectEdit,
+    Cap::ProjectArchive,
+    Cap::PlanSend,
+    Cap::ClientDecisionRecord,
+    Cap::ClientInvite,
+    Cap::ExtraRoundDecide,
+    Cap::RoundMarkNotCounted,
+];
+
 /// The six built-in roles, in seeding order.
 pub const BUILTIN_ROLES: [BuiltinRole; 6] = [
     BuiltinRole {
