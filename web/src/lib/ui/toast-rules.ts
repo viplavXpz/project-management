@@ -9,7 +9,8 @@ export interface ToastLike {
 	/** `warning`: something to look at, not a failure (the change was saved). */
 	tone: 'ok' | 'error' | 'warning';
 	count?: number;
-	/** Which of the two places on the screen it has; it keeps it until it goes. */
+	/** Which place on the screen it has (0 and 1; a kept reminder has its own, `REMINDER_SLOT`); it
+	 *  keeps it until it goes. */
 	slot?: number;
 	/** Stays until dismissed. */
 	sticky?: boolean;
@@ -19,14 +20,22 @@ export interface ToastLike {
 	link?: { href: string };
 }
 
-/** At most two toasts: the place for a new one, and the id of the toast that makes room: the
- *  oldest that would go by itself, else the oldest. A kept toast (a call-back reminder) is pushed
- *  out only when every toast is kept (round 3, sdr #6: a save's toast or its Undo pushed a
- *  reminder out for good). */
-export function placeToast(list: ToastLike[], max = 2): { slot: number; drop: number | null } {
-	const taken = new Set(list.map((t) => t.slot));
+/** The place a kept toast (a call-back reminder) has, beside the two for everything else. */
+export const REMINDER_SLOT = 2;
+
+/** The place for a new toast, and the id of the toast that makes room.
+ *
+ * - Two places for saves, Undo and errors: when both are taken, the oldest that would go by itself
+ *   makes room, else the oldest.
+ * - A kept toast (a call-back reminder) has a place of its own (`REMINDER_SLOT`), so it never takes
+ *   one of the two (round 4, ux #6: with a reminder up, a save's toast pushed out an unread error)
+ *   and nothing pushes it out (round 3, sdr #6). A newer reminder takes the older one's place. */
+export function placeToast(list: ToastLike[], keep = false, max = 2): { slot: number; drop: number | null } {
+	if (keep) return { slot: REMINDER_SLOT, drop: list.find((t) => t.keep || t.slot === REMINDER_SLOT)?.id ?? null };
+	const own = list.filter((t) => !t.keep && t.slot !== REMINDER_SLOT);
+	const taken = new Set(own.map((t) => t.slot));
 	for (let slot = 0; slot < max; slot++) if (!taken.has(slot)) return { slot, drop: null };
-	const out = list.find((t) => !t.keep && !t.sticky) ?? list.find((t) => !t.keep) ?? list.find((t) => !t.sticky) ?? list[0];
+	const out = own.find((t) => !t.sticky) ?? own[0];
 	return { slot: out.slot ?? 0, drop: out.id };
 }
 

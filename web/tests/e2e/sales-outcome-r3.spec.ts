@@ -12,6 +12,10 @@
  * - 1.12: the dialled number grouped; the three other ways on in one row on a phone.
  * - 1.7: the template's Undo keeps its time while the rep is on it, and the focus is not lost.
  *
+ * Round 4, area 3: closing Call back on… drops its day (3.1); the greyed WhatsApp saves nothing
+ * (3.2); the no-answer line's words (3.4); a held template says "sent" (3.5); Save and book saves
+ * once booked (3.10, tc #7); Help's No answer (3.9).
+ *
  * Calls are "Call from my phone" (no dialler in a test browser); nothing leaves this machine.
  *
  * From web/:  npx playwright test sales-outcome-r3
@@ -43,7 +47,17 @@ async function lead(page: Page, id: string) {
 		status: string;
 		follow_up_on: string | null;
 		tries: number;
+		updated_at: string;
 	};
+}
+
+/** Every POST the page sends to `path` (a regular expression on the path), from now on. */
+function posts(page: Page, path: RegExp) {
+	const seen: Record<string, unknown>[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && path.test(new URL(r.url()).pathname)) seen.push((r.postDataJSON() ?? {}) as Record<string, unknown>);
+	});
+	return seen;
 }
 
 async function openLead(page: Page, id: string) {
@@ -67,7 +81,7 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	await expect(sheet.getByTestId('wrapup-save')).toHaveAttribute('aria-disabled', 'true');
 
 	await sheet.getByTestId('toggle-no-answer').click();
-	await expect(sheet.getByTestId('no-answer-line')).toHaveText('Set to No response. The try is counted and the next try is set for you.');
+	await expect(sheet.getByTestId('no-answer-line')).toHaveText('The try counts once per morning or afternoon, and the next try is set for you.');
 	// The three other ways on share one row (ui #74).
 	const tops = await Promise.all(['call-again', 'whatsapp-instead', 'call-back-on'].map(async (id) => Math.round((await sheet.getByTestId(id).boundingBox())!.y)));
 	expect(new Set(tops).size, `one row: ${tops}`).toBe(1);
@@ -75,12 +89,71 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	// B9: Call back on… a day says what the save does (the server's rule is area 2's, tested in
 	// sales-wrap-up); the day is kept and the try counted.
 	await sheet.getByTestId('call-back-on').click();
-	await sheet.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
-	await expect(sheet.getByTestId('no-answer-line')).toHaveText('Stays at No response. The try is counted, and the lead comes back on that day.');
+	await sheet.getByTestId('callback').getByTestId('chip-Tomorrow').click();
+	// Round 4, 3.4: the last try still moves the lead on (B9), so the line no longer promises the day.
+	await expect(sheet.getByTestId('no-answer-line')).toHaveText(
+		'Stays at No response, back on that day. The try counts once per morning or afternoon. On the last try the lead goes to another rep.'
+	);
 	await sheet.getByTestId('wrapup-save').click();
 	await expect(sheet).toHaveCount(0);
 	const after = await lead(page, p.id);
-	expect([after.follow_up_on, after.tries]).toEqual([istDay(1), 1]);
+	// NR, not CB (tc #8: before B9 a CB kept the day and the try too).
+	expect([after.status, after.follow_up_on, after.tries]).toEqual(['NR', istDay(1), 1]);
+});
+
+test('closing Call back on… drops the day picked in it: Save saves the plain miss (round 4, 3.1)', async ({ page }) => {
+	const p = mine()[6];
+	await signInAs(page, f.rep_a.email);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await openLead(page, p.id);
+	await page.getByTestId('call-main').click();
+	const card = form(page);
+	await card.getByTestId('toggle-no-answer').click();
+	await card.getByTestId('call-back-on').click();
+	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
+	await expect(card.getByTestId('call-back-on')).toHaveAttribute('aria-pressed', 'true');
+	// Closed again: the day goes with it, and the line says the plain miss.
+	await card.getByTestId('call-back-on').click();
+	await expect(card.getByTestId('callback')).toHaveCount(0);
+	await expect(card.getByTestId('no-answer-line')).toHaveText('The try counts once per morning or afternoon, and the next try is set for you.');
+	// Opened again, nothing is picked.
+	await card.getByTestId('call-back-on').click();
+	await expect(card.getByTestId('callback').getByTestId('chip-Tomorrow')).toHaveAttribute('aria-pressed', 'false');
+	await card.getByTestId('call-back-on').click();
+	const sent = posts(page, /\/wrap-up$/);
+	await card.getByTestId('wrapup-save').click();
+	await expect(card).toHaveCount(0);
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatchObject({ connected: false });
+	expect(sent[0].status ?? null, 'no Call back and no day').toBeNull();
+	const after = await lead(page, p.id);
+	expect([after.status, after.follow_up_on, after.tries]).toEqual(['NR', null, 1]);
+});
+
+test('the greyed WhatsApp saves nothing and says why (round 4, 3.2)', async ({ page }) => {
+	const p = mine()[7];
+	await signInAs(page, f.rep_a.email);
+	const before = await lead(page, p.id);
+	const off = await page.request.patch(`/api/sales/people/${p.id}`, { data: { updated_at: before.updated_at, whatsapp_opt_out: true } });
+	expect(off.ok(), await off.text()).toBeTruthy();
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await openLead(page, p.id);
+	await page.getByTestId('call-main').click();
+	const card = form(page);
+	await card.getByTestId('toggle-no-answer').click();
+	const wa = card.getByTestId('whatsapp-instead');
+	await expect(wa).toHaveAttribute('aria-disabled', 'true');
+	await expect(wa).toHaveAccessibleDescription("Can't use WhatsApp here. Opted out of WhatsApp.");
+	const sent = posts(page, /\/wrap-up$/);
+	await wa.click();
+	// Nothing saved: the form stays, with the reason, and the try is not counted.
+	await expect(card.getByRole('alert').filter({ hasText: "Can't use WhatsApp here. Opted out of WhatsApp." })).toBeVisible();
+	await expect(card).toBeVisible();
+	expect(sent).toHaveLength(0);
+	expect((await lead(page, p.id)).tries).toBe(0);
+	// The three other ways on stay on one row under Save in the desktop card (round 4, 3.8).
+	const tops = await Promise.all(['call-again', 'whatsapp-instead', 'call-back-on'].map(async (id) => Math.round((await card.getByTestId(id).boundingBox())!.y)));
+	expect(new Set(tops).size, `one row: ${tops}`).toBe(1);
 });
 
 test('on a qualified lead a miss counts no try, and the laptop shows the dialled number grouped', async ({ page }) => {
@@ -97,8 +170,15 @@ test('on a qualified lead a miss counts no try, and the laptop shows the dialled
 	await form(page).getByTestId('toggle-no-answer').click();
 	await expect(form(page).getByTestId('no-answer-line')).toHaveText('The status stays as it is. No try is counted.');
 	await form(page).getByTestId('call-back-on').click();
-	await form(page).getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
-	await expect(form(page).getByTestId('no-answer-line')).toHaveText('Set to Call back on that day. No try is counted.');
+	await form(page).getByTestId('callback').getByTestId('chip-Tomorrow').click();
+	// Round 4, 3.4 (with area 1's 1.2): a miss never changes a qualified lead's status.
+	await expect(form(page).getByTestId('no-answer-line')).toHaveText('Stays at Discovery call done. You call back on that day. No try is counted.');
+	// Saved (tc #8): no try, and the day is the lead's next action. The status the server keeps is
+	// area 1's rule, tested in the API's own tests.
+	await form(page).getByTestId('wrapup-save').click();
+	await expect(form(page)).toHaveCount(0);
+	const after = await lead(page, p.id);
+	expect([after.follow_up_on, after.tries]).toEqual([istDay(1), 0]);
 });
 
 test('an outcome logged by hand says when the lead is back on the list', async ({ page }) => {
@@ -122,7 +202,7 @@ test('Meeting scheduled has one main action, and Remarks says the client reads i
 	await page.getByTestId('log-outcome').click();
 	const card = form(page);
 	await card.getByTestId('status-MS').click();
-	await expect(card.getByLabel("Remarks · goes on the client's invitation")).toBeVisible();
+	await expect(card.getByTestId('meeting-remarks')).toHaveAccessibleName("Remarks · goes on the client's invitation");
 	await card.getByTestId('outcome-email-input').fill('client@example.test');
 	await pickDate(card.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), istDay(3));
 	await pickOption(card.getByTestId('meeting-time'), '15:00');
@@ -142,6 +222,60 @@ test('Meeting scheduled has one main action, and Remarks says the client reads i
 	expect((await lead(page, p.id)).status).toBe('MS');
 });
 
+test('Save and book saves the outcome once the meeting is booked, and only once (tc #7)', async ({ page }) => {
+	const p = mine()[3];
+	await signInAs(page, f.rep_a.email);
+	// The lead has an email (the booking's own saving of it is played here, not run).
+	const before = await lead(page, p.id);
+	const mail = await page.request.patch(`/api/sales/people/${p.id}`, { data: { updated_at: before.updated_at, email: 'client@example.test' } });
+	expect(mail.ok(), await mail.text()).toBeTruthy();
+	// The rep's calendar is connected and Google books the meeting: only their answers are played.
+	await page.route('**/api/sales/google', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'connected', email: 'rep@example.test' }) }));
+	await page.route('**/api/sales/meetings', (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		const sent = r.request().postDataJSON() as { at: string; minutes: number };
+		return r.fulfill({
+			status: 201,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				id: '00000000-0000-4000-8000-000000000001',
+				at: sent.at,
+				minutes: sent.minutes,
+				state: 'booked',
+				confirmed_at: new Date().toISOString(),
+				meet_url: 'https://meet.example.test/abc',
+				copy_text: 'Meeting with the studio',
+				guests: [{ name: 'The client', email: 'client@example.test', role: 'client' }],
+				attendees: ['client@example.test']
+			})
+		});
+	});
+	await openLead(page, p.id);
+	await page.getByTestId('log-outcome').click();
+	const card = form(page);
+	await card.getByTestId('status-MS').click();
+	await pickDate(card.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), istDay(3));
+	await pickOption(card.getByTestId('meeting-time'), '15:00');
+	const saves = posts(page, /\/api\/sales\/people\/[^/]+\/status$/);
+	await card.getByTestId('wrapup-save').click();
+	const book = page.getByRole('dialog', { name: 'Book a meeting' });
+	await expect(book).toBeVisible();
+	const go = book.getByTestId('meeting-book');
+	await expect(go).not.toHaveAttribute('aria-disabled', 'true');
+	await go.click();
+	// An hour odd for the client asks once more.
+	if ((await go.count()) > 0 && /Book anyway/.test((await go.textContent()) ?? '')) await go.click();
+	const done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done).toBeVisible();
+	// Nothing is saved while the booked window is open; closed, the outcome saves by itself.
+	expect(saves).toHaveLength(0);
+	await done.getByRole('button', { name: 'Close' }).click();
+	await expect(card).toHaveCount(0);
+	await expect.poll(async () => (await lead(page, p.id)).status).toBe('MS');
+	expect(saves).toHaveLength(1);
+	expect(saves[0]).toMatchObject({ code: 'MS' });
+});
+
 test("the contact rules' button is named by what it shows", async ({ page }) => {
 	const p = mine()[4];
 	await signInAs(page, f.rep_a.email);
@@ -154,6 +288,8 @@ test("the contact rules' button is named by what it shows", async ({ page }) => 
 
 test("a WhatsApp template's Undo keeps its time while the rep is on it, and the focus is not lost", async ({ page }) => {
 	const p = mine()[5];
+	// The page's clock is the test's (tc #9): the hold is proven over 30 s, not a 1.5 s margin.
+	await page.clock.install();
 	await signInAs(page, f.rep_a.email);
 	await openLead(page, p.id);
 	await page.getByTestId('compose-whatsapp').click();
@@ -167,7 +303,7 @@ test("a WhatsApp template's Undo keeps its time while the rep is on it, and the 
 	await expect(said).toHaveText('Sending “Intro” in 5 seconds. Undo stops it.');
 	// The rep moves on to "Send now" inside the line: its time stands still (ux #3).
 	await page.keyboard.press('Tab');
-	await page.waitForTimeout(6_500);
+	await page.clock.runFor(30_000);
 	await expect(held).toBeVisible();
 	// Undo still works then.
 	await page.keyboard.press('Shift+Tab');
@@ -178,9 +314,43 @@ test("a WhatsApp template's Undo keeps its time while the rep is on it, and the 
 	expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="wa-templates"]'))).toBe(true);
 
 	// Left alone with the focus where the hold put it, it goes after its 5 seconds, and the line
-	// says "Sending", never "sent" before the send.
+	// says "sent" once the page's send has answered (round 4, 3.5: it stopped at "Sending").
 	await list.getByRole('button', { name: 'Send the Intro template' }).click();
+	await expect(held).toBeVisible();
+	await page.clock.runFor(6_000);
 	await expect(held).toHaveCount(0, { timeout: 15_000 });
-	await expect(said).toHaveText('Sending “Intro”…');
+	await expect(said).toHaveText('“Intro” sent.');
 	expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="wa-templates"]'))).toBe(true);
+});
+
+test('Help says when a miss is a try (round 4, 3.9)', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/help/logging-a-call');
+	await hydrated(page);
+	await expect(page.getByTestId('help-logging')).toContainText(
+		'No answer: on a new lead the try counts and the next try is set for you; on a lead someone has reached, the status stays and no try is counted.'
+	);
+});
+
+test("Today at 1366: the reason under a name wraps to a second line before it is cut (round 4, 3.7)", async ({ page }) => {
+	const p = mine()[0];
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: istDay(0) } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${p.id}"]`) });
+	const reason = row.getByTestId('row-reason');
+	await expect(reason).toBeVisible();
+	const style = await reason.evaluate((el) => {
+		const s = getComputedStyle(el);
+		return { clamp: s.getPropertyValue('-webkit-line-clamp'), space: s.whiteSpace };
+	});
+	expect(style).toEqual({ clamp: '2', space: 'normal' });
+	// Still one 56 px row, the reason inside it.
+	const box = (await row.boundingBox())!;
+	const line = (await reason.boundingBox())!;
+	expect(box.height).toBeLessThanOrEqual(56.5);
+	expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
 });

@@ -5,9 +5,10 @@
 	 * by itself with focus in it; a rep can also open it by hand ("Log an outcome", no call).
 	 *
 	 * - Not connected: one press, "No answer" (NR, counts the try, sets the retry), with Call
-	 *   again, WhatsApp instead and Call back on… (the server keeps a lead nobody has reached at No
-	 *   response with that day: the try counts and it still parks, B9; a qualified lead becomes
-	 *   Call back).
+	 *   again, WhatsApp and Call back on… (the server keeps a lead nobody has reached at No
+	 *   response with that day: the try counts and it still parks, B9; a qualified lead keeps its
+	 *   status and gets only the day, round 4, 1.2). Closing Call back on… drops the day picked in
+	 *   it, so Save does what the line says (round 4, 3.1).
 	 * - Connected (or by hand): a status, the follow-up (Later today, Tomorrow, 3 days, Next week,
 	 *   Pick; a time), the meeting, the reason, a remark, Email the brochure, Book meeting.
 	 * - The meeting's day and time are asked once (17 Dec): with a meeting status chosen, Book meeting
@@ -257,9 +258,12 @@
 	});
 	/** Nobody has reached the lead yet (New, Fresh, No response): a miss is a try. */
 	const untouched = $derived(person.status === 'UNKNOWN' || person.status === 'NR' || person.status === 'FU');
+	/** The lead's status by its name ("Discovery call done"), for the no-answer line. */
+	const statusName = $derived(person.status_label || defs.find((d) => d.code === person.status)?.label || person.status);
 	// The "Call back on…" choice of the no-answer form: a call-back on that day. The server keeps a
 	// lead nobody has reached at No response with that day (B9, owner 25 Dec: the try counts, no
-	// retry is planned, it still parks); a qualified lead becomes Call back.
+	// retry is planned, it still parks); a qualified lead keeps its status and gets only the day
+	// (round 4, 1.2: a miss never changes a qualified lead's status).
 	$effect(() => {
 		if (form === 'no_answer' && callBackOpen) {
 			chosen = callBackDay ? (defs.find((d) => d.code === 'CB') ?? null) : null;
@@ -585,8 +589,25 @@ if (ok && plan.note) {
 		wrapUp.close();
 		onclose?.();
 	}
+	/** "Call back on…" opened or closed. Closed, the day picked in it goes too (round 4, ux #1): Save,
+	 *  Call again and WhatsApp then save the plain miss the line describes. */
+	function toggleCallBack() {
+		callBackOpen = !callBackOpen;
+		if (callBackOpen) return;
+		callBackDay = '';
+		chosen = null;
+		input = { ...EMPTY_INPUT };
+	}
+	/** Why WhatsApp can't be used for this lead (opted out, do not contact, no usable number). */
+	const waWhy = $derived(!wa ? "Can't use WhatsApp here. No mobile number." : wa.disabled && wa.reason ? `Can't use WhatsApp here. ${wa.reason}.` : '');
 	function whatsappInstead() {
-		void save(() => (onwhatsapp ? onwhatsapp() : wa?.run()));
+		// Greyed: nothing is saved and the reason is said (round 4, ux #3: the miss was saved and
+		// counted before the WhatsApp tab said it was not possible).
+		if (!wa || wa.disabled) {
+			error = waWhy;
+			return;
+		}
+		void save(() => (onwhatsapp ? onwhatsapp() : wa.run()));
 	}
 
 	const isText = (t: EventTarget | null) =>
@@ -703,20 +724,22 @@ if (ok && plan.note) {
 		{#if undecided}
 			<!-- Nothing else until Answered or No answer is chosen. -->
 		{:else if form === 'no_answer'}
-			<!-- What the save does (round 3, sdr #7: a qualified lead's miss is not a try). -->
+			<!-- What the save does (round 3, sdr #7: a qualified lead's miss is not a try). Round 4, 3.4: a
+			     qualified lead keeps its status (1.2); a lead nobody has reached still goes to another rep on
+			     its last try, a day picked or not (B9). -->
 			<p class="line" data-testid="no-answer-line">
 				{#if !untouched}
-					{callBackDay && callBackOpen ? 'Set to Call back on that day. No try is counted.' : 'The status stays as it is. No try is counted.'}
+					{callBackDay && callBackOpen ? `Stays at ${statusName}. You call back on that day. No try is counted.` : 'The status stays as it is. No try is counted.'}
 				{:else if callBackDay && callBackOpen}
-					Stays at No response. The try is counted, and the lead comes back on that day.
+					Stays at No response, back on that day. The try counts once per morning or afternoon. On the last try the lead goes to another rep.
 				{:else}
-					Set to No response. The try is counted and the next try is set for you.
+					The try counts once per morning or afternoon, and the next try is set for you.
 				{/if}
 			</p>
 			{#if callBackOpen}
 				<div class="chips" data-testid="callback">
 					{#each chips.filter((c) => !c.later) as c (c.id)}
-						<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
+						<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)} data-testid="chip-{c.label}">{c.label}</button>
 					{/each}
 					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
 				</div>
@@ -866,8 +889,10 @@ if (ok && plan.note) {
 				<!-- The three other ways on, in one row (round 3, ui #74: five full-width buttons on a phone). -->
 				<div class="others" role="group" aria-label="Or">
 					<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
-					<button type="button" class="btn quiet small" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
-					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+					<!-- "WhatsApp", not "WhatsApp instead": the three fit one row in the desktop card (round 4, ui #10). -->
+					<button type="button" class="btn quiet small" aria-disabled={saving || !!waWhy} aria-describedby={waWhy ? `wa-why-${person.id}` : undefined} title={waWhy || undefined} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp</button>
+					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on">Call back on…</button>
+					{#if waWhy}<span class="sr-only" id="wa-why-{person.id}">{waWhy}</span>{/if}
 				</div>
 			{/if}
 			{#if pending?.source === 'phone'}
@@ -1148,6 +1173,11 @@ if (ok && plan.note) {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
+	}
+	/* The desktop card: the three other ways on stay on one row under Save (round 4, ui #10: they
+	   wrapped onto two more rows). */
+	.others .btn {
+		padding-inline: var(--space-2);
 	}
 	/* The client's email is a field like Note and Remarks (round 3, ui #26): the same label. */
 	.form :global(.email-needed label) {

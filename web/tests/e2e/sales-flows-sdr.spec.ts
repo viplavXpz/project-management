@@ -166,21 +166,6 @@ test('after a call, every status of the More list saves', async ({ page }) => {
 	}
 });
 
-/** The wall clock in India at `ms`: its day and its time to the minute. */
-function istWall(ms: number): { day: string; time: string } {
-	const parts = new Intl.DateTimeFormat('en-GB', {
-		timeZone: 'Asia/Kolkata',
-		year: 'numeric',
-		month: '2-digit',
-		day: '2-digit',
-		hour: '2-digit',
-		minute: '2-digit',
-		hourCycle: 'h23'
-	}).formatToParts(new Date(ms));
-	const part = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
-	return { day: `${part('year')}-${part('month')}-${part('day')}`, time: `${part('hour')}:${part('minute')}` };
-}
-
 // The browser runs on UTC with its clock pinned: "Later today" logged by hand is the server's own
 // rule (round 3, 2.6: the studio's gap, its hours and the rep's days; the browser no longer works
 // the time out, on its own zone before Today arrives).
@@ -200,32 +185,27 @@ test('Log outcome by hand with Later today, then set the next action and change 
 	await form(page).getByTestId('chip-Later today').click();
 	await expect(form(page).getByTestId('chip-Later today')).toHaveAttribute('aria-pressed', 'true');
 	await page.clock.setFixedTime(new Date());
-	const before = Date.now();
-	const sent = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/sales\/people\/[^/]+\/status$/.test(r.url()));
+	const status = (url: string) => /\/api\/sales\/people\/[^/]+\/status$/.test(new URL(url).pathname);
+	const sent = page.waitForRequest((r) => r.method() === 'POST' && status(r.url()));
+	const answered = page.waitForResponse((r) => r.request().method() === 'POST' && status(r.url()));
 	await (await expectReady(page)).click();
 	// The browser asks for Later today and says no time of its own.
 	const body = (await sent).postDataJSON() as Record<string, unknown>;
 	expect(body).toMatchObject({ code: 'CB', later_today: true });
 	expect(body.follow_up_on ?? null).toBeNull();
 	expect(body.follow_up_time ?? null).toBeNull();
+	// The server chose the day and time; its rule is tested with a fake clock in the API's own
+	// tests (round 4, tc #10: a time window here passed whatever the hour). The save's answer, the
+	// toast and the lead as read back say the same.
+	const saved = (await (await answered).json()) as { follow_up_on: string | null; follow_up_time: string | null };
+	expect(saved.follow_up_time, 'a time is set').not.toBeNull();
+	await expect(page.getByTestId('toast').filter({ hasText: `at ${saved.follow_up_time!.slice(0, 5)}` })).toBeVisible();
 	await expect(form(page)).toHaveCount(0);
 	await expect.poll(async () => (await person(page, p.id)).status).toBe('CB');
-	const after = Date.now();
-	// The studio's default: 3 hours on, inside 09:00 to 18:00 in India (the rep's zone); past
-	// that, or on a day off, 09:00 on the next working day.
 	const later = await person(page, p.id);
-	const got = `${later.follow_up_on} ${later.follow_up_time?.slice(0, 5)}`;
-	const sameDay = new Set<string>();
-	for (let t = before - 60_000; t <= after + 60_000; t += 10_000) {
-		const today = istWall(t).day;
-		const back = istWall(t + 3 * 3_600_000);
-		if (back.day === today && back.time < '18:00') sameDay.add(`${today} ${back.time < '09:00' ? '09:00' : back.time}`);
-	}
-	if (later.follow_up_on === istDay(0) && sameDay.size > 0) expect([...sameDay], 'three hours on, by the server').toContain(got);
-	else {
-		expect(later.follow_up_on! > istDay(0), `the next working morning: ${got}`).toBe(true);
-		expect(later.follow_up_time?.slice(0, 5)).toBe('09:00');
-	}
+	expect(later.follow_up_on, 'a day is set').not.toBeNull();
+	expect(later.follow_up_on! >= istDay(0), 'today or later').toBe(true);
+	expect([saved.follow_up_on, saved.follow_up_time?.slice(0, 5)]).toEqual([later.follow_up_on, later.follow_up_time?.slice(0, 5)]);
 
 	// Set the next action: a WhatsApp in three days at 15:00.
 	await page.reload();

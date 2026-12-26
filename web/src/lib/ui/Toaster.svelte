@@ -3,7 +3,7 @@
 	import Icon from './Icon.svelte';
 	import { CHECK, CLOSE, INFO } from './icons';
 	import { dismiss, hold, release, toasts, undoToast } from './toast.svelte';
-	import { closeOnLink, toastCorner, toastLift, toastShift, toastText } from './toast-rules';
+	import { closeOnLink, REMINDER_SLOT, toastCorner, toastLift, toastShift, toastText } from './toast-rules';
 
 	// QA-5: bars at the bottom of the screen (`data-bottom-bar`: the phone's bottom bar, an action
 	// bar, the settings Save bar, the call card) must stay usable, so the stack sits above them;
@@ -110,10 +110,11 @@
 
 <svelte:window onresize={measure} onscroll={measure} onkeydown={keys} />
 
-<!-- Two fixed places. Each keeps its own live region from the start, so screen readers announce a
-     change; the buttons are outside the live text. -->
+<!-- Two fixed places, and a third for a call-back reminder (round 4, ux #6). Each keeps its own
+     live region from the start, so screen readers announce a change; the buttons are outside the
+     live text. -->
 <div class="toaster" bind:this={stack} data-corner={corner} style:--toast-lift={lift > 0 ? `${lift}px` : undefined} style:--toast-shift={shift > 0 ? `${shift}px` : undefined}>
-	{#each [0, 1] as slot (slot)}
+	{#each [0, 1, REMINDER_SLOT] as slot (slot)}
 		{@const t = toasts.find((x) => x.slot === slot)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div

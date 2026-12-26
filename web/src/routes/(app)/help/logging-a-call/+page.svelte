@@ -9,8 +9,9 @@
 	<ol>
 		<li>After the call, press <strong>Answered</strong> or <strong>No answer</strong>.</li>
 		<li>
-			<strong>No answer:</strong> the try is counted and the next try is set for you. Add a note if you like, or choose
-			<strong>Call back on…</strong> to pick the day yourself.
+			<!-- Round 4, 3.9: a miss is a try only on a new lead (round 3, sdr #7). -->
+			<strong>No answer:</strong> on a new lead the try counts and the next try is set for you; on a lead someone has reached, the status
+			stays and no try is counted. <strong>Call back on…</strong> picks the day yourself. Add a note if you like.
 		</li>
 		<li>
 			<strong>Answered:</strong> choose what happened (keys 1 to 6 on a laptop, or <strong>More…</strong> for the other statuses). A status

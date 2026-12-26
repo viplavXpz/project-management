@@ -460,10 +460,12 @@
 		max-width: 100%;
 	}
 	/* The table's name cell: the name (the link), and under it why the lead is listed, small and
-	   muted, one line each, cut with "…" (the whole is in the tooltip). */
+	   muted. The name is one line, cut with "…"; the reason wraps to a second line before it is cut
+	   (round 4, ui #7: "Replied on WhatsApp just now" was cut at 1366 while Company had room). The
+	   whole is in the tooltip. */
 	.nm {
 		display: grid;
-		gap: 2px;
+		gap: 0;
 		min-width: 0;
 		flex: 1 1 auto;
 	}
@@ -497,6 +499,13 @@
 		font: var(--t-tiny);
 		font-weight: 400;
 		color: var(--text-2);
+		/* Two lines in the 56 px row: 22 + 2 x 16. */
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	/* The whole row opens the lead; the Call button lies above it. */
 	a.who::after {

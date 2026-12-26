@@ -560,7 +560,7 @@
 		{waProblem}
 		{waOff}
 		onwasend={(t) => postWa({ text: t })}
-		onwatemplate={(name) => void postWa({ template: name })}
+		onwatemplate={(name) => postWa({ template: name })}
 		onwaretry={loadWa}
 		{email}
 		{emailFailed}

@@ -215,7 +215,7 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	// One sentence, and the header's one way to the call (round 3, ui #23).
 	await expect(banner).toHaveText(/has no outcome yet\. Save it before the next call\.$/);
 	await expect(banner.getByRole('link')).toHaveCount(0);
-	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}`);
+	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}?queue=today`);
 	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${b.id}"]`) });
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-disabled', 'true');
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-describedby', 'outcome-waiting');
@@ -238,7 +238,7 @@ test('on a phone, while an outcome waits, its line shows once above the list, in
 	const line = page.getByTestId('outcome-waiting');
 	await expect(line).toHaveCount(1);
 	await expect(line).toBeInViewport();
-	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}`);
+	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}?queue=today`);
 	await expect(page.getByTestId('open-outcome')).toBeInViewport();
 	// The round Call is hidden on the other rows (the line above says why); the waiting lead keeps its own.
 	const other = f.people.filter((p) => p.owner_id === f.rep_a.id).find((p) => p.id !== a.id)!;

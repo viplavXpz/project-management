@@ -3,7 +3,8 @@
  * feedback without moving focus. `toast('Hero film moved to Arjun', { undo })` adds Undo for 8 s:
  * `undo` sends the opposite change. The same reversal must also be possible from the page itself
  * (WCAG 2.2.1). The same message shown again while it is still up does not stack: it keeps one
- * toast and counts it ("Saved (×2)"). At most two show; an error stays until it is closed.
+ * toast and counts it ("Saved (×2)"). At most two show, plus a call-back reminder in a place of
+ * its own; an error stays until it is closed.
  */
 import { findRepeat, placeToast, staleOkIds, toastMs, type ToastLike } from './toast-rules';
 
@@ -56,10 +57,9 @@ export function toast(text: string, how: Toast['tone'] | ToastOptions = 'ok', ti
 		toasts[again].count = (toasts[again].count ?? 1) + 1;
 		toasts[again].undo = undo;
 		toasts[again].link = link;
-		toasts[again].keep = keep;
 		if (stay === 0) toasts[again].sticky = true;
 	} else {
-		const place = placeToast(toasts);
+		const place = placeToast(toasts, !!keep);
 		if (place.drop !== null) dismiss(place.drop);
 		id = next++;
 		toasts.push({ id, text, tone, sticky: stay === 0, undo, link, keep, slot: place.slot });

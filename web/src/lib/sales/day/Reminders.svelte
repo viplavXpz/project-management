@@ -10,6 +10,9 @@
 	 * Round 3 (sdr #6): a reminder goes once its lead is called (worked) or leaves the timed
 	 * call-backs, read on that hint; one reminder shows at a time (a newer one replaces it), and a
 	 * save's toast never pushes it out (`placeToast`).
+	 *
+	 * Round 4 (perf #6): a burst of hints reads Today once, half a second after the last one (as
+	 * `NeedsEmailCard`), not once per hint.
 	 */
 	import { browser } from '$app/env';
 	import { api } from '$lib/api/client';
@@ -21,6 +24,8 @@
 	import type { Today } from './types';
 
 	const CHECK_MS = 20_000;
+	/** A burst of live hints (a bulk move, a top-up) waits this long after the last one. */
+	const SETTLE_MS = 500;
 	let timed: (Timed & { name: string })[] = [];
 	const shown = new Set<string>();
 
@@ -63,14 +68,21 @@
 		}
 	}
 
+	let soon: ReturnType<typeof setTimeout> | undefined;
+	function loadSoon() {
+		clearTimeout(soon);
+		soon = setTimeout(() => void load(), SETTLE_MS);
+	}
+
 	$effect(() => {
 		if (!browser) return;
 		void load();
-		const stop = onLive(['sales_today'], () => void load());
+		const stop = onLive(['sales_today'], loadSoon);
 		const timer = setInterval(check, CHECK_MS);
 		return () => {
 			stop();
 			clearInterval(timer);
+			clearTimeout(soon);
 		};
 	});
 </script>

@@ -197,6 +197,8 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await hydrated(page);
 	await expect(page).toHaveURL(/\/sales\/today$/);
 	await page.getByTestId('open-outcome').click();
+	// In the calling queue, as Open first lead (round 4, 3.3).
+	await expect(page).toHaveURL(new RegExp(`/sales/people/${p.id}\\?queue=today$`));
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
 	await page.getByTestId('wrapup-save').click();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closeOnLink, findRepeat, placeToast, staleOkIds, staleReminders, toastCorner, toastLift, toastMs, toastText, toastShift } from './toast-rules';
+import { closeOnLink, findRepeat, placeToast, REMINDER_SLOT, staleOkIds, staleReminders, toastCorner, toastLift, toastMs, toastText, toastShift } from './toast-rules';
 
 describe('toast_rules', () => {
 	const list = [
@@ -100,13 +100,24 @@ describe('call-back reminders (round 3, sdr #6)', () => {
 	const reminder = (id: number, slot: number, lead: string) => ({ id, slot, sticky: true, keep: true, text: `Call-back in 5 minutes: ${lead}`, tone: 'warning' as const, link: { href: `/sales/people/${lead}` } });
 	const saved = (id: number, slot: number) => ({ id, slot, text: 'Call saved', tone: 'ok' as const });
 	it('a save toast never pushes a reminder out', () => {
-		// A reminder and a save toast: the next save pushes the save toast out, not the reminder.
-		expect(placeToast([reminder(1, 0, 'a'), saved(2, 1)])).toEqual({ slot: 1, drop: 2 });
-		expect(placeToast([saved(2, 1), reminder(1, 0, 'a')])).toEqual({ slot: 1, drop: 2 });
-		// A sticky error that is not a reminder goes before a reminder too.
-		expect(placeToast([reminder(1, 0, 'a'), { id: 3, slot: 1, sticky: true, text: 'Failed', tone: 'error' as const }])).toEqual({ slot: 1, drop: 3 });
-		// Only reminders up: the oldest makes room.
-		expect(placeToast([reminder(1, 0, 'a'), reminder(2, 1, 'b')])).toEqual({ slot: 0, drop: 1 });
+		const r = REMINDER_SLOT;
+		// A reminder and a save toast: the next save takes the other free place; nothing goes.
+		expect(placeToast([reminder(1, r, 'a'), saved(2, 1)])).toEqual({ slot: 0, drop: null });
+		// Both places taken: a save pushes out the older save, never the reminder.
+		expect(placeToast([reminder(1, r, 'a'), saved(2, 1), saved(4, 0)])).toEqual({ slot: 1, drop: 2 });
+		// A new reminder takes the reminder's place, and the older reminder goes.
+		expect(placeToast([saved(2, 0)], true)).toEqual({ slot: r, drop: null });
+		expect(placeToast([reminder(1, r, 'a'), saved(2, 0)], true)).toEqual({ slot: r, drop: 1 });
+	});
+	it('with a reminder up, a save and an error never push each other out through it (round 4, ux #6)', () => {
+		const r = REMINDER_SLOT;
+		const error = { id: 3, slot: 0, sticky: true, text: 'Failed', tone: 'error' as const };
+		// The reminder holds its own place: an unread error and a new save both show.
+		expect(placeToast([reminder(1, r, 'a'), error])).toEqual({ slot: 1, drop: null });
+		// A third toast pushes out the save that would go by itself, not the unread error.
+		expect(placeToast([reminder(1, r, 'a'), error, saved(2, 1)])).toEqual({ slot: 1, drop: 2 });
+		// A reminder coming in leaves the error and the save where they are.
+		expect(placeToast([error, saved(2, 1)], true)).toEqual({ slot: r, drop: null });
 	});
 	it("a reminder's Open takes it down only once the page has moved (ux #4)", () => {
 		expect(closeOnLink(reminder(1, 0, 'a'), 'https://studio.test/sales/today')).toEqual({ now: false, path: '/sales/people/a' });

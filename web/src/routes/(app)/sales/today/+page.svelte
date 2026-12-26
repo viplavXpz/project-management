@@ -86,7 +86,9 @@
 	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
-			<a class="btn" href="/sales/people/{pending.personId}" data-testid="open-outcome">Open the outcome</a>
+			<!-- In the calling queue, as "Open first lead" (round 4, ux #2: Save and next then went
+			     nowhere). -->
+			<a class="btn" href={queueHref(pending.personId)} data-testid="open-outcome">Open the outcome</a>
 		{:else if !data.viewing && first}
 			<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
 			<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>

@@ -131,7 +131,7 @@
 	{:else}
 		<Thread messages={thread.messages} hasMore={more} {loadingMore} onolder={older} onretry={retry} />
 		{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-		<Composer {thread} {sending} {sendingTemplate} {autofocus} onsend={(text) => post({ text })} ontemplate={(name) => void post({ template: name })} />
+		<Composer {thread} {sending} {sendingTemplate} {autofocus} onsend={(text) => post({ text })} ontemplate={(name) => post({ template: name })} />
 	{/if}
 </section>
 
