@@ -49,8 +49,13 @@ test.describe('the sales lead, at a desk', () => {
 		for (const label of ['Name', 'Company', 'Status', 'Next action', 'Last note', 'Rep']) {
 			await expect(page.getByRole('columnheader', { name: new RegExp(label) }).first()).toBeVisible();
 		}
-		// B21 (owner, 27 Dec): Job title is not a default column of the manager's table.
-		await expect(page.getByRole('columnheader', { name: /Job title/ })).toHaveCount(0);
+		// B21 (owner, 27 Dec): Job title is not a default column of the manager's table. Counted by
+		// the column's id, not its words (round 7, 7.9), and shown once picked in Columns.
+		await expect(head(page, 'job_title')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Columns' }).click();
+		await page.getByRole('checkbox', { name: 'Job title' }).check();
+		await page.keyboard.press('Escape');
+		await expect(head(page, 'job_title')).toHaveCount(1);
 		await expect(page.getByTestId('page-meta')).toContainText('leads');
 		// At 1440 px the open sidebar and the page's padding leave about 1,125 px (the 1,600 px width is tested at 1920 below).
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);

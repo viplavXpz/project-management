@@ -5,6 +5,7 @@ use crate::common::*;
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
 use db::testing::{MemberStatus, NewVersion};
+use domain::clock::Clock;
 use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, UserId};
 use domain::planning::MilestoneKind;
 use serde_json::{Value, json};
@@ -1399,7 +1400,7 @@ async fn the_people_on_the_plan_hear_that_the_client_confirmed_it(pool: PgPool) 
     confirm_via_api(&w).await;
     let notifier = w.h.db.notifier_pool().await.unwrap();
     let cfg = notify::config::NotifierConfig::for_tests("http://localhost:5173");
-    notify::fanout::fanout_once(&notifier, &cfg, chrono::Utc::now(), 50)
+    notify::fanout::fanout_once(&notifier, &cfg, w.h.clock.now(), 50)
         .await
         .unwrap();
     let told: Vec<Uuid> = sqlx::query_scalar(
