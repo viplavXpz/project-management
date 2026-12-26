@@ -71,7 +71,22 @@
 		writing = true;
 		await tick();
 		box?.focus();
+		aboveBar();
 	}
+	// On a phone the room's column scrolls as a whole under the fixed bar (round 5, 7.1): the box, its
+	// button and a line saying what is missing are brought up above the bar.
+	let section: HTMLElement | undefined = $state();
+	function aboveBar() {
+		if (!phone || !section) return;
+		const bar = document.querySelector('[data-testid="qc-actions"]');
+		const column = section.closest('aside');
+		if (!bar || !column) return;
+		const over = section.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+		if (over > 0) column.scrollBy({ top: over });
+	}
+	$effect(() => {
+		if (message) void tick().then(aboveBar);
+	});
 	// One flag over the whole of add / answer (the comment, then the answer): a second press waits.
 	let sending = $state(false);
 	let watch: QcWatch | null = null;
@@ -153,7 +168,7 @@
 	}
 </script>
 
-<section class="qc" aria-label="Check this draft" data-testid="qc-bar">
+<section class="qc" aria-label="Check this draft" data-testid="qc-bar" bind:this={section}>
 	{#if open && qc.look_at}<p class="look" data-testid="qc-look">Look at: {qc.look_at}</p>{/if}
 	{#if ended}<p class="ended" role="status" data-testid="qc-ended">{ended}</p>{/if}
 	{#if shown}
@@ -234,6 +249,10 @@
 		:global(aside:has(> [data-testid='qc-bar'])) {
 			overflow-y: auto;
 			overscroll-behavior: contain;
+		}
+		/* Nothing in it shrinks: not the list, and not the room the fixed bar keeps at its foot. */
+		:global(aside:has(> [data-testid='qc-bar']) > *) {
+			flex-shrink: 0;
 		}
 		:global(aside:has(> [data-testid='qc-bar']) > [data-comments-scroll]) {
 			flex: none;

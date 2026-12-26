@@ -256,7 +256,13 @@ test('on_a_phone_the_asks_keep_their_height_when_the_check_box_opens', async ({ 
 	await check.page.getByTestId('qc-write').click();
 	await expect(check.page.getByTestId('qc-text')).toBeFocused();
 	await check.page.getByTestId('qc-needs').click();
-	await expect(check.page.getByText('Write what needs work first, then press Needs work.')).toBeVisible();
+	const why = check.page.getByText('Write what needs work first, then press Needs work.');
+	await expect(why).toBeVisible();
+	// The line saying what is missing is above the fixed bar, not under it.
+	const bar = check.page.getByTestId('qc-actions');
+	await expect
+		.poll(async () => (await why.boundingBox())!.y + (await why.boundingBox())!.height - (await bar.boundingBox())!.y)
+		.toBeLessThanOrEqual(0);
 	// Every ask keeps its height, and the list is not clipped inside a smaller box of its own: the
 	// column scrolls as a whole.
 	expect(await heights()).toEqual(atRest);
@@ -267,7 +273,6 @@ test('on_a_phone_the_asks_keep_their_height_when_the_check_box_opens', async ({ 
 		await expect(asks.nth(i)).toBeInViewport({ ratio: 1 });
 	}
 	// The fixed bar holds only Pass and Needs work.
-	const bar = check.page.getByTestId('qc-actions');
 	await expect(bar.getByRole('button')).toHaveCount(2);
 	await expect(bar.getByRole('button', { name: 'Pass' })).toBeVisible();
 	await expect(bar.getByRole('button', { name: 'Needs work' })).toBeVisible();
