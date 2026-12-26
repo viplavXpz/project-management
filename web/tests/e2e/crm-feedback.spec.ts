@@ -194,6 +194,8 @@ test('the call card stands at the top of Activity, above the list; the note box 
 	// under the card's foot (round 5, 8.9; the card has its own Note).
 	const top = (await card.boundingBox())!.y;
 	await expect(page.getByTestId('note-text')).toBeHidden();
+	// Only the box folds: the Note · WhatsApp · Email switch stays (round 6, 4.5).
+	for (const id of ['compose-note', 'compose-whatsapp', 'compose-email']) await expect(page.getByTestId(id)).toBeVisible();
 	const list = page.getByTestId('timeline').or(page.getByTestId('timeline-empty'));
 	expect(top).toBeLessThan((await list.first().boundingBox())!.y);
 	await card.getByTestId('didnt-call').click();

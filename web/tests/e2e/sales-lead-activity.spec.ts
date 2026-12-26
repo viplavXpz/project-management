@@ -187,3 +187,57 @@ test('one design for the box and the list: the same top row and foot in Note and
 	await expect(box).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('Retry on a message that may have gone asks first, keeps focus, and a double press sends once', async ({ page }) => {
+	// Round 6 (4.3, 4.4): the lead page's Retry is the Inbox's. A send Meta did not answer for is
+	// shown here as the server would (`may_have_gone`), and the send it retries is slow.
+	const p = repAPerson();
+	const words = "WhatsApp didn't answer, so it may have gone. Check the conversation before sending again.";
+	await page.route((url) => url.pathname === `/api/sales/whatsapp/${p.id}`, async (route) => {
+		const res = await route.fetch();
+		const thread = await res.json();
+		const failed = {
+			id: '00000000-0000-7000-8000-00000000f4a1',
+			direction: 'out',
+			body: 'Our studio reel, as promised.',
+			template: null,
+			status: 'failed',
+			error: words,
+			may_have_gone: true,
+			sent_by: world.rep_a.id,
+			at: new Date(Date.now() - 60_000).toISOString(),
+			media: null
+		};
+		await route.fulfill({ response: res, json: { ...thread, messages: [failed, ...thread.messages] } });
+	});
+	let sends = 0;
+	await page.route((url) => url.pathname === `/api/sales/whatsapp/${p.id}/send`, async (route) => {
+		sends += 1;
+		await new Promise((r) => setTimeout(r, 1500));
+		await route.fulfill({ status: 502, json: { error: 'provider_refused', code: 'provider_refused', message: words } });
+	});
+	await signInAs(page, world.rep_a.email);
+	await openLead(page, p.id);
+	const row = page.getByTestId('activity').getByTestId('wa-failed');
+	await expect(row.getByRole('alert')).toHaveText(words);
+	const retry = row.getByTestId('wa-retry');
+
+	// Retry asks; focus moves to Cancel, and back to Retry after it. Nothing was sent.
+	await retry.click();
+	await expect(row.getByTestId('wa-retry-ask')).toContainText('Send again?');
+	await expect(row.getByTestId('wa-retry-cancel')).toBeFocused();
+	await expect(row.getByRole('alert')).not.toContainText('Send again?');
+	await row.getByTestId('wa-retry-cancel').click();
+	await expect(row.getByTestId('wa-retry-ask')).toHaveCount(0);
+	await expect(retry).toBeFocused();
+	expect(sends).toBe(0);
+
+	// Send again: one send; Retry is grey while it goes, so pressing it again does nothing.
+	await retry.click();
+	await row.getByTestId('wa-send-again').click();
+	await expect(retry).toHaveAttribute('aria-disabled', 'true');
+	await retry.click();
+	await expect(retry).not.toHaveAttribute('aria-disabled', 'true', { timeout: 10_000 });
+	expect(sends).toBe(1);
+	await expect(row.getByTestId('wa-retry-ask')).toHaveCount(0);
+});
