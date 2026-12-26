@@ -982,9 +982,10 @@ async fn plan_confirmed_client_and_recorded_wording(pool: PgPool) {
     .await;
     fanout(&w, t0()).await;
     let all = notices(&w).await;
+    // Round 6 (6.5): the artist on the plan's step hears it too.
     assert_eq!(
         ids(&all, "plan_confirmed"),
-        set(&[w.admin, w.lead, planner])
+        set(&[w.admin, w.lead, planner, w.artist])
     );
     assert_eq!(
         of_event(&all, w.lead, "plan_confirmed")[0].3,
@@ -1062,8 +1063,12 @@ async fn date_change_answered_skips_client_approval_source(pool: PgPool) {
     .await;
     fanout(&w, mins(1)).await;
     let all = notices(&w).await;
-    // The requester (the Lead) and everyone who can request date changes (Admin).
-    assert_eq!(ids(&all, "date_change_answered"), set(&[w.admin, w.lead]));
+    // The requester (the Lead), everyone who can request date changes (Admin) and, round 6
+    // (6.5), the artist on the step.
+    assert_eq!(
+        ids(&all, "date_change_answered"),
+        set(&[w.admin, w.lead, w.artist])
+    );
     assert_eq!(
         of_event(&all, w.lead, "date_change_answered")[0].3,
         "Kestrel film: the client approved moving Lighting to Mon 14 Dec"
