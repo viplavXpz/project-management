@@ -1627,3 +1627,292 @@ async fn apollo_failing_while_reading_is_said_on_the_preview(pool: PgPool) {
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }
+
+/// Round 5, 5.1: a second press on the same list while it is read goes on with the same
+/// reading (Apollo is not asked again); a reading nobody asks after for 2 minutes stops as
+/// `preview_abandoned`, and the next press starts afresh.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_second_press_reuses_the_token_and_a_left_reading_stops(pool: PgPool) {
+    let fake = FakeApollo::new().with_list("l1", "Dev Furniture", apollo_list(250, "r"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let (st, a) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{a}");
+    let (st, b) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{b}");
+    assert_eq!(a["token"], b["token"], "the same reading");
+    assert_eq!(fake.calls(), vec!["lists"], "Apollo asked once");
+    assert_eq!(
+        l.count("select count(*) from app.sales_import_jobs where state = 'staged'")
+            .await,
+        1
+    );
+    // Asking after it keeps it alive: 90 s later it is still the same reading.
+    let first = a["token"].as_str().unwrap().to_string();
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::seconds(90));
+    let (st, _) = l
+        .get(&format!("/api/sales/imports/{first}/preview"), &l.lead)
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::seconds(90));
+    let (_, c) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(c["token"], a["token"]);
+    // Nobody asks for 3 minutes (the page was left): the reading stops at its next run.
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::minutes(3));
+    l.run_jobs().await;
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("contacts:")),
+        "a left reading reads no page: {:?}",
+        fake.calls()
+    );
+    let (st, e) = l
+        .get(&format!("/api/sales/imports/{first}/preview"), &l.lead)
+        .await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("preview_abandoned"))
+    );
+    // A new press reads the list again, as a new preview.
+    let (st, p) = l.preview_apollo(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_ne!(p["token"], a["token"]);
+    assert_eq!(p["rows"], 250);
+}
+
+/// Round 5, 5.1 and 5.2: Apollo unavailable on every run ends the preview after the fourth try
+/// on the same page (422), never "still reading" for good.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn apollo_unavailable_on_every_run_ends_the_preview(pool: PgPool) {
+    let fake = FakeApollo::new().with_list("l1", "Dev Furniture", apollo_list(30, "u"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let (st, v) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/sales/imports/{token}/preview");
+    fake.fail_with(providers::apollo::ApolloError::Unavailable("503".into()));
+    for _ in 0..4 {
+        let (st, v) = l.get(&uri, &l.lead).await;
+        assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+        l.run_jobs().await;
+        // Past the longest wait before the next try (8 minutes).
+        l.h.clock
+            .set(l.h.clock.now() + chrono::Duration::minutes(10));
+    }
+    let (st, e) = l.get(&uri, &l.lead).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("apollo_unavailable"))
+    );
+    let tries = fake
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("contacts:l1:1"))
+        .count();
+    assert_eq!(tries, 4);
+    l.run_jobs().await;
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_jobs where kind = 'imports.apollo_stage' \
+             and status in ('queued', 'running', 'failed')"
+        )
+        .await,
+        0,
+        "nothing left queued"
+    );
+}
+
+/// An Apollo that fails on one page a set number of times (a passing error), then answers.
+struct FlakyPage {
+    fake: FakeApollo,
+    page: u32,
+    left: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl providers::apollo::Apollo for FlakyPage {
+    async fn lists(
+        &self,
+    ) -> Result<Vec<providers::apollo::ApolloList>, providers::apollo::ApolloError> {
+        self.fake.lists().await
+    }
+
+    async fn contacts(
+        &self,
+        list_id: &str,
+        page: u32,
+    ) -> Result<providers::apollo::ApolloPage, providers::apollo::ApolloError> {
+        use std::sync::atomic::Ordering;
+        let answer = self.fake.contacts(list_id, page).await;
+        if page == self.page
+            && self
+                .left
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        {
+            return Err(providers::apollo::ApolloError::Unavailable("502".into()));
+        }
+        answer
+    }
+
+    async fn bulk_match(
+        &self,
+        people: &[providers::apollo::MatchDetail],
+        webhook_url: Option<&str>,
+    ) -> Result<Vec<Option<providers::apollo::MatchedPerson>>, providers::apollo::ApolloError> {
+        self.fake.bulk_match(people, webhook_url).await
+    }
+}
+
+/// Round 5, 5.2: a passing Apollo error part way through a run keeps the pages read before it;
+/// the reading carries on later from the page that failed (never from the run's start).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_passing_apollo_error_keeps_the_pages_read(pool: PgPool) {
+    let fake = FakeApollo::new().with_list("l1", "Dev Furniture", apollo_list(450, "p"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(FlakyPage {
+            fake: fake.clone(),
+            page: 3,
+            left: std::sync::atomic::AtomicUsize::new(2),
+        })));
+    let (st, v) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    let uri = format!("/api/sales/imports/{token}/preview");
+    // Pages 1 and 2 are read, page 3 fails: the two pages stay.
+    l.run_jobs().await;
+    let (st, v) = l.get(&uri, &l.lead).await;
+    assert_eq!(
+        (st, v["rows"].as_i64()),
+        (StatusCode::ACCEPTED, Some(200)),
+        "{v}"
+    );
+    // Page 3 fails once more (a second try of the same page), then reads.
+    for _ in 0..2 {
+        l.h.clock
+            .set(l.h.clock.now() + chrono::Duration::minutes(3));
+        let (st, _) = l.get(&uri, &l.lead).await;
+        assert_eq!(st, StatusCode::ACCEPTED);
+        l.run_jobs().await;
+    }
+    let (st, p) = l.get(&uri, &l.lead).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["rows"], 450);
+    let pages: Vec<String> = fake
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("contacts:"))
+        .collect();
+    assert_eq!(
+        pages,
+        vec![
+            "contacts:l1:1",
+            "contacts:l1:2",
+            "contacts:l1:3",
+            "contacts:l1:3",
+            "contacts:l1:3",
+            "contacts:l1:4",
+            "contacts:l1:5"
+        ],
+        "pages 1 and 2 are read once"
+    );
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_import_rows where job_id = '{token}'"
+        ))
+        .await,
+        450
+    );
+}
+
+/// An Apollo list that never ends: one contact a page, always "more".
+struct Endless;
+
+#[async_trait::async_trait]
+impl providers::apollo::Apollo for Endless {
+    async fn lists(
+        &self,
+    ) -> Result<Vec<providers::apollo::ApolloList>, providers::apollo::ApolloError> {
+        Ok(vec![providers::apollo::ApolloList {
+            id: "endless".into(),
+            name: "Endless".into(),
+            count: 99_999,
+        }])
+    }
+
+    async fn contacts(
+        &self,
+        _list_id: &str,
+        page: u32,
+    ) -> Result<providers::apollo::ApolloPage, providers::apollo::ApolloError> {
+        let i = page as usize;
+        Ok(providers::apollo::ApolloPage {
+            contacts: vec![apollo_contact(
+                i,
+                &format!("endless{i}@apolloco.example"),
+                Some(format!("+91 98760 {:05}", 30_000 + i)),
+            )],
+            has_more: true,
+            total: Some(99_999),
+        })
+    }
+
+    async fn bulk_match(
+        &self,
+        _people: &[providers::apollo::MatchDetail],
+        _webhook_url: Option<&str>,
+    ) -> Result<Vec<Option<providers::apollo::MatchedPerson>>, providers::apollo::ApolloError> {
+        Ok(vec![])
+    }
+}
+
+/// Round 5, 5.1: a list past 500 pages (50,000 contacts) is cut there, and the preview says so
+/// instead of cutting it silently.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_list_past_50000_contacts_is_cut_and_the_preview_says_so(pool: PgPool) {
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(Endless)));
+    let (st, v) = l.start_apollo_preview(&l.lead, "endless").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    // Read from page 498 on (as if the earlier pages were read): the last pages, then the cut.
+    let step = api::sales_jobs::imports::stage_apollo_pages(
+        &l.h.state,
+        l.h.studio.id,
+        Uuid::parse_str(&token).unwrap(),
+        "endless",
+        api::sales_jobs::imports::StageAt {
+            page: 498,
+            ..api::sales_jobs::imports::StageAt::start()
+        },
+        None,
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    assert_eq!(step, api::sales_jobs::imports::StageStep::Finished);
+    let (st, p) = l
+        .get(&format!("/api/sales/imports/{token}/preview"), &l.lead)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["rows"], 3);
+    assert!(
+        p["problems"][0]
+            .as_str()
+            .is_some_and(|s| s.contains("longer than 50,000 contacts")),
+        "{p}"
+    );
+    // The queued run from page 1 finds it read and stops.
+    l.run_jobs().await;
+    let (_, p) = l
+        .get(&format!("/api/sales/imports/{token}/preview"), &l.lead)
+        .await;
+    assert_eq!(p["rows"], 3, "{p}");
+}

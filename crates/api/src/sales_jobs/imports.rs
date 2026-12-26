@@ -11,6 +11,11 @@
 //! runs of at most [`TIME_BUDGET`], each handing the rest to a follow-up job, so a list of any
 //! size is read outside the 30 s request. Where it stands is on the staged job
 //! ([`ApolloStage`]); the preview's page asks until it is ready.
+//!
+//! Round 5 (5.1, 5.2): a reading nobody asked after for [`ABANDONED_AFTER`] stops as
+//! `abandoned` (the person left the page), and a passing Apollo error carries on later from the
+//! page that failed (pages read before it are kept); only the same page failing
+//! [`MAX_PAGE_TRIES`] times in a row ends the reading.
 
 use std::time::{Duration, Instant};
 
@@ -36,8 +41,15 @@ const STAGED_KEEP_HOURS: i64 = 24;
 
 /// The kind of the job that reads an Apollo list into its preview.
 pub const APOLLO_STAGE: &str = "imports.apollo_stage";
-/// The most pages read from an Apollo list (100 contacts a page).
+/// The most pages read from an Apollo list (100 contacts a page). A longer list is cut there,
+/// and its preview says so ([`ApolloStage::truncated`]).
 pub const MAX_APOLLO_PAGES: u32 = 500;
+/// A reading whose preview nobody asked for in this long stops as `abandoned` (round 5, 5.1):
+/// the page asks every 1.5 s while it is open.
+pub const ABANDONED_AFTER: ChronoDuration = ChronoDuration::minutes(2);
+/// How many times in a row the same page may fail on a passing Apollo error before the reading
+/// ends with that error (round 5, 5.2).
+pub const MAX_PAGE_TRIES: u32 = 4;
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
@@ -182,9 +194,11 @@ pub struct ApolloStage {
     pub list_name: String,
     /// The market the contacts' countries suggest, once read.
     pub market: Option<Market>,
-    /// Why reading stopped (an error code of the preview, e.g. `apollo_unavailable`): the
-    /// preview failed and is never ready.
+    /// Why reading stopped (an error code of the preview, e.g. `apollo_unavailable`, or
+    /// `abandoned`): the preview failed and is never ready.
     pub error: Option<String>,
+    /// The list was longer than [`MAX_APOLLO_PAGES`] pages: only those were read (round 5, 5.1).
+    pub truncated: bool,
 }
 
 impl ApolloStage {
@@ -210,6 +224,8 @@ pub struct StageAt {
     pub seen: bool,
     /// A contact outside India was seen.
     pub international: bool,
+    /// Runs in a row that failed on `page` with a passing Apollo error (round 5, 5.2).
+    pub tries: u32,
 }
 
 impl StageAt {
@@ -243,8 +259,31 @@ pub enum StageStep {
 /// Why a run of the reading did not finish.
 #[derive(Debug)]
 pub enum StageError {
-    Apollo(ApolloError),
+    /// Apollo failed on the page `at` names; every page before it is staged.
+    Apollo(ApolloError, StageAt),
     Db(sqlx::Error),
+}
+
+/// Whether a staged Apollo job goes on being read.
+enum Live {
+    Yes,
+    /// Gone, started, finished or failed.
+    No,
+    /// Still reading, but nobody asked after it for [`ABANDONED_AFTER`].
+    Abandoned,
+}
+
+fn live(job: Option<&jobs::ImportJob>, now: chrono::DateTime<chrono::Utc>) -> Live {
+    match job {
+        Some(j) if ApolloStage::of(j).is_some_and(|s| s.staging) => {
+            if j.polled_at() < now - ABANDONED_AFTER {
+                Live::Abandoned
+            } else {
+                Live::Yes
+            }
+        }
+        _ => Live::No,
+    }
 }
 
 impl From<sqlx::Error> for StageError {
@@ -281,30 +320,38 @@ pub async fn stage_apollo_pages(
 ) -> Result<StageStep, StageError> {
     let started = Instant::now();
     let Some(client) = state.sales.apollo.client.clone() else {
-        return Err(StageError::Apollo(ApolloError::NotSetUp));
+        return Err(StageError::Apollo(ApolloError::NotSetUp, at));
     };
     let pause = state.sales.apollo.page_pause;
-    // Only a preview that is still reading goes on; rows a stopped run staged past `at` go.
-    let stage = db::sales::with_system(&state.db, studio, async |c| {
-        let stage = jobs::get(c, job_id)
-            .await?
-            .as_ref()
-            .and_then(ApolloStage::of);
-        if stage.as_ref().is_some_and(|s| s.staging) {
+    // Only a preview that is still reading, and still asked after, goes on; rows a stopped run
+    // staged past `at` go.
+    let now = state.clock.now();
+    let (stage, alive) = db::sales::with_system(&state.db, studio, async |c| {
+        let job = jobs::get(c, job_id).await?;
+        let alive = live(job.as_ref(), now);
+        if matches!(alive, Live::Yes) {
             write::drop_staged_after(c, job_id, at.n).await?;
         }
-        Ok::<_, sqlx::Error>(stage)
+        Ok::<_, sqlx::Error>((job.as_ref().and_then(ApolloStage::of), alive))
     })
     .await?;
-    let Some(mut stage) = stage.filter(|s| s.staging) else {
+    match alive {
+        Live::Yes => {}
+        Live::No => return Ok(StageStep::Stopped),
+        Live::Abandoned => {
+            fail_stage(state, studio, job_id, ABANDONED).await?;
+            return Ok(StageStep::Stopped);
+        }
+    }
+    let Some(mut stage) = stage else {
         return Ok(StageStep::Stopped);
     };
     let mut pages = 0u32;
     loop {
-        let got = client
-            .contacts(list_id, at.page)
-            .await
-            .map_err(StageError::Apollo)?;
+        let got = match client.contacts(list_id, at.page).await {
+            Ok(got) => got,
+            Err(e) => return Err(StageError::Apollo(e, at)),
+        };
         let rows: Vec<(i32, Staged)> = got
             .contacts
             .into_iter()
@@ -319,30 +366,36 @@ pub async fn stage_apollo_pages(
                 (at.n, Staged::Mapped(Box::new(row)))
             })
             .collect();
-        let last = !got.has_more || at.page >= MAX_APOLLO_PAGES;
+        let truncated = got.has_more && at.page >= MAX_APOLLO_PAGES;
+        let last = !got.has_more || truncated;
         let total = at.n;
+        let now = state.clock.now();
         let still = db::sales::with_system(&state.db, studio, async |c| {
-            // Gone or started meanwhile (a purge, a second tab): stop without writing.
-            let live = jobs::get(c, job_id)
-                .await?
-                .as_ref()
-                .and_then(ApolloStage::of)
-                .is_some_and(|s| s.staging);
-            if !live {
-                return Ok::<_, sqlx::Error>(false);
+            // Gone or started meanwhile (a purge, a second tab), or left: stop without writing.
+            let alive = live(jobs::get(c, job_id).await?.as_ref(), now);
+            if !matches!(alive, Live::Yes) {
+                return Ok::<_, sqlx::Error>(alive);
             }
             stage::insert_rows(c, studio, job_id, &rows).await?;
             if last {
                 jobs::set_total(c, job_id, total).await?;
             }
-            Ok(true)
+            Ok(Live::Yes)
         })
         .await?;
-        if !still {
-            return Ok(StageStep::Stopped);
+        match still {
+            Live::Yes => {}
+            Live::No => return Ok(StageStep::Stopped),
+            Live::Abandoned => {
+                fail_stage(state, studio, job_id, ABANDONED).await?;
+                return Ok(StageStep::Stopped);
+            }
         }
+        // This page is in: a later failure counts its tries afresh.
+        at.tries = 0;
         if last {
             stage.staging = false;
+            stage.truncated = truncated;
             stage.market = at.market();
             let value = serde_json::json!(stage);
             db::sales::with_system(&state.db, studio, async |c| {
@@ -361,6 +414,9 @@ pub async fn stage_apollo_pages(
         }
     }
 }
+
+/// The code of a reading nobody asked after ([`ABANDONED_AFTER`]).
+pub const ABANDONED: &str = "abandoned";
 
 /// Mark the preview failed with `code` (it is then never ready; the purge clears it).
 async fn fail_stage(
@@ -429,10 +485,31 @@ fn apollo_stage(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>>
                 .map_err(|e| JobError::Retry(e.to_string()))
             }
             Ok(_) => Ok(()),
-            Err(StageError::Apollo(e)) => {
+            Err(StageError::Apollo(e, failed)) => {
                 let (code, transient) = apollo_stage_code(&e);
-                if transient && !last_try {
-                    return Err(JobError::Retry(e.to_string()));
+                // A passing error: carry on later from the page that failed (the pages before it
+                // are kept). Only the same page failing again and again ends the reading.
+                let tries = failed.tries + 1;
+                if transient && tries < MAX_PAGE_TRIES {
+                    let now = state.clock.now();
+                    let next = StageAt { tries, ..failed };
+                    let mut payload = serde_json::json!(next);
+                    payload["job_id"] = serde_json::json!(job_id);
+                    payload["list_id"] = serde_json::json!(list_id);
+                    return db::sales::with_system(&state.db, ctx.studio, async |c| {
+                        db::sales::jobs::enqueue(
+                            c,
+                            ctx.studio,
+                            APOLLO_STAGE,
+                            &payload,
+                            &format!("{APOLLO_STAGE}:{job_id}:{}:try{tries}", next.page),
+                            now + super::backoff(tries as i32),
+                        )
+                        .await
+                    })
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| JobError::Retry(e.to_string()));
                 }
                 // Said on the preview, which the person is looking at: the job itself is done.
                 fail_stage(&state, ctx.studio, job_id, code)

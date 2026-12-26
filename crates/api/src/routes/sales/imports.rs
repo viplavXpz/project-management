@@ -41,7 +41,9 @@ use tokio_stream::StreamExt;
 use uuid::Uuid;
 
 use super::SalesUser;
-use crate::sales_jobs::imports::{APOLLO_STAGE, ApolloStage, StageAt};
+use crate::sales_jobs::imports::{
+    ABANDONED, ABANDONED_AFTER, APOLLO_STAGE, ApolloStage, MAX_APOLLO_PAGES, StageAt,
+};
 use crate::{AppState, error::ApiError};
 
 /// The largest file taken, in bytes.
@@ -872,6 +874,9 @@ async fn preview_file(
 
 /// Start reading an Apollo list into a preview: the list must be one of the account's (one quick
 /// read), then a job reads it page by page (`sales_jobs::imports`, `imports.apollo_stage`).
+///
+/// Round 5, 5.1: a person's preview of the same list that is still being read (and asked after)
+/// is answered again instead of a second reading of the whole list.
 async fn preview_apollo(
     state: &AppState,
     user: &SalesUser,
@@ -889,20 +894,39 @@ async fn preview_apollo(
         .client
         .clone()
         .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
-    // The list's name, from the account's own lists (a read).
-    let lists = client.lists().await.map_err(apollo_error)?;
+    let now = state.clock.now();
+    let since = now - ABANDONED_AFTER;
+    // Pressed again while the list is read: the same preview, and Apollo is not asked again.
+    let running = with_user(&state.db, uid, async |c| {
+        let Some(id) = jobs::live_apollo_preview(c, &list_id, uid, since).await? else {
+            return Ok::<_, sqlx::Error>(None);
+        };
+        jobs::touch_polled(c, id, now).await?;
+        Ok(Some((id, stage::count(c, id).await?)))
+    })
+    .await?;
+    if let Some((token, rows)) = running {
+        return Ok(ImportStaging { token, rows });
+    }
+    // The list's name, from the account's own lists (a read, waiting little on "busy": 5.3).
+    let lists = client.lists_now().await.map_err(apollo_error)?;
     let name = lists
         .iter()
         .find(|l| l.id == list_id)
         .map(|l| l.name.clone())
         .ok_or(ApiError::NotFound)?;
-    let now = state.clock.now();
     let stage = json!(ApolloStage {
         staging: true,
         list_name: name,
         ..ApolloStage::default()
     });
-    let token = with_user(&state.db, uid, async |c| {
+    let (token, rows) = with_user(&state.db, uid, async |c| {
+        // Two presses at once: the second finds the first's preview.
+        jobs::lock_apollo_preview(c, &list_id, uid).await?;
+        if let Some(id) = jobs::live_apollo_preview(c, &list_id, uid, since).await? {
+            jobs::touch_polled(c, id, now).await?;
+            return Ok::<_, sqlx::Error>((id, stage::count(c, id).await?));
+        }
         let id =
             jobs::create_staged(c, studio, "apollo", None, Some(&list_id), &[], uid, now).await?;
         db_write::set_apollo_stage(c, id, &stage).await?;
@@ -918,10 +942,10 @@ async fn preview_apollo(
             now,
         )
         .await?;
-        Ok::<_, sqlx::Error>(id)
+        Ok((id, 0))
     })
     .await?;
-    Ok(ImportStaging { token, rows: 0 })
+    Ok(ImportStaging { token, rows })
 }
 
 /// The preview's error for a code the reading stopped on ([`ApolloStage::error`]).
@@ -933,13 +957,20 @@ fn stage_error(code: &str) -> ApiError {
         "apollo_key_cannot_read" => ApiError::Unprocessable("apollo_key_cannot_read"),
         "apollo_rejected" => ApiError::Unprocessable("apollo_rejected"),
         "apollo_out_of_credits" => ApiError::Unprocessable("apollo_out_of_credits"),
+        ABANDONED => ApiError::Unprocessable("preview_abandoned"),
         _ => ApiError::Unprocessable("apollo_unavailable"),
     }
 }
 
+/// The preview's line for a list cut at [`MAX_APOLLO_PAGES`] pages (round 5, 5.1).
+const TRUNCATED_LINE: &str = "Apollo's list is longer than 50,000 contacts: only the first 50,000 \
+     were read. Split the list in Apollo to bring in the rest.";
+const _: () = assert!(MAX_APOLLO_PAGES * providers::apollo::PAGE_SIZE == 50_000);
+
 /// An Apollo list's preview: `202` while the list is being read (with the contacts read so
 /// far), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that
 /// failed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).
+/// Each ask is remembered: a reading nobody asks after stops (`preview_abandoned`, round 5, 5.1).
 #[utoipa::path(
     get, path = "/api/sales/imports/{id}/preview", tag = "sales_imports", security(("session" = [])),
     params(("id" = String, Path, description = "The preview's token")),
@@ -948,7 +979,7 @@ fn stage_error(code: &str) -> ApiError {
         (status = 202, body = ImportStaging, description = "Still reading the list: ask again"),
         (status = 404, description = "not_found"),
         (status = 409, description = "apollo_not_set_up"),
-        (status = 422, description = "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits")
+        (status = 422, description = "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits | preview_abandoned")
     )
 )]
 async fn get_preview(
@@ -959,10 +990,18 @@ async fn get_preview(
     user.require(Cap::SalesImport)?;
     let id = parse_uuid(&id)?;
     let uid = user.0.user_id;
-    let (job, read) = with_user_read_only(&state.db, uid, async |c| {
+    let now = state.clock.now();
+    let (job, read) = with_user(&state.db, uid, async |c| {
         let Some(job) = jobs::get(c, id).await? else {
             return Ok::<_, sqlx::Error>((None, 0));
         };
+        // Someone is still waiting for it: the reading goes on (written at most every 15 s,
+        // not on every ask).
+        if ApolloStage::of(&job).is_some_and(|s| s.staging)
+            && job.polled_at() < now - chrono::Duration::seconds(15)
+        {
+            jobs::touch_polled(c, id, now).await?;
+        }
         let read = stage::count(c, id).await?;
         Ok((Some(job), read))
     })
@@ -983,7 +1022,10 @@ async fn get_preview(
             .into_response());
     }
     let mapping = Mapping::default();
-    let (counts, summary, problems) = count_all(&state, uid, id, &mapping).await?;
+    let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping).await?;
+    if stage.truncated {
+        problems.insert(0, TRUNCATED_LINE.to_string());
+    }
     Ok(Json(ImportPreview {
         token: id,
         columns: vec![],
@@ -1157,6 +1199,9 @@ async fn recount(
     let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping).await?;
     if !job.is_apollo() {
         problems.splice(0..0, mapping.problems());
+    }
+    if ApolloStage::of(&job).is_some_and(|s| s.truncated) {
+        problems.insert(0, TRUNCATED_LINE.to_string());
     }
     Ok(Json(ImportRecount {
         counts,
@@ -1660,7 +1705,8 @@ async fn apollo_lists(
         .client
         .clone()
         .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
-    let lists = client.lists().await.map_err(apollo_error)?;
+    // Inside the request: "busy" at once rather than a long wait (round 5, 5.3).
+    let lists = client.lists_now().await.map_err(apollo_error)?;
     Ok(Json(ApolloLists {
         lists: lists
             .into_iter()

@@ -3997,6 +3997,7 @@ export interface paths {
          * An Apollo list's preview: `202` while the list is being read (with the contacts read so
          *     far), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that
          *     failed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).
+         *     Each ask is remembered: a reading nobody asks after stops (`preview_abandoned`, round 5, 5.1).
          */
         get: operations["get_preview"];
         put?: never;
@@ -25405,7 +25406,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits */
+            /** @description apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits | preview_abandoned */
             422: {
                 headers: {
                     [name: string]: unknown;

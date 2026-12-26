@@ -33,6 +33,14 @@ const BASE_URL: &str = "https://api.apollo.io";
 /// call itself inside the job's time.
 pub const MAX_TOTAL_WAIT: Duration = Duration::from_secs(100);
 
+/// The most a call made inside a person's request ([`Apollo::lists_now`]) waits in all on "too
+/// many requests" (round 5, 5.3): past it the call gives up as [`ApolloError::RateLimited`] at
+/// once ("Apollo is busy"), instead of holding the request until the site's own timeout.
+pub const REQUEST_MAX_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a call made inside a person's request waits for Apollo's answer.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// A saved list of contacts in Apollo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApolloList {
@@ -111,6 +119,11 @@ impl ApolloError {
 pub trait Apollo: Send + Sync {
     /// The saved contact lists of the account.
     async fn lists(&self) -> Result<Vec<ApolloList>, ApolloError>;
+    /// [`Apollo::lists`] inside a person's request (round 5, 5.3): at most [`REQUEST_MAX_WAIT`]
+    /// of waiting on "too many requests", then [`ApolloError::RateLimited`].
+    async fn lists_now(&self) -> Result<Vec<ApolloList>, ApolloError> {
+        self.lists().await
+    }
     /// One page (1-based) of the saved contacts of a list. Never reveals or enriches.
     async fn contacts(&self, list_id: &str, page: u32) -> Result<ApolloPage, ApolloError>;
     /// Match at most [`MATCH_BATCH`] people; one answer per person, in order (`None`: not
@@ -132,6 +145,10 @@ pub struct ApolloHttp {
     /// How long to wait before trying again after "too many requests" (when Apollo names no time).
     retry_wait: Duration,
     retries: u32,
+    /// The most one call waits in all on "too many requests" ([`MAX_TOTAL_WAIT`] by default).
+    max_wait: Duration,
+    /// A shorter time to wait for each answer than the client's 30 s (a call inside a request).
+    call_timeout: Option<Duration>,
 }
 
 impl ApolloHttp {
@@ -150,6 +167,20 @@ impl ApolloHttp {
                 .unwrap_or_default(),
             retry_wait: Duration::from_secs(20),
             retries: 3,
+            max_wait: MAX_TOTAL_WAIT,
+            call_timeout: None,
+        }
+    }
+
+    /// The same client for a call inside a person's request (round 5, 5.3): it waits at most
+    /// [`REQUEST_MAX_WAIT`] in all on "too many requests" (one retry), and [`REQUEST_TIMEOUT`]
+    /// for each answer.
+    pub fn in_request(&self) -> Self {
+        ApolloHttp {
+            retries: self.retries.min(1),
+            max_wait: REQUEST_MAX_WAIT,
+            call_timeout: Some(REQUEST_TIMEOUT),
+            ..self.clone()
         }
     }
 
@@ -177,9 +208,13 @@ impl ApolloHttp {
         let mut tries = 0;
         let mut waited = Duration::ZERO;
         loop {
-            let res = req
+            let mut attempt = req
                 .try_clone()
-                .ok_or_else(|| ApolloError::Rejected("request could not be repeated".into()))?
+                .ok_or_else(|| ApolloError::Rejected("request could not be repeated".into()))?;
+            if let Some(t) = self.call_timeout {
+                attempt = attempt.timeout(t);
+            }
+            let res = attempt
                 .header("x-api-key", &self.key)
                 .header("Cache-Control", "no-cache")
                 .send()
@@ -205,8 +240,9 @@ impl ApolloHttp {
                     .and_then(|v| v.trim().parse::<u64>().ok())
                     .map(Duration::from_secs)
                     .map_or(self.retry_wait, |w| w.min(Duration::from_secs(120)));
-                // Never longer in all than MAX_TOTAL_WAIT: the batch is given back instead.
-                if waited + wait > MAX_TOTAL_WAIT {
+                // Never longer in all than MAX_TOTAL_WAIT (REQUEST_MAX_WAIT in a request): the
+                // batch is given back, or the person told Apollo is busy, instead.
+                if waited + wait > self.max_wait {
                     return Err(ApolloError::RateLimited);
                 }
                 waited += wait;
@@ -340,6 +376,10 @@ impl Apollo for ApolloHttp {
                 })
             })
             .collect())
+    }
+
+    async fn lists_now(&self) -> Result<Vec<ApolloList>, ApolloError> {
+        self.in_request().lists().await
     }
 
     async fn contacts(&self, list_id: &str, page: u32) -> Result<ApolloPage, ApolloError> {
@@ -879,6 +919,41 @@ mod tests {
         );
         assert_eq!(seen.requests.lock().unwrap().len(), 1);
         assert!(MAX_TOTAL_WAIT <= Duration::from_secs(120));
+    }
+
+    /// Round 5, 5.3: inside a request the lists are asked with at most REQUEST_MAX_WAIT of
+    /// waiting on "too many requests": a longer Retry-After (or none named, 20 s) is "busy" at
+    /// once, never 100 s of waiting behind the person's request.
+    #[tokio::test]
+    async fn in_a_request_too_many_requests_is_busy_at_once() {
+        let (url, seen) = serve_with(Seen {
+            limit_first: 100,
+            retry_after: Some(10),
+            ..Default::default()
+        })
+        .await;
+        let a = ApolloHttp::with_base_url("k", url).with_retry(Duration::ZERO, 3);
+        assert_eq!(a.lists_now().await.unwrap_err(), ApolloError::RateLimited);
+        assert_eq!(seen.requests.lock().unwrap().len(), 1, "no wait of 10 s");
+        // The job's own calls still wait it out (up to MAX_TOTAL_WAIT).
+        assert_eq!(a.lists().await.unwrap_err(), ApolloError::RateLimited);
+        assert_eq!(seen.requests.lock().unwrap().len(), 1 + 4);
+        // No Retry-After: the 20 s default is past the request's limit too.
+        let (url, seen) = serve(100).await;
+        let a = ApolloHttp::with_base_url("k", url);
+        assert_eq!(a.lists_now().await.unwrap_err(), ApolloError::RateLimited);
+        assert_eq!(seen.requests.lock().unwrap().len(), 1);
+        // A short Retry-After is waited once, and the lists come back.
+        let (url, seen) = serve_with(Seen {
+            limit_first: 1,
+            retry_after: Some(1),
+            ..Default::default()
+        })
+        .await;
+        let a = ApolloHttp::with_base_url("k", url).with_retry(Duration::ZERO, 3);
+        assert_eq!(a.lists_now().await.unwrap().len(), 1);
+        assert_eq!(seen.requests.lock().unwrap().len(), 2);
+        assert!(REQUEST_MAX_WAIT <= Duration::from_secs(5));
     }
 
     #[tokio::test]

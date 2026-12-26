@@ -9,8 +9,8 @@
 	import { api } from '$lib/api/client';
 	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 	import { isSheetName } from './mapping';
-	import { onDestroy } from 'svelte';
-	import { previewFile, readApolloList, result } from './api';
+	import { onDestroy, onMount } from 'svelte';
+	import { previewFile, readApolloList, rememberReading, rememberedReading, result } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
 
 	let { onpreview, apolloSetUp = null }: { onpreview: (p: ImportPreview) => void; apolloSetUp?: boolean | null } = $props();
@@ -26,6 +26,15 @@
 	let read = $state<number | null>(null);
 	let gone = false;
 	onDestroy(() => (gone = true));
+
+	// Back on the page while Apollo's list was being read (round 5, 5.1): go on waiting for it.
+	onMount(() => {
+		const r = rememberedReading();
+		if (!r || apolloSetUp === false) return;
+		source = 'apollo';
+		listId = r.list;
+		void check(r.token);
+	});
 
 	const ready = $derived(source === 'file' ? !!file : apolloSetUp !== false && !!listId);
 
@@ -55,15 +64,20 @@
 		if (picker) picker.value = '';
 	}
 
-	async function check() {
+	/** `token`: go on with a reading this browser was waiting for. */
+	async function check(token?: string) {
 		if (busy || !ready) return;
 		busy = true;
 		message = '';
 		read = null;
+		const list = listId;
 		const r =
 			source === 'file' && file
 				? await result<ImportPreview>(() => previewFile(fetch, file!))
-				: await readApolloList(fetch, listId, (n) => (read = n), undefined, () => gone);
+				: await readApolloList(fetch, list, (n) => (read = n), undefined, () => gone, {
+						token,
+						remember: (t) => rememberReading(t ? { list, token: t } : null)
+					});
 		busy = false;
 		read = null;
 		if (gone) return;
@@ -125,12 +139,13 @@
 		</Field>
 	{/if}
 
-	{#if busy && read !== null}
-		<p class="note" aria-live="polite" data-testid="import-reading">Reading the list from Apollo: {read.toLocaleString('en-IN')} {read === 1 ? 'contact' : 'contacts'} so far. A long list takes a few minutes; you can stay on this page.</p>
+	{#if source === 'apollo'}
+		<!-- Kept mounted while Apollo is the source, so the progress is announced (round 5, 5.1). -->
+		<p class="note" class:idle={!(busy && read !== null)} aria-live="polite" data-testid="import-reading">{#if busy && read !== null}Reading the list from Apollo: {read.toLocaleString('en-IN')} {read === 1 ? 'contact' : 'contacts'} so far. A long list takes a few minutes. Stay on this page until it finishes.{/if}</p>
 	{/if}
 	<FormMessage {message} />
 	<div class="actions">
-		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={check} data-testid="import-check">
+		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={() => check()} data-testid="import-check">
 			{busy ? 'Reading' : source === 'file' ? 'Check the file' : 'Check the list'}
 		</button>
 		{#if !ready}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : apolloSetUp === false ? 'Apollo is not set up.' : 'Choose a list first.'}</span>{/if}
@@ -178,6 +193,14 @@
 	.note {
 		margin: 0;
 		color: var(--text-2);
+	}
+	/* Empty: out of the layout, still in the accessibility tree (a live region must exist first). */
+	.idle {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
 	}
 	.actions {
 		display: flex;
