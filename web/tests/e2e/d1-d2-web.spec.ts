@@ -62,7 +62,8 @@ test('only_the_lead_is_offered_to_take_studio_people_off', async ({ page }) => {
 	let people = await openPeople(page);
 	const rows = people.getByTestId('studio-person');
 	await expect(rows.first()).toBeVisible();
-	await expect(people.getByRole('button', { name: /^More for / })).toHaveCount(0);
+	// The rows' own menus (the page head keeps its "More for Lumen film").
+	await expect(rows.getByRole('button', { name: /^More for / })).toHaveCount(0);
 	await expect(people.getByTestId('project-lead-line')).toContainText('handles the client');
 
 	// The Lead Artist leads every project: "More for …" on the assigned artist's row, and no line.
