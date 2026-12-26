@@ -338,7 +338,13 @@ async fn a_whatsapp_meta_accepted_without_an_id_is_never_sent_again(pool: PgPool
     assert!(!wa.has_payload);
     assert_eq!(
         wa.last_error.as_deref(),
-        Some(providers::whatsapp::ACCEPTED_UNREADABLE)
+        Some(
+            format!(
+                "provider unavailable: {}",
+                providers::whatsapp::ACCEPTED_UNREADABLE
+            )
+            .as_str()
+        )
     );
     // No email in WhatsApp's place: Riya has her own email only.
     assert!(
