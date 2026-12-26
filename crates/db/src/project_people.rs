@@ -687,20 +687,14 @@ pub async fn leads_project(
 /// Whether the caller (the session's user) may take colleagues off `project` (owner, B16, 26 Dec
 /// 2026): its Lead, as for the Lead's capabilities (`db::roles::LEAD_CAPS`): a role reaching every
 /// project, or the project's creator or contact on it as a full member (not a guest); or whoever
-/// manages people. An artist on a colleague's project, who may assign its tasks, may not.
+/// manages people. An artist on a colleague's project, who may assign its tasks, may not. The
+/// database asks the same (`app.current_user_leads_project`, migration 0145), for a removal by
+/// direct write and inside `app.release_or_keep_unassigned` (audit 23 Dec, round 6, 6.1).
 async fn caller_leads(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(&format!(
-        "select app.current_user_has_studio_cap('users.manage') \
-             or exists (select 1 from app.studio_memberships sm join app.roles r on r.id = sm.role_id \
-                        where sm.user_id = app.current_user_id() and r.project_scope = 'all') \
-             or exists (select 1 from app.project_members pm \
-                        where pm.project_id = $1 and pm.user_id = app.current_user_id() \
-                          and pm.role_id is null and pm.status = 'active' and not pm.guest \
-                          and {LEADS_IT})"
-    ))
-    .bind(project.as_uuid())
-    .fetch_one(conn)
-    .await
+    sqlx::query_scalar("select app.current_user_leads_project($1)")
+        .bind(project.as_uuid())
+        .fetch_one(conn)
+        .await
 }
 
 /// Take a studio person off the project by hand: their membership ends (and with it the access
@@ -786,6 +780,11 @@ pub async fn remove_studio_member(
 ///   a guest, with a freelancer's rights again (D2), until `app.release_spent_guests` ends it once
 ///   that work is done (3.2). Audited as `project_member.guest_added` (reason `review_work_open`).
 ///
+/// Only the project's Lead (`caller_leads`) takes a colleague off it this way (owner, B16; audit
+/// 23 Dec, round 6, 6.1): when an artist on a colleague's project reassigns or deletes someone
+/// else's last task, that person stays on the project as they are (no guest change either). Their
+/// own last assignment ends their own membership as before.
+///
 /// An ended membership is audited as `project_member.released`. Returns whether one ended.
 pub async fn release_if_unassigned(
     conn: &mut PgConnection,
@@ -794,6 +793,9 @@ pub async fn release_if_unassigned(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
+    if user != by && !caller_leads(conn, project).await? {
+        return Ok(false);
+    }
     let unassigned = format!(
         "pm.project_id = $1 and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' \
          and not exists (select 1 from app.milestone_assignees a \

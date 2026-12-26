@@ -14,7 +14,10 @@
 //! Whoever manages people (`users.manage`) may too. Migration 0145 refuses the same in the
 //! database; taking the creator or contact off the project uses the same rule (round 3, 3.4).
 //!
-//! Eligible: an active studio user, not a freelancer, who holds `studio_note.post` on the project.
+//! Eligible: an active studio user, not a freelancer, whose role holds `studio_note.post` and who
+//! reaches the project ([`may_be_contact`]). The role is asked, not the project grant: since B19
+//! (owner, 27 Dec 2026) `studio_note.post` on a project is the Lead's, which a person becomes by
+//! being made the contact.
 //! An unknown id gives the same `422` as an ineligible one, so nothing is learned from it.
 //! Owner override (1 Dec 2026): no WhatsApp number; the client sees a name and an email.
 
@@ -154,6 +157,23 @@ pub(crate) fn lead_ok(p: &domain::principal::Principal, project: domain::ids::Pr
     can(p, Cap::VersionShare, Some(project)) || can(p, Cap::UsersManage, None)
 }
 
+/// Whether `who` may be made the contact of `project`: their role holds `studio_note.post` and
+/// reaches the project (it reaches every project, or they are on it). Asked of the role, not of
+/// the project grant (round 6, 6.2): since B19 the note is one of the Lead's powers
+/// (`db::roles::LEAD_CAPS`), which someone who is not yet the creator or the contact lacks there,
+/// so asking the grant would make nobody new eligible. `app.contact_eligible` decides the rest.
+pub(crate) fn may_be_contact(
+    who: &domain::principal::Principal,
+    project: domain::ids::ProjectId,
+) -> bool {
+    who.side == domain::principal::Side::Studio
+        && who.studio_role.as_ref().is_some_and(|role| {
+            role.caps.contains(Cap::StudioNotePost)
+                && (role.scope == domain::principal::ProjectScope::All
+                    || who.memberships.contains_key(&project))
+        })
+}
+
 /// Whether `p` may change the project's contact: its Lead only (`replace` checks the same).
 fn may_set(p: &domain::principal::Principal, project: domain::ids::ProjectId) -> bool {
     can(p, Cap::ProjectEdit, Some(project)) && lead_ok(p, project)
@@ -193,7 +213,7 @@ async fn replace(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         let outcome = db::contact::set(c, project, to, state.clock.as_ref(), |who| {
-            can(who, Cap::StudioNotePost, Some(project))
+            may_be_contact(who, project)
         })
         .await?;
         let before = match outcome {

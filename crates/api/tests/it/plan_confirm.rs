@@ -1380,3 +1380,37 @@ async fn milestone_audit_entries_carry_before_and_after_values(pool: PgPool) {
     assert_eq!(deleted["before"]["kind"], "internal");
     assert_eq!(deleted["before"]["planned_start"], "2026-12-01");
 }
+
+/// Round 6 (6.5): the client confirming the plan starts the work of the people on its steps, so
+/// they hear it whatever their role holds there (since B16 an artist on a colleague's project
+/// no longer holds `plan.send`). Arun, on the Modelling step, is told; the Lead who sent it too.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_people_on_the_plan_hear_that_the_client_confirmed_it(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+         select id, $2, studio_id, project_id from app.milestones where id = $1",
+    )
+    .bind(w.internal.as_uuid())
+    .bind(w.arun.as_uuid())
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    confirm_via_api(&w).await;
+    let notifier = w.h.db.notifier_pool().await.unwrap();
+    let cfg = notify::config::NotifierConfig::for_tests("http://localhost:5173");
+    notify::fanout::fanout_once(&notifier, &cfg, chrono::Utc::now(), 50)
+        .await
+        .unwrap();
+    let told: Vec<Uuid> = sqlx::query_scalar(
+        "select user_id from app.notifications where event = 'plan_confirmed' order by user_id",
+    )
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert!(
+        told.contains(&w.arun.as_uuid()),
+        "the step's artist: {told:?}"
+    );
+    assert!(told.contains(&w.lena.as_uuid()), "the Lead: {told:?}");
+}

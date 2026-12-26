@@ -206,6 +206,25 @@ async fn recorded_colleagues(
     .await
 }
 
+/// The people on every milestone of `project` (`Who::MilestonePeople` each). A confirmed plan
+/// starts their work, so they hear it whatever their role holds there (audit 23 Dec, round 6,
+/// 6.5): since B16 an artist on a colleague's project no longer holds `plan.send`.
+async fn every_milestones_people(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<Who>, sqlx::Error> {
+    let milestones: Vec<Uuid> = sqlx::query_scalar(
+        "select id from app.milestones where project_id = $1 order by position, id",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(milestones
+        .into_iter()
+        .map(|m| Who::MilestonePeople(MilestoneId(m)))
+        .collect())
+}
+
 /// A recorded decision's agreement and its recorder's name.
 struct Agreement {
     via: Via,
@@ -1702,6 +1721,9 @@ pub async fn load(
                 }
                 _ => None,
             };
+            // The Lead who sent it, and the people whose work it starts (round 6, 6.5).
+            let mut who = vec![Who::StudioHolders(Cap::PlanSend)];
+            who.extend(every_milestones_people(conn, p).await?);
             Some(base(
                 EventFacts::PlanConfirmed {
                     project: label,
@@ -1709,7 +1731,7 @@ pub async fn load(
                     confirmed_on: domain::planning::today_ist(row.at),
                     recorded_by: recorded.as_ref().map(|(_, n)| n.clone()),
                 },
-                vec![Who::StudioHolders(Cap::PlanSend)],
+                who,
                 links::project_page(p),
             ))
         }
@@ -1717,14 +1739,16 @@ pub async fn load(
             let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
-            let r: Option<(String, NaiveDate, Uuid, Option<String>)> = sqlx::query_as(
-                "select milestone_name, to_date, requested_by, decision_note \
-                 from app.date_change_requests where id = $1",
+            // (milestone name, new date, requester, decision note, milestone).
+            type RequestRow = (String, NaiveDate, Uuid, Option<String>, Option<Uuid>);
+            let r: Option<RequestRow> = sqlx::query_as(
+                "select milestone_name, to_date, requested_by, decision_note, milestone_id \
+                     from app.date_change_requests where id = $1",
             )
             .bind(request)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((milestone, to, requester, note)) = r else {
+            let Some((milestone, to, requester, note, milestone_id)) = r else {
                 return Ok(None);
             };
             let steps = match answered_together(conn, row, request).await? {
@@ -1741,10 +1765,15 @@ pub async fn load(
                     note,
                     steps,
                 },
-                vec![
+                // The people on the step hear the client's answer about its date (round 6, 6.5):
+                // since B19 asking is the Lead's, so they no longer hold `date_change.request`.
+                [
                     Who::User(UserId(requester)),
                     Who::StudioHolders(Cap::DateChangeRequest),
-                ],
+                ]
+                .into_iter()
+                .chain(milestone_id.map(|m| Who::MilestonePeople(MilestoneId(m))))
+                .collect(),
                 links::project_page(p),
             ))
         }

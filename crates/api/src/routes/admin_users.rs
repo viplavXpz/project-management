@@ -811,7 +811,7 @@ async fn make_freelancer(
             };
             for (project, _) in &led {
                 match db::contact::set(conn, *project, Some(to), state.clock.as_ref(), |who| {
-                    can(who, Cap::StudioNotePost, Some(*project))
+                    crate::routes::contact::may_be_contact(who, *project)
                 })
                 .await?
                 {
