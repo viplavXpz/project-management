@@ -231,8 +231,9 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			label: 'Company',
 			kind: 'text',
 			width: 260,
-			// In the manager's table Job title's room goes here and to Last note (B21): 50 px.
-			minWidth: ctx.canSeeAll ? 210 : 160,
+			// The manager's table: 180, cut with "…" below it (round 7, 6.4: at 1280 the seven columns
+			// were 30 px too wide and the Rep column was cut; B21 had given it 210).
+			minWidth: ctx.canSeeAll ? 180 : 160,
 			defaultShown: true,
 			grow: true,
 			value: (r): CompanyValue => (r.company_name ? { id: r.company_id ?? null, name: r.company_name } as CompanyValue : null),
@@ -295,8 +296,8 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			label: 'Last note',
 			kind: 'text',
 			width: 260,
-			// The other 60 px of Job title's room in the manager's table (B21: "Prefers W…" at 1366).
-			minWidth: ctx.canSeeAll ? 180 : 120,
+			// The manager's table: 140, cut with "…" (round 7, 6.4: 180 made it scroll sideways at 1280).
+			minWidth: ctx.canSeeAll ? 140 : 120,
 			defaultShown: true,
 			value: (r) => noteText(r),
 			text: (r) => noteText(r)

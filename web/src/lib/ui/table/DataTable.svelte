@@ -74,6 +74,7 @@
 	import { gridKey, keysLine, keysShort } from './keys';
 	import KeysHint from './KeysHint.svelte';
 	import Menu from '../Menu.svelte';
+	import { edgesY } from '../scroll-hint';
 	import type { Rows } from './rows.svelte';
 	import {
 		type View,
@@ -319,8 +320,9 @@
 		);
 		return baseShown.map((s, i) => ({ def: s.def, base: s.width, width: widths[i] }));
 	});
-	// One scroll: the grid runs from under the toolbar to the foot of the window (never under five
-	// rows), so the page itself does not scroll on a table page.
+	// One scroll: the grid runs from under the toolbar to the foot of the window at most (never under
+	// five rows), so the page itself does not scroll on a table page. At most: a short list ends with
+	// its last row, not an empty box (round 7, 6.7).
 	let gridH = $state(520);
 	let root = $state<HTMLElement>();
 	function fit() {
@@ -437,6 +439,23 @@
 		return () => io.disconnect();
 	});
 
+	/** Rows cut off below the box: its foot fades, the kit's cue for "more below" (round 7, 6.7: a
+	 *  box ending on a whole row looked like the end of the list). */
+	function moreBelow(node: HTMLElement) {
+		const mark = () => node.toggleAttribute('data-more-bottom', edgesY(node).bottom);
+		mark();
+		node.addEventListener('scroll', mark, { passive: true });
+		const sizes = new ResizeObserver(mark);
+		sizes.observe(node);
+		const body = node.querySelector('.body');
+		if (body) sizes.observe(body);
+		return {
+			destroy() {
+				node.removeEventListener('scroll', mark);
+				sizes.disconnect();
+			}
+		};
+	}
 	// ---- Virtual rows --------------------------------------------------------------------------
 	let scroller = $state<HTMLDivElement>();
 	const keyAt = (i: number): string | number => {
@@ -836,7 +855,8 @@
 			aria-multiselectable={selectable ? 'true' : undefined}
 			class:stale={rows.loading && !rows.ready}
 			aria-busy={rows.loading}
-			style:height={`${gridH}px`}
+			style:max-height={`${gridH}px`}
+			use:moreBelow
 			style:--sticky-left={`${stickyLeft + (shown[0]?.width ?? 0)}px`}
 			{onkeydown}
 		>
@@ -1024,6 +1044,12 @@
 	.scroller.stale {
 		opacity: 0.55;
 	}
+	/* More rows below the box: its last 36 px fade out (the sidebar's cue), and a row reached by the
+	   keyboard stops clear of the fade. */
+	.scroller[data-more-bottom] {
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+		scroll-padding-bottom: 36px;
+	}
 	.pagefilters {
 		display: flex;
 		flex-wrap: wrap;
@@ -1068,6 +1094,25 @@
 		.headrow :global(.head[data-tight] > .menu-btn) {
 			pointer-events: none;
 		}
+	}
+	/* At rest a tight heading keeps a faint chevron in its end room, so it looks like its neighbours
+	   (round 7, 6.7: "Next action" alone had none); the menu takes its place on hover or focus. */
+	.headrow :global(.head[data-tight]::after) {
+		content: '';
+		position: absolute;
+		inset-inline-end: 12px;
+		top: 50%;
+		width: 5px;
+		height: 5px;
+		margin-top: -4px;
+		border-inline-end: 1.5px solid var(--text-2);
+		border-block-end: 1.5px solid var(--text-2);
+		transform: rotate(45deg);
+		pointer-events: none;
+	}
+	.headrow :global(.head[data-tight]:is(:hover, :focus-within)::after),
+	.headrow :global(.head[data-tight]:has(> .menu-btn[data-state='open'])::after) {
+		display: none;
 	}
 	.headrow :global(.head[data-tight]:is(:hover, :focus-within) > .menu-btn),
 	.headrow :global(.head[data-tight] > .menu-btn[data-state='open']) {

@@ -240,26 +240,28 @@
 	}
 	/* Name and status on the first line; the detail, then the date, each on a full line under it
 	   (a long date beside the detail squeezed the name to a few letters); the button last. The
-	   status takes at most 45% and its pill wraps, so the name keeps whole words (round 6, 5.9:
-	   "Finished, nothing added" left a list's name one word a line). */
+	   name keeps about ten letters, so it keeps whole words (round 6, 5.9: "Finished, nothing
+	   added" left a list's name one word a line); the status takes its own width, up to 60%, so
+	   beside a short name it stays on one line (round 7, 6.5: "Waiting for / you" beside "Alpha"),
+	   and only a longer one wraps. */
 	@media (max-width: 767px) {
 		.row {
-			grid-template-columns: minmax(0, 1fr) fit-content(45%);
+			grid-template-columns: minmax(min(10ch, 100%), 1fr) fit-content(60%);
 			grid-template-areas: 'name status' 'detail detail' 'next next' 'date date' 'action action';
 			gap: 0 var(--space-3);
 			align-content: center;
 			padding: var(--space-3) var(--space-3);
 		}
 		.has-menu {
-			grid-template-columns: minmax(0, 1fr) fit-content(45%) var(--hit);
+			grid-template-columns: minmax(min(10ch, 100%), 1fr) fit-content(60%) var(--hit);
 			grid-template-areas: 'name status menu' 'detail detail menu' 'next next menu' 'date date menu' 'action action action';
 		}
 		.has-lead {
-			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(45%);
+			grid-template-columns: var(--hit) minmax(min(10ch, 100%), 1fr) fit-content(60%);
 			grid-template-areas: 'lead name status' 'lead detail detail' 'lead next next' 'lead date date' 'action action action';
 		}
 		.has-lead.has-menu {
-			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(45%) var(--hit);
+			grid-template-columns: var(--hit) minmax(min(10ch, 100%), 1fr) fit-content(60%) var(--hit);
 			grid-template-areas: 'lead name status menu' 'lead detail detail menu' 'lead next next menu' 'lead date date menu' 'action action action action';
 		}
 		.lead {

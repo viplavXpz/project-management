@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusDef } from '../types';
+import { TICK_WIDTH } from '$lib/ui/table/columns';
 import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusFitWidth, statusMinWidth, statusNeedsMore, statusOptions } from './columns';
 
 const def = (code: string, over: Partial<StatusDef> = {}): StatusDef => ({
@@ -312,14 +313,16 @@ describe('the widths at 1366 (round 4, ui no. 1)', () => {
 		expect(rep.find((c) => c.id === 'company')?.minWidth).toBe(160);
 		expect(rep.find((c) => c.id === 'last_note')?.minWidth).toBe(120);
 	});
-	it("gives Job title's room to Company (+50) and Last note (+60) in the manager's table (B21)", () => {
+	it("keeps the manager's Company at 180 and Last note at 140, so seven columns fit at 1280 (round 7, 6.4)", () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
 		const min = (id: string) => cols.find((c) => c.id === id)?.minWidth ?? 0;
-		expect(min('company')).toBe(210);
-		expect(min('last_note')).toBe(180);
-		// The default view's least widths add up to what they did with Job title (110) in it.
+		expect(min('company')).toBe(180);
+		expect(min('last_note')).toBe(140);
 		const shown = cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id);
 		expect(['company', 'last_note'].every((id) => shown.includes(id))).toBe(true);
-		expect(min('company') - 160 + (min('last_note') - 120)).toBe(110);
+		// The default view's least widths (and the tick column, 44) in the 963 px the table has at
+		// 1280 with the menu open: 993 before, 30 too many.
+		const least = shown.reduce((a, id) => a + min(id), TICK_WIDTH);
+		expect(least).toBeLessThanOrEqual(963);
 	});
 });
