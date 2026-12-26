@@ -7,9 +7,10 @@
 //! number (or already waiting for one, or queued in a running press) is not asked for a
 //! number, and each batch checks again just before it goes to Apollo.
 //!
-//! Round 5: a lead whose bounced address is the only one Apollo has is not asked for an email
-//! again until its email changes (5.4, `apollo_bounced_only`, 0148), and a lead marked
-//! do-not-contact after the press is never sent (5.5).
+//! Round 5: a lead marked do-not-contact after the press is never sent (5.5). Round 6 (5.7,
+//! widening round 5's 5.4): a lead whose answer from Apollo was refused (the address that bounced,
+//! however spelt, or one another lead already has) is not asked for an email again until its
+//! email changes (`apollo_refused_email`, 0148).
 
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
@@ -77,7 +78,7 @@ pub async fn eligible(
     let rows: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
         "with target as ( \
            select p.id, p.name, p.email, p.email_bounced, p.hand_edited, p.apollo_id, \
-             p.apollo_person_id, p.linkedin_url, p.do_not_contact, p.apollo_bounced_only \
+             p.apollo_person_id, p.linkedin_url, p.do_not_contact, p.apollo_refused_email \
            from app.sales_people p \
            where ($1::uuid is not null \
                   and p.id in (select pi.person_id from app.sales_people_imports pi where pi.job_id = $1)) \
@@ -93,7 +94,7 @@ pub async fn eligible(
                                   where pi.person_id = t.id)))), \
            (app.sales_email_missing(t.email, t.email_bounced) \
             and (t.email is null or not ('email' = any(t.hand_edited))) \
-            and not app.sales_apollo_bounced_only(t.email, t.apollo_bounced_only) and not exists ( \
+            and not app.sales_apollo_refused(t.email, t.apollo_refused_email) and not exists ( \
               select 1 from app.sales_apollo_fetch_people fp \
               join app.sales_apollo_fetches f on f.id = fp.fetch_id \
               where fp.person_id = t.id and f.state = 'running' and f.heartbeat_at > $5 \
@@ -245,7 +246,7 @@ pub struct BatchLead {
 
 /// The next leads (at most [`BATCH`]) still to go to Apollo, each checked again: an email or a
 /// valid number that arrived meanwhile drops that part, a lead marked do-not-contact since the
-/// press (5.5), or whose bounced address Apollo said it only has (5.4), drops out, and a lead left
+/// press (5.5), or whose last answer from Apollo was refused (5.7), drops out, and a lead left
 /// wanting nothing is counted done without a call. A batch is all leads that want a number or all
 /// that do not (Apollo reveals numbers for a whole request, and charges for each): those that want
 /// one go first. Empty: none left.
@@ -260,7 +261,7 @@ pub async fn next_batch(
                fp.want_email and not p.do_not_contact \
                  and app.sales_email_missing(p.email, p.email_bounced) \
                  and (p.email is null or not ('email' = any(p.hand_edited))) \
-                 and not app.sales_apollo_bounced_only(p.email, p.apollo_bounced_only) as want_email, \
+                 and not app.sales_apollo_refused(p.email, p.apollo_refused_email) as want_email, \
                fp.want_phone and not p.do_not_contact and not exists ( \
                  select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid and ph.usable) as want_phone, \
                coalesce(p.apollo_person_id, '') as apollo_person_id, p.name, \
@@ -458,6 +459,7 @@ pub async fn record_answer(
                  where p.id = $1 and app.sales_email_missing(p.email, p.email_bounced) \
                    and not ('email' = any(p.hand_edited)) \
                    and p.email is distinct from $2::text::public.citext \
+                   and app.sales_email_key(p.email::text) is distinct from app.sales_email_key($2) \
                    and not exists (select 1 from app.sales_people_by_keys( \
                                      array[app.sales_email_key($2)], '{}'::text[], '{}'::text[]) o \
                                    where o <> p.id) \
@@ -480,23 +482,27 @@ pub async fn record_answer(
                 )
                 .await?;
             } else {
-                // Apollo's only address is the one that bounced (round 5, 5.4): remember it, so
-                // no later press asks (and pays) for it again until the email changes, and say
-                // so on the lead.
-                let marked: Option<Option<Uuid>> = sqlx::query_scalar(
+                // Refused: the address that bounced (however spelt: round 6, 5.7), or one another
+                // lead has. Remember the answer (round 5, 5.4, widened), so no later press asks
+                // (and pays) for it again until the lead's email changes, and say so on the lead.
+                // A lead that no longer wants an email (a rep typed one meanwhile) is left alone.
+                let marked: Option<(Option<Uuid>, bool)> = sqlx::query_as(
                     "update app.sales_people p \
-                     set apollo_bounced_only = md5(app.sales_email_key(p.email::text)) \
-                     where p.id = $1 and p.email_bounced \
-                       and app.sales_email_key(p.email::text) = app.sales_email_key($2) \
-                       and not app.sales_apollo_bounced_only(p.email, p.apollo_bounced_only) \
-                     returning p.owner_id",
+                     set apollo_refused_email = app.sales_email_digest(p.email::text) || ':' \
+                                                || app.sales_email_digest($2) \
+                     where p.id = $1 and app.sales_email_missing(p.email, p.email_bounced) \
+                       and not ('email' = any(p.hand_edited)) \
+                       and app.sales_email_key($2) is not null \
+                       and not app.sales_apollo_refused(p.email, p.apollo_refused_email) \
+                     returning p.owner_id, \
+                       app.sales_email_key(p.email::text) is not distinct from app.sales_email_key($2)",
                 )
                 .bind(lead.person_id)
                 .bind(&email)
                 .fetch_optional(&mut *conn)
                 .await?;
-                if let Some(owner) = marked {
-                    bounced_only_line(conn, studio, fetch, lead.person_id, now).await?;
+                if let Some((owner, bounced)) = marked {
+                    refused_line(conn, studio, fetch, lead.person_id, bounced, now).await?;
                     people::hint_person(
                         conn,
                         studio,
@@ -575,14 +581,29 @@ async fn found_line(
 /// The line a lead gets when Apollo's only address for it is the one that bounced (round 5, 5.4).
 pub const BOUNCED_ONLY_LINE: &str = "Apollo only has the address that bounced";
 
-/// "Apollo only has the address that bounced" on the lead's history, by whoever pressed.
-async fn bounced_only_line(
+/// The line a lead gets when Apollo's address for it is already another lead's (round 6, 5.7).
+pub const TAKEN_LINE: &str = "Apollo's email for this lead is already on another lead";
+
+/// [`BOUNCED_ONLY_LINE`] (`bounced`) or [`TAKEN_LINE`] on the lead's history, by whoever pressed.
+async fn refused_line(
     conn: &mut PgConnection,
     studio: StudioId,
     fetch: &FetchRow,
     person: Uuid,
+    bounced: bool,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let (summary, data) = if bounced {
+        (
+            BOUNCED_ONLY_LINE,
+            json!({ "apollo_fetch_id": fetch.id, "bounced_only": true }),
+        )
+    } else {
+        (
+            TAKEN_LINE,
+            json!({ "apollo_fetch_id": fetch.id, "email_taken": true }),
+        )
+    };
     timeline::add(
         conn,
         studio,
@@ -591,8 +612,8 @@ async fn bounced_only_line(
             at: now,
             actor: Some(UserId(fetch.started_by)),
             kind: EntryKind::Import,
-            summary: BOUNCED_ONLY_LINE.to_string(),
-            data: json!({ "apollo_fetch_id": fetch.id, "bounced_only": true }),
+            summary: summary.to_string(),
+            data,
             ref_id: Some(fetch.id),
         },
     )
