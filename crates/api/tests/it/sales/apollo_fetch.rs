@@ -1470,3 +1470,85 @@ async fn a_lead_marked_do_not_contact_after_the_press_is_not_sent(pool: PgPool) 
         Some("found0@fetchco.example")
     );
 }
+
+/// Round 6, 5.7: a respelling of the address that bounced (the same email key) is refused like
+/// the address itself, and remembered ("Apollo only has the address that bounced"); an address
+/// another lead already has is refused and remembered too ("already on another lead"). Neither
+/// is asked (or paid) for again while the lead's email stays as it was.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refused_answer_is_remembered_whatever_the_reason(pool: PgPool) {
+    let f = fake();
+    let (l, _) = imported(pool, &f).await;
+    // ap19 bounced as `found19+old@...`: Apollo's `found19@...` is the same mailbox.
+    sqlx::query(
+        "update app.sales_people set email = 'Found19+old@fetchco.example', email_bounced = true \
+         where apollo_person_id = 'ap19'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    // ap3 has no email; ap14 already has the address Apollo has for ap3.
+    sqlx::query(
+        "update app.sales_people set email = 'found3@fetchco.example' \
+         where apollo_person_id = 'ap14'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let ids = vec![pid(&l, "ap3").await, pid(&l, "ap19").await];
+    let (_, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(p["need_email"], 2, "{p}");
+    let (st, v) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    l.run_jobs().await;
+    assert_eq!(bulk_calls(&f), vec!["bulk_match:2"]);
+    assert_eq!(
+        email_of(&l, "ap19").await.as_deref(),
+        Some("Found19+old@fetchco.example"),
+        "the respelling is not taken"
+    );
+    assert_eq!(
+        email_of(&l, "ap3").await,
+        None,
+        "another lead's address is not taken"
+    );
+    let line = async |id: Uuid, summary: &str| -> i64 {
+        l.count(&format!(
+            "select count(*) from app.sales_timeline where person_id = '{id}' \
+             and summary = '{}'",
+            summary.replace('\'', "''")
+        ))
+        .await
+    };
+    assert_eq!(
+        line(ids[1], "Apollo only has the address that bounced").await,
+        1
+    );
+    assert_eq!(
+        line(
+            ids[0],
+            "Apollo's email for this lead is already on another lead"
+        )
+        .await,
+        1
+    );
+    // Not again: nothing to find, nothing to pay for.
+    let (_, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(p["need_email"], 0, "{p}");
+    let (st, e) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("nothing_to_find"))
+    );
+    assert_eq!(bulk_calls(&f).len(), 1);
+    // ap3's email changes (and bounces): Apollo may be asked again for it.
+    sqlx::query(
+        "update app.sales_people set email = 'old3@fetchco.example', email_bounced = true \
+         where apollo_person_id = 'ap3'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let (_, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(p["need_email"], 1, "{p}");
+}

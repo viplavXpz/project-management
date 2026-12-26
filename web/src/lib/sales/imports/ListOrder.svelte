@@ -139,4 +139,16 @@
 		outline: 2px solid var(--focus);
 		outline-offset: 1px;
 	}
+	/* On a phone the arrows go to the row's last line, under the detail, so the list's name has
+	   the first line to itself (round 6, 5.9). */
+	@media (max-width: 767px) {
+		.lists :global(.row.has-lead.has-menu) {
+			grid-template-columns: var(--hit) minmax(0, 1fr) var(--hit);
+			grid-template-areas: 'lead name menu' 'lead detail menu' 'lead status menu';
+		}
+		.lists :global(.row .status) {
+			justify-self: start;
+			margin-top: var(--space-2);
+		}
+	}
 </style>

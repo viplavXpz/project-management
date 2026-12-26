@@ -43,6 +43,7 @@ use uuid::Uuid;
 use super::SalesUser;
 use crate::sales_jobs::imports::{
     ABANDONED, ABANDONED_AFTER, APOLLO_STAGE, ApolloStage, MAX_APOLLO_PAGES, StageAt,
+    fail_if_orphaned,
 };
 use crate::{AppState, error::ApiError};
 
@@ -52,6 +53,10 @@ const MAX_FILE_BYTES: usize = 60 * 1024 * 1024;
 const MAX_ROWS: usize = 100_000;
 /// Rows staged per transaction.
 const CHUNK: usize = db::sales::imports::STAGE_CHUNK;
+/// The widest header row taken (round 6, 5.6): a wider one is refused (`too_many_columns`), and
+/// a cell further right than this is not read, so one stray cell in column XFD of a sheet never
+/// makes every row 16,384 cells long.
+const MAX_COLUMNS: usize = 200;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -530,6 +535,18 @@ mod files {
         })
     }
 
+    /// The header row as kept: empty cells at its end go (a formatted but empty column is no
+    /// column), and one wider than [`MAX_COLUMNS`] is refused (round 6, 5.6).
+    pub fn header_row(mut h: Vec<String>) -> Result<Vec<String>, &'static str> {
+        while h.last().is_some_and(String::is_empty) {
+            h.pop();
+        }
+        if h.len() > MAX_COLUMNS {
+            return Err("too_many_columns");
+        }
+        Ok(h)
+    }
+
     fn send(tx: &Sender, p: Parsed) -> Result<(), &'static str> {
         tx.blocking_send(Ok(p)).map_err(|_| "unreadable_file")
     }
@@ -591,7 +608,14 @@ mod files {
             .map_err(|_| "unreadable_file")?
         {
             line += 1;
-            let cells: Vec<String> = record.iter().map(decode).collect();
+            // Never more than the columns a header may have (round 6, 5.6): the header row's
+            // own cells past them are looked at only to refuse it.
+            let take = if headers_sent {
+                MAX_COLUMNS
+            } else {
+                usize::MAX
+            };
+            let cells: Vec<String> = record.iter().take(take).map(decode).collect();
             if cells.iter().all(String::is_empty) {
                 continue;
             }
@@ -600,7 +624,7 @@ mod files {
                     .into_iter()
                     .map(|c| c.trim_start_matches('\u{feff}').trim().to_string())
                     .collect();
-                send(tx, Parsed::Headers(h))?;
+                send(tx, Parsed::Headers(header_row(h)?))?;
                 headers_sent = true;
                 continue;
             }
@@ -655,10 +679,19 @@ mod files {
                 current = Some(r);
             }
             let c = c as usize;
+            let text = cell_text(cell.get_value());
+            // A cell past the widest header taken (round 6, 5.6) is not read: on the header row
+            // a filled one refuses the file, on a later row it is left out.
+            if c >= MAX_COLUMNS {
+                if !state.headers_sent && !text.is_empty() {
+                    return Err("too_many_columns");
+                }
+                continue;
+            }
             if row_cells.len() <= c {
                 row_cells.resize(c + 1, String::new());
             }
-            row_cells[c] = cell_text(cell.get_value());
+            row_cells[c] = text;
         }
         if let Some(prev) = current {
             state.flush(prev, row_cells, tx)?;
@@ -685,10 +718,8 @@ mod files {
                 return Ok(());
             }
             if !self.headers_sent {
-                send(
-                    tx,
-                    Parsed::Headers(cells.into_iter().map(|c| c.trim().to_string()).collect()),
-                )?;
+                let h = cells.into_iter().map(|c| c.trim().to_string()).collect();
+                send(tx, Parsed::Headers(header_row(h)?))?;
                 self.headers_sent = true;
                 return Ok(());
             }
@@ -701,6 +732,74 @@ mod files {
                 send(tx, Parsed::Rows(std::mem::take(&mut self.chunk)))?;
             }
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn fixture(name: &str) -> PathBuf {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/sales")
+                .join(name)
+        }
+
+        /// What a reader sent: the header row and every row's cells, or its refusal.
+        fn read(
+            path: &FsPath,
+            kind: Kind,
+        ) -> Result<(Vec<String>, Vec<Vec<String>>), &'static str> {
+            let (tx, mut rx) = mpsc::channel(64);
+            let result = match kind {
+                Kind::Csv => read_csv(path, &tx),
+                Kind::Xlsx => read_xlsx(path, &tx),
+            };
+            drop(tx);
+            result?;
+            let (mut headers, mut rows) = (Vec::new(), Vec::new());
+            while let Ok(Ok(p)) = rx.try_recv() {
+                match p {
+                    Parsed::Headers(h) => headers = h,
+                    Parsed::Rows(r) => rows.extend(r.into_iter().map(|(_, c)| c)),
+                }
+            }
+            Ok((headers, rows))
+        }
+
+        /// A temporary CSV file.
+        fn csv(text: &str) -> TempFile {
+            let path = std::env::temp_dir().join(format!("xp-import-test-{}.csv", Uuid::now_v7()));
+            std::fs::write(&path, text).unwrap();
+            TempFile(path)
+        }
+
+        /// Round 6, 5.6: a stray cell in column XFD of a sheet is not read (the row stays a few
+        /// cells long), and a header row wider than 200 columns is refused.
+        #[test]
+        fn far_right_cells_are_not_read_and_wide_headers_refused() {
+            let (headers, rows) = read(&fixture("far_cell.xlsx"), Kind::Xlsx).unwrap();
+            assert_eq!(headers, ["KDM Name", "Contact No", "Email Id"]);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0][..3],
+                ["Far Cell", "+91 98765 00701", "far.cell@excel.example"]
+            );
+            assert!(rows[0].len() <= MAX_COLUMNS, "{} cells", rows[0].len());
+            assert_eq!(
+                read(&fixture("wide_header.xlsx"), Kind::Xlsx).err(),
+                Some("too_many_columns")
+            );
+
+            let names: Vec<String> = (0..=MAX_COLUMNS).map(|i| format!("Column {i}")).collect();
+            let wide = csv(&format!("{}\nAsha,1\n", names.join(",")));
+            assert_eq!(read(&wide.0, Kind::Csv).err(), Some("too_many_columns"));
+            // A long data row is cut at the widest header taken; empty header cells at the end
+            // are no columns.
+            let long = csv(&format!("Name,Phone,,,\nAsha,1{}\n", ",x".repeat(300)));
+            let (headers, rows) = read(&long.0, Kind::Csv).unwrap();
+            assert_eq!(headers, ["Name", "Phone"]);
+            assert_eq!(rows[0].len(), MAX_COLUMNS);
         }
     }
 }
@@ -731,7 +830,7 @@ fn file_stem(name: &str) -> String {
         (status = 202, body = ImportStaging, description = "An Apollo list, being read: ask GET /api/sales/imports/{token}/preview"),
         (status = 404, description = "not_found"),
         (status = 409, description = "apollo_not_set_up"),
-        (status = 422, description = "unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read")
+        (status = 422, description = "unsupported_file | file_too_large | too_many_rows | too_many_columns | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read")
     )
 )]
 async fn preview(
@@ -991,22 +1090,29 @@ async fn get_preview(
     let id = parse_uuid(&id)?;
     let uid = user.0.user_id;
     let now = state.clock.now();
-    let (job, read) = with_user(&state.db, uid, async |c| {
+    let (job, read, looked) = with_user(&state.db, uid, async |c| {
         let Some(job) = jobs::get(c, id).await? else {
-            return Ok::<_, sqlx::Error>((None, 0));
+            return Ok::<_, sqlx::Error>((None, 0, false));
         };
         // Someone is still waiting for it: the reading goes on (written at most every 15 s,
         // not on every ask).
-        if ApolloStage::of(&job).is_some_and(|s| s.staging)
-            && job.polled_at() < now - chrono::Duration::seconds(15)
-        {
+        let looked = ApolloStage::of(&job).is_some_and(|s| s.staging)
+            && job.polled_at() < now - chrono::Duration::seconds(15);
+        if looked {
             jobs::touch_polled(c, id, now).await?;
         }
         let read = stage::count(c, id).await?;
-        Ok((Some(job), read))
+        Ok((Some(job), read, looked))
     })
     .await?;
-    let job = job.ok_or(ApiError::NotFound)?;
+    let mut job = job.ok_or(ApiError::NotFound)?;
+    // As often as the ask is remembered: a reading whose job died (round 6, 5.3) says so instead
+    // of "still reading" for good.
+    if looked && fail_if_orphaned(&state, user.0.studio_id, id).await? {
+        job = with_user(&state.db, uid, async |c| jobs::get(c, id).await)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    }
     let stage = ApolloStage::of(&job).ok_or(ApiError::NotFound)?;
     if let Some(code) = stage.error.as_deref() {
         return Err(stage_error(code));

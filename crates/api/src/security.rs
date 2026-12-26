@@ -62,17 +62,26 @@ pub fn provider_post(path: &str) -> bool {
 /// A GET that writes (an audit entry, an allowance): the CSV history export and the
 /// personal-data export (gate S-5), and the three sales CSV exports, which audit every download
 /// (round 4, 9.5). A HEAD runs the same handler (axum answers it from the GET route and drops
-/// the body), so it writes too and gets the same guard (round 5, 9.3).
+/// the body), so it writes too and gets the same guard (round 5, 9.3). An Apollo list's preview
+/// remembers each ask, and fails a reading whose job died (round 6, 5.5).
 pub fn is_writing_get(method: &Method, path: &str) -> bool {
     (method == Method::GET || method == Method::HEAD)
         && ((path.starts_with("/api/projects/") && path.ends_with("/history/export.csv"))
             || (path.starts_with("/api/admin/people/") && path.ends_with("/data-export"))
+            || is_import_preview(path)
             || matches!(
                 path,
                 "/api/sales/people/export"
                     | "/api/sales/companies/export"
                     | "/api/sales/numbers.csv"
             ))
+}
+
+/// `/api/sales/imports/{token}/preview`: one segment between the two.
+fn is_import_preview(path: &str) -> bool {
+    path.strip_prefix("/api/sales/imports/")
+        .and_then(|rest| rest.strip_suffix("/preview"))
+        .is_some_and(|token| !token.is_empty() && !token.contains('/'))
 }
 
 /// Whether `Sec-Fetch-Site` says another site (or a sibling subdomain) started the request.
@@ -336,6 +345,21 @@ mod tests {
         }
         assert!(!is_writing_get(&Method::GET, "/api/sales/people"));
         assert!(!is_writing_get(&Method::GET, "/api/projects/x/history"));
+        // Round 6, 5.5: an Apollo list's preview remembers the ask.
+        assert!(is_writing_get(
+            &Method::GET,
+            "/api/sales/imports/0190a0b1-0000-7000-8000-000000000000/preview"
+        ));
+        assert!(is_writing_get(
+            &Method::HEAD,
+            "/api/sales/imports/t9/preview"
+        ));
+        assert!(!is_writing_get(&Method::GET, "/api/sales/imports//preview"));
+        assert!(!is_writing_get(
+            &Method::GET,
+            "/api/sales/imports/a/b/preview"
+        ));
+        assert!(!is_writing_get(&Method::GET, "/api/sales/imports/t9"));
         assert!(is_writing_get(
             &Method::HEAD,
             "/api/admin/people/x/data-export"

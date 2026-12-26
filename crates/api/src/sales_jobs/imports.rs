@@ -16,6 +16,11 @@
 //! `abandoned` (the person left the page), and a passing Apollo error carries on later from the
 //! page that failed (pages read before it are kept); only the same page failing
 //! [`MAX_PAGE_TRIES`] times in a row ends the reading.
+//!
+//! Round 6 (5.3): a reading whose job dies at the runner (a panic or the 5-minute cut on its last
+//! attempt) fails the preview there and then ([`FailIfDropped`]), and a poll that finds a
+//! reading with no job left queued or running fails it ([`fail_if_orphaned`]): never "still
+//! reading" for good.
 
 use std::time::{Duration, Instant};
 
@@ -418,7 +423,74 @@ pub async fn stage_apollo_pages(
 /// The code of a reading nobody asked after ([`ABANDONED_AFTER`]).
 pub const ABANDONED: &str = "abandoned";
 
-/// Mark the preview failed with `code` (it is then never ready; the purge clears it).
+/// The code a reading ends on when its job died without saying why (round 6, 5.3).
+pub const ORPHANED: &str = "apollo_unavailable";
+
+/// Fail the preview `job_id` when it still says "reading" but no `imports.apollo_stage` job is
+/// left queued or running for it (round 6, 5.3: the job died at the runner, or was lost). `true`
+/// when it was failed. The jobs are looked at first, then the preview, in one transaction: a run
+/// that finished meanwhile has written its stage before the runner closed the job, so a ready
+/// preview is never failed.
+pub async fn fail_if_orphaned(
+    state: &AppState,
+    studio: StudioId,
+    job_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    db::sales::with_system(&state.db, studio, async |c| {
+        if jobs::stage_job_pending(c, APOLLO_STAGE, job_id).await? {
+            return Ok(false);
+        }
+        let Some(mut stage) = jobs::get(c, job_id)
+            .await?
+            .as_ref()
+            .and_then(ApolloStage::of)
+            .filter(|s| s.staging)
+        else {
+            return Ok(false);
+        };
+        stage.staging = false;
+        stage.error = Some(ORPHANED.to_string());
+        write::set_apollo_stage(c, job_id, &serde_json::json!(stage)).await?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Armed on a reading's last attempt (round 6, 5.3): dropped while still armed (the run panicked,
+/// or the runner cut it off at 5 minutes and dropped its future), it fails the preview with
+/// [`ORPHANED`] on a task of its own, since no later attempt will.
+pub struct FailIfDropped {
+    armed: Option<(AppState, StudioId, Uuid)>,
+}
+
+impl FailIfDropped {
+    pub fn new(state: &AppState, studio: StudioId, job_id: Uuid) -> FailIfDropped {
+        FailIfDropped {
+            armed: Some((state.clone(), studio, job_id)),
+        }
+    }
+
+    /// The run ended on its own terms (it said on the preview what happened, or queued the next).
+    pub fn disarm(mut self) {
+        self.armed = None;
+    }
+}
+
+impl Drop for FailIfDropped {
+    fn drop(&mut self) {
+        let Some((state, studio, job_id)) = self.armed.take() else {
+            return;
+        };
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                let _ = fail_stage(&state, studio, job_id, ORPHANED).await;
+            });
+        }
+    }
+}
+
+/// Mark the preview failed with `code` while it is still being read (it is then never ready;
+/// the purge clears it). A preview that is ready, or failed already, keeps what it says.
 async fn fail_stage(
     state: &AppState,
     studio: StudioId,
@@ -430,6 +502,7 @@ async fn fail_stage(
             .await?
             .as_ref()
             .and_then(ApolloStage::of)
+            .filter(|s| s.staging)
         else {
             return Ok(());
         };
@@ -462,8 +535,12 @@ fn apollo_stage(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>>
             ..at
         };
         let last_try = ctx.attempt >= 4;
-        match stage_apollo_pages(&state, ctx.studio, job_id, &list_id, at, None, TIME_BUDGET).await
-        {
+        // The last attempt: if it never gets to the end (a panic, the 5-minute cut), the preview
+        // says so at once instead of "still reading" (round 6, 5.3).
+        let guard = last_try.then(|| FailIfDropped::new(&state, ctx.studio, job_id));
+        let result =
+            stage_apollo_pages(&state, ctx.studio, job_id, &list_id, at, None, TIME_BUDGET).await;
+        let outcome = match result {
             Ok(StageStep::More(next)) => {
                 let now = state.clock.now();
                 let mut payload = serde_json::json!(next);
@@ -496,7 +573,7 @@ fn apollo_stage(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>>
                     let mut payload = serde_json::json!(next);
                     payload["job_id"] = serde_json::json!(job_id);
                     payload["list_id"] = serde_json::json!(list_id);
-                    return db::sales::with_system(&state.db, ctx.studio, async |c| {
+                    db::sales::with_system(&state.db, ctx.studio, async |c| {
                         db::sales::jobs::enqueue(
                             c,
                             ctx.studio,
@@ -509,20 +586,25 @@ fn apollo_stage(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>>
                     })
                     .await
                     .map(|_| ())
-                    .map_err(|e| JobError::Retry(e.to_string()));
-                }
-                // Said on the preview, which the person is looking at: the job itself is done.
-                fail_stage(&state, ctx.studio, job_id, code)
-                    .await
                     .map_err(|e| JobError::Retry(e.to_string()))
-            }
-            Err(StageError::Db(e)) => {
-                if last_try {
-                    let _ = fail_stage(&state, ctx.studio, job_id, "apollo_unavailable").await;
-                    return Err(JobError::Dead(e.to_string()));
+                } else {
+                    // Said on the preview, which the person is looking at: the job itself is done.
+                    fail_stage(&state, ctx.studio, job_id, code)
+                        .await
+                        .map_err(|e| JobError::Retry(e.to_string()))
                 }
-                Err(JobError::Retry(e.to_string()))
             }
+            Err(StageError::Db(e)) if last_try => Err(JobError::Dead(e.to_string())),
+            Err(StageError::Db(e)) => Err(JobError::Retry(e.to_string())),
+        };
+        if let Some(guard) = guard {
+            // On the last attempt any failure is the end (no attempt follows): say it on the
+            // preview. A run that succeeded has said what it had to, or queued the next.
+            if outcome.is_err() {
+                let _ = fail_stage(&state, ctx.studio, job_id, ORPHANED).await;
+            }
+            guard.disarm();
         }
+        outcome
     })
 }
