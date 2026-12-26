@@ -1023,3 +1023,55 @@ async fn a_covered_call_back_comes_up_on_its_owners_clock(pool: PgPool) {
     assert_eq!(instant(&c["due_at"]), Some(ist(TUE, 21, 30)), "{c}");
     assert_eq!(instant(&c["listed_since"]), Some(ist(TUE, 21, 20)), "{c}");
 }
+
+/// Round 4 (priv #2): a lead who asked not to be contacted is on no Today, the owner's or a
+/// covering rep's, however due its next action; the others stay.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_do_not_contact_lead_is_on_no_today(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    person_with(&h, &w, a, "Still Due", "CB", "follow_up_on = '2026-12-07'").await;
+    person_with(
+        &h,
+        &w,
+        a,
+        "Asked Not To",
+        "CB",
+        "follow_up_on = '2026-12-07', do_not_contact = true",
+    )
+    .await;
+    person_with(
+        &h,
+        &w,
+        a,
+        "Retry Opted Out",
+        "NR",
+        "next_try_at = '2026-12-08 09:00+05:30', tries = 1, do_not_contact = true",
+    )
+    .await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(names(&body, "due"), ["Still Due"], "{body}");
+    assert!(names(&body, "retry").is_empty(), "{body}");
+
+    // Covering for Ravi, Rina does not get the lead either.
+    let (status, r) = send(
+        &h,
+        Method::POST,
+        "/api/sales/cover",
+        w.lead,
+        Some(json!({
+            "covered_rep": w.rep_a,
+            "covering_rep": w.rep_b,
+            "from_on": "2026-12-08",
+            "to_on": "2026-12-08"
+        })),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {r}");
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(names(&body, "due"), ["Still Due"], "{body}");
+}

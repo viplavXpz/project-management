@@ -119,6 +119,7 @@ struct Row {
     tries: i32,
     next_try_at: Option<DateTime<Utc>>,
     parked_at: Option<DateTime<Utc>>,
+    reshuffled_at: Option<DateTime<Utc>>,
     list_id: Option<Uuid>,
     owner_id: Option<Uuid>,
     /// The client's email is missing (`app.sales_email_missing`).
@@ -128,8 +129,9 @@ struct Row {
 async fn load_rows(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Row>, sqlx::Error> {
     sqlx::query_as(
         "select id, status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
-                meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, list_id, \
-                owner_id, app.sales_email_missing(email, email_bounced) as email_missing \
+                meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, \
+                reshuffled_at, list_id, owner_id, \
+                app.sales_email_missing(email, email_bounced) as email_missing \
          from app.sales_people where id = any($1) order by id for update",
     )
     .bind(ids)
@@ -166,6 +168,19 @@ struct FollowUpState {
     /// before 0141.
     #[serde(default)]
     retry: Option<(i32, Option<DateTime<Utc>>)>,
+    /// When the lead was parked (none: it was not), put back by Undo: a new date unparks it
+    /// (data #4, round 4). Absent (`None`) in an undo saved before round 4, which leaves it.
+    #[serde(default, deserialize_with = "present")]
+    parked: Option<Option<DateTime<Utc>>>,
+}
+
+/// A field that is there, `null` included, is `Some` (absent is the default, `None`).
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,6 +191,22 @@ struct ListState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct OwnerState {
     owner_id: Option<Uuid>,
+    /// A parked lead's retry, which the move cleared (sdr #4, round 4), put back by Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parked: Option<ParkedState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ParkedState {
+    tries: i32,
+    next_try_at: Option<DateTime<Utc>>,
+    parked_at: DateTime<Utc>,
+    reshuffled_at: Option<DateTime<Utc>>,
+}
+
+/// Is `r` a parked lead a move hands to its new rep afresh ([`people::unpark_moved`])?
+fn parked_open(r: &Row) -> bool {
+    r.parked_at.is_some() && r.lane != "closed"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -423,12 +454,22 @@ pub async fn apply(
                     on: r.follow_up_on,
                     time: r.follow_up_time,
                     retry: Some((r.tries, r.next_try_at)),
+                    parked: Some(r.parked_at),
                 });
             }
             Change::List(_) => p.list = Some(ListState { list_id: r.list_id }),
             Change::Owner(_) => {
                 p.owner = Some(OwnerState {
                     owner_id: r.owner_id,
+                    parked: match r.parked_at {
+                        Some(parked_at) if parked_open(r) => Some(ParkedState {
+                            tries: r.tries,
+                            next_try_at: r.next_try_at,
+                            parked_at,
+                            reshuffled_at: r.reshuffled_at,
+                        }),
+                        _ => None,
+                    },
                 })
             }
         }
@@ -496,6 +537,15 @@ pub async fn apply(
     }
     if written.is_empty() {
         return Ok(outcome);
+    }
+    // A parked lead given to another rep starts again with them (sdr #4, round 4).
+    if let Change::Owner(_) = change {
+        let parked: Vec<Uuid> = todo
+            .iter()
+            .filter(|r| parked_open(r) && written.contains(&r.id))
+            .map(|r| r.id)
+            .collect();
+        people::unpark_moved(conn, &parked, now).await?;
     }
 
     // Keep the times after, so Undo can tell whether a row changed again.
@@ -661,6 +711,20 @@ pub async fn undo(
                         now,
                     )
                     .await?;
+                    // Parked again with its old rep, as it was.
+                    if let Some(k) = &o.parked {
+                        sqlx::query(
+                            "update app.sales_people set tries = $2, next_try_at = $3, \
+                               parked_at = $4, reshuffled_at = $5 where id = $1",
+                        )
+                        .bind(p.id)
+                        .bind(k.tries)
+                        .bind(k.next_try_at)
+                        .bind(k.parked_at)
+                        .bind(k.reshuffled_at)
+                        .execute(&mut *conn)
+                        .await?;
+                    }
                 }
             }
             // The rows that were asked for, not their company's other people.
@@ -677,6 +741,9 @@ pub async fn undo(
                     .fetch_optional(&mut *conn)
                     .await?;
                     let Some(current) = current else { continue };
+                    // No retry and not parked at a status that counts no tries (data #6).
+                    let (next_try_at, parked_at) =
+                        people::retry_fits(&s.status, &s.lane, s.next_try_at, s.parked_at);
                     sqlx::query(
                         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
                            follow_up_time = $5, meeting_at = $6, meeting_remarks = $7, \
@@ -693,8 +760,8 @@ pub async fn undo(
                     .bind(&s.meeting_remarks)
                     .bind(&s.lost_reason)
                     .bind(s.tries)
-                    .bind(s.next_try_at)
-                    .bind(s.parked_at)
+                    .bind(next_try_at)
+                    .bind(parked_at)
                     .bind(now)
                     .bind(&s.follow_up_action)
                     .bind(&s.waiting_for)
@@ -737,15 +804,24 @@ pub async fn undo(
                     restored += 1;
                 } else if let Some(f) = &p.follow_up {
                     write::set_follow_up(conn, actor.user, person, f.on, f.time, now).await?;
-                    // The retry the date had cancelled comes back with the old date.
+                    // The retry the date had cancelled comes back with the old date, and a lead
+                    // the date unparked is parked again (data #4, round 4); only where the lead
+                    // may have them (SA1-SA3).
                     if let Some((tries, next)) = f.retry {
+                        let fits = fits_retry(conn, p.id).await?;
                         sqlx::query(
-                            "update app.sales_people set tries = $2, next_try_at = $3 \
+                            "update app.sales_people set tries = $2, \
+                               next_try_at = case when $5 then $3 end, \
+                               parked_at = case when not $5 then null \
+                                                when $6 then $4 else parked_at end \
                              where id = $1",
                         )
                         .bind(p.id)
                         .bind(tries)
                         .bind(next)
+                        .bind(f.parked.flatten())
+                        .bind(fits)
+                        .bind(f.parked.is_some())
                         .execute(&mut *conn)
                         .await?;
                     }
@@ -776,6 +852,16 @@ pub async fn undo(
     )
     .await?;
     Ok(restored)
+}
+
+/// May the lead `id` have a retry and be parked now (its status counts tries, it is open)?
+async fn fits_retry(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("select status, lane from app.sales_people where id = $1")
+            .bind(id)
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.is_some_and(|(status, lane)| people::may_retry(&status, &lane)))
 }
 
 /// Delete the bulk edits whose day is over (the sales jobs' hourly purge, which runs with no

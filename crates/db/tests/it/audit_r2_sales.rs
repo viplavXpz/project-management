@@ -497,6 +497,9 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
     let twice = person(&mut c, asha, "Moved Twice", "CB").await;
     let by_person = person(&mut c, w.rep_b, "Moved By A Person", "DC").await;
     let worked = person(&mut c, w.rep_b, "Worked By Rina", "DC").await;
+    let on_whatsapp = person(&mut c, w.rep_b, "On WhatsApp With Rina", "DC").await;
+    let by_email = person(&mut c, w.rep_b, "Emailed By Rina", "MB").await;
+    let not_contactable = person(&mut c, w.rep_a, "Not Contactable", "NC").await;
     let retrying = person(&mut c, w.rep_a, "Old Retry", "CB").await;
     let emptied = person(&mut c, w.rep_a, "Number Taken Away", "NNF").await;
     let after_call = person(&mut c, w.rep_a, "Closed After A Call", "NNF").await;
@@ -620,6 +623,30 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
         json!({ "from": "DC", "to": "DC", "connected": true }),
     )
     .await;
+    // Qualified at the move, and Rina has been in a WhatsApp conversation or emailed since:
+    // that is work too (data #10, round 4), so both stay.
+    for (p, kind) in [(on_whatsapp, "whatsapp"), (by_email, "email")] {
+        entry(&pool, fx.id, p, Some(w.rep_a), before, "status", qual("DC")).await;
+        moved_by_rule(&pool, fx.id, p, w.rep_a, w.rep_b, None, t0).await;
+        entry(
+            &pool,
+            fx.id,
+            p,
+            Some(w.rep_b),
+            later,
+            kind,
+            json!({ "direction": "out" }),
+        )
+        .await;
+    }
+    // Part 6: a lead at Not contactable while the status was still open, parked with a retry.
+    exec(
+        &pool,
+        "update app.sales_people set tries = 5, parked_at = '2026-12-18 10:00+05:30', \
+           next_try_at = '2026-12-19 09:00+05:30' where id = $1",
+        not_contactable,
+    )
+    .await;
     // Part 3: a call-back with the old wrap-up's retry, never parked.
     exec(
         &pool,
@@ -693,6 +720,12 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
     );
     assert_eq!(owner(by_person).await, Some(w.rep_b.as_uuid()));
     assert_eq!(owner(worked).await, Some(w.rep_b.as_uuid()));
+    assert_eq!(
+        owner(on_whatsapp).await,
+        Some(w.rep_b.as_uuid()),
+        "on WhatsApp"
+    );
+    assert_eq!(owner(by_email).await, Some(w.rep_b.as_uuid()), "emailed");
     let moved_back: Vec<Uuid> = sqlx::query_scalar(
         "select person_id from app.sales_timeline where kind = 'owner' \
            and data ->> 'reason' = 'moved_back' order by person_id",
@@ -725,5 +758,31 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
     assert!(marked(emptied_close).await);
     assert!(!marked(call_close).await, "a close after a call");
     assert!(!marked(system_close).await, "a close nobody made by hand");
+
+    // Part 6: Not contactable is closed, and so is the lead at it: off Today, not parked, no
+    // retry, with no history entry.
+    let nc_lane: String = sqlx::query_scalar(
+        "select lane from app.sales_statuses where studio_id = $1 and code = 'NC'",
+    )
+    .bind(studio)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(nc_lane, "closed");
+    let nc: (String, bool, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select lane, parked_at is not null, next_try_at from app.sales_people where id = $1",
+    )
+    .bind(not_contactable.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(nc, ("closed".to_string(), false, None));
+    let nc_entries: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_timeline where person_id = $1")
+            .bind(not_contactable.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(nc_entries, 0);
     pool.close().await;
 }

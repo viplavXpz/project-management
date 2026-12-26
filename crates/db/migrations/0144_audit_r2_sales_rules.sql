@@ -20,8 +20,9 @@
 --    Nothing would ever move it on: the reshuffle now refuses a qualified lead.
 -- 4. Qualified leads the old rule moved to another SDR (B2, the owner, 24 Dec: back
 --    automatically): a lead that was qualified when the rule moved it, is open and still with the
---    rep the rule moved it to, and that rep has not worked since (no status or call entry of
---    theirs after the move), goes back to the rep it was moved from, when that rep is still an
+--    rep the rule moved it to, and that rep has not worked since (no status, call, WhatsApp or
+--    email entry of theirs after the move: a live WhatsApp conversation is work, data #10, round
+--    4), goes back to the rep it was moved from, when that rep is still an
 --    active SDR of the lead's market; with an Owner entry on its history and an audit entry
 --    (`sales.owner_changed`, reason `moved_back`). A lead moved while nobody had reached it, and
 --    qualified by the new rep since, stays with the new rep (data #1, round 3). Only the rule's
@@ -32,6 +33,10 @@
 --    no-mobile close made by a person, the only entry on the lead at that instant (a close after a
 --    call, a status change, a bulk change or its Undo shares its instant with that entry), on a
 --    lead a rep has taken a number from. Idempotent.
+-- 6. Not contactable is a closed status (the owner's rule), but 0132's seed made it open, and no
+--    migration closed it (round 4, item 2.7): the NC status is closed, and every lead at NC is
+--    closed, with no retry and not parked, as a status change to a closed status leaves it. No
+--    history entry: nobody changed the lead. Changes nothing where NC is closed already.
 
 set local lock_timeout = '3s';
 
@@ -146,9 +151,11 @@ back as (
                       and t.at <= m.moved_at
                     order by t.at desc, t.id desc limit 1), 'UNKNOWN')
           <> all (array['UNKNOWN', 'FU', 'NR', 'NC'])
-      -- The rep it was moved to has not worked it since.
+      -- The rep it was moved to has not worked it since (deploy/sql/reshuffled-and-worked.sql
+      -- counts the same work).
       and not exists (select 1 from app.sales_timeline t
-                      where t.person_id = m.person_id and t.kind in ('status', 'call')
+                      where t.person_id = m.person_id
+                        and t.kind in ('status', 'call', 'whatsapp', 'email')
                         and t.actor_id = m.moved_to and t.at > m.moved_at)
       -- The rep it goes back to is still an SDR (a sales grant that may use sales), of the
       -- lead's market.
@@ -203,3 +210,15 @@ update app.sales_timeline t
                where p.id = t.person_id and cardinality(p.hand_removed_phones) > 0)
    and not exists (select 1 from app.sales_timeline o
                    where o.person_id = t.person_id and o.at = t.at and o.id <> t.id);
+
+------------------------------------------------------------------------------------------
+-- 6. Not contactable is closed
+------------------------------------------------------------------------------------------
+update app.sales_statuses set lane = 'closed' where code = 'NC' and lane <> 'closed';
+
+update app.sales_people p
+   set lane = 'closed', next_try_at = null, parked_at = null
+  from app.sales_statuses s
+ where s.studio_id = p.studio_id and s.code = p.status
+   and p.status = 'NC' and s.lane = 'closed'
+   and (p.lane <> 'closed' or p.next_try_at is not null or p.parked_at is not null);

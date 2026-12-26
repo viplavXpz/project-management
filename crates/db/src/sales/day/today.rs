@@ -206,7 +206,10 @@ with base as (
            coalesce(p.needs_email_last_at, p.needs_email_at) as mail_at,
            p.needs_preview, false as covered
     from app.sales_people p
+    -- A do-not-contact lead is on no one's Today (priv #2, round 4); its replies still reach the
+    -- Inbox.
     where p.studio_id = $1 and p.owner_id = $2 and p.lane <> 'closed' and p.parked_at is null
+      and not p.do_not_contact
     union all
     select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
            p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
@@ -217,6 +220,7 @@ with base as (
            p.needs_preview, true as covered
     from app.sales_people p
     where p.id in (select app.sales_cover_person_ids($2)) and p.owner_id is distinct from $2
+      and not p.do_not_contact
 ),
 sectioned as (
     select b.*, l.priority as list_priority,

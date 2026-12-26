@@ -632,3 +632,77 @@ async fn the_numbers_say_when_the_data_starts_for_the_caller_or_the_rep_asked(po
     .await;
     assert!(b["first_call_on"].is_null());
 }
+
+/// Round 4 (data #1): a status saved again at the same status (a Book press on a lead at MS, a new
+/// DC date, a closed lead's reason changed) is no new meeting, discovery call or "not going
+/// ahead". Team numbers agree with the board and My numbers.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_saved_again_counts_once_in_team_numbers_the_board_and_my_numbers(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let met = fx::person(&mut c, co, "Met", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    let done = fx::person(&mut c, co, "Done", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    let lost = fx::person(&mut c, co, "Lost", "CB", Some("+919800000003"))
+        .await
+        .unwrap();
+    drop(c);
+    // The harness clock is 1 Dec 09:00 UTC: every change is today, for the board too.
+    status(&h, w.rep_a, met, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, met, "MS", None, at(1, 5, 30)).await;
+    status(&h, w.rep_a, done, "DC", None, at(1, 6, 0)).await;
+    status(&h, w.rep_a, done, "DC", None, at(1, 6, 30)).await;
+    status(&h, w.rep_a, lost, "NI", Some("Budget"), at(1, 7, 0)).await;
+    status(&h, w.rep_a, lost, "NI", Some("Timing"), at(1, 7, 30)).await;
+    // The re-save writes no reason on its history entry.
+    let reasons: Vec<Option<String>> = sqlx::query_scalar(
+        "select data ->> 'lost_reason' from app.sales_timeline \
+         where person_id = $1 and kind = 'status' order by at",
+    )
+    .bind(lost.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(reasons, [Some("Budget".to_string()), None]);
+
+    let (st, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let t = &b["totals"];
+    assert_eq!(
+        (&t["meetings"], &t["discovery_done"], &t["not_going_ahead"]),
+        (&json!(1), &json!(1), &json!(1)),
+        "{b}"
+    );
+    assert_eq!(b["reasons"], json!([{ "reason": "Budget", "count": 1 }]));
+    // The board's meetings this week.
+    let (st, board) = get(&h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["meetings_week"], 1, "{board}");
+    // My numbers.
+    let (st, m) = get(
+        &h,
+        w.rep_a,
+        "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let r = &m["period"]["results"];
+    assert_eq!(
+        (&r["meetings_booked"], &r["discovery_done"]),
+        (&json!(1), &json!(1)),
+        "{m}"
+    );
+}

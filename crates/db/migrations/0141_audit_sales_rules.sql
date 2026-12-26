@@ -13,11 +13,18 @@
 --    0133 (sales_rep_results), each with only the marked lines added.
 -- 4. A rep's calls made through the portal, for My numbers' "via portal" against "logged by hand"
 --    (D11).
+--
+-- Round 4 (data #1): team numbers count a status entry only when the status changed, as the board
+-- and `sales_rep_results` do: a re-save at MS or DC (a Book press on a lead at MS, a new DC date
+-- in the table) is no second meeting or discovery call. Locks are waited for at most 3 s, so a
+-- slow reader cannot stall the site behind this migration. Re-runnable.
+
+set local lock_timeout = '3s';
 
 ------------------------------------------------------------------------------------------
 -- 1. Counted calls
 ------------------------------------------------------------------------------------------
-alter table app.sales_calls add column counted boolean not null default true;
+alter table app.sales_calls add column if not exists counted boolean not null default true;
 
 ------------------------------------------------------------------------------------------
 -- 2. Bulk entries before this release: a bulk status change wrote, in one transaction, its
@@ -36,7 +43,8 @@ update app.sales_timeline t
    and not (t.data ? 'bulk');
 
 ------------------------------------------------------------------------------------------
--- 3. The numbers (only `and c.counted` and the `bulk` / `undo_of` lines are new)
+-- 3. The numbers (only `and c.counted`, the `bulk` / `undo_of` lines and, round 4, a status
+-- entry's `from` / `to` check are new)
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
                                        p_market text)
@@ -103,7 +111,8 @@ as $$
         left join app.company_sales cs on cs.company_id = p.company_id
         left join zones z on z.rep_id = coalesce(t.actor_id, p.owner_id)
         where t.studio_id = $1
-          and (t.kind in ('status', 'onboarded')
+          and ((t.kind = 'status' and (t.data ->> 'from') is distinct from (t.data ->> 'to'))
+               or t.kind = 'onboarded'
                or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC')
                    and (t.data ->> 'from') is distinct from (t.data ->> 'to'))
                or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
@@ -181,7 +190,7 @@ as $$
     join app.sales_people p on p.id = t.person_id
     left join zones z on z.rep_id = coalesce(t.actor_id, p.owner_id)
     where t.studio_id = $1
-      and (t.kind = 'status'
+      and ((t.kind = 'status' and (t.data ->> 'from') is distinct from (t.data ->> 'to'))
            or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
       and coalesce(t.data ->> 'lost_reason', '') <> ''
       and not (t.data ? 'rule')
@@ -277,7 +286,7 @@ $$;
 -- 4. A rep's outgoing calls through the portal on their dates p_from..p_to (D11). The rest of
 -- My numbers' calls were logged by hand.
 ------------------------------------------------------------------------------------------
-create function app.sales_rep_portal_calls(p_studio uuid, p_rep uuid, p_from date, p_to date)
+create or replace function app.sales_rep_portal_calls(p_studio uuid, p_rep uuid, p_from date, p_to date)
 returns bigint
 language sql stable security definer
 set search_path = app, pg_temp
