@@ -20,6 +20,10 @@
  * them, and Book never sends the lead's stored ones (8.3); Save and book on a lead in India, and
  * the night-hour question on one far away (8.13, tc #17).
  *
+ * Round 6, area 8: the lines are pinned by `data-line`, not by their sentences (tc #14); a closed
+ * lead nobody reached says it reopens at No response; "attempt N" only on a miss that is a try
+ * (8.4); "Didn't call" beside Save (8.5); the bulk Next action panel (8.3).
+ *
  * Calls are "Call from my phone" (no dialler in a test browser); nothing leaves this machine.
  *
  * From web/:  npx playwright test sales-outcome-r3
@@ -85,7 +89,8 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	await expect(sheet.getByTestId('wrapup-save')).toHaveAttribute('aria-disabled', 'true');
 
 	await sheet.getByTestId('toggle-no-answer').click();
-	await expect(sheet.getByTestId('no-answer-line')).toHaveText('Set to No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.');
+	await expect(sheet.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'untouched-retry');
+	await expect(sheet.getByTestId('no-answer-line')).toContainText('Set to No response');
 	// The three other ways on share one row (ui #74).
 	const tops = await Promise.all(['call-again', 'whatsapp-instead', 'call-back-on'].map(async (id) => Math.round((await sheet.getByTestId(id).boundingBox())!.y)));
 	expect(new Set(tops).size, `one row: ${tops}`).toBe(1);
@@ -97,9 +102,8 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	// Round 4, 3.4: the last try still moves the lead on (B9), so the line no longer promises the day.
 	// Round 5, 8.2: a new lead is set to No response (not "stays"), and the last try parks it or
 	// moves it on the first time.
-	await expect(sheet.getByTestId('no-answer-line')).toHaveText(
-		'Set to No response, back on that day. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.'
-	);
+	await expect(sheet.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'untouched-day');
+	await expect(sheet.getByTestId('no-answer-line')).toContainText('Set to No response');
 	await sheet.getByTestId('wrapup-save').click();
 	await expect(sheet).toHaveCount(0);
 	const after = await lead(page, p.id);
@@ -121,7 +125,7 @@ test('closing Call back on… drops the day picked in it: Save saves the plain m
 	// Closed again: the day goes with it, and the line says the plain miss.
 	await card.getByTestId('call-back-on').click();
 	await expect(card.getByTestId('callback')).toHaveCount(0);
-	await expect(card.getByTestId('no-answer-line')).toHaveText('Set to No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.');
+	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'untouched-retry');
 	// Opened again, nothing is picked.
 	await card.getByTestId('call-back-on').click();
 	await expect(card.getByTestId('callback').getByTestId('chip-Tomorrow')).toHaveAttribute('aria-pressed', 'false');
@@ -176,11 +180,14 @@ test('on a qualified lead a miss counts no try, and the laptop shows the dialled
 	// Grouped to read (ui #72): "+91 98765 01234", not "+919876501234".
 	await expect(form(page).getByTestId('dialled-number')).toHaveText(/^\+\d{1,3}( \d{2,6})+$/);
 	await form(page).getByTestId('toggle-no-answer').click();
-	await expect(form(page).getByTestId('no-answer-line')).toHaveText('The status stays as it is. No try is counted.');
+	await expect(form(page).getByTestId('no-answer-line')).toHaveAttribute('data-line', 'qualified-stays');
+	// No try is counted, so the heading names no attempt (round 6, 8.4).
+	await expect(form(page).getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
 	await form(page).getByTestId('call-back-on').click();
 	await form(page).getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// Round 4, 3.4 (with area 1's 1.2): a miss never changes a qualified lead's status.
-	await expect(form(page).getByTestId('no-answer-line')).toHaveText('Stays at Discovery call done. You call back on that day. No try is counted.');
+	await expect(form(page).getByTestId('no-answer-line')).toHaveAttribute('data-line', 'qualified-day');
+	await expect(form(page).getByTestId('no-answer-line')).toContainText('Discovery call done');
 	// Saved (tc #8): no try, and the day is the lead's next action. The status the server keeps is
 	// area 1's rule, tested in the API's own tests.
 	await form(page).getByTestId('wrapup-save').click();
@@ -373,17 +380,21 @@ test('on a closed lead a miss counts no try, and Call back on… says it reopens
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'LO' } });
 	expect(set.ok(), await set.text()).toBeTruthy();
+	// The page's clock at noon in India today (tc #15): "Tomorrow" is istDay(1) even when the run
+	// is near midnight.
+	await page.clock.install({ time: new Date(`${istDay(0)}T12:00:00+05:30`) });
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await openLead(page, p.id);
 	await page.getByTestId('call-main').click();
 	const card = form(page);
 	await card.getByTestId('toggle-no-answer').click();
-	await expect(card.getByTestId('no-answer-line')).toHaveText('The status stays as it is. No try is counted.');
+	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'closed-stays');
+	await expect(card.getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
 	await card.getByTestId('call-back-on').click();
 	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// The server reopens a closed lead as Call back on that day (its rule, kept): the line says so,
 	// not "Stays at Left org".
-	await expect(card.getByTestId('no-answer-line')).toHaveText('Reopens as Call back on that day. No try is counted.');
+	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'closed-to-cb');
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
 	const after = await lead(page, p.id);
@@ -479,4 +490,51 @@ test('a night hour for the lead asks once more before Book (round 5, 8.13)', asy
 	await book.getByRole('button', { name: 'Cancel' }).click();
 	await expect(book).toHaveCount(0);
 	expect(sent).toHaveLength(0);
+});
+
+test('a closed lead nobody reached reopens at No response with the day, and no attempt is named (round 6, 8.4)', async ({ page }) => {
+	const p = mine()[2];
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'NC' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.clock.install({ time: new Date(`${istDay(0)}T12:00:00+05:30`) });
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await openLead(page, p.id);
+	await page.getByTestId('call-main').click();
+	const card = form(page);
+	await card.getByTestId('toggle-no-answer').click();
+	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'closed-stays');
+	await expect(card.getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
+	await card.getByTestId('call-back-on').click();
+	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
+	// Area 1's 1.1 (B9 for a lead nobody reached): No response with the day, not Call back. The
+	// server's half is tested in the API's own tests.
+	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'closed-to-nr');
+	await expect(card.getByTestId('no-answer-line')).toContainText('No response');
+	// "Didn't call" sits beside Save, not alone under the three other ways on (8.5).
+	const save = (await card.getByTestId('wrapup-save').boundingBox())!;
+	const didnt = (await card.getByTestId('didnt-call').boundingBox())!;
+	expect(Math.abs(save.y + save.height / 2 - (didnt.y + didnt.height / 2))).toBeLessThan(2);
+	// "Call back on…" is one run of words: no flex gaps inside it (8.5).
+	await expect(card.getByTestId('call-back-on')).toHaveText('Call back on…');
+});
+
+test('a second miss in the same half-day names no attempt; the first names attempt 1 (round 6, 8.4)', async ({ page }) => {
+	const p = mine()[0];
+	await signInAs(page, f.rep_a.email);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await openLead(page, p.id);
+	await page.getByTestId('call-main').click();
+	const card = form(page);
+	await card.getByTestId('toggle-no-answer').click();
+	await expect(card.getByRole('heading', { level: 2 }).first()).toContainText('attempt 1');
+	await card.getByTestId('wrapup-save').click();
+	await expect(card).toHaveCount(0);
+	expect((await lead(page, p.id)).tries).toBe(1);
+	// Rung again at once: the miss would not count (D11), so the heading names no attempt 2.
+	await openLead(page, p.id);
+	await page.getByTestId('call-main').click();
+	await form(page).getByTestId('toggle-no-answer').click();
+	await expect(form(page).getByTestId('no-answer-line')).toHaveAttribute('data-line', 'untouched-retry');
+	await expect(form(page).getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
 });

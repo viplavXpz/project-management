@@ -46,9 +46,11 @@ test.describe('the sales lead, at a desk', () => {
 		await open(page, f.lead.email);
 		await expect(page.getByRole('grid', { name: 'Leads' })).toBeVisible();
 		// UX 2.1: the rep responsible for a lead is its "Rep" (was "Owner").
-		for (const label of ['Name', 'Company', 'Job title', 'Status', 'Next action', 'Last note', 'Rep']) {
+		for (const label of ['Name', 'Company', 'Status', 'Next action', 'Last note', 'Rep']) {
 			await expect(page.getByRole('columnheader', { name: new RegExp(label) }).first()).toBeVisible();
 		}
+		// B21 (owner, 27 Dec): Job title is not a default column of the manager's table.
+		await expect(page.getByRole('columnheader', { name: /Job title/ })).toHaveCount(0);
 		await expect(page.getByTestId('page-meta')).toContainText('leads');
 		// At 1440 px the open sidebar and the page's padding leave about 1,125 px (the 1,600 px width is tested at 1920 below).
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);
@@ -283,7 +285,7 @@ test.describe('the sales lead, at a desk', () => {
 		const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download these rows (CSV)' }).click()]);
 		expect(download.suggestedFilename()).toMatch(/^sales-people-\d{8}\.csv$/);
 		const header = readFileSync((await download.path())!, 'utf8').split(/\r?\n/)[0];
-		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Next action,Last note,Rep');
+		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Status,Next action,Last note,Rep');
 	});
 
 	test('no accessibility violations', async ({ page }) => {

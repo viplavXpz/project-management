@@ -590,8 +590,10 @@
 {/snippet}
 
 {#snippet toolbar()}
-	<!-- The search first, as on Companies (UI round 2, small no. 48). -->
-	<label class="search">
+	<!-- The search first, as on Companies (UI round 2, small no. 48). While nothing matches, the
+	     empty state's "Clear search" is the one way to empty it: the box's own × goes (round 6, 8.8:
+	     the two did the same thing side by side). -->
+	<label class="search" class:nomatch={rows.ready && rows.items.length === 0 && !!q.trim() && view.filters.length === 0}>
 		<span class="sr-only">Search leads</span>
 		<!-- Short on a phone, where the box shares its row with the menu (round 5, 8.12: "…numbe"). -->
 		<input type="search" class="input" placeholder={viewport.phone ? 'Search leads' : 'Name, company, email, number'} maxlength="100" bind:value={qText} bind:this={searchBox} oninput={typing} data-testid="people-search" />
@@ -664,6 +666,9 @@
 	}
 	.search input {
 		width: 100%;
+	}
+	.nomatch input::-webkit-search-cancel-button {
+		display: none;
 	}
 	/* A phone (UI round 2, no. 12): the search has the first row (the table puts it there), View,
 	   Filters, Sort and Select the next; "Booked by me" is in the Filters panel (round 3, ui no. 1). */

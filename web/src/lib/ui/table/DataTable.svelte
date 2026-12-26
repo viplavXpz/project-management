@@ -219,7 +219,21 @@
 		});
 		return () => (gone = true);
 	});
-	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headerMin(c.label, measure)) })));
+	// A finger has no hover (round 6, 8.7): a tight heading's menu shows only on hover or focus, so
+	// on a touch tablet it could not be tapped. Without hover every heading's least width holds its
+	// label and its menu side by side (and the sort arrow on the sorted one), so none is tight.
+	let noHover = $state(false);
+	$effect(() => {
+		const mq = window.matchMedia('(hover: none)');
+		noHover = mq.matches;
+		const on = () => (noHover = mq.matches);
+		mq.addEventListener('change', on);
+		return () => mq.removeEventListener('change', on);
+	});
+	const MENU_ROOM = 32;
+	const SORT_ROOM = 20;
+	const headMin = (label: string, id: string) => headerMin(label, measure) + (noHover ? MENU_ROOM + (view.sort?.column === id ? SORT_ROOM : 0) : 0);
+	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headMin(c.label, c.id)) })));
 	let live = $state<Record<string, number>>({});
 	const baseWidths = $derived(widthsOf(view, columns));
 	const order = $derived(shownIds(columns, view.columns.map((c) => c.id)));
@@ -294,9 +308,9 @@
 				const fits = set.has(s.def.id) || !contentMin || rows.items.length === 0 ? undefined : contentMin(s.def.id, rows.items, measure);
 				const min =
 					fits !== undefined
-						? Math.max(fits, headerMin(s.def.label, measure))
+						? Math.max(fits, headMin(s.def.label, s.def.id))
 						: empty
-							? Math.min(s.def.minWidth, headerMin(s.def.label, measure))
+							? Math.min(s.def.minWidth, headMin(s.def.label, s.def.id))
 							: s.def.minWidth;
 				return { kind: s.def.kind, width: empty ? min : s.width, minWidth: min, set: set.has(s.def.id), grow: s.def.grow };
 			}),
@@ -661,7 +675,7 @@
 	// is put on the heading's own element, which HeadCell draws.
 	let headrow = $state<HTMLElement>();
 	const tightIds = $derived(
-		new Set(shown.filter((s) => s.width < headerMin(s.def.label, measure) + 32 + (sort?.column === s.def.id ? 20 : 0)).map((s) => s.def.id))
+		new Set(noHover ? [] : shown.filter((s) => s.width < headerMin(s.def.label, measure) + MENU_ROOM + (sort?.column === s.def.id ? SORT_ROOM : 0)).map((s) => s.def.id))
 	);
 	$effect(() => {
 		const ids = tightIds;
@@ -790,19 +804,23 @@
 				>
 			</div>
 		{/if}
-		<ul class="phone" class:picking aria-label={label} data-testid="phone-rows">
-			{#each rows.items as row (row.id)}
-				<li class="prow" class:picked={picking && picked.has(row.id)}>
-					{#if picking}
-						<label class="ptick"><input type="checkbox" aria-label={`Select ${textOf(columns[0], row)}`} checked={picked.has(row.id)} onchange={() => toggleRow(row.id)} data-testid="pick-row" /></label>
-					{/if}
-					<div class="pbody">
-						{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
-					</div>
-				</li>
-			{/each}
-		</ul>
-		<div bind:this={sentinel} class="sentinel"></div>
+		<!-- Only with rows: an empty list and its sentinel were two more gaps of the grid, so "Nobody
+		     matches" stood 80 px under the toolbar on a phone, 48 on a desk (round 6, 8.8). -->
+		{#if rows.items.length > 0}
+			<ul class="phone" class:picking aria-label={label} data-testid="phone-rows">
+				{#each rows.items as row (row.id)}
+					<li class="prow" class:picked={picking && picked.has(row.id)}>
+						{#if picking}
+							<label class="ptick"><input type="checkbox" aria-label={`Select ${textOf(columns[0], row)}`} checked={picked.has(row.id)} onchange={() => toggleRow(row.id)} data-testid="pick-row" /></label>
+						{/if}
+						<div class="pbody">
+							{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
+						</div>
+					</li>
+				{/each}
+			</ul>
+			<div bind:this={sentinel} class="sentinel"></div>
+		{/if}
 	{:else if rows.items.length > 0}
 		<span id={keysId} class="sr-only">{editable ? `Arrows move. Enter edits the cell, or opens the ${rowNoun} when the cell cannot be edited. Ctrl+Enter opens the ${rowNoun}. Space ticks the row.` : `Arrows move. Enter or Ctrl+Enter opens the ${rowNoun}. Space ticks the row.`}{hasAct ? ` Shift+Enter presses the ${rowNoun}'s button.` : ''} Up from the first row reaches the column headings.</span>
 		<!-- svelte-ignore a11y_interactive_supports_focus -->

@@ -148,7 +148,7 @@
 			<button type="button" class="btn quiet icon" aria-label="Clear selection" title="Clear selection" onclick={onclear} data-testid="bulk-clear"><Icon path={CLOSE} /></button>
 		</div>
 		{#each fields as field (field.id)}
-			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top" anchor={phone ? bar : null}>
+			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top" anchor={phone ? bar : null} class="bulk-pop">
 				{#snippet trigger({ props })}
 					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}><span class="wide">{words(field)}</span><span class="narrow">{field.label}</span></button>
 				{/snippet}
@@ -165,8 +165,15 @@
 							</Field>
 							<ActionButton action={{ label: 'Apply', onclick: () => void apply(field, value), busy, reason: value === '' && !field.emptyLabel ? 'Choose a value first.' : undefined, testid: 'bulk-apply' }} />
 						{:else}
-							<DatePicker bind:value label={`New ${field.label.toLowerCase()}`} clearable />
-							<ActionButton action={{ label: 'Apply', onclick: () => void apply(field, value === '' ? null : value), busy, testid: 'bulk-apply' }} />
+							<!-- The same labelled box and Apply as Status (round 6, 8.3): with no day chosen the
+							     button says what it does, "Clear the day", in the quiet look. -->
+							<Field label={`New ${field.label.toLowerCase()} day`} width="full" id={`bulk-value-${field.id}`}>
+								{#snippet children(a)}<DatePicker bind:value label={`New ${field.label.toLowerCase()} day`} clearable {...a.kit} />{/snippet}
+							</Field>
+							<ActionButton
+								look={value === '' ? 'quiet' : 'main'}
+								action={{ label: value === '' ? 'Clear the day' : 'Apply', onclick: () => void apply(field, value === '' ? null : value), busy, testid: 'bulk-apply' }}
+							/>
 						{/if}
 						{#if error}<p class="warn" role="alert">{error}</p>{/if}
 					{/if}
@@ -240,6 +247,29 @@
 		display: grid;
 		gap: var(--space-3);
 		width: min(340px, 80vw);
+	}
+	/* Apply as wide as its words, as on Status (round 6, 8.3: a full-width orange bar). */
+	.panel > :global(.btn) {
+		justify-self: start;
+	}
+	/* The panel's X on the line of its label ("New status ✕"), not on a row of its own (round 6,
+	   8.3 / ui no. 17: a 40 px band holding only the X on a phone). The label line is as tall as
+	   the X, so the two share a middle. */
+	:global(.ui-popover.bulk-pop) {
+		position: relative;
+	}
+	:global(.ui-popover.bulk-pop > .ui-popover__bar) {
+		position: absolute;
+		top: var(--space-2);
+		right: var(--space-2);
+		margin: 0;
+	}
+	.panel > :global(.fld:first-child > label),
+	.panel > .warn:first-child {
+		display: flex;
+		align-items: center;
+		min-height: calc(var(--hit-icon) - var(--space-4));
+		padding-inline-end: calc(var(--hit-icon) + var(--space-1));
 	}
 	.warn {
 		margin: 0;

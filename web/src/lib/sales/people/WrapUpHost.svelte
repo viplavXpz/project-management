@@ -113,7 +113,9 @@
 	<p class="waiting" role="status" use:room data-testid="wrapup-banner">
 		<span class="wide">{pending.name ? `Your call to ${pending.name} is not logged yet.` : 'A call is not logged yet.'}</span>
 		<span class="narrow">{pending.name ? `Call to ${firstName(pending.name)} not logged` : 'A call is not logged'}</span>
-		<a href={leadHref} data-testid="wrapup-banner-open">Log it<span class="wide"> now</span></a>
+		<!-- One span round the words: the link is a flex box, so a bare "Log it" and the span were two
+		     items and the space between them was dropped ("Log itnow", round 6, 8.1). -->
+		<a href={leadHref} data-testid="wrapup-banner-open"><span>Log it<span class="wide"> now</span></span></a>
 	</p>
 {/if}
 

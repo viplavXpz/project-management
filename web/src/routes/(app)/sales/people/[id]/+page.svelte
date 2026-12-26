@@ -574,6 +574,11 @@
 		<!-- The number and the buttons go together: beside the name while it has room, else on a row
 		     of their own under it. -->
 		<div class="side">
+			{#if !narrow && formOpen}
+				<!-- Log outcome's room while the form is open (round 6, 8.6): the row stays as wide as
+				     with the button, so the header never jumps a line when the form opens or closes. -->
+				<span class="btn quiet keep-room" aria-hidden="true">Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd></span>
+			{/if}
 			<PersonHeader {person} part="main" />
 			{#if !narrow}
 				<div class="acts">
@@ -886,6 +891,14 @@
 	.meta a:hover {
 		text-decoration: underline;
 	}
+	/* Not seen, not pressed: only its width counts. It stands first, where the room is anyway (left
+	   of the number), and gives back the side's wider gap so it takes exactly the button's room. */
+	.keep-room {
+		visibility: hidden;
+		pointer-events: none;
+		white-space: nowrap;
+		margin-inline-end: calc(var(--space-2) - var(--space-4));
+	}
 	.acts {
 		display: flex;
 		align-items: center;
@@ -1061,6 +1074,11 @@
 			flex-basis: 100%;
 			justify-content: flex-start;
 			margin-left: 0;
+		}
+		/* The number's first digit under the name's first letter: its button's own 4 px padding
+		   set it in (round 6, 8.8). */
+		.side :global(.num-btn) {
+			margin-inline-start: calc(-1 * var(--space-1));
 		}
 		.title {
 			flex-wrap: wrap;

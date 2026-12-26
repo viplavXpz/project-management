@@ -97,7 +97,12 @@
 		person.headline && !person.headline.toLowerCase().includes((person.job_title ?? '').trim().toLowerCase() || '\u0000') ? person.headline.trim() : ''
 	);
 	// The people there: the caller's own (with status and rep), then the other reps' (rep only).
+	// Someone who sees every lead (a manager, the closer) gets the same people in both: an other
+	// reps' entry whose name and rep are already in the first list is left out (round 6, 8.2: the
+	// company's people were listed twice, the second time with no status and no link).
 	const PEOPLE_SHOWN = 4;
+	const sameName = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+	const listed = $derived(new Set(person.colleagues.map((c) => `${sameName(c.name)}\u0000${sameName(c.owner_name)}`)));
 	const people = $derived([
 		...person.colleagues.map((c) => ({
 			key: c.id,
@@ -106,7 +111,7 @@
 			title: c.job_title ?? '',
 			state: [colleagueStatus(c, new Map()), firstName(c.owner_name)].filter(Boolean).join(' · ')
 		})),
-		...(co?.also_here ?? []).map((a, i) => ({
+		...(co?.also_here ?? []).filter((a) => !listed.has(`${sameName(a.name)}\u0000${sameName(a.rep_name)}`)).map((a, i) => ({
 			key: `also-${i}`,
 			href: null,
 			name: a.name,

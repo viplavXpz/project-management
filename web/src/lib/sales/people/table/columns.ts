@@ -242,7 +242,9 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			},
 			describe: (v) => (v as CompanyValue)?.name ?? 'no company'
 		}),
-		edit({ id: 'job_title', label: 'Job title', kind: 'text', width: 150, minWidth: 110, defaultShown: true }),
+		// Not in the default view of someone who sees the whole team (B21, owner 27 Dec): at 1366 its
+		// 110 px go to Last note and Company. It stays on the lead page, the phone row and in Columns.
+		edit({ id: 'job_title', label: 'Job title', kind: 'text', width: 150, minWidth: 110, defaultShown: !ctx.canSeeAll }),
 		edit({
 			id: 'status',
 			label: 'Status',

@@ -59,11 +59,16 @@ describe('peopleColumns', () => {
 		expect(ids).not.toContain('booked_by');
 		expect(ids).toHaveLength(30);
 	});
-	it('someone who sees the whole team has all 28 columns (and 4 filter-only filters, 32 in all), Owner in the default view', () => {
+	it('someone who sees the whole team has all 28 columns (and 4 filter-only filters, 32 in all), Owner in the default view and Job title not (B21)', () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
 		expect(cols).toHaveLength(32);
 		expect(cols.filter((c) => !c.filterOnly)).toHaveLength(28);
-		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note', 'owner']);
+		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'status', 'follow_up', 'last_note', 'owner']);
+		// Still one of the columns to switch on.
+		expect(cols.some((c) => c.id === 'job_title' && !c.filterOnly)).toBe(true);
+	});
+	it("a rep's default view keeps Job title (B21 is the manager's table only)", () => {
+		expect(peopleColumns(ctx()).filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note']);
 	});
 	it('Name is always shown and first', () => {
 		const cols = peopleColumns(ctx());

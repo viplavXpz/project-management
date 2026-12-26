@@ -87,8 +87,33 @@
 		wallClock,
 		type StatusInput
 	} from './status-picker';
-	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
+	import type { LastCall, PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { closedNoMobileText, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+
+	/** The statuses whose misses count tries (the server's `COUNTS_TRIES`, domain/sales/status.rs). */
+	const COUNTS_TRIES: readonly string[] = ['UNKNOWN', 'FU', 'NR', 'NC'];
+	/** Closed statuses of a lead nobody reached (round 6, area 1's 1.1). */
+	const NEVER_REACHED: readonly string[] = ['NC', 'NNF'];
+	/** The day and the half of it (before or after 13:00, the retry rule's line) `at` falls in on
+	 *  `zone`'s clock. */
+	function halfDay(at: Date, zone: string): string {
+		const parts = (z: string) => new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(at);
+		let p: Intl.DateTimeFormatPart[];
+		try {
+			p = parts(zone);
+		} catch {
+			p = parts('Asia/Kolkata');
+		}
+		const v = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+		return `${v('year')}-${v('month')}-${v('day')} ${Number(v('hour')) < 13 ? 'am' : 'pm'}`;
+	}
+	/** The lead's last logged call was a miss in this same morning or afternoon (D11: a second miss
+	 *  there is not counted again). */
+	function missedThisHalfDay(last: LastCall | null | undefined, zone: string | undefined): boolean {
+		if (!last || last.connected !== false) return false;
+		const z = zone || 'Asia/Kolkata';
+		return halfDay(new Date(last.at), z) === halfDay(new Date(), z);
+	}
 
 	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, onemailbrochure, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
 		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
@@ -256,12 +281,36 @@
 		// Runs after the fill above (effects run in order): note what it set.
 		filledAs = untrack(snapshotNow);
 	});
-	/** Nobody has reached the lead yet (New, Fresh, No response): a miss is a try. */
-	const untouched = $derived(person.status === 'UNKNOWN' || person.status === 'NR' || person.status === 'FU');
+	/** Nobody has reached the lead yet and it is still worked: a miss is a try. The server's own
+	 *  test (round 6, 8.4): a status whose misses count tries (`COUNTS_TRIES`) in an open lane. */
+	const untouched = $derived(COUNTS_TRIES.includes(person.status) && person.lane !== 'closed');
+	/** A closed lead nobody ever reached (Not contactable, No number found): "Call back on…" opens
+	 *  it again at No response with that day, as B9 does for No response (round 6, area 1's 1.1). */
+	const neverReached = $derived(person.lane === 'closed' && NEVER_REACHED.includes(person.status));
+	/** This miss counts a try: an untouched lead, unless a miss this morning or afternoon (the lead's
+	 *  own clock) already counted (D11). Only then does the heading say "attempt N". */
+	const countsTry = $derived(untouched && !(person.tries > 0 && missedThisHalfDay(person.last_call, person.zone)));
 	/** A miss leaves a lead at No response, or sets a New or Fresh one to it (round 5, 8.2). */
 	const nrWord = $derived(person.status === 'NR' ? 'Stays at' : 'Set to');
 	/** The lead's status by its name ("Discovery call done"), for the no-answer line. */
 	const statusName = $derived(person.status_label || defs.find((d) => d.code === person.status)?.label || person.status);
+	/** What a miss saved now does, in words, and which of the lines it is (`data-line`). */
+	const noAnswer = $derived.by((): { line: string; text: string } => {
+		const day = !!callBackDay && callBackOpen;
+		if (person.lane === 'closed') {
+			if (!day) return { line: 'closed-stays', text: 'The status stays as it is. No try is counted.' };
+			if (neverReached) return { line: 'closed-to-nr', text: 'Reopens at No response, back on that day, as try 1.' };
+			return { line: 'closed-to-cb', text: 'Reopens as Call back on that day. No try is counted.' };
+		}
+		if (!untouched) {
+			return day
+				? { line: 'qualified-day', text: `Stays at ${statusName}. You call back on that day. No try is counted.` }
+				: { line: 'qualified-stays', text: 'The status stays as it is. No try is counted.' };
+		}
+		return day
+			? { line: 'untouched-day', text: `${nrWord} No response, back on that day. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.` }
+			: { line: 'untouched-retry', text: `${nrWord} No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.` };
+	});
 	// The "Call back on…" choice of the no-answer form: a call-back on that day. The server keeps a
 	// lead nobody has reached at No response with that day (B9, owner 25 Dec: the try counts, no
 	// retry is planned, it still parks); a qualified lead keeps its status and gets only the day
@@ -695,7 +744,9 @@ if (ok && plan.note) {
 			{:else if undecided}
 				Calling {person.name}…
 			{:else if pending && form === 'no_answer'}
-				{noAnswerHeading(person.name, person.tries + 1)}
+				<!-- "attempt N" only when this miss is a try (round 6, 8.4: a closed or qualified lead, or a
+				     second miss this half-day, showed an attempt that was never counted). -->
+				{noAnswerHeading(person.name, countsTry ? person.tries + 1 : null)}
 			{:else if pending}
 				Call ended · {person.name}
 			{:else}
@@ -731,18 +782,10 @@ if (ok && plan.note) {
 			<!-- What the save does (round 3, sdr #7: a qualified lead's miss is not a try). Round 4, 3.4: a
 			     qualified lead keeps its status (1.2); a lead nobody has reached still moves on at its last
 			     try, a day picked or not (B9). Round 5, 8.2: a closed lead counts no try and reopens as Call
-			     back only with a day (the server's rule); a new lead is set to No response. -->
-			<p class="line" data-testid="no-answer-line">
-				{#if person.lane === 'closed'}
-					{callBackDay && callBackOpen ? 'Reopens as Call back on that day. No try is counted.' : 'The status stays as it is. No try is counted.'}
-				{:else if !untouched}
-					{callBackDay && callBackOpen ? `Stays at ${statusName}. You call back on that day. No try is counted.` : 'The status stays as it is. No try is counted.'}
-				{:else if callBackDay && callBackOpen}
-					{nrWord} No response, back on that day. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.
-				{:else}
-					{nrWord} No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.
-				{/if}
-			</p>
+			     back only with a day (the server's rule); a new lead is set to No response. Round 6, 8.4:
+			     a closed lead nobody reached reopens at No response with the day (area 1's 1.1); which
+			     line shows is in `data-line`, for the tests. -->
+			<p class="line" data-testid="no-answer-line" data-line={noAnswer.line}>{noAnswer.text}</p>
 			{#if callBackOpen}
 				<div class="chips" data-testid="callback">
 					{#each chips.filter((c) => !c.later) as c (c.id)}
@@ -897,20 +940,21 @@ if (ok && plan.note) {
 			{#if bookFirst}
 				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
+			{#if pending?.source === 'phone'}
+				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
+				     says it: nothing is logged (CRM feedback, 14 Dec). Beside Save, not alone on a row
+				     under the three other ways on (round 6, 8.5). -->
+				<button type="button" class="btn quiet small didnt" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
+			{/if}
 			{#if form === 'no_answer' && !editing && !undecided}
 				<!-- The three other ways on, in one row (round 3, ui #74: five full-width buttons on a phone). -->
 				<div class="others" role="group" aria-label="Or">
 					<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 					<!-- "WhatsApp", not "WhatsApp instead": the three fit one row in the desktop card (round 4, ui #10). -->
 					<button type="button" class="btn quiet small" aria-disabled={saving || !!waWhy} aria-describedby={waWhy ? `wa-why-${person.id}` : undefined} title={waWhy || undefined} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp</button>
-					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on">Call back<span class="on"> on</span>…</button>
+					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on"><span>Call back<span class="on"> on</span>…</span></button>
 					{#if waWhy}<span class="sr-only" id="wa-why-{person.id}">{waWhy}</span>{/if}
 				</div>
-			{/if}
-			{#if pending?.source === 'phone'}
-				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
-				     says it: nothing is logged (CRM feedback, 14 Dec). -->
-				<button type="button" class="btn quiet small" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
 				<button type="button" class="btn quiet" onclick={closeAsked} data-testid="outcome-close">Cancel</button>
