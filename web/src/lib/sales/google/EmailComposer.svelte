@@ -143,6 +143,7 @@
 				messages: {
 					...WHY_NOT,
 					request_in_progress: 'This email is already being sent.',
+					mail_limit: 'Your Gmail account has reached its sending limit for today. Try again tomorrow, or ask an Admin.',
 					may_have_sent: 'Gmail did not answer in time, so this email may have gone. Check Sent in Gmail before sending it again.',
 					empty_merge_field: 'A merge field in this email is empty. Fill it in or add a fallback.',
 					unknown_attachment: 'A file of this template was removed meanwhile. Choose the template again.',
