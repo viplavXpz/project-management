@@ -703,11 +703,11 @@ async fn deliver(
             };
             let code = providers::whatsapp::refusal_code(detail);
             // No answer after Meta may have taken it (a timeout, a 5xx): it may have gone. The
-            // message keeps the reminder job's "may have gone" state and the rep is told to look
-            // in the conversation before sending again (round 4, 6.4).
+            // rep is told to look in the conversation before sending again (round 4, 6.4), and
+            // the thread keeps the same rep-facing words, never the reminder job's (round 5, 4.3).
             let may_have_gone = !providers::whatsapp::surely_not_sent(&e);
             let (words, stored) = if may_have_gone {
-                (MAY_HAVE_GONE, crate::sales_jobs::reminders::MAY_HAVE_GONE)
+                (MAY_HAVE_GONE, MAY_HAVE_GONE)
             } else if code.is_none() && transient {
                 (UNREACHABLE, UNREACHABLE)
             } else {
@@ -719,6 +719,21 @@ async fn deliver(
                 Ok::<_, ApiError>(())
             })
             .await?;
+            // Meta's 131050: they stopped marketing messages from us, so everyone with the
+            // number is opted out, as B14's signal does (B18, the owner, 26 Dec).
+            if domain::sales::chat::refusal::stopped_marketing(code) {
+                db::sales::with_system(&state.db, p.studio_id, async |c| {
+                    db::sales::chat::inbound::opt_out_stopped_marketing(
+                        c,
+                        p.studio_id,
+                        person,
+                        go.message.id,
+                        now,
+                    )
+                    .await
+                })
+                .await?;
+            }
             Ok(refusal(
                 StatusCode::BAD_GATEWAY,
                 "provider_refused",

@@ -298,18 +298,33 @@ impl<'a> SalesSide<'a> {
     }
 }
 
-/// What the lead's history says when they stop marketing messages in WhatsApp itself (B14).
-pub const STOPPED_MARKETING: &str =
-    "Stopped marketing messages from us on WhatsApp. No more WhatsApp messages.";
+/// What the lead's history says when they stop marketing messages in WhatsApp itself (B14), or
+/// a send fails with Meta's 131050 (B18).
+pub use domain::sales::chat::refusal::STOPPED_MARKETING;
 /// ... and when they turn them back on: logged only; a rep may turn WhatsApp back on (B6).
 pub const RESUMED_MARKETING: &str =
     "Turned marketing messages back on in WhatsApp. WhatsApp stays off until a rep turns it on.";
+
+/// The part of a preference query that keeps each event to one line per person (round 5, 4.1),
+/// with `$3` Meta's timestamp (null when Meta gave none) and `$4` the value: an event with a
+/// timestamp is new unless that person already has a line with the same value and timestamp; one
+/// without is new unless it says what that person's latest preference line already says.
+const NEW_PREFERENCE: &str = "\
+    and case when $3::bigint is null then \
+      coalesce((select t.data ->> 'wa_preference' from app.sales_timeline t \
+        where t.person_id = p.id and t.kind = 'whatsapp' and t.data ? 'wa_preference' \
+        order by t.at desc, t.id desc limit 1), '') <> $4::text \
+    else not exists (select 1 from app.sales_timeline t \
+        where t.person_id = p.id and t.kind = 'whatsapp' \
+          and t.data ->> 'wa_preference' = $4::text and t.data -> 'wa_at' = to_jsonb($3::bigint)) \
+    end";
 
 /// Meta's `user_preferences` signal for a sales person's number (B14, the owner, 26 Dec): a
 /// "stop" of marketing messages opts everyone in the book with that number out of WhatsApp, with
 /// a line on their history, as B13's button tap does. A "resume" is only logged, for a lead who
 /// is opted out: it never opts them back in. Meta sending the same event again writes nothing
-/// more.
+/// more, and a stop sent again after a rep turned WhatsApp back on (B6) does not undo the rep's
+/// choice: a stop older than the rep's change is skipped (round 5, 4.1).
 async fn marketing_preference(
     c: &mut sqlx::PgConnection,
     studio: domain::ids::StudioId,
@@ -331,35 +346,46 @@ async fn marketing_preference(
         return Ok(());
     }
     let stop = e.stops_marketing();
-    let at = at
+    let stamp = *at;
+    let at = stamp
         .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
         .map_or(now, |t| t.min(now));
+    let value = if stop { "stop" } else { "resume" };
     // Opted out at once (a stop), or the opted-out people a resume concerns; each once per
-    // event (Meta retries).
+    // event (Meta retries). The number is matched within the studio, as its index is (4.4).
     let ids: Vec<Uuid> = if stop {
-        sqlx::query_scalar(
-            "update app.sales_people p set whatsapp_opt_out = true, updated_at = $3 \
+        sqlx::query_scalar(&format!(
+            "update app.sales_people p set whatsapp_opt_out = true, updated_at = $5 \
              where p.studio_id = $1 and not p.whatsapp_opt_out and exists ( \
-               select 1 from app.sales_phones ph where ph.person_id = p.id and ph.e164 = $2) \
-             returning p.id",
-        )
+               select 1 from app.sales_phones ph \
+               where ph.studio_id = $1 and ph.person_id = p.id and ph.e164 = $2) \
+             {NEW_PREFERENCE} \
+             and not exists (select 1 from app.sales_timeline t \
+               where t.person_id = p.id and t.kind = 'change' \
+                 and t.data ->> 'field' = 'whatsapp_opt_out' and t.data -> 'to' = 'false'::jsonb \
+                 and t.at > $6) \
+             returning p.id"
+        ))
         .bind(studio.as_uuid())
         .bind(from_e164)
+        .bind(stamp)
+        .bind(value)
         .bind(now)
+        .bind(at)
         .fetch_all(&mut *c)
         .await?
     } else {
-        sqlx::query_scalar(
+        sqlx::query_scalar(&format!(
             "select p.id from app.sales_people p \
              where p.studio_id = $1 and p.whatsapp_opt_out and exists ( \
-               select 1 from app.sales_phones ph where ph.person_id = p.id and ph.e164 = $2) \
-               and not exists (select 1 from app.sales_timeline t \
-                 where t.person_id = p.id and t.kind = 'whatsapp' \
-                   and t.data ->> 'wa_preference' = 'resume' and t.at = $3)",
-        )
+               select 1 from app.sales_phones ph \
+               where ph.studio_id = $1 and ph.person_id = p.id and ph.e164 = $2) \
+             {NEW_PREFERENCE}"
+        ))
         .bind(studio.as_uuid())
         .bind(from_e164)
-        .bind(at)
+        .bind(stamp)
+        .bind(value)
         .fetch_all(&mut *c)
         .await?
     };
@@ -380,9 +406,9 @@ async fn marketing_preference(
                 }
                 .into(),
                 data: if stop {
-                    serde_json::json!({ "opt_out": true, "wa_preference": "stop" })
+                    serde_json::json!({ "opt_out": true, "wa_preference": value, "wa_at": stamp })
                 } else {
-                    serde_json::json!({ "wa_preference": "resume" })
+                    serde_json::json!({ "wa_preference": value, "wa_at": stamp })
                 },
                 ref_id: None,
             },

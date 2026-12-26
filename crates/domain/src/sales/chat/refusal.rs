@@ -23,6 +23,20 @@ pub fn refusal_message(code: Option<i64>) -> &'static str {
     }
 }
 
+/// Meta's error for a person who stopped marketing messages from us (131050). It opts them out
+/// as B14's signal does (B18, the owner, 26 Dec).
+pub const STOPPED_MARKETING_CODE: i64 = 131050;
+
+/// Whether a send's Meta error code says the person stopped marketing messages from us (B18).
+pub fn stopped_marketing(code: Option<i64>) -> bool {
+    code == Some(STOPPED_MARKETING_CODE)
+}
+
+/// What the lead's history says when they stop marketing messages from us: in WhatsApp's own
+/// settings (B14), or as Meta's answer to a send (131050, B18).
+pub const STOPPED_MARKETING: &str =
+    "Stopped marketing messages from us on WhatsApp. No more WhatsApp messages.";
+
 /// The sentence when Meta could not be reached at all.
 pub const UNREACHABLE: &str = "We could not reach WhatsApp. Try again in a moment.";
 
@@ -44,6 +58,9 @@ mod tests {
             refusal_message(Some(131050)),
             "They've stopped marketing messages from us on WhatsApp."
         );
+        assert!(stopped_marketing(Some(131050)));
+        assert!(!stopped_marketing(Some(131049)));
+        assert!(!stopped_marketing(None));
         assert_eq!(
             refusal_message(None),
             "WhatsApp did not accept the message."

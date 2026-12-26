@@ -7,7 +7,9 @@
 
 use chrono::{DateTime, Utc};
 use domain::ids::StudioId;
-use domain::sales::chat::refusal::refusal_message;
+use domain::sales::chat::refusal::{
+    STOPPED_MARKETING, STOPPED_MARKETING_CODE, refusal_message, stopped_marketing,
+};
 use domain::sales::ids::SalesPersonId;
 use domain::sales::inbox::Channel;
 use domain::sales::live::SalesTopic;
@@ -233,14 +235,23 @@ pub async fn sales_status(
         if let Some(why) = error.as_deref() {
             crate::sales::reminders::delivery_failed(conn, studio, wa_message_id, why, now).await?;
         }
-        let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-            "select m.person_id, p.owner_id from app.sales_wa_messages m              join app.sales_people p on p.id = m.person_id              where m.studio_id = $1 and m.wa_message_id = $2",
+        let row: Option<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+            "select m.id, m.person_id, p.owner_id from app.sales_wa_messages m \
+             join app.sales_people p on p.id = m.person_id \
+             where m.studio_id = $1 and m.wa_message_id = $2",
         )
         .bind(studio.as_uuid())
         .bind(wa_message_id)
         .fetch_optional(&mut *conn)
         .await?;
-        if let Some((person, Some(owner))) = row {
+        // Meta's 131050: they stopped marketing messages from us. Opted out as B14 (B18).
+        if status == "failed" && stopped_marketing(error_code) {
+            if let Some((message, person, _)) = row {
+                opt_out_stopped_marketing(conn, studio, SalesPersonId(person), message, now)
+                    .await?;
+            }
+        }
+        if let Some((_, person, Some(owner))) = row {
             live::hint_user(
                 conn,
                 studio,
@@ -252,6 +263,62 @@ pub async fn sales_status(
         }
     }
     Ok(found)
+}
+
+/// A send Meta refused or failed with 131050 ("this person stopped marketing messages from
+/// you"): B18 (the owner, 26 Dec) treats it as B14's signal. Everyone in the book with the
+/// person's main number (and the person) is opted out of WhatsApp, each with one history line
+/// for that message: Meta repeating the status, after a rep turned WhatsApp back on (B6), writes
+/// and changes nothing. Runs in the sales system context (the number may be another rep's lead).
+/// Returns who was opted out.
+pub async fn opt_out_stopped_marketing(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    person: SalesPersonId,
+    message: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Vec<SalesPersonId>, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "update app.sales_people p set whatsapp_opt_out = true, updated_at = $4 \
+         where p.studio_id = $1 and not p.whatsapp_opt_out \
+           and (p.id = $2 or exists ( \
+             select 1 from app.sales_phones ph \
+             join app.sales_phones main on main.studio_id = $1 and main.person_id = $2 \
+               and main.is_main and main.e164 = ph.e164 \
+             where ph.studio_id = $1 and ph.person_id = p.id)) \
+           and not exists (select 1 from app.sales_timeline t \
+             where t.person_id = p.id and t.kind = 'whatsapp' and t.ref_id = $3 \
+               and t.data ? 'wa_error') \
+         returning p.id",
+    )
+    .bind(studio.as_uuid())
+    .bind(person.as_uuid())
+    .bind(message)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let who = SalesPersonId(id);
+        timeline::add(
+            conn,
+            studio,
+            &NewEntry {
+                person: who,
+                at: now,
+                actor: None,
+                kind: EntryKind::WhatsApp,
+                summary: STOPPED_MARKETING.into(),
+                data: json!({ "opt_out": true, "wa_error": STOPPED_MARKETING_CODE }),
+                ref_id: Some(message),
+            },
+        )
+        .await?;
+        let owner = people::person(conn, who).await?.and_then(|p| p.owner());
+        people::hint_person(conn, studio, owner, who).await?;
+        out.push(who);
+    }
+    Ok(out)
 }
 
 /// A status nobody has claimed (not a portal send, not a saved sales message): keep it a while

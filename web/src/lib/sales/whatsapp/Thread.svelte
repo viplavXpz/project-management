@@ -1,3 +1,13 @@
+<script lang="ts" module>
+	/**
+	 * A message Meta didn't answer for (a timeout): it may have gone already, so Retry asks before
+	 * sending a second copy (round 5, 4.3). The rep's own words, and the reminder job's.
+	 */
+	export function mayHaveGone(error: string | null | undefined): boolean {
+		return /may (or may not )?have gone/i.test(error ?? '');
+	}
+</script>
+
 <script lang="ts">
 	/**
 	 * The messages of one person, newest at the bottom (design §8.4): what they wrote on the left,
@@ -24,6 +34,17 @@
 	} = $props();
 
 	const rows = $derived(oldestFirst(messages));
+	/** The message whose Retry is asking "Send again?". */
+	let asking = $state<string | null>(null);
+
+	function retry(m: WaMessage) {
+		if (mayHaveGone(m.error) && asking !== m.id) {
+			asking = m.id;
+			return;
+		}
+		asking = null;
+		onretry?.(m);
+	}
 
 	function dayOf(m: WaMessage): string {
 		return instantDay(m.at);
@@ -67,7 +88,17 @@
 			{#if m.status === 'failed'}
 				<p class="problem" role="alert">
 					{m.error ?? 'WhatsApp did not accept the message.'}
-					{#if onretry}<button type="button" class="btn text small" onclick={() => onretry(m)}>Retry</button>{/if}
+					{#if onretry}
+						{#if asking === m.id}
+							<span class="ask" data-testid="wa-retry-ask">
+								It may have gone already. Send again?
+								<button type="button" class="btn text small" onclick={() => retry(m)}>Send again</button>
+								<button type="button" class="btn text small" onclick={() => (asking = null)}>Cancel</button>
+							</span>
+						{:else}
+							<button type="button" class="btn text small" onclick={() => retry(m)}>Retry</button>
+						{/if}
+					{/if}
 				</p>
 			{/if}
 		</div>
@@ -150,6 +181,10 @@
 		margin: var(--space-1) 0 0;
 		font: var(--t-tiny);
 		color: var(--danger);
+	}
+	.ask {
+		display: block;
+		color: var(--text-strong);
 	}
 	.sr {
 		position: absolute;
