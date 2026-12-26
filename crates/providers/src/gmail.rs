@@ -71,6 +71,9 @@ pub struct Changes {
     /// One per message: the history marker to read on from once that message and every one
     /// before it are handled (a check that stops part way saves it, and loses nothing).
     pub resume_marks: Vec<String>,
+    /// The listing stopped at the caller's deadline before every page was read (round 6, 3.2):
+    /// `history_id` is then the last record read, so the next check reads on from there.
+    pub stopped_early: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,13 +170,30 @@ pub enum MailError {
     TooLarge,
 }
 
+/// How [`MailError::Unavailable`] reads for Gmail's daily or sending limit (round 6, 3.5).
+pub const MAIL_LIMIT: &str = "mail limit";
+
 impl MailError {
     /// Gmail surely did nothing: the connection never opened, or it said "too many requests"
     /// (a 429, or a 403 whose reason is a rate limit: [`rate_limited`]). Any other failure to
     /// answer may come after Gmail did it (a send that went out), so a send is not tried again
     /// then (round 2, 5.8).
     pub fn surely_not_done(&self) -> bool {
-        matches!(self, MailError::Unavailable(r) if r == "connect" || r == "status 429")
+        matches!(self, MailError::Unavailable(r)
+            if r == "connect" || r == "status 429" || r == MAIL_LIMIT)
+    }
+
+    /// Gmail's daily or sending limit for the account is reached ([`sending_limited`]): nothing
+    /// was sent, and trying again in a few minutes will not help; it resets within 24 hours
+    /// (round 6, 3.5).
+    pub fn limit_reached(&self) -> bool {
+        matches!(self, MailError::Unavailable(r) if r == MAIL_LIMIT)
+    }
+
+    /// A `403` that is not a rate limit (a missing scope, a policy): for a message's headers, the
+    /// same every time (round 6, 3.1).
+    pub fn forbidden(&self) -> bool {
+        matches!(self, MailError::Rejected(r) if r == "status 403")
     }
 
     /// This one message can never be read, however often it is asked for: larger than Gmail
@@ -201,9 +221,15 @@ const RATE_LIMIT_REASONS: [&str; 4] = [
     "quotaExceeded",
 ];
 
-/// Of [`RATE_LIMIT_REASONS`], the project's daily or usage limit: no use trying again in a few
-/// minutes (round 5, 3.8: Calendar said "busy, try again in a few minutes" for a day).
-pub const QUOTA_REASONS: [&str; 2] = ["dailyLimitExceeded", "quotaExceeded"];
+/// Of [`RATE_LIMIT_REASONS`], the project's daily limit: no use trying again in a few minutes
+/// (round 5, 3.8: Calendar said "busy, try again in a few minutes" for a day). Raising the
+/// project's quota is the fix.
+pub const QUOTA_REASONS: [&str; 1] = ["dailyLimitExceeded"];
+
+/// Of [`RATE_LIMIT_REASONS`], one Google account's own usage limits (Calendar: "usage limits
+/// exceeded", often too many invitations to outside guests): they lift by themselves within a
+/// day, and other accounts are not held up; no project quota changes them (round 6, 3.4).
+pub const USER_LIMIT_REASONS: [&str; 1] = ["quotaExceeded"];
 
 /// Google's reasons in an error answer (`error.errors[].reason`, `error.details[0].reason`).
 fn reasons_of(err: &Value) -> Vec<&str> {
@@ -231,16 +257,55 @@ pub fn rate_limited(body: &[u8]) -> bool {
         || err.get("status").and_then(Value::as_str) == Some("RESOURCE_EXHAUSTED")
 }
 
-/// Whether an error answer from Google says the project's daily or usage limit is reached
-/// ([`QUOTA_REASONS`]), not a passing rate limit.
-pub fn quota_reached(body: &[u8]) -> bool {
+/// Whether an error answer from Google gives one of `reasons`.
+fn has_reason(body: &[u8], reasons: &[&str]) -> bool {
     let Ok(v) = serde_json::from_slice::<Value>(body) else {
         return false;
     };
-    v.get("error").is_some_and(|err| {
-        reasons_of(err)
-            .into_iter()
-            .any(|r| QUOTA_REASONS.contains(&r))
+    v.get("error")
+        .is_some_and(|err| reasons_of(err).into_iter().any(|r| reasons.contains(&r)))
+}
+
+/// Whether an error answer from Google says the project's daily limit is reached
+/// ([`QUOTA_REASONS`]), not a passing rate limit.
+pub fn quota_reached(body: &[u8]) -> bool {
+    has_reason(body, &QUOTA_REASONS)
+}
+
+/// Whether an error answer from Google says one account's own usage limits are reached
+/// ([`USER_LIMIT_REASONS`]), not the project's (round 6, 3.4).
+pub fn user_limit_reached(body: &[u8]) -> bool {
+    has_reason(body, &USER_LIMIT_REASONS)
+}
+
+/// Whether a Gmail error answer says the account's daily or sending limit is reached: the
+/// project's daily limit or the account's usage limit ([`QUOTA_REASONS`],
+/// [`USER_LIMIT_REASONS`]), or a message about mail sending ("User-rate limit exceeded. Retry
+/// after ... (Mail sending)", "Daily user sending limit exceeded"). Gmail's guide: per-user
+/// limits cannot be raised, and a few minutes will not help (round 6, 3.5).
+pub fn sending_limited(body: &[u8]) -> bool {
+    if quota_reached(body) || user_limit_reached(body) {
+        return true;
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let Some(err) = v.get("error") else {
+        return false;
+    };
+    let messages = err
+        .get("message")
+        .and_then(Value::as_str)
+        .into_iter()
+        .chain(
+            err.get("errors")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.get("message").and_then(Value::as_str)),
+        );
+    messages.map(str::to_lowercase).any(|m| {
+        m.contains("mail sending") || m.contains("sending limit") || m.contains("sending quota")
     })
 }
 
@@ -248,6 +313,17 @@ pub fn quota_reached(body: &[u8]) -> bool {
 pub trait Mailbox: Send + Sync {
     async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError>;
     async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError>;
+    /// [`Mailbox::changes_since`], reading no further page once `deadline` has passed (round 6,
+    /// 3.2): what was read is given, with [`Changes::stopped_early`].
+    async fn changes_since_by(
+        &self,
+        token: &str,
+        history_id: &str,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Changes, MailError> {
+        let _ = deadline;
+        self.changes_since(token, history_id).await
+    }
     async fn search(&self, token: &str, query: &str, max: u32) -> Result<Vec<MsgRef>, MailError>;
     async fn message(&self, token: &str, id: &str) -> Result<InMail, MailError>;
     /// One message's headers only (`format=metadata`): who, to whom, the subject, the labels.
@@ -694,6 +770,9 @@ impl HttpGmail {
             401 => Err(MailError::Unauthorized),
             404 => Err(MailError::NotFound),
             413 => Err(MailError::TooLarge),
+            // The account's daily or sending limit: nothing went, and a few minutes will not
+            // help (round 6, 3.5). It read as "Gmail did not answer, try again".
+            403 | 429 if sending_limited(&body) => Err(MailError::Unavailable(MAIL_LIMIT.into())),
             429 | 500.. => Err(MailError::Unavailable(format!("status {status}"))),
             // A rate limit Google answers with 403: "too many requests", tried again later. It
             // was "refused for good", and a lead's reply was skipped for ever (round 3, 5.1).
@@ -748,13 +827,29 @@ impl Mailbox for HttpGmail {
     }
 
     async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError> {
+        self.changes_since_by(token, history_id, None).await
+    }
+
+    async fn changes_since_by(
+        &self,
+        token: &str,
+        history_id: &str,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Changes, MailError> {
         let mut ids = Vec::new();
         let mut marks: Vec<String> = Vec::new();
         let mut page: Option<String> = None;
         let mut latest = history_id.to_string();
         // The marker before the record being read: resuming from it reads that record again.
         let mut before = history_id.to_string();
+        let mut stopped_early = false;
         for _ in 0..MAX_HISTORY_PAGES {
+            // Out of time (round 6, 3.2): no further page; the next check reads on from the
+            // last record read here.
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                stopped_early = true;
+                break;
+            }
             // Added messages, and label changes: a draft sent, mail out of spam or the trash.
             let mut q = vec![
                 ("startHistoryId", history_id.to_string()),
@@ -849,11 +944,16 @@ impl Mailbox for HttpGmail {
         }
         // Pages left unread: the next check reads on from the last record read here, never from
         // the mailbox's latest marker, which would skip everything between (round 2, 5.4).
-        let history_id = if page.is_some() { before } else { latest };
+        let history_id = if page.is_some() || stopped_early {
+            before
+        } else {
+            latest
+        };
         Ok(Changes {
             history_id,
             message_ids: ids,
             resume_marks: marks,
+            stopped_early,
         })
     }
 
@@ -1266,7 +1366,28 @@ impl Mailbox for FakeMailbox {
             history_id: current.to_string(),
             resume_marks: added.iter().map(|(h, _)| h.to_string()).collect(),
             message_ids: added.into_iter().map(|(_, id)| id).collect(),
+            stopped_early: false,
         })
+    }
+
+    /// The fake reads in one page, after saying whether the marker has expired: past the
+    /// deadline it gives none of it, and says it stopped early.
+    async fn changes_since_by(
+        &self,
+        token: &str,
+        history_id: &str,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Changes, MailError> {
+        let all = self.changes_since(token, history_id).await?;
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return Ok(Changes {
+                history_id: history_id.to_string(),
+                message_ids: Vec::new(),
+                resume_marks: Vec::new(),
+                stopped_early: true,
+            });
+        }
+        Ok(all)
     }
 
     async fn search(&self, token: &str, query: &str, max: u32) -> Result<Vec<MsgRef>, MailError> {
@@ -1834,6 +1955,74 @@ mod tests {
         f.fail_sends(true);
         assert!(f.send(token, &m).await.unwrap_err().surely_not_done());
         assert_eq!(f.sent().len(), 1);
+    }
+
+    /// Round 6 (3.5): Gmail's daily or sending limit is its own answer (nothing went, a few
+    /// minutes will not help), not "too many requests, try again"; a passing rate limit is not it.
+    #[test]
+    fn a_sending_limit_is_not_a_passing_rate_limit() {
+        for body in [
+            r#"{"error":{"code":429,"errors":[{"reason":"rateLimitExceeded","message":"User-rate limit exceeded.  Retry after 2026-12-27T10:00:00.000Z (Mail sending)"}],"message":"User-rate limit exceeded.  Retry after 2026-12-27T10:00:00.000Z (Mail sending)"}}"#,
+            r#"{"error":{"code":403,"errors":[{"reason":"dailyLimitExceeded"}]}}"#,
+            r#"{"error":{"code":429,"errors":[{"reason":"quotaExceeded"}]}}"#,
+            r#"{"error":{"code":403,"message":"Daily user sending limit exceeded."}}"#,
+        ] {
+            assert!(sending_limited(body.as_bytes()), "{body}");
+        }
+        for body in [
+            r#"{"error":{"code":429,"errors":[{"reason":"rateLimitExceeded","message":"Rate Limit Exceeded"}]}}"#,
+            r#"{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}]}}"#,
+            "",
+        ] {
+            assert!(!sending_limited(body.as_bytes()), "{body}");
+        }
+        let e = MailError::Unavailable(MAIL_LIMIT.into());
+        assert!(e.limit_reached() && e.surely_not_done());
+        assert!(!MailError::Unavailable("status 429".into()).limit_reached());
+    }
+
+    /// Round 6 (3.4): the project's daily limit and one account's usage limits are told apart.
+    #[test]
+    fn the_projects_limit_and_an_accounts_limits_are_told_apart() {
+        let daily = br#"{"error":{"errors":[{"reason":"dailyLimitExceeded"}]}}"#;
+        let user = br#"{"error":{"errors":[{"reason":"quotaExceeded"}]}}"#;
+        assert!(quota_reached(daily) && !user_limit_reached(daily));
+        assert!(user_limit_reached(user) && !quota_reached(user));
+        assert!(rate_limited(daily) && rate_limited(user));
+    }
+
+    /// Round 6 (3.1): only a `403` that is no rate limit is "forbidden".
+    #[test]
+    fn a_plain_403_is_forbidden() {
+        assert!(MailError::Rejected("status 403".into()).forbidden());
+        assert!(!MailError::Unavailable("status 429".into()).forbidden());
+        assert!(!MailError::Rejected("status 400".into()).forbidden());
+    }
+
+    /// Round 6 (3.2): past the deadline the listing reads nothing and says it stopped early,
+    /// keeping the marker it was given.
+    #[tokio::test]
+    async fn the_listing_reads_nothing_past_its_deadline() {
+        let f = FakeMailbox::new();
+        let token = "fake-access.asha@xperie.nz.1";
+        let start = f.profile(token).await.unwrap().history_id;
+        f.deliver(
+            "asha@xperie.nz",
+            InMail {
+                from_addr: "anita@brightleaf.example".into(),
+                ..InMail::default()
+            },
+        );
+        let late = f
+            .changes_since_by(token, &start, Some(std::time::Instant::now()))
+            .await
+            .unwrap();
+        assert!(late.stopped_early && late.message_ids.is_empty());
+        assert_eq!(late.history_id, start);
+        let soon = std::time::Instant::now() + Duration::from_secs(60);
+        let c = f.changes_since_by(token, &start, Some(soon)).await.unwrap();
+        assert!(!c.stopped_early);
+        assert_eq!(c.message_ids.len(), 1);
     }
 
     #[tokio::test]

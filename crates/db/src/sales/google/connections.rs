@@ -148,7 +148,28 @@ pub async fn mark_needs_reconnect(
     Ok(())
 }
 
-/// After a mailbox check: the new history marker (when known) and the time of the check.
+/// Part way through a mailbox check: where the next check reads on from (`None` keeps the one
+/// saved). Not the time of the check, nor its error: only a check that finished says it was
+/// checked (round 6, 3.2: a check stopped at the same message every time kept the "not checked
+/// for an hour" alert quiet).
+pub async fn save_marker(
+    conn: &mut PgConnection,
+    user: UserId,
+    history_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_google_connections set history_id = $2 \
+         where user_id = $1 and $2::text is not null",
+    )
+    .bind(user.as_uuid())
+    .bind(history_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// After a mailbox check that finished: the new history marker (when known) and the time of the
+/// check.
 pub async fn set_checked(
     conn: &mut PgConnection,
     user: UserId,

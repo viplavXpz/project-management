@@ -290,6 +290,9 @@ export const GOOGLE_REFUSALS: Record<string, string> = {
 	calendar_busy: 'Google Calendar is busy right now, so nothing was booked. Try again in a few minutes.',
 	// Round 5 (3.8): the portal's daily Calendar limit, which a few minutes will not fix.
 	calendar_limit: "Google's daily calendar limit is reached, so nothing was booked. Try again tomorrow or ask the sales manager.",
+	// Round 6 (3.4): this rep's own Google account hit Calendar's usage limits; other reps can book.
+	calendar_account_limit:
+		"Your Google account hit Google Calendar's usage limits (often too many invitations to outside guests), so nothing was booked. It lifts by itself within a day; a colleague can book this one meanwhile.",
 	request_in_progress: 'A booking for this lead is on its way. Wait a moment.',
 	already_booked: 'This lead already has a meeting booked. Move it from the meeting line instead.',
 	invalid_remarks: 'Keep the note for the invitation to 1,000 characters.'

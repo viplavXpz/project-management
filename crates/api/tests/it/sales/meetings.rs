@@ -1536,18 +1536,15 @@ async fn booking_again_at_a_new_time_updates_the_invitation_once(pool: PgPool) {
 // Round 5, area 3: Calendar's daily limit; a 401 refreshes once and books.
 // ---------------------------------------------------------------------------------------------
 
-/// Round 5 (3.8): Calendar's daily or usage limit is its own refusal ("try again tomorrow"),
-/// never "busy, try again in a few minutes"; nothing is left behind, and an Admin is told once.
+/// Round 5 (3.8): Calendar's daily limit for the project is its own refusal ("try again
+/// tomorrow"), never "busy, try again in a few minutes"; nothing is left behind, and an Admin is
+/// told once. Round 6 (3.4): only `dailyLimitExceeded` is the project's.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_calendar_daily_limit_is_its_own_refusal_and_tells_an_admin(pool: PgPool) {
     let g = g_harness(pool).await;
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
     let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
-    for (status, reason) in [
-        (403, "dailyLimitExceeded"),
-        (403, "quotaExceeded"),
-        (429, "quotaExceeded"),
-    ] {
+    for (status, reason) in [(403, "dailyLimitExceeded"), (429, "dailyLimitExceeded")] {
         g.cal.refuse_next(status, reason);
         let (code, body) = g
             .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
@@ -1593,4 +1590,129 @@ async fn a_401_on_book_refreshes_once_and_books(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(state, "connected");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 6, area 3: one rep's Calendar usage limits; a booking spends a due call-back.
+// ---------------------------------------------------------------------------------------------
+
+/// Round 6 (3.4): Calendar's `quotaExceeded` is the rep's own account's usage limits, not the
+/// project's quota: the rep is told it lifts within a day and a colleague can book; an Admin is
+/// told naming the rep, once per rep (a second rep is told too); no project alert.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reps_calendar_usage_limits_are_theirs_and_name_them(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let bina = g
+        .person(g.w.rep_b, "Bina Shah", Some("bina@brightleaf.example"))
+        .await;
+    let ravi = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let rina = g.connected(g.w.rep_b, "rina@xperie.nz").await;
+    for status in [403, 429] {
+        g.cal.refuse_next(status, "quotaExceeded");
+        let (code, body) = g
+            .book(
+                &ravi,
+                json!({ "person_id": anita, "at": at(), "minutes": 30 }),
+            )
+            .await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["error"], "calendar_account_limit", "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("within a day")),
+            "{body}"
+        );
+        assert_eq!(g.count("select count(*) from app.sales_meetings").await, 0);
+    }
+    assert_eq!(g.person_row(anita).await, ("UNKNOWN".to_string(), None));
+    let raised = alerts_of(&g).await;
+    assert_eq!(raised.len(), 1, "one alert, not one a press: {raised:?}");
+    assert_eq!(raised[0].0, format!("calendar_limit:{}", g.w.rep_a));
+    assert!(raised[0].1.contains("Ravi Rep"), "{}", raised[0].1);
+    assert!(
+        !raised[0].1.contains(ANITA),
+        "no lead address: {}",
+        raised[0].1
+    );
+    // Another rep hitting their own limits is told too.
+    g.cal.refuse_next(403, "quotaExceeded");
+    let (code, _) = g
+        .book(
+            &rina,
+            json!({ "person_id": bina, "at": at(), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    let raised = alerts_of(&g).await;
+    assert_eq!(raised.len(), 2, "{raised:?}");
+    assert_eq!(raised[1].0, format!("calendar_limit:{}", g.w.rep_b));
+    // Then it books.
+    let (code, m) = g
+        .book(
+            &ravi,
+            json!({ "person_id": anita, "at": at(), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+}
+
+async fn alerts_of(g: &G) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "select data ->> 'dedupe_key', data ->> 'detail' from app.notify_outbox \
+         where source = 'alert' order by created_at, id",
+    )
+    .fetch_all(&g.h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn next_action(g: &G, p: SalesPersonId) -> (Option<chrono::NaiveDate>, Option<String>) {
+    sqlx::query_as("select follow_up_on, follow_up_action from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 6 (3.8): booking from the lead page spends a call-back due today or earlier (that call
+/// booked it), so the booked lead does not sit at the top of Priority as late; a call-back still
+/// ahead, or an email to send, stays.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_booking_spends_a_due_call_back_and_keeps_the_rest(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    // The harness's today in India is 1 Dec 2026.
+    let cases = [
+        ("Due Today", "2026-12-01", "call", true),
+        ("Late Lead", "2026-11-28", "call", true),
+        ("Ahead Lead", "2026-12-02", "call", false),
+        ("Mail Lead", "2026-12-01", "email", false),
+    ];
+    for (i, (name, on, action, spent)) in cases.into_iter().enumerate() {
+        let email = format!("lead{i}@brightleaf.example");
+        let p = g.person(g.w.rep_a, name, Some(&email)).await;
+        sqlx::query(&format!(
+            "update app.sales_people set status = 'CB', follow_up_on = date '{on}', \
+             follow_up_action = '{action}' where id = $1"
+        ))
+        .bind(p.as_uuid())
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+        let when = at() + chrono::Duration::hours(i as i64);
+        let (code, m) = g
+            .book(&s, json!({ "person_id": p, "at": when, "minutes": 30 }))
+            .await;
+        assert_eq!(code, StatusCode::CREATED, "{name}: {m}");
+        assert_eq!(g.person_row(p).await.0, "MS", "{name}");
+        let (on_after, action_after) = next_action(&g, p).await;
+        if spent {
+            assert_eq!((on_after, action_after), (None, None), "{name}");
+        } else {
+            assert!(on_after.is_some(), "{name}: kept");
+            assert_eq!(action_after.as_deref(), Some(action), "{name}");
+        }
+    }
 }

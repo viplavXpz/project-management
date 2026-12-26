@@ -544,9 +544,9 @@ fn calendar_busy() -> Response {
         .into_response()
 }
 
-/// Google Calendar's daily or usage limit for the project is reached (`quotaExceeded`,
-/// `dailyLimitExceeded`): nothing was made, and trying again in a few minutes will not help
-/// (round 5, 3.8). An Admin is told too ([`calendar_limit_alert`]).
+/// Google Calendar's daily limit for the project is reached (`dailyLimitExceeded`): nothing was
+/// made, and trying again in a few minutes will not help (round 5, 3.8). An Admin is told too
+/// ([`calendar_limit_alert`]).
 fn calendar_limit() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -555,8 +555,96 @@ fn calendar_limit() -> Response {
         .into_response()
 }
 
+/// What the rep reads when their own Google account hit Calendar's usage limits (round 6, 3.4).
+pub const CALENDAR_ACCOUNT_LIMIT: &str = "Your Google account hit Google Calendar's usage limits \
+     (often too many invitations to outside guests), so nothing was booked. It lifts by itself \
+     within a day; a colleague can book this one meanwhile";
+
+/// This rep's own Google account hit Calendar's usage limits (`quotaExceeded`: Google's
+/// "Calendar usage limits exceeded", often too many invitations to outside guests): nothing was
+/// made; it lifts by itself within a day, and other reps can still book (round 6, 3.4). An Admin
+/// is told, naming the rep ([`calendar_account_limit_alert`]).
+fn calendar_account_limit() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": "calendar_account_limit",
+            "code": "calendar_account_limit",
+            "message": format!("{CALENDAR_ACCOUNT_LIMIT}."),
+        })),
+    )
+        .into_response()
+}
+
+/// The Admin alert for one rep's Google account hitting Calendar's usage limits (round 6, 3.4).
+/// It names the rep (a colleague, never a lead); one per rep every 6 hours, so a second rep
+/// hitting their own limits is told too. No project quota changes these limits.
+pub fn calendar_account_limit_alert(
+    rep: UserId,
+    rep_name: &str,
+    app_origin: &str,
+) -> notify::alerts::AdminAlert {
+    let name = if rep_name.trim().is_empty() {
+        "One rep"
+    } else {
+        rep_name.trim()
+    };
+    notify::alerts::AdminAlert {
+        kind: notify::alerts::AlertKind::QueueStuck,
+        dedupe_key: format!("calendar_limit:{rep}"),
+        title: "A rep's Google account hit Google Calendar's limits".into(),
+        detail: format!(
+            "{name}'s Google account hit Google Calendar's usage limits (often too many \
+             invitations to outside guests), so Google refused their meeting booking. It lifts by \
+             itself within a day; other reps can still book, and a colleague can book this one \
+             meanwhile. Nothing in the Google Cloud project changes it. The person: \
+             {}/settings/people/{rep}/data",
+            app_origin.trim_end_matches('/')
+        ),
+    }
+}
+
+/// Raise [`calendar_account_limit_alert`] in the rep's own context (best effort).
+async fn alert_calendar_account_limit(
+    state: &AppState,
+    me: UserId,
+    my_name: &str,
+    studio: StudioId,
+) {
+    let now = state.clock.now();
+    let a = calendar_account_limit_alert(me, my_name, &state.config.app_origin);
+    let raised = with_user(&state.db, me, async |c| {
+        notify::alerts::raise_in(c, Some(studio), &a, now).await
+    })
+    .await;
+    if let Err(e) = raised {
+        tracing::warn!("the calendar account limit alert was not raised: {e}");
+    }
+}
+
+/// What the rep reads when Gmail's daily sending limit for their account is reached (round 6,
+/// 3.5); the meeting reminder that could not go says it too.
+pub const MAIL_LIMIT: &str = "Gmail's daily sending limit for your account is reached; it resets \
+     within 24 hours";
+
+/// Gmail's daily or sending limit for the rep's account is reached: nothing went, and trying
+/// again in a few minutes will not help (round 6, 3.5: it read as "Gmail did not answer").
+fn mail_limit() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": "mail_limit",
+            "code": "mail_limit",
+            "message": format!("{MAIL_LIMIT}."),
+        })),
+    )
+        .into_response()
+}
+
 /// The Admin alert for Google Calendar's daily limit (round 5, 3.8): bookings fail until Google
-/// resets it. One every 6 hours at most (the alert's own dedupe); no name in it.
+/// resets it. One every 6 hours at most (the alert's own dedupe); no name in it. Only the
+/// project's daily limit (`dailyLimitExceeded`): one account's usage limits are their own alert
+/// (round 6, 3.4).
 pub fn calendar_limit_alert() -> notify::alerts::AdminAlert {
     notify::alerts::AdminAlert {
         kind: notify::alerts::AlertKind::QueueStuck,
@@ -1441,6 +1529,16 @@ async fn send_and_record(
             return (
                 Err(ApiError::Unprocessable("files_too_large")),
                 Some(Failed::Not("Gmail refused it as too large")),
+            );
+        }
+        // The account's daily or sending limit: nothing went, and a few minutes will not help
+        // (round 6, 3.5). The key is freed.
+        Err(e) if e.limit_reached() => {
+            tracing::warn!(reason = %e, "email send hit gmail's sending limit");
+            release().await;
+            return (
+                Ok(mail_limit()),
+                Some(Failed::Not("Gmail's daily sending limit is reached")),
             );
         }
         // Gmail surely did nothing (no connection, or "too many requests"): free the key.
@@ -2569,6 +2667,18 @@ async fn lock_person(c: &mut sqlx::PgConnection, person: SalesPersonId) -> Resul
         .map(|_| ())
 }
 
+/// Whether a booking spends the lead's next action (round 6, 3.8): a call (or none named, which
+/// reads as a call) due on or before the lead's `today` was the call that booked it. A day still
+/// ahead, or an email or WhatsApp to send, is kept.
+pub fn booking_spends_call_back(
+    next_on: Option<chrono::NaiveDate>,
+    next_action: Option<&str>,
+    today: chrono::NaiveDate,
+) -> bool {
+    next_on.is_some_and(|d| d <= today)
+        && next_action.is_none_or(|a| a == domain::sales::status::FollowUpAction::Call.as_str())
+}
+
 /// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
 /// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
 /// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
@@ -2923,13 +3033,21 @@ async fn book_meeting(
             let_go(&state, me, &reserved).await;
             return Ok(unavailable());
         }
-        // The project's daily or usage limit: Google made nothing, and a few minutes will not
-        // help. The booking is taken back and an Admin is told (round 5, 3.8).
+        // The project's daily limit: Google made nothing, and a few minutes will not help. The
+        // booking is taken back and an Admin is told (round 5, 3.8).
         Err(e) if e.quota_reached() => {
             tracing::warn!(reason = %e, "meeting booking hit google calendar's limit");
             drop_reservation(&state, me, &reserved).await;
             alert_calendar_limit(&state, me, StudioId(person.studio_id)).await;
             return Ok(calendar_limit());
+        }
+        // This rep's own account's usage limits: Google made nothing; other reps can still book.
+        // The booking is taken back and an Admin is told, naming the rep (round 6, 3.4).
+        Err(e) if e.user_limit_reached() => {
+            tracing::warn!(reason = %e, "meeting booking hit the rep's calendar usage limits");
+            drop_reservation(&state, me, &reserved).await;
+            alert_calendar_account_limit(&state, me, &my_name, StudioId(person.studio_id)).await;
+            return Ok(calendar_account_limit());
         }
         // Too many requests (a 429, or a 403 for a rate limit): Google made nothing. The
         // booking is taken back; try again in a few minutes (round 4, 5.5).
@@ -2997,6 +3115,21 @@ async fn book_meeting(
                 }
             })?;
         }
+        // A call-back due today or earlier was this call: spent with the booking, or the booked
+        // lead sat at the top of Priority as late (round 6, 3.8). Also the closer's "call today"
+        // from the hand-off. A day still ahead, or an email or WhatsApp to send, stays.
+        let cur = people::person(c, person_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let lead_today = domain::sales::day::local_day(
+            now,
+            domain::sales::day::zone_or_default(cur.time_zone.as_deref(), cur.country.as_deref()),
+        );
+        let spent = booking_spends_call_back(
+            cur.follow_up_on,
+            cur.follow_up_action.as_deref(),
+            lead_today,
+        );
         people::set_status(
             c,
             me,
@@ -3008,6 +3141,7 @@ async fn book_meeting(
                 meeting_at: Some(body.at),
                 meeting_remarks: stored_remarks.clone(),
                 lost_reason: None,
+                keep_next_action: spent.then_some(false),
                 ..Default::default()
             },
             now,
@@ -3515,5 +3649,51 @@ mod tests {
         let r = cancel_if_failed(Ok(7), &cal, token, &kept.id).await;
         assert_eq!(r.ok(), Some(7));
         assert!(!cal.events()[1].cancelled);
+    }
+
+    /// Round 6 (3.8): a booking spends a call due today or earlier (none named reads as a call),
+    /// never a day ahead or an email or WhatsApp to send.
+    #[test]
+    fn a_booking_spends_only_a_due_call_back() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let yesterday = today.pred_opt().unwrap();
+        let tomorrow = today.succ_opt().unwrap();
+        assert!(booking_spends_call_back(Some(today), Some("call"), today));
+        assert!(booking_spends_call_back(Some(yesterday), None, today));
+        assert!(!booking_spends_call_back(
+            Some(tomorrow),
+            Some("call"),
+            today
+        ));
+        assert!(!booking_spends_call_back(Some(today), Some("email"), today));
+        assert!(!booking_spends_call_back(
+            Some(today),
+            Some("whatsapp"),
+            today
+        ));
+        assert!(!booking_spends_call_back(None, None, today));
+    }
+
+    /// Round 6 (3.4): one rep's Calendar limits are their own alert, naming them, one per rep.
+    #[test]
+    fn an_accounts_calendar_limits_name_the_rep() {
+        let rep = UserId(uuid::Uuid::nil());
+        let a = calendar_account_limit_alert(rep, "Ravi Rep", "https://studio.example/");
+        assert_eq!(a.dedupe_key, format!("calendar_limit:{rep}"));
+        assert!(a.detail.contains("Ravi Rep"), "{}", a.detail);
+        assert!(a.detail.contains("within a day"), "{}", a.detail);
+        assert!(!a.detail.contains("quota"), "{}", a.detail);
+        assert!(
+            a.detail.ends_with(&format!(
+                "https://studio.example/settings/people/{rep}/data"
+            )),
+            "{}",
+            a.detail
+        );
+        assert!(
+            calendar_account_limit_alert(rep, " ", "x")
+                .detail
+                .starts_with("One rep")
+        );
     }
 }
