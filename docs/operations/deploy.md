@@ -592,7 +592,7 @@ Docker log files on the server may still hold the Exotel webhook key (`EXOTEL_VO
 callers' numbers, lead searches, Meta's verify token and Apollo webhook tokens. The release
 replaces `api` (its old container, and the old API log with it, is removed). Until 24 Dec
 Caddy was not replaced by a release, and it reads the Caddyfile only when it starts; since the
-release of 25 Dec (audit rounds 2 and 3) `release.sh` recreates it whenever its Caddyfile changed, so
+release of the audit rounds (2 to 6) `release.sh` recreates it whenever its Caddyfile changed, so
 step 1 is done by the release itself (check it as step 1 says).
 
 1. **Load the new Caddyfile.** The file is mounted on its own, so a running Caddy still sees the
@@ -644,12 +644,28 @@ step 1 is done by the release itself (check it as step 1 says).
 
 Record the date in the launch checklist's notes when done.
 
-## Release of 25 Dec (audit rounds 2 and 3): the operator's steps
+## Release of the audit rounds (2 to 6, migrations 0140 to 0148): the operator's steps
 
-For the server operator, once, for the first release that carries rounds 2 and 3 of the 23 Dec
-audit, and round 4 with them (migrations 0140 to 0147; Caddy's own log filtered, the Caddyfile
-check and reload, the migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag, the data fixes run
-right after the new api). In this order:
+(Planned for 25 Dec and first written then; other pages still call it "Release of 25 Dec".)
+
+For the server operator, once, for the first release that carries rounds 2 to 6 of the 23 Dec
+audit (migrations 0140 to 0148; Caddy's own log filtered, the Caddyfile check and reload, the
+migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag, the data fixes run
+right after the new api). In this order.
+
+**What the migrations lock or rewrite** (each waits at most 3 seconds for a lock, step 3):
+- 0141 and 0144 rewrite rows of `app.sales_timeline` and `app.sales_people` (0144 also
+  `app.sales_statuses`); 0141 adds a column to `app.sales_calls`.
+- 0142 locks `app.users`, `app.companies`, `app.versions`, `app.version_items`, `app.files` and
+  `app.notifications` (row rules and a new column with its check).
+- 0145 locks `app.projects` (a new trigger) and rewrites rows of `app.project_members`.
+- 0146 adds a column to `app.sales_meetings` and fills it.
+- 0147 locks `app.sales_google_connections` and `app.sales_email_messages` (a new column, an index).
+- 0148 locks `app.sales_people` (a new column).
+- 0140 and 0143 only add or replace functions.
+
+A long query or an idle transaction on one of these tables (a report, a `psql` left open) is what
+makes a migration wait.
 
 1. **Before:** CI is green on the merge sha on `main`, **the `publish` job included** (without
    it there are no images to pull), and the lint job's step "Caddy, for real
@@ -681,7 +697,8 @@ right after the new api). In this order:
    and `deploy/Caddyfile changed: recreating Caddy so it reads the new file` near the end. A line
    `a migration waited too long for a lock ... trying again` is fine: each migration waits at
    most 3 seconds (0145 needs a lock on `app.projects`, so a long open query or an idle
-   transaction can cost it a try). Three in a row stop the release before anything was replaced,
+   transaction can cost it a try; the list above says which tables each one locks). Three lock
+   failures in one release (on the same migration or on different ones) stop it before anything was replaced,
    with the earlier migrations applied (start single services with `--no-deps` until a release
    succeeds): find the long query
    (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
