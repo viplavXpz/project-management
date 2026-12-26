@@ -515,6 +515,10 @@ async fn move_one(
         }
         LeadMoved::To(t) => {
             people::assign_person(conn, Some(actor), person, Some(UserId(t)), now).await?;
+            // A parked lead given to another rep starts afresh with them (round 5, 1.6).
+            if owner != Some(t) {
+                people::unpark_moved(conn, &[person.as_uuid()], now).await?;
+            }
         }
         _ => {}
     }
@@ -728,6 +732,8 @@ pub async fn set_list_market(
         .bind(now)
         .execute(&mut *conn)
         .await?;
+        // A parked lead given to another rep starts afresh with them (round 5, 1.6).
+        people::unpark_moved(conn, &given_ids, now).await?;
     }
     if !changed.is_empty() {
         let c_ids: Vec<Uuid> = changed.iter().map(|x| x.0).collect();

@@ -639,11 +639,14 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
         )
         .await;
     }
-    // Part 6: a lead at Not contactable while the status was still open, parked with a retry.
+    // Part 6: a lead at Not contactable while the status was still open, parked with a retry and
+    // a next action (round 5, 1.3).
     exec(
         &pool,
         "update app.sales_people set tries = 5, parked_at = '2026-12-18 10:00+05:30', \
-           next_try_at = '2026-12-19 09:00+05:30' where id = $1",
+           next_try_at = '2026-12-19 09:00+05:30', follow_up_on = '2026-12-20', \
+           follow_up_time = '11:00', follow_up_action = 'whatsapp', \
+           waiting_for = 'A reply' where id = $1",
         not_contactable,
     )
     .await;
@@ -777,6 +780,24 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
     .await
     .unwrap();
     assert_eq!(nc, ("closed".to_string(), false, None));
+    // Its next action and tries went too, as a change to a closed status leaves them (round 5,
+    // 1.3).
+    type NextAction = (
+        i32,
+        Option<chrono::NaiveDate>,
+        Option<chrono::NaiveTime>,
+        Option<String>,
+        Option<String>,
+    );
+    let next: NextAction = sqlx::query_as(
+        "select tries, follow_up_on, follow_up_time, follow_up_action, waiting_for \
+         from app.sales_people where id = $1",
+    )
+    .bind(not_contactable.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(next, (0, None, None, None, None));
     let nc_entries: i64 =
         sqlx::query_scalar("select count(*) from app.sales_timeline where person_id = $1")
             .bind(not_contactable.as_uuid())
@@ -784,5 +805,68 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
             .await
             .unwrap();
     assert_eq!(nc_entries, 0);
+
+    // Part 7: a status moved to the closed lane takes its parked lead out of Parked, with its
+    // next action (round 5, 1.3: data #3).
+    let parked = {
+        let mut c = pool.acquire().await.unwrap();
+        db::sales::testing::person_alone(&mut c, fx.id, Some(w.rep_a), "Parked Kdm", "FOK", None)
+            .await
+            .unwrap()
+    };
+    exec(
+        &pool,
+        "update app.sales_people set tries = 5, parked_at = '2026-12-18 10:00+05:30', \
+           follow_up_on = '2026-12-20', follow_up_action = 'email', waiting_for = 'A reply' \
+         where id = $1",
+        parked,
+    )
+    .await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("select set_config('app.user_id', $1, true)")
+        .bind(w.lead.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let moved: Vec<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("select * from app.sales_status_relane('FOK', 'closed', now())")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(moved, vec![(parked.as_uuid(), Some(w.rep_a.as_uuid()))]);
+    let after: (
+        String,
+        bool,
+        Option<chrono::NaiveDate>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "select lane, parked_at is not null, follow_up_on, follow_up_action, waiting_for \
+             from app.sales_people where id = $1",
+    )
+    .bind(parked.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(after, ("closed".to_string(), false, None, None, None));
     pool.close().await;
+}
+
+/// Round 5, 1.4 (tc #1, data #4, reg #6): a studio made after 0144 (a new server, every test
+/// database) is seeded with Not contactable closed, as 0144 made it on the live studio.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_studio_seeds_not_contactable_closed(pool: PgPool) {
+    let db = db::testing::TestDb::new(pool).await.unwrap();
+    let fx = db.studio("New Studio").await.unwrap();
+    let mut c = db.admin.acquire().await.unwrap();
+    db::roles::seed_builtin_roles(&mut c, fx.id).await.unwrap();
+    let lane: String = sqlx::query_scalar(
+        "select lane from app.sales_statuses where studio_id = $1 and code = 'NC'",
+    )
+    .bind(fx.id.as_uuid())
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    assert_eq!(lane, "closed");
 }

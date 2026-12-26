@@ -342,7 +342,9 @@ pub fn missed_next_action(
 /// rule takes over again (round 4, 1.1). Without this, the lead kept the old day after B9 and sat
 /// in Priority as "late" every day while also getting a retry. A day still ahead stays, as does a
 /// next action to email or WhatsApp (a call does not do it), and the rep's own choice to keep it.
-/// True when the change should drop the next action (`keep_next_action: Some(false)`).
+/// True when the change should drop the next action (`keep_next_action: Some(false)`). The caller
+/// checks the rest (`db::sales::crm::wrapup::spend_due_call_back`): the lead is open, and the miss
+/// is a try (a second miss in the lead's half-day spends nothing, round 5, 1.1 and 1.5).
 pub fn spent_call_back(
     before: &str,
     connected: bool,
@@ -363,6 +365,10 @@ pub fn spent_call_back(
 /// that never answers. Only these count tries toward parking, and only these are parked and moved
 /// to another rep. A lead a person qualified (CB, MB, MS, FP, DC, CO or any other status) stays
 /// with its rep however many calls go unanswered: the calls are recorded, the tries are not.
+///
+/// Not contactable is closed (the owner's rule, 0144), so it counts tries only where an Admin has
+/// made it open again: every caller also checks the lead's lane (round 5, 1.1). A closed lead,
+/// whatever its status, counts no try and keeps no retry or park (`db::sales::people::may_retry`).
 pub const COUNTS_TRIES: [&str; 4] = ["UNKNOWN", "FU", "NR", "NC"];
 
 /// Does an unanswered call to a lead at `status` count as a try (and can its tries park it)?

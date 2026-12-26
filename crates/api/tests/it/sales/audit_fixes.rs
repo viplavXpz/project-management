@@ -2053,6 +2053,134 @@ async fn changing_yesterdays_miss_judges_its_try_by_the_calls_time(pool: PgPool)
     .await
     .unwrap();
     assert_eq!(counted, vec![true, false, true]);
+
+    // Round 5, 1.8 (tc #14): the try is judged by the call's time, but the next try is planned
+    // from the edit's now. Monday 10:30, an answered call-back; Tuesday 09:00 it is changed into
+    // a miss: one try, and the retry is two working days from Tuesday morning (Thursday 14:30),
+    // not from Monday's call (Wednesday 14:30).
+    let q = person_with(&h, &w, Some(w.rep_a), "Tuesday Edit", "FU", "").await;
+    h.clock.set(ist((2026, 12, 7), 10, 30));
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "source": "phone", "connected": true,
+                "status": { "code": "CB", "follow_up_on": "2026-12-10" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    h.clock.set(ist((2026, 12, 8), 9, 0));
+    change_latest(&h, w.rep_a, q, json!({ "connected": false })).await;
+    let (tries, next, parked, _) = retry_of(&h, q).await;
+    assert_eq!(
+        (tries, next, parked),
+        (1, Some(ist((2026, 12, 10), 14, 30)), false),
+        "planned from the edit's now"
+    );
+}
+
+/// Every name on the rep's Today, whatever the section.
+fn on_today(t: &Value) -> Vec<String> {
+    t["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["items"].as_array().unwrap().iter())
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Round 5, 1.8 (tc #14): the call-back day is the lead's own. A lead in London called back on
+/// Tuesday: a miss at 03:00 IST on Tuesday (21:30 on Monday in London) keeps the day; one at
+/// 15:00 IST on Tuesday (09:30 in London) spends it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_plain_miss_on_the_call_back_day_in_london(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "London Lead",
+        "FU",
+        "time_zone = 'Europe/London'",
+    )
+    .await;
+    let miss = json!({ "source": "phone", "connected": false });
+    // Monday 15:00 IST (09:30 in London): no answer, "Call back on… Tuesday".
+    h.clock.set(ist((2026, 12, 7), 15, 0));
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false,
+                "status": { "code": "CB", "follow_up_on": "2026-12-08" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let tuesday = NaiveDate::from_ymd_opt(2026, 12, 8);
+    // 03:00 IST on Tuesday is still Monday evening in London: the day stays.
+    h.clock.set(ist((2026, 12, 8), 3, 0));
+    let (st, r) = wrap(&h, w.rep_a, p, miss.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(status_and_day(&h, p).await, ("NR".to_string(), tuesday));
+    assert_eq!(
+        retry_of(&h, p).await.0,
+        2,
+        "Monday afternoon's try in London"
+    );
+    // 15:00 IST on Tuesday is Tuesday morning in London: the call-back is spent.
+    h.clock.set(ist((2026, 12, 8), 15, 0));
+    let (st, r) = wrap(&h, w.rep_a, p, miss).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(status_and_day(&h, p).await, ("NR".to_string(), None));
+    let (tries, next, _, _) = retry_of(&h, p).await;
+    assert_eq!((tries, next.is_some()), (3, true));
+}
+
+/// Round 5, 1.5 (sdr #1): a second miss in the same half-day on a call-back due today is no try,
+/// so it does not spend the call-back either: the lead keeps its day and stays on Today, instead
+/// of being left at NR with no date and no retry. A miss in the next half-day spends it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_second_miss_in_the_half_day_keeps_a_call_back_due_today(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Twice Missed", "FU", "").await;
+    let miss = json!({ "source": "phone", "connected": false });
+    let monday = NaiveDate::from_ymd_opt(2026, 12, 7);
+    // 10:00: no answer, "Call back on… today" (B9: NR with today, the try counts, no retry).
+    h.clock.set(ist((2026, 12, 7), 10, 0));
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false,
+                "status": { "code": "CB", "follow_up_on": "2026-12-07" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(status_and_day(&h, p).await, ("NR".to_string(), monday));
+    // 11:30: no answer again, a plain miss in the same morning.
+    h.clock.set(ist((2026, 12, 7), 11, 30));
+    let (st, r) = wrap(&h, w.rep_a, p, miss.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        status_and_day(&h, p).await,
+        ("NR".to_string(), monday),
+        "the call-back stays"
+    );
+    assert_eq!(retry_of(&h, p).await.0, 1, "no second try in the half-day");
+    let (st, t) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+    assert_eq!(st, StatusCode::OK, "{t}");
+    assert!(
+        on_today(&t).contains(&"Twice Missed".to_string()),
+        "still on Today: {t}"
+    );
+    // 15:00: a miss in the afternoon is a try, and spends the call-back.
+    h.clock.set(ist((2026, 12, 7), 15, 0));
+    let (st, r) = wrap(&h, w.rep_a, p, miss).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(status_and_day(&h, p).await, ("NR".to_string(), None));
+    let (tries, next, _, _) = retry_of(&h, p).await;
+    assert_eq!((tries, next.is_some()), (2, true));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

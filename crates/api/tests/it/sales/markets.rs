@@ -3143,3 +3143,93 @@ async fn a_lists_team_line_counts_all_its_people(pool: PgPool) {
         "India's of the list: {n}"
     );
 }
+
+/// (owner, tries, parked, moved on by the rule, next try)
+async fn fresh_start_of(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (Option<Uuid>, i32, bool, bool, Option<DateTime<Utc>>) {
+    sqlx::query_as(
+        "select owner_id, tries, parked_at is not null, reshuffled_at is not null, next_try_at \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 5, 1.6 (sdr #5): a parked lead a market change gives to the new market's SDR (one lead,
+/// or a list's) starts afresh with them, as after any move by the sales manager: no tries, not
+/// parked, free to move on again, due from the start of their next working day.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_parked_lead_given_on_by_a_market_change_starts_afresh(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    h.clock.set(noon_utc());
+    let uk = list_of(&h, &w, "Wrongly India", "india").await;
+    let one = lead(
+        &h,
+        &w,
+        "Parked Alone",
+        Some(w.list_hot),
+        None,
+        Some("+447400126001"),
+        Some(w.rep_a),
+    )
+    .await;
+    let listed = lead(
+        &h,
+        &w,
+        "Parked In A List",
+        Some(uk),
+        None,
+        Some("+447400126002"),
+        Some(w.rep_a),
+    )
+    .await;
+    for p in [one, listed] {
+        sqlx::query(
+            "update app.sales_people set status = 'NR', tries = 5, \
+               parked_at = '2026-12-18 10:00+05:30', reshuffled_at = '2026-12-10 10:00+05:30', \
+               last_try_at = '2026-12-18 10:00+05:30', last_call_at = '2026-12-18 10:00+05:30' \
+             where id = $1",
+        )
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/people/{one}/market"),
+        w.lead,
+        Some(json!({ "market": "international", "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(
+        (st, &b["outcome"]),
+        (StatusCode::OK, &json!("given")),
+        "{b}"
+    );
+    let (st, b) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/lists/{uk}/market"),
+        w.lead,
+        Some(json!({ "market": "international", "to": w.rep_b })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    // Monday noon in London: Rina's next working day starts Tuesday 00:00 London (UTC).
+    let tuesday = Utc.with_ymd_and_hms(2026, 12, 22, 0, 0, 0).unwrap();
+    for p in [one, listed] {
+        assert_eq!(
+            fresh_start_of(&h, p).await,
+            (Some(w.rep_b.as_uuid()), 0, false, false, Some(tuesday)),
+            "{p}"
+        );
+    }
+}

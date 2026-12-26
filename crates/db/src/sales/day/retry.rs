@@ -135,9 +135,11 @@ pub async fn parked_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
     .await
 }
 
-/// Bring parked leads back: tries 0, not parked, due again from the start of the owner's next
-/// day; when `to` is given they move to that rep first (with their whole company). Returns the
-/// people brought back. People who are not parked, or not visible, are left alone.
+/// Bring parked leads back: when `to` is given they move to that rep first, then they start
+/// afresh as after any move by the sales manager ([`people::start_afresh`], round 5, 1.6): tries
+/// 0, not parked, due again from the start of the owner's next working day. A lead the rule moved
+/// once is not moved by it again. Returns the people brought back. People who are not parked, or
+/// not visible, are left alone.
 pub async fn bring_back(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -154,36 +156,21 @@ pub async fn bring_back(
     .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
-    let mut back = Vec::new();
-    for (id, owner) in found {
-        let person = SalesPersonId(id);
+    let mut owners = Vec::with_capacity(found.len());
+    for (id, owner) in &found {
         let mut owner = owner.map(UserId);
         if let Some(to) = to
             && owner != Some(to)
         {
-            people::assign_person(conn, Some(actor), person, Some(to), now).await?;
+            people::assign_person(conn, Some(actor), SalesPersonId(*id), Some(to), now).await?;
             owner = Some(to);
         }
-        let zone = match owner {
-            Some(o) => settings::rep_get::<RepDayKey>(conn, o).await?.time_zone,
-            None => RepDay::default().time_zone,
-        };
-        let zone = domain::sales::day::zone_or_default(Some(&zone), None);
-        let tomorrow = domain::sales::day::local_day(now, zone)
-            .succ_opt()
-            .unwrap_or_else(|| domain::sales::day::local_day(now, zone));
-        let (start, _) = domain::sales::day::day_bounds(tomorrow, zone);
-        sqlx::query(
-            "update app.sales_people set tries = 0, parked_at = null, next_try_at = $2, \
-               updated_at = $3 where id = $1",
-        )
-        .bind(id)
-        .bind(start)
-        .bind(now)
-        .execute(&mut *conn)
-        .await?;
-        people::hint_person(conn, studio, owner, person).await?;
-        back.push(id);
+        owners.push((*id, owner));
+    }
+    let wanted: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
+    let back = people::start_afresh(conn, &wanted, false, now).await?;
+    for (id, owner) in owners {
+        people::hint_person(conn, studio, owner, SalesPersonId(id)).await?;
     }
     Ok(back)
 }

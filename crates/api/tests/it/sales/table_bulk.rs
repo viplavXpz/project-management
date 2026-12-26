@@ -1040,3 +1040,107 @@ async fn undo_of_a_bulk_status_never_parks_a_qualified_lead(pool: PgPool) {
     let r = retry_of(&h, p).await;
     assert_eq!((r.2, r.4), (false, None), "{r:?}");
 }
+
+/// Round 5, 1.2 (data #2): a bulk status Undo puts the lead back at the lane its status has now,
+/// not the saved one. A lead saved at Not contactable while it was open (before 0144) comes back
+/// closed, with no retry and no next action.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_bulk_status_puts_an_old_open_not_contactable_back_closed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Old Not Contactable",
+        "NC",
+        "lane = 'working', tries = 2, next_try_at = '2026-12-03 10:30+05:30', \
+         last_try_at = '2026-12-01 10:30+05:30', follow_up_on = '2026-12-04', \
+         follow_up_action = 'call'",
+    )
+    .await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p], "change": { "kind": "status", "code": "FOK" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let s = snap(&h, p).await;
+    assert_eq!(
+        (s.status.as_str(), s.lane.as_str(), s.follow_up_on),
+        ("NC", "closed", None)
+    );
+    let r = retry_of(&h, p).await;
+    assert_eq!((r.2, r.4), (false, None), "{r:?}");
+    let action: Option<String> =
+        sqlx::query_scalar("select follow_up_action from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(action, None);
+}
+
+/// Round 5, 1.7 (sdr #7): Undo of a bulk "Set next action" that cleared the date brings back the
+/// action and what was waited for with it; an Undo saved before round 5 leaves them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_cleared_next_action_brings_back_the_action_and_what_was_waited_for(
+    pool: PgPool,
+) {
+    let (h, w) = setup(pool).await;
+    let set = "follow_up_on = '2026-12-04', follow_up_time = '15:30', \
+               follow_up_action = 'whatsapp', waiting_for = 'A reply to my email'";
+    let one = person_with(&h, &w, Some(w.rep_a), "Kdm One", "FOK", set).await;
+    let two = person_with(&h, &w, Some(w.rep_a), "Kdm Two", "FOK", set).await;
+    let clear = |p: SalesPersonId| {
+        json!({ "ids": [p], "change": { "kind": "follow_up", "follow_up_on": null,
+                                        "follow_up_time": null } })
+    };
+    let next =
+        async |p: SalesPersonId| -> (Option<chrono::NaiveDate>, Option<String>, Option<String>) {
+            sqlx::query_as(
+                "select follow_up_on, follow_up_action, waiting_for from app.sales_people \
+             where id = $1",
+            )
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+        };
+    let (st, b) = bulk(&h, w.rep_a, clear(one)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(next(one).await, (None, None, None), "cleared with the date");
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        next(one).await,
+        (
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 4),
+            Some("whatsapp".into()),
+            Some("A reply to my email".into())
+        )
+    );
+
+    // Saved before round 5: no action in what Undo keeps. The date comes back alone.
+    let (st, b) = bulk(&h, w.rep_a, clear(two)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "update app.sales_bulk_edits set rows = jsonb_set(rows, '{people}', \
+           (select jsonb_agg(e #- '{follow_up,action}' #- '{follow_up,waiting_for}') \
+            from jsonb_array_elements(rows -> 'people') e)) \
+         where id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        next(two).await,
+        (chrono::NaiveDate::from_ymd_opt(2026, 12, 4), None, None)
+    );
+}
