@@ -192,6 +192,9 @@ test('"won\'t share" goes when its toast goes: held while the focus is on it, se
 		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
 		expect(res.ok(), await res.text()).toBeTruthy();
 	}
+	// The page's clock is the test's (tc #9, round 4: a fixed 9.5 s sleep proved little and cost
+	// the time).
+	await page.clock.install();
 	await page.goto('/sales/people');
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');
@@ -199,14 +202,15 @@ test('"won\'t share" goes when its toast goes: held while the focus is on it, se
 	await card.locator(`[data-person="${b.id}"]`).getByTestId('needs-email-wont-share').click();
 	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
 	// The focus on its Undo stops its clock, and the send waits with it (round 3, ux #2: the send
-	// had its own 8 s, so an Undo still on screen no longer worked).
+	// had its own 8 s, so an Undo still on screen no longer worked). Well past 8 s.
 	await noted.getByRole('button', { name: 'Undo' }).focus();
-	await page.waitForTimeout(9_500);
+	await page.clock.runFor(30_000);
 	await expect(noted).toBeVisible();
 	expect(await summaries(page, b.id)).not.toContain(WONT);
 	// The focus leaves: the clock runs on, the toast goes and the "won't share" with it.
 	await card.getByLabel(`Email for ${c.name}`).focus();
-	await expect(noted).toHaveCount(0, { timeout: 15_000 });
+	await page.clock.runFor(10_000);
+	await expect(noted).toHaveCount(0);
 	await expect.poll(() => summaries(page, b.id), { timeout: 10_000 }).toContain(WONT);
 
 	// A reload within a second sends a held one at once (the keepalive path, tc #15).
@@ -225,6 +229,7 @@ test('in the phone sheet "won\'t share" says Noted in its row, with an Undo that
 		expect(res.ok(), await res.text()).toBeTruthy();
 	}
 	await page.setViewportSize({ width: 375, height: 812 });
+	await page.clock.install();
 	await page.goto('/sales/today');
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');
@@ -235,16 +240,25 @@ test('in the phone sheet "won\'t share" says Noted in its row, with an Undo that
 	const row = sheet.locator(`[data-person="${p.id}"]`);
 	await row.getByTestId('needs-email-wont-share').click();
 	// In the row's own place, inside the sheet (round 3, ux #2: the toast outside a modal cannot
-	// be reached).
+	// be reached), with the focus on its Undo and the sheet's own line saying so (round 4, ux #5).
 	await expect(row.getByTestId('needs-email-noted')).toHaveText(new RegExp(`Noted: ${p.name} won't share an email`));
+	await expect(row.getByTestId('needs-email-noted-undo')).toBeFocused();
+	await expect(sheet.getByTestId('needs-email-said')).toHaveText(`Noted: ${p.name} won't share an email. Undo is beside it.`);
 	await row.getByTestId('needs-email-noted-undo').click();
 	await expect(row.getByTestId('needs-email-input')).toBeVisible();
+	await expect(row.getByTestId('needs-email-input')).toBeFocused();
 	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${p.name}` })).toHaveCount(0);
 	expect(await summaries(page, p.id)).not.toContain(WONT);
-	// Again, left alone: the row goes when the toast does, and the history says so.
+	// Again. The focus on its Undo holds the clock, as the toast's does.
 	await row.getByTestId('needs-email-wont-share').click();
 	await expect(sheet.getByTestId('needs-email-noted')).toHaveCount(1);
-	await expect.poll(() => summaries(page, p.id), { timeout: 20_000 }).toContain(WONT);
+	await expect(row.getByTestId('needs-email-noted-undo')).toBeFocused();
+	await page.clock.runFor(30_000);
+	expect(await summaries(page, p.id)).not.toContain(WONT);
+	// The focus moves on: the rest of its time runs out, the row goes, and the history says so.
+	await sheet.getByLabel(`Email for ${q.name}`).focus();
+	await page.clock.runFor(10_000);
+	await expect.poll(() => summaries(page, p.id), { timeout: 10_000 }).toContain(WONT);
 	await expect(sheet.locator(`[data-person="${p.id}"]`)).toHaveCount(0);
 	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(1);
 });

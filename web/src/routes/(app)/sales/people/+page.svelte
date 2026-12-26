@@ -28,11 +28,13 @@
 	import {
 		type CompanyValue,
 		type FollowUpValue,
+		isLate,
 		nextActionPatch,
 		type PersonRow,
 		type StatusValue,
 		patchField,
-		peopleColumns
+		peopleColumns,
+		statusFitWidth
 	} from '$lib/sales/people/table/columns';
 	import {
 		addressKeeper,
@@ -52,6 +54,7 @@
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { usePhone } from '$lib/ui/width.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import BulkBar, { type BulkField, type BulkResult, type ConfirmWords } from '$lib/ui/table/BulkBar.svelte';
 	import type { CellContext, ColumnDef, EditorContext } from '$lib/ui/table/columns';
@@ -121,6 +124,12 @@
 		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}) }))
 	);
 	const base = $derived(builtIn('Standard', columns));
+	const statusLabelOf = (r: PersonRow) => data.statuses.find((s) => s.code === r.status)?.label ?? r.status_label ?? r.status;
+	/** Status as wide as the longest status on screen, not the longest the studio has (round 4, ui
+	 *  no. 1: about 190 px for "New lead" while names were cut at 1366). */
+	const contentMin = (id: string, items: PersonRow[], measure?: (text: string) => number) =>
+		id === 'status' ? statusFitWidth(items.map(statusLabelOf), items.some((r) => isLate(r, today())), measure) : undefined;
+	const screen = usePhone();
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
@@ -541,6 +550,7 @@
 	{view}
 	onviewchange={(v) => (view = v)}
 	{rows}
+	{contentMin}
 	label="Leads"
 	noun="leads"
 	singular="lead"
@@ -605,6 +615,10 @@
 
 {#if note}<p class="note" role="status" data-testid="legacy-note">{note}</p>{/if}
 
+<!-- On a phone a greyed "Find numbers and emails" and its two lines on Apollo made the bar four
+     rows tall (round 4, ui no. 3): it is left out there while Apollo is not set up; Settings ›
+     Setup says how. -->
+
 <BulkBar
 	count={bulkCount}
 	matching={rows.matching}
@@ -615,7 +629,7 @@
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}
 	onundo={undoBulk}
-	extra={canImport && !preview && !legacy && !allMatching ? apolloFetch : undefined}
+	extra={canImport && !preview && !legacy && !allMatching && !(screen.phone && data.apolloSetUp === false) ? apolloFetch : undefined}
 />
 {#snippet apolloFetch()}
 	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />

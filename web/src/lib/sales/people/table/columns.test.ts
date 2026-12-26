@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusDef } from '../types';
-import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusMinWidth, statusNeedsMore, statusOptions } from './columns';
+import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusFitWidth, statusMinWidth, statusNeedsMore, statusOptions } from './columns';
 
 const def = (code: string, over: Partial<StatusDef> = {}): StatusDef => ({
 	code,
@@ -237,13 +237,20 @@ describe('words', () => {
 		expect(choiceOptions('country', { column: 'country', options: [{ id: 'IN', label: 'IN' }] })).toEqual([{ value: 'IN', label: 'India' }]);
 	});
 
-	it('the phone second line starts with the next action day and keeps the space before every dot', () => {
-		const row = { company_name: 'Nord Home', job_title: null, follow_up_on: '2026-12-15', follow_up_time: null } as PersonRow;
-		expect(phoneSecondLine(row, '2026-12-13', 'Lata Lead')).toBe('Tue 15 Dec · Nord Home · Lata Lead');
+	it('the phone second line starts with the next action day, named, and keeps the space before every dot', () => {
+		const row = { company_name: 'Nord Home', job_title: null, follow_up_on: '2026-12-15', follow_up_time: null, lane: 'working' } as PersonRow;
+		expect(phoneSecondLine(row, '2026-12-13', 'Lata Lead')).toBe('Next Tue 15 Dec · Nord Home · Lata Lead');
 		expect(phoneSecondLine({ ...row, company_name: null, follow_up_on: null } as PersonRow, '2026-12-13')).toBe('No company');
 		// The time stays with the day; the action and what we wait for come after the company (round 3, ui no. 2).
 		const email = { ...row, follow_up_time: '10:30:00', follow_up_action: 'email', waiting_for: 'A reply to my email' } as PersonRow;
-		expect(phoneSecondLine(email, '2026-12-13')).toBe('Tue 15 Dec, 10:30 · Nord Home · Email · waiting for a reply to my email');
+		expect(phoneSecondLine(email, '2026-12-13')).toBe('Next Tue 15 Dec, 10:30 · Nord Home · Email · waiting for a reply to my email');
+	});
+	it('a late next action says Due, as its Late pill does (round 4, ux no. 10)', () => {
+		const row = { company_name: 'Nord Home', job_title: 'CEO', follow_up_on: '2026-12-11', follow_up_time: null, lane: 'working' } as PersonRow;
+		expect(phoneSecondLine(row, '2026-12-13')).toBe('Due Fri 11 Dec · Nord Home · CEO');
+		// Today's is not late yet; a closed lead's old day is not due.
+		expect(phoneSecondLine({ ...row, follow_up_on: '2026-12-13' } as PersonRow, '2026-12-13')).toBe('Next Sun 13 Dec · Nord Home · CEO');
+		expect(phoneSecondLine({ ...row, lane: 'closed' } as PersonRow, '2026-12-13')).toBe('Next Fri 11 Dec · Nord Home · CEO');
 	});
 });
 
@@ -277,5 +284,25 @@ describe('the Status column (UI round 2, no. 11)', () => {
 		expect(statusMinWidth([def('X', { label: 'A very long hidden status name here', hidden: true })])).toBe(150);
 		const cols = peopleColumns(ctx({ statuses: long }));
 		expect(cols.find((c) => c.id === 'status')?.minWidth).toBe(statusMinWidth(long));
+	});
+	it('on the Leads page, is as wide as the longest status on screen, measured (round 4, ui no. 1)', () => {
+		const m = (t: string) => t.length * 6;
+		expect(statusFitWidth(['New lead', 'New lead'], false, m)).toBe(8 * 6 + 48);
+		expect(statusFitWidth(['New lead', 'Fresh Unqualified Lead'], false, m)).toBe(22 * 6 + 48);
+		// A "Late" pill beside one of them adds its own room.
+		expect(statusFitWidth(['Call back'], true, m)).toBe(9 * 6 + 48 + 4 * 6 + 38);
+		// Unmeasured: 7.2 px a letter.
+		expect(statusFitWidth(['New lead'], false)).toBe(Math.ceil(8 * 7.2 + 48));
+		expect(statusFitWidth([], false)).toBe(48);
+	});
+});
+
+describe('the widths at 1366 (round 4, ui no. 1)', () => {
+	it('keeps Name and Company at 160 or more, and lets Rep go to 110', () => {
+		const cols = peopleColumns(ctx({ canSeeAll: true }));
+		const min = (id: string) => cols.find((c) => c.id === id)?.minWidth;
+		expect(min('name')).toBe(160);
+		expect(min('company')).toBe(160);
+		expect(min('owner')).toBe(110);
 	});
 });

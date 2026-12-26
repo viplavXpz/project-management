@@ -227,6 +227,14 @@
 {/if}
 
 <style>
+	/* Greyed, both buttons look the same: the kit's grey fill (round 4, ui no. 18: "Bring back" was
+	   filled and "Close leads" outlined). */
+	.btn.quiet[aria-disabled='true'] {
+		opacity: 1;
+		background: var(--surface-3);
+		color: var(--text-2);
+		border-color: var(--border);
+	}
 	/* One line from tablet up: the selection at the left, the two actions at the right, each label
 	   above its control. Stacks on a phone. */
 	.bar {

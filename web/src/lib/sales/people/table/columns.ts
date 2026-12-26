@@ -154,6 +154,17 @@ export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): num
 	return Math.max(150, Math.ceil(longest * 7.2 + 52));
 }
 
+/** The Status column's least width for the rows on screen (round 4, ui no. 1: it held about 190 px
+ *  for "New lead" while names were cut): the longest status name among them whole in its pill,
+ *  measured in the pill's own font (the table's heading font, `measure`; without it 7.2 px a
+ *  letter), plus 48 for the pill's and the cell's padding; and room for a "Late" pill beside it
+ *  when a row shows one (its square, its gap, its padding and the gap between the two pills). */
+export function statusFitWidth(labels: string[], late: boolean, measure?: (text: string) => number): number {
+	const width = (t: string) => (measure ? measure(t) : t.length * 7.2);
+	const longest = labels.reduce((n, l) => Math.max(n, l.trim() ? width(l.trim()) : 0), 0);
+	return Math.ceil(longest + 48 + (late ? width('Late') + 38 : 0));
+}
+
 export const noteText = (row: PersonRow): string => {
 	const n = row.last_note;
 	const t = typeof n === 'string' ? n : (n?.text ?? '');
@@ -180,13 +191,15 @@ function followUpParts(row: Parameters<typeof followUpText>[0], today: string): 
 	return [when, action, waiting].filter(Boolean);
 }
 
-/** The phone row's second line: the next action's day first ("Sat 26 Dec", the one fact a rep
- *  scans for, so the line's end can be cut without losing it: round 3, ui no. 2), then company
+/** The phone row's second line: the next action's day first, named ("Next Sat 26 Dec", "Due Mon
+ *  14 Dec" when it is late: round 4, ux no. 10, a bare date read as the day added), the one fact a
+ *  rep scans for, so the line's end can be cut without losing it (round 3, ui no. 2); then company
  *  and job, the Email or WhatsApp action and what we wait for, and the rep (when it is someone
  *  else). One string, joined with " · " (a space typed after a template block is lost). */
 export function phoneSecondLine(row: PersonRow, today: string, owner = ''): string {
 	const where = [row.company_name, row.job_title].filter(Boolean).join(' · ') || 'No company';
-	const [when = '', ...rest] = followUpParts(row, today);
+	const [day = '', ...rest] = followUpParts(row, today);
+	const when = day ? `${isLate(row, today) ? 'Due' : 'Next'} ${day}` : '';
 	return [when, where, ...rest, owner].filter(Boolean).join(' · ');
 }
 
@@ -209,14 +222,16 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 
 	const list: Def[] = [
 		// A company's name runs longer than a person's: Company starts the wider of the two, so it
-		// gives up less when the table is tight (UI round 2, no. 11: "Brightleaf Appli…").
-		edit({ id: 'name', label: 'Name', kind: 'text', width: 200, minWidth: 120, alwaysShown: true, defaultShown: true, grow: true }),
+		// gives up less when the table is tight (UI round 2, no. 11: "Brightleaf Appli…"). Neither
+		// goes under 160, a two-word name whole: every other column gives way, or the table scrolls,
+		// first (round 4, ui no. 1: "Ishaan G…" at 1366 while empty columns kept their width).
+		edit({ id: 'name', label: 'Name', kind: 'text', width: 200, minWidth: 160, alwaysShown: true, defaultShown: true, grow: true }),
 		edit({
 			id: 'company',
 			label: 'Company',
 			kind: 'text',
 			width: 260,
-			minWidth: 140,
+			minWidth: 160,
 			defaultShown: true,
 			grow: true,
 			value: (r): CompanyValue => (r.company_name ? { id: r.company_id ?? null, name: r.company_name } as CompanyValue : null),
@@ -305,8 +320,8 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 				label: 'Rep',
 				kind: 'choice',
 				width: 160,
-				// "Unassigned" whole (UI round 2, no. 11: "Unassign…").
-				minWidth: 130,
+				// "Unassigned" whole (UI round 2, no. 11: "Unassign…"), and no wider (round 4, ui no. 1).
+				minWidth: 110,
 				defaultShown: true,
 				editable: ctx.editable && ctx.canMove,
 				options: ctx.choices.owner,

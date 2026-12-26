@@ -160,7 +160,9 @@
 		{/each}
 		{#if extra}{@render extra()}{/if}
 		{#if canSelectAll}
-			<button type="button" class="btn text all" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)}<span class="wide">{' '}matching</span></button>
+			<!-- One span round the words: the button is a flex box, so a bare text and a span were two
+			     items with a gap between them, and the underline broke there (round 4, ui no. 13). -->
+			<button type="button" class="btn text all" onclick={onselectall} data-testid="bulk-all"><span>Select all {n(matching ?? 0)}<span class="wide">{' '}matching</span></span></button>
 		{/if}
 		{#if allMatching}<span class="note" data-testid="bulk-all-note">All {n(count)} matching are selected.</span>{/if}
 		<span class="break" aria-hidden="true"></span>
@@ -229,12 +231,14 @@
 		color: var(--text);
 	}
 	/* A phone (Select on the list): the bar floats over the foot of the window, above the bottom
-	   menu, since the list itself has no foot in view. */
+	   menu, since the list itself has no foot in view; and above the "call not logged yet" banner
+	   while it shows (`--wrapup-space`, its height: round 4, ui no. 2, it hid the bar's buttons). */
 	@media (max-width: 767px) {
 		.bulk {
 			position: fixed;
 			inset-inline: var(--space-2);
-			bottom: calc(var(--bottom-bar-space) + var(--space-2));
+			/* The banner stands 16 px up and writes its height and 8; 16 more leaves 8 between. */
+			bottom: calc(var(--bottom-bar-space) + max(var(--space-2), calc(var(--wrapup-space, 0px) + var(--space-4))));
 			gap: var(--space-1) var(--space-2);
 			padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3);
 		}

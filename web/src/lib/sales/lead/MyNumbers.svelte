@@ -50,16 +50,19 @@
 	const results = $derived(numbers.period.results);
 	const calling = $derived([
 		{ label: 'Calls', value: String(now.calls) },
-		// D11 (the owner, 23 Dec): calls logged by hand against those made through the portal.
+		// D11 (the owner, 23 Dec): calls logged by hand against those started with the Call button.
+		// Not "Via the portal" (round 4, ui): with the portal's calling off, "portal" read as its
+		// dialler, while a press of "Call from my phone" counts here.
 		{ label: 'Logged by hand', value: String(now.by_hand), help: 'Calls saved as an outcome or a status, made from your own phone' },
-		{ label: 'Via the portal', value: String(now.via_portal), help: 'Calls made through the portal’s own calling' },
+		{ label: 'With the Call button', value: String(now.via_portal), help: 'Calls started with the Call button on a lead or on Today' },
 		{ label: 'People called', value: String(now.people_called), help: 'Different leads called, answered or not' },
 		{ label: 'Leads reached', value: String(now.people_reached) },
 		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
 		// Not "Connect rate" (UI audit 23 Dec): beside "Connected Calls" in the report it read as the
 		// answered calls. It is the calls whose number worked at all, answered or not.
 		{ label: 'Number worked', value: share(now.reachable, now.calls), help: 'Calls to a number that worked, answered or not, out of all calls. A call marked Not contactable does not count' },
-		{ label: 'Talk time', value: duration(now.talk_s) },
+		// One empty mark for both (round 4, ui no. 19: "0 sec" beside "–").
+		{ label: 'Talk time', value: now.talk_s ? duration(now.talk_s) : '–' },
 		{ label: 'Average talk', value: now.timed ? duration(Math.round(now.talk_s / now.timed)) : '–', help: 'Per answered call with a recorded length' }
 	]);
 	const meetings = $derived([
@@ -85,6 +88,14 @@
 	const mostCalls = $derived(Math.max(1, ...numbers.by_day.map((d) => d.calls)));
 	const done = $derived(Math.min(100, (numbers.today_calls / Math.max(1, numbers.target)) * 100));
 	const days = (from: string, to: string) => (from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`);
+	/** The comparison's headings on a phone, short (round 4, ui no. 19: "21 Dec / to 25 / Dec" took
+	 *  three lines): this period and the one before it, by name. */
+	const SHORT: Record<Period, [string, string]> = {
+		today: ['Today', 'Yesterday'],
+		week: ['This week', 'Last week'],
+		month: ['This month', 'Last month'],
+		custom: ['Chosen days', 'Before']
+	};
 </script>
 
 <section class="card report" aria-labelledby="report-head" data-testid="day-report">
@@ -199,8 +210,8 @@
 		<thead>
 			<tr>
 				<th scope="col"><span class="sr-only">What</span></th>
-				<th scope="col">{days(numbers.period.from, numbers.period.to)}</th>
-				<th scope="col">{days(numbers.previous.from, numbers.previous.to)}</th>
+				<th scope="col"><span class="long">{days(numbers.period.from, numbers.period.to)}</span><span class="short">{SHORT[period][0]}</span></th>
+				<th scope="col"><span class="long">{days(numbers.previous.from, numbers.previous.to)}</span><span class="short">{SHORT[period][1]}</span></th>
 				<th scope="col">Change</th>
 			</tr>
 		</thead>
@@ -387,5 +398,17 @@
 	thead th {
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	/* The dates on a laptop, the period's name on a phone; one of them is drawn (and read). */
+	.short {
+		display: none;
+	}
+	@media (max-width: 767px) {
+		.long {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
 	}
 </style>

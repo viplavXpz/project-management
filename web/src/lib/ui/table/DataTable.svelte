@@ -123,7 +123,8 @@
 		phoneFiltersOn = 0,
 		emptyLine,
 		filteredLine = 'Nothing matches these filters.',
-		empty
+		empty,
+		contentMin
 	}: {
 		/** Every column this person may use (a rep's list has no Owner). */
 		columns: ColumnDef<Row>[];
@@ -183,6 +184,11 @@
 		filteredLine?: string;
 		/** The page's own empty state (an "Add person" button) when nothing is on and nothing is filtered. */
 		empty?: Snippet;
+		/** A column's least width for the rows loaded, when the page can say it (Leads: Status as
+		 *  wide as the longest status on screen, round 4, ui no. 1); undefined for the others. It
+		 *  stands in for the column's own `minWidth` while the table fits itself to its box, never
+		 *  under its heading; a width a person set is kept. `measure` is the heading font's. */
+		contentMin?: (columnId: string, rows: Row[], measure?: (text: string) => number) => number | undefined;
 	} = $props();
 
 	// ---- Columns, through TanStack Table -------------------------------------------------------
@@ -282,9 +288,16 @@
 		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
 		const widths = fitWidths(
 			baseShown.map((s) => {
-				// Empty and not sized by the person: its heading's least width.
+				// Empty and not sized by the person: its heading's least width. Sized by what is on
+				// screen (the page says): that, never under its heading.
 				const empty = !set.has(s.def.id) && !s.def.alwaysShown && emptyCol(s.def);
-				const min = empty ? Math.min(s.def.minWidth, headerMin(s.def.label, measure)) : s.def.minWidth;
+				const fits = set.has(s.def.id) || !contentMin || rows.items.length === 0 ? undefined : contentMin(s.def.id, rows.items, measure);
+				const min =
+					fits !== undefined
+						? Math.max(fits, headerMin(s.def.label, measure))
+						: empty
+							? Math.min(s.def.minWidth, headerMin(s.def.label, measure))
+							: s.def.minWidth;
 				return { kind: s.def.kind, width: empty ? min : s.width, minWidth: min, set: set.has(s.def.id), grow: s.def.grow };
 			}),
 			boxW,
@@ -303,7 +316,8 @@
 		// it scrolled 8 px with 56). What floats at the page's foot keeps its room under the grid too
 		// (the sales "need an email" card, a call card), so the grid ends above it, never under it.
 		const css = getComputedStyle(document.documentElement);
-		const foot = (parseFloat(css.getPropertyValue('--needs-email-space')) || 0) + (parseFloat(css.getPropertyValue('--call-space')) || 0);
+		// The "call not logged yet" banner too (`--wrapup-space`, round 4, ui no. 2).
+		const foot = ['--needs-email-space', '--call-space', '--wrapup-space'].reduce((a, v) => a + (parseFloat(css.getPropertyValue(v)) || 0), 0);
 		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 64 - foot));
 	}
 	$effect(() => {
@@ -995,7 +1009,26 @@
 		background: var(--bg);
 	}
 	/* Headings keep one line: a column is never narrower than its label (fit.ts \`headerMin\`; round
-	   3, ui no. 4: two-line headings read as "Job / title"). */
+	   3, ui no. 4: two-line headings read as "Job / title"). The label keeps its whole width; the
+	   small menu after it gives way when the heading is tight (it has no room of its own in
+	   \`headerMin\`: round 4, ui no. 1), and comes back over the label's end on hover, on focus or
+	   while it is open. Where there is room it shows as always. */
+	.headrow :global(.head > .label) {
+		min-width: max-content;
+	}
+	.headrow :global(.head > .menu-btn) {
+		flex: 0 1 28px;
+		min-width: 0;
+		overflow: hidden;
+	}
+	.headrow :global(.head:is(:hover, :focus-within):has(> .menu-btn) > .label),
+	.headrow :global(.head:has(> .menu-btn[data-state='open']) > .label) {
+		min-width: 0;
+	}
+	.headrow :global(.head:is(:hover, :focus-within) > .menu-btn),
+	.headrow :global(.head > .menu-btn[data-state='open']) {
+		flex-shrink: 0;
+	}
 	.tickhead,
 	.tick {
 		position: sticky;

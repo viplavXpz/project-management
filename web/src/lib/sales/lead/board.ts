@@ -43,7 +43,7 @@ export type BoardRepExtra = {
 export function dialsLine(rep: { dials_today?: number } & BoardRepExtra): string {
 	const n = rep.dials_today ?? 0;
 	if (n === 0 || rep.dials_by_hand_today == null || rep.dials_via_portal_today == null) return '';
-	return `${n} ${n === 1 ? 'call' : 'calls'} today: ${rep.dials_by_hand_today} logged by hand, ${rep.dials_via_portal_today} via the portal`;
+	return `${n} ${n === 1 ? 'call' : 'calls'} today: ${rep.dials_by_hand_today} logged by hand, ${rep.dials_via_portal_today} with the Call button`;
 }
 
 /** "2 leads closed this week for no number" (D13: removing a lead's last number closes it). */
