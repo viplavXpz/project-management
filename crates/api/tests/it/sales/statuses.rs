@@ -768,10 +768,10 @@ async fn a_wrap_up_waiting_on_a_removal_is_refused_plainly(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn recoding_dc_keeps_the_closer_and_the_discovery_count(pool: PgPool) {
     let (h, w) = setup(pool).await;
-    let devyani = db::sales::testing::sales_user(
+    let imogen = db::sales::testing::sales_user(
         &h.studio,
-        "Devyani Closer",
-        "devyani@xperie.nz",
+        "Imogen Closer",
+        "imogen.closer@studio.example",
         h.roles.sales_rep,
     )
     .await
@@ -783,7 +783,7 @@ async fn recoding_dc_keeps_the_closer_and_the_discovery_count(pool: PgPool) {
         "/api/sales/settings/follow-ups",
         Some(
             json!({ "later_today_hours": 3, "whatsapp_template": "cgi_call_followup",
-                     "closer_id": devyani }),
+                     "closer_id": imogen }),
         ),
     )
     .await;
@@ -855,7 +855,7 @@ async fn recoding_dc_keeps_the_closer_and_the_discovery_count(pool: PgPool) {
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(owner, Some(devyani.as_uuid()));
+    assert_eq!(owner, Some(imogen.as_uuid()));
     // Both discovery calls count, the old one and the new.
     let (st, b) = send(
         &h,

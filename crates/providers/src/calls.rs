@@ -984,7 +984,10 @@ mod tests {
     fn exotel_name_never_sends_a_short_last_name() {
         assert_eq!(exotel_name("Riya Rep", "riya@x.nz"), "Riya Rep");
         assert_eq!(exotel_name("Eisha s", "eisha@x.nz"), "Eisha Eisha");
-        assert_eq!(exotel_name("Devyani P.", "devyani@x.nz"), "Devyani Devyani");
+        assert_eq!(
+            exotel_name("Imogen P.", "imogen@x.example"),
+            "Imogen Imogen"
+        );
         assert_eq!(exotel_name("Simran", "simran@x.nz"), "Simran Simran");
         assert_eq!(exotel_name("  ", "asha+calls@x.nz"), "asha asha");
         assert_eq!(exotel_name("S", "r.kumar@x.nz"), "kumar kumar");

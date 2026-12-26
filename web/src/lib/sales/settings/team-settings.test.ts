@@ -23,6 +23,6 @@ describe('the sales team and the others (screen review 11, Team)', () => {
 		expect(takesLine(a)).toBe('Takes leads (by role)');
 		expect(takesLine(b)).toBe('');
 		expect(closerLine(null, null)).toBe('Closer after a meeting: India: nobody · International: nobody');
-		expect(closerLine('Devyani', 'Tom')).toBe('Closer after a meeting: India: Devyani · International: Tom');
+		expect(closerLine('Imogen', 'Tom')).toBe('Closer after a meeting: India: Imogen · International: Tom');
 	});
 });
