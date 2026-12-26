@@ -375,7 +375,8 @@ deploy/rollback.sh <previous sha>                 # only now, if the images go b
 **A rollback is done only when it prints `rollback to <tag> done`.** One that stops before that
 (a check through Caddy, a service that does not come up) has replaced some services and recorded
 nothing: fix the cause, then run the same `deploy/rollback.sh <tag>` again until it prints that
-line. Run no other `xp up` in between (`deploy/.env` still names the release you left).
+line. Run no other `xp up` in between (`deploy/.env` still names the release you left; after a
+failed release that is the last good release, never the failed one, which the message names apart).
 
 Before the next release, restore the checkout's own file (`git checkout HEAD -- deploy/Caddyfile`;
 `git status` shows nothing changed), or that release's `git checkout <sha>` stops on the edit.
