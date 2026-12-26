@@ -82,6 +82,15 @@ async function ownLeads(page: Page): Promise<OwnLead[]> {
 	return (r.json?.items ?? []) as OwnLead[];
 }
 
+/**
+ * Let the page finish what the last click set off. Svelte runs its effects before the next frame,
+ * so two frames later a second question the click caused would be on screen. It waits for the
+ * page, not for a guessed time (round 6, 9.4).
+ */
+async function settled(page: Page) {
+	await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+}
+
 const coldNames = () => new Set(f.people.filter((p) => p.list_id === f.lists.cold).map((p) => p.name));
 const hotNames = () => new Set(f.people.filter((p) => p.list_id === f.lists.hot).map((p) => p.name));
 
@@ -154,13 +163,26 @@ test('a reshuffle never crosses to the other market: with nobody left in India t
 	await signInAs(page, f.lead.email);
 	await rinaInternational(page);
 	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	// Round 6, 9.4: a control lead whose reshuffle DOES move, parked after the lead above, so its
+	// job is queued after the lead's (jobs are taken in the order they fall due). An International
+	// lead nobody had, given to Ravi on purpose: its reshuffle goes to Rina, who works International.
+	// Once it has moved, the lead's own reshuffle has run too; no fixed wait.
+	const control = f.people.find((p) => p.list_id === f.lists.cold && !p.owner_id && p.id !== lead.id)!;
+	const market = await call(page, 'POST', `/api/sales/people/${control.id}/market`, { market: 'international' });
+	expect(market.status, market.text).toBe(200);
+	const given = await call(page, 'POST', '/api/sales/people/bulk', { ids: [control.id], change: { kind: 'owner', user_id: f.rep_a.id, other_market_ok: true } });
+	expect(given.status, given.text).toBe(200);
 	await plainSignIn(page, f.rep_a.email);
 	await lastMiss(page, request, lead);
+	await lastMiss(page, request, control);
 	await plainSignIn(page, f.lead.email);
 	await expect.poll(async () => ((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
-	// Give the reshuffle job time to run: it must leave the lead with Ravi.
-	await page.waitForTimeout(3_000);
+	await expect
+		.poll(async () => (await person(page, control.id)).owner_id, { timeout: 30_000, message: 'the reshuffle job ran: the later International lead moved to Rina' })
+		.toBe(f.rep_b.id);
+	// The lead's reshuffle ran before it and found nobody in India: it stays with Ravi, parked.
 	expect((await person(page, lead.id)).owner_id).toBe(f.rep_a.id);
+	expect(((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
 });
 
 test('giving India leads to an International SDR in bulk asks first', async ({ page }) => {
@@ -267,10 +289,11 @@ for (const width of [1280, 390]) {
 		await expect(page).toHaveURL(new RegExp(`/sales/people/${lead.id}`));
 		await hydrated(page);
 		await notNow(page, lead.name);
-		// The page does not ask again by itself: the auto-call is over.
-		await page.waitForTimeout(1_000);
+		// The page does not ask again by itself: the auto-call is over (its ?call=1 is gone, and the
+		// page's effects have run since Not now).
+		await expect.poll(() => new URL(page.url()).searchParams.get('call')).toBeNull();
+		await settled(page);
 		await expect(page.getByTestId('call-anyway')).toHaveCount(0);
-		expect(new URL(page.url()).searchParams.get('call')).toBeNull();
 	});
 }
 
@@ -422,10 +445,16 @@ test('the Owner cell asks once for an SDR of the other market, and Cancel is qui
 	const ask = page.getByRole('dialog');
 	await expect(ask.getByTestId('other-market-question')).toContainText('Give it to Rina Rep (International)?');
 	await expect(ask.getByRole('button', { name: 'Give it', exact: true })).toBeVisible();
+	// Round 6, 9.4: what Cancel sends is watched, instead of waiting a second for an error.
+	const writes: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/sales/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+	});
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(ask).toHaveCount(0);
-	// One question only, and no error after Cancel.
-	await page.waitForTimeout(1_000);
+	// One question only, and no error after Cancel: nothing was sent, so no answer can bring one.
+	await settled(page);
+	expect(writes, 'Cancel sends nothing').toEqual([]);
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(page.getByText(/was not changed/)).toHaveCount(0);
 	await expect(owner).toContainText('Ravi Rep');
