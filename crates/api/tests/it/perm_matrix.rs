@@ -440,10 +440,10 @@ const TEAM_ROUTES: &[(&str, &str)] = &[
 
 /// Of [`TEAM_ROUTES`], what a guest (on the project to QC a draft, or for a comment passed on)
 /// keeps with a freelancer's rights (D2): reading the plan and the delays, uploading drafts.
-const GUEST_ROUTES: &[&str] = &[
-    "/api/projects/{id}/milestones",
-    "/api/projects/{id}/versions",
-    "/api/projects/{id}/delays",
+const GUEST_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/projects/{id}/milestones"),
+    ("POST", "/api/projects/{id}/versions"),
+    ("GET", "/api/projects/{id}/delays"),
 ];
 
 /// [`fill`], with `{mid}` the real milestone `milestone`.
@@ -559,7 +559,7 @@ async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
             failures.push(format!("assigned artist {method} {template}: 404 {text}"));
         }
         let (status, _, text) = call(&h, op, &uri, Some(&gita_s), Some("{}")).await;
-        let guest_keeps = GUEST_ROUTES.contains(template);
+        let guest_keeps = listed(GUEST_ROUTES, op);
         if guest_keeps == (status == StatusCode::NOT_FOUND) {
             failures.push(format!(
                 "guest {method} {template}: {status} (keeps it: {guest_keeps}) {text}"
