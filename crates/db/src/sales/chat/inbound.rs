@@ -149,7 +149,8 @@ pub async fn sales_inbound(
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "update app.sales_people p set whatsapp_opt_out = true, updated_at = $3 \
              where p.studio_id = $1 and not p.whatsapp_opt_out and exists ( \
-               select 1 from app.sales_phones ph where ph.person_id = p.id and ph.e164 = $2) \
+               select 1 from app.sales_phones ph \
+               where ph.studio_id = $1 and ph.person_id = p.id and ph.e164 = $2) \
              returning p.id",
         )
         .bind(studio.as_uuid())
@@ -281,11 +282,11 @@ pub async fn opt_out_stopped_marketing(
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "update app.sales_people p set whatsapp_opt_out = true, updated_at = $4 \
          where p.studio_id = $1 and not p.whatsapp_opt_out \
-           and (p.id = $2 or exists ( \
-             select 1 from app.sales_phones ph \
+           and p.id = any(array[$2::uuid] || array( \
+             select ph.person_id from app.sales_phones ph \
              join app.sales_phones main on main.studio_id = $1 and main.person_id = $2 \
                and main.is_main and main.e164 = ph.e164 \
-             where ph.studio_id = $1 and ph.person_id = p.id)) \
+             where ph.studio_id = $1)) \
            and not exists (select 1 from app.sales_timeline t \
              where t.person_id = p.id and t.kind = 'whatsapp' and t.ref_id = $3 \
                and t.data ? 'wa_error') \

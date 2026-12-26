@@ -379,6 +379,8 @@ async fn a_send_meta_did_not_answer_may_have_gone(pool: PgPool) {
     // Round 5 (4.3): the thread says the rep's words, not the reminder job's.
     assert_eq!(m["error"], domain::sales::chat::refusal::MAY_HAVE_GONE);
     assert_ne!(m["error"], api::sales_jobs::reminders::MAY_HAVE_GONE);
+    // Round 6 (4.8): the thread says so as a flag, so Retry asks without reading the words.
+    assert_eq!(m["may_have_gone"], true);
     // The same key again sends nothing more.
     let (st, _) = send(&h, &s, anita, json!({"text": "Hello"}), Some("k-1")).await;
     assert_eq!(st, StatusCode::CREATED);
@@ -957,6 +959,43 @@ async fn a_stop_sent_again_after_a_rep_turned_whatsapp_on_changes_nothing(pool: 
     );
 }
 
+/// Round 6 (4.7): a stop without Meta's timestamp, after a rep turned WhatsApp back on (B6), is
+/// a new stop: the lead is opted out again, with its own line. The same stop again while opted
+/// out writes nothing more.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_stop_without_a_timestamp_after_a_rep_turned_whatsapp_on_opts_out(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    let mut stop = preference("stop", 0);
+    stop["entry"][0]["changes"][0]["value"]["user_preferences"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("timestamp");
+    for _ in 0..2 {
+        assert_eq!(webhook(&h, &stop).await, StatusCode::OK);
+    }
+    assert!(opt_out_and_waiting(&h, anita).await.0);
+    assert_eq!(
+        wa_lines(&h, anita).await,
+        vec![api::routes::hooks::STOPPED_MARKETING]
+    );
+    h.clock.set(t0() + Duration::minutes(2));
+    turn_whatsapp_back_on(&h, w.rep_a, anita).await;
+    assert!(!opt_out_and_waiting(&h, anita).await.0);
+    // The person stops marketing messages again; Meta gives no timestamp.
+    h.clock.set(t0() + Duration::minutes(4));
+    for _ in 0..2 {
+        assert_eq!(webhook(&h, &stop).await, StatusCode::OK);
+    }
+    assert!(opt_out_and_waiting(&h, anita).await.0);
+    assert_eq!(
+        wa_lines(&h, anita).await,
+        vec![
+            api::routes::hooks::STOPPED_MARKETING,
+            api::routes::hooks::STOPPED_MARKETING
+        ]
+    );
+}
+
 /// Round 5 (4.1): an event without Meta's timestamp, sent twice, is logged once.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_preference_without_a_timestamp_is_logged_once(pool: PgPool) {
@@ -1029,6 +1068,42 @@ async fn a_131050_failure_opts_out_everyone_with_the_number_once(pool: PgPool) {
         .filter(|l| l == api::routes::hooks::STOPPED_MARKETING)
         .count();
     assert_eq!(stopped, 1);
+}
+
+/// Round 6 (4.2): a 131050 failure that reaches us before the send's id is saved is parked
+/// with its sentence; saving the send opts out everyone with the number all the same (another
+/// rep's lead included), once.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_131050_that_arrives_before_the_send_is_saved_still_opts_out(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    let other = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        let co = fx::company(&mut c, w.studio, Some(w.rep_b), "Other Co")
+            .await
+            .unwrap();
+        fx::person(&mut c, co, "Anita R", "UNKNOWN", Some(ANITA_PHONE))
+            .await
+            .unwrap()
+    };
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    // Meta is quicker than we are: the next send will be "fake-wa-1".
+    let failed = json!({"entry": [{"changes": [{"value": {"statuses": [
+        {"id": "fake-wa-1", "status": "failed", "errors": [{"code": 131050}]}]}}]}]});
+    assert_eq!(webhook(&h, &failed).await, StatusCode::OK);
+    assert!(!opt_out_and_waiting(&h, anita).await.0);
+    let s = h.session_for(w.rep_a).await;
+    let (st, out) = send(&h, &s, anita, json!({"text": "Hello"}), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(out["message"]["status"], "failed");
+    for p in [anita, other] {
+        assert!(opt_out_and_waiting(&h, p).await.0, "{p}");
+        let stopped = wa_lines(&h, p)
+            .await
+            .into_iter()
+            .filter(|l| l == api::routes::hooks::STOPPED_MARKETING)
+            .count();
+        assert_eq!(stopped, 1, "{p}");
+    }
 }
 
 /// B18: Meta refusing the send itself with 131050 opts the lead out too.
@@ -1172,6 +1247,8 @@ async fn a_failed_status_shows_the_rep_plain_words(pool: PgPool) {
         .unwrap();
     assert_eq!(m["status"], "failed");
     assert!(m["error"].as_str().unwrap().contains("not on WhatsApp"));
+    // A refusal sent nothing: Retry sends at once (round 6, 4.8).
+    assert_eq!(m["may_have_gone"], false);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -32,6 +32,12 @@ pub fn stopped_marketing(code: Option<i64>) -> bool {
     code == Some(STOPPED_MARKETING_CODE)
 }
 
+/// Whether a stored failure sentence is 131050's. An early status is parked with its sentence,
+/// not its code, so the opt-out on saving the send reads the sentence (round 6, 4.2).
+pub fn says_stopped_marketing(error: Option<&str>) -> bool {
+    error == Some(refusal_message(Some(STOPPED_MARKETING_CODE)))
+}
+
 /// What the lead's history says when they stop marketing messages from us: in WhatsApp's own
 /// settings (B14), or as Meta's answer to a send (131050, B18).
 pub const STOPPED_MARKETING: &str =
@@ -61,6 +67,9 @@ mod tests {
         assert!(stopped_marketing(Some(131050)));
         assert!(!stopped_marketing(Some(131049)));
         assert!(!stopped_marketing(None));
+        assert!(says_stopped_marketing(Some(refusal_message(Some(131050)))));
+        assert!(!says_stopped_marketing(Some(refusal_message(Some(131049)))));
+        assert!(!says_stopped_marketing(None));
         assert_eq!(
             refusal_message(None),
             "WhatsApp did not accept the message."

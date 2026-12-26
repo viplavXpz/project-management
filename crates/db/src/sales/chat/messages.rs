@@ -119,7 +119,10 @@ pub async fn begin_send(conn: &mut PgConnection, new: &NewOut<'_>) -> Result<Beg
     })
 }
 
-/// Meta took the message: it is `sent`, and any delivery status that came early is applied.
+/// Meta took the message: it is `sent`, and any delivery status that came early is applied. An
+/// early 131050 failure opts the person out as a late one does (B18; round 6, 4.2). In a rep's
+/// own transaction that reaches only the leads the rep may change: the caller finishes it in the
+/// sales system context.
 pub async fn complete_send(
     conn: &mut PgConnection,
     message: Uuid,
@@ -142,15 +145,32 @@ pub async fn complete_send(
     .bind(wa_message_id)
     .fetch_all(&mut *conn)
     .await?;
+    let mut stopped_at = None;
     for (status, error, at) in early {
         apply_to_message(conn, message, &status, error.as_deref(), at).await?;
+        if status == "failed"
+            && domain::sales::chat::refusal::says_stopped_marketing(error.as_deref())
+        {
+            stopped_at = Some(at);
+        }
     }
-    sqlx::query_as(&format!(
+    let row: MessageRow = sqlx::query_as(&format!(
         "select {MESSAGE_COLS} from app.sales_wa_messages where id = $1"
     ))
     .bind(message)
-    .fetch_one(conn)
-    .await
+    .fetch_one(&mut *conn)
+    .await?;
+    if let Some(at) = stopped_at {
+        super::inbound::opt_out_stopped_marketing(
+            conn,
+            StudioId(row.studio_id),
+            SalesPersonId(row.person_id),
+            message,
+            at,
+        )
+        .await?;
+    }
+    Ok(row)
 }
 
 /// Meta refused (or could not be reached): the message stays in the thread as failed, with a

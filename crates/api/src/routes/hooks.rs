@@ -308,12 +308,21 @@ pub const RESUMED_MARKETING: &str =
 /// The part of a preference query that keeps each event to one line per person (round 5, 4.1),
 /// with `$3` Meta's timestamp (null when Meta gave none) and `$4` the value: an event with a
 /// timestamp is new unless that person already has a line with the same value and timestamp; one
-/// without is new unless it says what that person's latest preference line already says.
+/// without is new unless it says what that person's latest preference line already says. A stop
+/// without a timestamp is also new when a rep turned WhatsApp back on (B6) after that latest line:
+/// the person stopped again, and is not opted out now (round 6, 4.7).
 const NEW_PREFERENCE: &str = "\
     and case when $3::bigint is null then \
       coalesce((select t.data ->> 'wa_preference' from app.sales_timeline t \
         where t.person_id = p.id and t.kind = 'whatsapp' and t.data ? 'wa_preference' \
         order by t.at desc, t.id desc limit 1), '') <> $4::text \
+      or ($4::text = 'stop' and not p.whatsapp_opt_out and exists ( \
+        select 1 from app.sales_timeline c \
+        where c.person_id = p.id and c.kind = 'change' \
+          and c.data ->> 'field' = 'whatsapp_opt_out' and c.data -> 'to' = 'false'::jsonb \
+          and c.at > (select t.at from app.sales_timeline t \
+            where t.person_id = p.id and t.kind = 'whatsapp' and t.data ? 'wa_preference' \
+            order by t.at desc, t.id desc limit 1))) \
     else not exists (select 1 from app.sales_timeline t \
         where t.person_id = p.id and t.kind = 'whatsapp' \
           and t.data ->> 'wa_preference' = $4::text and t.data -> 'wa_at' = to_jsonb($3::bigint)) \

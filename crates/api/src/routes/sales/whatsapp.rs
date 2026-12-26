@@ -81,6 +81,9 @@ pub struct WaMessage {
     pub status: String,
     /// Why it failed, in plain words.
     pub error: Option<String>,
+    /// A failed send Meta did not answer for (a timeout, a 5xx): it may have gone, so Retry asks
+    /// before sending a second copy (round 6, 4.8).
+    pub may_have_gone: bool,
     pub sent_by: Option<Uuid>,
     pub at: DateTime<Utc>,
     pub media: Option<WaMedia>,
@@ -200,6 +203,12 @@ pub struct WaTemplatesIn {
     pub templates: Vec<WaTemplateIn>,
 }
 
+/// Whether a stored failure says the send may have gone: the rep's words, or the meeting reminder
+/// job's.
+fn may_have_gone(error: Option<&str>) -> bool {
+    matches!(error, Some(e) if e == MAY_HAVE_GONE || e == crate::sales_jobs::reminders::MAY_HAVE_GONE)
+}
+
 fn message_out(m: &MessageRow, media: Option<WaMedia>) -> WaMessage {
     WaMessage {
         id: m.id,
@@ -208,6 +217,7 @@ fn message_out(m: &MessageRow, media: Option<WaMedia>) -> WaMessage {
         template: m.template.clone(),
         status: m.status.clone(),
         error: m.error.clone(),
+        may_have_gone: m.status == "failed" && may_have_gone(m.error.as_deref()),
         sent_by: m.sent_by,
         at: m.at,
         media,
@@ -687,6 +697,23 @@ async fn deliver(
             })
             .await?;
             let (message, cleared) = message;
+            // A 131050 that came before the send was saved opted out only what the rep may change:
+            // everyone else with the number is opted out here (B18; round 6, 4.2).
+            if message.status == "failed"
+                && domain::sales::chat::refusal::says_stopped_marketing(message.error.as_deref())
+            {
+                db::sales::with_system(&state.db, p.studio_id, async |c| {
+                    db::sales::chat::inbound::opt_out_stopped_marketing(
+                        c,
+                        p.studio_id,
+                        person,
+                        message.id,
+                        now,
+                    )
+                    .await
+                })
+                .await?;
+            }
             Ok((
                 StatusCode::CREATED,
                 Json(WaSendResult {
