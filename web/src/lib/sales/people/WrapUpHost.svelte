@@ -114,8 +114,9 @@
 		<span class="wide">{pending.name ? `Your call to ${pending.name} is not logged yet.` : 'A call is not logged yet.'}</span>
 		<span class="narrow">{pending.name ? `Call to ${firstName(pending.name)} not logged` : 'A call is not logged'}</span>
 		<!-- One span round the words: the link is a flex box, so a bare "Log it" and the span were two
-		     items and the space between them was dropped ("Log itnow", round 6, 8.1). -->
-		<a href={leadHref} data-testid="wrapup-banner-open"><span>Log it<span class="wide"> now</span></span></a>
+		     items and the space between them was dropped ("Log itnow", round 6, 8.1). The space is
+		     {' '}: Svelte drops a space at the start of an element. -->
+		<a href={leadHref} data-testid="wrapup-banner-open"><span>Log it<span class="wide">{' '}now</span></span></a>
 	</p>
 {/if}
 

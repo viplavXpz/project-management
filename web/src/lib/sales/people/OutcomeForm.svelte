@@ -95,24 +95,22 @@
 	/** Closed statuses of a lead nobody reached (round 6, area 1's 1.1). */
 	const NEVER_REACHED: readonly string[] = ['NC', 'NNF'];
 	/** The day and the half of it (before or after 13:00, the retry rule's line) `at` falls in on
-	 *  `zone`'s clock. */
-	function halfDay(at: Date, zone: string): string {
-		const parts = (z: string) => new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(at);
-		let p: Intl.DateTimeFormatPart[];
+	 *  `zone`'s clock; null for a zone the browser does not know. */
+	function halfDay(at: Date, zone: string): string | null {
 		try {
-			p = parts(zone);
+			const p = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(at);
+			const v = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+			return `${v('year')}-${v('month')}-${v('day')} ${Number(v('hour')) < 13 ? 'am' : 'pm'}`;
 		} catch {
-			p = parts('Asia/Kolkata');
+			return null;
 		}
-		const v = (t: string) => p.find((x) => x.type === t)?.value ?? '';
-		return `${v('year')}-${v('month')}-${v('day')} ${Number(v('hour')) < 13 ? 'am' : 'pm'}`;
 	}
-	/** The lead's last logged call was a miss in this same morning or afternoon (D11: a second miss
-	 *  there is not counted again). */
-	function missedThisHalfDay(last: LastCall | null | undefined, zone: string | undefined): boolean {
+	/** The lead's last logged call was a miss in this same morning or afternoon of the lead's clock
+	 *  (`zone`, the server's, by Today's rule): D11, a second miss there is not counted again. */
+	function missedThisHalfDay(last: LastCall | null | undefined, zone: string): boolean {
 		if (!last || last.connected !== false) return false;
-		const z = zone || 'Asia/Kolkata';
-		return halfDay(new Date(last.at), z) === halfDay(new Date(), z);
+		const then = halfDay(new Date(last.at), zone);
+		return then !== null && then === halfDay(new Date(), zone);
 	}
 
 	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, onemailbrochure, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
@@ -289,7 +287,7 @@
 	const neverReached = $derived(person.lane === 'closed' && NEVER_REACHED.includes(person.status));
 	/** This miss counts a try: an untouched lead, unless a miss this morning or afternoon (the lead's
 	 *  own clock) already counted (D11). Only then does the heading say "attempt N". */
-	const countsTry = $derived(untouched && !(person.tries > 0 && missedThisHalfDay(person.last_call, person.zone)));
+	const countsTry = $derived(untouched && !(person.tries > 0 && missedThisHalfDay(person.last_call, person.zone || repZone.zone)));
 	/** A miss leaves a lead at No response, or sets a New or Fresh one to it (round 5, 8.2). */
 	const nrWord = $derived(person.status === 'NR' ? 'Stays at' : 'Set to');
 	/** The lead's status by its name ("Discovery call done"), for the no-answer line. */
@@ -952,7 +950,7 @@ if (ok && plan.note) {
 					<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 					<!-- "WhatsApp", not "WhatsApp instead": the three fit one row in the desktop card (round 4, ui #10). -->
 					<button type="button" class="btn quiet small" aria-disabled={saving || !!waWhy} aria-describedby={waWhy ? `wa-why-${person.id}` : undefined} title={waWhy || undefined} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp</button>
-					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on"><span>Call back<span class="on"> on</span>…</span></button>
+					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on"><span>Call back<span class="on">{' '}on</span>…</span></button>
 					{#if waWhy}<span class="sr-only" id="wa-why-{person.id}">{waWhy}</span>{/if}
 				</div>
 			{/if}
