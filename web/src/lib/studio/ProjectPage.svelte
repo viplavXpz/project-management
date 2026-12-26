@@ -9,12 +9,14 @@
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
+	import { api } from '$lib/api/client';
 	import { rowDay } from '$lib/format';
 	import { loadReach, loadSending, planTold } from '$lib/notify/sending';
 	import { studioHead } from '$lib/project/head';
 	import type { StudioMilestone } from '$lib/project/types';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
+	import type { WorkView } from '$lib/work/types';
 	import type { StudioProjectData } from '$lib/server/studio-project';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -219,6 +221,27 @@
 		})
 	);
 	const mine = $derived(freelancer && !project.archived ? nextWork(milestones, myId) : null);
+	// Round 4 (7.4): a draft the reader was asked to check here is theirs to do now. Read from My work
+	// (the checks are the reader's own), again whenever the page's data is.
+	let checks = $state<WorkView['checks']>([]);
+	$effect(() => {
+		const pid = id;
+		void overview;
+		if (project.archived || data.previewing) {
+			checks = [];
+			return;
+		}
+		let gone = false;
+		void api(fetch, '/api/me/work')
+			.then(async (r) => (r.ok ? ((await r.json()) as WorkView) : null))
+			.then((w) => {
+				if (!gone) checks = (w?.checks ?? []).filter((c) => c.project.id === pid);
+			})
+			.catch(() => {});
+		return () => {
+			gone = true;
+		};
+	});
 	const nextDate = $derived(freelancer ? undefined : milestones.find((m) => m.status !== 'done'));
 	const movesDates = $derived(open && !!data.delays?.can_move && !!data.delays.suggestions.some((s) => !s.blocked));
 
@@ -347,9 +370,18 @@
 			/>
 		{/if}
 
-		{#if now.rows.length > 0 || mine}
+		{#if now.rows.length > 0 || mine || checks.length > 0}
 			<section class="now" data-testid="now">
-				<List label="Now" count={now.rows.length + (mine ? 1 : 0)}>
+				<List label="Now" count={now.rows.length + (mine ? 1 : 0) + checks.length}>
+					{#each checks as c (c.request_id)}
+						<ListRow
+							testid="now-check"
+							name="Check Draft {c.draft}"
+							href={c.link}
+							detail="Asked by {c.asked_by}, in {c.milestone_name}.{c.look_at ? ` Look at: ${c.look_at}` : ''}"
+							action={{ label: 'Check', name: `Check ${c.milestone_name}, Draft ${c.draft}`, href: c.link, testid: 'now-check-open' }}
+						/>
+					{/each}
 					{#if mine}
 						<ListRow
 							testid="next-work"

@@ -14,7 +14,7 @@
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { MAX_BODY } from './composer-rules';
-	import { nameList, whereText } from './room-rules';
+	import { addedByLine, cardHeading, nameList, whereText } from './room-rules';
 	import { clientStatusText, loggedLine, studioStatusText } from './vocabulary';
 	import { noteDetail } from './review-rules';
 	import { authorName, isStudioComment, isUnsent, type Comment } from './types';
@@ -169,7 +169,7 @@
 	<span class="n num" class:note={number == null} data-testid="comment-tag" aria-hidden="true">{number ?? ''}</span>
 	<div class="main">
 		<button type="button" class="open" onclick={() => onselect(c.id)}>
-			<span class="sr-only">{what}, </span><span class="who">{who}</span><span class="sr-only">. Show on the picture</span>
+			{#if number == null}<span class="sr-only">{what}, </span>{/if}<span class="who">{cardHeading(number, who)}</span><span class="sr-only">. Show on the picture</span>
 		</button>
 		{#if editing}
 			<label class="sr-only" for="edit-{c.id}">Edit {what}</label>
@@ -225,7 +225,7 @@
 			<p class="meta" data-testid="logged-line">{loggedLine(c.logged, istToday())}</p>
 			{#if noteDetail(c.logged.note)}<p class="meta" data-testid="logged-note">{noteDetail(c.logged.note)}</p>{/if}
 		{/if}
-		{#if isStudioComment(c) && c.logged_by}<p class="meta">Added by {c.logged_by.name}</p>{/if}
+		{#if isStudioComment(c) && addedByLine(authorName(c), c.logged_by?.name)}<p class="meta">{addedByLine(authorName(c), c.logged_by?.name)}</p>{/if}
 		{@render thumb?.()}
 		{#if side === 'studio' && selected && c.number != null && !unsent && !thumb}<SnapshotThumb comment={c} />{/if}
 		{#if mayDisagree}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contactWarning } from './contact';
+import { contactLine, contactWarning } from './contact';
 
 describe('contactWarning', () => {
 	it('warns about none, a deactivated and a no longer eligible contact', () => {
@@ -18,5 +18,13 @@ describe('contactWarning', () => {
 	it('never mentions WhatsApp (owner decision of 1 Dec)', () => {
 		for (const c of [null, { name: 'L', active: false, eligible: false }])
 			expect(contactWarning(c) ?? '').not.toMatch(/whatsapp/i);
+	});
+});
+
+describe('contactLine (round 4, 7.7)', () => {
+	it('names the contact, and leaves no contact to the warning alone', () => {
+		expect(contactLine({ name: 'Lena' })).toBe('Lena');
+		expect(contactLine(null)).toBeNull();
+		expect(contactWarning(null, 'Asha')).toBe('No client contact chosen. Until then the client sees Asha.');
 	});
 });

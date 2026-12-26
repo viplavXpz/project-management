@@ -24,3 +24,9 @@ export function contactWarning(
 	if (!contact.eligible) return `${contact.name} can no longer be the contact: choose another.${instead}`;
 	return null;
 }
+
+/** The read-only contact line (round 4, 7.7): the contact's name, or no line at all when there is
+ *  none, since `contactWarning` then says so in one sentence. */
+export function contactLine(contact: { name: string } | null | undefined): string | null {
+	return contact?.name ?? null;
+}

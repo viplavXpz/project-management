@@ -1335,6 +1335,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "qc_project_archived",
         "qc_version_gone",
         "recording_decision",
+        // Round 4 of the 23 Dec audit (0145, 7.1): who goes and who stays as a guest when their
+        // last assignment goes, decided inside the definer (a client cannot see the memberships).
+        "release_or_keep_unassigned",
         // 0048: ends the access of guests with nothing left.
         "release_spent_guests",
         "release_unassigned",
