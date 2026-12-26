@@ -28,9 +28,6 @@ new_dir() {
 	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$deploy_src/lib/delay-history.sh" "$d/lib/"
 	cp "$deploy_src/rollback/"*.sql "$d/rollback/"
 	cp "$deploy_src/sql/"*.sql "$d/sql/"
-	# Round 4: sql/confirm-meetings.sql comes with area 5's branch; until both are merged, a stand-in
-	# (the fake docker never reads it).
-	[[ -f "$d/sql/confirm-meetings.sql" ]] || echo "select 'stand-in';" >"$d/sql/confirm-meetings.sql"
 	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
 	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
 	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
@@ -1109,6 +1106,71 @@ case_local_dump_not_recorded() {
 	pass $name
 }
 
+# --- round 5, 9.5: the data fixes the scripts run exist, and each skips a database whose migration
+# never ran (a release stopped at an earlier migration, then rolled back) instead of failing ------
+case_backfill_files_and_guards() {
+	local name=data_fixes_exist_and_skip_an_unmigrated_database f files script guard update
+	files="$(grep -ho 'run_backfill [a-z-]* [a-z-]*\.sql' "$deploy_src/release.sh" "$deploy_src/rollback.sh" | awk '{print $3}' | sort -u)"
+	[[ -n "$files" ]] || { fail $name "no run_backfill lines found"; return; }
+	for f in $files; do
+		[[ -f "$deploy_src/sql/$f" ]] || { fail $name "deploy/sql/$f is run by the release but missing"; return; }
+		# Plain SQL: the api tests run these files with sqlx, which knows no psql meta-commands.
+		if grep -q '^[[:space:]]*\\' "$deploy_src/sql/$f"; then fail $name "$f uses a psql meta-command"; return; fi
+	done
+	script="$deploy_src/sql/confirm-meetings.sql"
+	guard="$(grep -n "attname = 'confirmed_at'" "$script" | head -n 1 | cut -d: -f1)"
+	update="$(grep -n 'update app.sales_meetings' "$script" | head -n 1 | cut -d: -f1)"
+	((${guard:-0} > 0 && ${update:-0} > guard)) || { fail $name "confirm-meetings.sql does not check confirmed_at before its UPDATE"; return; }
+	grep -q "return;" "$script" || { fail $name "confirm-meetings.sql does not stop early"; return; }
+	script="$deploy_src/sql/retag-bulk-entries.sql"
+	guard="$(grep -n 'version = 144' "$script" | head -n 1 | cut -d: -f1)"
+	update="$(grep -n 'update app.sales_timeline' "$script" | head -n 1 | cut -d: -f1)"
+	((${guard:-0} > 0 && ${update:-0} > guard)) || { fail $name "retag-bulk-entries.sql does not check 0144 before its UPDATE"; return; }
+	grep -q "return;" "$script" || { fail $name "retag-bulk-entries.sql does not stop early"; return; }
+	pass $name
+}
+
+# --- round 5, 9.2: a rollback that stops half-way says it is not done and to run it again ----------
+case_rollback_not_done() {
+	local d name=rollback_that_stops_says_run_it_again
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy web did not fail the rollback"; return; }
+	grep -qF "rollback: NOT done" <<<"$out" || { fail $name "no 'NOT done': $out"; return; }
+	grep -qF "run deploy/rollback.sh aaa111 again until it prints \"rollback to aaa111 done\"" <<<"$out" ||
+		{ fail $name "no 'run it again': $out"; return; }
+	grep -qF "Caddyfile" <<<"$out" || { fail $name "no word on backing out the Caddyfile first: $out"; return; }
+	if grep -q "action=rollback" "$d/releases.log"; then fail $name "a stopped rollback was recorded"; return; fi
+	# Run again (web healthy now): done, recorded.
+	run_in "$d" rollback.sh aaa111
+	((status == 0)) || { fail $name "the second run failed: $out"; return; }
+	grep -qF "rollback to aaa111 done" <<<"$out" || { fail $name "no 'done' on the second run: $out"; return; }
+	if grep -qF "NOT done" <<<"$out"; then fail $name "a finished rollback said NOT done"; return; fi
+	pass $name
+}
+
+# --- round 5, 9.9: after "Server lost", the README's releases.log line lets a later rollback come back
+case_server_lost_log() {
+	local d name=server_lost_line_makes_the_restored_release_a_rollback_target cmd
+	cmd="$(grep -m1 "^ *printf '%s tag=%s previous=none migrations=expand action=release" "$deploy_src/backup/README.md")"
+	[[ -n "$cmd" ]] || { fail $name "deploy/backup/README.md has no releases.log line for a lost server"; return; }
+	d="$(new_dir)"
+	cmd="${cmd//<sha>/aaa111}"
+	cmd="${cmd//deploy\/releases.log/$d/releases.log}"
+	bash -c "$cmd" || { fail $name "the README's line did not run: $cmd"; return; }
+	run_in "$d" release.sh bbb222
+	((status == 0)) || { fail $name "the next release failed: $out"; return; }
+	grep -q " tag=bbb222 previous=aaa111 .*action=release$" "$d/releases.log" || { fail $name "the next release names no previous: $(cat "$d/releases.log")"; return; }
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback to the restored release failed: $out"; return; }
+	grep -qF "rollback to aaa111 done" <<<"$out" || { fail $name "not back on the restored release: $out"; return; }
+	pass $name
+}
+
 case_delay_history
 case_delay_history_back
 case_notifier_first
@@ -1148,6 +1210,9 @@ case_confirm_meetings
 case_rollback_backfills
 case_db_ahead
 case_local_dump_not_recorded
+case_backfill_files_and_guards
+case_rollback_not_done
+case_server_lost_log
 
 echo "release-selftest: $passes passed, $fails failed"
 ((fails == 0))

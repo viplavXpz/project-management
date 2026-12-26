@@ -468,3 +468,49 @@ async fn control_characters_in_path_or_query_are_422(pool: PgPool) {
     let res = h.get("/api/me?x=a%20b%2Fc", Some(&cookie)).await;
     assert_eq!(res.status(), StatusCode::OK);
 }
+
+/// Round 5, 9.3: a HEAD runs the GET handler (axum answers it from the GET route), so the
+/// writing GETs refuse it from another site too: the sales exports would audit a download.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cross_site_head_to_a_writing_get_refused(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = db::sales::testing::world_in(&h.studio, &mut c, h.roles)
+        .await
+        .unwrap();
+    drop(c);
+    let lead = h.session_for(w.lead).await;
+    let exported = async || -> i64 {
+        sqlx::query_scalar(
+            "select count(*) from app.audit_events where action = 'sales.exported' and actor_user_id = $1",
+        )
+        .bind(w.lead.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    let head = |uri: &str, site: &str| {
+        Request::head(uri)
+            .header(header::COOKIE, format!("xp_session={lead}"))
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let uris = [
+        "/api/sales/people/export",
+        "/api/sales/companies/export",
+        "/api/sales/numbers.csv?by=rep&from=2026-11-01&to=2026-12-31",
+    ];
+    for uri in uris {
+        for site in ["cross-site", "same-site"] {
+            let res = h.send(head(uri, site)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "HEAD {uri} {site}");
+        }
+    }
+    assert_eq!(exported().await, 0, "a refused HEAD audits nothing");
+    // The web's own (same-origin) HEAD still reaches the handler.
+    let res = h
+        .send(head("/api/sales/people/export", "same-origin"))
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}

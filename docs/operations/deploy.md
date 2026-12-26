@@ -358,16 +358,24 @@ xp up -d --no-deps api            # never a plain `xp up -d api` while an older 
 
 The next `release.sh` runs strict again and writes `XP_MIGRATE_DB_AHEAD=0`.
 
-**Backing out a Caddyfile change.** `rollback.sh` puts the old images back, but the Caddyfile
-comes from the checkout, which is still the new release's: a rollback keeps (or recreates Caddy
-with) the new file. When the new Caddyfile is the fault (it passed `caddy validate`, but the site
-misbehaves through Caddy, or Caddy does not stay up), put the previous file back by hand:
+**Backing out a Caddyfile change: the Caddyfile FIRST, then `rollback.sh`.** `rollback.sh` puts
+the old images back, but the Caddyfile comes from the checkout, which is still the new release's:
+a rollback keeps (or recreates Caddy with) the new file, and its own check through Caddy then
+fails with the old images already running, so it stops half-way (nothing recorded, `deploy/.env`
+still names the new release). When the new Caddyfile is the fault (it passed `caddy validate`,
+but the site misbehaves through Caddy, or Caddy does not stay up), in this order:
 
 ```sh
 git checkout <previous sha> -- deploy/Caddyfile
 xp up -d --no-deps --force-recreate caddy        # a second or two away
 xp exec -T caddy cat /etc/caddy/Caddyfile | diff - deploy/Caddyfile && echo same
+deploy/rollback.sh <previous sha>                 # only now, if the images go back too
 ```
+
+**A rollback is done only when it prints `rollback to <tag> done`.** One that stops before that
+(a check through Caddy, a service that does not come up) has replaced some services and recorded
+nothing: fix the cause, then run the same `deploy/rollback.sh <tag>` again until it prints that
+line. Run no other `xp up` in between (`deploy/.env` still names the release you left).
 
 Before the next release, restore the checkout's own file (`git checkout HEAD -- deploy/Caddyfile`;
 `git status` shows nothing changed), or that release's `git checkout <sha>` stops on the edit.
@@ -646,16 +654,17 @@ right after the new api). In this order:
    it there are no images to pull), and the lint job's step "Caddy, for real
    (scripts/check-caddy.ps1)". Pick a quiet minute: Caddy is recreated once (a second or two
    away). Ask the sales team to make **no bulk status changes** until the release says done.
-2. **Get the code of the release**, then count, before anything migrates, the reshuffled leads
-   the new rep has worked since the move (read-only), and write the number down:
+2. **Get the code of the release**, then list, before anything migrates, the reshuffled leads
+   the new rep has worked since the move (read-only; ids only, never names), and keep the list:
 
    ```bash
    cd /opt/xperienz && git fetch origin && git checkout <sha>
    grep -c 'format filter' deploy/Caddyfile        # 2: Caddy's own log and the access log
-   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql >~/worked-before.txt
+   tail -n 1 ~/worked-before.txt                   # "N worked reshuffled leads; 0 moved back though worked (must be 0)"
    ```
 
-   These leads must still be with the same rep after the release (step 3 counts again).
+   0144 must leave these leads with the same rep (step 3 lists them again).
 
    Then the status Not contactable (read-only):
 
@@ -686,20 +695,27 @@ right after the new api). In this order:
    `deploy/.env` still names the previous release until one succeeds, so `xp up` would start the
    old image for that service. What stays after a rollback: 0144's data moves (the reshuffled
    leads it gave back, the leads it closed) and every other migration; the data fixes ran as soon
-   as the new api was healthy, and `rollback.sh` runs them again. If the fault is the new
-   Caddyfile, back it out as well (section 5, "Backing out a Caddyfile change").
+   as the new api was healthy, and `rollback.sh` runs them again (a data fix whose migration
+   never ran says `skipped` and changes nothing). If the fault is the new Caddyfile, back the
+   Caddyfile out **first**, then run `rollback.sh` (section 5, "Backing out a Caddyfile change").
+   A rollback is done only when it prints `rollback to <previous> done`; one that stops before
+   that must be run again until it does.
 
-   **Once it says done, check the counts of step 2 again, right away:**
+   **Once it says done, list the leads of step 2 again, right away:**
 
    ```bash
-   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql >~/worked-after.txt
+   grep '^PROBLEM' ~/worked-after.txt; tail -n 1 ~/worked-after.txt
+   diff ~/worked-before.txt ~/worked-after.txt     # for information only
    xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select lane from app.sales_statuses where code = 'NC'"
    ```
 
-   The first number must not be lower than the one written down (0144 gives back only the
-   reshuffled leads the new rep has not worked, and clears their mark; the worked ones keep it).
-   A lower number means 0144 moved a worked lead: stop and tell the owner. The second prints
-   `closed`.
+   0144 gives back only the reshuffled leads the new rep has not worked, and clears their mark;
+   the worked ones keep it. **Only a `PROBLEM moved back though worked: <lead id> from <rep id>`
+   line is a fault** (0144 moved back, with a `moved_back` owner change, a lead that rep had
+   worked): stop and tell the owner, with the ids. The last line's second number is then not 0.
+   A lead that is only missing from the second list is no fault: a rep closed it or moved it on,
+   or the manager reassigned it, in the minutes between. The NC query prints `closed`.
 4. **Check Caddy runs the new file and sends the right headers:**
 
    ```bash
@@ -722,16 +738,31 @@ right after the new api). In this order:
    recreate that service (`xp up -d --no-deps --force-recreate <service>`). Then the 24-hour
    check: `xp logs --since 24h caddy | grep -c '"uri":"[^"]*?'` stays 0 (also after a release,
    when Caddy answers 502 for a moment).
-7. **Rotate the Exotel webhook key** if one was ever set (step 3 of the section above); with
+7. **Subscribe the Meta app to `user_preferences`** (B14: a person who stops marketing messages
+   in WhatsApp's own settings is opted out of WhatsApp; the portal handles the field from this
+   release on, but Meta sends it only to an app subscribed to it). Meta App Dashboard > the app >
+   WhatsApp > Configuration > Webhook fields: subscribe **`user_preferences`**, and keep
+   **`messages`** subscribed. Then press **Test** next to `user_preferences`: Meta sends a sample
+   event, and the request must be answered 200 (a 403 means `WHATSAPP_APP_SECRET` is not this
+   app's secret):
+
+   ```bash
+   xp logs --since 5m caddy | grep -F '"uri":"/api/hooks/whatsapp"' | grep -o '"status":[0-9]*'   # "status":200
+   ```
+
+   Meta says this field is "gradually being rolled out": if the app does not list
+   `user_preferences` yet, tell the owner, and look again later. Until it is there, error 131050
+   on a send still opts a lead out (B18).
+8. **Rotate the Exotel webhook key** if one was ever set (step 3 of the section above); with
    calling off since 23 Dec this can wait until calling is switched on, but not past it.
-8. **(owner) Save `deploy/.env` again** in the team password manager (it now holds
+9. **(owner) Save `deploy/.env` again** in the team password manager (it now holds
    `XP_IMAGE_TAG=<sha>` and `XP_MIGRATE_DB_AHEAD`), and **(owner) mark the release `:live`:**
    GitHub > Actions > ghcr-cleanup > Run workflow, `live_tag=<sha>` (`dry_run` may stay on: the tag
    moves anyway, nothing is deleted). Check its log says `:live is now :<sha>` for
    `xperienz-api`, `-web`, `-worker` and `-render`. The tag needs the same package access the
    clean-up has (each package grants this repository Admin, section 7). From now on: both after
    every release (`release.sh` prints them).
-9. **Next morning:** check that the nightly dump ran. The System page's newest dump is the
+10. **Next morning:** check that the nightly dump ran. The System page's newest dump is the
    nightly upload (02:45 IST), not the
    pre-release dump: since this release a `--local-only` dump is no longer counted as a backup,
    so a broken bucket upload can no longer hide behind releases. If "No good backup in 26 hours"

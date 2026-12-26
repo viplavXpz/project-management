@@ -112,15 +112,7 @@ if [[ "$over_delays" == yes ]]; then
 		echo "          Nothing was changed. Run this again (deploy/backup/README.md, section 3)." >&2
 		exit 1
 	fi
-	rolled=false
-	on_exit() {
-		local status=$?
-		if ((status != 0)) && ! $rolled; then
-			echo "The history rows about pauses and moved dates are set aside. If you stay on ${failed:-$current}, put them back by hand:" >&2
-			echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
-		fi
-	}
-	trap on_exit EXIT
+	held=yes
 	# Again once the older api serves: somebody may have paused a project in between.
 	after_api_roll() {
 		delay_history set-aside || {
@@ -129,6 +121,22 @@ if [[ "$over_delays" == yes ]]; then
 		}
 	}
 fi
+# Round 5, 9.2: a rollback that stops in roll_services (a service that does not come up, the check
+# through Caddy) has replaced some services and recorded nothing. Say so, and what to do.
+rolled=false
+on_exit() {
+	local status=$?
+	if ((status != 0)) && ! $rolled; then
+		if [[ "${held:-}" == yes ]]; then
+			echo "The history rows about pauses and moved dates are set aside. If you stay on ${failed:-$current}, put them back by hand:" >&2
+			echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
+		fi
+		echo "rollback: NOT done. Some services may already run $target, but deploy/.env and deploy/releases.log still name ${failed:-$current}." >&2
+		echo "          Fix the cause, then run deploy/rollback.sh $target again until it prints \"rollback to $target done\"; run no other xp up in between." >&2
+		echo "          If the new Caddyfile is the fault, put the previous one back FIRST (docs/operations/deploy.md, section 5, \"Backing out a Caddyfile change\")." >&2
+	fi
+}
+trap on_exit EXIT
 roll_services
 rolled=true
 # The older release may not know the shares that wait. The rollback itself is done: say it loudly.

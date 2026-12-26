@@ -328,7 +328,16 @@ archive and the dumps in the backup bucket, and the release's images in GHCR, ke
    `XP_MIGRATE_DB_AHEAD=1`, so a database a little ahead of that release still starts).
 7. **Everything else:** `xp up -d` (Caddy, the watchdog, render). Check: `xp ps` all running or
    healthy, `curl -fsS https://<APP_HOST>/api/health/ready`, sign in.
-8. **After:** a new base backup at once (`deploy/backup/basebackup.sh`), the cron lines (section 1,
+8. **After:** record the restored release in `deploy/releases.log` (the new server's log is
+   empty, so without this line the next release names no previous one, and `rollback.sh` can
+   never go back to the release that runs now: "there is no previous release" or "never
+   released on this server"):
+
+   ```bash
+   printf '%s tag=%s previous=none migrations=expand action=release restored=server-lost\n' "$(date -u +%FT%TZ)" "<sha>" >>deploy/releases.log
+   ```
+
+   Then a new base backup at once (`deploy/backup/basebackup.sh`), the cron lines (section 1,
    step 7), the media bucket is the same (nothing to restore: section 7), and save `deploy/.env`
    in the password manager again.
 

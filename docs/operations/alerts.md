@@ -117,7 +117,10 @@ the default in the production compose file.
 - **Stuck queues:** the alert names the queue. Sales jobs run inside `api`, media jobs in
   `worker-video`, `worker-general` and `render`, notifications in `notifier`. `xp ps` (is it
   running and healthy?), then `xp logs --since 1h <service>`. A stopped or unhealthy service:
-  `xp up -d <service>`. A service that runs but does not keep up (a large import, many uploads at
+  `xp up -d --no-deps <service>` (never a plain `xp up -d <service>`: it runs `migrate` first,
+  which an older release refuses after a rollback; `deploy.md` section 5, "After a rollback").
+  While a release or rollback is half-way (`deploy/.env` still names the release you left), run
+  no `xp up` at all: finish or repeat the release or rollback instead. A service that runs but does not keep up (a large import, many uploads at
   once) clears by itself; the alert repeats hourly while it lasts.
 - **Certificate:** Caddy renews it itself; it fails when port 80 does not reach it or the DNS
   changed. `docker compose logs caddy`.
