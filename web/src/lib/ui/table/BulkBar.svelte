@@ -50,6 +50,7 @@
 	import { bulkWords } from './bulk';
 	import { confirmAction } from '../confirm.svelte';
 	import DatePicker from '../DatePicker.svelte';
+	import Field from '../Field.svelte';
 	import Popover from '../Popover.svelte';
 	import Select from '../Select.svelte';
 	import { toast } from '../toast.svelte';
@@ -91,6 +92,17 @@
 	let busy = $state(false);
 	let error = $state('');
 
+	/** The bar itself: on a phone a panel opens above it, never over its count (round 5, 8.11). */
+	let bar: HTMLElement | undefined = $state();
+	let phone = $state(false);
+	$effect(() => {
+		const q = window.matchMedia('(max-width: 767px)');
+		const set = () => (phone = q.matches);
+		set();
+		q.addEventListener('change', set);
+		return () => q.removeEventListener('change', set);
+	});
+
 	const tooMany = $derived(count > limit);
 	const canSelectAll = $derived(!allMatching && matching !== null && matching > count);
 
@@ -130,13 +142,13 @@
 
 {#if count > 0}
 <div class="anchor">
-	<div class="bulk" role="region" aria-label="Selected rows" data-testid="bulk-bar">
+	<div class="bulk" role="region" aria-label="Selected rows" data-testid="bulk-bar" bind:this={bar}>
 		<div class="who">
 			<p class="count" role="status" aria-live="polite" data-testid="bulk-count">{n(count)} selected</p>
 			<button type="button" class="btn quiet icon" aria-label="Clear selection" title="Clear selection" onclick={onclear} data-testid="bulk-clear"><Icon path={CLOSE} /></button>
 		</div>
 		{#each fields as field (field.id)}
-			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top">
+			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top" anchor={phone ? bar : null}>
 				{#snippet trigger({ props })}
 					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}><span class="wide">{words(field)}</span><span class="narrow">{field.label}</span></button>
 				{/snippet}
@@ -147,7 +159,10 @@
 						{#if field.editor}
 							{@render field.editor({ done: (v) => void apply(field, v), cancel: () => (openId = '') })}
 						{:else if field.kind === 'choice'}
-							<Select id={`bulk-value-${field.id}`} label={`New ${field.label.toLowerCase()}`} {value} options={[...(field.emptyLabel ? [{ value: '', label: field.emptyLabel }] : []), ...(field.options ?? [])]} placeholder="Choose…" onValueChange={(v) => (value = v)} />
+							<!-- Its label is the box's visible heading (round 5, 8.11). -->
+							<Field label={`New ${field.label.toLowerCase()}`} width="full" id={`bulk-value-${field.id}`}>
+								{#snippet children(a)}<Select {value} options={[...(field.emptyLabel ? [{ value: '', label: field.emptyLabel }] : []), ...(field.options ?? [])]} placeholder="Choose…" onValueChange={(v) => (value = v)} {...a.kit} />{/snippet}
+							</Field>
 							<ActionButton action={{ label: 'Apply', onclick: () => void apply(field, value), busy, reason: value === '' && !field.emptyLabel ? 'Choose a value first.' : undefined, testid: 'bulk-apply' }} />
 						{:else}
 							<DatePicker bind:value label={`New ${field.label.toLowerCase()}`} clearable />

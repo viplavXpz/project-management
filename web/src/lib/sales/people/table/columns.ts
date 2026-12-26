@@ -320,8 +320,10 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 				label: 'Rep',
 				kind: 'choice',
 				width: 160,
-				// "Unassigned" whole (UI round 2, no. 11: "Unassign…"), and no wider (round 4, ui no. 1).
-				minWidth: 110,
+				// "Unassigned" whole (UI round 2, no. 11: "Unassign…"; round 5, 8.7: 110 cut it again at
+				// 1366), and no wider (round 4, ui no. 1). The 10 px come from Name and Company, which give
+				// way last: Job title and Last note are already at their heading's width when empty.
+				minWidth: 120,
 				defaultShown: true,
 				editable: ctx.editable && ctx.canMove,
 				options: ctx.choices.owner,

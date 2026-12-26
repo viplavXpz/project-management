@@ -548,6 +548,11 @@
 			/>
 		</div>
 	</div>
+	<!-- While the outcome card is open the note box folds away (the card has its own Note), so it
+	     never peeks out under the card's foot as the page scrolls (round 5, 8.9). It stays mounted, so
+	     a half-written note is kept; WhatsApp and Email (WhatsApp instead, Email the brochure) still
+	     show. -->
+	<div class="composer" class:folded={!!outcome && mode === 'note'} data-testid="activity-composer-wrap">
 	<ActivityComposer
 		personId={person.id}
 		leadName={person.name}
@@ -573,6 +578,7 @@
 			if (done) onactiondone();
 		}}
 	/>
+	</div>
 
 	{#if days.length === 0}
 		<EmptyState
@@ -661,6 +667,9 @@
 
 	/* ---- One anatomy for every entry (owner, 17 Dec). Icon 24 px + 8 px gap: cards and
 	   buttons line up 32 px in, under the words. */
+	.composer.folded {
+		display: none;
+	}
 	.feed {
 		list-style: none;
 		margin: 0;
@@ -695,10 +704,11 @@
 		width: 100%;
 		min-width: 0;
 	}
-	/* A message is as wide as its words, up to most of the column. */
-	.entry:is([data-side='ours'], [data-side='theirs']) > .col {
-		width: auto;
-		max-width: 80%;
+	/* A message's head runs across the column, so its time stands at the right edge like every other
+	   entry's (round 5, 8.12: "Sana 05:38" had it beside the name); the words stay as wide as they
+	   are, up to most of the column. */
+	.entry:is([data-side='ours'], [data-side='theirs']) > .col > .card {
+		max-width: min(80%, calc(100% - 32px));
 	}
 	.eh {
 		display: flex;
@@ -710,7 +720,7 @@
 		color: var(--text-2);
 	}
 	.entry[data-side='ours'] > .col > .eh {
-		flex-direction: row-reverse;
+		justify-content: flex-end;
 	}
 	.ic {
 		width: 24px;
@@ -742,9 +752,6 @@
 	}
 	.entry[data-side='ours'] > .col > .eh .wh {
 		margin-left: 0;
-		margin-right: auto;
-		padding-left: 0;
-		padding-right: var(--space-2);
 	}
 	/* The words: one card shape for all. Theirs on a plain surface, ours in a faint green (like
 	   WhatsApp; the side carries it, the colour only helps), notes and remarks outlined. */
@@ -772,7 +779,6 @@
 	.entry[data-side='ours'] > .col > .card {
 		justify-self: end;
 		margin-left: 0;
-		margin-right: 32px;
 		border-color: transparent;
 		border-top-right-radius: var(--space-1);
 		background: color-mix(in srgb, var(--success) 16%, var(--surface-1));
@@ -800,7 +806,6 @@
 	.entry[data-side='ours'] > .col > .acts {
 		justify-content: flex-end;
 		margin-left: 0;
-		margin-right: 32px;
 	}
 	.acts .btn.text.small {
 		padding-inline: 0;

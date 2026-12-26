@@ -557,7 +557,7 @@
 	<header class="hd">
 		<div class="who">
 			<div class="title">
-				<h1 tabindex="-1">{person.name}</h1>
+				<h1 tabindex="-1" title={person.name}>{person.name}</h1>
 				{#if label}<Status kind="neutral" text={label} />{/if}
 				{#if market}<span class="mkt" data-testid="lead-market">{market}</span>{/if}
 			</div>
@@ -828,16 +828,20 @@
 		gap: 10px;
 		min-width: 0;
 	}
-	/* The status and the market are never cut; only a very long name is. */
+	/* The status and the market are never cut; only a very long name is, after two lines (round 5,
+	   8.9: it was cut on one line with no way to read the rest; the whole name is its title). */
 	.title > :global(:not(h1)) {
 		flex: none;
 	}
 	h1 {
 		margin: 0;
 		min-width: 0;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 	h1:focus {
 		outline: none;
@@ -1061,7 +1065,9 @@
 		.title {
 			flex-wrap: wrap;
 		}
+		/* A phone shows the whole name, however many lines. */
 		h1 {
+			display: block;
 			white-space: normal;
 		}
 		.ptabs {

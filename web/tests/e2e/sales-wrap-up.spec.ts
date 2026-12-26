@@ -201,7 +201,20 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${p.id}\\?queue=today$`));
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
-	await page.getByTestId('wrapup-save').click();
+	// Save and next goes on to Today's next lead, still in the queue (round 5, 8.13 / tc #5: only the
+	// address of Open the outcome was checked, so a Save and next that went nowhere passed). The
+	// miss takes this lead off Today's list, so the next one is Today's first other open lead.
+	const today = (await (await page.request.get('/api/sales/today')).json()) as {
+		sections: { items: { person_id: string; worked?: boolean | null; calls_from?: string | null }[] }[];
+	};
+	const items = today.sections.flatMap((s) => s.items);
+	const open = (i: (typeof items)[number]) => i.person_id !== p.id && !i.worked && !(i.calls_from && Date.parse(i.calls_from) > Date.now());
+	const next = items.find(open);
+	expect(next, 'Today has another lead to go on to').toBeTruthy();
+	const save = page.getByTestId('wrapup-save');
+	await expect(save).toContainText('Save and next');
+	await save.click();
+	await expect(page).toHaveURL(new RegExp(`/sales/people/${next!.person_id}\\?queue=today$`));
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	// Saved: a reload brings nothing back.
 	await page.reload();

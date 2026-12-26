@@ -275,6 +275,11 @@
 	const isNew = (r: TodayRow) => r.status === 'FU' || r.status === 'UNKNOWN';
 	/** The mark beside a row's name: "updated" after an edit here, else "Next up". */
 	const noteOf = (r: TodayRow) => (updated.has(r.id) ? 'updated' : r.id === nextUp ? 'Next up' : null);
+	/** The reason under a name, short where the name cell is narrow: "WhatsApp reply, just now" for
+	 *  "Replied on WhatsApp just now" (round 5, 8.12: "now" fell to a line of its own at 1366). The
+	 *  whole reason stays in the tooltip. */
+	const shortWhy = (why: string) =>
+		why.replace(/^Replied (on WhatsApp|by email) (.+?)(?= · |$)/, (_, by: string, when: string) => `${by === 'by email' ? 'Email' : 'WhatsApp'} reply, ${when}`);
 	/** The phone's round button shows what the laptop's button says (UI audit, 23 Dec). */
 	const iconOf = (label: string) => (label === 'WhatsApp' ? MESSAGE : label === 'Email' ? MAIL : PHONE);
 </script>
@@ -289,7 +294,7 @@
 			{#if readonly}<span class="nm-who" title={c.row.name}>{c.row.name}</span>{:else}<a class="nm-who" href={queueHref(c.row.id)} tabindex="-1" title={c.row.name}>{c.row.name}</a>{/if}
 			{#if mark}<span class="mark">{mark}</span>{/if}
 		</span>
-		{#if why}<span class="nm-why" title={why} data-testid="row-reason">{why}</span>{/if}
+		{#if why}<span class="nm-why" title={why} data-testid="row-reason">{shortWhy(why)}</span>{/if}
 	</span>
 {/snippet}
 

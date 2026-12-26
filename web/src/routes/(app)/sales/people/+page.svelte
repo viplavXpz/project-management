@@ -51,6 +51,7 @@
 	} from '$lib/sales/people/table/query';
 	import { ViewFail, createView, deleteView, patchView, putLast, saveView } from '$lib/sales/people/table/views-api';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
@@ -327,6 +328,15 @@
 		timer = setTimeout(() => (q = qText.trim()), 250);
 	}
 
+	/** "Clear search" of the empty state (round 5, 8.12: "Nobody matches that search." had no way
+	 *  out): the box empties and keeps the focus. */
+	let searchBox: HTMLInputElement | undefined = $state();
+	function clearSearch() {
+		clearTimeout(timer);
+		q = qText = '';
+		searchBox?.focus();
+	}
+
 	// A live hint (someone changed a person): read the pages on screen again, once things settle.
 	onMount(() => {
 		let wait: ReturnType<typeof setTimeout> | undefined;
@@ -566,16 +576,25 @@
 	phoneFilters={!seeAll && !legacy ? bookedFilter : undefined}
 	phoneFiltersOn={booked ? 1 : 0}
 	viewbar={changed ? viewbar : undefined}
-	emptyLine={booked ? (q.trim() ? NO_BOOKED_MATCH : 'No lead you booked yet.') : q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
+	empty={emptyState}
 	filteredLine={booked ? NO_BOOKED_MATCH : undefined}
 >
 </DataTable>
+
+{#snippet emptyState()}
+	{#if q.trim()}
+		<EmptyState line={booked ? NO_BOOKED_MATCH : 'Nobody matches that search.'} action={{ label: 'Clear search', onclick: clearSearch, testid: 'clear-search' }} />
+	{:else}
+		<EmptyState line={booked ? 'No lead you booked yet.' : 'No leads yet.'} />
+	{/if}
+{/snippet}
 
 {#snippet toolbar()}
 	<!-- The search first, as on Companies (UI round 2, small no. 48). -->
 	<label class="search">
 		<span class="sr-only">Search leads</span>
-		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
+		<!-- Short on a phone, where the box shares its row with the menu (round 5, 8.12: "…numbe"). -->
+		<input type="search" class="input" placeholder={viewport.phone ? 'Search leads' : 'Name, company, email, number'} maxlength="100" bind:value={qText} bind:this={searchBox} oninput={typing} data-testid="people-search" />
 	</label>
 	{#if !seeAll && !legacy}
 		<button type="button" class="btn quiet choice booked-by-me" aria-pressed={booked} onclick={toggleBooked} data-testid="booked-by-me">Booked by me</button>
