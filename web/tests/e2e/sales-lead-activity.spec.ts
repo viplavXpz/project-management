@@ -236,7 +236,8 @@ test('Retry on a message that may have gone asks first, keeps focus, and a doubl
 	await retry.click();
 	await row.getByTestId('wa-send-again').click();
 	await expect(retry).toHaveAttribute('aria-disabled', 'true');
-	await retry.click();
+	// Playwright waits for an aria-disabled button to come back; the rep's press does not wait.
+	await retry.dispatchEvent('click');
 	await expect(retry).not.toHaveAttribute('aria-disabled', 'true', { timeout: 10_000 });
 	expect(sends).toBe(1);
 	await expect(row.getByTestId('wa-retry-ask')).toHaveCount(0);
