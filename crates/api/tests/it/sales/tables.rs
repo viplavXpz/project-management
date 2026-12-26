@@ -6,6 +6,7 @@
 
 use axum::http::{Method, StatusCode};
 use db::sales::testing::{self as fx, SalesWorld};
+use domain::clock::Clock;
 use domain::ids::UserId;
 use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
@@ -1821,8 +1822,10 @@ async fn parked_rows_carry_the_last_note_and_the_board_the_last_call(pool: PgPoo
     assert_eq!(pia["last_note"], "Call after Diwali");
     assert!(items.iter().find(|i| i["name"] == "Parked Quiet").unwrap()["last_note"].is_null());
     // The Team board: the newest call and the pace.
+    // Round 6, 9.6: the harness's own time (1 Dec 09:00 UTC), never the wall clock.
+    let called_at = h.clock.now() - chrono::Duration::minutes(5);
     let mut c = h.db.admin.acquire().await.unwrap();
-    fx::call(&mut c, p, w.rep_a, "answered", chrono::Utc::now())
+    fx::call(&mut c, p, w.rep_a, "answered", called_at)
         .await
         .unwrap();
     drop(c);
@@ -1834,6 +1837,11 @@ async fn parked_rows_carry_the_last_note_and_the_board_the_last_call(pool: PgPoo
         .iter()
         .find(|r| r["name"] == "Ravi Rep")
         .unwrap();
-    assert!(ravi["last_call_at"].is_string(), "{ravi}");
+    let last: chrono::DateTime<chrono::Utc> = ravi["last_call_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no last_call_at: {ravi}"))
+        .parse()
+        .unwrap();
+    assert_eq!(last, called_at, "{ravi}");
     assert!(ravi.get("expected_called_by_now").is_some(), "{ravi}");
 }
