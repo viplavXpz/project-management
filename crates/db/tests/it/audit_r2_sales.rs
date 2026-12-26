@@ -835,21 +835,343 @@ async fn moves_back_only_leads_qualified_at_the_move_and_marks_old_number_closes
             .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(moved, vec![(parked.as_uuid(), Some(w.rep_a.as_uuid()))]);
+    // Its tries go too (round 6, 1.3: data #3, tc #12).
     let after: (
         String,
         bool,
         Option<chrono::NaiveDate>,
         Option<String>,
         Option<String>,
+        i32,
     ) = sqlx::query_as(
-        "select lane, parked_at is not null, follow_up_on, follow_up_action, waiting_for \
+        "select lane, parked_at is not null, follow_up_on, follow_up_action, waiting_for, tries \
              from app.sales_people where id = $1",
     )
     .bind(parked.as_uuid())
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(after, ("closed".to_string(), false, None, None, None));
+    assert_eq!(after, ("closed".to_string(), false, None, None, None, 0));
+    pool.close().await;
+}
+
+/// A call to `p` by `rep` at `at` (`result`; `counted`: D11's flag), as the release before saved it.
+async fn call(
+    pool: &PgPool,
+    studio: StudioId,
+    p: SalesPersonId,
+    rep: UserId,
+    at: DateTime<Utc>,
+    result: &str,
+    counted: bool,
+) {
+    sqlx::query(
+        "insert into app.sales_calls (studio_id, person_id, rep_id, direction, source, \
+           number_e164, result, started_at, ended_at, counted) \
+         values ($1, $2, $3, 'out', 'phone', '+919876500000', $4, $5, $5, $6)",
+    )
+    .bind(studio.as_uuid())
+    .bind(p.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(result)
+    .bind(at)
+    .bind(counted)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Round 6, 1.5 (B20, the owner, 27 Dec; data #2): leads the old "Call back on…" turned from
+/// never reached into CB go back to No response before part 3 zeroes their tries: their day kept,
+/// their tries recounted from the counted misses since their last answered call, and one history
+/// entry each, marked as the rule's. A lead someone reached, or made CB by hand or after an
+/// answered call, stays at CB. Part 7's relane and the one-off clean-up leave no closed lead with
+/// tries (round 6, 1.3: invariant SA11).
+#[tokio::test]
+async fn old_call_backs_of_never_reached_leads_go_back_to_no_response() {
+    let (_guard, url, pool) = database_before(144).await;
+    let studio: Uuid =
+        sqlx::query_scalar("insert into app.studios (name) values ('Before 0144') returning id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let fx = StudioFixture {
+        admin: pool.clone(),
+        id: StudioId(studio),
+    };
+    let mut c = pool.acquire().await.unwrap();
+    let roles = db::roles::seed_builtin_roles(&mut c, fx.id).await.unwrap();
+    let w = db::sales::testing::world_in(&fx, &mut c, roles)
+        .await
+        .unwrap();
+    let person = async |c: &mut PgConnection, name: &str, status: &str| {
+        db::sales::testing::person_alone(c, fx.id, Some(w.rep_a), name, status, None)
+            .await
+            .unwrap()
+    };
+    let fresh = person(&mut c, "Never Reached", "CB").await;
+    let after_answer = person(&mut c, "Reached Once Before", "CB").await;
+    let missed_again = person(&mut c, "Missed Again At Cb", "CB").await;
+    let answered_since = person(&mut c, "Answered Since", "CB").await;
+    let answered_entry = person(&mut c, "Answered Entry Since", "CB").await;
+    let qualified = person(&mut c, "Reached Then Missed", "CB").await;
+    let by_hand = person(&mut c, "Call Back By Hand", "CB").await;
+    let connected = person(&mut c, "Answered Call Back", "CB").await;
+    let closed_tries = person(&mut c, "Closed With Tries", "NI").await;
+    drop(c);
+    let t0: DateTime<Utc> = "2026-12-18T05:00:00Z".parse().unwrap();
+    let day = |d: i64| t0 + Duration::days(d);
+    let cb_from = |from: &str, connected: bool| {
+        json!({ "from": from, "to": "CB", "connected": connected,
+                "follow_up_on": "2026-12-30" })
+    };
+    for p in [
+        fresh,
+        after_answer,
+        missed_again,
+        answered_since,
+        answered_entry,
+        qualified,
+        by_hand,
+        connected,
+    ] {
+        exec(
+            &pool,
+            "update app.sales_people set follow_up_on = '2026-12-30', follow_up_action = 'call', \
+               tries = 1 where id = $1",
+            p,
+        )
+        .await;
+    }
+    exec(
+        &pool,
+        "update app.sales_people set tries = 4 where id = $1",
+        closed_tries,
+    )
+    .await;
+    let (sid, rep) = (fx.id, w.rep_a);
+    let miss = async |p: SalesPersonId, at: DateTime<Utc>, counted: bool| {
+        call(&pool, sid, p, rep, at, "no_answer", counted).await
+    };
+    // Three misses, one a repeat of its half-day (uncounted), the last with "Call back on…".
+    miss(fresh, day(-2), true).await;
+    miss(fresh, day(-1), true).await;
+    miss(fresh, day(-1) + Duration::hours(1), false).await;
+    miss(fresh, t0, true).await;
+    entry(
+        &pool,
+        fx.id,
+        fresh,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("NR", false),
+    )
+    .await;
+    // Answered once (and set back to Fresh), then two misses: tries 2.
+    miss(after_answer, day(-3), true).await;
+    call(
+        &pool,
+        fx.id,
+        after_answer,
+        w.rep_a,
+        day(-2),
+        "answered",
+        true,
+    )
+    .await;
+    miss(after_answer, day(-1), true).await;
+    miss(after_answer, t0, true).await;
+    entry(
+        &pool,
+        fx.id,
+        after_answer,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("FU", false),
+    )
+    .await;
+    // Made CB from New, then missed again at CB: still nobody reached it.
+    miss(missed_again, t0, true).await;
+    entry(
+        &pool,
+        fx.id,
+        missed_again,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("UNKNOWN", false),
+    )
+    .await;
+    miss(missed_again, day(1), true).await;
+    entry(
+        &pool,
+        fx.id,
+        missed_again,
+        Some(w.rep_a),
+        day(1),
+        "call",
+        json!({ "from": "CB", "to": "CB", "connected": false }),
+    )
+    .await;
+    // Answered since (a call not wrapped up, then one saved as answered): stays.
+    entry(
+        &pool,
+        fx.id,
+        answered_since,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("NR", false),
+    )
+    .await;
+    call(
+        &pool,
+        fx.id,
+        answered_since,
+        w.rep_a,
+        day(1),
+        "answered",
+        true,
+    )
+    .await;
+    entry(
+        &pool,
+        fx.id,
+        answered_entry,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("NR", false),
+    )
+    .await;
+    entry(
+        &pool,
+        fx.id,
+        answered_entry,
+        Some(w.rep_a),
+        day(1),
+        "call",
+        json!({ "from": "CB", "to": "CB", "connected": true }),
+    )
+    .await;
+    // Someone reached it (Discovery call done), then a miss with "Call back on…": stays.
+    entry(
+        &pool,
+        fx.id,
+        qualified,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("DC", false),
+    )
+    .await;
+    // Set to Call back by hand, or after an answered call: stays.
+    entry(
+        &pool,
+        fx.id,
+        by_hand,
+        Some(w.rep_a),
+        t0,
+        "status",
+        json!({ "from": "NR", "to": "CB" }),
+    )
+    .await;
+    entry(
+        &pool,
+        fx.id,
+        connected,
+        Some(w.rep_a),
+        t0,
+        "call",
+        cb_from("NR", true),
+    )
+    .await;
+
+    migrate(&url, |_| true).await;
+
+    type Row = (String, String, i32, Option<chrono::NaiveDate>, bool, bool);
+    let row = async |p: SalesPersonId| -> Row {
+        sqlx::query_as(
+            "select status, lane, tries, follow_up_on, next_try_at is not null, \
+               parked_at is not null from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let on = chrono::NaiveDate::from_ymd_opt(2026, 12, 30);
+    let nr = |tries: i32| -> Row { ("NR".into(), "working".into(), tries, on, false, false) };
+    assert_eq!(row(fresh).await, nr(3), "three counted misses");
+    assert_eq!(
+        row(after_answer).await,
+        nr(2),
+        "the misses since the answer"
+    );
+    assert_eq!(row(missed_again).await, nr(2), "missed again at CB");
+    // Left at CB; part 3 then zeroes their tries, as before.
+    let cb: Row = ("CB".into(), "working".into(), 0, on, false, false);
+    for (p, why) in [
+        (answered_since, "answered since"),
+        (answered_entry, "an answered call entry since"),
+        (qualified, "someone reached it"),
+        (by_hand, "set by hand"),
+        (connected, "after an answered call"),
+    ] {
+        assert_eq!(row(p).await, cb, "{why}");
+    }
+    // One history entry on each lead moved back, marked as the rule's (no call, no Numbers).
+    let entries: Vec<(Uuid, Option<Uuid>, Value)> = sqlx::query_as(
+        "select person_id, actor_id, data from app.sales_timeline \
+         where data ->> 'rule' = 'b9_backfill' order by person_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut expected = vec![
+        fresh.as_uuid(),
+        after_answer.as_uuid(),
+        missed_again.as_uuid(),
+    ];
+    expected.sort();
+    assert_eq!(
+        entries.iter().map(|e| e.0).collect::<Vec<_>>(),
+        expected,
+        "one entry each"
+    );
+    for (_, actor, data) in &entries {
+        assert_eq!(*actor, None);
+        assert_eq!(
+            (&data["from"], &data["to"], &data["no_call"]),
+            (&json!("CB"), &json!("NR"), &json!(true))
+        );
+    }
+    // Run again (as after the deploy): nothing more changes.
+    let again = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/migrations/0144_audit_r2_sales_rules.sql"
+    ))
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(&again).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_timeline where data ->> 'rule' = 'b9_backfill'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 3, "re-runnable");
+    assert_eq!(row(fresh).await, nr(3));
+    // A closed lead an earlier relane left with tries has none (invariant SA11).
+    let tries: i32 = sqlx::query_scalar("select tries from app.sales_people where id = $1")
+        .bind(closed_tries.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tries, 0);
     pool.close().await;
 }
 

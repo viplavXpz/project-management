@@ -525,7 +525,7 @@ async fn closed_state(
 
 /// Round 5, 1.2 (data #2): Undo and Change outcome put the lead back at the lane its status has
 /// now, not the snapshot's. A lead saved at Not contactable while it was open (before 0144) comes
-/// back closed, with no retry, no park and no next action.
+/// back closed, with no retry, no park and no next action; and with no tries (round 6, 1.3).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn undo_and_change_put_an_old_open_not_contactable_back_closed(pool: PgPool) {
     let (h, w) = setup(pool).await;
@@ -582,8 +582,8 @@ async fn undo_and_change_put_an_old_open_not_contactable_back_closed(pool: PgPoo
     assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
     assert_eq!(
         closed_state(&h, undone).await,
-        ("NC".into(), "closed".into(), 2, false, false, None),
-        "back at NC, closed"
+        ("NC".into(), "closed".into(), 0, false, false, None),
+        "back at NC, closed, with no tries (round 6, 1.3)"
     );
     // Changed into a miss: the lead is put back as it was, so at NC, closed, and the miss on a
     // closed lead counts no try and plans no retry.
@@ -592,7 +592,81 @@ async fn undo_and_change_put_an_old_open_not_contactable_back_closed(pool: PgPoo
     assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
     assert_eq!(
         closed_state(&h, changed).await,
-        ("NC".into(), "closed".into(), 2, false, false, None),
+        ("NC".into(), "closed".into(), 0, false, false, None),
         "back at NC, closed, no try"
+    );
+}
+
+/// Round 6, 1.1 (sdr #4): a miss on Not contactable changed to "Call back on…" judges the try on
+/// the lead before the call (closed): nobody reached it, so it reopens at No response with the day
+/// and try 1, as a fresh miss with that choice does; on Not interested it reopens as a Call back
+/// with no try.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_miss_on_a_closed_lead_changed_to_call_back_is_judged_on_the_closed_lead(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let nc = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NC",
+        "+919876501234",
+    )
+    .await;
+    let ni = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "NI",
+        "+919876501235",
+    )
+    .await;
+    for p in [nc, ni] {
+        wrap(
+            &h,
+            w.rep_a,
+            p,
+            json!({ "source": "phone", "connected": false }),
+        )
+        .await;
+        let id = page(&h, w.rep_a, p).await[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (st, b) = edit(
+            &h,
+            w.rep_a,
+            &id,
+            json!({ "status": { "code": "CB", "follow_up_on": "2030-01-10" } }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    }
+    assert_eq!(
+        closed_state(&h, nc).await,
+        (
+            "NR".into(),
+            "working".into(),
+            1,
+            false,
+            false,
+            Some("2030-01-10".into())
+        ),
+        "never reached: No response with the day, try 1"
+    );
+    assert_eq!(
+        closed_state(&h, ni).await,
+        (
+            "CB".into(),
+            "working".into(),
+            0,
+            false,
+            false,
+            Some("2030-01-10".into())
+        ),
+        "reached once: a call-back, no try"
     );
 }

@@ -295,16 +295,28 @@ pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "FU")
 }
 
-/// "Call back on…" after an unanswered call to a lead nobody has reached (UNKNOWN, FU, NR): the
-/// lead stays at No response with that day (B9, the owner, 25 Dec), so its try counts and it still
-/// parks when its tries run out; a lead someone has reached keeps the call-back. `None` when the
-/// request stands as sent.
+/// The statuses of a lead nobody has ever reached: untouched (UNKNOWN, FU, NR), and the closed
+/// Not contactable and No number found, which say just that (round 6, 1.1: sdr #4).
+pub const NEVER_REACHED: [&str; 5] = ["UNKNOWN", "FU", "NR", "NC", "NNF"];
+
+/// Has nobody ever reached a lead at `status`?
+pub fn never_reached(status: &str) -> bool {
+    NEVER_REACHED.contains(&status)
+}
+
+/// "Call back on…" after an unanswered call to a lead nobody has reached ([`NEVER_REACHED`]): the
+/// lead stays at, or goes back to, No response with that day (B9, the owner, 25 Dec), so its try
+/// counts and it still parks when its tries run out; a lead someone has reached keeps the
+/// call-back. Not contactable and No number found are leads nobody reached too, so the miss
+/// reopens them at No response, not as a Call back that never parks (round 6, 1.1). `None` when
+/// the request stands as sent.
 pub fn missed_call_back(before: &str, connected: bool, req: &SetStatus) -> Option<SetStatus> {
-    (!connected && may_auto_no_response(before) && req.code == "CB" && req.follow_up_on.is_some())
-        .then(|| SetStatus {
+    (!connected && never_reached(before) && req.code == "CB" && req.follow_up_on.is_some()).then(
+        || SetStatus {
             code: NO_RESPONSE.into(),
             ..req.clone()
-        })
+        },
+    )
 }
 
 /// "Call back on…" after an unanswered call to a lead someone has qualified (an open status that
@@ -608,7 +620,8 @@ mod tests {
             follow_up_time: NaiveTime::from_hms_opt(11, 0, 0),
             ..Default::default()
         };
-        for before in ["UNKNOWN", "FU", "NR"] {
+        // Not contactable and No number found: nobody reached them either (round 6, 1.1).
+        for before in ["UNKNOWN", "FU", "NR", "NC", "NNF"] {
             let kept = missed_call_back(before, false, &cb).expect(before);
             assert_eq!(kept.code, "NR", "{before}");
             assert_eq!(
@@ -616,10 +629,10 @@ mod tests {
                 (cb.follow_up_on, cb.follow_up_time)
             );
         }
-        // Someone reached the lead, or the call was answered, or it is closed: as sent.
+        // Someone reached the lead (closed after it, too), or the call was answered: as sent.
         assert_eq!(missed_call_back("DC", false, &cb), None);
         assert_eq!(missed_call_back("CB", false, &cb), None);
-        assert_eq!(missed_call_back("NC", false, &cb), None);
+        assert_eq!(missed_call_back("NI", false, &cb), None);
         assert_eq!(missed_call_back("FU", true, &cb), None);
         // Another status after a miss is not a call-back.
         let mb = SetStatus {

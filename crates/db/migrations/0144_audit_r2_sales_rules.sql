@@ -14,6 +14,17 @@
 --    UPDATE once more after the deploy, for bulk changes the release before made meanwhile.
 -- 2. My numbers' calls (`sales_rep_calls`) leave out `bulk` entries as well: copied exactly from
 --    0141, with only `'bulk'` added to the list.
+-- 2b. Never-reached leads the old "Call back on…" made a Call back (B20, the owner, 27 Dec; round
+--    6, 1.5: data #2). Before B9, a miss with "Call back on…" on a New, Fresh or No response lead
+--    made it CB, which never parks. Such a lead (the latest status or call entry that changed its
+--    status is that unanswered call, UNKNOWN/FU/NR to CB, and no call was answered since: later
+--    misses at CB keep it a lead nobody reached) goes back to No
+--    response, keeping its day, with its tries recounted (the counted unanswered calls since its
+--    last answered one, D11's half-day already applied to them) and one history entry, marked as
+--    the rule's (`rule` b9_backfill: no call, not undone by hand, counted in no Numbers). A lead
+--    with no day left gets a retry now, so it is on its rep's Today. Runs before part 3, which
+--    zeroes the tries of every open lead at CB. Idempotent: a lead moved back is at NR, with that
+--    entry as its latest change.
 -- 3. Qualified leads the old rule parked (sdr #6): an open lead at a status that counts no tries
 --    (anything but UNKNOWN, FU, NR and NC) is out of Parked, with its tries back to 0 and no
 --    retry date (data #2, round 3: the old wrap-up's retry kept it under "Try again" every day).
@@ -43,7 +54,10 @@
 --    changes), so a server installed from scratch and every test database match production.
 -- 7. A status moved to the closed lane (`app.sales_status_relane`, from 0090's body) takes its
 --    leads out of Parked as well, and clears the next action and what was waited for with the
---    date (round 5, 1.3: data #3): the leads of a closed status are never parked for good.
+--    date (round 5, 1.3: data #3): the leads of a closed status are never parked for good. Their
+--    tries go back to 0 too, as a status change to a closed status leaves them and as part 6
+--    leaves NC's (round 6, 1.3: data #3): reopened later, a lead starts again. A lead an earlier
+--    relane closed with its tries has them cleared here once (invariant SA11). Idempotent.
 
 set local lock_timeout = '3s';
 
@@ -110,6 +124,69 @@ as $$
     union all
     select * from by_phone
 $$;
+
+------------------------------------------------------------------------------------------
+-- 2b. Never-reached leads the old "Call back on…" made CB: back to No response (B20)
+------------------------------------------------------------------------------------------
+with latest as (
+    -- Each open lead at CB with the latest status or call entry that changed its status (the one
+    -- that made it CB; a later miss or a new day at CB changes none).
+    select p.id as person_id, p.studio_id, p.follow_up_on, t.kind, t.at as cb_at, t.data as cb
+    from app.sales_people p
+    cross join lateral (
+        select x.kind, x.at, x.data from app.sales_timeline x
+        where x.person_id = p.id and x.kind in ('status', 'call')
+          and x.data ->> 'from' is distinct from x.data ->> 'to'
+        order by x.at desc, x.id desc limit 1
+    ) t
+    where p.status = 'CB' and p.lane <> 'closed'
+),
+found as (
+    select l.person_id, l.studio_id, l.follow_up_on,
+           (select count(*) from app.sales_calls c
+             where c.person_id = l.person_id and c.direction = 'out' and c.counted
+               and c.result is distinct from 'answered'
+               and c.started_at > coalesce((select max(a.started_at) from app.sales_calls a
+                                            where a.person_id = l.person_id
+                                              and a.result = 'answered'),
+                                           '-infinity'::timestamptz))::int as tries
+    from latest l
+    where l.kind = 'call'
+      and l.cb ->> 'connected' = 'false'
+      and l.cb ->> 'from' in ('UNKNOWN', 'FU', 'NR')
+      and l.cb ->> 'to' = 'CB'
+      -- Nobody reached the lead since: no answered call, and no call entry saved as answered.
+      and not exists (select 1 from app.sales_calls a
+                      where a.person_id = l.person_id and a.result = 'answered'
+                        and a.started_at > l.cb_at)
+      and not exists (select 1 from app.sales_timeline x
+                      where x.person_id = l.person_id and x.kind = 'call' and x.at > l.cb_at
+                        and x.data ->> 'connected' = 'true')
+),
+moved as (
+    update app.sales_people p
+       set status = 'NR', lane = s.lane, tries = f.tries, parked_at = null,
+           next_try_at = case when p.follow_up_on is null then now() end,
+           updated_at = now()
+      from found f
+      join app.sales_statuses s on s.studio_id = f.studio_id and s.code = 'NR'
+     where p.id = f.person_id
+       -- Re-checked on the row itself: a change the release before commits meanwhile wins.
+       and p.status = 'CB' and p.lane <> 'closed'
+    returning p.id, p.studio_id, p.follow_up_on, p.tries
+)
+insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data)
+select m.studio_id, m.id, now(), null, 'status',
+       coalesce(cb.label, 'Call back') || ' → ' || coalesce(nr.label, 'No response')
+           || ': never reached, so it goes back to No response and keeps its day',
+       jsonb_build_object('from', 'CB', 'to', 'NR',
+                          'from_label', coalesce(cb.label, 'Call back'),
+                          'to_label', coalesce(nr.label, 'No response'),
+                          'follow_up_on', m.follow_up_on, 'tries', m.tries,
+                          'rule', 'b9_backfill', 'reason', 'b9_backfill', 'no_call', true)
+from moved m
+left join app.sales_statuses cb on cb.studio_id = m.studio_id and cb.code = 'CB'
+left join app.sales_statuses nr on nr.studio_id = m.studio_id and nr.code = 'NR';
 
 ------------------------------------------------------------------------------------------
 -- 3. Qualified leads the old rule parked
@@ -273,7 +350,7 @@ grant execute on function app.sales_seed_studio(uuid) to xp_app;
 
 ------------------------------------------------------------------------------------------
 -- 7. A status moved to the closed lane takes its leads out of Parked (0090's body; only the
---    next action, what was waited for and the park are new in the update)
+--    next action, what was waited for, the park and the tries are new in the update)
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_status_relane(p_code text, p_lane text, p_at timestamptz)
 returns table (moved_person uuid, moved_owner uuid)
@@ -315,6 +392,7 @@ begin
             waiting_for = case when p_lane = 'closed' then null else p.waiting_for end,
             next_try_at = case when p_lane = 'closed' then null else p.next_try_at end,
             parked_at = case when p_lane = 'closed' then null else p.parked_at end,
+            tries = case when p_lane = 'closed' then 0 else p.tries end,
             last_activity_at = greatest(p.last_activity_at, p_at),
             updated_at = p_at
         where p.studio_id = v_studio and p.status = p_code
@@ -340,4 +418,7 @@ end
 $$;
 revoke all on function app.sales_status_relane(text, text, timestamptz) from public;
 grant execute on function app.sales_status_relane(text, text, timestamptz) to xp_app;
+
+-- Leads an earlier relane closed with their tries (round 6, 1.3).
+update app.sales_people set tries = 0 where lane = 'closed' and tries <> 0;
 

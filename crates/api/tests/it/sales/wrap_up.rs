@@ -1448,3 +1448,93 @@ async fn log_outcome_keeping_the_status_is_a_call_and_answers_the_reply(pool: Pg
     assert_eq!(flags(&h, missed).await, (true, true));
     assert_eq!(state(&h, missed).await.0, "MB", "a qualified lead keeps MB");
 }
+
+/// Round 6, 1.1 (sdr #1, sdr #4, reg #4, sdr #11): a miss that reopens a closed lead is judged on
+/// the lead before the call. Set to No response by hand with no call on record, a Not interested
+/// lead starts again: try 1 and the rule's retry, on its rep's Today (the tries it may still carry
+/// are not counted on). "Call back on…" after a miss on Not contactable (nobody reached it) keeps
+/// it at No response with the day and try 1, as B9 does; on Not interested it reopens as a Call
+/// back with no try counted.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_miss_that_reopens_a_closed_lead_starts_it_again(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let ni = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NI",
+        "+919876501234",
+    )
+    .await;
+    // Closed with old tries (as a relane before round 6 left them).
+    sqlx::query("update app.sales_people set tries = 3 where id = $1")
+        .bind(ni.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    by_hand(&h, w.rep_a, ni, json!({ "code": "NR" })).await;
+    assert_eq!(state(&h, ni).await.0, "NR");
+    assert_eq!(lane_of(&h, ni).await, "working");
+    assert_eq!(
+        retry(&h, ni).await,
+        (1, true, false),
+        "a fresh start: try 1 and a retry"
+    );
+    assert_eq!(call_rows(&h, ni).await, vec![row("no_answer")]);
+
+    let nc = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Kestrel",
+        "Meera Pillai",
+        "NC",
+        "+919876501288",
+    )
+    .await;
+    assert_eq!(lane_of(&h, nc).await, "closed");
+    let (st, b) = wrap(
+        &h,
+        w.rep_a,
+        nc,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (status, tries, follow, _, _) = state(&h, nc).await;
+    assert_eq!(
+        (status.as_str(), tries, follow.as_deref()),
+        ("NR", 1, Some("2026-12-03")),
+        "never reached: No response with the day"
+    );
+    assert_eq!(lane_of(&h, nc).await, "working");
+    assert_eq!(retry(&h, nc).await, (1, false, false), "the day, no retry");
+
+    let lost = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "NI",
+        "+919876501299",
+    )
+    .await;
+    let (st, b) = wrap(
+        &h,
+        w.rep_a,
+        lost,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["tries"], json!(0), "{b}");
+    let (status, tries, follow, _, _) = state(&h, lost).await;
+    assert_eq!(
+        (status.as_str(), tries, follow.as_deref()),
+        ("CB", 0, Some("2026-12-03")),
+        "reached once: a call-back, no try"
+    );
+}

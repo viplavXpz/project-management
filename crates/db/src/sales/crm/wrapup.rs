@@ -174,7 +174,8 @@ fn qualified(status: &str, lane: &str) -> bool {
 /// An open no-answer status (No response) on a lead someone has qualified (DC, CB, MB, FP...) is
 /// an unanswered call and nothing more (sdr #1, round 3): the status stays, as the No answer form keeps it, so the lead
 /// never drops to NR, parks and goes to another rep. A closed lead (NI, NNF, Lost...) set to No
-/// response reopens at NR, as before round 3 (round 4, 1.4). "Later today" (`req.later_today`, a
+/// response reopens at NR, as before round 3 (round 4, 1.4), as a fresh start: try 1 and the
+/// rule's retry, so it is on its rep's Today (round 6, 1.1). "Later today" (`req.later_today`, a
 /// CB) gets its day and time from the server's own rule on either path (sdr #5). Either way, an untouched
 /// lead with only office lines then closes as NNF ([`numbers::settle`]): true when it did.
 pub async fn status_by_hand(
@@ -441,8 +442,8 @@ pub async fn wrap_up(
     // The lead as it was, so this outcome can be changed or undone (CRM feedback, 14 Dec).
     let snapshot = people::before_of(conn, person).await?;
     let mut plan = plan(&current, w)?;
-    // "Call back on…" after a miss on a lead nobody has reached: it stays at No response with
-    // that day (B9, the owner, 25 Dec).
+    // "Call back on…" after a miss on a lead nobody has reached: it stays at, or goes back to, No
+    // response with that day (B9, the owner, 25 Dec; Not contactable too, round 6, 1.1).
     if let Some(kept) = plan
         .status
         .as_ref()
@@ -599,6 +600,7 @@ pub async fn wrap_up(
         day::CallOutcome {
             connected: w.connected,
             before: &current,
+            before_closed: current_lane == Lane::Closed.as_str(),
             closed: status_write
                 .as_ref()
                 .is_some_and(|s| s.lane == Lane::Closed && s.code != current),

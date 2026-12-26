@@ -137,9 +137,11 @@ pub async fn parked_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
 
 /// Bring parked leads back: when `to` is given they move to that rep first, then they start
 /// afresh as after any move by the sales manager ([`people::start_afresh`], round 5, 1.6): tries
-/// 0, not parked, due again from the start of the owner's next working day. A lead the rule moved
-/// once is not moved by it again. Returns the people brought back. People who are not parked, or
-/// not visible, are left alone.
+/// 0, not parked, due again from the start of the owner's next working day. A lead brought back
+/// to its own rep, which the rule moved once, is not moved by it again; one brought back to
+/// another rep is free to move on again, as after Assign (round 6, 1.4: sdr #8). Returns the
+/// people brought back. People who are not parked, or not visible, are left alone, and so is a
+/// lead with no rep brought back to nobody (it stays in Parked: round 6, 1.2).
 pub async fn bring_back(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -157,6 +159,7 @@ pub async fn bring_back(
     .fetch_all(&mut *conn)
     .await?;
     let mut owners = Vec::with_capacity(found.len());
+    let (mut moved, mut kept) = (Vec::new(), Vec::new());
     for (id, owner) in &found {
         let mut owner = owner.map(UserId);
         if let Some(to) = to
@@ -164,11 +167,15 @@ pub async fn bring_back(
         {
             people::assign_person(conn, Some(actor), SalesPersonId(*id), Some(to), now).await?;
             owner = Some(to);
+            moved.push(*id);
+        } else {
+            kept.push(*id);
         }
         owners.push((*id, owner));
     }
-    let wanted: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
-    let back = people::start_afresh(conn, &wanted, false, now).await?;
+    let mut back = people::start_afresh(conn, &moved, true, now).await?;
+    back.extend(people::start_afresh(conn, &kept, false, now).await?);
+    back.sort();
     for (id, owner) in owners {
         people::hint_person(conn, studio, owner, SalesPersonId(id)).await?;
     }

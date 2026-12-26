@@ -547,8 +547,9 @@ pub async fn apply(
     if written.is_empty() {
         return Ok(outcome);
     }
-    // A parked lead given to another rep starts again with them (sdr #4, round 4).
-    if let Change::Owner(_) = change {
+    // A parked lead given to another rep starts again with them (sdr #4, round 4). One set to
+    // nobody stays in Parked (round 6, 1.2: no rep's Today and no top-up would take it).
+    if let Change::Owner(Some(_)) = change {
         let parked: Vec<Uuid> = todo
             .iter()
             .filter(|r| parked_open(r) && written.contains(&r.id))
@@ -758,6 +759,8 @@ pub async fn undo(
                     // No retry and not parked at a status that counts no tries (data #6).
                     let (next_try_at, parked_at) =
                         people::retry_fits(&s.status, &lane, s.next_try_at, s.parked_at);
+                    // And no tries when closed (round 6, 1.3).
+                    let tries = people::tries_fit(&lane, s.tries);
                     let (follow_up_on, follow_up_time, follow_up_action, waiting_for) =
                         if closed_since {
                             (None, None, None, None)
@@ -784,7 +787,7 @@ pub async fn undo(
                     .bind(s.meeting_at)
                     .bind(&s.meeting_remarks)
                     .bind(&s.lost_reason)
-                    .bind(s.tries)
+                    .bind(tries)
                     .bind(next_try_at)
                     .bind(parked_at)
                     .bind(now)

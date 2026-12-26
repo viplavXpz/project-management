@@ -1448,6 +1448,42 @@ async fn moving_a_parked_lead_puts_it_on_the_new_reps_today(pool: PgPool) {
     );
 }
 
+/// Round 6, 1.2 (sdr #2): Assign to nobody leaves a parked lead in Parked, as it was: no rep's
+/// Today and no morning top-up would ever take it, so it stays where the sales manager sees it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assigning_a_parked_lead_to_nobody_keeps_it_parked(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NR",
+        "+919876501234",
+    )
+    .await;
+    sqlx::query(
+        "update app.sales_people set tries = 5, parked_at = '2026-11-30 10:00+05:30', \
+           reshuffled_at = '2026-11-25 10:00+05:30', last_try_at = '2026-11-30 10:00+05:30' \
+         where id = $1",
+    )
+    .bind(p.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (st, r) = send(
+        &h,
+        w.lead,
+        Method::POST,
+        "/api/sales/assign",
+        Some(json!({ "person_ids": [p], "to": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(retry_row(&h, p).await, (None, 5, true, true, None));
+}
+
 /// Round 4 (data #6): undoing an outcome whose snapshot has a qualified lead parked (taken
 /// before 0144 cleared such leads, with no history entry) puts the lead back unparked and with
 /// no retry.
