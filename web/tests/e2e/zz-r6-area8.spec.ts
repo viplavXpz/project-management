@@ -67,6 +67,7 @@ for (const [tag, size] of [['d', D], ['m', M]] as const) {
 		await page.getByTestId('pick-row').nth(1).check();
 		await page.getByTestId('bulk-follow_up').click();
 		await expect(page.getByTestId('bulk-apply')).toBeVisible();
+		await page.waitForTimeout(600);
 		note(`${tag} bulk next empty button: "${await page.getByTestId('bulk-apply').innerText()}" class=${await page.getByTestId('bulk-apply').getAttribute('class')}`);
 		await shot(page, `rep-${tag}-bulk-nextaction`);
 		const pop = page.locator('.ui-popover.bulk-pop');
@@ -76,6 +77,7 @@ for (const [tag, size] of [['d', D], ['m', M]] as const) {
 		try {
 			await page.getByRole('button', { name: /New next action day/ }).first().click();
 			await page.getByRole('button', { name: /^\w+day, \d+ \w+ \d{4}$/ }).and(page.locator(':not([disabled])')).nth(10).click({ timeout: 5000 });
+			await page.waitForTimeout(400);
 			note(`${tag} bulk next with day: "${await page.getByTestId('bulk-apply').innerText()}"`);
 			await shot(page, `rep-${tag}-bulk-nextaction-day`);
 		} catch (e) {
@@ -85,6 +87,7 @@ for (const [tag, size] of [['d', D], ['m', M]] as const) {
 		await page.keyboard.press('Escape');
 		await page.getByTestId('bulk-status').click();
 		await expect(page.getByTestId('bulk-status-apply')).toBeVisible();
+		await page.waitForTimeout(600);
 		await shot(page, `rep-${tag}-bulk-status`);
 	});
 
@@ -120,6 +123,11 @@ for (const [tag, size] of [['d', D], ['m', M]] as const) {
 			note(`m name x=${name?.x} number btn x=${num?.x} text x=${numText}`);
 		}
 
+		// Last notes on a few leads, so the Last note column has words (B21's widths).
+		for (const p of f.people.slice(0, 6)) {
+			const r = await page.request.post(`/api/sales/people/${p.id}/notes`, { data: { text: 'Prefers WhatsApp to calls, send the showreel first' } });
+			note(`note ${r.status()}`);
+		}
 		await go(page, '/sales/people');
 		await expect(page.getByTestId('data-table')).toBeVisible();
 		if (tag === 'd') {
