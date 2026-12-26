@@ -114,7 +114,8 @@ the default in the production compose file.
   A dead job is not run again; the next recurring one (the next mailbox check, the next morning's
   hand-out) runs as usual. Fix the cause (a provider key, a setting), and tell the reps if
   reminders or the hand-out were missed.
-- **Stuck queues:** the alert names the queue. Sales jobs run inside `api`, media jobs in
+- **Stuck queues:** the alert names the queue. (An alert of kind `queue_stuck` about a rep's mail
+  or Google Calendar is not a stuck queue: see "Alerts the sales side raises" below.) Sales jobs run inside `api`, media jobs in
   `worker-video`, `worker-general` and `render`, notifications in `notifier`. `xp ps` (is it
   running and healthy?), then `xp logs --since 1h <service>`. A stopped or unhealthy service:
   `xp up -d --no-deps <service>` (never a plain `xp up -d <service>`: it runs `migrate` first,
@@ -126,6 +127,53 @@ the default in the production compose file.
   changed. `docker compose logs caddy`.
 - **Recording burst or sign-in failures:** the alert's link opens the audit log or the person's page.
   See `correcting-recorded-decisions.md` and the runbook section "Clear sign-in lock" in `deploy.md`.
+
+## Alerts the sales side raises (Google mail and Calendar)
+
+The api raises these itself, not the watchdog. They travel like every other alert, and they arrive
+with the kind **`queue_stuck`**, but they are **not** a stuck queue: restarting a service does
+nothing for them. Tell them apart by the title. Each is sent at most once every 6 hours per key
+(the alert's own dedupe). The ones about one rep link to that person's page
+(`/settings/people/<id>/data`); none names a lead or holds an address.
+
+| Alert | Key | When |
+|---|---|---|
+| **Google Calendar's daily limit is reached** | `calendar_limit` | Google refused a booking with `dailyLimitExceeded`: the portal's Calendar quota for the day (the Google Cloud project's) is used up, so **no rep** can book until Google resets it |
+| **One rep hit Google Calendar's usage limits** | `calendar_limit:<rep>` | Google refused one rep's booking with `quotaExceeded`: that rep's own Google account hit Calendar's limits (often too many invitations to outside guests). Other reps can still book |
+| **A rep's mail is not being read** (late check) | `mail_check_late:<rep>` | a connected rep's mailbox has had no successful check for over an hour (or none since Connect): their leads' replies are not reaching the portal |
+| **Some of a rep's mail could not be read** (refused mail) | `mail_refused:<rep>` | Gmail would not give the portal some messages, but their headers were read: a lead's reply among them shows in the Inbox and on the lead as "Could not be read: open Gmail" |
+| **Some of a rep's mail was skipped unread** | `mail_skipped_unread:<rep>` | Gmail would give neither a message nor its headers (or the database could not store it) for long enough that the check moved past it: **nothing** of it shows in the portal. Names the rep (a colleague) so you can ask them |
+| **A rep must connect Google again** (reconnect) | `mail_needs_reconnect:<rep>` | Google no longer accepts a rep's connection (moved to "needs reconnect" in the last hour): their replies stop, and Send and Book refuse, until they connect again |
+
+### What to do
+
+- **Calendar's daily limit (`calendar_limit`):** nothing to restart. Bookings work again when
+  Google resets the quota (usually by the next day); until then reps can tell the client a time by
+  email or WhatsApp and book later. If it comes back often, raise the Calendar API quota in the
+  Google Cloud project the portal uses (Google Cloud console > APIs & Services > Google Calendar
+  API > Quotas).
+- **One rep's Calendar limit (`calendar_limit:<rep>`):** nothing to change on the server, and not
+  the project's quota. It lifts by itself within a day. Other reps can still book, and a colleague
+  can book this rep's meeting meanwhile. If it repeats for the same rep, ask how many outside
+  guests they invite at once.
+- **Late check (`mail_check_late`):** the rep sees when their mailbox was last checked in
+  Settings > Email and calendar; if it asks them to connect Google again, they do. If several reps
+  are late at once, look at the api (`xp logs --since 1h api | grep -i 'mailbox check'`): Gmail
+  may be failing for everyone (an outage skips nothing; the check catches up when it ends).
+- **Refused mail (`mail_refused`):** nothing is lost: the rep opens those messages in Gmail. Only
+  if it repeats every day for the same rep, look at the api log for that rep's mailbox check.
+- **Skipped unread (`mail_skipped_unread`):** ask the rep named in it to look through their Gmail
+  for leads' replies from the last few hours and answer them from Gmail or log them on the lead.
+  The portal will not show these messages later.
+- **Reconnect (`mail_needs_reconnect`):** ask the rep to connect Google again in Settings > Email
+  and calendar. If many reps need it at once, the Google OAuth consent screen may still be in
+  "Testing" (its tokens expire after 7 days) or the client secret changed: check the Google Cloud
+  project.
+- **Gmail's sending limit (`mail_limit`, not an alert):** a rep whose Gmail account reached its
+  daily sending limit is told so when Send refuses ("it resets within 24 hours"), and a meeting
+  reminder by email fails with the same words instead of being tried again. No Admin alert is
+  raised and nothing on the server needs doing: the rep sends from Gmail directly, or a colleague
+  sends, until the limit resets.
 
 ## The System page
 
