@@ -287,19 +287,21 @@ async fn the_second_reps_fifth_no_answer_parks_and_the_move_happens_once(pool: P
         "asked once"
     );
 
-    // Brought back to Ravi by the lead, his tries run out again: parked, never moved again.
+    // Brought back to Rina, her own rep, by the lead, her tries run out again: parked, never moved
+    // again. (Brought back to another rep it would be free to move on, as after Assign: round 6,
+    // 1.4, `retry::bring_back_to_another_rep_frees_the_rules_move`.)
     let (st, _) = send(
         &h,
         Method::POST,
         "/api/sales/parked/bring-back",
         w.lead,
-        Some(json!({ "person_ids": [sana], "to": w.rep_a })),
+        Some(json!({ "person_ids": [sana] })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
     let r = five_misses(
         &h,
-        w.rep_a,
+        w.rep_b,
         sana,
         [
             (2027, 1, 4),
@@ -312,7 +314,7 @@ async fn the_second_reps_fifth_no_answer_parks_and_the_move_happens_once(pool: P
     .await;
     assert_eq!(r["moving_on"], false, "{r}");
     run_jobs(&h).await;
-    assert_eq!(row(&h, sana).await.0, Some(w.rep_a.as_uuid()));
+    assert_eq!(row(&h, sana).await.0, Some(w.rep_b.as_uuid()));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
