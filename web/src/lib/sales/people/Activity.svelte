@@ -202,7 +202,15 @@
 		}
 	}
 	// Retry waits for its send, so the row stays grey meanwhile and a double press sends once (4.3).
-	const retryWa = (m: WaMessage): Promise<boolean> => (m.template ? postWa({ template: m.template }) : postWa({ text: m.body }));
+	// A refusal is said under the row itself (round 7, 4.6): the composer may be on Note or Email,
+	// or folded, where its WhatsApp line would never show.
+	async function retryWa(m: WaMessage): Promise<string> {
+		const ok = await (m.template ? postWa({ template: m.template }) : postWa({ text: m.body }));
+		if (ok) return '';
+		const why = waProblem || 'WhatsApp did not take it. Try again later.';
+		waProblem = '';
+		return why;
+	}
 
 	// ---- Email.
 	let email = $state<EmailView | null>(null);
@@ -581,6 +589,10 @@
 			if (done) onactiondone();
 		}}
 	/>
+	{#if outcome && mode === 'note'}
+		<!-- Folded, "Note" stays pressed: say where the note goes meanwhile (round 7, 4.9). -->
+		<p class="folded-line" data-testid="composer-folded">Your note is kept. Use the note in the outcome form while it is open.</p>
+	{/if}
 	</div>
 
 	{#if days.length === 0}
@@ -674,6 +686,11 @@
 	.composer.folded :global([data-testid='activity-composer'] > .body),
 	.composer.folded :global([data-testid='compose-where']) {
 		display: none;
+	}
+	.folded-line {
+		margin: var(--space-1) 0 0;
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.feed {
 		list-style: none;
