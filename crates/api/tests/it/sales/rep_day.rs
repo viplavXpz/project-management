@@ -531,16 +531,17 @@ async fn whole_day(pool: PgPool, way: Way) {
     // Where each lead stands.
     let status_of = async |i: usize| lead_row(h, ids[i]).await;
     assert_eq!(status_of(0).await.0, "NI");
-    for i in [1, 2] {
-        let (code, tries, next, parked, _) = status_of(i).await;
-        assert_eq!((code.as_str(), tries, parked), (plan[i].0, 1, false));
-        assert_eq!(
-            next.map(kolkata_day),
-            NaiveDate::from_ymd_opt(2026, 12, 23),
-            "{}: two working days on",
-            name_of(i)
-        );
-    }
+    let (code, tries, next, parked, _) = status_of(1).await;
+    assert_eq!((code.as_str(), tries, parked), ("NR", 1, false));
+    assert_eq!(
+        next.map(kolkata_day),
+        NaiveDate::from_ymd_opt(2026, 12, 23),
+        "{}: two working days on",
+        name_of(1)
+    );
+    // Not contactable is closed (round 5, 1.4): nothing left to try.
+    let (code, tries, next, parked, _) = status_of(2).await;
+    assert_eq!((code.as_str(), tries, next, parked), ("NC", 0, None, false));
     let (code, tries, next, _, _) = status_of(3).await;
     assert_eq!((code.as_str(), tries, next), ("CB", 0, None));
     assert_eq!(status_of(4).await.0, "MB");
@@ -598,12 +599,11 @@ async fn whole_day(pool: PgPool, way: Way) {
         [0, 1, 0, 0, 5],
         "no retry before its day: {tue}"
     );
-    // Wednesday: the no-answers are back to try again; the brochure follow-up is due.
+    // Wednesday: the no-answer is back to try again (the Not contactable lead is closed); the
+    // brochure follow-up is due.
     at(h, ist(WED, 10, 0));
     let wed = today(h, rep).await;
-    let mut retry = names(&wed, "retry");
-    retry.sort();
-    assert_eq!(retry, [name_of(1), name_of(2)], "{wed}");
+    assert_eq!(names(&wed, "retry"), [name_of(1)], "{wed}");
     assert_eq!(item(&wed, &name_of(1))["reason"], "attempt 2 of 5");
     let due = names(&wed, "due");
     assert!(
