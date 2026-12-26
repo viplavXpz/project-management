@@ -707,12 +707,18 @@ pub async fn deliver_once(
     Ok(report)
 }
 
-/// A provider error as an outcome: transient errors retry until the sixth attempt, except a
-/// WhatsApp send Meta accepted without an id, which ends as sent, unconfirmed (round 6, 4.1).
+/// A provider error as an outcome: transient errors retry until the sixth attempt. A WhatsApp
+/// send is retried only when Meta surely sent nothing (the connection never opened, or "too
+/// many requests"); any other transient error (a timeout, a dropped connection, a 5xx, a yes
+/// without an id) may come after Meta took the message, so it ends as sent, unconfirmed: no
+/// second copy and no email in its place (round 6, 4.1; round 7, 4.1).
 fn failure(send: &SendRow, e: &ProviderError, now: DateTime<Utc>) -> Outcome {
     // Provider errors are codes only (the adapters strip message content).
     let code: String = e.to_string().chars().take(500).collect();
-    if send.channel == Channel::WhatsApp && providers::whatsapp::accepted_unreadable(e) {
+    if send.channel == Channel::WhatsApp
+        && e.is_transient()
+        && !providers::whatsapp::surely_not_sent(e)
+    {
         return Outcome::SentUnconfirmed(code);
     }
     if e.is_transient()
