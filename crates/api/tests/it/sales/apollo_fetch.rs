@@ -1384,3 +1384,89 @@ async fn a_wait_ending_with_only_office_lines_closes_and_a_mobile_reopens(pool: 
         1
     );
 }
+
+/// Round 5, 5.4: when Apollo's only address for a bounced lead is the one that bounced, the
+/// lead remembers it ("Apollo only has the address that bounced" on its history), and later
+/// presses (and the cost line) leave it out until its email changes.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn apollo_having_only_the_bounced_address_is_not_asked_again(pool: PgPool) {
+    let f = fake();
+    let (l, _) = imported(pool, &f).await;
+    sqlx::query(
+        "update app.sales_people set email = 'Found19@fetchco.example', email_bounced = true \
+         where apollo_person_id = 'ap19'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let ids = vec![pid(&l, "ap19").await];
+    let (_, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(p["need_email"], 1, "{p}");
+    let (st, v) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    l.run_jobs().await;
+    assert_eq!(bulk_calls(&f), vec!["bulk_match:1"]);
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_timeline where person_id = '{}' \
+             and summary = 'Apollo only has the address that bounced'",
+            ids[0]
+        ))
+        .await,
+        1
+    );
+    // Not again: nothing to find, nothing to pay for.
+    let (_, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(p["need_email"], 0, "{p}");
+    let (st, e) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("nothing_to_find"))
+    );
+    assert_eq!(bulk_calls(&f).len(), 1);
+    // Its email changes (and bounces too): Apollo may be asked again.
+    sqlx::query(
+        "update app.sales_people set email = 'other19@fetchco.example', email_bounced = true \
+         where apollo_person_id = 'ap19'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let (_, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(p["need_email"], 1, "{p}");
+    let (st, _) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    l.run_jobs().await;
+    assert_eq!(
+        email_of(&l, "ap19").await.as_deref(),
+        Some("found19@fetchco.example"),
+        "a new address from Apollo replaces the second bounced one"
+    );
+}
+
+/// Round 5, 5.5: a lead marked do-not-contact after the press is never sent to Apollo.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_marked_do_not_contact_after_the_press_is_not_sent(pool: PgPool) {
+    let f = fake();
+    let (l, _) = imported(pool, &f).await;
+    let ids = vec![pid(&l, "ap0").await, pid(&l, "ap1").await];
+    let (st, v) = press(&l, json!({ "person_ids": ids, "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["total"], 2, "{v}");
+    sqlx::query("update app.sales_people set do_not_contact = true where apollo_person_id = 'ap1'")
+        .execute(&l.h.db.admin)
+        .await
+        .unwrap();
+    l.run_jobs().await;
+    let named: Vec<String> = f
+        .match_requests()
+        .into_iter()
+        .flat_map(|(_, ids)| ids)
+        .collect();
+    assert_eq!(named, vec!["ap0"], "ap1 never reaches Apollo");
+    assert_eq!(email_of(&l, "ap1").await, None);
+    assert_eq!(
+        email_of(&l, "ap0").await.as_deref(),
+        Some("found0@fetchco.example")
+    );
+}

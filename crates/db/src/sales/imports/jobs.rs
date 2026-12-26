@@ -74,7 +74,19 @@ impl ImportJob {
     pub fn started_by_user(&self) -> Option<UserId> {
         self.started_by.map(UserId)
     }
+
+    /// When the person last asked for this Apollo preview (round 5, 5.1): `options.apollo_polled_at`,
+    /// else when it was made.
+    pub fn polled_at(&self) -> DateTime<Utc> {
+        self.options
+            .get(POLLED_AT)
+            .and_then(|v| serde_json::from_value::<DateTime<Utc>>(v.clone()).ok())
+            .unwrap_or(self.created_at)
+    }
 }
+
+/// The key of [`ImportJob::polled_at`] in a staged Apollo job's options.
+const POLLED_AT: &str = "apollo_polled_at";
 
 /// Make the staging job (state `staged`) for an upload or an Apollo list.
 #[allow(clippy::too_many_arguments)]
@@ -109,6 +121,68 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ImportJob>,
         "select {JOB_COLS} from app.sales_import_jobs where id = $1"
     ))
     .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Remember that the person asked for this Apollo preview now (round 5, 5.1): a reading nobody
+/// asks after for a while stops ([`ImportJob::polled_at`]).
+pub async fn touch_polled(
+    conn: &mut PgConnection,
+    id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_import_jobs \
+         set options = options || jsonb_build_object($2::text, $3::jsonb) \
+         where id = $1 and state = 'staged' and source = 'apollo'",
+    )
+    .bind(id)
+    .bind(POLLED_AT)
+    .bind(serde_json::json!(now))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// One Apollo preview of a list is made at a time per person (round 5, 5.1): hold this until
+/// the transaction ends, then look for a live one ([`live_apollo_preview`]) before making one.
+pub async fn lock_apollo_preview(
+    conn: &mut PgConnection,
+    apollo_list_id: &str,
+    by: UserId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended( \
+           'sales_apollo_preview:' || $1::text || ':' || $2::text, 0))",
+    )
+    .bind(by.as_uuid())
+    .bind(apollo_list_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The person's Apollo preview of this list that is still being read and was asked after since
+/// `since` (round 5, 5.1): a second press goes on with it instead of reading the list again.
+pub async fn live_apollo_preview(
+    conn: &mut PgConnection,
+    apollo_list_id: &str,
+    by: UserId,
+    since: DateTime<Utc>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from app.sales_import_jobs \
+         where source = 'apollo' and state = 'staged' and apollo_list_id = $1 \
+           and started_by = $2 \
+           and coalesce((options -> 'apollo_stage' ->> 'staging')::boolean, false) \
+           and (options -> 'apollo_stage' ->> 'error') is null \
+           and coalesce((options ->> 'apollo_polled_at')::timestamptz, created_at) > $3 \
+         order by created_at desc, id desc limit 1",
+    )
+    .bind(apollo_list_id)
+    .bind(by.as_uuid())
+    .bind(since)
     .fetch_optional(conn)
     .await
 }

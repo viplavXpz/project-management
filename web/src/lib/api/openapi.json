@@ -13661,7 +13661,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "An Apollo list's preview: `202` while the list is being read (with the contacts read so\nfar), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that\nfailed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).",
+        "summary": "An Apollo list's preview: `202` while the list is being read (with the contacts read so\nfar), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that\nfailed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).\nEach ask is remembered: a reading nobody asks after stops (`preview_abandoned`, round 5, 5.1).",
         "operationId": "get_preview",
         "parameters": [
           {
@@ -13702,7 +13702,7 @@
             "description": "apollo_not_set_up"
           },
           "422": {
-            "description": "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits"
+            "description": "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits | preview_abandoned"
           }
         },
         "security": [
