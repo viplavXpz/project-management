@@ -26,12 +26,15 @@ pub struct RepWindow {
 pub struct RepCounts {
     /// Calls counted today (a hand-logged miss repeated in the same half-day is not, D11).
     pub dials_today: i64,
-    /// Of `dials_today`: made through the portal's calling, and logged by hand (D11).
+    /// Of `dials_today`: started with the Call button (through the portal's calling, or "Call
+    /// from my phone", whose press saves a `client_key`), and logged by hand (Log outcome, a
+    /// status set by hand; D11, sdr #2 round 5).
     pub dials_via_portal_today: i64,
     pub dials_by_hand_today: i64,
     pub called_today: i64,
     pub dials_window: i64,
     pub answered_window: i64,
+    /// Meetings booked this week: a lead that already reached DC books none (B17, round 5).
     pub meetings_week: i64,
     pub late_follow_ups: i64,
     /// People they own who are not closed (their Today list is made of these).
@@ -68,7 +71,8 @@ pub async fn rep_counts(
               and c.direction = 'out' and c.counted \
               and c.started_at >= r.today_from and c.started_at < r.today_to), \
            (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
-              and c.direction = 'out' and c.counted and c.source = 'browser' \
+              and c.direction = 'out' and c.counted \
+              and (c.source = 'browser' or (c.source = 'phone' and c.client_key is not null)) \
               and c.started_at >= r.today_from and c.started_at < r.today_to), \
            (select count(distinct c.person_id) from app.sales_calls c where c.studio_id = $1 \
               and c.rep_id = r.rep and c.direction = 'out' \
@@ -85,6 +89,7 @@ pub async fn rep_counts(
                      or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC') \
                          and (t.data ->> 'from') is distinct from (t.data ->> 'to'))) \
                 and not (t.data ?| array['bulk', 'undo_of']) \
+                and not app.sales_reached_dc(t.person_id, t.at) \
                 and t.at >= r.week_from and t.at < r.today_to \
                 and coalesce(t.actor_id, p.owner_id) = r.rep), \
            (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep \
@@ -204,10 +209,12 @@ pub async fn qualified_unanswered(
     .await
 }
 
-/// Leads out of tries, waiting for review.
+/// Leads out of tries, waiting for review: open ones, as the Parked list shows (a closed lead
+/// is not waiting; data #3, round 5).
 pub async fn parked(conn: &mut PgConnection, studio: StudioId) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "select count(*) from app.sales_people where studio_id = $1 and parked_at is not null",
+        "select count(*) from app.sales_people \
+         where studio_id = $1 and parked_at is not null and lane <> 'closed'",
     )
     .bind(studio.as_uuid())
     .fetch_one(conn)

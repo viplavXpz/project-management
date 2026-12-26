@@ -706,3 +706,82 @@ async fn a_status_saved_again_counts_once_in_team_numbers_the_board_and_my_numbe
         "{m}"
     );
 }
+
+/// B17 (the owner, 26 Dec): booking a lead already at DC sets MS again, but a lead that already
+/// reached DC counts no new meeting booked, and set back to DC no second discovery call: in team
+/// numbers, on the board and in My numbers. A lead booked for the first time still counts.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_that_reached_dc_counts_no_second_meeting_or_discovery_call(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let again = fx::person(&mut c, co, "Again", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    let fresh = fx::person(&mut c, co, "Fresh", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    drop(c);
+    // In November: booked, then the discovery call done.
+    status(&h, w.rep_a, again, "MS", None, nov(20, 5)).await;
+    status(&h, w.rep_a, again, "DC", None, nov(23, 5)).await;
+    // Today (the harness clock is 1 Dec 09:00 UTC): the follow-up meeting is booked (MS again),
+    // and done (DC again). Another lead's first meeting today still counts.
+    status(&h, w.rep_a, again, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, again, "DC", None, at(1, 6, 0)).await;
+    status(&h, w.rep_a, fresh, "MS", None, at(1, 7, 0)).await;
+    let people: String = sqlx::query_scalar("select status from app.sales_people where id = $1")
+        .bind(again.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(people, "DC");
+
+    let (st, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let t = &b["totals"];
+    assert_eq!(
+        (&t["meetings"], &t["discovery_done"]),
+        (&json!(2), &json!(1)),
+        "{b}"
+    );
+    let (st, b) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers?by=rep&from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (&b["totals"]["meetings"], &b["totals"]["discovery_done"]),
+        (&json!(1), &json!(0)),
+        "{b}"
+    );
+    // The board's meetings this week: only the fresh lead's.
+    let (st, board) = get(&h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["meetings_week"], 1, "{board}");
+    // My numbers today.
+    let (st, m) = get(
+        &h,
+        w.rep_a,
+        "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let r = &m["period"]["results"];
+    assert_eq!(
+        (&r["meetings_booked"], &r["discovery_done"]),
+        (&json!(1), &json!(0)),
+        "{m}"
+    );
+}
