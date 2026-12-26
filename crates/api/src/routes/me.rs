@@ -155,7 +155,7 @@ async fn me(
 /// Today's progress in the sidebar: "18/50".
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct TodayCount {
-    /// Different people the caller called in their day (Today's `called_today`).
+    /// Counted calls the caller made in their day (Today's `dials_today`), the same number as the meter.
     pub called: i64,
     /// The caller's day target (Today's `target`).
     pub target: u32,
@@ -246,7 +246,7 @@ async fn nav_counts(
             let day = db::sales::day::today::progress(c, p.studio_id, p.user_id, now).await?;
             let due = db::sales::day::today::due_now(c, p.studio_id, p.user_id, &day, now).await?;
             n.today = Some(TodayCount {
-                called: day.called_today,
+                called: day.dials_today,
                 target: day.rep_day.target,
                 due,
             });
