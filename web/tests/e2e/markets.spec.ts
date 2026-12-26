@@ -107,6 +107,16 @@ test('the hand-out stays in the market after the sales manager sets an SDR and a
 	await dialog.getByTestId('list-market-save').click();
 	await expect(page.getByText('Cold list is International now').first()).toBeVisible();
 
+	// Both SDRs work every day of the week, so the top-up below also runs on a weekend.
+	await rinaInternational(page);
+	const ravi = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, {
+		day: { target: 50, working_days: [1, 2, 3, 4, 5, 6, 7], time_zone: 'Asia/Kolkata' },
+		takes: {},
+		away: [],
+		market: 'india'
+	});
+	expect(ravi.status, ravi.text).toBe(200);
+
 	// Each SDR asks for fresh leads (Today does it when opened): Rina gets only Cold list (now
 	// International) leads, Ravi only Hot list (India) ones.
 	for (const [who, own] of [
