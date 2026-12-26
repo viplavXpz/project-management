@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { movedText, oddHour, shownMeetings } from './book-meeting';
+import { NOT_CONFIRMED, movedText, oddHour, shownMeetings } from './book-meeting';
 import type { Meeting } from './types';
 
 // The person page shows the meetings with their Meet link, Move and Cancel, and Book meeting
@@ -86,6 +86,17 @@ describe('a booking Google never confirmed (round 3, 5.2)', () => {
 			['m1', true],
 			['m2', false]
 		]);
+	});
+
+	it('offers the Book again it names (round 4, 5.6)', () => {
+		expect(NOT_CONFIRMED).toBe("Google didn't confirm this booking. Book it again, or cancel it.");
+		const line = readFileSync(fileURLToPath(new URL('./MeetingLine.svelte', import.meta.url)), 'utf8');
+		const unconfirmed = line.slice(line.indexOf('m.mine && m.unconfirmed'), line.indexOf('{:else if m.id && m.mine}'));
+		expect(unconfirmed).toContain('data-testid="meeting-book-again"');
+		expect(unconfirmed).toContain('data-testid="meeting-cancel"');
+		// The same window as Book meeting, at the booking's own time.
+		expect(line).toMatch(/<BookMeeting \{personId\} button=\{false\} bind:open=\{bookAgainOpen\} day=\{again\.date\} time=\{again\.time\}/);
+		expect(line).toContain('again = inputsFor(new Date(at), zone)');
 	});
 
 	it('the move toast says when nobody was told', () => {
