@@ -1289,3 +1289,82 @@ async fn a_status_by_hand_leaves_a_reply_that_came_after_the_call_or_with_no_cal
             .unwrap();
     assert_eq!(calls, 0, "a new date is no call");
 }
+
+/// Round 4, 1.3 (sdr #5, data #9, tc #1, reg #5): an answered outcome that keeps the status, saved
+/// with Log outcome, is the rep's call from their phone: it counts as a call and answers the reply
+/// (B11, B12, D11). The table's cell (no `log_outcome`) is neither.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn log_outcome_keeping_the_status_is_a_call_and_answers_the_reply(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let lead = async |n: u32| -> SalesPersonId {
+        person_of(
+            &h,
+            &w,
+            w.rep_a,
+            &format!("Test Co {n}"),
+            &format!("Test Lead {n}"),
+            "MB",
+            &format!("+91987650130{n}"),
+        )
+        .await
+    };
+    let again = |log: bool| {
+        json!({ "code": "MB", "follow_up_on": "2027-01-15", "email": "lead@example.test",
+                "log_outcome": log })
+    };
+    let counted_calls = async |p: SalesPersonId| -> Vec<(String, bool)> {
+        sqlx::query_as(
+            "select result, counted from app.sales_calls where person_id = $1 order by started_at",
+        )
+        .bind(p.as_uuid())
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    // Log outcome, same status: the reply is answered and one counted call is on record.
+    let logged = lead(1).await;
+    replied(&h, logged, 60, 30).await;
+    by_hand(&h, w.rep_a, logged, again(true)).await;
+    assert_eq!(flags(&h, logged).await, (false, false));
+    assert_eq!(
+        counted_calls(logged).await,
+        vec![("answered".to_string(), true)]
+    );
+    assert_eq!(call_rows(&h, logged).await, vec![row("answered")]);
+    // The same body from the table's cell: the reply waits and no call is written.
+    let cell = lead(2).await;
+    replied(&h, cell, 60, 30).await;
+    by_hand(&h, w.rep_a, cell, again(false)).await;
+    assert_eq!(flags(&h, cell).await, (true, true));
+    assert_eq!(counted_calls(cell).await, Vec::<(String, bool)>::new());
+    // An answered call 5 minutes ago: no second call, and replies up to now are answered.
+    let on_record = lead(3).await;
+    {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(
+            &mut c,
+            on_record,
+            w.rep_a,
+            "answered",
+            h.clock.now() - chrono::Duration::minutes(5),
+        )
+        .await
+        .unwrap();
+    }
+    replied(&h, on_record, 2, 2).await;
+    by_hand(&h, w.rep_a, on_record, again(true)).await;
+    assert_eq!(flags(&h, on_record).await, (false, false));
+    assert_eq!(counted_calls(on_record).await.len(), 1, "no second call");
+    // No response with Log outcome: a miss never answers a reply.
+    let missed = lead(4).await;
+    replied(&h, missed, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        missed,
+        json!({ "code": "NR", "log_outcome": true }),
+    )
+    .await;
+    assert_eq!(flags(&h, missed).await, (true, true));
+    assert_eq!(state(&h, missed).await.0, "MB", "a qualified lead keeps MB");
+}

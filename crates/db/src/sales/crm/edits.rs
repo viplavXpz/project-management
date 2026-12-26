@@ -13,7 +13,8 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{plan, summary_text};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
 use domain::sales::status::{
-    Lane, SetStatus, StatusError, apply_status, counts_tries, missed_call_back, plain_change,
+    Lane, SetStatus, StatusError, apply_status, counts_tries, missed_call_back, missed_next_action,
+    plain_change,
 };
 use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::{Value, json};
@@ -287,7 +288,10 @@ pub struct ChangeOutcome {
 /// before it, then the new choice is applied as a fresh outcome would, by the wrap-up's own rules
 /// (data #7, round 3): a miss on a lead nobody had reached counts its try and keeps the count
 /// whatever status follows (B1), "Call back on…" after such a miss keeps it at No response (B9),
-/// and a call changed into a second miss of the half-day is not counted again (D11).
+/// and a call changed into a second miss of the half-day is not counted again (D11). After a miss,
+/// "Call back on…" on a qualified lead sets only its next action (round 4, 1.2), and a plain miss
+/// on the day of a call-back spends it (1.1). The try's half-day is the call's own, not the
+/// edit's (1.5).
 pub async fn change_outcome(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -314,10 +318,21 @@ pub async fn change_outcome(
     let connected = ch
         .connected
         .unwrap_or_else(|| e.data["connected"].as_bool().unwrap_or(false));
+    // When the call was made: its try is judged by that time, not the edit's (round 4, 1.5).
+    let call_at: DateTime<Utc> = match e.ref_id.filter(|_| is_call) {
+        Some(call) => sqlx::query_scalar::<_, DateTime<Utc>>(
+            "select started_at from app.sales_calls where id = $1",
+        )
+        .bind(call)
+        .fetch_optional(&mut *conn)
+        .await?
+        .unwrap_or(e.at),
+        None => e.at,
+    };
     // The choice, as a fresh outcome would make it (review finding 2): the status sent; for a call
     // changed to No answer with none, the wrap-up's own rule (NR from a fresh lead, else no
     // change); otherwise the status the outcome set.
-    let req: Option<SetStatus> = match (&ch.status, is_call && !connected) {
+    let mut req: Option<SetStatus> = match (&ch.status, is_call && !connected) {
         (Some(s), true) => Some(missed_call_back(&before.status, false, s).unwrap_or(s.clone())),
         (Some(s), false) => Some(s.clone()),
         (None, true) => {
@@ -343,8 +358,23 @@ pub async fn change_outcome(
             ..Default::default()
         }),
     };
-    let w = match &req {
-        Some(req) => {
+    // "Call back on…" after a miss on a qualified lead: only the next action (round 4, 1.2).
+    let next_only = match (&req, is_call && !connected) {
+        (Some(s), true) => people::status_def(conn, &before.status)
+            .await?
+            .and_then(|d| missed_next_action(&d, false, s)),
+        _ => None,
+    };
+    // A plain miss on the day of the call-back spends it (round 4, 1.1).
+    if is_call
+        && !connected
+        && let Some(r) = req.as_mut()
+    {
+        super::wrapup::spend_due_call_back(conn, person, &before, false, r, call_at).await?;
+    }
+    let w = match (&req, next_only) {
+        (_, Some(nw)) => Some(nw),
+        (Some(req), None) => {
             let def = people::status_def(conn, &req.code)
                 .await?
                 .ok_or(StatusError::UnknownStatus)?;
@@ -364,7 +394,7 @@ pub async fn change_outcome(
             }
             Some(w)
         }
-        None => None,
+        (None, None) => None,
     };
     people::restore(conn, person, &before, now).await?;
     if let Some(w) = &w {
@@ -420,6 +450,7 @@ pub async fn change_outcome(
                     .as_ref()
                     .is_some_and(|w| w.lane == Lane::Closed && w.code != before.status),
                 dated: w.as_ref().is_some_and(|w| w.follow_up_on.is_some()),
+                at: call_at,
             },
             now,
         )
@@ -440,12 +471,7 @@ pub async fn change_outcome(
             .await?;
             // Now a miss: not counted again when the half-day already has one (D11).
             if !connected && e.data["connected"].as_bool() == Some(true) {
-                let started: DateTime<Utc> =
-                    sqlx::query_scalar("select started_at from app.sales_calls where id = $1")
-                        .bind(call)
-                        .fetch_one(&mut *conn)
-                        .await?;
-                super::wrapup::uncount_repeat(conn, actor, person, SalesCallId(call), started)
+                super::wrapup::uncount_repeat(conn, actor, person, SalesCallId(call), call_at)
                     .await?;
             }
         }

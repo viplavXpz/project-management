@@ -1399,7 +1399,7 @@ async fn later_today_logged_by_hand_follows_the_studios_setting_and_the_reps_day
         day(fresh).await,
         (NaiveDate::from_ymd_opt(2026, 12, 9), hm(12, 7))
     );
-    // Logged again with no new call (CB on a CB lead): the same rule.
+    // Logged again (CB on a CB lead, now a call of its own: round 4, 1.3): the same rule.
     h.clock.set(ist((2026, 12, 9), 11, 0));
     by_hand(&h, w.rep_a, fresh, later.clone()).await;
     assert_eq!(
@@ -1715,4 +1715,443 @@ async fn a_rep_who_does_not_own_the_lead_and_the_manager_turn_do_not_contact_off
             .await
             .unwrap();
     assert!(!blocked);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4, 1.1 (sdr #1, reg #1): a plain miss on the call-back day spends it
+// ---------------------------------------------------------------------------------------------
+
+/// The latest history entry of `p`.
+async fn latest_entry(h: &Harness, p: SalesPersonId) -> uuid::Uuid {
+    sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 order by at desc, id desc limit 1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Change the latest outcome of `p` (as `who`).
+async fn change_latest(h: &Harness, who: UserId, p: SalesPersonId, body: Value) {
+    let entry = latest_entry(h, p).await;
+    let (st, b) = send(
+        h,
+        who,
+        Method::PATCH,
+        &format!("/api/sales/timeline/{entry}"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_plain_miss_on_the_call_back_day_hands_the_lead_back_to_the_retry_rule(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let call_back_tuesday = json!({ "source": "phone", "connected": false,
+                                    "status": { "code": "CB", "follow_up_on": "2026-12-08" } });
+    let wrapped = person_with(&h, &w, Some(w.rep_a), "Spent Day", "FU", "").await;
+    let changed = person_with(&h, &w, Some(w.rep_a), "Changed Day", "FU", "").await;
+    // Monday: no answer, "Call back on… Tuesday" (B9: NR with the day, no retry).
+    h.clock.set(ist((2026, 12, 7), 10, 0));
+    for p in [wrapped, changed] {
+        let (st, r) = wrap(&h, w.rep_a, p, call_back_tuesday.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+    }
+    // Tuesday: no answer again, a plain miss. The second lead's call is first logged as answered
+    // by mistake, then changed to No answer.
+    h.clock.set(ist((2026, 12, 8), 10, 0));
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        wrapped,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        changed,
+        json!({ "source": "phone", "connected": true,
+                "status": { "code": "CB", "follow_up_on": "2026-12-10" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    change_latest(&h, w.rep_a, changed, json!({ "connected": false })).await;
+    let mut retries = Vec::new();
+    for p in [wrapped, changed] {
+        assert_eq!(
+            status_and_day(&h, p).await,
+            ("NR".to_string(), None),
+            "the call-back day is spent"
+        );
+        let (tries, next, parked, owner) = retry_of(&h, p).await;
+        assert_eq!((tries, parked, owner), (2, false, Some(w.rep_a.as_uuid())));
+        retries.push(next.expect("a retry by the rule"));
+    }
+    // On the retry day the lead is under Try again, not late under Priority.
+    for (p, next) in [wrapped, changed].into_iter().zip(retries) {
+        h.clock.set(next);
+        let (st, t) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+        assert_eq!(st, StatusCode::OK, "{t}");
+        let name = if p == wrapped {
+            "Spent Day"
+        } else {
+            "Changed Day"
+        };
+        assert!(!names(&t, "due").contains(&name.to_string()), "{t}");
+        assert!(names(&t, "retry").contains(&name.to_string()), "{t}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_miss_before_the_call_back_day_keeps_the_day(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Early Miss", "FU", "").await;
+    h.clock.set(ist((2026, 12, 7), 10, 0));
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false,
+                "status": { "code": "CB", "follow_up_on": "2026-12-10" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    // Tuesday, before Thursday's call-back: the day the rep set stays.
+    h.clock.set(ist((2026, 12, 8), 10, 0));
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        status_and_day(&h, p).await,
+        ("NR".to_string(), NaiveDate::from_ymd_opt(2026, 12, 10))
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4, 1.2 (sdr #2): after a miss, "Call back on…" never changes a qualified lead's status
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn call_back_after_a_miss_keeps_a_qualified_leads_status_meeting_and_reminders(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    h.clock.set(ist((2026, 12, 9), 10, 0));
+    let ms = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Meeting Lead",
+        "MS",
+        "meeting_at = '2026-12-10 15:00+05:30'",
+    )
+    .await;
+    // A meeting Google confirmed, for Thursday, with a reminder still to go.
+    sqlx::query(
+        "with m as ( \
+           insert into app.sales_meetings \
+             (studio_id, person_id, rep_id, at, minutes, created_at, confirmed_at) \
+           select studio_id, id, $2, '2026-12-10 15:00+05:30', 30, now(), now() \
+           from app.sales_people where id = $1 returning id, studio_id, at) \
+         insert into app.sales_meeting_reminders \
+           (studio_id, meeting_id, reminder_key, channel, label, due_at, meeting_at, state, \
+            created_at, updated_at) \
+         select studio_id, id, 'on-the-day', 'email', 'On the day', \
+           '2026-12-10 09:00+05:30', at, 'pending', now(), now() from m",
+    )
+    .bind(ms.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let dc = person_with(&h, &w, Some(w.rep_a), "Closer Lead", "DC", "").await;
+    // Wednesday: the rep rings to confirm, no answer, "Call back on… Thursday".
+    for p in [ms, dc] {
+        let (st, r) = wrap(
+            &h,
+            w.rep_a,
+            p,
+            json!({ "source": "phone", "connected": false,
+                    "status": { "code": "CB", "follow_up_on": "2026-12-10" } }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+    }
+    for (p, code, lane) in [(ms, "MS", "meeting"), (dc, "DC", "working")] {
+        let (status, now_lane, on, action): (String, String, Option<NaiveDate>, Option<String>) =
+            sqlx::query_as(
+                "select status, lane, follow_up_on, follow_up_action from app.sales_people \
+                 where id = $1",
+            )
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+        assert_eq!(
+            (status.as_str(), now_lane.as_str()),
+            (code, lane),
+            "a miss never changes a qualified lead's status"
+        );
+        assert_eq!(
+            (on, action.as_deref()),
+            (NaiveDate::from_ymd_opt(2026, 12, 10), Some("call")),
+            "only the next action is set"
+        );
+        assert_eq!(
+            retry_of(&h, p).await,
+            (0, None, false, Some(w.rep_a.as_uuid())),
+            "no try counted, the rep keeps it"
+        );
+    }
+    let meeting_at: Option<DateTime<Utc>> =
+        sqlx::query_scalar("select meeting_at from app.sales_people where id = $1")
+            .bind(ms.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(meeting_at, Some(ist((2026, 12, 10), 15, 0)));
+    let (cancelled, pending): (i64, i64) = sqlx::query_as(
+        "select count(*) filter (where r.state = 'cancelled'), \
+                count(*) filter (where r.state = 'pending' and r.reminder_key = 'on-the-day') \
+         from app.sales_meeting_reminders r join app.sales_meetings m on m.id = r.meeting_id \
+         where m.person_id = $1",
+    )
+    .bind(ms.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (cancelled, pending > 0),
+        (0, true),
+        "the client's reminders still go"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4, 1.4 (reg #2, tc #14): No response by hand on a closed lead reopens it
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_response_by_hand_reopens_a_closed_lead_and_keeps_a_qualified_one(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    h.clock.set(ist((2026, 12, 9), 10, 0));
+    let ni = person_with(&h, &w, Some(w.rep_a), "Closed Lead", "NI", "").await;
+    by_hand(&h, w.rep_a, ni, json!({ "code": "NR" })).await;
+    let (status, lane): (String, String) =
+        sqlx::query_as("select status, lane from app.sales_people where id = $1")
+            .bind(ni.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), lane.as_str()),
+        ("NR", "working"),
+        "reopened at No response"
+    );
+    // A DC lead with an answered call 5 minutes ago: that call stands, nothing else.
+    let dc = person_with(&h, &w, Some(w.rep_a), "Answered Lead", "DC", "").await;
+    {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(
+            &mut c,
+            dc,
+            w.rep_a,
+            "answered",
+            h.clock.now() - chrono::Duration::minutes(5),
+        )
+        .await
+        .unwrap();
+    }
+    by_hand(&h, w.rep_a, dc, json!({ "code": "NR" })).await;
+    assert_eq!(status_and_day(&h, dc).await.0, "DC");
+    assert_eq!(
+        retry_of(&h, dc).await,
+        (0, None, false, Some(w.rep_a.as_uuid()))
+    );
+    let calls: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_calls where person_id = $1")
+            .bind(dc.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(calls, 1, "no second call");
+    // A DC lead with only an office line: saved, and the status stays.
+    let landline = person_with(&h, &w, Some(w.rep_a), "Office Lead", "DC", "").await;
+    admin_exec(
+        &h,
+        "update app.sales_phones set usable = false where person_id = $1",
+        landline,
+    )
+    .await;
+    by_hand(&h, w.rep_a, landline, json!({ "code": "NR" })).await;
+    assert_eq!(status_and_day(&h, landline).await.0, "DC");
+    assert_eq!(
+        retry_of(&h, landline).await,
+        (0, None, false, Some(w.rep_a.as_uuid()))
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4, 1.5 (data #5, data #11): Change outcome judges the try by the call's own time
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn changing_yesterdays_miss_judges_its_try_by_the_calls_time(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Monday Lead", "FU", "").await;
+    let miss = json!({ "source": "phone", "connected": false });
+    // Monday 10:00 and 10:30: two misses, one try (the second is not counted).
+    h.clock.set(ist((2026, 12, 7), 10, 0));
+    let (st, _) = wrap(&h, w.rep_a, p, miss.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    h.clock.set(ist((2026, 12, 7), 10, 30));
+    let (st, _) = wrap(&h, w.rep_a, p, miss.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(retry_of(&h, p).await.0, 1);
+    // Tuesday 09:00: the rep changes the 10:30 entry to "No answer + Call back Wednesday".
+    h.clock.set(ist((2026, 12, 8), 9, 0));
+    change_latest(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "connected": false,
+                "status": { "code": "CB", "follow_up_on": "2026-12-09" } }),
+    )
+    .await;
+    let (tries, last_try_at): (i32, Option<DateTime<Utc>>) =
+        sqlx::query_as("select tries, last_try_at from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (tries, last_try_at),
+        (1, Some(ist((2026, 12, 7), 10, 30))),
+        "still Monday morning's one try"
+    );
+    assert_eq!(
+        status_and_day(&h, p).await,
+        ("NR".to_string(), NaiveDate::from_ymd_opt(2026, 12, 9))
+    );
+    // A real miss on Tuesday morning is that morning's try.
+    h.clock.set(ist((2026, 12, 8), 9, 30));
+    let (st, _) = wrap(&h, w.rep_a, p, miss.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(retry_of(&h, p).await.0, 2);
+    let counted: Vec<bool> = sqlx::query_scalar(
+        "select counted from app.sales_calls where person_id = $1 order by started_at",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(counted, vec![true, false, true]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_portal_call_changed_into_a_repeat_miss_still_counts(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Portal Lead", "FU", "").await;
+    h.clock.set(ist((2026, 12, 7), 10, 5));
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    // A call through the portal the same morning, answered, then changed to No answer.
+    h.clock.set(ist((2026, 12, 7), 10, 45));
+    let call = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(&mut c, p, w.rep_a, "answered", ist((2026, 12, 7), 10, 40))
+            .await
+            .unwrap()
+    };
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "call_id": call, "source": "browser", "connected": true,
+                "status": { "code": "CB", "follow_up_on": "2026-12-10" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    change_latest(&h, w.rep_a, p, json!({ "connected": false })).await;
+    let counted: Vec<(String, bool)> = sqlx::query_as(
+        "select source, counted from app.sales_calls where person_id = $1 order by started_at",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        counted,
+        vec![("phone".to_string(), true), ("browser".to_string(), true)],
+        "a portal dial always counts"
+    );
+    assert_eq!(retry_of(&h, p).await.0, 1, "one try this morning");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4, 1.6 (tc #6): "Later today" by hand on a colleague's lead is on the owner's clock
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn later_today_logged_by_the_manager_lands_on_the_owners_clock(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // Rep A works from London.
+    sqlx::query(
+        "insert into app.sales_rep_settings (studio_id, user_id, key, value, updated_at) \
+         values ($1, $2, 'day.rep', $3, now()) \
+         on conflict (user_id, key) do update set value = excluded.value",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(json!({ "target": 50, "working_days": [1, 2, 3, 4, 5], "time_zone": "Europe/London" }))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    // One lead the manager's save makes a call of, one with no number (no call).
+    let called = person_with(&h, &w, Some(w.rep_a), "London Lead", "FU", "").await;
+    let unnumbered = person_with(&h, &w, Some(w.rep_a), "Numberless Lead", "FU", "").await;
+    admin_exec(
+        &h,
+        "delete from app.sales_phones where person_id = $1",
+        unnumbered,
+    )
+    .await;
+    // Wednesday 08:30 in India is 03:00 in London: back at London's 09:00 that day, not 11:30.
+    h.clock.set(ist((2026, 12, 9), 8, 30));
+    for p in [called, unnumbered] {
+        by_hand(
+            &h,
+            w.lead,
+            p,
+            json!({ "code": "CB", "later_today": true, "log_outcome": true }),
+        )
+        .await;
+        let day: (Option<NaiveDate>, Option<NaiveTime>) = sqlx::query_as(
+            "select follow_up_on, follow_up_time from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            day,
+            (
+                NaiveDate::from_ymd_opt(2026, 12, 9),
+                NaiveTime::from_hms_opt(9, 0, 0)
+            )
+        );
+    }
 }

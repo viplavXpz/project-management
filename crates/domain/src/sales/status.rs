@@ -307,6 +307,58 @@ pub fn missed_call_back(before: &str, connected: bool, req: &SetStatus) -> Optio
         })
 }
 
+/// "Call back on…" after an unanswered call to a lead someone has qualified (an open status that
+/// counts no tries: CB, MB, MS, FP, DC...): a miss never changes such a lead's status (round 4,
+/// 1.2, the mirror of B9 and of No response by hand, round 3, 2.1). Only the next action is
+/// written, as Set next action writes it: that day (and time), action Call, nothing waited for.
+/// The status, the lane, the meeting and its reminders stay. `None` when the request stands as
+/// sent (a lead nobody has reached is [`missed_call_back`]'s; a closed one reopens as asked).
+pub fn missed_next_action(
+    before: &StatusDef,
+    connected: bool,
+    req: &SetStatus,
+) -> Option<StatusWrite> {
+    let qualified = before.lane != Lane::Closed && !counts_tries(&before.code);
+    let on = req
+        .follow_up_on
+        .filter(|_| !connected && qualified && req.code == "CB")?;
+    Some(StatusWrite {
+        code: before.code.clone(),
+        lane: before.lane,
+        follow_up_on: Some(on),
+        follow_up_time: req.follow_up_time,
+        meeting_at: None,
+        meeting_remarks: None,
+        lost_reason: None,
+        reset_retry: false,
+        follow_up_action: Some(FollowUpAction::Call),
+        waiting_for: None,
+        keep_follow_up: false,
+    })
+}
+
+/// A plain miss (no new day sent) on a lead nobody has reached, whose next action to call was due
+/// on or before the lead's `today`: that call was the call-back, so the day is spent and the retry
+/// rule takes over again (round 4, 1.1). Without this, the lead kept the old day after B9 and sat
+/// in Priority as "late" every day while also getting a retry. A day still ahead stays, as does a
+/// next action to email or WhatsApp (a call does not do it), and the rep's own choice to keep it.
+/// True when the change should drop the next action (`keep_next_action: Some(false)`).
+pub fn spent_call_back(
+    before: &str,
+    connected: bool,
+    req: &SetStatus,
+    next_on: Option<NaiveDate>,
+    next_action: Option<&str>,
+    today: NaiveDate,
+) -> bool {
+    !connected
+        && counts_tries(before)
+        && req.follow_up_on.is_none()
+        && req.keep_next_action.is_none()
+        && next_action.is_none_or(|a| a == FollowUpAction::Call.as_str())
+        && next_on.is_some_and(|d| d <= today)
+}
+
 /// The untouched statuses (sdr #1, the owner, 23 Dec): a lead nobody has qualified yet, or one
 /// that never answers. Only these count tries toward parking, and only these are parked and moved
 /// to another rep. A lead a person qualified (CB, MB, MS, FP, DC, CO or any other status) stays
@@ -569,6 +621,153 @@ mod tests {
             ..cb.clone()
         };
         assert_eq!(missed_call_back("FU", false, &mb), None);
+    }
+
+    /// Round 4, 1.2: a miss never changes a qualified lead's status; "Call back on…" writes only
+    /// the next action.
+    #[test]
+    fn call_back_after_a_miss_on_a_qualified_lead_sets_only_the_next_action() {
+        let cb = SetStatus {
+            code: "CB".into(),
+            follow_up_on: Some(day(10)),
+            follow_up_time: NaiveTime::from_hms_opt(11, 0, 0),
+            waiting_for: Some("A reply".into()),
+            follow_up_action: Some(FollowUpAction::Email),
+            ..Default::default()
+        };
+        for (code, lane, follows) in [
+            ("MS", Lane::Meeting, false),
+            ("DC", Lane::Working, false),
+            ("MB", Lane::Working, true),
+            ("FP", Lane::Working, true),
+            ("CB", Lane::Working, true),
+        ] {
+            let w = missed_next_action(&def(code, lane, follows), false, &cb).expect(code);
+            assert_eq!((w.code.as_str(), w.lane), (code, lane));
+            assert_eq!(
+                (w.follow_up_on, w.follow_up_time),
+                (Some(day(10)), cb.follow_up_time)
+            );
+            assert_eq!(w.follow_up_action, Some(FollowUpAction::Call));
+            assert_eq!(w.waiting_for, None);
+            assert!(!w.keep_follow_up && !w.reset_retry);
+            assert_eq!((w.meeting_at, w.lost_reason), (None, None));
+        }
+        // Answered; a lead nobody reached (B9's); a closed one; no day; another status: as sent.
+        let ms = def("MS", Lane::Meeting, false);
+        assert_eq!(missed_next_action(&ms, true, &cb), None);
+        for code in ["UNKNOWN", "FU", "NR"] {
+            assert_eq!(
+                missed_next_action(&def(code, Lane::Working, false), false, &cb),
+                None
+            );
+        }
+        assert_eq!(
+            missed_next_action(&def("NI", Lane::Closed, false), false, &cb),
+            None
+        );
+        assert_eq!(
+            missed_next_action(&def("NC", Lane::Closed, false), false, &cb),
+            None
+        );
+        let undated = SetStatus {
+            follow_up_on: None,
+            ..cb.clone()
+        };
+        assert_eq!(missed_next_action(&ms, false, &undated), None);
+        let mb = SetStatus {
+            code: "MB".into(),
+            ..cb.clone()
+        };
+        assert_eq!(missed_next_action(&ms, false, &mb), None);
+    }
+
+    /// Round 4, 1.1: a plain miss on the day of the call-back spends it.
+    #[test]
+    fn a_plain_miss_on_or_after_the_call_back_day_spends_it() {
+        let plain = SetStatus {
+            code: "NR".into(),
+            ..Default::default()
+        };
+        let call = Some("call");
+        for before in ["UNKNOWN", "FU", "NR"] {
+            assert!(spent_call_back(
+                before,
+                false,
+                &plain,
+                Some(day(8)),
+                call,
+                day(8)
+            ));
+            assert!(spent_call_back(
+                before,
+                false,
+                &plain,
+                Some(day(7)),
+                None,
+                day(8)
+            ));
+        }
+        // A day still ahead, no day, an answered call, a qualified lead: kept.
+        assert!(!spent_call_back(
+            "NR",
+            false,
+            &plain,
+            Some(day(9)),
+            call,
+            day(8)
+        ));
+        assert!(!spent_call_back("NR", false, &plain, None, None, day(8)));
+        assert!(!spent_call_back(
+            "NR",
+            true,
+            &plain,
+            Some(day(8)),
+            call,
+            day(8)
+        ));
+        assert!(!spent_call_back(
+            "CB",
+            false,
+            &plain,
+            Some(day(8)),
+            call,
+            day(8)
+        ));
+        // A next action to email or WhatsApp is not done by a call.
+        assert!(!spent_call_back(
+            "NR",
+            false,
+            &plain,
+            Some(day(8)),
+            Some("email"),
+            day(8)
+        ));
+        // A new day sent, or the rep's own choice: as sent.
+        let dated = SetStatus {
+            follow_up_on: Some(day(10)),
+            ..plain.clone()
+        };
+        assert!(!spent_call_back(
+            "NR",
+            false,
+            &dated,
+            Some(day(8)),
+            call,
+            day(8)
+        ));
+        let keep = SetStatus {
+            keep_next_action: Some(true),
+            ..plain.clone()
+        };
+        assert!(!spent_call_back(
+            "NR",
+            false,
+            &keep,
+            Some(day(8)),
+            call,
+            day(8)
+        ));
     }
 
     #[test]
