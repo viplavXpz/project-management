@@ -136,4 +136,9 @@
 		display: grid;
 		gap: var(--space-2);
 	}
+	/* A person's detail ("Artist (limited), on this project, free this week") breaks into even lines,
+	   never one with an orphan word (round 5, ui S9). */
+	.body :global([data-testid='person-picker'] .detail) {
+		text-wrap: balance;
+	}
 </style>

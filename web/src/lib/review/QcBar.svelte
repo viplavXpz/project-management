@@ -71,7 +71,26 @@
 		writing = true;
 		await tick();
 		box?.focus();
+		aboveBarSoon();
 	}
+	// On a phone the room's column scrolls as a whole under the fixed bar (round 5, 7.1): the box, its
+	// button and a line saying what is missing are brought up above the bar.
+	let section: HTMLElement | undefined = $state();
+	function aboveBar() {
+		if (!phone || !section) return;
+		const bar = document.querySelector('[data-testid="qc-actions"]');
+		const column = section.closest('aside');
+		if (!bar || !column) return;
+		const over = section.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+		if (over > 0) column.scrollBy({ top: over });
+	}
+	/** After the bar has taken its new height (it gains "Asked by" as the box opens). */
+	function aboveBarSoon() {
+		requestAnimationFrame(() => requestAnimationFrame(aboveBar));
+	}
+	$effect(() => {
+		if (message) aboveBarSoon();
+	});
 	// One flag over the whole of add / answer (the comment, then the answer): a second press waits.
 	let sending = $state(false);
 	let watch: QcWatch | null = null;
@@ -153,7 +172,7 @@
 	}
 </script>
 
-<section class="qc" aria-label="Check this draft" data-testid="qc-bar">
+<section class="qc" aria-label="Check this draft" data-testid="qc-bar" bind:this={section}>
 	{#if open && qc.look_at}<p class="look" data-testid="qc-look">Look at: {qc.look_at}</p>{/if}
 	{#if ended}<p class="ended" role="status" data-testid="qc-ended">{ended}</p>{/if}
 	{#if shown}
@@ -209,5 +228,39 @@
 	}
 	.look {
 		color: var(--text-strong);
+	}
+	/* While this box stands in the room's comment column (the room has no "Add a general comment"
+	   then), the column's ⋯ needs no line of its own: it sits at the right of the first heading,
+	   "What the client asked for" (round 5, 7.9 / ui S1). Only when that heading comes first. */
+	:global(aside:has(> [data-testid='qc-bar']) [data-comments-scroll] > .head:not(:has(p, .add-general, .btn.text)):has(+ [data-testid='addresses-picker'])) {
+		position: absolute;
+		top: 0;
+		right: 0;
+		z-index: 2;
+		min-height: var(--hit);
+		padding: 0 var(--space-2);
+	}
+	:global(aside:has(> [data-testid='qc-bar']) [data-comments-scroll] > .head:not(:has(p, .add-general, .btn.text)) + [data-testid='addresses-picker'] h3) {
+		display: flex;
+		align-items: center;
+		min-height: var(--hit);
+		padding-inline-end: calc(var(--hit) + var(--space-3));
+	}
+	/* On a phone the box takes room from the column above it, whose list shrank to one ask and then
+	   to none as the box opened (round 5, 7.1 / ui B1). While the box is there the column scrolls as
+	   a whole instead: the asks keep their height, and the box follows them. */
+	@media (max-width: 767px) {
+		:global(aside:has(> [data-testid='qc-bar'])) {
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+		/* Nothing in it shrinks: not the list, and not the room the fixed bar keeps at its foot. */
+		:global(aside:has(> [data-testid='qc-bar']) > *) {
+			flex-shrink: 0;
+		}
+		:global(aside:has(> [data-testid='qc-bar']) > [data-comments-scroll]) {
+			flex: none;
+			overflow: visible;
+		}
 	}
 </style>

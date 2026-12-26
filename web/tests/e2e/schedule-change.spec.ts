@@ -412,13 +412,48 @@ test('people_with_nothing_planned_fold_under_one_line', async ({ page }) => {
 	// Meera (double-booked) and Kavya (work past the day her access ends) need a look: they come first.
 	await expect(rows.first()).toBeVisible();
 	expect((await rows.evaluateAll((els) => els.slice(0, 2).map((e) => e.getAttribute('aria-label')))).sort()).toEqual(['Kavya', 'Meera']);
+	// Round 5, ui S3: drawn as the Unassigned fold is, "<what> · Show".
+	const line = page.getByTestId('idle-line');
 	const toggle = page.getByTestId('idle-toggle');
-	await expect(toggle).toHaveText(/^\d+ with nothing planned: show$/);
-	const idle = Number((await toggle.textContent())!.match(/\d+/)![0]);
+	await expect(line).toHaveText(/^\d+ with nothing planned\s*·\s*Show$/);
+	const idle = Number((await line.textContent())!.match(/\d+/)![0]);
+	await expect(toggle).toHaveAccessibleName(`Show the ${idle} with nothing planned`);
 	const before = await rows.count();
 	await toggle.click();
-	await expect(toggle).toHaveText(`Fold the ${idle} with nothing planned`);
+	await expect(toggle).toHaveText('Hide');
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 	await expect(rows).toHaveCount(before + idle);
+	// Both folds are the same size of type.
+	const size = (l: Locator) => l.evaluate((el) => getComputedStyle(el).fontSize);
+	expect(await size(toggle)).toBe(await size(page.getByTestId('tray-toggle')));
+	expect(await size(line)).toBe(await size(page.getByTestId('tray-line')));
+});
+
+test('a_bar_dropped_on_the_folded_unassigned_line_is_unassigned_without_opening_it', async ({ page }) => {
+	// A tall window shows both ends of the drag (the line is above the rows).
+	await page.setViewportSize({ width: 1280, height: 1100 });
+	const fx = await fixture(page);
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	// Round 5, tc 8: the folded line is a drop target of its own.
+	const line = page.getByTestId('tray-line');
+	await expect(page.getByTestId('tray-toggle')).toHaveAttribute('aria-expanded', 'false');
+	const count = Number((await line.textContent())!.match(/Unassigned: (\d+)/)![1]);
+	const lighting = bar(page, /^Lighting, .*Ravi/);
+	await lighting.scrollIntoViewIfNeeded();
+	await line.scrollIntoViewIfNeeded();
+	const from = (await lighting.boundingBox())!;
+	const to = (await line.boundingBox())!;
+	await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 10 });
+	await page.mouse.up();
+	await endAccessIfAsked(page);
+	await expect(line).toHaveText(new RegExp(`^Unassigned: ${count + 1}\\s*·\\s*Show$`));
+	await expect(page.getByTestId('tray-toggle')).toHaveAttribute('aria-expanded', 'false');
+	await expect(page.getByRole('group', { name: 'Ravi' }).getByRole('button', { name: /^Lighting,/ })).toHaveCount(0);
+	await openTray(page);
+	await expect(page.locator('[data-tray-item]').filter({ hasText: 'Lighting' })).toBeVisible();
 });
 
 test('back_forward_and_today_move_the_timeline_and_the_legend_hides_behind_a_button', async ({ page }) => {

@@ -269,7 +269,7 @@
 					<p>Agreed with the client: <strong data-testid="agreed-date">{rowDay(milestone.agreed_date, today)}</strong></p>
 					{#if canRequest && !pending}
 						{#if planSent}
-							<p class="small" data-testid="request-wait">You can ask the client for a change once they confirm the plan.</p>
+							<p class="muted" data-testid="request-wait">You can ask the client for a change once they confirm the plan.</p>
 						{:else}
 							<div class="acts">
 								<button type="button" class="btn quiet" onclick={() => onrequest('move')}>Ask for a new date</button>
@@ -302,10 +302,10 @@
 			<dd>
 				<StatusCell {milestone} {row} {projectId} canEdit={canTaskEdit} {held} />
 				{#if milestone.kind === 'review'}
-					<p class="small" data-testid="status-follows-review">{STATUS_LABEL[milestone.status]}. Follows the review</p>
+					<p class="muted" data-testid="status-follows-review">{STATUS_LABEL[milestone.status]}. Follows the review</p>
 				{:else if isDelivery}
-					<p class="small" data-testid="delivery-by-release">Done when the files are delivered</p>
-				{:else if tasks.length > 0}<p class="small">Done when all its tasks are</p>{/if}
+					<p class="muted" data-testid="delivery-by-release">Done when the files are delivered</p>
+				{:else if tasks.length > 0}<p class="muted">Done when all its tasks are</p>{/if}
 			</dd>
 		</div>
 		{#if row.latest_version}
@@ -313,7 +313,7 @@
 				<dt>{row.latest_version.is_final ? 'Files' : 'Version'}</dt>
 				<dd>
 					<a href={row.latest_version.is_final ? `/projects/${projectId}/files#finals` : `/projects/${projectId}/versions/${row.latest_version.id}`}>{versionTitle(row, today)}</a>
-					{#if reviewFacts(row, today, held).length > 0}<p class="small">{reviewFacts(row, today, held).join(', ')}</p>{/if}
+					{#if reviewFacts(row, today, held).length > 0}<p class="muted">{reviewFacts(row, today, held).join(', ')}</p>{/if}
 				</dd>
 			</div>
 		{/if}
@@ -400,10 +400,10 @@
 				{#each earlier as c (c.id)}
 					<li data-testid="date-change">
 						<p>Asked to {askedFor(c)}</p>
-						<p class="small">“{c.reason}” {c.requested_by ? `by ${c.requested_by.name} ` : ''}on {formatInstant(c.requested_at)}</p>
-						<p class="small">{answered(c)}</p>
-						{#if c.on_behalf}<p class="small">Note for the record: “{c.on_behalf.note}”</p>{/if}
-						{#if c.decision_note}<p class="small">The client's note: “{c.decision_note}”</p>{/if}
+						<p class="muted">“{c.reason}” {c.requested_by ? `by ${c.requested_by.name} ` : ''}on {formatInstant(c.requested_at)}</p>
+						<p class="muted">{answered(c)}</p>
+						{#if c.on_behalf}<p class="muted">Note for the record: “{c.on_behalf.note}”</p>{/if}
+						{#if c.decision_note}<p class="muted">The client's note: “{c.decision_note}”</p>{/if}
 					</li>
 				{/each}
 			</ul>
@@ -455,12 +455,13 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
+	/* In line with the fields above (round 5, ui S6: it stood 8 px out). */
 	.end {
 		border-top: 1px solid var(--border);
 		padding-top: var(--space-3);
-		margin-left: calc(-1 * var(--space-2));
 	}
-	.small {
+	/* Muted words; not \`.small\`, which also hit the kit's \`.btn.small\` (Remove read greyed). */
+	.muted {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);

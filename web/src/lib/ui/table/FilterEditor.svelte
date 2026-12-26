@@ -154,7 +154,8 @@
 				testid: 'filter-apply'
 			}}
 		/>
-		<button type="button" class="btn text" onclick={oncancel}>Cancel</button>
+		<!-- The kit's Cancel, as in a dialog's actions row (round 5, ui S12). -->
+		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
 	</div>
 </form>
 

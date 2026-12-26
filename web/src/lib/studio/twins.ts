@@ -21,49 +21,58 @@ export function twinName(name: string, started: string | undefined, today?: stri
 	return started ? `${name.trim()} (started ${rowDay(started, today)})` : name;
 }
 
-type Bar = { project_id: string; start: string };
+/** The day each project was started, by id, for every project of the list that says it. */
+export function projectStarts(all: Named[]): Record<string, string> {
+	return Object.fromEntries(all.filter((p) => p.created_on).map((p) => [p.id, p.created_on as string]));
+}
 
 /**
  * The Schedule's names for projects that share one, worked out from the projects on the schedule
- * itself (round 4, stu 5: the viewer's own project list missed a twin they are not on). Each twin
- * is told apart by the day of its earliest bar in the window, "Alpha (from Wed 25 Nov)", or by its
- * code when the twins' first bars fall on one day. Only twins are named; the rest keep their name.
+ * itself (round 4, stu 5: the viewer's own project list missed a twin they are not on). A twin is
+ * told apart by a fact that does not move with the window (round 5, stu 3: the earliest bar in view
+ * changed as the board scrolled): the day it was started, worded as the Projects list words it,
+ * "Alpha (started Tue 24 Nov)", when the viewer's own list gives it and no twin started that day;
+ * otherwise its code, "Alpha (P-007)". Only twins are named; the rest keep their name.
  */
 export function scheduleTwinNames(
 	projects: { id: string; name: string; code: string }[],
-	bars: Bar[],
+	starts: Record<string, string>,
 	today?: string
 ): Record<string, string> {
 	const seen = new Map<string, number>();
 	for (const p of projects) seen.set(key(p.name), (seen.get(key(p.name)) ?? 0) + 1);
 	const twins = projects.filter((p) => (seen.get(key(p.name)) ?? 0) > 1);
-	if (twins.length === 0) return {};
-	const first = new Map<string, string>();
-	for (const b of bars) {
-		const had = first.get(b.project_id);
-		if (!had || b.start < had) first.set(b.project_id, b.start);
-	}
 	const out: Record<string, string> = {};
 	for (const p of twins) {
-		const day = first.get(p.id);
-		const shared = !day || twins.some((o) => o.id !== p.id && key(o.name) === key(p.name) && first.get(o.id) === day);
-		out[p.id] = shared ? `${p.name.trim()} (${p.code})` : `${p.name.trim()} (from ${rowDay(day, today)})`;
+		const day = starts[p.id];
+		const shared = !day || twins.some((o) => o.id !== p.id && key(o.name) === key(p.name) && starts[o.id] === day);
+		out[p.id] = shared ? `${p.name.trim()} (${p.code})` : twinName(p.name, day, today);
 	}
 	return out;
 }
 
 const KEEP_MS = 5 * 60 * 1000;
-let kept: { at: number; list: Promise<Record<string, string>> } | null = null;
+let kept: { at: number; list: Promise<Named[]> } | null = null;
 
-/** `twinStarts` of the person's projects (an empty answer when the list does not load). */
-export function loadTwinStarts(): Promise<Record<string, string>> {
-	if (typeof window === 'undefined') return Promise.resolve({});
+/** The person's projects, read once in the browser and kept a few minutes (empty when it fails). */
+function loadProjects(): Promise<Named[]> {
+	if (typeof window === 'undefined') return Promise.resolve([]);
 	if (kept && Date.now() - kept.at < KEEP_MS) return kept.list;
 	// The client is loaded here, in the browser only (it reads the app's environment).
 	const list = import('$lib/api/client')
 		.then(({ api }) => api(fetch, '/api/projects'))
-		.then(async (r) => (r.ok ? twinStarts((await r.json()) as Named[]) : {}))
-		.catch(() => ({}));
+		.then(async (r) => (r.ok ? ((await r.json()) as Named[]) : []))
+		.catch(() => []);
 	kept = { at: Date.now(), list };
 	return list;
+}
+
+/** `twinStarts` of the person's projects (an empty answer when the list does not load). */
+export function loadTwinStarts(): Promise<Record<string, string>> {
+	return loadProjects().then(twinStarts);
+}
+
+/** `projectStarts` of the person's projects (an empty answer when the list does not load). */
+export function loadProjectStarts(): Promise<Record<string, string>> {
+	return loadProjects().then(projectStarts);
 }

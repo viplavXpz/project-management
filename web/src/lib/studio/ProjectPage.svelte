@@ -10,6 +10,7 @@
 	import { page } from '$app/state';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
 	import { api } from '$lib/api/client';
+	import { onLive } from '$lib/live/connection.svelte';
 	import { rowDay } from '$lib/format';
 	import { loadReach, loadSending, planTold } from '$lib/notify/sending';
 	import { studioHead } from '$lib/project/head';
@@ -222,24 +223,35 @@
 	);
 	const mine = $derived(freelancer && !project.archived ? nextWork(milestones, myId) : null);
 	// Round 4 (7.4): a draft the reader was asked to check here is theirs to do now. Read from My work
-	// (the checks are the reader's own), again whenever the page's data is.
+	// (the checks are the reader's own) once per project, and again when a live hint says the
+	// reader's work changed (a check asked, answered or taken back), not on every change of the
+	// page's data (round 5, 7.5: each one read the whole of My work again).
 	let checks = $state<WorkView['checks']>([]);
+	const readsChecks = $derived(!project.archived && !data.previewing);
 	$effect(() => {
 		const pid = id;
-		void overview;
-		if (project.archived || data.previewing) {
+		if (!readsChecks) {
 			checks = [];
 			return;
 		}
 		let gone = false;
-		void api(fetch, '/api/me/work')
-			.then(async (r) => (r.ok ? ((await r.json()) as WorkView) : null))
-			.then((w) => {
-				if (!gone) checks = (w?.checks ?? []).filter((c) => c.project.id === pid);
-			})
-			.catch(() => {});
+		let seq = 0;
+		const read = () => {
+			const mine = ++seq;
+			void api(fetch, '/api/me/work')
+				.then(async (r) => (r.ok ? ((await r.json()) as WorkView) : null))
+				.then((w) => {
+					if (!gone && mine === seq && w) checks = (w.checks ?? []).filter((c) => c.project.id === pid);
+				})
+				.catch(() => {});
+		};
+		read();
+		const off = onLive(['work'], (changes, reset) => {
+			if (reset || changes.some((c) => c.p === null || c.p === pid)) read();
+		});
 		return () => {
 			gone = true;
+			off();
 		};
 	});
 	const nextDate = $derived(freelancer ? undefined : milestones.find((m) => m.status !== 'done'));
@@ -376,9 +388,9 @@
 					{#each checks as c (c.request_id)}
 						<ListRow
 							testid="now-check"
-							name="Check Draft {c.draft}"
+							name="Check {c.milestone_name}, Draft {c.draft}"
 							href={c.link}
-							detail="Asked by {c.asked_by}, in {c.milestone_name}.{c.look_at ? ` Look at: ${c.look_at}` : ''}"
+							detail="Asked by {c.asked_by}.{c.look_at ? ` Look at: ${c.look_at}` : ''}"
 							action={{ label: 'Check', name: `Check ${c.milestone_name}, Draft ${c.draft}`, href: c.link, testid: 'now-check-open' }}
 						/>
 					{/each}
