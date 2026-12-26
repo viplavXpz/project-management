@@ -298,6 +298,17 @@ from app.sales_calls c where c.source <> 'phone' and not c.counted;
 insert into inv select 'SA11 closed lead with tries', p.id::text || ' ' || p.status || ' ' || p.tries
 from app.sales_people p
 where p.lane = 'closed' and p.tries <> 0;
+-- An open untouched lead with no day set whose tries reached the studio's retry limit is parked:
+-- the miss that reaches it parks the lead (round 7, 2.8: data #8); a day the rep sets takes it
+-- out of Parked with its count (B1, B9), so a dated one is fine. B20's recount stops one short of
+-- the limit, so 0144 leaves none. Allowed only on the day a manager lowers the limit (such leads
+-- park at their next miss).
+insert into inv select 'SA13 open untouched lead at the retry limit not parked', p.id::text || ' ' || p.status || ' ' || p.tries
+from app.sales_people p
+where p.lane <> 'closed' and p.status = any (array['UNKNOWN','FU','NR']) and p.parked_at is null
+  and p.follow_up_on is null
+  and p.tries >= coalesce((select (s.value ->> 'max_tries')::int from app.sales_settings s
+                           where s.studio_id = p.studio_id and s.key = 'day.retry'), 5);
 -- (SA9, a do-not-contact lead with a follow-up ahead, was information only and always allowed:
 -- dropped in round 5, 9.7. The lead is on no Today; its date stays for a rep who undoes it.)
 -- A lead's lane is its status's lane: every status write copies it, and a relane moves every

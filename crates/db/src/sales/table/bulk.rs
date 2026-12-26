@@ -721,16 +721,21 @@ pub async fn undo(
                         now,
                     )
                     .await?;
-                    // Parked again with its old rep, as it was.
+                    // Parked again with its old rep, as it was: only where the lead may be
+                    // now (round 7, 2.7). One closed since keeps no tries and isn't parked
+                    // (SA11); one at a status that counts no tries has no retry (SA1-SA3).
                     if let Some(k) = &o.parked {
+                        let (status, lane) = status_now(conn, p.id).await?.unwrap_or_default();
+                        let (next_try_at, parked_at) =
+                            people::retry_fits(&status, &lane, k.next_try_at, Some(k.parked_at));
                         sqlx::query(
                             "update app.sales_people set tries = $2, next_try_at = $3, \
                                parked_at = $4, reshuffled_at = $5 where id = $1",
                         )
                         .bind(p.id)
-                        .bind(k.tries)
-                        .bind(k.next_try_at)
-                        .bind(k.parked_at)
+                        .bind(people::tries_fit(&lane, k.tries))
+                        .bind(next_try_at)
+                        .bind(parked_at)
                         .bind(k.reshuffled_at)
                         .execute(&mut *conn)
                         .await?;
@@ -853,7 +858,10 @@ pub async fn undo(
                     // the date unparked is parked again (data #4, round 4); only where the lead
                     // may have them (SA1-SA3).
                     if let Some((tries, next)) = f.retry {
-                        let fits = fits_retry(conn, p.id).await?;
+                        let (status, lane) = status_now(conn, p.id).await?.unwrap_or_default();
+                        let fits = people::may_retry(&status, &lane);
+                        // No tries back on a lead closed since (round 7, 2.7: SA11).
+                        let tries = people::tries_fit(&lane, tries);
                         sqlx::query(
                             "update app.sales_people set tries = $2, \
                                next_try_at = case when $5 then $3 end, \
@@ -899,14 +907,15 @@ pub async fn undo(
     Ok(restored)
 }
 
-/// May the lead `id` have a retry and be parked now (its status counts tries, it is open)?
-async fn fits_retry(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
-    let row: Option<(String, String)> =
-        sqlx::query_as("select status, lane from app.sales_people where id = $1")
-            .bind(id)
-            .fetch_optional(conn)
-            .await?;
-    Ok(row.is_some_and(|(status, lane)| people::may_retry(&status, &lane)))
+/// The status and lane of the lead `id` now (none when it is gone).
+async fn status_now(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as("select status, lane from app.sales_people where id = $1")
+        .bind(id)
+        .fetch_optional(conn)
+        .await
 }
 
 /// Delete the bulk edits whose day is over (the sales jobs' hourly purge, which runs with no

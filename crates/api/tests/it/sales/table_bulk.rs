@@ -1160,3 +1160,66 @@ async fn undo_of_a_cleared_next_action_brings_back_the_action_and_what_was_waite
         (chrono::NaiveDate::from_ymd_opt(2026, 12, 4), None, None)
     );
 }
+
+/// Round 7, 2.7 (reg suspicion 2): Undo of a bulk Rep change and of a bulk next action never puts
+/// tries back on, nor parks, a lead closed since by a change that left it otherwise as it was (as
+/// 0144's close of Not contactable did: nobody changed the lead, so Undo is not refused). SA11
+/// stays clean.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_puts_no_tries_back_on_a_lead_closed_since(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let moved = person_with(&h, &w, Some(w.rep_a), "Parked Then Closed", "NR", PARKED).await;
+    let dated = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Retry Then Closed",
+        "NR",
+        "tries = 2, next_try_at = '2026-12-03 10:30+05:30', \
+         last_try_at = '2026-12-01 10:30+05:30', follow_up_on = '2026-12-02'",
+    )
+    .await;
+    let (st, own) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [moved], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{own}");
+    let (st, next) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [dated], "change": { "kind": "follow_up", "follow_up_on": "2026-12-20" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{next}");
+    sqlx::query(
+        "update app.sales_people set status = 'NI', lane = 'closed', tries = 0, \
+           next_try_at = null, parked_at = null where id = any($1)",
+    )
+    .bind(vec![moved.as_uuid(), dated.as_uuid()])
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    h.clock.set(h.clock.now() + Duration::minutes(1));
+    let (st, r) = undo(&h, w.lead, own["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = undo(&h, w.rep_a, next["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let r = retry_of(&h, moved).await;
+    assert_eq!(
+        (r.0, r.1, r.2, r.4),
+        (Some(w.rep_a.as_uuid()), 0, false, None),
+        "back with its rep, closed: no tries, not parked"
+    );
+    let r = retry_of(&h, dated).await;
+    assert_eq!((r.1, r.2, r.4), (0, false, None), "{r:?}");
+    let left: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_people where lane = 'closed' \
+           and (tries <> 0 or parked_at is not null)",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "SA11");
+}
