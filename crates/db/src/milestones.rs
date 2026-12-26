@@ -836,8 +836,9 @@ pub(crate) async fn people_of(
 }
 
 /// [`crate::project_people::release_if_unassigned`] for several people after their milestone
-/// went (through `app.release_unassigned`, which also works in the client's context while it
-/// approves a removal). Each ended membership is audited as `project_member.released`.
+/// went (through `app.release_or_keep_unassigned`, which also works in the client's context while
+/// it approves a removal). Each ended membership is audited as `project_member.released`, each
+/// person kept on as a guest for their open review work as `project_member.guest_added`.
 pub(crate) async fn release_people(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -848,10 +849,9 @@ pub(crate) async fn release_people(
     if people.is_empty() {
         return Ok(());
     }
-    // Audit 23 Dec, round 3: the project's creator and contact lead it and stay (3.1); someone
-    // whose review work is still open stays as a guest (3.2), whom `app.release_unassigned`
-    // keeps. Where the caller may not change memberships (a client approving a removal), the
-    // second asks nothing and changes nothing.
+    // Audit 23 Dec, round 3: the project's creator and contact lead it and stay (3.1). The
+    // database function keeps them too (round 4, 7.1): a client approving a removal cannot see
+    // the studio's memberships, so this filter matches nobody for them and is a second guard.
     let people: Vec<Uuid> = sqlx::query_scalar(&format!(
         "select u from unnest($2::uuid[]) u where not exists ( \
            select 1 from app.project_members pm where pm.project_id = $1 and pm.user_id = u \
@@ -862,52 +862,31 @@ pub(crate) async fn release_people(
     .bind(people)
     .fetch_all(&mut *conn)
     .await?;
-    let kept: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "update app.project_members pm set guest = true \
-         where pm.project_id = $1 and pm.user_id = any($2) and pm.role_id is null \
-           and pm.status = 'active' and not pm.guest and not {} \
-           and not exists (select 1 from app.milestone_assignees a \
-                           where a.project_id = $1 and a.user_id = pm.user_id) \
-           and not exists (select 1 from app.tasks t \
-                           where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
-           and app.guest_has_review_work($1, pm.user_id) \
-         returning pm.user_id",
-        crate::project_people::REACHES_ALL
-    ))
+    // Someone whose review work is still open (`app.keeps_as_guest`) stays as a guest (round 3,
+    // 3.2), decided inside the definer for the same reason (round 4, 7.1). Where the caller may
+    // not change memberships, it changes nothing.
+    let outcome: Vec<(Uuid, bool)> = sqlx::query_as(
+        "select person, kept from app.release_or_keep_unassigned($1, $2) order by kept desc, person",
+    )
     .bind(project.as_uuid())
     .bind(&people)
     .fetch_all(&mut *conn)
     .await?;
-    for user in kept {
+    for (user, kept) in outcome {
+        let (action, reason) = if kept {
+            ("project_member.guest_added", "review_work_open")
+        } else {
+            ("project_member.released", "no_assignments_left")
+        };
         crate::audit::record(
             conn,
             crate::audit::AuditEntry {
                 actor: by,
                 preview_of: None,
-                action: "project_member.guest_added",
+                action,
                 target_type: "project",
                 target_id: Some(project.as_uuid()),
-                data: serde_json::json!({ "user": user, "reason": "review_work_open" }),
-                at: now,
-            },
-        )
-        .await?;
-    }
-    let released: Vec<Uuid> = sqlx::query_scalar("select app.release_unassigned($1, $2)")
-        .bind(project.as_uuid())
-        .bind(&people)
-        .fetch_all(&mut *conn)
-        .await?;
-    for user in released {
-        crate::audit::record(
-            conn,
-            crate::audit::AuditEntry {
-                actor: by,
-                preview_of: None,
-                action: "project_member.released",
-                target_type: "project",
-                target_id: Some(project.as_uuid()),
-                data: serde_json::json!({ "user": user, "reason": "no_assignments_left" }),
+                data: serde_json::json!({ "user": user, "reason": reason }),
                 at: now,
             },
         )
@@ -1331,7 +1310,7 @@ pub async fn set_assignees_consented(
              and a.milestone_id <> $3) \
              and not exists (select 1 from app.tasks t \
              where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
-             and not app.guest_has_review_work($1, pm.user_id) \
+             and not app.keeps_as_guest($1, pm.user_id) \
              and not {} and not {} order by pm.user_id",
             crate::project_people::REACHES_ALL,
             crate::project_people::LEADS_IT

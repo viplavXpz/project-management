@@ -7,7 +7,7 @@
 use crate::common::*;
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
-use db::testing::{MemberStatus, UserStatus};
+use db::testing::{MemberStatus, NewVersion, UserStatus};
 use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, RoleId, UserId};
 use domain::planning::MilestoneKind;
 use serde_json::{Value, json};
@@ -1197,6 +1197,253 @@ async fn moving_the_leads_last_work_keeps_the_lead_on_the_project(pool: PgPool) 
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["people"][0]["user_id"], json!(omar), "{body}");
+}
+
+/// A review draft on `milestone`, made by `by`. Returns its id.
+async fn draft(h: &Harness, milestone: MilestoneId, by: UserId) -> uuid::Uuid {
+    h.studio
+        .version(NewVersion {
+            milestone,
+            kind: "review",
+            number: 1,
+            shared_as: None,
+            released: false,
+            created_by: by,
+            items: &[],
+        })
+        .await
+        .unwrap()
+}
+
+/// `(status, guest)` of `user`'s membership of `project`.
+async fn membership(h: &Harness, project: ProjectId, user: UserId) -> (String, bool) {
+    sqlx::query_as(
+        "select status, guest from app.project_members where project_id = $1 and user_id = $2",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Audit 23 Dec, round 4, 7.1 (tc #3): the studio deletes a milestone whose only assignees are
+/// the project's creator and an artist asked to check a draft, accepting that access ends. The
+/// creator stays a Lead; the artist stays as a guest with the check still asked. One
+/// `project_member.guest_added`, no `project_member.released`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn deleting_a_milestone_keeps_the_creator_and_open_review_work(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    let artist = builtin_artist(h).await;
+    let cleo = h
+        .studio
+        .staff("Cleo", "cleo@xperie.nz", artist)
+        .await
+        .unwrap();
+    h.studio.assign(w.p1, cleo).await.unwrap();
+    sqlx::query("update app.projects set created_by = $2 where id = $1")
+        .bind(w.p1.as_uuid())
+        .bind(cleo.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
+    h.studio.assign(w.p1, omar).await.unwrap();
+    let extra = h
+        .studio
+        .milestone(
+            w.p1,
+            2,
+            "Extra",
+            MilestoneKind::Internal,
+            day(2026, 12, 21),
+            day(2026, 12, 22),
+        )
+        .await
+        .unwrap();
+    for who in [cleo, omar] {
+        sqlx::query(
+            "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+             values ($1, $2, $3, $4)",
+        )
+        .bind(extra.as_uuid())
+        .bind(who.as_uuid())
+        .bind(h.studio.id.as_uuid())
+        .bind(w.p1.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    // Omar was asked to check Arjun's draft on another milestone.
+    let v = draft(h, wk.review, wk.arjun).await;
+    sqlx::query(
+        "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
+         asked_at) select studio_id, project_id, id, $2, $3, now() from app.versions where id = $1",
+    )
+    .bind(v)
+    .bind(wk.arjun.as_uuid())
+    .bind(omar.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (status, body) = call(
+        h,
+        Method::DELETE,
+        &format!(
+            "/api/projects/{}/milestones/{extra}?accept_access_ends=true",
+            w.p1
+        ),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(membership(h, w.p1, cleo).await, ("active".into(), false));
+    let cleo_s = h.session_for(cleo).await;
+    let (_, me) = call(h, Method::GET, "/api/me", &cleo_s, None).await;
+    assert!(
+        me["project_caps"][w.p1.to_string()]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|k| k == "version.share")),
+        "{me}"
+    );
+    assert_eq!(membership(h, w.p1, omar).await, ("active".into(), true));
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!(
+                "select count(*) from app.qc_requests where version_id = '{v}' and state = 'asked'"
+            )
+        )
+        .await,
+        1
+    );
+    let kept: Vec<Value> = sqlx::query_scalar(
+        "select data from app.audit_events where action = 'project_member.guest_added'",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        vec![json!({ "user": omar, "reason": "review_work_open" })]
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
+        0
+    );
+}
+
+/// Audit 23 Dec, round 4, 7.2: a share someone pressed does not keep them on as a guest once
+/// their last work moves away. They are asked about first and released, and the share is refused
+/// at the end of its hold, as before.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_waiting_share_alone_does_not_keep_someone_on(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let wk = work(&w).await;
+    // Arjun pressed Share on his draft: it waits out the hold.
+    let v = draft(h, wk.review, wk.arjun).await;
+    sqlx::query(
+        "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+         asked_by, asked_at, due_at) \
+         select id, studio_id, project_id, milestone_id, $2, $3, $3 from app.versions \
+         where id = $1",
+    )
+    .bind(v)
+    .bind(wk.arjun.as_uuid())
+    .bind(domain::clock::Clock::now(&*h.clock))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let project = format!("/api/projects/{}", w.p1);
+    let (status, body) = call(
+        h,
+        Method::PUT,
+        &format!("{project}/milestones/{}/assignees", wk.review),
+        &w.asha_s,
+        Some(json!({"user_ids": []})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let task: uuid::Uuid =
+        sqlx::query_scalar("select id from app.tasks where assignee_user_id = $1")
+            .bind(wk.arjun.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let task_uri = format!("{project}/milestones/{}/tasks/{task}", wk.other);
+    // His last work: he is named first, the share does not count as work.
+    let (status, body) = call(
+        h,
+        Method::PATCH,
+        &task_uri,
+        &w.asha_s,
+        Some(json!({"assignee_user_id": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["people"][0]["user_id"], json!(wk.arjun), "{body}");
+    let (status, body) = call(
+        h,
+        Method::PATCH,
+        &task_uri,
+        &w.asha_s,
+        Some(json!({"assignee_user_id": null, "accept_access_ends": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        membership(h, w.p1, wk.arjun).await,
+        ("removed".into(), false)
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.guest_added'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
+        1
+    );
+    // The hold ends: refused, nothing reaches the client.
+    let ran = h.five_minutes_later().await;
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(
+        matches!(ran[0].1, db::share_queue::Ran::Refused(_)),
+        "{ran:?}"
+    );
+    assert_eq!(
+        scalar_i64(h, "select count(*) from app.pending_shares").await,
+        0
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!(
+                "select count(*) from app.versions where id = '{v}' and visibility = 'internal'"
+            )
+        )
+        .await,
+        1
+    );
 }
 
 /// Audit 23 Dec, round 3, 3.4: setting the contact and taking the creator or contact off the

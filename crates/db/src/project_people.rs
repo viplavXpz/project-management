@@ -759,9 +759,9 @@ pub async fn remove_studio_member(
 /// Two people stay (audit 23 Dec, round 3):
 /// - The project's creator or contact (its Lead, D1) is never taken off it this way (3.1).
 /// - Someone with review work still open on the project (comments passed on to them, a QC check
-///   they were asked for, a share they asked for: `app.guest_has_review_work`) stays as a guest,
-///   with a freelancer's rights again (D2), until `app.release_spent_guests` ends it once that
-///   work is done (3.2). Audited as `project_member.guest_added` (reason `review_work_open`).
+///   they were asked for: `app.keeps_as_guest`; not a share they asked for, round 4, 7.2) stays as
+///   a guest, with a freelancer's rights again (D2), until `app.release_spent_guests` ends it once
+///   that work is done (3.2). Audited as `project_member.guest_added` (reason `review_work_open`).
 ///
 /// An ended membership is audited as `project_member.released`. Returns whether one ended.
 pub async fn release_if_unassigned(
@@ -782,7 +782,7 @@ pub async fn release_if_unassigned(
     let kept = sqlx::query(&format!(
         "update app.project_members pm set guest = true \
          where {unassigned} and not pm.guest and not {REACHES_ALL} \
-           and app.guest_has_review_work($1, pm.user_id)"
+           and app.keeps_as_guest($1, pm.user_id)"
     ))
     .bind(project.as_uuid())
     .bind(user.as_uuid())
@@ -807,7 +807,7 @@ pub async fn release_if_unassigned(
     }
     let changed = sqlx::query(&format!(
         "update app.project_members pm set status = 'removed' \
-         where {unassigned} and not app.guest_has_review_work($1, pm.user_id)"
+         where {unassigned} and not app.keeps_as_guest($1, pm.user_id)"
     ))
     .bind(project.as_uuid())
     .bind(user.as_uuid())
