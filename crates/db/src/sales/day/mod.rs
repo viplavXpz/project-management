@@ -57,6 +57,10 @@ pub struct CallOutcome<'a> {
     /// tries out, B9). A lead already parked comes out of Parked with it (data #5, round 3): the
     /// day the rep set brings it back to Today, and its next miss parks it again.
     pub dated: bool,
+    /// When the call was made. The half-day of the try and `last_try_at` go by it, so Change
+    /// outcome the next morning judges the call by its own time, not the edit's (round 4, 1.5);
+    /// the next retry is still planned from now.
+    pub at: DateTime<Utc>,
 }
 
 /// Called by the wrap-up after every call (design §9.1). Connected: tries back to 0, no retry
@@ -120,6 +124,8 @@ async fn attempt(
         row.ok_or(sqlx::Error::RowNotFound)?;
     let owner = owner.map(UserId);
     let zone = zone_or_default(zone.as_deref(), country.as_deref());
+    // When the call was made: a fresh call now, an earlier one when its outcome is changed.
+    let at = call.map_or(now, |c| c.at);
     // Whether the miss is a try: judged on the status before the call when the caller knows it.
     let (counts, untouched_now, dated) = match call {
         None => (counts_tries(&status), counts_tries(&status), false),
@@ -146,7 +152,7 @@ async fn attempt(
             parked: false,
             moving_on: false,
         }
-    } else if !counts || (tries > 0 && last_try_at.is_some_and(|t| same_half_day(t, now, zone))) {
+    } else if !counts || (tries > 0 && last_try_at.is_some_and(|t| same_half_day(t, at, zone))) {
         // A qualified lead, or a second miss in the same half-day.
         not_a_try()
     } else {
@@ -191,14 +197,15 @@ async fn attempt(
     };
     sqlx::query(
         "update app.sales_people set tries = $2, next_try_at = $3, last_try_at = $4, \
-           parked_at = case when $5 then coalesce(parked_at, $4) end, updated_at = $4 \
+           parked_at = case when $5 then coalesce(parked_at, $6) end, updated_at = $6 \
          where id = $1",
     )
     .bind(person.as_uuid())
     .bind(outcome.tries)
     .bind(outcome.next_try_at)
-    .bind(now)
+    .bind(at)
     .bind(outcome.parked)
+    .bind(now)
     .execute(&mut *conn)
     .await?;
     if outcome.moving_on {

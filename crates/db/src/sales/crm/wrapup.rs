@@ -4,11 +4,11 @@
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{CALL_BACK, WrapUpError, plan, summary_text};
-use domain::sales::day::{half_day_start, zone_or_default};
+use domain::sales::day::{half_day_start, local_day, zone_or_default};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
 use domain::sales::status::{
     Lane, SetStatus, StatusError, apply_status, counts_tries, is_no_answer, missed_call_back,
-    plain_change,
+    missed_next_action, plain_change, spent_call_back,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::numbers;
 use super::status::{StatusFail, change_status, with_reason, write_status};
 use crate::sales::calls::{self, CallResult, Direction, NewCall};
+use crate::sales::people::Before;
 use crate::sales::{day, people, timeline};
 
 #[derive(Debug, thiserror::Error)]
@@ -153,19 +154,22 @@ const SAME_CALL_MINUTES: i64 = 30;
 /// (the owner, 22 Dec): it goes through [`wrap_up`] as "Call from my phone", not answered for a
 /// no-answer status and answered for any other, with the call's history entry, record and try.
 ///
-/// It is a plain [`change_status`], with no call, when an answered status stays as it was, when
-/// the lead has no main number to call, or when the actor has a call to them in the last 30 minutes
-/// (that call is already on record). A no-answer status set again (NR on a lead at NR, after
-/// another try from the rep's phone) is a call and a try, so the lead moves on to its next try
-/// and, in the end, parks; so is MS logged within 30 minutes of the rep booking the meeting
+/// It is a plain [`change_status`], with no call, when an answered status stays as it was (a new
+/// date from the table's cell or Set next action), when the lead has no main number to call, or
+/// when the actor has a call to them in the last 30 minutes (that call is already on record). The
+/// same answered status saved with Log outcome (`req.log_outcome`) is the rep's call from their
+/// phone, so it is a call like a changed one (round 4, 1.3: B12, D11). A no-answer status set
+/// again (NR on a lead at NR, after another try from the rep's phone) is a call and a try, so the
+/// lead moves on to its next try and, in the end, parks; so is MS logged within 30 minutes of the rep booking the meeting
 /// (the booking already set MS, but the call it came of is not on record yet). Bulk changes and
 /// the system's own do not come through here. The history entry of a change with no call says so
 /// (`no_call`), so My numbers does not count it.
 ///
 /// An open no-answer status (No response) on a lead someone has qualified (DC, CB, MB, FP...) is
 /// an unanswered call and nothing more (sdr #1, round 3): the status stays, as the No answer form keeps it, so the lead
-/// never drops to NR, parks and goes to another rep. "Later today" (`req.later_today`, a CB) gets
-/// its day and time from the server's own rule on either path (sdr #5). Either way, an untouched
+/// never drops to NR, parks and goes to another rep. A closed lead (NI, NNF, Lost...) set to No
+/// response reopens at NR, as before round 3 (round 4, 1.4). "Later today" (`req.later_today`, a
+/// CB) gets its day and time from the server's own rule on either path (sdr #5). Either way, an untouched
 /// lead with only office lines then closes as NNF ([`numbers::settle`]): true when it did.
 pub async fn status_by_hand(
     conn: &mut PgConnection,
@@ -199,9 +203,13 @@ pub async fn status_by_hand(
     .await?;
     let called = last_call.is_some();
     // An open no-answer status (No response; Not contactable where it is open) on a qualified
-    // lead: the miss is recorded (unless a call is on record already), and the status stays.
+    // lead: the miss is recorded (unless a call is on record already), and the status stays. A
+    // closed lead is not qualified: it goes on and reopens (round 4, 1.4).
     if !connected
         && !counts_tries(&current)
+        && people::status_def(conn, &current)
+            .await?
+            .is_none_or(|d| d.lane != Lane::Closed)
         && people::status_def(conn, &req.code)
             .await?
             .is_some_and(|d| d.lane != Lane::Closed)
@@ -222,8 +230,9 @@ pub async fn status_by_hand(
         }
         return Ok(false);
     }
-    // NR again after NR is another unanswered try; CB again after CB only moves the date. MS
-    // logged just after this rep booked the meeting (the booking set MS) is the call it came of.
+    // NR again after NR is another unanswered try; CB again after CB only moves the date, unless
+    // it is saved with Log outcome (round 4, 1.3). MS logged just after this rep booked the
+    // meeting (the booking set MS) is the call it came of.
     let booked_now = current == req.code
         && connected
         && sqlx::query_scalar::<_, bool>(
@@ -235,7 +244,7 @@ pub async fn status_by_hand(
         .bind(since)
         .fetch_one(&mut *conn)
         .await?;
-    let new_outcome = current != req.code || !connected || booked_now;
+    let new_outcome = current != req.code || !connected || booked_now || req.log_outcome;
     if new_outcome
         && !called
         && let Some(number) = call_number(conn, person).await?
@@ -309,7 +318,8 @@ pub async fn status_by_hand(
 /// (D11, the owner, 23 Dec: at most one counted try per lead per half-day). The half-day is the
 /// lead's, as for its tries (`day::record_attempt`), so the two never disagree (data #2, sdr #11).
 /// Every count of dials reads `counted`. `at` is when the call was made (Change outcome can turn
-/// an earlier call into a miss: data #7, round 3).
+/// an earlier call into a miss: data #7, round 3). Only a call logged by hand is uncounted: a call
+/// made through the portal always counts (round 4, 1.5).
 pub(super) async fn uncount_repeat(
     conn: &mut PgConnection,
     actor: UserId,
@@ -324,7 +334,8 @@ pub(super) async fn uncount_repeat(
             .await?;
     let since = half_day_start(at, zone_or_default(zone.as_deref(), country.as_deref()));
     sqlx::query(
-        "update app.sales_calls set counted = false where id = $1 and exists ( \
+        "update app.sales_calls set counted = false where id = $1 and source = 'phone' \
+           and exists ( \
            select 1 from app.sales_calls e where e.person_id = $2 and e.rep_id = $3 \
              and e.id <> $1 and e.direction = 'out' and e.counted \
              and e.result is distinct from 'answered' and e.started_at >= $4 \
@@ -337,6 +348,39 @@ pub(super) async fn uncount_repeat(
     .bind(at)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// A plain miss on a lead nobody has reached, on or after the day of its call-back: that call was
+/// the call-back, so the day is dropped and the retry rule takes over (round 4, 1.1). `before` is
+/// the lead before the call, `at` when the call was made (the lead's today is judged by it).
+pub(super) async fn spend_due_call_back(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    before: &Before,
+    connected: bool,
+    req: &mut SetStatus,
+    at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if connected || !counts_tries(&before.status) || before.follow_up_on.is_none() {
+        return Ok(());
+    }
+    let (zone, country): (Option<String>, Option<String>) =
+        sqlx::query_as("select time_zone, country::text from app.sales_people where id = $1")
+            .bind(person.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    let today = local_day(at, zone_or_default(zone.as_deref(), country.as_deref()));
+    if spent_call_back(
+        &before.status,
+        connected,
+        req,
+        before.follow_up_on,
+        before.follow_up_action.as_deref(),
+        today,
+    ) {
+        req.keep_next_action = Some(false);
+    }
     Ok(())
 }
 
@@ -383,6 +427,20 @@ pub async fn wrap_up(
     {
         plan.status = Some(kept);
     }
+    // "Call back on…" after a miss on a lead someone has qualified: only the next action is set;
+    // the status, its meeting and the meeting's reminders stay (round 4, 1.2).
+    let next_only = match &plan.status {
+        Some(s) if !w.connected => people::status_def(conn, &current)
+            .await?
+            .and_then(|d| missed_next_action(&d, false, s)),
+        _ => None,
+    };
+    // A plain miss on the day of the call-back spends it (round 4, 1.1).
+    if let Some(req) = plan.status.as_mut()
+        && let Some(before) = &snapshot
+    {
+        spend_due_call_back(conn, person, before, w.connected, req, now).await?;
+    }
     // "Later today": a call-back a few hours on, on the clock of the rep whose Today it lands on.
     if plan.later_today
         && let Some(cb) = plan.status.as_mut()
@@ -414,7 +472,9 @@ pub async fn wrap_up(
 
     // Validate the status before anything is written.
     let mut status_write = None;
-    if let Some(req) = &plan.status {
+    if let Some(sw) = next_only {
+        status_write = Some(sw);
+    } else if let Some(req) = &plan.status {
         plain_change(&current, &req.code)?;
         let def = people::status_def(conn, &req.code)
             .await?
@@ -521,6 +581,7 @@ pub async fn wrap_up(
             dated: status_write
                 .as_ref()
                 .is_some_and(|s| s.follow_up_on.is_some()),
+            at: now,
         },
         now,
     )

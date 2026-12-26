@@ -468,3 +468,42 @@ async fn a_changed_close_no_longer_counts_as_lost(pool: PgPool) {
         .unwrap();
     assert!(data["lost_reason"].is_null(), "{data}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_miss_changed_to_call_back_on_a_qualified_lead_keeps_its_status(pool: PgPool) {
+    // Round 4, 1.2: a miss never changes a qualified lead's status, through Change outcome too.
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Test Co",
+        "Qualified Lead",
+        "DC",
+        "+919876501234",
+    )
+    .await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    let id = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (st, b) = edit(
+        &h,
+        w.rep_a,
+        &id,
+        json!({ "status": { "code": "CB", "follow_up_on": "2030-01-10" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(
+        lead(&h, p).await,
+        ("DC".to_string(), 0, Some("2030-01-10".to_string()), 1)
+    );
+}
