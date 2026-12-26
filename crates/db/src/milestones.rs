@@ -1324,6 +1324,14 @@ pub async fn set_assignees_consented(
         .bind(id.as_uuid())
         .fetch_all(&mut *conn)
         .await?;
+        // Only the project's Lead takes a colleague off (B16): for anyone else a colleague stays
+        // on as they are, so only the caller's own access can end and only they are named.
+        let ending: Vec<Uuid> =
+            if crate::project_people::caller_leads(conn, found.project_id).await? {
+                ending
+            } else {
+                ending.into_iter().filter(|u| *u == by.as_uuid()).collect()
+            };
         if !ending.is_empty() {
             return Ok(AssignOutcome::AccessEnds(
                 ending.into_iter().map(UserId).collect(),

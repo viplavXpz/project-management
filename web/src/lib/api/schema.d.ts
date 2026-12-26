@@ -5832,7 +5832,7 @@ export interface components {
             away_today: boolean;
             /**
              * Format: int64
-             * @description Different people called today.
+             * @description Different people called today (words only: "12 people called").
              */
             called_today: number;
             /** Format: int64 */
@@ -5840,6 +5840,8 @@ export interface components {
             /**
              * Format: int64
              * @description Calls made today (a miss logged by hand again in the same half-day is not counted, D11).
+             *     The target is a number of calls, so the Called meter, "Behind on calls" and the expected
+             *     count go by these, as Today and My numbers do (round 6, 2.2).
              */
             dials_today: number;
             /**
@@ -5850,8 +5852,8 @@ export interface components {
             dials_via_portal_today: number;
             /**
              * Format: int32
-             * @description How many different people they should have called by now: the target scaled by the
-             *     share of their working hours gone. Null on a day off or away.
+             * @description How many calls they should have made by now: the target scaled by the share of their
+             *     working hours gone. Null on a day off or away.
              */
             expected_called_by_now?: number | null;
             flags: components["schemas"]["RepFlag"][];
@@ -12228,7 +12230,11 @@ export interface components {
              * @description Today in the rep's zone.
              */
             today: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Calls counted today (D11), against `target`: the team board's `dials_today` and Today's
+             *     meter count the same (round 6, 2.2).
+             */
             today_calls: number;
         };
         RepPeriod: {
@@ -13919,7 +13925,7 @@ export interface components {
         TodayCount: {
             /**
              * Format: int64
-             * @description Different people the caller called in their day (Today's `called_today`).
+             * @description Counted calls the caller made in their day (Today's `dials_today`), the same number as the meter.
              */
             called: number;
             /**
@@ -14047,9 +14053,16 @@ export interface components {
             /**
              * Format: int64
              * @description Different people the rep had a call with today (the rep's day; outgoing or incoming,
-             *     the same calls `done_today` lists), for the "18 of 50 called" header.
+             *     the same calls `done_today` lists): words only, beside the meter.
              */
             called_today: number;
+            /**
+             * Format: int64
+             * @description Calls counted today (outgoing; a miss logged by hand again in the same half-day is not,
+             *     D11): the header's "Goal: 50 calls · 18 called" and its meter, the same number as the team
+             *     board's `dials_today` and My numbers' `today_calls` (round 6, 2.2).
+             */
+            dials_today: number;
             /**
              * @description The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
              *     up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
@@ -14534,6 +14547,11 @@ export interface components {
             error?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description A failed send Meta did not answer for (a timeout, a 5xx): it may have gone, so Retry asks
+             *     before sending a second copy (round 6, 4.8).
+             */
+            may_have_gone: boolean;
             media?: null | components["schemas"]["WaMedia"];
             /** Format: uuid */
             sent_by?: string | null;
@@ -25273,7 +25291,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read */
+            /** @description unsupported_file | file_too_large | too_many_rows | too_many_columns | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read */
             422: {
                 headers: {
                     [name: string]: unknown;

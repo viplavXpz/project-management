@@ -13501,7 +13501,7 @@
             "description": "apollo_not_set_up"
           },
           "422": {
-            "description": "unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read"
+            "description": "unsupported_file | file_too_large | too_many_rows | too_many_columns | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read"
           }
         },
         "security": [
@@ -19974,7 +19974,7 @@
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people called today."
+            "description": "Different people called today (words only: \"12 people called\")."
           },
           "dials_by_hand_today": {
             "type": "integer",
@@ -19983,7 +19983,7 @@
           "dials_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Calls made today (a miss logged by hand again in the same half-day is not counted, D11)."
+            "description": "Calls made today (a miss logged by hand again in the same half-day is not counted, D11).\nThe target is a number of calls, so the Called meter, \"Behind on calls\" and the expected\ncount go by these, as Today and My numbers do (round 6, 2.2)."
           },
           "dials_via_portal_today": {
             "type": "integer",
@@ -19996,7 +19996,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many different people they should have called by now: the target scaled by the\nshare of their working hours gone. Null on a day off or away.",
+            "description": "How many calls they should have made by now: the target scaled by the share of their\nworking hours gone. Null on a day off or away.",
             "minimum": 0
           },
           "flags": {
@@ -38286,7 +38286,8 @@
           },
           "today_calls": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Calls counted today (D11), against `target`: the team board's `dials_today` and Today's\nmeter count the same (round 6, 2.2)."
           }
         }
       },
@@ -43040,7 +43041,7 @@
           "called": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people the caller called in their day (Today's `called_today`)."
+            "description": "Counted calls the caller made in their day (Today's `dials_today`), the same number as the meter."
           },
           "due": {
             "type": "integer",
@@ -43382,6 +43383,7 @@
           "rep_id",
           "rep_name",
           "called_today",
+          "dials_today",
           "target",
           "time_zone",
           "sections",
@@ -43392,7 +43394,12 @@
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people the rep had a call with today (the rep's day; outgoing or incoming,\nthe same calls `done_today` lists), for the \"18 of 50 called\" header."
+            "description": "Different people the rep had a call with today (the rep's day; outgoing or incoming,\nthe same calls `done_today` lists): words only, beside the meter."
+          },
+          "dials_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls counted today (outgoing; a miss logged by hand again in the same half-day is not,\nD11): the header's \"Goal: 50 calls · 18 called\" and its meter, the same number as the team\nboard's `dials_today` and My numbers' `today_calls` (round 6, 2.2)."
           },
           "done_today": {
             "type": "array",
@@ -44677,6 +44684,7 @@
           "direction",
           "body",
           "status",
+          "may_have_gone",
           "at"
         ],
         "properties": {
@@ -44701,6 +44709,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "may_have_gone": {
+            "type": "boolean",
+            "description": "A failed send Meta did not answer for (a timeout, a 5xx): it may have gone, so Retry asks\nbefore sending a second copy (round 6, 4.8)."
           },
           "media": {
             "oneOf": [

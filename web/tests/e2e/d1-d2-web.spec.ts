@@ -36,10 +36,10 @@ test('an_artist_on_a_colleagues_project_sees_no_leads_buttons', async ({ page })
 
 	await page.goto(`/projects/${project}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	const settings = page.getByTestId('project-settings');
-	// The project's details and who shares are the Lead's (B16).
-	await expect(settings.locator('[data-setting="round_limit"]')).toHaveAttribute('data-editable', 'false');
-	await expect(settings.locator('[data-setting="share_by"]')).toHaveAttribute('data-editable', 'false');
+	// The project's details, who shares and the watermark are the Lead's (B16, B19): with nothing in
+	// Settings he may change, the overview shows no Settings at all.
+	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(page.getByTestId('project-settings')).toHaveCount(0);
 	const patch = await page.request.patch(`/api/projects/${project}`, { data: { round_limit: 3 } });
 	expect(patch.status()).toBe(404);
 

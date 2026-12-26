@@ -690,7 +690,10 @@ pub async fn leads_project(
 /// manages people. An artist on a colleague's project, who may assign its tasks, may not. The
 /// database asks the same (`app.current_user_leads_project`, migration 0145), for a removal by
 /// direct write and inside `app.release_or_keep_unassigned` (audit 23 Dec, round 6, 6.1).
-async fn caller_leads(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
+pub(crate) async fn caller_leads(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("select app.current_user_leads_project($1)")
         .bind(project.as_uuid())
         .fetch_one(conn)

@@ -964,7 +964,8 @@ async fn only_the_lead_takes_a_colleague_off_by_moving_their_last_work(pool: PgP
             light.as_uuid()
         ),
         &w.omar_s,
-        Some(json!({ "user_ids": [], "accept_access_ends": true })),
+        // Not asked first: Erin keeps her access, so there is nobody to name in `409 access_ends`.
+        Some(json!({ "user_ids": [] })),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
