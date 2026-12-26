@@ -109,7 +109,7 @@ export function needsMarketConfirm(rep: MarketRep | null | undefined, leadMarket
 	return rep.market ? rep.market !== leadMarket : noMarketYet(rep);
 }
 
-/** "This lead is International. Give it to Simran (India)?", "… Give it to Mo (no market yet)?"
+/** "This lead is International. Give it to Asha (India)?", "… Give it to Mo (no market yet)?"
  *  (the server's words for many). */
 export function otherMarketQuestion(rep: MarketRep, leadMarket: Market): string {
 	return `This lead is ${marketLabel(leadMarket)}. Give it to ${rep.name} (${rep.market ? marketLabel(rep.market) : 'no market yet'})?`;
