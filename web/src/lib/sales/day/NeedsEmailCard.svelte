@@ -20,6 +20,8 @@
 	 *   23 Dec: lifted over the card they stood mid-page), and the page keeps its height free at its
 	 *   foot (`--needs-email-space`), so the last row's buttons scroll clear of it; a table fitted to
 	 *   the window ends above it.
+	 * - On a lead's page it starts as the pill too (round 7, 6.8: the one line lay over the page's
+	 *   Activity box and buttons at rest); "1 needs an email" there opens it as anywhere.
 	 * - On a phone it starts as the pill (UI audit, 23 Dec: the one line lay over a row and its Call
 	 *   all the time), and the open list is the kit's Dialog (a bottom sheet there): the focus stays
 	 *   in it, Escape and Back close it and the focus goes back to Show (UX round 2, no. 2). The
@@ -68,6 +70,8 @@
 
 	const path = $derived(page.url.pathname);
 	const here = $derived(onSalesPage(path));
+	/** A lead's own page (`/sales/people/<id>`), where it starts folded. */
+	const leadPage = $derived(/^\/sales\/people\/[^/]+$/.test(path));
 	const day = $derived(repZone.today(new Date(clock)));
 	const shown = $derived(here && list.total > 0);
 
@@ -144,7 +148,7 @@
 		seen = { day, zone, path };
 		// Each page and day starts afresh (a pill on a phone, else the one line) unless a choice was
 		// made on this very page; what it starts as is kept, so a fold elsewhere is forgotten.
-		const m = readMode(day, path, startMode(phone));
+		const m = readMode(day, path, startMode(phone || leadPage));
 		mode = m;
 		keepMode(m, day, path);
 	});

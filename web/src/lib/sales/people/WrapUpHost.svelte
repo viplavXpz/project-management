@@ -8,11 +8,18 @@
 	 * tab is reloaded. Anywhere else (a typed address, a new tab, another device) a banner says
 	 * "Your call to Meena Iyer is not logged yet. Log it now." and the page stays where it is.
 	 * State lives in `wrapUp`.
+	 *
+	 * Round 7 (6.2, 6.3): the banner is not drawn while a dialog or sheet is open (it stood on the
+	 * phone's outcome sheet), nor where the page says it itself (the lead page's "Wrap up the last
+	 * call first", or its open outcome card: `html[data-wrapup-quiet]`). While a table's bulk bar is
+	 * up on a phone it folds into a one-line "Log call" chip in the bar's top row, so the list keeps
+	 * its rows.
 	 */
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { bulkBarUp } from '$lib/ui/table/BulkBar.svelte';
 	import { wrapUp } from '../wrapup.svelte';
 	import { firstName } from './brief';
 	import { restoreTarget } from './outcome';
@@ -22,6 +29,10 @@
 	const idOf = (p: { personId: string; callId?: string; key?: string }) => `${p.personId}:${p.callId ?? p.key ?? ''}`;
 
 	let ready = $state(false);
+	/** A dialog or sheet is open, or the page says it itself (attributes on `<html>`). */
+	let dialog = $state(false);
+	let quiet = $state(false);
+	let phone = $state(false);
 	let restored = '';
 	let reloaded = false;
 
@@ -54,7 +65,23 @@
 			reloaded = false;
 		}
 		ready = true;
-		return () => wrapUp.remember(null, '');
+		const root = document.documentElement;
+		const read = () => {
+			dialog = root.hasAttribute('data-dialog-open');
+			quiet = root.hasAttribute('data-wrapup-quiet');
+		};
+		read();
+		const flags = new MutationObserver(read);
+		flags.observe(root, { attributes: true, attributeFilter: ['data-dialog-open', 'data-wrapup-quiet'] });
+		const q = window.matchMedia('(max-width: 767px)');
+		const setPhone = () => (phone = q.matches);
+		setPhone();
+		q.addEventListener('change', setPhone);
+		return () => {
+			flags.disconnect();
+			q.removeEventListener('change', setPhone);
+			wrapUp.remember(null, '');
+		};
 	});
 
 	// Each waiting outcome is handled once per page load: a call started here marks this tab; a
@@ -101,13 +128,29 @@
 	const shown = $derived(
 		ready &&
 			pending !== null &&
+			!quiet &&
 			!page.url.pathname.startsWith(leadHref) &&
 			!page.url.pathname.startsWith('/sales/today') &&
 			!page.url.pathname.startsWith('/sign-in')
 	);
+	/** Folded into the phone's bulk bar (its top row has a place for it, `#bulk-chip-slot`). */
+	const chip = $derived(shown && phone && bulkBarUp.phone > 0);
+	/** Moves the chip into the bulk bar's slot; it goes with the bar, or by itself. */
+	function intoBar(node: HTMLElement) {
+		document.getElementById('bulk-chip-slot')?.append(node);
+		return { destroy: () => node.remove() };
+	}
 </script>
 
-{#if shown && pending}
+{#if chip && pending}
+	<a
+		class="chip"
+		href={leadHref}
+		use:intoBar
+		aria-label={pending.name ? `Log call to ${pending.name}: not logged yet` : 'Log call: a call is not logged yet'}
+		data-testid="wrapup-chip">Log call</a
+	>
+{:else if shown && pending && !dialog}
 	<!-- A phone gets the short words on one 44 px line, Log it at the right (round 5, 8.12: three
 	     lines, 94 px, above the bulk bar and the bottom menu). -->
 	<p class="waiting" role="status" use:room data-testid="wrapup-banner">
@@ -155,6 +198,17 @@
 	}
 	.narrow {
 		display: none;
+	}
+	/* In the bulk bar's top row, between the count and "Select all": one line, cut before it wraps. */
+	.chip {
+		min-width: 0;
+		max-width: 100%;
+		min-height: var(--hit);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		display: block;
+		line-height: var(--hit);
 	}
 	@media (max-width: 767px) {
 		.waiting {

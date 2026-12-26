@@ -25,7 +25,7 @@
 	import { clearToasts, toast } from '$lib/ui/toast.svelte';
 	import { flagKeyboard } from '$lib/ui/keyboard';
 	import type { MenuEntry } from '$lib/ui/types';
-	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
+	import { WRAP_UP_FIRST, callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import PhoneOffline from '$lib/sales/calls/PhoneOffline.svelte';
 	import { callBeside, callHead } from '$lib/sales/calls/space';
@@ -392,6 +392,34 @@
 		}
 		formWasOpen = open;
 	});
+	// The one-column layout (`.cols` under the container query, the lead at 1000 px or less: 1280 x
+	// 720 with the menu open). There the outcome card stands above the brief while it is open, so its
+	// choices and Save are on the first screen (round 7, 6.1: it opened under the brief, below the
+	// fold); beside the brief it stays at the top of Activity.
+	let leadWidth = $state(0);
+	const above = $derived(formOpen && !narrow && leadWidth > 0 && leadWidth <= 1000);
+	// Opened with the page scrolled away from it: brought into view, its top first.
+	$effect(() => {
+		if (!above) return;
+		void tick().then(() => {
+			const card = document.querySelector<HTMLElement>('[data-testid="lead-page"] .outcome');
+			if (!card) return;
+			const r = card.getBoundingClientRect();
+			const clear = parseFloat(getComputedStyle(card).scrollMarginTop) || 0;
+			if (r.top < clear - 1 || r.bottom > window.innerHeight + 1) card.scrollIntoView({ block: 'start' });
+		});
+	});
+
+	// The app's "call not logged yet" banner keeps quiet here while this page says it itself ("Wrap up
+	// the last call first · Open Vikram") or the outcome card is open (round 7, 6.2: it said the same
+	// thing twice, over the card's foot).
+	$effect(() => {
+		if (callReason !== WRAP_UP_FIRST && !(formOpen && !narrow)) return;
+		const root = document.documentElement;
+		root.setAttribute('data-wrapup-quiet', '');
+		return () => root.removeAttribute('data-wrapup-quiet');
+	});
+
 	/** The outcome card fits the window from where it stands at rest (1366 x 768 with Save in view):
 	 *  its middle scrolls if it must. Its size never follows the page's scroll (23 Dec): sized from
 	 *  its own on-screen top, a resize changed the page's height, the browser clamped the scroll,
@@ -489,7 +517,17 @@
 	// name, never joined to the place ("Lahore · India" read as if Lahore were in India, 23 Dec).
 	const place = $derived(placeText(person.location));
 	const market = $derived(marketTag(person.market));
-	const metaTail = $derived([place, canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	// A person's name at the end of a part is never broken across lines (round 7, 6.10: "Handed over
+	// by Ravi" / "Rep" on a phone); `name` is that end.
+	const metaTail = $derived.by(() => {
+		const sdr = sdrText(person);
+		const by = person.sdr_name ?? '';
+		return [
+			{ text: place, name: '' },
+			canSeeAll ? { text: 'SDR: ', name: ownerText(person) } : { text: '', name: '' },
+			sdr && by && sdr.endsWith(by) ? { text: sdr.slice(0, sdr.length - by.length), name: by } : { text: sdr, name: '' }
+		].filter((m) => m.text || m.name);
+	});
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -535,6 +573,9 @@
 	/>
 {/snippet}
 
+<!-- Activity with the card drawn above the brief: nothing at its top, its note box folded as with the card. -->
+{#snippet cardAbove()}{/snippet}
+
 {#snippet outcomeCard()}
 	<!-- One card for the call (CRM feedback, 14 Dec): the result, the outcome, the next action and
 	     the note. R44: a floating call card stands beside it, never over its choices or Save. -->
@@ -553,7 +594,7 @@
 	<div class="crumb"><BackLink parent={{ label: 'Leads', href: '/sales/people' }} /></div>
 {/if}
 
-<div class="lead" class:queued data-testid="lead-page">
+<div class="lead" class:queued bind:clientWidth={leadWidth} data-testid="lead-page">
 	<header class="hd">
 		<div class="who">
 			<div class="title">
@@ -568,7 +609,9 @@
 				{:else if person.company_name}
 					<span>{person.company_name}</span>
 				{/if}
-				{#each metaTail as m (m)}<span data-testid={m === place ? 'lead-place' : undefined}>{m}</span>{/each}
+				{#each metaTail as m (m.text + m.name)}<span data-testid={m.text === place && !m.name ? 'lead-place' : undefined}
+						>{m.text}{#if m.name}<span class="nm">{m.name}</span>{/if}</span
+					>{/each}
 			</p>
 		</div>
 		<!-- The number and the buttons go together: beside the name while it has room, else on a row
@@ -667,6 +710,7 @@
 	{/if}
 
 	<div class="cols">
+		{#if above}{@render outcomeCard()}{/if}
 		{#if !narrow || phoneTab === 'brief'}
 			<LeadBrief
 				{person}
@@ -695,7 +739,7 @@
 				{waOff}
 				{emailOff}
 				calls={filterCalls}
-				outcome={formOpen && !narrow ? outcomeCard : undefined}
+				outcome={formOpen && !narrow ? (above ? cardAbove : outcomeCard) : undefined}
 				onchanged={reload}
 				onchange={(i) => (changing = i)}
 				onactiondone={() => setNext('What next?')}
@@ -884,6 +928,9 @@
 		color: var(--text-2);
 		font-weight: 400;
 	}
+	.nm {
+		white-space: nowrap;
+	}
 	.meta a {
 		font-weight: 600;
 		text-decoration: none;
@@ -1045,6 +1092,8 @@
 		z-index: 1;
 		min-width: 0;
 		margin-bottom: var(--space-2);
+		/* Brought into view clear of the top bar (above the brief, round 7). */
+		scroll-margin-top: calc(var(--top, 0px) + var(--space-3));
 		/* Its height (OutcomeForm's `.form`): the window below where it is sized from
 		   (`--outcome-top`, fitToWindow), above what stands at the window's foot. */
 		--outcome-max: max(320px, calc(100dvh - var(--outcome-top, 0px) - 16px - var(--page-bottom, 0px)));
