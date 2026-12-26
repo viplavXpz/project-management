@@ -359,6 +359,10 @@ test('round 7 (6.3): on a phone the bulk bar takes the banner into its top row a
 test('round 7 (6.8): on a lead page the email reminder starts folded; elsewhere it stands as its one line', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await signInAs(page, f.rep_a.email);
+	// A call-back with no email (the fixture's leads have none): the card has one lead to list.
+	const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 2 * 86_400_000));
+	const set = await page.request.post(`/api/sales/people/${mineAt(0).id}/status`, { data: { code: 'CB', follow_up_on: tomorrow } });
+	expect(set.ok(), await set.text()).toBeTruthy();
 	await page.goto('/sales/people');
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');

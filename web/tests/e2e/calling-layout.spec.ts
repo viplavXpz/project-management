@@ -710,14 +710,17 @@ for (const size of [
 		await page.goto(`/sales/people/${mine.id}`);
 		await hydrated(page);
 		const head = page.locator('[data-testid="lead-page"] > header');
-		const call = page.getByTestId('call-main');
-		const before = { head: (await head.boundingBox())!.height, call: (await call.boundingBox())!.x };
+		const before = { head: (await head.boundingBox())!.height };
+		// In the page, not the window (the open card may be scrolled into view).
+		const callAt = async () => (await page.getByTestId('call-main').boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+		const callY = await callAt();
 		await page.getByTestId('log-outcome').click();
 		const form = page.getByTestId('outcome-form');
 		await expect(form).toBeVisible();
 		await expect(page.getByTestId('log-outcome')).toHaveCount(0);
 		expect(Math.abs((await head.boundingBox())!.height - before.head), 'open').toBeLessThan(1);
-		expect(Math.abs((await call.boundingBox())!.x - before.call), 'Call keeps its place').toBeLessThan(1);
+		// Call stays on the name's row: the kept room is Log outcome's own width.
+		expect(Math.abs((await callAt()) - callY), 'Call on its row').toBeLessThan(1);
 		await form.getByTestId('outcome-close').first().click();
 		await expect(form).toHaveCount(0);
 		await expect(page.getByTestId('log-outcome')).toBeVisible();
