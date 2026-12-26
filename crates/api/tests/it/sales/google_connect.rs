@@ -646,10 +646,13 @@ async fn a_lost_connection_raises_an_admin_alert(pool: PgPool) {
 
 /// Round 4 (6.2): one message Gmail keeps refusing (a 5xx every time) stops the check four times,
 /// then the fifth skips it as unreadable (its trace for a lead's reply, the Admin alert) and the
-/// rep's later mail is read. The stuck message is forgotten afterwards.
+/// rep's later mail is read. Round 5 (3.1): only once the first stop is two hours old; five
+/// stops in a few minutes skip nothing. The stuck message is forgotten afterwards.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_message_gmail_keeps_refusing_is_skipped_after_five_checks(pool: PgPool) {
-    use api::sales_jobs::google::{STUCK_AFTER_CHECKS, UNREADABLE_PREVIEW, check_rep};
+    use api::sales_jobs::google::{
+        STUCK_AFTER_CHECKS, STUCK_AFTER_MINUTES, UNREADABLE_PREVIEW, check_rep,
+    };
     use providers::gmail::MailError;
     let g = g_harness(pool).await;
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
@@ -680,6 +683,10 @@ async fn a_message_gmail_keeps_refusing_is_skipped_after_five_checks(pool: PgPoo
                 .contains(&"Email reply: After".to_string())
         );
     }
+    // The fifth stop within minutes of the first: an outage, not a message to skip yet.
+    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    g.h.clock
+        .set(g.h.clock.now() + chrono::Duration::minutes(STUCK_AFTER_MINUTES));
     let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     assert_eq!((done.kept, done.refused), (1, 1), "{done:?}");
     let lines = summaries(&g, anita).await;
@@ -858,4 +865,137 @@ async fn an_automatic_reply_is_kept_but_raises_no_reply(pool: PgPool) {
         .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Re: Films", "t-o"));
     check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     assert!(waiting().await);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 5, area 3: a 401 refreshes once and asks again; a refresh Google cannot answer.
+// ---------------------------------------------------------------------------------------------
+
+/// Round 5 (3.7): Gmail refusing a send with a `401` (an access token Google dropped before its
+/// time) refreshes the token once and sends: the mail goes once and the connection stays
+/// connected.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_401_on_send_refreshes_once_and_sends(pool: PgPool) {
+    use providers::gmail::MailError;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, RAVI).await;
+    g.mail.refuse_next_send(MailError::Unauthorized);
+    let res = g
+        .req(
+            Method::POST,
+            &format!("/api/sales/email/{anita}/send"),
+            &s,
+            None,
+            Some(serde_json::json!({ "subject": "Films", "body": "Hi Anita" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(g.mail.sent().len(), 1);
+    assert_eq!(g.oauth.refreshes(), 1);
+    assert_eq!(connection_state(&g).await, "connected");
+    // Refused even with the new token: nothing goes, and the connection is not marked.
+    g.mail.revoke_access(RAVI);
+    let res = g
+        .req(
+            Method::POST,
+            &format!("/api/sales/email/{anita}/send"),
+            &s,
+            None,
+            Some(serde_json::json!({ "subject": "Films 2", "body": "Hi again" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(g.mail.sent().len(), 1);
+    assert_eq!(connection_state(&g).await, "connected");
+    // Google refusing the refresh itself marks it.
+    g.oauth.kill_grant(RAVI);
+    let res = g
+        .req(
+            Method::POST,
+            &format!("/api/sales/email/{anita}/send"),
+            &s,
+            None,
+            Some(serde_json::json!({ "subject": "Films 3", "body": "Hi" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await["code"], "needs_reconnect");
+    assert_eq!(connection_state(&g).await, "needs_reconnect");
+}
+
+/// The fake OAuth client, with a refresh that can be made to fail as an outage would (a 503).
+struct FlakyOAuth {
+    inner: Arc<FakeGoogleOAuth>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl providers::google_oauth::GoogleOAuth for FlakyOAuth {
+    fn consent_url(&self, state: &str, login_hint: &str, redirect: &str) -> String {
+        self.inner.consent_url(state, login_hint, redirect)
+    }
+    async fn exchange(
+        &self,
+        code: &str,
+        redirect: &str,
+    ) -> Result<providers::google_oauth::Tokens, providers::google_oauth::OAuthError> {
+        self.inner.exchange(code, redirect).await
+    }
+    async fn refresh(
+        &self,
+        refresh_token: &str,
+    ) -> Result<providers::google_oauth::Tokens, providers::google_oauth::OAuthError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(providers::google_oauth::OAuthError::Unavailable(
+                "status 503".into(),
+            ));
+        }
+        self.inner.refresh(refresh_token).await
+    }
+    async fn revoke(&self, token: &str) -> Result<(), providers::google_oauth::OAuthError> {
+        self.inner.revoke(token).await
+    }
+}
+
+/// Round 5 (3.9): Google's token service answering a refresh with a 503 leaves the connection
+/// connected, raises no alert, and the next check (once Google answers) reads the mail.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refresh_google_cannot_answer_leaves_the_connection_connected(pool: PgPool) {
+    use api::sales_jobs::google::check_rep;
+    let mut g = g_harness(pool).await;
+    let flaky = Arc::new(FlakyOAuth {
+        inner: g.oauth.clone(),
+        down: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut deps = (*g.h.state.sales).clone();
+    deps.google.oauth = Some(flaky.clone());
+    g.h.state.sales = Arc::new(deps);
+    g.h.app = api::build_app(g.h.state.clone());
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Re: Films", "t-r"));
+    // The token is out of date, and Google cannot refresh it just now.
+    flaky.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    g.h.clock
+        .set(g.h.clock.now() + chrono::Duration::seconds(3600));
+    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    assert_eq!(connection_state(&g).await, "connected");
+    assert_eq!(
+        g.count("select count(*) from app.notify_outbox where source = 'alert'")
+            .await,
+        0
+    );
+    assert!(
+        !summaries(&g, anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
+    // Google answers again: the next check reads the reply.
+    flaky.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert_eq!(connection_state(&g).await, "connected");
 }

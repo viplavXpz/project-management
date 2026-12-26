@@ -1450,10 +1450,15 @@ async fn a_failed_press_never_takes_back_a_booking_another_press_took_up(pool: P
     let later =
         json!({ "person_id": anita, "at": at() + chrono::Duration::hours(1), "minutes": 30 });
     let first_done = AtomicBool::new(false);
+    // Every spin is bounded, so a regression fails the test instead of hanging the suite.
     let wait_for = async |held: u32| {
-        while g.cal.held_creates() < held {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while g.cal.held_creates() < held {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the press reached Google in time");
     };
     let first = async {
         let out = g.book(&s, body.clone()).await;
@@ -1476,9 +1481,13 @@ async fn a_failed_press_never_takes_back_a_booking_another_press_took_up(pool: P
             wait_for(2).await;
             g.cal.refuse_next(429, "rateLimitExceeded");
             gate1.notify_one();
-            while !first_done.load(Ordering::SeqCst) {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !first_done.load(Ordering::SeqCst) {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the first press answered in time");
             gate2.notify_one();
         };
         let (out, ()) = tokio::join!(g.book(&s, later.clone()), driver);
@@ -1521,4 +1530,67 @@ async fn booking_again_at_a_new_time_updates_the_invitation_once(pool: PgPool) {
     assert_eq!(e.updates_sent, 2, "the new time went to the guests");
     assert_eq!(e.event.start, later);
     assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(later)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 5, area 3: Calendar's daily limit; a 401 refreshes once and books.
+// ---------------------------------------------------------------------------------------------
+
+/// Round 5 (3.8): Calendar's daily or usage limit is its own refusal ("try again tomorrow"),
+/// never "busy, try again in a few minutes"; nothing is left behind, and an Admin is told once.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_calendar_daily_limit_is_its_own_refusal_and_tells_an_admin(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    for (status, reason) in [
+        (403, "dailyLimitExceeded"),
+        (403, "quotaExceeded"),
+        (429, "quotaExceeded"),
+    ] {
+        g.cal.refuse_next(status, reason);
+        let (code, body) = g
+            .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+            .await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["error"], "calendar_limit", "{reason}");
+        assert_eq!(g.count("select count(*) from app.sales_meetings").await, 0);
+    }
+    assert!(g.cal.events().is_empty());
+    assert_eq!(g.person_row(anita).await, ("UNKNOWN".to_string(), None));
+    assert_eq!(
+        g.count(
+            "select count(*) from app.notify_outbox where source = 'alert' \
+             and data ->> 'dedupe_key' = 'calendar_limit'"
+        )
+        .await,
+        1,
+        "one alert, not one a press"
+    );
+    // Then it books.
+    let (code, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+}
+
+/// Round 5 (3.7): Calendar refusing a booking with a `401` refreshes the token once and books
+/// (our own event id keeps it to one event); the connection stays connected.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_401_on_book_refreshes_once_and_books(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.refuse_next(401, "authError");
+    let (code, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    assert_eq!(g.oauth.refreshes(), 1);
+    assert_eq!(g.cal.events().len(), 1);
+    let state: String = sqlx::query_scalar("select state from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(state, "connected");
 }

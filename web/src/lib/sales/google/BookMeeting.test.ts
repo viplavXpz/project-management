@@ -68,6 +68,12 @@ describe('Google refuses or does not answer', () => {
 		expect(busy).toBe('Google Calendar is busy right now, so nothing was booked. Try again in a few minutes.');
 		expect(busy).not.toMatch(/Admin/);
 	});
+	it('a_daily_limit_says_tomorrow_not_a_few_minutes', async () => {
+		// Round 5 (3.8): Google's daily or usage limit is not "busy": trying again soon won't help.
+		const limit = await errorText(answer(503, 'calendar_limit'), GOOGLE_REFUSALS);
+		expect(limit).toBe("Google's daily calendar limit is reached, so nothing was booked. Try again tomorrow or ask the sales manager.");
+		expect(limit).not.toMatch(/few minutes/);
+	});
 	it('a_second_press_waits_for_the_first', async () => {
 		// Round 4 (5.3): a press while another is asking Google waits.
 		expect(await errorText(answer(409, 'request_in_progress'), GOOGLE_REFUSALS)).toBe('A booking for this lead is on its way. Wait a moment.');

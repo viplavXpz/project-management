@@ -201,6 +201,21 @@ const RATE_LIMIT_REASONS: [&str; 4] = [
     "quotaExceeded",
 ];
 
+/// Of [`RATE_LIMIT_REASONS`], the project's daily or usage limit: no use trying again in a few
+/// minutes (round 5, 3.8: Calendar said "busy, try again in a few minutes" for a day).
+pub const QUOTA_REASONS: [&str; 2] = ["dailyLimitExceeded", "quotaExceeded"];
+
+/// Google's reasons in an error answer (`error.errors[].reason`, `error.details[0].reason`).
+fn reasons_of(err: &Value) -> Vec<&str> {
+    err.get("errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.get("reason").and_then(Value::as_str))
+        .chain(err.pointer("/details/0/reason").and_then(Value::as_str))
+        .collect()
+}
+
 /// Whether an error answer from Google says "too many requests" (`error.errors[].reason`, or
 /// `error.status` `RESOURCE_EXHAUSTED`).
 pub fn rate_limited(body: &[u8]) -> bool {
@@ -210,16 +225,23 @@ pub fn rate_limited(body: &[u8]) -> bool {
     let Some(err) = v.get("error") else {
         return false;
     };
-    let reasons = err
-        .get("errors")
-        .and_then(Value::as_array)
+    reasons_of(err)
         .into_iter()
-        .flatten()
-        .filter_map(|e| e.get("reason").and_then(Value::as_str));
-    reasons
-        .chain(err.pointer("/details/0/reason").and_then(Value::as_str))
         .any(|r| RATE_LIMIT_REASONS.contains(&r))
         || err.get("status").and_then(Value::as_str) == Some("RESOURCE_EXHAUSTED")
+}
+
+/// Whether an error answer from Google says the project's daily or usage limit is reached
+/// ([`QUOTA_REASONS`]), not a passing rate limit.
+pub fn quota_reached(body: &[u8]) -> bool {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    v.get("error").is_some_and(|err| {
+        reasons_of(err)
+            .into_iter()
+            .any(|r| QUOTA_REASONS.contains(&r))
+    })
 }
 
 #[async_trait]
@@ -952,6 +974,12 @@ struct FakeMailState {
     failing_reads: HashMap<String, (MailError, u32)>,
     /// Every full read asked, by message id.
     reads: Vec<String>,
+    /// The next send is refused with this error, before anything goes (`refuse_next_send`).
+    refuse_next_send: Option<MailError>,
+    /// Reading these messages' headers fails with the error, this many more times.
+    failing_headers: HashMap<String, (MailError, u32)>,
+    /// Every headers read asked, by message id.
+    header_reads: Vec<String>,
 }
 
 /// In-memory mailboxes keyed by address. The token names its mailbox
@@ -1098,12 +1126,33 @@ impl FakeMailbox {
         self.state.lock().unwrap().reads.clone()
     }
 
+    /// Reading message `id`'s headers fails with `error` the next `times` times (`u32::MAX`:
+    /// always): a Gmail outage that takes the headers call too (round 5, 3.1).
+    pub fn fail_header_reads(&self, id: &str, error: MailError, times: u32) {
+        self.state
+            .lock()
+            .unwrap()
+            .failing_headers
+            .insert(id.to_string(), (error, times));
+    }
+
+    /// Every headers read asked so far, by message id.
+    pub fn header_reads(&self) -> Vec<String> {
+        self.state.lock().unwrap().header_reads.clone()
+    }
+
     /// Every access token used so far stops working once `reads` more full reads have been
     /// answered (an hour's token running out part way through a check); a newly refreshed one
     /// works (round 4, 6.1).
     pub fn expire_tokens_after(&self, reads: usize) {
         let mut s = self.state.lock().unwrap();
         s.expire_at_read = Some(s.reads.len() + reads);
+    }
+
+    /// The next send is refused with `error` and nothing goes: a `401` for an access token Google
+    /// dropped before its time, say (round 5, 3.7). Later sends go as usual.
+    pub fn refuse_next_send(&self, error: MailError) {
+        self.state.lock().unwrap().refuse_next_send = Some(error);
     }
 
     /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
@@ -1140,6 +1189,9 @@ impl Mailbox for FakeMailbox {
         {
             let mut s = self.state.lock().unwrap();
             Self::open(&mut s, token)?;
+            if let Some(e) = s.refuse_next_send.take() {
+                return Err(e);
+            }
             if s.fail_sends {
                 return Err(MailError::Unavailable("connect".into()));
             }
@@ -1271,6 +1323,16 @@ impl Mailbox for FakeMailbox {
 
     async fn message_headers(&self, token: &str, id: &str) -> Result<InMail, MailError> {
         let mut s = self.state.lock().unwrap();
+        Self::open(&mut s, token)?;
+        s.header_reads.push(id.to_string());
+        if let Some((e, left)) = s.failing_headers.get_mut(id)
+            && *left > 0
+        {
+            if *left != u32::MAX {
+                *left -= 1;
+            }
+            return Err(e.clone());
+        }
         let b = Self::open(&mut s, token)?;
         b.messages
             .iter()

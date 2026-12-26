@@ -43,6 +43,16 @@
 //!   Message-ID it quotes): a `postmaster@` mail from anywhere naming the lead is not enough.
 //! - Round 4 (6.6): an automatic reply (out of office) is kept in the thread but raises no
 //!   "Replied" and does not put the lead first on Today.
+//! - Round 5 (3.1-3.4): a stuck message is skipped only after [`STUCK_AFTER_CHECKS`] checks
+//!   **and** [`STUCK_AFTER_MINUTES`] (a short Gmail outage only delays mail), and only once its
+//!   headers were read or are refused for good: headers Gmail cannot give for a moment stop the
+//!   check there and keep counting. The headers read gets the same rate-limit retry as the full
+//!   one. Only reading or skipping the stuck message itself, or a check that finishes, forgets
+//!   it (another message read in the fallback search did, so it stayed stuck for good). The
+//!   refused-mail alert is raised whatever way the check ends, in words that say whether a
+//!   trace was kept. A rep's check stops reading at [`CHECK_DEADLINE`] into the job, keeping what
+//!   it read, so one slow mailbox never runs the job out of time; the late-check alerts are
+//!   raised before the reps are checked.
 
 use std::collections::{HashMap, HashSet};
 
@@ -91,9 +101,18 @@ pub const RATE_LIMIT_RETRIES: u32 = 2;
 pub const RATE_LIMIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 /// What a lead's reply Gmail would not give us says, in the Inbox and the thread.
 pub const UNREADABLE_PREVIEW: &str = "Could not be read: open Gmail";
-/// A message the check stopped at this many checks in a row (15 minutes) is skipped as
-/// unreadable, so one message Gmail keeps refusing never stops a rep's mail for good (6.2).
+/// A message the check stopped at this many checks in a row, and for at least
+/// [`STUCK_AFTER_MINUTES`], is skipped as unreadable, so one message Gmail keeps refusing never
+/// stops a rep's mail for good (6.2).
 pub const STUCK_AFTER_CHECKS: i32 = 5;
+/// ... and only once the first of those checks is this old: a Gmail outage of a few minutes only
+/// delays mail, never skips a lead's reply (round 5, 3.1).
+pub const STUCK_AFTER_MINUTES: i64 = 120;
+/// A rep's check reads no new message after this long into the job (the job may run
+/// [`super::JOB_TIMEOUT`]; one read may take 30 s): it keeps what it read and the next check
+/// reads on (round 5, 3.4).
+pub const CHECK_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(super::JOB_TIMEOUT.as_secs() - 90);
 /// A connection that moved to "needs reconnect" this recently raises an Admin alert (6.1).
 pub const RECONNECT_ALERT_MINUTES: i64 = 60;
 
@@ -168,9 +187,18 @@ fn mailbox_check(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>
             .await
             .map_err(|e| JobError::Retry(e.to_string()))?,
         };
+        // The periodic run says when a rep's check has not worked for an hour (one failing
+        // rep never fails the job while the others work). First, so a run the time limit cuts
+        // short still says it (round 5, 3.4).
+        if ctx.payload.get("user_id").is_none()
+            && let Err(e) = alert_late_checks(&state, ctx.studio, ctx.now).await
+        {
+            tracing::warn!("mailbox check: late checks not looked at: {e}");
+        }
         let mut failed = 0;
         let mut tried = 0;
         let started = std::time::Instant::now();
+        let deadline = started + CHECK_DEADLINE;
         // Each run starts with another rep, so a slow mailbox never always delays the same ones.
         let first = usize::try_from(ctx.now.timestamp().div_euclid(EVERY_MINUTES * 60))
             .unwrap_or(0)
@@ -184,17 +212,10 @@ fn mailbox_check(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>
                 break;
             }
             tried += 1;
-            if let Err(e) = check_rep(&state, ctx.studio, *rep).await {
+            if let Err(e) = check_rep_by(&state, ctx.studio, *rep, deadline).await {
                 failed += 1;
                 tracing::warn!(rep = %rep, "mailbox check failed: {e}");
             }
-        }
-        // The periodic run says when a rep's check has not worked for an hour (one failing
-        // rep never fails the job while the others work).
-        if ctx.payload.get("user_id").is_none()
-            && let Err(e) = alert_late_checks(&state, ctx.studio, ctx.now).await
-        {
-            tracing::warn!("mailbox check: late checks not looked at: {e}");
         }
         if failed > 0 && failed == tried {
             return Err(JobError::Retry(format!("{failed} mailbox checks failed")));
@@ -221,9 +242,9 @@ pub fn late_check_alert(rep: UserId, app_origin: &str) -> notify::alerts::AdminA
     }
 }
 
-/// The Admin alert for a rep's mail Gmail would not give the portal (round 3, 5.1): their
-/// leads' replies among it show as "Could not be read: open Gmail". One per rep every 6 hours;
-/// no name or address in it.
+/// The Admin alert for a rep's mail Gmail would not give the portal (round 3, 5.1) when its
+/// headers were read: their leads' replies among it show as "Could not be read: open Gmail". One
+/// per rep every 6 hours; no name or address in it.
 pub fn refused_mail_alert(
     rep: UserId,
     refused: usize,
@@ -237,6 +258,30 @@ pub fn refused_mail_alert(
             "{refused} message(s) in one rep's mailbox could not be read by the portal and were \
              skipped. A lead's reply among them shows in the Inbox and on the lead's history as \
              \"{UNREADABLE_PREVIEW}\": the rep should read it in Gmail. The person: \
+             {}/settings/people/{rep}",
+            app_origin.trim_end_matches('/')
+        ),
+    }
+}
+
+/// The Admin alert for a rep's mail skipped with no trace at all (round 5, 3.1): Gmail would give
+/// neither the message nor its headers, or the database could not store it, so nothing shows in
+/// the portal. It names the rep (a colleague, never a lead) so an Admin can ask them to look in
+/// Gmail. One per rep every 6 hours.
+pub fn skipped_unread_alert(
+    rep: UserId,
+    rep_name: &str,
+    skipped: usize,
+    app_origin: &str,
+) -> notify::alerts::AdminAlert {
+    notify::alerts::AdminAlert {
+        kind: notify::alerts::AlertKind::QueueStuck,
+        dedupe_key: format!("mail_skipped_unread:{rep}"),
+        title: "Some of a rep's mail was skipped unread".into(),
+        detail: format!(
+            "{skipped} message(s) in {rep_name}'s mailbox could not be read by the portal and were \
+             skipped unread: nothing of them shows in the Inbox or on any lead. {rep_name} should \
+             look through their Gmail for leads' replies from the last few hours. The person: \
              {}/settings/people/{rep}",
             app_origin.trim_end_matches('/')
         ),
@@ -329,6 +374,9 @@ pub struct Checked {
     /// Messages refused for good (unreadable, too large, data the database cannot store):
     /// skipped and logged, so the check reads on.
     pub refused: usize,
+    /// Of those, the ones skipped with no trace (their headers could not be read either, or the
+    /// database could not store them): round 5, 3.1.
+    pub skipped_unread: usize,
 }
 
 /// Check one rep's mailbox now. A rep who is not connected (or must reconnect) is skipped.
@@ -337,6 +385,39 @@ pub async fn check_rep(
     studio: StudioId,
     rep: UserId,
 ) -> Result<Checked, CheckError> {
+    check_rep_by(
+        state,
+        studio,
+        rep,
+        std::time::Instant::now() + CHECK_DEADLINE,
+    )
+    .await
+}
+
+/// [`check_rep`], reading no new message after `deadline` (round 5, 3.4): what was read is kept
+/// and the next check reads on from there. Mail skipped on the way is told to an Admin however
+/// the check ends (round 5, 3.3).
+pub async fn check_rep_by(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    deadline: std::time::Instant,
+) -> Result<Checked, CheckError> {
+    let mut checked = Checked::default();
+    let result = check_into(state, studio, rep, deadline, &mut checked).await;
+    if checked.refused > 0 {
+        alert_refused(state, studio, rep, &checked).await;
+    }
+    result.map(|()| checked)
+}
+
+async fn check_into(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    deadline: std::time::Instant,
+    checked: &mut Checked,
+) -> Result<(), CheckError> {
     let ctx = Ctx::System(studio);
     // A token that would run out during the check is refreshed first (round 4, 6.1).
     let mut token = match access_token_with_margin(state, ctx, rep, CHECK_REFRESH_MARGIN_SECS).await
@@ -346,14 +427,14 @@ pub async fn check_rep(
             GoogleAuthError::NotConnected
             | GoogleAuthError::NeedsReconnect
             | GoogleAuthError::NotSetUp,
-        ) => return Ok(Checked::default()),
+        ) => return Ok(()),
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
         Err(GoogleAuthError::Unavailable(e)) => return Err(CheckError::Auth(e)),
     };
     let Some(conn_row) =
         with_system(&state.db, studio, async |c| connections::get(c, rep).await).await?
     else {
-        return Ok(Checked::default());
+        return Ok(());
     };
     // The fallback search is bounded to the rep's most recently active people (Ruling E9).
     let recent = with_system(&state.db, studio, async |c| {
@@ -361,7 +442,6 @@ pub async fn check_rep(
     })
     .await?;
 
-    let mut checked = Checked::default();
     // Gmail refusing the token part way: refreshed once, and the call asked again (6.1).
     let mut refreshed = false;
     let listed = loop {
@@ -370,7 +450,7 @@ pub async fn check_rep(
                 refreshed = true;
                 match renew(state, ctx, rep).await? {
                     Some(t) => token = t,
-                    None => return Ok(Checked::default()),
+                    None => return Ok(()),
                 }
             }
             other => break other,
@@ -387,8 +467,11 @@ pub async fn check_rep(
 
     let mut fetched = 0;
     let mut stopped_early = false;
-    // The check was stuck at a message last time (6.2): forgotten once it reads on.
-    let mut stuck = conn_row.stuck_message_id.is_some();
+    // The message the check was stuck at last time (6.2): forgotten once it is read or skipped,
+    // or the check finishes without meeting it, never for reading another message (round 5,
+    // 3.2: in the fallback search that kept the check stuck for good).
+    let stuck_id = conn_row.stuck_message_id.clone();
+    let mut stuck = stuck_id.is_some();
     // Where the next check reads on from, once everything up to here is handled.
     let mut done_mark: Option<&String> = None;
     for (i, id) in ids.iter().enumerate() {
@@ -397,11 +480,14 @@ pub async fn check_rep(
         })
         .await?;
         if !have {
-            if fetched == MAX_MESSAGES_PER_CHECK {
+            // Out of messages for this check, or out of time (round 5, 3.4): the next check
+            // reads on from here.
+            if fetched == MAX_MESSAGES_PER_CHECK || std::time::Instant::now() >= deadline {
                 stopped_early = true;
                 break;
             }
             fetched += 1;
+            let is_stuck_one = stuck && stuck_id.as_deref() == Some(id.as_str());
             let mut read = read_one(state, studio, rep, &token, id, conn_row.connected_at).await;
             if matches!(read, Err(ReadError::Revoked)) && !refreshed {
                 refreshed = true;
@@ -415,7 +501,7 @@ pub async fn check_rep(
                     // Google refused the refresh itself: marked "needs reconnect" by then.
                     other => {
                         save_done(state, studio, rep, done_mark).await?;
-                        return other.map(|_| checked);
+                        return other.map(|_| ());
                     }
                 }
             }
@@ -426,14 +512,15 @@ pub async fn check_rep(
                         Read::Bounce => checked.bounces += 1,
                         Read::Skipped => {}
                     }
-                    if stuck {
+                    if is_stuck_one {
                         unstick(state, studio, rep).await?;
                         stuck = false;
                     }
                 }
-                Err(ReadError::Refused(why)) => {
+                Err(ReadError::Refused(why, kind)) => {
                     // Never retried for ever: one bad message stopped the rep's check for good.
-                    // A lead's reply among them was kept as a trace (`read_one`).
+                    // A lead's reply among them was kept as a trace when its headers could be
+                    // read (`read_one`).
                     tracing::warn!(
                         rep = %rep,
                         gmail_message = %id,
@@ -441,7 +528,10 @@ pub async fn check_rep(
                         "mailbox check: a message was refused for good and skipped"
                     );
                     checked.refused += 1;
-                    if stuck {
+                    if kind == Unreadable::Gone {
+                        checked.skipped_unread += 1;
+                    }
+                    if is_stuck_one {
                         unstick(state, studio, rep).await?;
                         stuck = false;
                     }
@@ -454,35 +544,55 @@ pub async fn check_rep(
                 }
                 Err(ReadError::Check(CheckError::Mail(e))) if !e.surely_not_done() => {
                     // Gmail refuses this message, not for a moment (a rate limit): counted, and
-                    // skipped as unreadable once it has stopped enough checks in a row (6.2).
+                    // skipped as unreadable once it has stopped enough checks in a row over
+                    // long enough (6.2; round 5, 3.1).
+                    let now = state.clock.now();
                     let n = with_system(&state.db, studio, async |c| {
-                        connections::note_stuck(c, rep, id).await
+                        connections::note_stuck(c, rep, id, now).await
                     })
                     .await?;
-                    if n < STUCK_AFTER_CHECKS {
+                    if n.count < STUCK_AFTER_CHECKS
+                        || now - n.since < Duration::minutes(STUCK_AFTER_MINUTES)
+                    {
                         save_done(state, studio, rep, done_mark).await?;
                         return Err(CheckError::Mail(e));
                     }
-                    match keep_unreadable(state, studio, rep, &token, id, conn_row.connected_at)
-                        .await
+                    // Skipped only when its headers were read (a lead's reply keeps its trace)
+                    // or Gmail refuses them for good; headers it cannot give for a moment stop
+                    // the check here, and the count goes on (round 5, 3.1).
+                    let kind = match keep_unreadable(
+                        state,
+                        studio,
+                        rep,
+                        &token,
+                        id,
+                        conn_row.connected_at,
+                    )
+                    .await
                     {
-                        Ok(()) | Err(ReadError::Refused(_)) => {}
+                        Ok(kind) => kind,
+                        Err(ReadError::Refused(_, kind)) => kind,
                         Err(ReadError::Revoked) => {
                             save_done(state, studio, rep, done_mark).await?;
                             return Err(fresh_token_refused());
                         }
                         Err(ReadError::Check(e)) => {
                             save_done(state, studio, rep, done_mark).await?;
+                            // Stuck this long: the rep's later mail is not being read.
+                            alert_stuck(state, studio, rep).await;
                             return Err(e);
                         }
-                    }
+                    };
                     tracing::warn!(
                         rep = %rep,
                         gmail_message = %id,
-                        checks = n,
+                        checks = n.count,
                         "mailbox check: a message Gmail keeps refusing was skipped"
                     );
                     checked.refused += 1;
+                    if kind == Unreadable::Gone {
+                        checked.skipped_unread += 1;
+                    }
                     unstick(state, studio, rep).await?;
                     stuck = false;
                 }
@@ -500,6 +610,11 @@ pub async fn check_rep(
             save_marker(state, studio, rep, Some(mark.as_str())).await?;
         }
     }
+    // A check that read everything without meeting the stuck message is stuck no more (it was
+    // kept meanwhile, or is no longer listed).
+    if stuck && !stopped_early {
+        unstick(state, studio, rep).await?;
+    }
     // A check that stopped early keeps the marker of what it handled (a fallback search, none:
     // the next check searches again, and skips what is already kept).
     let marker = if stopped_early {
@@ -508,10 +623,7 @@ pub async fn check_rep(
         next_marker
     };
     save_marker(state, studio, rep, marker.as_deref()).await?;
-    if checked.refused > 0 {
-        alert_refused(state, studio, rep, checked.refused).await;
-    }
-    Ok(checked)
+    Ok(())
 }
 
 /// What the check reads: message ids in order, where to read on from after each (history reads
@@ -595,16 +707,43 @@ async fn unstick(state: &AppState, studio: StudioId, rep: UserId) -> Result<(), 
     .await
 }
 
-/// Tell an Admin that mail was skipped (best effort: the check itself worked).
-async fn alert_refused(state: &AppState, studio: StudioId, rep: UserId, refused: usize) {
-    let a = refused_mail_alert(rep, refused, &state.config.app_origin);
+/// Tell an Admin that mail was skipped (best effort, whether or not the check then worked): in
+/// the words for a trace kept, and in those for mail skipped with none (round 5, 3.1 and 3.3).
+async fn alert_refused(state: &AppState, studio: StudioId, rep: UserId, checked: &Checked) {
+    let origin = state.config.app_origin.clone();
+    let now = state.clock.now();
+    let traced = checked.refused.saturating_sub(checked.skipped_unread);
+    let unread = checked.skipped_unread;
+    let raised = with_system(&state.db, studio, async |c| {
+        if traced > 0 {
+            let a = refused_mail_alert(rep, traced, &origin);
+            notify::alerts::raise_in(c, Some(studio), &a, now).await?;
+        }
+        if unread > 0 {
+            let (_, name) = connections::me(c, rep).await?;
+            let a = skipped_unread_alert(rep, &name, unread, &origin);
+            notify::alerts::raise_in(c, Some(studio), &a, now).await?;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await;
+    if let Err(e) = raised {
+        tracing::warn!(rep = %rep, "mailbox check: the refused-mail alert was not raised: {e}");
+    }
+}
+
+/// A message has stopped the rep's check long enough to be skipped, but Gmail cannot give its
+/// headers either: the rep's later mail is not being read. The late-check alert says so (one per
+/// rep every 6 hours; best effort).
+async fn alert_stuck(state: &AppState, studio: StudioId, rep: UserId) {
+    let a = late_check_alert(rep, &state.config.app_origin);
     let now = state.clock.now();
     let raised = with_system(&state.db, studio, async |c| {
         notify::alerts::raise_in(c, Some(studio), &a, now).await
     })
     .await;
     if let Err(e) = raised {
-        tracing::warn!(rep = %rep, "mailbox check: the refused-mail alert was not raised: {e}");
+        tracing::warn!(rep = %rep, "mailbox check: the stuck-check alert was not raised: {e}");
     }
 }
 
@@ -634,9 +773,19 @@ enum Read {
 enum ReadError {
     /// Google no longer accepts the rep's token.
     Revoked,
-    /// This message can never be read or kept (the reason, for the log): skip it.
-    Refused(&'static str),
+    /// This message can never be read or kept (the reason, for the log): skip it. Whether its
+    /// headers were read, so a lead's reply among them left a trace.
+    Refused(&'static str, Unreadable),
     Check(CheckError),
+}
+
+/// What became of a message the check skips as unreadable (round 5, 3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unreadable {
+    /// Its headers were read: a lead's reply kept its trace (anything else needs none).
+    Headers,
+    /// Nothing of it could be read or stored: skipped with no trace.
+    Gone,
 }
 
 /// A database error no retry fixes: the message's own data (a data exception, class 22, such
@@ -650,7 +799,7 @@ fn refused_for_good(e: &sqlx::Error) -> bool {
 impl From<sqlx::Error> for ReadError {
     fn from(e: sqlx::Error) -> Self {
         if refused_for_good(&e) {
-            return ReadError::Refused("data the database cannot store");
+            return ReadError::Refused("data the database cannot store", Unreadable::Gone);
         }
         ReadError::Check(CheckError::Db(e))
     }
@@ -679,12 +828,15 @@ pub fn reply_preview(m: &InMail) -> String {
     }
 }
 
-/// Fetch one message, asking again after a short wait while Gmail says "too many requests".
-async fn fetch(state: &AppState, token: &str, id: &str) -> Result<InMail, MailError> {
-    let mailbox = &state.sales.google.mail;
+/// Ask Gmail, asking again after a short wait while it says "too many requests".
+async fn patiently<T, F, Fut>(mut ask: F) -> Result<T, MailError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, MailError>>,
+{
     let mut wait = RATE_LIMIT_WAIT;
     for _ in 0..RATE_LIMIT_RETRIES {
-        match mailbox.message(token, id).await {
+        match ask().await {
             Err(e) if e.surely_not_done() => {
                 tokio::time::sleep(wait).await;
                 wait *= 2;
@@ -692,7 +844,19 @@ async fn fetch(state: &AppState, token: &str, id: &str) -> Result<InMail, MailEr
             other => return other,
         }
     }
-    mailbox.message(token, id).await
+    ask().await
+}
+
+/// Fetch one message whole ([`patiently`]).
+async fn fetch(state: &AppState, token: &str, id: &str) -> Result<InMail, MailError> {
+    let mailbox = &state.sales.google.mail;
+    patiently(|| mailbox.message(token, id)).await
+}
+
+/// Fetch one message's headers only, as patiently as [`fetch`] (round 5, 3.1).
+async fn fetch_headers(state: &AppState, token: &str, id: &str) -> Result<InMail, MailError> {
+    let mailbox = &state.sales.google.mail;
+    patiently(|| mailbox.message_headers(token, id)).await
 }
 
 /// Fetch one message and keep it for the rep's people it concerns.
@@ -711,8 +875,11 @@ async fn read_one(
         // Too large, or not a message: the same every time. A lead's reply still leaves its
         // trace in the Inbox (round 3, 5.1).
         Err(e) if e.refused_for_good() => {
-            keep_unreadable(state, studio, rep, token, id, connected_at).await?;
-            return Err(ReadError::Refused("gmail's answer could not be read"));
+            let kind = match keep_unreadable(state, studio, rep, token, id, connected_at).await {
+                Ok(kind) | Err(ReadError::Refused(_, kind)) => kind,
+                Err(e) => return Err(e),
+            };
+            return Err(ReadError::Refused("gmail's answer could not be read", kind));
         }
         // A rate limit, a missing scope, an outage: the mailbox's trouble, not this message's.
         // The check stops here and the next one reads it again.
@@ -820,8 +987,10 @@ async fn bounces_our_mail(
 
 /// A message Gmail will never give whole: when its headers show a lead's reply, keep a trace of
 /// it (the sender and subject, "Could not be read: open Gmail") and raise the Inbox, so the
-/// reply is not lost without anyone knowing. Best effort: headers Gmail will not give either
-/// leave only the log line and the Admin alert.
+/// reply is not lost without anyone knowing. Headers Gmail refuses for good, or a message gone,
+/// leave only the log line and the Admin alert ([`Unreadable::Gone`]); headers it cannot give
+/// for a moment (a 5xx, a timeout, a rate limit asked again) are an error, so the message is not
+/// skipped yet (round 5, 3.1).
 async fn keep_unreadable(
     state: &AppState,
     studio: StudioId,
@@ -829,15 +998,16 @@ async fn keep_unreadable(
     token: &str,
     id: &str,
     connected_at: DateTime<Utc>,
-) -> Result<(), ReadError> {
-    let head = match state.sales.google.mail.message_headers(token, id).await {
+) -> Result<Unreadable, ReadError> {
+    let head = match fetch_headers(state, token, id).await {
         Ok(h) if !h.is_draft() => h,
-        Ok(_) => return Ok(()),
+        Ok(_) => return Ok(Unreadable::Headers),
         Err(MailError::Unauthorized) => return Err(ReadError::Revoked),
-        Err(e) => {
+        Err(e) if e.refused_for_good() || e == MailError::NotFound => {
             tracing::warn!(rep = %rep, gmail_message = %id, "an unreadable message's headers: {e}");
-            return Ok(());
+            return Ok(Unreadable::Gone);
         }
+        Err(e) => return Err(ReadError::Check(CheckError::Mail(e))),
     };
     let m = InMail {
         id: id.to_string(),
@@ -862,10 +1032,10 @@ async fn keep_unreadable(
     let known_set: HashSet<String> = known.keys().cloned().collect();
     // Only a lead's reply: the rep's own mail is in their Sent folder.
     let Some(rel) = mail::relevant(&facts, &known_set) else {
-        return Ok(());
+        return Ok(Unreadable::Headers);
     };
     if rel.direction != Direction::In {
-        return Ok(());
+        return Ok(Unreadable::Headers);
     }
     for addr in &rel.people {
         if let Some(person) = known.get(addr) {
@@ -882,7 +1052,7 @@ async fn keep_unreadable(
             .await?;
         }
     }
-    Ok(())
+    Ok(Unreadable::Headers)
 }
 
 /// The bounded search: the current marker first, then messages of the last 14 days with the

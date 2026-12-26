@@ -43,8 +43,8 @@ use uuid::Uuid;
 
 use super::{BoxFuture, Handler, JobError, Periodic};
 use crate::AppState;
-use crate::routes::sales::google::{Sender, long_day, vars_for};
-use crate::sales_deps::google::{Ctx, GoogleAuthError, access_token, mark_needs_reconnect};
+use crate::routes::sales::google::{Sender, long_day, sent_message_id, vars_for};
+use crate::sales_deps::google::{Ctx, GoogleAuthError, access_token, refreshed_token};
 
 pub const SWEEP: &str = "meeting.reminder_sweep";
 
@@ -627,7 +627,7 @@ async fn send_whatsapp(
 
 async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Result<(), JobError> {
     let not_connected = format!("{}'s Google account is not connected", go.rep_name);
-    let token = match access_token(state, Ctx::System(ctx.studio), go.rep).await {
+    let mut token = match access_token(state, Ctx::System(ctx.studio), go.rep).await {
         Ok(t) => t,
         Err(GoogleAuthError::Unavailable(_) | GoogleAuthError::Db(_)) => {
             return not_answered(state, ctx, job, None, "Google did not answer").await;
@@ -666,12 +666,27 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
         in_reply_to: None,
         attachments,
     };
-    let sent = match state.sales.google.mail.send(&token, &mail).await {
+    let mut sending = state.sales.google.mail.send(&token, &mail).await;
+    // A 401: Gmail sent nothing. The token is refreshed once and the reminder sent with the new
+    // one; only Google refusing the refresh (`invalid_grant`) marks the connection (round 5,
+    // 3.7).
+    if matches!(sending, Err(MailError::Unauthorized)) {
+        match refreshed_token(state, Ctx::System(ctx.studio), go.rep).await {
+            Ok(t) => {
+                token = t;
+                sending = state.sales.google.mail.send(&token, &mail).await;
+            }
+            Err(GoogleAuthError::Unavailable(_) | GoogleAuthError::Db(_)) => {
+                return not_answered(state, ctx, job, None, "Google did not answer").await;
+            }
+            Err(_) => return failed(state, ctx, job, &not_connected).await,
+        }
+    }
+    let sent = match sending {
         Ok(s) => s,
+        // Refused even with a token just refreshed: nothing went; the connection is left as it
+        // is (Google still refreshes it).
         Err(MailError::Unauthorized) => {
-            mark_needs_reconnect(state, Ctx::System(ctx.studio), go.rep, "revoked")
-                .await
-                .map_err(retry)?;
             return failed(state, ctx, job, &not_connected).await;
         }
         Err(MailError::TooLarge) => {
@@ -691,6 +706,8 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
             return failed(state, ctx, job, "Gmail refused it").await;
         }
     };
+    // Gmail's own Message-ID for it, so a bounce quoting it counts (round 5, 3.6).
+    let rfc_id = sent_message_id(state, &token, &sent.id).await;
     let now: DateTime<Utc> = ctx.now;
     with_system(&state.db, ctx.studio, async |c| {
         let thread = threads::upsert_thread(
@@ -711,7 +728,7 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
             &threads::NewMessage {
                 direction: "out",
                 gmail_message_id: &sent.id,
-                rfc_message_id: None,
+                rfc_message_id: rfc_id.as_deref(),
                 from_addr: &go.from,
                 to_addrs: std::slice::from_ref(&go.to),
                 at: now,

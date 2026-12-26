@@ -2170,3 +2170,308 @@ async fn a_template_of_the_other_market_is_not_sent(pool: PgPool) {
     let (status, b) = g.send(&s, anita, body, None).await;
     assert_eq!(status, StatusCode::CREATED, "{b}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Round 5, area 3: a Gmail outage never skips a reply; the stuck message in the fallback search;
+// the refused-mail alert on every exit; the check's deadline; Gmail's Message-ID of a sent mail.
+// ---------------------------------------------------------------------------------------------
+
+async fn stuck_row(g: &G) -> (Option<String>, i32) {
+    sqlx::query_as("select stuck_message_id, stuck_count from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+async fn alerts_like(g: &G, key: &str) -> i64 {
+    sqlx::query_scalar(
+        "select count(*) from app.notify_outbox where source = 'alert' \
+         and data ->> 'dedupe_key' like $1",
+    )
+    .bind(format!("{key}%"))
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 5 (3.1): Gmail failing both the full read and the headers read of a lead's reply (an
+/// outage) never skips it, however many checks and however long: the check stops there and the
+/// count goes on. Once the headers can be read, the reply's trace is kept and the check reads on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_gmail_outage_never_skips_a_leads_reply(pool: PgPool) {
+    use api::sales_jobs::google::{STUCK_AFTER_CHECKS, STUCK_AFTER_MINUTES, UNREADABLE_PREVIEW};
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-o"),
+    );
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "After", "t-a"),
+    );
+    let outage = MailError::Unavailable("status 503".into());
+    g.mail.fail_reads(&bad, outage.clone(), u32::MAX);
+    g.mail.fail_header_reads(&bad, outage, u32::MAX);
+    // Five checks in a few minutes: never skipped.
+    for n in 1..=STUCK_AFTER_CHECKS {
+        assert!(
+            check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err(),
+            "check {n} stops at the message"
+        );
+        assert_eq!(stuck_row(&g).await, (Some(bad.clone()), n));
+    }
+    // Long past the time too, but the headers still fail: still not skipped.
+    g.h.clock
+        .set(g.h.clock.now() + Duration::minutes(STUCK_AFTER_MINUTES + 1));
+    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    assert_eq!(
+        stuck_row(&g).await,
+        (Some(bad.clone()), STUCK_AFTER_CHECKS + 1)
+    );
+    let lines = g.timeline(anita).await;
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains("After") || l.contains("Films")),
+        "{lines:?}"
+    );
+    assert_eq!(alerts_like(&g, "mail_refused:").await, 0);
+    assert_eq!(
+        alerts_like(&g, "mail_check_late:").await,
+        1,
+        "the stuck check is told"
+    );
+    // The headers come back: the reply keeps its trace, and the check reads on.
+    g.mail.fail_header_reads(&bad, MailError::NotFound, 0);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(
+        (done.kept, done.refused, done.skipped_unread),
+        (1, 1, 0),
+        "{done:?}"
+    );
+    let lines = g.timeline(anita).await;
+    for want in ["Email reply: Re: Films", "Email reply: After"] {
+        assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
+    }
+    let snippet: String = sqlx::query_scalar(
+        "select snippet from app.sales_email_messages where gmail_message_id = $1",
+    )
+    .bind(&bad)
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(snippet, UNREADABLE_PREVIEW);
+    assert_eq!(alerts_like(&g, "mail_refused:").await, 1);
+    assert_eq!(stuck_row(&g).await, (None, 0));
+}
+
+/// Round 5 (3.1): a rate limit on the headers read is asked again after a short wait, as the
+/// full read is: the reply Gmail will never give whole keeps its trace in the same check.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rate_limit_on_the_headers_read_is_asked_again(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-r"),
+    );
+    g.mail.fail_reads(
+        &bad,
+        MailError::Rejected("unreadable message".into()),
+        u32::MAX,
+    );
+    g.mail
+        .fail_header_reads(&bad, MailError::Unavailable("status 429".into()), 1);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(
+        (done.kept, done.refused, done.skipped_unread),
+        (0, 1, 0),
+        "{done:?}"
+    );
+    assert_eq!(
+        g.mail.header_reads().iter().filter(|r| **r == bad).count(),
+        2
+    );
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
+}
+
+/// Round 5 (3.1): a message whose headers Gmail refuses for good is skipped with no trace, and
+/// the Admin alert says so plainly, naming the rep (never the lead), not "it shows in the Inbox".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn mail_skipped_with_no_trace_says_so_and_names_the_rep(pool: PgPool) {
+    let g = g_harness(pool).await;
+    g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-g"),
+    );
+    g.mail.fail_reads(&bad, MailError::TooLarge, u32::MAX);
+    g.mail
+        .fail_header_reads(&bad, MailError::Rejected("status 400".into()), u32::MAX);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.refused, done.skipped_unread), (1, 1), "{done:?}");
+    assert_eq!(alerts_like(&g, "mail_refused:").await, 0);
+    let detail: String = sqlx::query_scalar(
+        "select data ->> 'detail' from app.notify_outbox where source = 'alert' \
+         and data ->> 'dedupe_key' like 'mail_skipped_unread:%'",
+    )
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert!(detail.contains("Ravi Rep"), "{detail}");
+    assert!(detail.contains("skipped unread"), "{detail}");
+    assert!(!detail.contains("shows in the Inbox"), "{detail}");
+    assert!(!detail.contains(ANITA), "no lead address: {detail}");
+}
+
+/// Round 5 (3.2): in the fallback search (an expired marker), another message read before the
+/// stuck one no longer resets the count, so the stuck message is still skipped in time and the
+/// check reads on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn in_the_fallback_search_the_stuck_count_still_grows(pool: PgPool) {
+    use api::sales_jobs::google::{STUCK_AFTER_CHECKS, STUCK_AFTER_MINUTES};
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    // Listed first and read without trouble every time (gone from Gmail: nothing to keep).
+    let (gone, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Gone", "t-g"),
+    );
+    g.mail.fail_reads(&gone, MailError::NotFound, u32::MAX);
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-s"),
+    );
+    g.mail
+        .fail_reads(&bad, MailError::Unavailable("status 500".into()), u32::MAX);
+    g.mail.expire_history("ravi@xperie.nz");
+    for n in 1..STUCK_AFTER_CHECKS {
+        assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+        assert_eq!(stuck_row(&g).await, (Some(bad.clone()), n), "check {n}");
+    }
+    g.h.clock
+        .set(g.h.clock.now() + Duration::minutes(STUCK_AFTER_MINUTES + 1));
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert!(done.fell_back, "{done:?}");
+    assert_eq!(done.refused, 1, "{done:?}");
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
+    assert_eq!(stuck_row(&g).await, (None, 0));
+}
+
+/// Round 5 (3.3): mail skipped before the check stops at a later message still raises the
+/// refused-mail alert.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_refused_mail_alert_is_raised_when_the_check_then_stops(pool: PgPool) {
+    let g = g_harness(pool).await;
+    g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Re: Films", "t-u"),
+    );
+    let (later, _) = g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Later", "t-l"),
+    );
+    g.mail.fail_reads(
+        &bad,
+        MailError::Rejected("unreadable message".into()),
+        u32::MAX,
+    );
+    g.mail
+        .fail_reads(&later, MailError::Rejected("status 403".into()), 1);
+    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    assert_eq!(alerts_like(&g, "mail_refused:").await, 1);
+}
+
+/// Round 5 (3.4): a check past its deadline reads no new message, keeps what it had, and the
+/// next check reads it all.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_check_out_of_time_keeps_its_place(pool: PgPool) {
+    use api::sales_jobs::google::check_rep_by;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    for (i, subject) in ["One", "Two"].iter().enumerate() {
+        g.mail.deliver(
+            "ravi@xperie.nz",
+            g.incoming(ANITA, &["ravi@xperie.nz"], subject, &format!("t-{i}")),
+        );
+    }
+    let reads = g.mail.reads().len();
+    let late = check_rep_by(&g.h.state, g.w.studio, g.w.rep_a, std::time::Instant::now())
+        .await
+        .unwrap();
+    assert_eq!(late.kept, 0, "{late:?}");
+    assert_eq!(
+        g.mail.reads().len(),
+        reads,
+        "nothing read past the deadline"
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 2, "{done:?}");
+    let lines = g.timeline(anita).await;
+    for want in ["Email reply: One", "Email reply: Two"] {
+        assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
+    }
+}
+
+/// Round 5 (3.6): an email sent from the portal keeps the Message-ID Gmail gave it, so another
+/// domain's bounce in a new thread that quotes it counts (the rep stops emailing a dead address).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sent_email_keeps_its_message_id_so_its_bounce_counts(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (gmail_id, rfc): (String, Option<String>) = sqlx::query_as(
+        "select gmail_message_id, rfc_message_id from app.sales_email_messages \
+         where direction = 'out'",
+    )
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(rfc, Some(format!("<{gmail_id}@fake.mail>")));
+    let mut ndr = g.incoming(
+        "postmaster@brightleaf.example",
+        &["ravi@xperie.nz"],
+        "Undeliverable: Films for Brightleaf",
+        "t-ndr",
+    );
+    ndr.body_text = format!("Delivery has failed to these recipients: {ANITA}");
+    ndr.failed_recipients = vec![ANITA.into()];
+    ndr.is_report = true;
+    ndr.delivery_status = "Action: failed\nStatus: 5.1.1".into();
+    ndr.references = vec![format!("<{gmail_id}@fake.mail>")];
+    g.mail.deliver("ravi@xperie.nz", ndr);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.bounces, 1, "{done:?}");
+    let bounced: bool =
+        sqlx::query_scalar("select email_bounced from app.sales_people where id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    assert!(bounced);
+}

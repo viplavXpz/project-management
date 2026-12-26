@@ -60,7 +60,7 @@ use uuid::Uuid;
 
 use super::SalesUser;
 use crate::sales_deps::google::{
-    Ctx, GoogleAuthError, TokenKey, access_token, mark_needs_reconnect, redirect_uri, seal,
+    Ctx, GoogleAuthError, TokenKey, access_token, redirect_uri, refreshed_token, seal,
 };
 use crate::{AppState, cookies, error::ApiError};
 
@@ -542,6 +542,86 @@ fn calendar_busy() -> Response {
         Json(json!({ "error": "calendar_busy" })),
     )
         .into_response()
+}
+
+/// Google Calendar's daily or usage limit for the project is reached (`quotaExceeded`,
+/// `dailyLimitExceeded`): nothing was made, and trying again in a few minutes will not help
+/// (round 5, 3.8). An Admin is told too ([`calendar_limit_alert`]).
+fn calendar_limit() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "error": "calendar_limit", "code": "calendar_limit" })),
+    )
+        .into_response()
+}
+
+/// The Admin alert for Google Calendar's daily limit (round 5, 3.8): bookings fail until Google
+/// resets it. One every 6 hours at most (the alert's own dedupe); no name in it.
+pub fn calendar_limit_alert() -> notify::alerts::AdminAlert {
+    notify::alerts::AdminAlert {
+        kind: notify::alerts::AlertKind::QueueStuck,
+        dedupe_key: "calendar_limit".into(),
+        title: "Google Calendar's daily limit is reached".into(),
+        detail: "Google refused a meeting booking because the portal's Google Calendar limit for \
+                 the day is used up, so reps cannot book meetings until Google resets it \
+                 (usually by the next day). If this happens often, raise the Calendar API quota \
+                 in the Google Cloud project the portal uses."
+            .into(),
+    }
+}
+
+/// Raise [`calendar_limit_alert`] (best effort: the booking already failed).
+async fn alert_calendar_limit(state: &AppState, studio: StudioId) {
+    let now = state.clock.now();
+    let a = calendar_limit_alert();
+    let raised = db::sales::with_system(&state.db, studio, async |c| {
+        notify::alerts::raise_in(c, Some(studio), &a, now).await
+    })
+    .await;
+    if let Err(e) = raised {
+        tracing::warn!("the calendar limit alert was not raised: {e}");
+    }
+}
+
+/// Google refused the rep's access token (a `401`: Google dropped it before its time): refresh
+/// it once, so the call can be asked again (round 5, 3.7; a 401 means Google did nothing). Only
+/// Google refusing the refresh itself (`invalid_grant`) marks the connection "needs reconnect";
+/// `Ok(Err(answer))` is the answer to give then, or when Google did not answer.
+pub(crate) async fn refresh_after_401(
+    state: &AppState,
+    ctx: Ctx,
+    user: UserId,
+) -> Result<Result<String, Response>, ApiError> {
+    match refreshed_token(state, ctx, user).await {
+        Ok(t) => Ok(Ok(t)),
+        Err(GoogleAuthError::Db(e)) => Err(e.into()),
+        Err(GoogleAuthError::Unavailable(e)) => {
+            tracing::warn!(reason = %e, "google token refresh after a 401 failed");
+            Ok(Err(unavailable()))
+        }
+        Err(e) => Ok(Err(refused(e.code()))),
+    }
+}
+
+/// How long the portal waits for the Message-ID of a message it just sent.
+const SENT_ID_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The `Message-ID` Gmail gave a message just sent (it sets its own), so a bounce that quotes it
+/// is known as a bounce of the portal's mail (round 5, 3.6). Best effort: `None` when Gmail does
+/// not answer within [`SENT_ID_WAIT`].
+pub(crate) async fn sent_message_id(state: &AppState, token: &str, id: &str) -> Option<String> {
+    let asked = state.sales.google.mail.message_headers(token, id);
+    match tokio::time::timeout(SENT_ID_WAIT, asked).await {
+        Ok(Ok(m)) => m
+            .rfc_message_id
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty()),
+        Ok(Err(e)) => {
+            tracing::warn!(reason = %e, "the sent message's Message-ID was not read");
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 /// Gmail did not answer a send it may have done (round 4, 5.4): the key stays held, so neither a
@@ -1294,7 +1374,7 @@ async fn send_and_record(
             )),
         );
     }
-    let token = match access_token(state, Ctx::User(me), me).await {
+    let mut token = match access_token(state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => {
             release().await;
@@ -1318,20 +1398,41 @@ async fn send_and_record(
             );
         }
     };
-    let sent = match state.sales.google.mail.send(&token, &mail).await {
-        Ok(s) => s,
-        Err(MailError::Unauthorized) => {
-            if let Err(e) = mark_needs_reconnect(state, Ctx::User(me), me, "revoked").await {
+    let mut sending = state.sales.google.mail.send(&token, &mail).await;
+    // A 401: Gmail sent nothing. The token is refreshed once and the mail sent with the new one;
+    // only Google refusing the refresh marks the connection (round 5, 3.7).
+    if matches!(sending, Err(MailError::Unauthorized)) {
+        match refresh_after_401(state, Ctx::User(me), me).await {
+            Ok(Ok(t)) => {
+                token = t;
+                sending = state.sales.google.mail.send(&token, &mail).await;
+            }
+            Ok(Err(answer)) => {
                 release().await;
                 return (
-                    Err(e.into()),
+                    Ok(answer),
                     Some(Failed::Not("Google needs connecting again")),
                 );
             }
+            Err(e) => {
+                release().await;
+                return (
+                    Err(e),
+                    Some(Failed::Not("something went wrong on our side")),
+                );
+            }
+        }
+    }
+    let sent = match sending {
+        Ok(s) => s,
+        // Refused even with a token just refreshed: nothing went, and the connection is left as
+        // it is (Google still refreshes it).
+        Err(MailError::Unauthorized) => {
+            tracing::warn!("gmail refused a newly refreshed token on send");
             release().await;
             return (
-                Ok(refused("needs_reconnect")),
-                Some(Failed::Not("Google needs connecting again")),
+                Ok(unavailable()),
+                Some(Failed::Not("Gmail refused the account's token")),
             );
         }
         Err(MailError::TooLarge) => {
@@ -1361,6 +1462,8 @@ async fn send_and_record(
             return (Ok(unavailable()), Some(Failed::Not("Gmail refused it")));
         }
     };
+    // Gmail's own Message-ID for it, so a bounce quoting it counts (round 5, 3.6).
+    let rfc_id = sent_message_id(state, &token, &sent.id).await;
     let now = state.clock.now();
     let studio = ready.studio;
     let answer = with_user(&state.db, me, async |c| {
@@ -1375,7 +1478,7 @@ async fn send_and_record(
             &threads::NewMessage {
                 direction: "out",
                 gmail_message_id: &sent.id,
-                rfc_message_id: None,
+                rfc_message_id: rfc_id.as_deref(),
                 from_addr: &ready.from_addr,
                 to_addrs: std::slice::from_ref(&ready.to),
                 at: now,
@@ -2698,7 +2801,7 @@ async fn book_meeting(
     // never go to the client, and a booking without remarks keeps them on the lead as they are
     // (round 4, 5.1).
     let stored_remarks = remarks.clone().or_else(|| person.meeting_remarks.clone());
-    let token = match access_token(&state, Ctx::User(me), me).await {
+    let mut token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => {
             drop_reservation(&state, me, &reserved).await;
@@ -2726,7 +2829,29 @@ async fn book_meeting(
     ev.id = Some(reserved.event_id.clone());
     ev.request_id = reserved.event_id.clone();
     let cal = &state.sales.google.calendar;
-    let made = match cal.create(&token, &ev).await {
+    let mut creating = cal.create(&token, &ev).await;
+    // A 401: Google made nothing. The token is refreshed once and the event asked for again
+    // (our own id makes a repeat a 409, never a second event); only Google refusing the refresh
+    // marks the connection (round 5, 3.7).
+    let mut refreshed = false;
+    if matches!(creating, Err(CalError::Unauthorized)) {
+        refreshed = true;
+        match refresh_after_401(&state, Ctx::User(me), me).await {
+            Ok(Ok(t)) => {
+                token = t;
+                creating = cal.create(&token, &ev).await;
+            }
+            Ok(Err(answer)) => {
+                drop_reservation(&state, me, &reserved).await;
+                return Ok(answer);
+            }
+            Err(e) => {
+                drop_reservation(&state, me, &reserved).await;
+                return Err(e);
+            }
+        }
+    }
+    let made = match creating {
         Ok(m) => m,
         // An earlier try made it and its answer was lost: read the event, and bring it to this
         // booking. Only a new time, length or guest list is news to the guests; the same booking
@@ -2736,21 +2861,38 @@ async fn book_meeting(
             status: providers::gcal::DUPLICATE_ID,
             ..
         }) => {
-            let again = match cal.get(&token, &reserved.event_id).await {
+            let take_up = async |token: &str| match cal.get(token, &reserved.event_id).await {
                 Ok(got) => {
                     let news = !got.same_booking(&ev);
-                    cal.update(&token, &reserved.event_id, &ev, news)
+                    cal.update(token, &reserved.event_id, &ev, news)
                         .await
                         .map(|()| got)
                 }
                 Err(e) => Err(e),
             };
+            let mut again = take_up(&token).await;
+            if matches!(again, Err(CalError::Unauthorized)) && !refreshed {
+                match refresh_after_401(&state, Ctx::User(me), me).await {
+                    Ok(Ok(t)) => {
+                        token = t;
+                        again = take_up(&token).await;
+                    }
+                    Ok(Err(answer)) => {
+                        let_go(&state, me, &reserved).await;
+                        return Ok(answer);
+                    }
+                    Err(e) => {
+                        let_go(&state, me, &reserved).await;
+                        return Err(e);
+                    }
+                }
+            }
             match again {
                 Ok(m) => m,
                 Err(CalError::Unauthorized) => {
+                    tracing::warn!("google calendar refused a newly refreshed token");
                     let_go(&state, me, &reserved).await;
-                    mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
-                    return Ok(refused("needs_reconnect"));
+                    return Ok(unavailable());
                 }
                 Err(e) => {
                     tracing::warn!(reason = %e, "meeting booking failed");
@@ -2759,10 +2901,12 @@ async fn book_meeting(
                 }
             }
         }
+        // Refused even with a token just refreshed: Google made nothing, and the connection is
+        // left as it is (Google still refreshes it).
         Err(CalError::Unauthorized) => {
+            tracing::warn!("google calendar refused a newly refreshed token");
             drop_reservation(&state, me, &reserved).await;
-            mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
-            return Ok(refused("needs_reconnect"));
+            return Ok(unavailable());
         }
         // Google said no (403: the Calendar API is off for the project, or a Workspace policy):
         // its own words, not "something went wrong" (CRM feedback, 14 Dec).
@@ -2777,6 +2921,14 @@ async fn book_meeting(
             tracing::warn!(reason = %e, "meeting booking got no answer");
             let_go(&state, me, &reserved).await;
             return Ok(unavailable());
+        }
+        // The project's daily or usage limit: Google made nothing, and a few minutes will not
+        // help. The booking is taken back and an Admin is told (round 5, 3.8).
+        Err(e) if e.quota_reached() => {
+            tracing::warn!(reason = %e, "meeting booking hit google calendar's limit");
+            drop_reservation(&state, me, &reserved).await;
+            alert_calendar_limit(&state, StudioId(person.studio_id)).await;
+            return Ok(calendar_limit());
         }
         // Too many requests (a 429, or a 403 for a rate limit): Google made nothing. The
         // booking is taken back; try again in a few minutes (round 4, 5.5).
@@ -3048,7 +3200,7 @@ async fn move_meeting(
     if m.confirmed_at.is_none() {
         return Ok(refused("not_confirmed"));
     }
-    let token = match access_token(&state, Ctx::User(me), me).await {
+    let mut token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
         Err(GoogleAuthError::Unavailable(_)) => return Ok(unavailable()),
@@ -3091,19 +3243,26 @@ async fn move_meeting(
                 None,
             )
         };
-        match state
-            .sales
-            .google
-            .calendar
-            .update(&token, event, &ev, true)
-            .await
-        {
+        let cal = &state.sales.google.calendar;
+        let mut moving = cal.update(&token, event, &ev, true).await;
+        // A 401: Google changed nothing. Refreshed once and asked again; only Google refusing
+        // the refresh marks the connection (round 5, 3.7).
+        if matches!(moving, Err(CalError::Unauthorized)) {
+            match refresh_after_401(&state, Ctx::User(me), me).await? {
+                Ok(t) => {
+                    token = t;
+                    moving = cal.update(&token, event, &ev, true).await;
+                }
+                Err(answer) => return Ok(answer),
+            }
+        }
+        match moving {
             Ok(()) => sent = true,
             // Gone from the calendar (deleted there): the tool keeps its own time.
             Err(CalError::NotFound) => {}
             Err(CalError::Unauthorized) => {
-                mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
-                return Ok(refused("needs_reconnect"));
+                tracing::warn!("google calendar refused a newly refreshed token on a move");
+                return Ok(unavailable());
             }
             Err(e) => {
                 tracing::warn!(reason = %e, "meeting move failed");
@@ -3167,18 +3326,30 @@ async fn cancel_meeting(
         Ok(x) => x,
         Err(code) => return Ok(refused(code)),
     };
-    let token = match access_token(&state, Ctx::User(me), me).await {
+    let mut token = match access_token(&state, Ctx::User(me), me).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
         Err(GoogleAuthError::Unavailable(_)) => return Ok(unavailable()),
         Err(e) => return Ok(refused(e.code())),
     };
     if let Some(event) = &m.calendar_event_id {
-        match state.sales.google.calendar.cancel(&token, event).await {
+        let cal = &state.sales.google.calendar;
+        let mut cancelling = cal.cancel(&token, event).await;
+        // A 401: refreshed once and asked again (round 5, 3.7).
+        if matches!(cancelling, Err(CalError::Unauthorized)) {
+            match refresh_after_401(&state, Ctx::User(me), me).await? {
+                Ok(t) => {
+                    token = t;
+                    cancelling = cal.cancel(&token, event).await;
+                }
+                Err(answer) => return Ok(answer),
+            }
+        }
+        match cancelling {
             Ok(()) => {}
             Err(CalError::Unauthorized) => {
-                mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
-                return Ok(refused("needs_reconnect"));
+                tracing::warn!("google calendar refused a newly refreshed token on a cancel");
+                return Ok(unavailable());
             }
             Err(e) => {
                 tracing::warn!(reason = %e, "meeting cancel failed");
