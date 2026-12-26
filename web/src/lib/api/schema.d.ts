@@ -6217,9 +6217,10 @@ export interface components {
             timed: number;
             /**
              * Format: int64
-             * @description Of `calls`, those made through the portal's own calling (a real dial on record) and those
-             *     logged by hand (a status or an outcome saved for a call made from the rep's phone). The
-             *     two always add up to `calls` ([`CallTotals::with_portal`]).
+             * @description Of `calls`, those started with the Call button ("With the Call button": through the
+             *     portal's calling, or a "Call from my phone" press) and those logged by hand (Log outcome
+             *     or a status set by hand, for a call made from the rep's phone; sdr #2, round 5). The two
+             *     always add up to `calls` ([`CallTotals::with_portal`]). The field names stay as they were.
              */
             via_portal: number;
         };
