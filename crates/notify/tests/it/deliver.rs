@@ -311,6 +311,48 @@ async fn fallback_to_email_ignores_email_mute(pool: PgPool) {
     );
 }
 
+/// Round 6 (4.1): Meta answered `200 {}` (a yes without a message id, which the Meta adapter
+/// reports as `ACCEPTED_UNREADABLE`): the notice most likely went, so it ends as sent,
+/// unconfirmed, once. No retry sends the client a second copy, and no email fallback either.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_whatsapp_meta_accepted_without_an_id_is_never_sent_again(pool: PgPool) {
+    let mut w = world(pool).await;
+    let unreadable = || {
+        Err(ProviderError::Unavailable(
+            providers::whatsapp::ACCEPTED_UNREADABLE.into(),
+        ))
+    };
+    let meta = Scripted::with(vec![unreadable(), unreadable()]);
+    w.senders.whatsapp = Arc::new(meta.clone());
+    share(&w, t0()).await;
+    fanout(&w, t0()).await;
+    let r = deliver(&w, t0()).await;
+    assert_eq!((r.retried, r.failed, r.fell_back), (0, 0, 0));
+    let wa_sends = meta.calls();
+    assert!(wa_sends >= 1);
+    let s = sends(&w).await;
+    let wa = &of(&s, w.riya, "whatsapp")[0];
+    assert_eq!(wa.status, "sent");
+    assert_eq!(wa.attempts, 1);
+    assert!(wa.provider_message_id.is_none());
+    assert!(!wa.has_payload);
+    assert_eq!(
+        wa.last_error.as_deref(),
+        Some(providers::whatsapp::ACCEPTED_UNREADABLE)
+    );
+    // No email in WhatsApp's place: Riya has her own email only.
+    assert!(
+        of(&s, w.riya, "email")
+            .iter()
+            .all(|e| e.fallback_of.is_none())
+    );
+    // Hours later nothing is sent again.
+    for h in [1, 7, 24] {
+        deliver(&w, t0() + Duration::hours(h)).await;
+    }
+    assert_eq!(meta.calls(), wa_sends);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn opted_out_never_gets_whatsapp(pool: PgPool) {
     let w = world(pool).await;
