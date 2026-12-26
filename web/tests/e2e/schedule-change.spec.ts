@@ -90,6 +90,13 @@ async function drag(page: Page, bar: Locator, dx: number, dy = 0, at: 'body' | '
 
 const bar = (page: Page, name: RegExp) => page.locator('[data-timeline]').getByRole('button', { name });
 
+/** The Unassigned jobs wait behind one line ("Unassigned: 3 · Show", round 4, ui 9): open it. */
+async function openTray(page: Page) {
+	const toggle = page.getByTestId('tray-toggle');
+	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
 async function centreOf(row: Locator) {
 	const box = (await row.boundingBox())!;
 	return box.y + box.height / 2;
@@ -162,6 +169,7 @@ test('tray_to_person_assigns', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'person');
+	await openTray(page);
 	const item = page.locator('[data-tray-item]').filter({ hasText: 'Comp' });
 	await item.scrollIntoViewIfNeeded();
 	const from = (await item.boundingBox())!;
@@ -324,7 +332,10 @@ test('keyboard_alternative_for_every_drag', async ({ page }) => {
 		await expect(dialog).toBeHidden();
 		await endAccessIfAsked(page);
 		if (expectIn) await expect(page.getByRole('group', { name: expectIn }).getByRole('button', { name: /^Storyboard,/ })).toBeVisible();
-		else await expect(page.locator('[data-tray-item]').filter({ hasText: 'Storyboard' })).toBeVisible();
+		else {
+			await openTray(page);
+			await expect(page.locator('[data-tray-item]').filter({ hasText: 'Storyboard' })).toBeVisible();
+		}
 	}
 });
 
@@ -372,16 +383,42 @@ test('a_double_booking_is_one_row_and_fixed_by_giving_a_job_to_someone_free', as
 	expect(changes.length).toBeGreaterThan(0);
 });
 
-test('tray_above_the_rows_shows_four_then_more', async ({ page }) => {
+test('tray_is_one_line_above_the_rows_until_shown', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'person');
-	const tray = page.getByRole('region', { name: /Unassigned/ });
-	// The tray comes before the timeline on the page.
-	const trayY = (await tray.boundingBox())!.y;
+	// Round 4, ui 9: folded to one line before the timeline, so the timeline starts high.
+	const line = page.getByTestId('tray-line');
+	await expect(line).toHaveText(/^Unassigned: \d+\s*·\s*Show$/);
+	await expect(page.locator('[data-tray-item]')).toHaveCount(0);
+	const lineY = (await line.boundingBox())!.y;
 	const timelineY = (await page.locator('[data-timeline]').boundingBox())!.y;
-	expect(trayY).toBeLessThan(timelineY);
+	expect(lineY).toBeLessThan(timelineY);
+	// Show opens the tray above the rows; Hide folds it again.
+	await page.getByTestId('tray-toggle').click();
+	const tray = page.getByRole('region', { name: /Unassigned/ });
 	await expect(tray.locator('[data-tray-item]').first()).toBeVisible();
+	expect((await tray.boundingBox())!.y).toBeLessThan((await page.locator('[data-timeline]').boundingBox())!.y);
+	await page.getByTestId('tray-toggle').click();
+	await expect(page.locator('[data-tray-item]')).toHaveCount(0);
+});
+
+test('people_with_nothing_planned_fold_under_one_line', async ({ page }) => {
+	const fx = await fixture(page);
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	// Round 3, ui 10 (tested in round 4, tc 4): the double-booked first, then work, the idle folded.
+	const rows = page.locator('[data-timeline]').getByRole('group');
+	// Meera (double-booked) and Kavya (work past the day her access ends) need a look: they come first.
+	await expect(rows.first()).toBeVisible();
+	expect((await rows.evaluateAll((els) => els.slice(0, 2).map((e) => e.getAttribute('aria-label')))).sort()).toEqual(['Kavya', 'Meera']);
+	const toggle = page.getByTestId('idle-toggle');
+	await expect(toggle).toHaveText(/^\d+ with nothing planned: show$/);
+	const idle = Number((await toggle.textContent())!.match(/\d+/)![0]);
+	const before = await rows.count();
+	await toggle.click();
+	await expect(toggle).toHaveText(`Fold the ${idle} with nothing planned`);
+	await expect(rows).toHaveCount(before + idle);
 });
 
 test('back_forward_and_today_move_the_timeline_and_the_legend_hides_behind_a_button', async ({ page }) => {

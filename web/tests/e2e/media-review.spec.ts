@@ -297,18 +297,18 @@ test('image_zoom_loads_full_rendition_and_keyboard_pans', async ({ page }) => {
 	await expect.poll(translateX).toBeLessThan(before);
 	await page.keyboard.press('ArrowLeft');
 	await expect.poll(translateX).toBeCloseTo(before, 0);
-	// 0 goes back to fit; "100%" shows actual pixels. One button is pressed at a time,
-	// and the readout is the only "N %" on the bar (QA3-11).
+	// 0 goes back to fit; "Actual size" shows actual pixels. One button is pressed at a time,
+	// and the readout is the only "N%" on the bar (QA3-11; round 4, ui 12).
 	await page.keyboard.press('0');
 	const fitButton = page.getByRole('button', { name: 'Fit' });
-	const actual = page.getByRole('button', { name: '100%', exact: true });
+	const actual = page.getByRole('button', { name: 'Actual size', exact: true });
 	await expect(fitButton).toHaveAttribute('aria-pressed', 'true');
 	await expect(actual).toHaveAttribute('aria-pressed', 'false');
 	await actual.click();
-	await expect(page.getByTestId('zoom-display')).toHaveText('100 %');
+	await expect(page.getByTestId('zoom-display')).toHaveText('100%');
 	await expect(actual).toHaveAttribute('aria-pressed', 'true');
 	await expect(fitButton).toHaveAttribute('aria-pressed', 'false');
-	await expect(page.getByTestId('image-viewer').getByText(/^\d+ %$/)).toHaveCount(1);
+	await expect(page.getByTestId('image-viewer').getByText(/^\d+%$/)).toHaveCount(1);
 });
 
 test('small_image_fits_the_stage_and_actual_size_shows_its_pixels', async ({ page }) => {
@@ -331,8 +331,8 @@ test('small_image_fits_the_stage_and_actual_size_shows_its_pixels', async ({ pag
 	await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByRole('button', { name: 'Zoom out' })).not.toHaveAttribute('aria-disabled', 'true');
 
-	await page.getByRole('button', { name: '100%', exact: true }).click();
-	await expect(page.getByTestId('zoom-display')).toHaveText('100 %');
+	await page.getByRole('button', { name: 'Actual size', exact: true }).click();
+	await expect(page.getByTestId('zoom-display')).toHaveText('100%');
 	await expect.poll(async () => Math.round((await shown()).width)).toBe(48);
 	expect(Math.round((await shown()).height)).toBe(40);
 	// Actual size is as far out as a small image goes.

@@ -146,7 +146,15 @@
 		font: var(--t-body);
 		color: var(--text-strong);
 	}
+	/* The plain label stands as far from the title as the menu's text does (margin plus its
+	   padding). Round 4, ui 11 found "Review fixtureDraft 2" about 3 px apart: the menu button
+	   kept `.btn.icon`'s 32 px width whenever the kit's sheet came later, so its words spilled out
+	   over the title and the chevron fell off; `button.version` outranks it. */
+	p.version {
+		margin-left: var(--space-4);
+	}
 	button.version {
+		width: auto;
 		padding: 0 var(--space-2);
 	}
 	.title {
