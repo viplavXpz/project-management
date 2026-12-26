@@ -591,7 +591,8 @@ async fn call_back_on_a_date_from_the_no_answer_form_keeps_an_untouched_lead_at_
         (status.as_str(), tries, follow.as_deref(), entries),
         ("NR", 1, Some("2026-12-03"), 1)
     );
-    // A lead someone has reached gets the call-back it asked for.
+    // A lead someone has reached keeps its status and gets only the day to call again (round 4,
+    // 1.2: a miss never changes a qualified lead's status).
     let reached = person_of(
         &h,
         &w,
@@ -613,7 +614,7 @@ async fn call_back_on_a_date_from_the_no_answer_form_keeps_an_untouched_lead_at_
     let (status, tries, follow, _, _) = state(&h, reached).await;
     assert_eq!(
         (status.as_str(), tries, follow.as_deref()),
-        ("CB", 0, Some("2026-12-03"))
+        ("DC", 0, Some("2026-12-03"))
     );
     // Without the date nothing is saved.
     let q = person_of(
