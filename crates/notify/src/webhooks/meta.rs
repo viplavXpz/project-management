@@ -1,5 +1,7 @@
-//! Meta's WhatsApp Cloud API webhook (D16): the signature, message statuses, and inbound
-//! replies (STOP opt-out, everything else forwarded to the studio).
+//! Meta's WhatsApp Cloud API webhook (D16): the signature, message statuses, inbound replies
+//! (STOP opt-out, everything else forwarded to the studio), and a person's marketing preference
+//! (`user_preferences`: they stopped or resumed marketing messages in WhatsApp itself; the sales
+//! side acts on it, B14 of 26 Dec).
 
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -54,6 +56,23 @@ pub enum MetaEvent {
         from_e164: String,
         text: String,
     },
+    /// A person stopped or resumed a kind of message in WhatsApp's own settings (the
+    /// `user_preferences` field): `category` `marketing_messages`, `value` `stop` or `resume`
+    /// (both lower case). `at` is when they did it (Unix seconds), when Meta says.
+    Preference {
+        from_e164: String,
+        category: String,
+        value: String,
+        at: Option<i64>,
+    },
+}
+
+impl MetaEvent {
+    /// The person stopped marketing messages from us in WhatsApp (B14).
+    pub fn stops_marketing(&self) -> bool {
+        matches!(self, MetaEvent::Preference { category, value, .. }
+            if category == "marketing_messages" && value == "stop")
+    }
 }
 
 /// The events in a webhook body. Unknown shapes and fields are ignored; a body that is not
@@ -72,6 +91,39 @@ pub fn parse(body: &[u8]) -> Result<Vec<MetaEvent>, WebhookError> {
             let Some(value) = change.get("value") else {
                 continue;
             };
+            // Meta's `user_preferences` field: an array beside `contacts` in `value`, each with
+            // `wa_id`, `category`, `value` (`stop` | `resume`) and `timestamp`.
+            for p in value
+                .get("user_preferences")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let digits: String = p
+                    .get("wa_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect();
+                let (Some(category), Some(choice)) = (
+                    p.get("category").and_then(Value::as_str),
+                    p.get("value").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                if digits.is_empty() {
+                    continue;
+                }
+                out.push(MetaEvent::Preference {
+                    from_e164: format!("+{digits}"),
+                    category: category.trim().to_ascii_lowercase(),
+                    value: choice.trim().to_ascii_lowercase(),
+                    at: p
+                        .get("timestamp")
+                        .and_then(|t| t.as_str().and_then(|s| s.parse().ok()).or(t.as_i64())),
+                });
+            }
             for s in value
                 .get("statuses")
                 .and_then(Value::as_array)
@@ -159,6 +211,9 @@ pub struct InboundDetail {
     pub file_name: Option<String>,
     /// Unix seconds, as Meta sends them.
     pub timestamp: Option<i64>,
+    /// A tapped template button's payload (`button.payload`): Meta's marketing opt-out button
+    /// is told apart by it, whatever language its label is in (round 4, 6.5).
+    pub button_payload: Option<String>,
 }
 
 /// The details of every incoming message in a webhook body, in order. A body that is not JSON
@@ -219,6 +274,11 @@ pub fn parse_details(body: &[u8]) -> Vec<InboundDetail> {
                     timestamp: m
                         .get("timestamp")
                         .and_then(|t| t.as_str().and_then(|s| s.parse().ok()).or(t.as_i64())),
+                    button_payload: m
+                        .get("button")
+                        .and_then(|b| b.get("payload"))
+                        .and_then(Value::as_str)
+                        .map(clean),
                 });
             }
         }
@@ -315,6 +375,8 @@ pub async fn apply_meta(
             }
             apply_status(conn, message_id, status, *error_code, now).await?;
         }
+        // The portal sends its own users no marketing: only the sales side acts on it.
+        MetaEvent::Preference { .. } => {}
         MetaEvent::Inbound {
             message_id,
             from_e164,
@@ -365,6 +427,56 @@ mod tests {
         assert_eq!(d[2].kind, "text");
         assert!(d[2].media_id.is_none());
         assert!(parse_details(b"not json").is_empty());
+    }
+
+    /// B14: Meta's `user_preferences` webhook, in the shape its reference gives.
+    #[test]
+    fn a_marketing_preference_is_read() {
+        let body = json!({"object": "whatsapp_business_account", "entry": [{"id": "WABA",
+        "changes": [{"field": "user_preferences", "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {"display_phone_number": "15550001111", "phone_number_id": "PN"},
+            "contacts": [{"profile": {"name": "Anita"}, "wa_id": "919876501234"}],
+            "user_preferences": [
+                {"wa_id": "919876501234", "detail": "User requested to stop marketing messages",
+                 "category": "marketing_messages", "value": "stop", "timestamp": 1731705721},
+                {"wa_id": "919876501235", "category": "marketing_messages",
+                 "value": "Resume", "timestamp": "1731705800"},
+                {"wa_id": "", "category": "marketing_messages", "value": "stop"}
+            ]}}]}]})
+        .to_string();
+        let events = parse(body.as_bytes()).unwrap();
+        assert_eq!(
+            events,
+            vec![
+                MetaEvent::Preference {
+                    from_e164: "+919876501234".into(),
+                    category: "marketing_messages".into(),
+                    value: "stop".into(),
+                    at: Some(1_731_705_721),
+                },
+                MetaEvent::Preference {
+                    from_e164: "+919876501235".into(),
+                    category: "marketing_messages".into(),
+                    value: "resume".into(),
+                    at: Some(1_731_705_800),
+                },
+            ]
+        );
+        assert!(events[0].stops_marketing());
+        assert!(!events[1].stops_marketing());
+    }
+
+    #[test]
+    fn a_buttons_payload_is_kept() {
+        let body = json!({"entry": [{"changes": [{"value": {"messages": [
+            {"from": "919800000010", "id": "wamid.B", "type": "button",
+             "button": {"text": "Werbung stoppen", "payload": "MARKETING_OPT_OUT"}}
+        ]}}]}]})
+        .to_string();
+        let d = parse_details(body.as_bytes());
+        assert_eq!(d[0].button_payload.as_deref(), Some("MARKETING_OPT_OUT"));
+        assert_eq!(d[0].kind, "button");
     }
 
     #[test]

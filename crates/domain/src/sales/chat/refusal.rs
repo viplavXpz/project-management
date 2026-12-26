@@ -16,6 +16,8 @@ pub fn refusal_message(code: Option<i64>) -> &'static str {
             "WhatsApp does not accept this template. Check that it is approved."
         }
         Some(131049) => "WhatsApp chose not to deliver this message to protect the person.",
+        // The person stopped marketing messages from us in WhatsApp (round 4, 6.5).
+        Some(131050) => "They've stopped marketing messages from us on WhatsApp.",
         Some(190 | 10 | 200) => "WhatsApp did not accept our sign-in. Tell the sales manager.",
         _ => "WhatsApp did not accept the message.",
     }
@@ -23,6 +25,11 @@ pub fn refusal_message(code: Option<i64>) -> &'static str {
 
 /// The sentence when Meta could not be reached at all.
 pub const UNREACHABLE: &str = "We could not reach WhatsApp. Try again in a moment.";
+
+/// The sentence when Meta did not answer a send it may have taken (a timeout, a dropped
+/// connection, a 5xx): it may have gone, so the rep looks before sending again (round 4, 6.4).
+pub const MAY_HAVE_GONE: &str =
+    "WhatsApp didn't answer, so it may have gone. Check the conversation before sending again.";
 
 #[cfg(test)]
 mod tests {
@@ -33,6 +40,10 @@ mod tests {
         assert!(refusal_message(Some(131056)).contains("limiting"));
         assert!(refusal_message(Some(131047)).contains("template"));
         assert!(refusal_message(Some(131026)).contains("not on WhatsApp"));
+        assert_eq!(
+            refusal_message(Some(131050)),
+            "They've stopped marketing messages from us on WhatsApp."
+        );
         assert_eq!(
             refusal_message(None),
             "WhatsApp did not accept the message."

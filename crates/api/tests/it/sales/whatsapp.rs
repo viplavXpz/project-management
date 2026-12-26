@@ -336,7 +336,9 @@ async fn a_provider_refusal_is_shown_and_stored_as_failed(pool: PgPool) {
     assert_eq!(msgs[0]["status"], "failed");
     assert_eq!(msgs[0]["error"], out["message"]);
     // Unreachable Meta is plain words too, and the thread does not claim it was sent.
-    h.wa.refuse_next(FakeRefusal::Unavailable("timeout".into()));
+    h.wa.refuse_next(FakeRefusal::Unavailable(
+        "whatsapp connect failed: refused".into(),
+    ));
     let (st, out) = send(&h, &s, anita, json!({"text": "Hello again"}), None).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
     assert!(out["message"].as_str().unwrap().contains("could not reach"));
@@ -348,6 +350,58 @@ async fn a_provider_refusal_is_shown_and_stored_as_failed(pool: PgPool) {
         )
         .await,
         0
+    );
+}
+
+/// Round 4 (6.4): Meta not answering a send it may have taken (a timeout) is no "try again": the
+/// message keeps the reminder job's "may have gone" words, and the rep is told to look in the
+/// conversation before sending again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_send_meta_did_not_answer_may_have_gone(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    h.wa.refuse_next(FakeRefusal::Unavailable(
+        "whatsapp request failed: operation timed out".into(),
+    ));
+    let (st, out) = send(&h, &s, anita, json!({"text": "Hello"}), Some("k-1")).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    assert_eq!(out["code"], "provider_refused");
+    assert_eq!(
+        out["message"],
+        domain::sales::chat::refusal::MAY_HAVE_GONE,
+        "{out}"
+    );
+    assert!(!out["message"].as_str().unwrap().contains("Try again"));
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    let m = msgs.iter().find(|m| m["direction"] == "out").unwrap();
+    assert_eq!(m["status"], "failed");
+    assert_eq!(m["error"], api::sales_jobs::reminders::MAY_HAVE_GONE);
+    // The same key again sends nothing more.
+    let (st, _) = send(&h, &s, anita, json!({"text": "Hello"}), Some("k-1")).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(h.wa.texts().is_empty());
+}
+
+/// Round 4 (6.5): Meta's 131050 (the person stopped marketing messages from us) reads as that.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_131050_failure_says_they_stopped_marketing_messages(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    let (_, out) = send(&h, &s, anita, json!({"text": "Hello"}), None).await;
+    let body = json!({"entry": [{"changes": [{"value": {"statuses": [
+        {"id": "fake-wa-1", "status": "failed", "errors": [{"code": 131050}]}]}}]}]});
+    assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    let m = msgs
+        .iter()
+        .find(|m| m["id"] == out["message"]["id"])
+        .unwrap();
+    assert_eq!(m["status"], "failed");
+    assert_eq!(
+        m["error"],
+        "They've stopped marketing messages from us on WhatsApp."
     );
 }
 
@@ -745,6 +799,88 @@ async fn a_stop_promotions_tap_opts_out_and_the_typed_words_do_not(pool: PgPool)
     let (st, out) = send(&h, &s, anita, json!({"template": "intro"}), None).await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(out["code"], "opted_out");
+}
+
+/// Round 4 (6.5): the opt-out button in another language is known by its payload.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_opt_out_button_in_another_language_opts_out(pool: PgPool) {
+    let W { h, anita, .. } = world(pool).await;
+    let tap = messages(&[(
+        "919876501234",
+        "wamid.B13h",
+        json!({"type": "button", "button": {"text": "प्रचार बंद करें", "payload": "MARKETING_OPT_OUT"}}),
+    )]);
+    assert_eq!(webhook(&h, &tap).await, StatusCode::OK);
+    assert_eq!(opt_out_and_waiting(&h, anita).await, (true, false));
+    // Another button is a reply a person reads.
+    let other = messages(&[(
+        "919876501234",
+        "wamid.B13i",
+        json!({"type": "button", "button": {"text": "Interested", "payload": "YES"}}),
+    )]);
+    assert_eq!(webhook(&h, &other).await, StatusCode::OK);
+    assert!(opt_out_and_waiting(&h, anita).await.1);
+}
+
+/// A `user_preferences` webhook body (Meta's reference shape) for Anita's number.
+fn preference(value: &str, at: i64) -> Value {
+    json!({"object": "whatsapp_business_account", "entry": [{"id": "WABA", "changes": [{
+    "field": "user_preferences",
+    "value": {
+        "messaging_product": "whatsapp",
+        "metadata": {"display_phone_number": "15550001111", "phone_number_id": "PN"},
+        "contacts": [{"profile": {"name": "Anita"}, "wa_id": "919876501234"}],
+        "user_preferences": [{
+            "wa_id": "919876501234",
+            "detail": format!("User requested to {value} marketing messages"),
+            "category": "marketing_messages", "value": value, "timestamp": at
+        }]
+    }}]}]})
+}
+
+/// B14 (the owner, 26 Dec): a lead who stops marketing messages in WhatsApp's own settings is
+/// opted out, with its line on their history, as B13's button does; Meta sending it again
+/// writes nothing more. A later "resume" is logged and does not opt them back in (B6: a rep
+/// may). Nothing reaches the Inbox or the studio.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn stopping_marketing_in_whatsapp_opts_the_lead_out(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    let at = t0().timestamp() - 60;
+    for _ in 0..2 {
+        assert_eq!(webhook(&h, &preference("stop", at)).await, StatusCode::OK);
+    }
+    assert_eq!(opt_out_and_waiting(&h, anita).await, (true, false));
+    let lines = || async {
+        sqlx::query_scalar::<_, String>(
+            "select summary from app.sales_timeline where person_id = $1 and kind = 'whatsapp' \
+             order by at, created_at",
+        )
+        .bind(anita.as_uuid())
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    assert_eq!(lines().await, vec![api::routes::hooks::STOPPED_MARKETING]);
+    assert_eq!(count(&h, STUDIO_HEARD).await, 0);
+    let s = h.session_for(w.rep_a).await;
+    let (st, out) = send(&h, &s, anita, json!({"template": "intro"}), None).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(out["code"], "opted_out");
+    // Resumed: logged once, still opted out.
+    for _ in 0..2 {
+        assert_eq!(
+            webhook(&h, &preference("resume", at + 30)).await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(opt_out_and_waiting(&h, anita).await, (true, false));
+    assert_eq!(
+        lines().await,
+        vec![
+            api::routes::hooks::STOPPED_MARKETING,
+            api::routes::hooks::RESUMED_MARKETING
+        ]
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
