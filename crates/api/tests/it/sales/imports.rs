@@ -41,14 +41,19 @@ pub(crate) async fn setup(pool: PgPool) -> Lane {
 }
 
 impl Lane {
-    /// The same studio, with another Apollo behind the app.
+    /// The same studio, with another Apollo behind the app, and behind the jobs (an Apollo
+    /// list is read by a job since round 4, 9.6).
     pub(crate) fn with_apollo(mut self, apollo: ApolloDeps) -> Lane {
         let mut state = self.h.state.clone();
         state.sales = Arc::new(SalesDeps {
-            apollo,
+            apollo: apollo.clone(),
             ..SalesDeps::fake()
         });
         self.app = api::build_app(state);
+        self.h.state.sales = Arc::new(SalesDeps {
+            apollo,
+            ..(*self.h.state.sales).clone()
+        });
         self
     }
 
@@ -102,8 +107,25 @@ impl Lane {
         (status, json_or_null(res).await)
     }
 
-    /// Preview an Apollo list.
+    /// Preview an Apollo list: ask, let the job read it, then fetch the preview (round 4, 9.6).
+    /// A refusal of the request itself is answered as it is.
     pub(crate) async fn preview_apollo(&self, session: &str, list: &str) -> (StatusCode, Value) {
+        let (st, v) = self.start_apollo_preview(session, list).await;
+        if st != StatusCode::ACCEPTED {
+            return (st, v);
+        }
+        self.run_jobs().await;
+        let token = v["token"].as_str().unwrap().to_string();
+        self.get(&format!("/api/sales/imports/{token}/preview"), session)
+            .await
+    }
+
+    /// Ask for an Apollo list's preview: `202` and its token while the job reads it.
+    pub(crate) async fn start_apollo_preview(
+        &self,
+        session: &str,
+        list: &str,
+    ) -> (StatusCode, Value) {
         self.call(
             Method::POST,
             "/api/sales/imports/preview",
@@ -1109,6 +1131,11 @@ async fn a_rep_gets_404_everywhere(pool: PgPool) {
         (Method::GET, "/api/sales/imports".into(), None),
         (Method::GET, format!("/api/sales/imports/{id}"), None),
         (
+            Method::GET,
+            format!("/api/sales/imports/{id}/preview"),
+            None,
+        ),
+        (
             Method::POST,
             "/api/sales/imports".into(),
             Some(json!({ "token": id, "keep_without_number": false })),
@@ -1382,6 +1409,15 @@ async fn a_second_import_matches_by_apollo_id(pool: PgPool) {
         .collect();
     let second = FakeApollo::new().with_list("l2", "Round two", second_contacts);
     let l = l.with_apollo(ApolloDeps::with_client(Arc::new(second)));
+    // Round 4, 9.7: apollo-1 lost its email and the rep said the client won't share one; the
+    // list's email fills it and clears that. apollo-2 keeps its email, and the mark stays.
+    sqlx::query(
+        "update app.sales_people set email = case when apollo_id = 'apollo-1' then null else email end, \
+           email_wont_share_at = now() where apollo_id in ('apollo-1', 'apollo-2')",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
     let (st, p) = l.preview_apollo(&l.lead, "l2").await;
     assert_eq!(st, StatusCode::OK, "{p}");
     assert_eq!(p["counts"]["repeats"], 38, "{p}");
@@ -1418,4 +1454,176 @@ async fn a_second_import_matches_by_apollo_id(pool: PgPool) {
         "+919876020000",
         "the main number is not replaced"
     );
+    let wont: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "select apollo_id, email::text, email_wont_share_at is not null from app.sales_people \
+         where apollo_id in ('apollo-1', 'apollo-2') order by apollo_id",
+    )
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        wont,
+        vec![
+            (
+                "apollo-1".into(),
+                Some("new1@elsewhere.example".into()),
+                false
+            ),
+            (
+                "apollo-2".into(),
+                Some("contact2.a@apolloco.example".into()),
+                true
+            ),
+        ]
+    );
+}
+
+/// Round 4, 9.6: a list of 2,500 contacts (25 pages) is read by a job, not in the request
+/// (which has 30 s; with Apollo's pause between pages, about 1,000 contacts). The preview says
+/// "still reading" until the job has read it all, and nothing can start before.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_long_apollo_list_is_read_in_the_background(pool: PgPool) {
+    let fake = FakeApollo::new().with_list("big", "Big list", apollo_list(2500, "b"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let (st, v) = l.start_apollo_preview(&l.lead, "big").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["rows"], 0);
+    let token = v["token"].as_str().unwrap().to_string();
+    // Only the account's lists were read in the request.
+    assert_eq!(fake.calls(), vec!["lists"]);
+    let preview_uri = format!("/api/sales/imports/{token}/preview");
+    let (st, v) = l.get(&preview_uri, &l.lead).await;
+    assert_eq!(
+        (st, v["rows"].as_i64()),
+        (StatusCode::ACCEPTED, Some(0)),
+        "{v}"
+    );
+    // Not before it is read.
+    let (st, e) = l.start(&token, "Big list", false).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("not_finished"))
+    );
+    // A run that stops after 10 pages hands over where it stopped; the next one carries on,
+    // and a page staged twice (a run killed after staging it) is not counted twice.
+    let step = api::sales_jobs::imports::stage_apollo_pages(
+        &l.h.state,
+        l.h.studio.id,
+        Uuid::parse_str(&token).unwrap(),
+        "big",
+        api::sales_jobs::imports::StageAt::start(),
+        Some(10),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    let api::sales_jobs::imports::StageStep::More(at) = step else {
+        panic!("{step:?}");
+    };
+    assert_eq!((at.page, at.n), (11, 1000));
+    let (st, v) = l.get(&preview_uri, &l.lead).await;
+    assert_eq!(
+        (st, v["rows"].as_i64()),
+        (StatusCode::ACCEPTED, Some(1000)),
+        "{v}"
+    );
+    let replay = api::sales_jobs::imports::StageAt {
+        page: 9,
+        n: 800,
+        ..at
+    };
+    let step = api::sales_jobs::imports::stage_apollo_pages(
+        &l.h.state,
+        l.h.studio.id,
+        Uuid::parse_str(&token).unwrap(),
+        "big",
+        replay,
+        Some(2),
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        step,
+        api::sales_jobs::imports::StageStep::More(api::sales_jobs::imports::StageAt {
+            page: 11,
+            n: 1000,
+            ..at
+        })
+    );
+    // The queued job reads the whole list from the start (the run above was a test's own).
+    l.run_jobs().await;
+    let pages = fake
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("contacts:big:"))
+        .count();
+    assert_eq!(pages, 10 + 2 + 25);
+    let (st, p) = l.get(&preview_uri, &l.lead).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(p["rows"], 2500, "{p}");
+    assert_eq!(p["suggested_list_name"], "Big list");
+    assert_eq!(p["suggested_market"], "india");
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_import_rows where job_id = '{token}'"
+        ))
+        .await,
+        2500
+    );
+    // A recount keeps it ready, and the import starts.
+    let (st, _) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/recount"),
+            &l.lead,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, p2) = l.get(&preview_uri, &l.lead).await;
+    assert_eq!(
+        (st, p2["rows"].as_i64()),
+        (StatusCode::OK, Some(2500)),
+        "{p2}"
+    );
+    let (st, s) = l.start(&token, "Big list", false).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{s}");
+}
+
+/// Round 4, 9.6: Apollo failing while the list is read is said on the preview, as the request
+/// said it before; the preview never becomes ready.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn apollo_failing_while_reading_is_said_on_the_preview(pool: PgPool) {
+    let fake = FakeApollo::new().with_list("l1", "Dev Furniture", apollo_list(30, "a"));
+    let l = setup(pool)
+        .await
+        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    let (st, v) = l.start_apollo_preview(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let token = v["token"].as_str().unwrap().to_string();
+    fake.fail_with(providers::apollo::ApolloError::KeyRefused);
+    l.run_jobs().await;
+    let (st, e) = l
+        .get(&format!("/api/sales/imports/{token}/preview"), &l.lead)
+        .await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("apollo_key_cannot_read")
+        )
+    );
+    let (st, _) = l.start(&token, "Dev Furniture", false).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    // A sheet's preview, or no preview, has no such page.
+    let (st, _) = l
+        .get(
+            &format!("/api/sales/imports/{}/preview", Uuid::now_v7()),
+            &l.lead,
+        )
+        .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
 }

@@ -1162,6 +1162,8 @@ pub async fn merge_fill(
     sqlx::query(
         "update app.sales_people set \
            email = coalesce(email, $2::text::public.citext), \
+           email_wont_share_at = case when email is null and $2::text is not null then null \
+                                      else email_wont_share_at end, \
            job_title = coalesce(nullif(btrim(job_title), ''), $3, job_title), \
            linkedin_url = coalesce(nullif(btrim(linkedin_url), ''), $4, linkedin_url), \
            location = coalesce(nullif(btrim(location), ''), $5, location), \
@@ -1657,4 +1659,43 @@ pub fn review_words(reason: &str, incoming: &MappedRow, matches: &[PersonBrief])
 /// A row's review reason as plain words (for the queue).
 pub fn reason_words(reason: &str) -> &'static str {
     ReviewReason::parse(reason).map_or("This row needs a look.", ReviewReason::words)
+}
+
+// ------------------------------------------------------------------------------------------
+// An Apollo list read into a preview in the background (round 4, 9.6)
+// ------------------------------------------------------------------------------------------
+
+/// Where reading an Apollo list into its preview stands: kept in the staged job's `options`
+/// under `apollo_stage` (an Apollo preview has no other options until it starts, and starting
+/// writes its options afresh). `false` when the job is not a staged one any more.
+pub async fn set_apollo_stage(
+    conn: &mut PgConnection,
+    job: Uuid,
+    stage: &serde_json::Value,
+) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query(
+        "update app.sales_import_jobs \
+         set options = options || jsonb_build_object('apollo_stage', $2::jsonb) \
+         where id = $1 and state = 'staged' and source = 'apollo'",
+    )
+    .bind(job)
+    .bind(stage)
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Remove the staged rows after row `n`: what a run that was stopped half-way staged past the
+/// point its retry starts from (a retry reads those pages again, with the same numbers).
+pub async fn drop_staged_after(
+    conn: &mut PgConnection,
+    job: Uuid,
+    n: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("delete from app.sales_import_rows where job_id = $1 and n > $2")
+        .bind(job)
+        .bind(n)
+        .execute(conn)
+        .await?;
+    Ok(())
 }

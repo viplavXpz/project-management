@@ -45,6 +45,44 @@ export const previewFile = (f: Fetch, file: File) =>
 export const previewApollo = (f: Fetch, apolloListId: string) =>
 	postJson(f, '/api/sales/imports/preview', { apollo_list_id: apolloListId });
 
+/** An Apollo list's preview, once read (`202` and the contacts read so far until then). */
+export const apolloPreview = (f: Fetch, token: string) => api(f, `/api/sales/imports/${token}/preview`);
+
+type ImportStaging = components['schemas']['ImportStaging'];
+
+/** How often the preview is asked for while Apollo's list is read. */
+export const APOLLO_POLL_MS = 1500;
+
+/**
+ * Read an Apollo list into a preview (round 4, 9.6): the server answers `202` with a token and
+ * reads the list in the background (a long list took longer than one request may), so the
+ * preview is asked for every `pollMs` until it is ready, or the reading failed. `progress` gets
+ * the contacts read so far. `stopped` ends the wait early (the person left the page).
+ */
+export async function readApolloList(
+	f: Fetch,
+	apolloListId: string,
+	progress: (rows: number) => void = () => {},
+	pollMs = APOLLO_POLL_MS,
+	stopped: () => boolean = () => false
+): Promise<{ ok: true; data: ImportPreview } | { ok: false; message: string }> {
+	try {
+		let res = await previewApollo(f, apolloListId);
+		if (!res.ok) return { ok: false, message: await refusal(res) };
+		while (res.status === 202) {
+			const staging = (await res.json()) as ImportStaging;
+			progress(staging.rows);
+			await new Promise((r) => setTimeout(r, pollMs));
+			if (stopped()) return { ok: false, message: '' };
+			res = await apolloPreview(f, staging.token);
+			if (!res.ok) return { ok: false, message: await refusal(res) };
+		}
+		return { ok: true, data: (await res.json()) as ImportPreview };
+	} catch {
+		return { ok: false, message: NETWORK_ERROR };
+	}
+}
+
 /** A row with no mobile is always left out (the owner, 23 Dec): there is no switch to keep it. */
 export const recount = (f: Fetch, token: string, mapping: Mapping | null) =>
 	postJson(f, `/api/sales/imports/${token}/recount`, { mapping });

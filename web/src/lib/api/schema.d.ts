@@ -3986,6 +3986,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/imports/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An Apollo list's preview: `202` while the list is being read (with the contacts read so
+         *     far), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that
+         *     failed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).
+         */
+        get: operations["get_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/imports/{id}/recount": {
         parameters: {
             query?: never;
@@ -9086,6 +9107,19 @@ export interface components {
             problems: string[];
             /** @description As the preview's. */
             summary: string[];
+        };
+        /** @description An Apollo list being read into its preview (round 4, 9.6). */
+        ImportStaging: {
+            /**
+             * Format: int64
+             * @description Contacts read so far.
+             */
+            rows: number;
+            /**
+             * Format: uuid
+             * @description The preview's token: ask `GET /api/sales/imports/{token}/preview` until it is ready.
+             */
+            token: string;
         };
         ImportView: {
             /** Format: int32 */
@@ -25197,12 +25231,22 @@ export interface operations {
             };
         };
         responses: {
+            /** @description A file, read */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description An Apollo list, being read: ask GET /api/sales/imports/{token}/preview */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStaging"];
                 };
             };
             /** @description not_found */
@@ -25311,6 +25355,58 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The preview's token */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description Still reading the list: ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStaging"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

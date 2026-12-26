@@ -620,6 +620,96 @@ async fn nothing_is_fetched_twice(pool: PgPool) {
     assert_eq!(bulk_calls(&f).len(), 3);
 }
 
+/// Round 4, 9.7: "missing" is no email or one that bounced (0138). A found email replaces a
+/// bounced one no rep typed (never the same address again), and clears "won't share".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bounced_email_is_asked_for_and_replaced(pool: PgPool) {
+    let f = fake();
+    let (l, _) = imported(pool, &f).await;
+    // ap15, ap17 and ap19 have an email and a mobile: nothing to find, until their email bounces.
+    sqlx::query(
+        "update app.sales_people set email_bounced = true, email_wont_share_at = now() \
+         where apollo_person_id = 'ap15'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    // A rep typed ap17's address: it stays, bounced or not.
+    sqlx::query(
+        "update app.sales_people set email_bounced = true, hand_edited = '{email}' \
+         where apollo_person_id = 'ap17'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    // ap19's bounced address is the one Apollo has: it is not written again, nor un-bounced.
+    sqlx::query(
+        "update app.sales_people set email = 'found19@fetchco.example', email_bounced = true \
+         where apollo_person_id = 'ap19'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    // ap1 has no email, and the rep said the client won't share one.
+    sqlx::query(
+        "update app.sales_people set email_wont_share_at = now() where apollo_person_id = 'ap1'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let ids = vec![
+        pid(&l, "ap1").await,
+        pid(&l, "ap15").await,
+        pid(&l, "ap17").await,
+        pid(&l, "ap19").await,
+    ];
+    let (st, p) = preview(&l, json!({ "person_ids": ids })).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(
+        (p["need_email"].as_i64(), p["need_phone"].as_i64()),
+        (Some(3), Some(0)),
+        "ap1, ap15 and ap19; never ap17: {p}"
+    );
+    let (st, v) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["total"], 3, "{v}");
+    l.run_jobs().await;
+    assert_eq!(bulk_calls(&f), vec!["bulk_match:3"]);
+    let state = async |id: &str| -> (Option<String>, bool, bool) {
+        sqlx::query_as(
+            "select email::text, email_bounced, email_wont_share_at is not null \
+             from app.sales_people where apollo_person_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        state("ap15").await,
+        (Some("found15@fetchco.example".into()), false, false)
+    );
+    assert_eq!(
+        state("ap1").await,
+        (Some("found1@fetchco.example".into()), false, false)
+    );
+    assert_eq!(
+        state("ap17").await,
+        (Some("lead17@fetchco.example".into()), true, false)
+    );
+    assert_eq!(
+        state("ap19").await,
+        (Some("found19@fetchco.example".into()), true, false)
+    );
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_timeline where summary = 'Found through Apollo: email'"
+        )
+        .await,
+        2
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn emails_only_asks_for_no_numbers(pool: PgPool) {
     let f = fake();

@@ -2,7 +2,8 @@
 //! and what comes back. A press is made in the sales lead's context; the job and the webhook
 //! work in the sales system context (`super::super::with_system`).
 //!
-//! Nothing is fetched twice: a lead with an email is not asked for one, a lead with a valid
+//! Nothing is fetched twice: a lead with a working email is not asked for one (one that bounced
+//! is, unless a rep typed it: round 4, 9.7), a lead with a valid
 //! number (or already waiting for one, or queued in a running press) is not asked for a
 //! number, and each batch checks again just before it goes to Apollo.
 
@@ -71,8 +72,8 @@ pub async fn eligible(
     };
     let rows: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
         "with target as ( \
-           select p.id, p.name, p.email, p.apollo_id, p.apollo_person_id, p.linkedin_url, \
-             p.do_not_contact from app.sales_people p \
+           select p.id, p.name, p.email, p.email_bounced, p.hand_edited, p.apollo_id, \
+             p.apollo_person_id, p.linkedin_url, p.do_not_contact from app.sales_people p \
            where ($1::uuid is not null \
                   and p.id in (select pi.person_id from app.sales_people_imports pi where pi.job_id = $1)) \
               or ($2::uuid[] is not null and p.id = any($2)) \
@@ -85,7 +86,8 @@ pub async fn eligible(
               or (btrim(coalesce(t.linkedin_url, '')) <> '' \
                   and not exists (select 1 from app.sales_people_imports pi \
                                   where pi.person_id = t.id)))), \
-           (t.email is null and not exists ( \
+           (app.sales_email_missing(t.email, t.email_bounced) \
+            and (t.email is null or not ('email' = any(t.hand_edited))) and not exists ( \
               select 1 from app.sales_apollo_fetch_people fp \
               join app.sales_apollo_fetches f on f.id = fp.fetch_id \
               where fp.person_id = t.id and f.state = 'running' and f.heartbeat_at > $5 \
@@ -248,7 +250,8 @@ pub async fn next_batch(
     loop {
         let rows: Vec<BatchLead> = sqlx::query_as(
             "select fp.person_id, \
-               fp.want_email and p.email is null as want_email, \
+               fp.want_email and app.sales_email_missing(p.email, p.email_bounced) \
+                 and (p.email is null or not ('email' = any(p.hand_edited))) as want_email, \
                fp.want_phone and not exists ( \
                  select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid and ph.usable) as want_phone, \
                coalesce(p.apollo_person_id, '') as apollo_person_id, p.name, \
@@ -406,8 +409,10 @@ pub struct Answer {
     pub email: Option<String>,
 }
 
-/// Write what a batch's answer brought (the batch was [`claim`]ed): an email fills an empty
-/// email (never replaces one, and never one another lead already has); a lead that asked for a number and was matched goes on waiting
+/// Write what a batch's answer brought (the batch was [`claim`]ed): an email fills a missing
+/// email (empty, or one that bounced and no rep typed: round 4, 9.7; never a working one, never
+/// the same address again, and never one another lead already has), and clears "won't share";
+/// a lead that asked for a number and was matched goes on waiting
 /// for it, one not matched has none. `answers` lines up with `leads`; `asked_phone`: the call
 /// asked for numbers.
 pub async fn record_answer(
@@ -439,8 +444,11 @@ pub async fn record_answer(
             // Never an email another lead of the studio already has (normalised, 0123): two
             // leads with one email would make every later import of it a doubt.
             let owner: Option<Option<Uuid>> = sqlx::query_scalar(
-                "update app.sales_people p set email = $2, updated_at = $3 \
-                 where p.id = $1 and p.email is null and not ('email' = any(p.hand_edited)) \
+                "update app.sales_people p set email = $2, email_bounced = false, \
+                   email_wont_share_at = null, updated_at = $3 \
+                 where p.id = $1 and app.sales_email_missing(p.email, p.email_bounced) \
+                   and not ('email' = any(p.hand_edited)) \
+                   and p.email is distinct from $2::text::public.citext \
                    and not exists (select 1 from app.sales_people_by_keys( \
                                      array[app.sales_email_key($2)], '{}'::text[], '{}'::text[]) o \
                                    where o <> p.id) \
