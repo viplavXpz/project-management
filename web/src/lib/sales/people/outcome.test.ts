@@ -14,7 +14,8 @@ import {
 	statusKeys,
 	statusNote,
 	bookedPick,
-	extrasBook
+	extrasBook,
+	meetingBookedPick
 } from './outcome';
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
@@ -275,5 +276,23 @@ describe('after a meeting is booked from the form (review, 17 Dec)', () => {
 		expect(extrasBook({ lane: 'meeting' }, null, null)).toBe(false);
 		expect(extrasBook({ lane: 'meeting' }, '2026-12-18T09:30:00Z', null)).toBe(false);
 		expect(extrasBook({ lane: 'working' }, null, 'm1')).toBe(false);
+	});
+});
+
+describe('a lead with a meeting booked on the calendar (round 7, 1.6)', () => {
+	it('refuses a status that is not a meeting, naming the day, until the meeting is cancelled', () => {
+		// 09:30 UTC on Tue 12 Jan 2027 is 3:00 pm in India.
+		const at = '2027-01-12T09:30:00Z';
+		expect(meetingBookedPick('m1', at, { lane: 'working' }, 'Asia/Kolkata')).toBe(
+			'A meeting is booked for Tue 12 Jan. Cancel it on the meeting line first (the client is told).'
+		);
+		expect(meetingBookedPick('m1', at, { lane: 'closed' }, 'Asia/Kolkata')).toMatch(/^A meeting is booked for Tue 12 Jan\./);
+		// The day is the rep's: 20:00 UTC on the 11th is already the 12th in India.
+		expect(meetingBookedPick('m1', '2027-01-11T20:00:00Z', { lane: 'working' }, 'Asia/Kolkata')).toMatch(/for Tue 12 Jan\./);
+		expect(meetingBookedPick('m1', at, { lane: 'meeting' }, 'Asia/Kolkata')).toBeNull();
+		expect(meetingBookedPick(null, at, { lane: 'working' })).toBeNull();
+		expect(meetingBookedPick(undefined, null, { lane: 'closed' })).toBeNull();
+		// No time known: still refused, without a day.
+		expect(meetingBookedPick('m1', null, { lane: 'working' })).toBe('A meeting is booked. Cancel it on the meeting line first (the client is told).');
 	});
 });

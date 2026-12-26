@@ -187,6 +187,25 @@ export function bookedPick(bookedAt: string | null, def: { lane: string }): stri
 	return 'A meeting is booked on the calendar, so the status stays a meeting status. To change it, cancel the meeting on the lead page first.';
 }
 
+/** "Tue 12 Jan": the day of `at` on `zone`'s clock. */
+function meetingDay(at: string, zone: string): string {
+	try {
+		return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone }).format(new Date(at)).replace(',', '');
+	} catch {
+		return '';
+	}
+}
+
+/** A meeting already booked on the calendar (the lead's `meeting_id`, at `meetingAt`) keeps the
+ *  lead at a meeting status too: a non-meeting status would leave the client's invitation live
+ *  (round 7, 1.6). The rep cancels it on the meeting line first, which tells the client. Null when
+ *  the pick is fine. */
+export function meetingBookedPick(meetingId: string | null | undefined, meetingAt: string | null | undefined, def: { lane: string }, zone = 'Asia/Kolkata'): string | null {
+	if (!meetingId || def.lane === 'meeting') return null;
+	const day = meetingAt ? meetingDay(meetingAt, zone) : '';
+	return `A meeting is booked${day ? ` for ${day}` : ''}. Cancel it on the meeting line first (the client is told).`;
+}
+
 /** The "Also" row's Book meeting: not while a meeting status waits for its own Book meeting,
  *  after a booking from the form, or when the lead already has a meeting booked. */
 export function extrasBook(chosen: { lane: string } | null, bookedAt: string | null, meetingId: string | null | undefined): boolean {

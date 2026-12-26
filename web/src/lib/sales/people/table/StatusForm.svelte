@@ -10,6 +10,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { EMPTY_INPUT, MISSING_TEXT, buildStatusBody, followUpChips, type StatusInput } from '../status-picker';
+	import { meetingBookedPick } from '../outcome';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import KeepNextAction from '../KeepNextAction.svelte';
 	import NextActionFields from '../NextActionFields.svelte';
@@ -18,8 +19,10 @@
 	let { def, from = '', lostReasons = [], today, submitLabel = 'Save', onsubmit, oncancel, person = null, waitingOptions = [], inDialog = false }: {
 		/** In a dialog (the Status cell): the dialog's action row, stuck to the phone sheet's foot. */
 		inDialog?: boolean;
-		/** One lead (the cell): its next action is offered to keep or remove (CRM feedback, 14 Dec). */
-		person?: NextFields | null;
+		/** One lead (the cell): its next action is offered to keep or remove (CRM feedback, 14 Dec).
+		 *  With its booked meeting (`meeting_id`), a status that is not a meeting is refused until
+		 *  the meeting is cancelled on the meeting line (round 7, 1.6). */
+		person?: (NextFields & { meeting_id?: string | null; meeting_at?: string | null }) | null;
 		/** The studio's "Waiting for" list. */
 		waitingOptions?: string[];
 		def: StatusDef;
@@ -37,9 +40,13 @@
 	let missing = $state('');
 	const chips = $derived(followUpChips(today));
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
+	/** A meeting booked on the calendar keeps the lead at a meeting status: the client's
+	 *  invitation would stay live (round 7, 1.6). Save stays off, with the reason. */
+	const booked = $derived(person ? meetingBookedPick(person.meeting_id, person.meeting_at, def, repZone.zone) : null);
 
 	function submit(e: Event) {
 		e.preventDefault();
+		if (booked) return;
 		const built = buildStatusBody(def, input, from, repZone.zone);
 		if (!built.ok) {
 			missing = MISSING_TEXT[built.error];
@@ -78,10 +85,10 @@
 			<p class="hint" id="{uid}-remarks" data-testid="remarks-hint">Meeting notes (studio only): not sent to the client.</p>
 		</div>
 	{/if}
-	{#if missing}<p class="missing" role="alert">{missing}</p>{/if}
+	{#if booked}<p class="missing" role="alert" id="{uid}-booked" data-testid="status-form-booked">{booked}</p>{:else if missing}<p class="missing" role="alert">{missing}</p>{/if}
 	<div class={inDialog ? 'ui-dialog__actions' : 'actions'}>
 		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
-		<button type="submit" class="btn" data-testid="status-form-save">{submitLabel}</button>
+		<button type="submit" class="btn" aria-disabled={booked ? 'true' : undefined} aria-describedby={booked ? `${uid}-booked` : undefined} data-testid="status-form-save">{submitLabel}</button>
 	</div>
 </form>
 
