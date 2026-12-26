@@ -626,10 +626,36 @@ async fn the_team_keeps_the_dates_and_only_the_lead_moves_them(pool: PgPool) {
         (Some(false), Some(true), Some(false)),
         "{omar_view}"
     );
+    // Not vacuous: the late answer is suggested to the Lead, and so to Omar.
+    assert!(
+        !lead_view["suggestions"].as_array().unwrap().is_empty(),
+        "{lead_view}"
+    );
     assert_eq!(
         omar_view["suggestions"], lead_view["suggestions"],
         "the team reads what the Lead reads"
     );
+
+    // Home says the same (round 7, 5.2): the Lead moves the dates or keeps them, Omar keeps them.
+    let home_actions = async |session: &str| -> Value {
+        let res =
+            w.h.call(Method::GET, "/api/home/studio", Some(session), None)
+                .await;
+        let home = body_json(res).await;
+        home["needs_you"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| {
+                i["kind"] == "client_late" && i["project_id"].as_str() == Some(&w.p.to_string())
+            })
+            .map_or(Value::Null, |i| i["actions"].clone())
+    };
+    assert_eq!(
+        home_actions(&w.lead).await,
+        json!(["move_dates", "settle_delay"])
+    );
+    assert_eq!(home_actions(&omar_s).await, json!(["settle_delay"]));
 
     // Moving the dates and asking the client are the Lead's.
     let refused = (StatusCode::NOT_FOUND, json!({ "error": "not_found" }));
@@ -656,26 +682,20 @@ async fn the_team_keeps_the_dates_and_only_the_lead_moves_them(pool: PgPool) {
         .unwrap()
         .iter()
         .find(|s| s["cause"] == "client_late")
-        .cloned();
-    let keep = json!({
-        "cause": "client_late",
-        "subject": late.as_ref().map_or(json!(version), |s| s["subject"].clone()),
-    });
+        .cloned()
+        .expect("the client's late answer is suggested");
+    let keep = json!({ "cause": "client_late", "subject": late["subject"] });
     let (status, body) = w
         .call(Method::POST, "/delays/keep", &omar_s, Some(keep))
         .await;
-    if late.is_some() {
-        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-        let (_, after) = w.call(Method::GET, "/delays", &w.lead, None).await;
-        assert!(
-            after["suggestions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|s| s["cause"] != "client_late"),
-            "{after}"
-        );
-    } else {
-        assert_ne!(status, StatusCode::NOT_FOUND, "{body}");
-    }
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, after) = w.call(Method::GET, "/delays", &w.lead, None).await;
+    assert!(
+        after["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["cause"] != "client_late"),
+        "{after}"
+    );
 }

@@ -2,7 +2,7 @@
 // the whole role's. Sameer (the built-in Artist) is on SCH-A, a colleague's project: the Lead's
 // powers there are not his (B16, round 5): not its settings, not who shares, not the client's
 // contact, nor inviting, recording for the client, sending the plan or archiving. On a project he
-// is on only to QC a draft (a guest) he holds a freelancer's rights: no settings at all.
+// is on only to QC a draft (a guest) he holds a freelancer's rights: the settings read-only.
 //
 // From web/:  npx playwright test d1-d2-web
 import { expect, test } from '@playwright/test';
@@ -24,6 +24,15 @@ async function capsOn(page: import('@playwright/test').Page, project: string): P
 	return me.project_caps[project] ?? [];
 }
 
+/** Settings lists the project's rules with no control: no Change, no field. */
+async function readOnlySettings(page: import('@playwright/test').Page) {
+	const settings = page.getByTestId('project-settings');
+	await expect(settings).toBeVisible();
+	for (const key of ['round_limit', 'share_by', 'qc_required']) await expect(settings.locator(`li[data-setting="${key}"]`)).toHaveAttribute('data-editable', 'false');
+	await expect(settings.getByRole('button', { name: /^Change/ })).toHaveCount(0);
+	await expect(settings.locator('input, select, textarea')).toHaveCount(0);
+}
+
 test('an_artist_on_a_colleagues_project_sees_no_leads_buttons', async ({ page }) => {
 	const project = world.detail.project;
 	await signInAs(page, world.people.artist.email);
@@ -36,10 +45,10 @@ test('an_artist_on_a_colleagues_project_sees_no_leads_buttons', async ({ page })
 
 	await page.goto(`/projects/${project}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	// The project's details, who shares and the watermark are the Lead's (B16, B19): with nothing in
-	// Settings he may change, the overview shows no Settings at all.
+	// The project's details, who shares and the watermark are the Lead's (B16, B19). He reads the
+	// rules (rounds, who shares, QC: why he has no Share button) with nothing to change (round 7, 5.5).
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-	await expect(page.getByTestId('project-settings')).toHaveCount(0);
+	await readOnlySettings(page);
 	const patch = await page.request.patch(`/api/projects/${project}`, { data: { round_limit: 3 } });
 	expect(patch.status()).toBe(404);
 
@@ -100,12 +109,36 @@ test('a_qc_guest_holds_a_freelancers_rights_on_the_page', async ({ page }) => {
 	await page.goto(`/projects/${project}`);
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-	// Nothing of the settings is his, so the part is not there; nor are the Lead's buttons.
-	await expect(page.getByTestId('project-settings')).toHaveCount(0);
+	// He reads the rules and changes none of them; nor are the Lead's buttons there.
+	await readOnlySettings(page);
 	await expect(page.getByRole('button', { name: "Record the client's answer" })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Invite someone' })).toHaveCount(0);
 	// The draft he checks is not his to share (a guest never shares, B3).
 	const seen = (await (await page.request.get(`/api/projects/${project}/versions/${draft}`)).json()) as { may_share: boolean };
 	expect(seen.may_share).toBe(false);
 	expect((await page.request.post(`/api/projects/${project}/versions/${draft}/share`)).status()).toBe(404);
+});
+
+// Round 7 (5.1): keeping the dates is the team's (B19), so an assigned artist who does not lead
+// presses Keep dates on the banner; moving them or asking the client stays the Lead's.
+test('an_assigned_artist_keeps_the_dates_and_the_banner_goes', async ({ page }) => {
+	const project = world.detail.project;
+	// A review on SCH-A whose feedback is two working days late.
+	const made = await page.request.post('/api/test/review-fixture', { data: { project_id: project, state: 'overdue', kind: 'image' } });
+	expect(made.ok(), await made.text()).toBeTruthy();
+	await signInAs(page, world.people.artist.email);
+	const caps = await capsOn(page, project);
+	expect(caps).toContain('milestone.edit');
+	expect(caps).not.toContain('date_change.request');
+
+	await page.goto(`/projects/${project}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	const banner = page.getByTestId('delay-suggestion').filter({ has: page.getByRole('heading', { name: /feedback on Review fixture is \d+ days? late$/ }) });
+	await expect(banner).toBeVisible();
+	await expect(banner.getByRole('button', { name: /^Move/ })).toHaveCount(0);
+	await expect(banner.getByRole('button', { name: /^Ask / })).toHaveCount(0);
+	await expect(banner.getByTestId('delay-keep-only')).toContainText(/moves the dates or asks /);
+	await banner.getByRole('button', { name: 'Keep dates' }).click();
+	await expect(page.getByText('The dates stay as they are.').first()).toBeVisible();
+	await expect(banner).toHaveCount(0);
 });

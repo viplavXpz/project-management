@@ -1,13 +1,15 @@
 //! Client delay flags (studio only): "feedback was due Tue and arrived Thu".
 //!
-//! - `POST /api/projects/{id}/delay-flags` (`date_change.request`: the lead decides what to do
-//!   about a delay): `201 {id}`; `422 not_late | invalid_note`.
+//! - `POST /api/projects/{id}/delay-flags` (`milestone.edit`: recording that feedback arrived
+//!   late reaches nobody outside the studio, so the team may, as it keeps the dates, B19):
+//!   `201 {id}`; `422 not_late | invalid_note`.
 //! - `GET /api/projects/{id}/delay-flags` (`delay_flag.view`).
-//! - `POST /api/projects/{id}/delay-flags/{fid}/settle` (`date_change.request`): `204`. The dates
-//!   stay as they are: the delay leaves the studio home's "needs you" (asking the client for a
-//!   new date settles it by itself). The flag stays. Settling twice is fine.
+//! - `POST /api/projects/{id}/delay-flags/{fid}/settle` (`milestone.edit`, as
+//!   `POST …/delays/keep`): `204`. The dates stay as they are: the delay leaves the studio home's
+//!   "needs you" (asking the client for a new date, the Lead's, settles it by itself). The flag
+//!   stays. Settling twice is fine.
 //!
-//! Nothing shifts automatically; the flag is evidence the lead can act on.
+//! Nothing shifts automatically; the flag is evidence the studio can act on.
 
 use axum::{
     Json, Router,
@@ -67,7 +69,8 @@ async fn create(
     body: Result<Json<CreateFlag>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
-    require_in(&p, Cap::DateChangeRequest, project)?;
+    // B19: what reaches nobody outside the studio is the team's (round 7, 5.2).
+    require_in(&p, Cap::MilestoneEdit, project)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[Some(body.expected_on), Some(body.arrived_on)])?;
     let note = body.note.as_deref().unwrap_or("").trim();
@@ -165,7 +168,8 @@ async fn settle(
     Path((raw, raw_f)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let project = parse_project_id(&raw)?;
-    require_in(&p, Cap::DateChangeRequest, project)?;
+    // Keeping the dates is the team's, as `POST …/delays/keep` (B19; round 7, 5.2).
+    require_in(&p, Cap::MilestoneEdit, project)?;
     let flag: DelayFlagId = parse_id(&raw_f)?;
     let now = state.clock.now();
     let found = with_user(&state.db, p.user_id, async |c| {

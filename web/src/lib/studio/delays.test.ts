@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryMove, onHoldLine, refusedText, resumeLine, shown, suggestionLine, suggestionTitle, workingDays, type MoveView, type Suggestion } from './delays';
+import { bannerPowers, deliveryMove, keepOnlyLine, onHoldLine, refusedText, resumeLine, shown, suggestionLine, suggestionTitle, workingDays, type MoveView, type Suggestion } from './delays';
 
 const today = '2027-01-07';
 const move = (name: string, kind: 'review' | 'internal' | 'delivery', from: string, to: string): MoveView => ({
@@ -64,6 +64,20 @@ describe('delay words', () => {
 		expect(resumeLine('2027-01-11', 10, '2027-01-25', false)).toBe('On hold from Mon 11 Jan to today: 10 working days. The dates stay as they are.');
 		expect(resumeLine('2027-01-25', 0, '2027-01-25')).toContain('no date moves');
 		expect(workingDays(1)).toBe('1 working day');
+	});
+
+	it('a_colleague_may_keep_but_not_move', () => {
+		// B19: an assigned artist keeps the dates (nothing reaches the client); only the Lead moves
+		// them or asks the client.
+		const colleague = { can_move: false, can_keep: true };
+		expect(bannerPowers(colleague)).toEqual({ move: false, keep: true, any: true });
+		expect(keepOnlyLine('Ari', 'Brightleaf')).toBe('Ari moves the dates or asks Brightleaf.');
+		expect(keepOnlyLine(null, 'Brightleaf')).toBe('The project’s Lead moves the dates or asks Brightleaf.');
+		expect(bannerPowers({ can_move: true, can_keep: true })).toEqual({ move: true, keep: true, any: true });
+		// Archived or a preview: no button at all; nobody with neither power acts either.
+		expect(bannerPowers({ can_move: true, can_keep: true }, true)).toEqual({ move: false, keep: false, any: false });
+		expect(bannerPowers({ can_move: false, can_keep: false }).any).toBe(false);
+		expect(bannerPowers(null).any).toBe(false);
 	});
 
 	it('sends_back_what_it_showed', () => {

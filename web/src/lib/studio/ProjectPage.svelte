@@ -70,7 +70,6 @@
 	let ready = $state(false);
 	const canRecord = $derived(has('client_decision.record') && open);
 	const canEdit = $derived(has('milestone.edit') && open);
-	const canRequest = $derived(has('date_change.request') && !project.archived);
 	const canInvite = $derived(has('client.invite') && open);
 	const delivered = $derived(project.stage === 'delivered');
 	/** A freelancer (the only studio person with an end date) works on her own jobs only. */
@@ -215,6 +214,7 @@
 			milestones,
 			rows: overview.milestones,
 			delays: data.delays,
+			readOnly: !open,
 			onHold: !!project.on_hold,
 			before,
 			delivered,
@@ -337,7 +337,7 @@
 	});
 
 	/** The panel's one Save, only when there is something to save. */
-	const foot = $derived(opened && panelDirty && canEdit ? footMilestone : key === 'delays' && canRequest && open ? footDelay : undefined);
+	const foot = $derived(opened && panelDirty && canEdit ? footMilestone : key === 'delays' && canEdit ? footDelay : undefined);
 </script>
 
 <ProjectHead {id} {head} menu={menu.items} message={menu.message} onsaid={canRecord && recordsInHeader(head) ? () => clientSaid() : undefined} />
@@ -353,7 +353,7 @@
 
 		{#if sending}<p class="dim" role="status" data-testid="brief-sending-top">{sending}</p>{/if}
 
-		<DelaysBanner {id} {client} delays={data.delays} {today} readOnly={!open} main={movesDates && !sendHere} more={moreFor} bind:pausing bind:resuming />
+		<DelaysBanner {id} {client} lead={overview.lead?.name ?? null} delays={data.delays} {today} readOnly={!open} main={movesDates && !sendHere} more={moreFor} bind:pausing bind:resuming />
 
 		{#if delivered && !project.archived}
 			<section class="delivered" aria-label="Delivered" data-testid="delivered">
@@ -500,7 +500,7 @@
 		{/key}
 		<FormMessage message={actions.message} />
 	{:else if key === 'delays'}
-		<DelaysPanel projectId={id} flags={data.flags} {milestones} canAdd={canRequest && open} formId={FORM} bind:dirty={panelDirty} />
+		<DelaysPanel projectId={id} flags={data.flags} {milestones} canAdd={canEdit} formId={FORM} bind:dirty={panelDirty} />
 	{:else if key === 'rounds'}
 		<RoundsPanel projectId={id} canMarkNotCounted={has('round.mark_not_counted')} onchanged={() => {}} />
 	{/if}

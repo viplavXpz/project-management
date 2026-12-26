@@ -83,7 +83,8 @@ pub enum HomeAction {
     AskNewDate,
     /// "Move dates?": the delay banner on the project page (0127), where one press moves them.
     MoveDates,
-    /// `POST …/delay-flags/{flag_id}/settle`: the dates stay as they are.
+    /// `POST …/delay-flags/{flag_id}/settle`: the dates stay as they are (`milestone.edit`: the
+    /// team keeps them, B19).
     SettleDelay,
     /// Copy a ready message; it sends nothing.
     CopyMessage,
