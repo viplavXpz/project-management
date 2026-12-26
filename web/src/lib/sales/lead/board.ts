@@ -20,7 +20,7 @@ const FLAG_WORDS: Record<RepFlag, string> = {
 export type BoardRepExtra = {
 	/** The rep's newest call. */
 	last_call_at?: string | null;
-	/** How many people they should have called by now, for the hour. */
+	/** How many calls they should have made by now, for the hour. */
 	expected_called_by_now?: number | null;
 	/** People they own who are not closed. */
 	open_leads?: number;
@@ -49,6 +49,14 @@ export function dialsLine(rep: { dials_today?: number } & BoardRepExtra): string
 	return `${n} ${n === 1 ? 'call' : 'calls'} today: ${rep.dials_by_hand_today} logged by hand, ${rep.dials_via_portal_today} with the Call button`;
 }
 
+/** "12 people called": the different people behind today's calls, in words only (the meter and
+ *  "18 of 50" count calls, as Today and My numbers do; round 6, 2.2). '' before the first call. */
+export function peopleLine(rep: { called_today?: number }): string {
+	const n = rep.called_today ?? 0;
+	if (n === 0) return '';
+	return `${n} ${n === 1 ? 'person' : 'people'} called`;
+}
+
 /** "2 leads closed this week for no number" (D13: removing a lead's last number closes it). */
 export function closesLine(rep: BoardRepExtra): string {
 	const n = rep.no_number_closes_week ?? 0;
@@ -63,11 +71,11 @@ export function unansweredLine(rep: BoardRepExtra): string {
 	return `${n} qualified ${n === 1 ? 'lead' : 'leads'} with every call unanswered`;
 }
 
-type Check = Pick<BoardRep, 'away_today'> & { flags: readonly string[]; dials_today?: number; called_today?: number } & Pick<BoardRepExtra, 'expected_called_by_now'>;
+type Check = Pick<BoardRep, 'away_today'> & { flags: readonly string[]; dials_today?: number } & Pick<BoardRepExtra, 'expected_called_by_now'>;
 
-/** Called fewer people than expected by now (flagged or not): never "On track" then. */
-export function underExpected(rep: { called_today?: number; expected_called_by_now?: number | null }): boolean {
-	return rep.expected_called_by_now != null && (rep.called_today ?? 0) < rep.expected_called_by_now;
+/** Made fewer calls than expected by now (flagged or not): never "On track" then. */
+export function underExpected(rep: { dials_today?: number; expected_called_by_now?: number | null }): boolean {
+	return rep.expected_called_by_now != null && (rep.dials_today ?? 0) < rep.expected_called_by_now;
 }
 
 /** What the Check column says: "On track", "Away today", or the flags in words. "On track" is only
@@ -95,7 +103,7 @@ export function checkKind(rep: Check): 'done' | 'neutral' | 'at_risk' {
 
 /** The reason under a Check pill, in numbers: why a flag is raised, or that nothing has been called yet. */
 export function checkReason(
-	rep: Pick<BoardRep, 'away_today' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'late_follow_ups' | 'called_today' | 'target' | 'dials_today'> & { flags: readonly string[] } & BoardRepExtra
+	rep: Pick<BoardRep, 'away_today' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'late_follow_ups' | 'target' | 'dials_today'> & { flags: readonly string[] } & BoardRepExtra
 ): string {
 	if (rep.away_today) return '';
 	const out: string[] = [];
@@ -106,8 +114,8 @@ export function checkReason(
 		out.push(`${rep.late_follow_ups} late next action${rep.late_follow_ups === 1 ? '' : 's'}`);
 	}
 	if (rep.flags.length === 0 && rep.dials_today === 0) out.push('No calls yet today');
-	if (rep.expected_called_by_now != null && rep.called_today < rep.expected_called_by_now) {
-		out.push(`${rep.called_today} of ${rep.target} called, ${rep.expected_called_by_now} expected by now`);
+	if (rep.expected_called_by_now != null && rep.dials_today < rep.expected_called_by_now) {
+		out.push(`${rep.dials_today} of ${rep.target} calls, ${rep.expected_called_by_now} expected by now`);
 	}
 	return out.join('. ');
 }
@@ -126,10 +134,10 @@ export function lastCallText(at: string | null | undefined, now: Date = new Date
 	return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
-/** How far a rep is through the day's target, 0 to 100 (the bar under "Called"). */
-export function calledPercent(rep: Pick<BoardRep, 'called_today' | 'target'>): number {
+/** How far a rep is through the day's target of calls, 0 to 100 (the bar under "Called"). */
+export function calledPercent(rep: Pick<BoardRep, 'dials_today' | 'target'>): number {
 	if (rep.target <= 0) return 0;
-	return Math.min(100, Math.round((rep.called_today / rep.target) * 100));
+	return Math.min(100, Math.round((rep.dials_today / rep.target) * 100));
 }
 
 /** Where "expected by now" falls on the Called bar, 0 to 100; null when nothing is expected. */
@@ -144,9 +152,9 @@ export function pickupHeading(days: number | null | undefined): string {
 	return `Pick-up rate (last ${n === 1 ? 'day' : `${n} days`})`;
 }
 
-/** "41 of 50". */
-export function calledText(rep: Pick<BoardRep, 'called_today' | 'target'>): string {
-	return `${rep.called_today} of ${rep.target}`;
+/** "41 of 50": calls made against the day's target of calls (round 6, 2.2). */
+export function calledText(rep: Pick<BoardRep, 'dials_today' | 'target'>): string {
+	return `${rep.dials_today} of ${rep.target}`;
 }
 
 /** A rate between 0 and 1 as "12%"; "No calls" when nothing was dialled. */
@@ -162,7 +170,7 @@ export function repHref(rep: Pick<BoardRep, 'rep_id'>): string {
 /** The numbers of a rep's row, one per column: Called "18 of 50", Pick-up "12%" (the last three
  *  working days), Meetings "2" (this week). */
 export function repColumns(
-	rep: Pick<BoardRep, 'called_today' | 'target' | 'pickup_rate_3d' | 'meetings_week'>
+	rep: Pick<BoardRep, 'dials_today' | 'target' | 'pickup_rate_3d' | 'meetings_week'>
 ): { called: string; pickup: string; meetings: string } {
 	return { called: calledText(rep), pickup: percent(rep.pickup_rate_3d), meetings: String(rep.meetings_week) };
 }

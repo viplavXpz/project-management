@@ -1075,3 +1075,117 @@ async fn a_do_not_contact_lead_is_on_no_today(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(names(&body, "due"), ["Still Due"], "{body}");
 }
+
+/// Round 6, 2.2 (sdr #3): the target is a number of calls, so Today's meter counts the calls
+/// that count (D11: outgoing, not a miss logged by hand again in the same half-day), as the board
+/// and My numbers do; the different people called stay apart, in words.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn todays_meter_counts_the_calls_made_not_the_people(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 16, 0));
+    let a = Some(w.rep_a);
+    let p1 = person_with(&h, &w, a, "One", "NR", "").await;
+    let p2 = person_with(&h, &w, a, "Two", "NR", "").await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    for (at, result) in [(10, "no_answer"), (12, "answered"), (14, "no_answer")] {
+        fx::call(&mut c, p1, w.rep_a, result, ist(TUE, at, 0))
+            .await
+            .unwrap();
+    }
+    let repeat = fx::call(&mut c, p1, w.rep_a, "no_answer", ist(TUE, 14, 30))
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_calls set counted = false where id = $1")
+        .bind(repeat.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    fx::call(&mut c, p2, w.rep_a, "busy", ist(TUE, 0, 30))
+        .await
+        .unwrap();
+    // Yesterday's call is not today's.
+    fx::call(&mut c, p2, w.rep_a, "busy", ist((2026, 12, 7), 23, 30))
+        .await
+        .unwrap();
+    drop(c);
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(
+        (&body["dials_today"], &body["called_today"]),
+        (&json!(4), &json!(2)),
+        "{body}"
+    );
+    // The board says the same number of calls today.
+    let (_, board) = send(&h, Method::GET, "/api/sales/board", w.lead, None).await;
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["dials_today"], body["dials_today"], "{board}");
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(body["dials_today"], json!(0));
+}
+
+/// Round 6, 2.6 (ui #7): a lead counts as worked only by the rep's own calls today. The closer's
+/// lead the SDR tried this morning, before the hand-off, is still to work: not "worked", so "Open
+/// first lead", the "Next up" mark and "1 lead ready" agree. The closer's own call still works a
+/// lead, and a try with no call behind it still counts.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_a_colleague_tried_today_is_not_worked_for_the_new_owner(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 14, 0));
+    let closer = Some(w.rep_b);
+    let try_at = "last_try_at = '2026-12-08 10:05+05:30'";
+    let handed = person_with(
+        &h,
+        &w,
+        closer,
+        "Handed",
+        "DC",
+        &format!("follow_up_on = '2026-12-07', {try_at}"),
+    )
+    .await;
+    let own = person_with(
+        &h,
+        &w,
+        closer,
+        "Own",
+        "DC",
+        "follow_up_on = '2026-12-07', last_try_at = '2026-12-08 11:05+05:30'",
+    )
+    .await;
+    person_with(
+        &h,
+        &w,
+        closer,
+        "Tried",
+        "DC",
+        &format!("follow_up_on = '2026-12-07', {try_at}"),
+    )
+    .await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    // The SDR's call this morning, before the lead was handed on.
+    fx::call(&mut c, handed, w.rep_a, "no_answer", ist(TUE, 10, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, own, w.rep_b, "no_answer", ist(TUE, 11, 0))
+        .await
+        .unwrap();
+    drop(c);
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(item(&body, "Handed")["worked"], json!(false), "{body}");
+    assert_eq!(item(&body, "Own")["worked"], json!(true), "{body}");
+    assert_eq!(item(&body, "Tried")["worked"], json!(true), "{body}");
+    // Save and next walks to it as well.
+    let (studio, rep) = (w.studio, w.rep_b);
+    let next = db::tx::with_user(&h.db.app, rep, async |c| {
+        next_in_today(c, studio, rep, own, ist(TUE, 14, 0)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(next, Some(handed));
+}

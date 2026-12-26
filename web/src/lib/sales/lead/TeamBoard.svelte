@@ -13,7 +13,7 @@
 	import Meter from '$lib/ui/Meter.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { groupByMarket, calledText, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, unansweredLine, type BoardRep, type BoardRepExtra } from './board';
+	import { groupByMarket, calledText, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, peopleLine, pickupHeading, repColumns, repHref, unansweredLine, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
@@ -42,8 +42,9 @@
 			<span class="called">
 				<span><span class="what">{'Called '}</span>{n.called}</span>
 				<span class="bar"
-					><Meter value={rep.called_today} max={rep.target} label="Called today" valuetext="{calledText(rep)} called" expected={expectedPercent(rep)} /></span
+					><Meter value={rep.dials_today} max={rep.target} label="Called today" valuetext="{calledText(rep)} calls" expected={expectedPercent(rep)} /></span
 				>
+				{#if peopleLine(rep)}<span class="last" data-testid="board-people">{peopleLine(rep)}</span>{/if}
 				{#if lastCallText(rep.last_call_at)}<span class="last">Last call {lastCallText(rep.last_call_at)}</span>{/if}
 				{#if dialsLine(rep)}<span class="last" data-testid="board-dials">{dialsLine(rep)}</span>{/if}
 			</span>

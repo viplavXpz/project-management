@@ -181,10 +181,12 @@ async fn put_settings(
 pub struct BoardRep {
     pub rep_id: Uuid,
     pub name: String,
-    /// Different people called today.
+    /// Different people called today (words only: "12 people called").
     pub called_today: i64,
     pub target: u32,
     /// Calls made today (a miss logged by hand again in the same half-day is not counted, D11).
+    /// The target is a number of calls, so the Called meter, "Behind on calls" and the expected
+    /// count go by these, as Today and My numbers do (round 6, 2.2).
     pub dials_today: i64,
     /// Of `dials_today`: made through the portal's calling, and logged by hand (D11, the owner,
     /// 23 Dec). `called_today` is the different people called.
@@ -204,8 +206,8 @@ pub struct BoardRep {
     pub away_today: bool,
     /// The rep's newest call (any day); null when none.
     pub last_call_at: Option<DateTime<Utc>>,
-    /// How many different people they should have called by now: the target scaled by the
-    /// share of their working hours gone. Null on a day off or away.
+    /// How many calls they should have made by now: the target scaled by the share of their
+    /// working hours gone. Null on a day off or away.
     pub expected_called_by_now: Option<u32>,
     /// People they own who are not closed.
     pub open_leads: i64,
@@ -439,7 +441,8 @@ async fn board(
                 answered: small(n.answered_window),
                 late_follow_ups: small(n.late_follow_ups),
                 away_today: away,
-                called_today: small(n.called_today),
+                // The flag's "called" is the calls made against the calls target (round 6, 2.2).
+                called_today: small(n.dials_today),
                 expected_by_now: expected_now,
             };
             BoardRep {
@@ -472,7 +475,7 @@ async fn board(
     // calls (called against expected by now), then by name.
     let behind = |r: &BoardRep| -> f64 {
         match r.expected_called_by_now {
-            Some(e) if e > 0 && !r.away_today => r.called_today as f64 / f64::from(e),
+            Some(e) if e > 0 && !r.away_today => r.dials_today as f64 / f64::from(e),
             _ => f64::INFINITY,
         }
     };
@@ -839,6 +842,8 @@ pub struct RepNumbers {
     /// Statuses the period's calls ended in (none with 0).
     pub outcomes: Vec<StatusCount>,
     pub by_day: Vec<DayCalls>,
+    /// Calls counted today (D11), against `target`: the team board's `dials_today` and Today's
+    /// meter count the same (round 6, 2.2).
     pub today_calls: i64,
     /// Calls a day the rep aims for.
     pub target: u32,
@@ -944,7 +949,7 @@ async fn rep_numbers(
         let (period, calls) = rep_period(c, studio, rep, from, to).await?;
         let (before_from, before_to) = previous_period(kind, from, to);
         let (previous, _) = rep_period(c, studio, rep, before_from, before_to).await?;
-        let today_calls = db_mine::calls(c, studio, rep, today, today).await?.len() as i64;
+        let today_calls = db::sales::lead::board::rep_dials(c, studio, rep, today).await?;
         let (due_today, overdue) = db_mine::due(c, studio, rep, today).await?;
         let mut outcomes = by_status(&statuses, &calls);
         outcomes.retain(|s| s.count > 0);

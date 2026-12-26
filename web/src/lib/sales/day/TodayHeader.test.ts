@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
-import { actionLabel, backOnListText, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, rowDate, rowDetail, splitCalls, viewingLine } from './today';
+import TodayHeader from './TodayHeader.svelte';
+import { actionLabel, backOnListText, callsMade, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, peopleCalledLine, rowDate, rowDetail, splitCalls, viewingLine } from './today';
 
 describe('the Today header', () => {
 	it('counts people called against the target', () => {
@@ -162,5 +166,59 @@ describe('the toast after an outcome logged by hand (round 3, sdr #5)', () => {
 		expect(backOnListText({ follow_up_on: null, follow_up_time: null }, today)).toBe('Outcome saved');
 		expect(backOnListText({}, today)).toBe('Outcome saved');
 		expect(backOnListText({ follow_up_on: '2026-12-20' }, today)).toBe('Outcome saved');
+	});
+});
+
+describe('the calls meter counts calls, as the board and My numbers do (round 6, 2.2)', () => {
+	it('reads the counted calls, and the people from an older server', () => {
+		expect(callsMade({ dials_today: 30, called_today: 12 })).toBe(30);
+		expect(callsMade({ called_today: 12 })).toBe(12);
+		expect(callsMade({})).toBe(0);
+	});
+
+	it('says and draws 30 calls to 12 people as 30 of 50, the people apart in words', () => {
+		const { body } = render(TodayHeader, { props: { called: 30, people: 12, target: 50 } });
+		expect(body).toContain('Goal: 50 calls · 30 called');
+		expect(body).toMatch(/aria-valuenow="30"/);
+		expect(body).toMatch(/aria-valuetext="30 of 50 calls"/);
+		expect(body).toMatch(/data-testid="today-people"[^>]*>12 people called</);
+		// One call each: nothing more to say.
+		expect(render(TodayHeader, { props: { called: 4, people: 4, target: 50 } }).body).not.toContain('today-people');
+	});
+
+	it('says the people only when they differ from the calls', () => {
+		expect(peopleCalledLine(30, 12)).toBe('12 people called');
+		expect(peopleCalledLine(2, 1)).toBe('1 person called');
+		expect(peopleCalledLine(4, 4)).toBe('');
+		expect(peopleCalledLine(0, 0)).toBe('');
+		expect(peopleCalledLine(3, null)).toBe('');
+	});
+
+	it('is short by the calls made, as the server is', () => {
+		const day = { target: 50, sections: [{ total: 25, items: [] }] };
+		// 25 listed and 30 calls to 12 people: the day is full.
+		expect(isShort({ ...day, dials_today: 30, called_today: 12 })).toBe(false);
+		expect(isShort({ ...day, dials_today: 24, called_today: 24 })).toBe(true);
+	});
+});
+
+describe('the meter is drawn as progress (round 6, ui #4, ux #5)', () => {
+	const css = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+	const meter = css('../../ui/Meter.svelte');
+	const header = css('./TodayHeader.svelte');
+
+	it("is 8 rem wide on Today, not stuck at a shrinkable box's minimum", () => {
+		expect(header).toMatch(/\.bar \{[^}]*flex: 0 0 8rem;/);
+		expect(header).not.toMatch(/\.bar \{[^}]*min-width: 3rem/);
+	});
+
+	it('has a square-ended fill with no 10 px blob, on an outlined track', () => {
+		expect(meter).toMatch(/\.fill \{[^}]*border-radius: 0;/);
+		expect(meter).not.toMatch(/min-width: 10px/);
+		expect(meter).toMatch(/\.ui-meter \{[^}]*border: 1px solid/);
+	});
+
+	it('keeps its fill and tick in Windows contrast themes', () => {
+		expect(meter).toMatch(/@media \(forced-colors: active\) \{\s*\.fill,\s*\.expected \{\s*forced-color-adjust: none;\s*background: CanvasText;/);
 	});
 });

@@ -26,6 +26,15 @@
 -- - sdr #2: "With the Call button" counts what it says: calls through the portal's calling
 --   (`browser`), and "Call from my phone" presses, which save their press key (`client_key`,
 --   0093). Log outcome and a status set by hand save none, so they stay "Logged by hand".
+--
+-- Round 6:
+-- - 2.1 (data #1): a lead that came in already at DC (an import, the Twenty copy) has no move to
+--   DC on its history, so `app.sales_reached_dc` also takes an entry that leaves DC (`from` DC,
+--   at or before the moment asked about, a bulk entry included): booking it counts no meeting.
+-- - 2.3 (sdr #7): My numbers' "meetings booked" counts bookings, as the board and team numbers
+--   do: booked, no-show, booked again is 2.
+-- - 2.2 (sdr #3): `app.sales_rep_dials`, a rep's counted calls on their dates, for My numbers'
+--   calls meter (the same calls as the board's and Today's).
 
 set local lock_timeout = '3s';
 
@@ -54,6 +63,9 @@ update app.sales_timeline t
 -- 2b. Round 5 (B17): had the lead reached DC before `p_before`? A move to DC on its history (a
 -- status or a call entry, not a re-save at DC, a bulk change or an Undo; an outcome undone on
 -- its own is deleted). A move to MS or DC after that is no new meeting or discovery call.
+-- Round 6 (2.1): or an entry that leaves DC, at or before `p_before` (the entry asked about
+-- included, a bulk change included): the lead was at DC then, even one that came in at DC with
+-- no move to it on its history (an import, the Twenty copy).
 -- Plain SQL with no settings, so the planner inlines it; the (person_id, at) index serves it.
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_reached_dc(p_person uuid, p_before timestamptz)
@@ -67,13 +79,19 @@ as $$
           and e.data ->> 'to' = 'DC'
           and (e.data ->> 'from') is distinct from 'DC'
           and not (e.data ?| array['bulk', 'undo_of']))
+    or exists (
+        select 1 from app.sales_timeline e
+        where e.person_id = p_person and e.at <= p_before
+          and e.kind in ('status', 'call')
+          and e.data ->> 'from' = 'DC')
 $$;
 revoke all on function app.sales_reached_dc(uuid, timestamptz) from public;
 grant execute on function app.sales_reached_dc(uuid, timestamptz) to xp_app;
 
 ------------------------------------------------------------------------------------------
 -- 3. The numbers (only `and c.counted`, the `bulk` / `undo_of` lines, round 4's check of a
--- status entry's `from` / `to` and round 5's `app.sales_reached_dc` lines are new)
+-- status entry's `from` / `to`, round 5's `app.sales_reached_dc` lines and round 6's count of
+-- bookings in `sales_rep_results` are new)
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
                                        p_market text)
@@ -307,7 +325,8 @@ as $$
           and t.at <  (p_to::timestamp + interval '2 days') at time zone 'UTC'
           and (t.at at time zone z.tz)::date between p_from and p_to
     )
-    select count(distinct person_id) filter (where reached = 'MS' and actor_id = p_rep),
+    -- Round 6 (2.3): every booking counts, as on the board and in team numbers.
+    select count(*) filter (where reached = 'MS' and actor_id = p_rep),
            count(distinct person_id) filter (where reached = 'DC' and theirs),
            count(distinct coalesce(company_id, person_id))
                filter (where (reached = 'CO' or kind = 'onboarded') and theirs),
@@ -339,3 +358,26 @@ as $$
 $$;
 revoke all on function app.sales_rep_portal_calls(uuid, uuid, date, date) from public;
 grant execute on function app.sales_rep_portal_calls(uuid, uuid, date, date) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 5. Round 6 (2.2): a rep's counted outgoing calls on their dates p_from..p_to, for My numbers'
+-- calls meter: the same calls the team board's `dials_today` and Today's meter count.
+------------------------------------------------------------------------------------------
+create or replace function app.sales_rep_dials(p_studio uuid, p_rep uuid, p_from date, p_to date)
+returns bigint
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    with z as materialized (select app.sales_rep_tz(p_studio, p_rep) as tz)
+    select count(*)
+    from z
+    cross join app.sales_calls c
+    where app.sales_rep_numbers_allowed(p_studio, p_rep)
+      and c.studio_id = p_studio and c.rep_id = p_rep and c.direction = 'out'
+      and c.counted
+      and c.started_at >= (p_from::timestamp - interval '1 day') at time zone 'UTC'
+      and c.started_at <  (p_to::timestamp + interval '2 days') at time zone 'UTC'
+      and (c.started_at at time zone z.tz)::date between p_from and p_to
+$$;
+revoke all on function app.sales_rep_dials(uuid, uuid, date, date) from public;
+grant execute on function app.sales_rep_dials(uuid, uuid, date, date) to xp_app;

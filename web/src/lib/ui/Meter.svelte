@@ -10,10 +10,12 @@
 	/**
 	 * Calls against the day's goal, drawn one way wherever it shows (round 5, ui M9): Today's
 	 * header, the team board's Called column and My numbers. The same height and track
-	 * everywhere; any calls at all fill at least a short bar, so 1 to 3 calls never read as a
-	 * stray dot. A `meter` with its numbers, so a screen reader hears "18 of 50 calls". The parent
-	 * sets the width (the meter fills its box). `expected` marks where "expected by now" falls
-	 * (the board), as a percentage of the goal.
+	 * everywhere: a thin outlined track, so 0 reads as an empty bar and not an underline, and a
+	 * square-ended fill as long as the calls made (any calls at all show a sliver), so it never
+	 * reads as a slider's knob (round 6, ui #4). A `meter` with its numbers, so a screen reader
+	 * hears "18 of 50 calls". The parent sets the width (the meter fills its box). `expected`
+	 * marks where "expected by now" falls (the board), as a percentage of the goal. Drawn in the
+	 * text colour in Windows contrast themes (round 6, ux #5).
 	 */
 	let {
 		value,
@@ -50,26 +52,29 @@
 </span>
 
 <style>
-	/* The track is a hairline, so at 0 it does not read as a greyed control (round 4, ui no. 24);
-	   what is done is a bar over it. */
+	/* The track is a 1 px outline, not a filled grey bar, so at 0 it does not read as a greyed
+	   control (round 4, ui no. 24), nor as an underline (round 6, ui #4); what is done fills it. */
 	.ui-meter {
 		position: relative;
 		display: block;
+		box-sizing: border-box;
 		width: 100%;
-		height: 6px;
-		background: linear-gradient(var(--control-line), var(--control-line)) center / 100% 1px no-repeat;
+		height: 8px;
+		border: 1px solid var(--control-line);
 	}
+	/* Square-ended and as long as the calls made: a rounded blob on a line read as a slider's knob
+	   (round 6, ui #4). */
 	.fill {
 		display: block;
 		height: 100%;
 		max-width: 100%;
-		border-radius: var(--radius-round);
+		border-radius: 0;
 		/* Not the accent: orange is only a page's main button. */
 		background: var(--text-2);
 	}
-	/* Any calls at all read as a bar, not a dot. */
+	/* Any calls at all show a sliver, never nothing. */
 	.fill.some {
-		min-width: 10px;
+		min-width: 2px;
 	}
 	/* Where "expected by now" falls: a short upright tick across the track. */
 	.expected {
@@ -79,5 +84,14 @@
 		width: 2px;
 		margin-left: -1px;
 		background: var(--text-strong);
+	}
+	/* Contrast themes drop background colours: the fill and the tick would vanish and 45 of 50
+	   would look like 0 (round 6, ux #5). The track's border is kept by the theme. */
+	@media (forced-colors: active) {
+		.fill,
+		.expected {
+			forced-color-adjust: none;
+			background: CanvasText;
+		}
 	}
 </style>
