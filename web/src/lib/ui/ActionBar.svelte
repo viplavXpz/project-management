@@ -14,7 +14,9 @@
 	 *
 	 * It reserves its height at the end of the page and for the browser's scrolling, so the
 	 * focused control is never under it (WCAG 2.4.11), lifts the toasts (`data-bottom-bar`), and
-	 * hides while a phone's keyboard is up.
+	 * hides while a phone's keyboard is up. On a phone what stands right on it in the page (a state
+	 * too long for its note, the lines over its buttons) is read with it: the toasts go above that
+	 * too (`data-bar-space` marks the reserved space; the Toaster looks just before it).
 	 */
 	import ActionButton from './ActionButton.svelte';
 	import OverflowMenu from './OverflowMenu.svelte';
@@ -47,7 +49,7 @@
 	});
 </script>
 
-<div class="space" aria-hidden="true" style:height="{height}px"></div>
+<div class="space" aria-hidden="true" data-bar-space style:height="{height}px"></div>
 <div class="bar" class:hidden={keyboard} role="group" aria-label={label} data-bottom-bar data-testid={testid} bind:offsetHeight={height}>
 	{#if note}<p>{note}</p>{/if}
 	<div class="buttons">

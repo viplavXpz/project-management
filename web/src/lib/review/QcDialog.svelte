@@ -103,7 +103,7 @@
 			<textarea
 				id="qc-look-{versionId}"
 				class="input"
-				rows="2"
+				rows="4"
 				maxlength={MAX_LOOK}
 				placeholder="The logo size, and the last second"
 				bind:value={look}
@@ -135,6 +135,15 @@
 	.why {
 		display: grid;
 		gap: var(--space-2);
+	}
+	/* The box grows with what is written, from three lines to seven, so a two-sentence note is read
+	   whole on a phone, never scrolled with its first line cut at the edge (round 6, ui 10). Where
+	   the browser cannot grow it, four rows. */
+	.why textarea {
+		field-sizing: content;
+		min-height: calc(3lh + 2 * var(--space-2) + 2px);
+		max-height: calc(7lh + 2 * var(--space-2) + 2px);
+		resize: none;
 	}
 	/* A person's detail ("Artist (limited), on this project, free this week") breaks into even lines,
 	   never one with an orphan word (round 5, ui S9). */

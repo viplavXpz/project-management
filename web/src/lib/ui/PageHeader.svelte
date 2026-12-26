@@ -37,7 +37,7 @@
 
 <header class="ph">
 	{#if parent}<BackLink {parent} {exact} />{/if}
-	<div class="line">
+	<div class="line" class:solo={!side && !!menu?.length}>
 		<div class="text">
 			<div class="title">
 				<h1 tabindex="-1">{title}</h1>
@@ -134,6 +134,14 @@
 			flex: 0 1 auto;
 			max-width: 100%;
 			flex-wrap: wrap;
+		}
+		/* With no button, "..." alone never takes a row of its own under the meta: it stays at the
+		   right end of the title line, on the content edge (round 6, ui 8). */
+		.line.solo {
+			flex-wrap: nowrap;
+		}
+		.line.solo .text {
+			flex: 1 1 0;
 		}
 	}
 </style>

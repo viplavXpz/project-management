@@ -52,6 +52,29 @@ test('an_artist_on_a_colleagues_project_sees_no_leads_buttons', async ({ page })
 	expect(put.status()).toBe(404);
 });
 
+// Round 6 (tc 16, 7.2): on the Team page only the Lead may take a colleague off (B16), and an artist
+// who does not lead is told who does, where the client's people would be.
+test('only_the_lead_is_offered_to_take_studio_people_off', async ({ page }) => {
+	const project = world.detail.project;
+	await signInAs(page, world.people.artist.email);
+	await page.goto(`/projects/${project}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	let people = await openPeople(page);
+	const rows = people.getByTestId('studio-person');
+	await expect(rows.first()).toBeVisible();
+	await expect(people.getByRole('button', { name: /^More for / })).toHaveCount(0);
+	await expect(people.getByTestId('project-lead-line')).toContainText('handles the client');
+
+	// The Lead Artist leads every project: "More for …" on the assigned artist's row, and no line.
+	await signInAs(page, world.people.lead_artist.email);
+	await page.goto(`/projects/${project}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	people = await openPeople(page);
+	const sameer = people.getByTestId('studio-person').filter({ hasText: world.people.artist.name });
+	await expect(sameer.getByRole('button', { name: `More for ${world.people.artist.name}` })).toBeVisible();
+	await expect(people.getByTestId('project-lead-line')).toHaveCount(0);
+});
+
 test('a_qc_guest_holds_a_freelancers_rights_on_the_page', async ({ page }) => {
 	const { project_id: project, version_id: shared } = world.detail.review_room;
 	// The Admin makes a draft on the review room's milestone and asks Sameer, who is not on the

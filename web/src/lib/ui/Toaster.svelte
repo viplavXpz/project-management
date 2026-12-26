@@ -14,6 +14,23 @@
 	// stack keeps its low place (UI round 2, no. 10: it lay over the card's right edge and a Save).
 	const BARS = '[data-bottom-bar], [data-toast-above]';
 	const BESIDE = '[data-toast-beside]';
+	/**
+	 * What stands right on a phone's fixed action bar in the page: the few elements just before its
+	 * reserved space (`data-bar-space`, drawn only while the bar is fixed), such as the review room's
+	 * state line over Withdraw. The stack goes above them too, as above the bar's own note (round 6,
+	 * ui 16: "Sent to Arjun" lay over "From Meera, today"). Only those flush with the bar move it,
+	 * and only lines: the page's own content ending on the bar (a list, a section taller than a
+	 * quarter of the window) stops the look, or it would carry the stack off the top.
+	 */
+	function onBars(): HTMLElement[] {
+		const out: HTMLElement[] = [];
+		for (const space of document.querySelectorAll<HTMLElement>('[data-bar-space]')) {
+			if (space.offsetHeight === 0) continue;
+			let el = space.previousElementSibling;
+			for (let i = 0; i < 3 && el instanceof HTMLElement && el.offsetHeight <= window.innerHeight / 4; i++, el = el.previousElementSibling) out.push(el);
+		}
+		return out;
+	}
 	let lift = $state(0);
 	let shift = $state(0);
 	// A form the rep fills in (`data-toast-clear`, the outcome form) is never covered: the stack
@@ -26,7 +43,7 @@
 			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
 		});
 		corner = where;
-		const bars = [...document.querySelectorAll<HTMLElement>(BARS)]
+		const bars = [...document.querySelectorAll<HTMLElement>(BARS), ...onBars()]
 			.map((el) => {
 				const r = el.getBoundingClientRect();
 				return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, floating: getComputedStyle(el).position === 'fixed' };
@@ -63,7 +80,7 @@
 		const sizes = new ResizeObserver(measure);
 		const watch = () => {
 			sizes.disconnect();
-			for (const el of document.querySelectorAll<HTMLElement>(`${BARS}, ${BESIDE}`)) sizes.observe(el);
+			for (const el of [...document.querySelectorAll<HTMLElement>(`${BARS}, ${BESIDE}`), ...onBars()]) sizes.observe(el);
 			measure();
 		};
 		const added = new MutationObserver(watch);

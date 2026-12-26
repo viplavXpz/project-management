@@ -64,7 +64,6 @@ test('in a contrast theme a pressed control that has the focus shows the focus r
 	const plain = await outline(other);
 	expect(plain.style).toBe('solid');
 	expect(plain.offset).toBe('2px');
-	await page.screenshot({ path: 'test-results/shots/kit-focus-forced-colours.png' });
 });
 
 /** The address the page loaded one of the app's own modules from (as floating.spec.ts). */

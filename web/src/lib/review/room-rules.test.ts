@@ -144,6 +144,12 @@ describe('client bar by state', () => {
 			'Feedback due Fri 4 Dec'
 		]);
 	});
+	it('a phone says the note a desktop says, one text (round 6, ui 14)', () => {
+		const lead = bar({ panel: panel({ drafts: ['a', 'b'], unsent: [mine] }), ticked: 2 });
+		expect(lead.short).toBe(lead.note.join('\n'));
+		const own = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: reviewer, ready: toRiya }), ticked: 1 });
+		expect(own.short).toBe(own.note.join('\n'));
+	});
 	it('counts only what starts ticked (M4)', () => {
 		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, dev] }), ticked: 1 });
 		expect(b.main?.name).toBe('Send 1 comment: send for changes (uses a round)');
@@ -428,7 +434,7 @@ describe('a comment card says its number and author once (round 4, 7.7)', () => 
 describe("the checker's comment box on a phone (round 4, 7.5)", () => {
 	const at = (o: Partial<{ phone: boolean; open: boolean; writing: boolean; text: string }>) =>
 		qcBoxShown({ phone: true, open: true, writing: false, text: '', ...o });
-	it('waits behind "Add a comment" on a phone until pressed', () => {
+	it('waits behind "Add comment" on a phone until pressed', () => {
 		expect(at({})).toBe(false);
 		expect(at({ writing: true })).toBe(true);
 		expect(at({ phone: false })).toBe(true);
