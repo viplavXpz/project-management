@@ -145,7 +145,9 @@ test('the greyed WhatsApp saves nothing and says why (round 4, 3.2)', async ({ p
 	await expect(wa).toHaveAttribute('aria-disabled', 'true');
 	await expect(wa).toHaveAccessibleDescription("Can't use WhatsApp here. Opted out of WhatsApp.");
 	const sent = posts(page, /\/wrap-up$/);
-	await wa.click();
+	// Greyed with aria-disabled (it can still be pressed, and says why): Playwright's own check
+	// counts it as not enabled.
+	await wa.click({ force: true });
 	// Nothing saved: the form stays, with the reason, and the try is not counted.
 	await expect(card.getByRole('alert').filter({ hasText: "Can't use WhatsApp here. Opted out of WhatsApp." })).toBeVisible();
 	await expect(card).toBeVisible();
