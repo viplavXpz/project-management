@@ -253,16 +253,20 @@ test('on_a_phone_the_asks_keep_their_height_when_the_check_box_opens', async ({ 
 	const heights = () => asks.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
 	const atRest = await heights();
 	// Round 5, 7.1: the box opens, then Needs work with nothing written adds its line.
+	const bar = check.page.getByTestId('qc-actions');
+	const under = async (l: import('@playwright/test').Locator) => {
+		const [a, b] = [(await l.boundingBox())!, (await bar.boundingBox())!];
+		return a.y + a.height - b.y;
+	};
 	await check.page.getByTestId('qc-write').click();
 	await expect(check.page.getByTestId('qc-text')).toBeFocused();
+	// The box and its button come up above the fixed bar.
+	await expect.poll(() => under(check.page.getByTestId('qc-add'))).toBeLessThanOrEqual(0);
 	await check.page.getByTestId('qc-needs').click();
 	const why = check.page.getByText('Write what needs work first, then press Needs work.');
 	await expect(why).toBeVisible();
-	// The line saying what is missing is above the fixed bar, not under it.
-	const bar = check.page.getByTestId('qc-actions');
-	await expect
-		.poll(async () => (await why.boundingBox())!.y + (await why.boundingBox())!.height - (await bar.boundingBox())!.y)
-		.toBeLessThanOrEqual(0);
+	// So does the line saying what is missing.
+	await expect.poll(() => under(why)).toBeLessThanOrEqual(0);
 	// Every ask keeps its height, and the list is not clipped inside a smaller box of its own: the
 	// column scrolls as a whole.
 	expect(await heights()).toEqual(atRest);

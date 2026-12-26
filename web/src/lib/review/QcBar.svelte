@@ -71,7 +71,7 @@
 		writing = true;
 		await tick();
 		box?.focus();
-		aboveBar();
+		aboveBarSoon();
 	}
 	// On a phone the room's column scrolls as a whole under the fixed bar (round 5, 7.1): the box, its
 	// button and a line saying what is missing are brought up above the bar.
@@ -84,8 +84,12 @@
 		const over = section.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
 		if (over > 0) column.scrollBy({ top: over });
 	}
+	/** After the bar has taken its new height (it gains "Asked by" as the box opens). */
+	function aboveBarSoon() {
+		requestAnimationFrame(() => requestAnimationFrame(aboveBar));
+	}
 	$effect(() => {
-		if (message) void tick().then(aboveBar);
+		if (message) aboveBarSoon();
 	});
 	// One flag over the whole of add / answer (the comment, then the answer): a second press waits.
 	let sending = $state(false);
