@@ -37,7 +37,7 @@
 
 <header class="ph">
 	{#if parent}<BackLink {parent} {exact} />{/if}
-	<div class="line" class:solo={!side && !!menu?.length}>
+	<div class="line">
 		<div class="text">
 			<div class="title">
 				<h1 tabindex="-1">{title}</h1>
@@ -135,12 +135,13 @@
 			max-width: 100%;
 			flex-wrap: wrap;
 		}
-		/* With no button, "..." alone never takes a row of its own under the meta: it stays at the
-		   right end of the title line, on the content edge (round 6, ui 8). */
-		.line.solo {
+		/* With no button ("side" not given, or drawing nothing for this reader), "..." alone never
+		   takes a row of its own under the meta: it stays at the right end of the title line, on the
+		   content edge (round 6, ui 8). */
+		.line:has(> .side > .more:only-child) {
 			flex-wrap: nowrap;
 		}
-		.line.solo .text {
+		.line:has(> .side > .more:only-child) > .text {
 			flex: 1 1 0;
 		}
 	}
