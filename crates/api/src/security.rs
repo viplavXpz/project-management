@@ -60,11 +60,18 @@ pub fn provider_post(path: &str) -> bool {
 }
 
 /// A GET that writes (an audit entry, an allowance): the CSV history export and the
-/// personal-data export (gate S-5).
+/// personal-data export (gate S-5), and the three sales CSV exports, which audit every download
+/// (round 4, 9.5).
 pub fn is_writing_get(method: &Method, path: &str) -> bool {
     method == Method::GET
         && ((path.starts_with("/api/projects/") && path.ends_with("/history/export.csv"))
-            || (path.starts_with("/api/admin/people/") && path.ends_with("/data-export")))
+            || (path.starts_with("/api/admin/people/") && path.ends_with("/data-export"))
+            || matches!(
+                path,
+                "/api/sales/people/export"
+                    | "/api/sales/companies/export"
+                    | "/api/sales/numbers.csv"
+            ))
 }
 
 /// Whether `Sec-Fetch-Site` says another site (or a sibling subdomain) started the request.
@@ -319,6 +326,14 @@ mod tests {
             &Method::GET,
             "/api/admin/people/x/data-export"
         ));
+        for sales in [
+            "/api/sales/people/export",
+            "/api/sales/companies/export",
+            "/api/sales/numbers.csv",
+        ] {
+            assert!(is_writing_get(&Method::GET, sales), "{sales}");
+        }
+        assert!(!is_writing_get(&Method::GET, "/api/sales/people"));
         assert!(!is_writing_get(&Method::GET, "/api/projects/x/history"));
         assert!(!is_writing_get(
             &Method::HEAD,
