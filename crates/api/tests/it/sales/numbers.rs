@@ -8,6 +8,7 @@ use domain::sales::ids::SalesPersonId;
 use domain::sales::status::SetStatus;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::common::*;
 
@@ -855,6 +856,83 @@ async fn a_lead_that_came_in_at_dc_counts_no_meeting_or_discovery_call(pool: PgP
     assert_eq!(
         counts_today(&h, &w).await,
         [json!(1), json!(0), json!(1), json!(1), json!(0)]
+    );
+}
+
+/// A status entry written straight into `p`'s history by rep A at `when` (a bulk change or an Undo
+/// from before bulk DC was refused: the API no longer writes one).
+async fn history(
+    h: &Harness,
+    w: &fx::SalesWorld,
+    p: SalesPersonId,
+    when: DateTime<Utc>,
+    data: Value,
+) {
+    sqlx::query(
+        "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data) \
+         values ($1, $2, $3, $4, 'status', 'Status', $5)",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(p.as_uuid())
+    .bind(when)
+    .bind(w.rep_a.as_uuid())
+    .bind(data)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
+/// Round 7, 3.1 (reg #1, data #5): a bulk move to DC put back with Undo (`from` DC, `undo_of`),
+/// or by a second bulk move, is no "reached DC": the lead's later booking counts its meeting, in
+/// team numbers, on the board and in My numbers. A lead that came in at DC still books none
+/// (round 6's test above).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_move_to_dc_put_back_is_no_dc_reached(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let undone = fx::person(&mut c, co, "Undone", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    let moved_back = fx::person(&mut c, co, "Moved back", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    drop(c);
+    let bulk = json!({ "from": "CB", "to": "DC", "bulk": true, "no_call": true });
+    history(&h, &w, undone, at(1, 3, 0), bulk.clone()).await;
+    let first: Uuid = sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 and kind = 'status'",
+    )
+    .bind(undone.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    history(
+        &h,
+        &w,
+        undone,
+        at(1, 4, 0),
+        json!({ "from": "DC", "to": "CB", "undo_of": first }),
+    )
+    .await;
+    history(&h, &w, moved_back, at(1, 3, 0), bulk).await;
+    history(
+        &h,
+        &w,
+        moved_back,
+        at(1, 4, 0),
+        json!({ "from": "DC", "to": "CB", "bulk": true, "no_call": true }),
+    )
+    .await;
+    // Today (the harness clock is 1 Dec 09:00 UTC) both are booked.
+    status(&h, w.rep_a, undone, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, moved_back, "MS", None, at(1, 6, 0)).await;
+    assert_eq!(
+        counts_today(&h, &w).await,
+        [json!(2), json!(0), json!(2), json!(2), json!(0)]
     );
 }
 

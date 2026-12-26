@@ -339,11 +339,13 @@ async fn mark_repeat_sets_re_on_the_newer_person(pool: PgPool) {
     );
     assert_eq!(
         r.l.count(&format!(
-            "select count(*) from app.sales_timeline where person_id = '{}' and kind = 'status'",
+            "select count(*) from app.sales_timeline where person_id = '{}' and kind = 'status' \
+             and data ?& array['no_call', 'import']",
             r.newer
         ))
         .await,
-        1
+        1,
+        "the RE is the file's, no call (round 7, 3.3)"
     );
 }
 
@@ -455,4 +457,86 @@ Ravi Office,080 4123 4567,ravi@review.example,No response,\n"
     .await
     .unwrap();
     assert_eq!(tos, vec![Some("NR".into()), Some("NNF".into())]);
+}
+
+/// Round 7, 3.3 (sdr #8): "Merge" taking the file's status (here a meeting booked) is the file's,
+/// not a call or a booking by the sales lead who merged it: the entry is marked `no_call` and
+/// `import`, and their My numbers and the team numbers count no call and no meeting.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_merge_that_takes_the_files_meeting_counts_no_call_or_meeting_for_the_importer(
+    pool: PgPool,
+) {
+    let l = setup(pool).await;
+    let kabir = existing(
+        &l,
+        "Kabir Shah",
+        "CB",
+        Some("kabir@review.example"),
+        Some("+919876500202"),
+    )
+    .await;
+    let v = l
+        .import(
+            "meeting.csv",
+            b"KDM Name,Contact No,Email Id,Status,Meeting Date,Meeting Time,Company name\n\
+Kabir Shah,98765 00202,kabir@review.example,Meeting scheduled,15/01/2027,11:30,\n"
+                .to_vec(),
+            "Meeting list",
+            false,
+        )
+        .await;
+    assert_eq!(v["review_open"], 1, "{v}");
+    let token = v["id"].as_str().unwrap().to_string();
+    let (st, d) = l
+        .call(
+            Method::POST,
+            &format!("/api/sales/imports/{token}/review/2"),
+            &l.lead,
+            Some(json!({ "decision": "merge" })),
+        )
+        .await;
+    assert_eq!(
+        (st, d["outcome"].as_str()),
+        (StatusCode::OK, Some("merged")),
+        "{d}"
+    );
+    let status: String = sqlx::query_scalar("select status from app.sales_people where id = $1")
+        .bind(kabir)
+        .fetch_one(&l.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "MS");
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_timeline where person_id = '{kabir}' \
+             and kind = 'status' and data ->> 'to' = 'MS' and data ?& array['no_call', 'import']"
+        ))
+        .await,
+        1
+    );
+    // The harness clock is 1 Dec: the merge is today's.
+    let (st, m) = l
+        .get(
+            "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+            &l.lead,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert_eq!(
+        (
+            &m["report"]["dials"],
+            &m["period"]["totals"]["calls"],
+            &m["period"]["results"]["meetings_booked"]
+        ),
+        (&json!(0), &json!(0), &json!(0)),
+        "{m}"
+    );
+    let (st, t) = l
+        .get(
+            "/api/sales/numbers?by=rep&from=2026-12-01&to=2026-12-01",
+            &l.lead,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{t}");
+    assert_eq!(t["totals"]["meetings"], 0, "{t}");
 }
