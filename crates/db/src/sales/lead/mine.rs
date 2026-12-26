@@ -71,6 +71,26 @@ pub async fn portal_calls(
         .await
 }
 
+/// Of the rep's calls on their dates `from..=to`, those that count (D11: outgoing call records,
+/// not a miss logged by hand again in the same half-day), through `app.sales_rep_dials`: what the
+/// calls target, the board and Today count. [`calls`] also has a call for each status changed
+/// with no call record, so it can be more (round 7, 3.2: "5 logged · 4 counted").
+pub async fn counted_calls(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: Uuid,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("select app.sales_rep_dials($1, $2, $3, $4)")
+        .bind(studio.as_uuid())
+        .bind(rep)
+        .bind(from)
+        .bind(to)
+        .fetch_one(conn)
+        .await
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, sqlx::FromRow)]
 pub struct Results {
     pub meetings_booked: i64,
