@@ -1,27 +1,40 @@
 import { describe, expect, it } from 'vitest';
-import { removable } from './people';
+import { leadsProject, removable } from './people';
 
 const row = { reaches_all: false, creator: false, contact: false };
+const none = new Set<string>();
 
-describe('removable (round 4, 7.6)', () => {
-	it('keeps the creator from a reader who neither leads the project nor manages people', () => {
-		expect(removable({ ...row, creator: true }, new Set(['project.view']))).toBe(false);
-		expect(removable({ ...row, contact: true }, new Set())).toBe(false);
+describe('leadsProject (round 5, B16: taking people off is the Lead\'s)', () => {
+	it('is the creator, the contact, a role reaching every project, or whoever manages people', () => {
+		expect(leadsProject({ ...row, creator: true }, none, none)).toBe(true);
+		expect(leadsProject({ ...row, contact: true }, none, none)).toBe(true);
+		expect(leadsProject({ ...row, reaches_all: true }, none, none)).toBe(true);
+		expect(leadsProject(undefined, none, new Set(['users.manage']))).toBe(true);
+		// The Lead's share right on this project (an Admin or a Lead Artist reading the page).
+		expect(leadsProject(undefined, new Set(['version.share']), none)).toBe(true);
 	});
 
-	it('lets whoever manages people or leads the project take the creator off', () => {
-		expect(removable({ ...row, creator: true }, new Set(['users.manage']))).toBe(true);
-		expect(removable({ ...row, contact: true }, new Set(['version.share']))).toBe(true);
+	it('is not an artist assigned to a colleague\'s project, whatever their role holds elsewhere', () => {
+		// Their role's own list holds version.share and task.assign; on this project they hold neither
+		// the share right nor the people right.
+		const studio = new Set(['version.share', 'task.assign', 'project.edit']);
+		expect(leadsProject(row, new Set(['task.assign', 'version.upload']), studio)).toBe(false);
+		expect(leadsProject(undefined, none, studio)).toBe(false);
+	});
+});
+
+describe('removable', () => {
+	it('offers "Remove from project" to the Lead only', () => {
+		expect(removable(row, true)).toBe(true);
+		expect(removable({ ...row, creator: true }, true)).toBe(true);
+		expect(removable(row, false)).toBe(false);
+		expect(removable({ ...row, contact: true }, false)).toBe(false);
 	});
 
 	it('never offers a role reaching every project', () => {
-		for (const caps of [new Set<string>(), new Set(['users.manage', 'version.share'])]) {
-			expect(removable({ ...row, reaches_all: true }, caps)).toBe(false);
-			expect(removable({ reaches_all: true, creator: true, contact: true }, caps)).toBe(false);
+		for (const leads of [false, true]) {
+			expect(removable({ ...row, reaches_all: true }, leads)).toBe(false);
+			expect(removable({ reaches_all: true, creator: true, contact: true }, leads)).toBe(false);
 		}
-	});
-
-	it('lets anyone who sees the list take an assigned colleague off', () => {
-		expect(removable(row, new Set())).toBe(true);
 	});
 });

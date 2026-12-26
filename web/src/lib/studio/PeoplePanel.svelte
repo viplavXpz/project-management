@@ -13,7 +13,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import ClientPeoplePart from './ClientPeoplePart.svelte';
-	import { removable } from './people';
+	import { leadsProject, removable } from './people';
 
 	let {
 		projectId,
@@ -49,9 +49,13 @@
 	const tags = (p: StudioProjectPerson) =>
 		[p.role_name, p.creator ? 'made this project' : '', p.contact ? 'the client’s contact' : ''].filter(Boolean).join(', ');
 	const members = $derived((studioPeople ?? []).some((p) => !p.reaches_all));
-	/** The reader's capabilities here, for `removable` (audit round 3, 3.3). */
-	const caps = $derived(
-		new Set([...projectCaps(page.data.me ?? null, projectId), ...(page.data.me?.studio_caps ?? [])])
+	/** Whether the reader leads the project, the only one who may take studio people off it (B16). */
+	const leads = $derived(
+		leadsProject(
+			(studioPeople ?? []).find((p) => p.user_id === me),
+			projectCaps(page.data.me ?? null, projectId),
+			new Set(page.data.me?.studio_caps ?? [])
+		)
 	);
 
 	const mutator = useMutator();
@@ -86,7 +90,7 @@
 				{#each studioPeople as p (p.user_id)}
 					<li data-testid="studio-person">
 						<div class="who"><strong>{p.name}</strong><span class="small">{tags(p)}{#if p.is_freelancer && !/freelancer/i.test(p.role_name)}, freelancer{/if}</span></div>
-						{#if removable(p, caps)}
+						{#if removable(p, leads)}
 							<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
 						{/if}
 					</li>
