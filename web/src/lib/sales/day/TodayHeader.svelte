@@ -57,18 +57,19 @@
 		flex: none;
 		white-space: nowrap;
 	}
+	/* The track is a hairline, so at 0 called it does not read as a greyed control (round 4, ui no.
+	   24); what is done is a bar over it. */
 	.bar {
 		display: block;
 		flex: 0 1 8rem;
 		min-width: 3rem;
-		height: 8px;
-		border-radius: var(--radius-round);
-		background: var(--surface-3);
-		overflow: hidden;
+		height: 6px;
+		background: linear-gradient(var(--control-line), var(--control-line)) center / 100% 1px no-repeat;
 	}
 	.fill {
 		display: block;
 		height: 100%;
+		border-radius: var(--radius-round);
 		/* Not the accent: orange is only the page's main button (Start calling). */
 		background: var(--text-strong);
 	}

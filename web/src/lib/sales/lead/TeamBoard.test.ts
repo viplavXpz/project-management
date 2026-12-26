@@ -153,9 +153,11 @@ describe('Lead preferences outside the market', () => {
 });
 
 describe('the board says how calls were made and what was closed (23 Dec audit)', () => {
-	it('splits today’s calls into logged by hand and via the portal (D11)', () => {
-		expect(dialsLine({ dials_today: 14, dials_by_hand_today: 12, dials_via_portal_today: 2 })).toBe('14 calls today: 12 logged by hand, 2 via the portal');
-		expect(dialsLine({ dials_today: 1, dials_by_hand_today: 1, dials_via_portal_today: 0 })).toBe('1 call today: 1 logged by hand, 0 via the portal');
+	// "With the Call button", not "via the portal": with the portal's calling off, "portal" read
+	// as its dialler (round 4, ui).
+	it('splits today’s calls into logged by hand and with the Call button (D11)', () => {
+		expect(dialsLine({ dials_today: 14, dials_by_hand_today: 12, dials_via_portal_today: 2 })).toBe('14 calls today: 12 logged by hand, 2 with the Call button');
+		expect(dialsLine({ dials_today: 1, dials_by_hand_today: 1, dials_via_portal_today: 0 })).toBe('1 call today: 1 logged by hand, 0 with the Call button');
 		expect(dialsLine({ dials_today: 0, dials_by_hand_today: 0, dials_via_portal_today: 0 })).toBe('');
 		// An older server: nothing said.
 		expect(dialsLine({ dials_today: 5 })).toBe('');

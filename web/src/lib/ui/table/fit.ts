@@ -30,8 +30,17 @@ function shrink(cols: FitColumn[], widths: number[], who: (c: FitColumn) => bool
 	slack.forEach((x, i) => {
 		const t = Math.floor((take * x) / total);
 		widths[i] -= t;
+		slack[i] -= t;
 		taken += t;
 	});
+	// The pixels the rounding down left over, one each to the columns that can still give (round 4:
+	// a 1 px sideways scroll).
+	for (let i = 0; taken < take && i < slack.length; i++) {
+		if (slack[i] > 0) {
+			widths[i] -= 1;
+			taken += 1;
+		}
+	}
 	return taken;
 }
 
@@ -59,16 +68,21 @@ export function fitWidths(cols: FitColumn[], boxWidth: number, fixedWidth: numbe
 	return base;
 }
 
+/** A heading's room besides its label: its padding (12 px before, the 24 px resize edge after) and
+ *  the 4 px gap. The small menu takes no room of its own at this width: it gives way while the
+ *  heading is tight and comes over the label's end on hover or focus (round 4, ui no. 1: 68 px,
+ *  menu included, kept empty columns wide while names were cut). */
+export const HEAD_ROOM = 40;
+
 /**
  * The least a heading needs so its label stays whole on one line (round 3, ui no. 4: "Job / title",
  * "Next / action" and "Last / note" wrapped; UI audit, 23 Dec: "Next ac…", "Open lea…"): the
- * label's width plus 68 px for the heading's own padding, the small menu and the resize edge.
- * `measure` gives the label's width as drawn (the table measures it in the heading's own font);
- * without it, 7.5 px a letter. A column's `minWidth` is never below this, and a column every row
- * leaves empty shrinks to it before Name or Company give anything up.
+ * label's width plus `HEAD_ROOM`. `measure` gives the label's width as drawn (the table measures it
+ * in the heading's own font); without it, 7.5 px a letter. A column's `minWidth` is never below
+ * this, and a column every row leaves empty shrinks to it before Name or Company give anything up.
  */
 export function headerMin(label: string, measure?: (text: string) => number): number {
 	const l = label.trim();
 	const text = measure && l ? measure(l) : l.length * 7.5;
-	return Math.ceil(text + 68);
+	return Math.ceil(text + HEAD_ROOM);
 }

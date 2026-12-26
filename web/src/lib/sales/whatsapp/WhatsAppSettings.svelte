@@ -197,7 +197,8 @@
 					{#snippet detail()}
 						<span class="two"><span>{rowDetail(t)}</span>{#if firstLine(t.preview)}<span class="says"><CodeText text={firstLine(t.preview)} codes={WHATSAPP_CODE_NAMES} /></span>{/if}</span>
 					{/snippet}
-					{#snippet status()}{#if t.active}<span class="yes">{isReminderTemplate(t) ? 'Sends reminders' : 'Offered'}</span>{:else}<Status kind="neutral" text={isReminderTemplate(t) ? 'Awaiting approval' : 'Not offered'} />{/if}{/snippet}
+					<!-- One look for every answer in the column: the kit's Status (round 4, ui no. 20). -->
+					{#snippet status()}{#if t.active}<Status kind="done" text={isReminderTemplate(t) ? 'Sends reminders' : 'Offered'} />{:else}<Status kind="neutral" text={isReminderTemplate(t) ? 'Awaiting approval' : 'Not offered'} />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>
@@ -281,9 +282,6 @@
 	}
 	.warn {
 		color: var(--warning);
-	}
-	.yes {
-		color: var(--text-2);
 	}
 	.panel {
 		display: grid;

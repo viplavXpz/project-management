@@ -185,14 +185,14 @@
 {#each shown as section (section)}
 	{#if section === 'people'}
 		<CompanyPeople
-			people={(data.people?.people ?? []).map((p) => ({ id: p.id, name: p.name, job_title: p.job_title ?? null, status: '', status_label: p.status_label, main_phone: p.main_phone ?? null, follow_up_on: p.follow_up_on ?? null, owner_name: (p as { owner_name?: string | null }).owner_name ?? null, lane: (p as { lane?: string }).lane, parked: (p as { parked?: boolean }).parked }))}
+			people={(data.people?.people ?? []).map((p) => ({ id: p.id, name: p.name, job_title: p.job_title || '–', status: '', status_label: p.status_label, main_phone: p.main_phone ?? null, follow_up_on: p.follow_up_on ?? null, owner_name: (p as { owner_name?: string | null }).owner_name ?? null, lane: (p as { lane?: string }).lane, parked: (p as { parked?: boolean }).parked }))}
 			alsoHere={data.people?.also_here ?? []}
 			companyId={company.id}
 			companyName={company.name}
 		/>
 	{:else if section === 'sales' && company.sales}
 		<section class="sales" aria-labelledby="sales-h" data-testid="company-sales">
-			<h2 id="sales-h" class="label">{SECTION_TITLE.sales}</h2>
+			<h2 id="sales-h" class="section-h">{SECTION_TITLE.sales}</h2>
 			<dl class="fields">
 				<div>
 					<dt>Industry (segment)</dt>
@@ -222,10 +222,12 @@
 	.sales {
 		margin: var(--space-7) 0 var(--space-6);
 	}
-	.label {
-		margin: 0 0 var(--space-2);
-		font: var(--t-label);
-		color: var(--text-2);
+	/* A section's heading, as Leads and Projects have (round 4, ui no. 21: "Sales" looked like a
+	   field label). */
+	.section-h {
+		margin: 0 0 var(--space-3);
+		font: var(--t-head);
+		color: var(--text-strong);
 	}
 	.fields {
 		display: grid;
