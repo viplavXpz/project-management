@@ -4,6 +4,7 @@
 	import type { components } from '$lib/api/schema';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
+	import Meter from '$lib/ui/Meter.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { shortDay } from './numbers';
 	import { change, duration, reportText, share } from './report';
@@ -52,8 +53,9 @@
 		{ label: 'Calls', value: String(now.calls) },
 		// D11 (the owner, 23 Dec): calls logged by hand against those started with the Call button.
 		// Not "Via the portal" (round 4, ui): with the portal's calling off, "portal" read as its
-		// dialler, while a press of "Call from my phone" counts here.
-		{ label: 'Logged by hand', value: String(now.by_hand), help: 'Calls saved as an outcome or a status, made from your own phone' },
+		// dialler. A press of "Call from my phone" counts as the Call button (round 5, sdr #2);
+		// Log outcome or a status set by hand is logged by hand.
+		{ label: 'Logged by hand', value: String(now.by_hand), help: 'Calls saved with Log outcome or a status, made from your own phone' },
 		{ label: 'With the Call button', value: String(now.via_portal), help: 'Calls started with the Call button on a lead or on Today' },
 		{ label: 'People called', value: String(now.people_called), help: 'Different leads called, answered or not' },
 		{ label: 'Leads reached', value: String(now.people_reached) },
@@ -86,7 +88,6 @@
 
 	const mostOutcomes = $derived(Math.max(1, ...numbers.outcomes.map((o) => o.count)));
 	const mostCalls = $derived(Math.max(1, ...numbers.by_day.map((d) => d.calls)));
-	const done = $derived(Math.min(100, (numbers.today_calls / Math.max(1, numbers.target)) * 100));
 	const days = (from: string, to: string) => (from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`);
 	/** The comparison's headings on a phone, short (round 4, ui no. 19: "21 Dec / to 25 / Dec" took
 	 *  three lines): this period and the one before it, by name. */
@@ -129,7 +130,9 @@
 	<h2 id="calling-head">Calling</h2>
 	<div class="target" data-testid="target">
 		<span>Today: {numbers.today_calls} of {numbers.target} calls</span>
-		<span class="track" aria-hidden="true"><i style:width="{done}%"></i></span>
+		<span class="goal"
+			><Meter value={numbers.today_calls} max={numbers.target} label="Called today" valuetext="{numbers.today_calls} of {numbers.target} calls" /></span
+		>
 	</div>
 	<dl class="stats">
 		{#each calling as s (s.label)}
@@ -305,6 +308,11 @@
 		display: grid;
 		gap: var(--space-1);
 		margin-bottom: var(--space-3);
+	}
+	/* The calls meter (the one Today and the team board draw, round 5 ui M9). */
+	.goal {
+		display: block;
+		max-width: 24rem;
 	}
 	.track {
 		display: block;

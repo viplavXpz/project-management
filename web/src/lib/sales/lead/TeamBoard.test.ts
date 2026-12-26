@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { render } from 'svelte/server';
+import Meter, { meterPercent } from '$lib/ui/Meter.svelte';
 import { closesLine, dialsLine, unansweredLine, groupByMarket, misfitLine, outsidePrefsLine, poolLine, poolsInOrder, sdrsWithoutMarket, calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
@@ -158,6 +160,9 @@ describe('the board says how calls were made and what was closed (23 Dec audit)'
 	it('splits today’s calls into logged by hand and with the Call button (D11)', () => {
 		expect(dialsLine({ dials_today: 14, dials_by_hand_today: 12, dials_via_portal_today: 2 })).toBe('14 calls today: 12 logged by hand, 2 with the Call button');
 		expect(dialsLine({ dials_today: 1, dials_by_hand_today: 1, dials_via_portal_today: 0 })).toBe('1 call today: 1 logged by hand, 0 with the Call button');
+		// 14 presses of Call from my phone are 14 with the Call button, not 14 logged by hand
+		// (round 5, sdr #2: the server counts a press by its key).
+		expect(dialsLine({ dials_today: 14, dials_by_hand_today: 0, dials_via_portal_today: 14 })).toBe('14 calls today: 0 logged by hand, 14 with the Call button');
 		expect(dialsLine({ dials_today: 0, dials_by_hand_today: 0, dials_via_portal_today: 0 })).toBe('');
 		// An older server: nothing said.
 		expect(dialsLine({ dials_today: 5 })).toBe('');
@@ -175,5 +180,34 @@ describe('the board says how calls were made and what was closed (23 Dec audit)'
 		expect(unansweredLine({ qualified_unanswered: 1 })).toBe('1 qualified lead with every call unanswered');
 		expect(unansweredLine({ qualified_unanswered: 0 })).toBe('');
 		expect(unansweredLine({})).toBe('');
+	});
+});
+
+describe('the calls meter (round 5, ui M9: one meter on Today, the board and My numbers)', () => {
+	it('fills by the goal, never past the end, and none with no goal', () => {
+		expect(meterPercent(18, 50)).toBe(36);
+		expect(meterPercent(60, 50)).toBe(100);
+		expect(meterPercent(0, 50)).toBe(0);
+		expect(meterPercent(5, 0)).toBe(0);
+	});
+
+	it('is a meter with its numbers, and a low count still fills a bar', () => {
+		const { body } = render(Meter, { props: { value: 2, max: 50, label: 'Called today', valuetext: '2 of 50 calls', testid: 'm' } });
+		expect(body).toMatch(/role="meter"/);
+		expect(body).toMatch(/aria-label="Called today"/);
+		expect(body).toMatch(/aria-valuenow="2"/);
+		expect(body).toMatch(/aria-valuemax="50"/);
+		expect(body).toMatch(/aria-valuetext="2 of 50 calls"/);
+		// The minimum fill (CSS) applies to any count above 0.
+		expect(body).toMatch(/class="fill[^"]* some"/);
+		const none = render(Meter, { props: { value: 0, max: 50, label: 'Called today' } }).body;
+		expect(none).not.toMatch(/\bsome\b/);
+	});
+
+	it('keeps its value inside the range and marks where expected by now falls', () => {
+		const { body } = render(Meter, { props: { value: 70, max: 50, label: 'Called today', expected: 40 } });
+		expect(body).toMatch(/aria-valuenow="50"/);
+		expect(body).toMatch(/class="expected[^"]*" title="Expected by now" style="left: 40%;"/);
+		expect(render(Meter, { props: { value: 1, max: 50, label: 'x' } }).body).not.toMatch(/expected/);
 	});
 });

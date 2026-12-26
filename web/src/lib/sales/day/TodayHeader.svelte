@@ -1,8 +1,10 @@
 <script lang="ts">
 	/** The line under Today's title (review 8.5): "14 leads ready", then the day's goal apart from
-	 *  it, "Goal: 50 calls · 18 called", with a thin progress bar; "+6 new leads added" when Today
-	 *  was topped up; and the banner when the sales lead is looking at a rep's day. */
-	import { addedLine, goalLine, progressPercent, readyLine, viewingLine } from './today';
+	 *  it, "Goal: 50 calls · 18 called", with the calls meter (the one My numbers and the team
+	 *  board draw, round 5 ui M9); "+6 new leads added" when Today was topped up; and the banner
+	 *  when the sales lead is looking at a rep's day. */
+	import Meter from '$lib/ui/Meter.svelte';
+	import { addedLine, goalLine, readyLine, viewingLine } from './today';
 
 	let { called, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
 		called: number;
@@ -20,15 +22,9 @@
 	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{readyLine(waiting)}</span>{/if}
 	<span class="goal">
 		<span class="words" data-testid="today-progress">{goalLine(called, target)}</span>
-		<span
-			class="bar"
-			role="progressbar"
-			aria-label="Called today"
-			aria-valuemin="0"
-			aria-valuemax={target}
-			aria-valuenow={Math.min(called, target)}
-			data-testid="today-bar"
-		><span class="fill" style:width="{progressPercent(called, target)}%"></span></span>
+		<span class="bar"
+			><Meter value={called} max={target} label="Called today" valuetext="{called} of {target} calls" testid="today-bar" /></span
+		>
 	</span>
 </span>
 <span class="added" role="status" data-testid="today-added">{addedLine(added)}</span>
@@ -57,21 +53,11 @@
 		flex: none;
 		white-space: nowrap;
 	}
-	/* The track is a hairline, so at 0 called it does not read as a greyed control (round 4, ui no.
-	   24); what is done is a bar over it. */
+	/* The meter takes what is left, up to 8 rem. */
 	.bar {
 		display: block;
 		flex: 0 1 8rem;
 		min-width: 3rem;
-		height: 6px;
-		background: linear-gradient(var(--control-line), var(--control-line)) center / 100% 1px no-repeat;
-	}
-	.fill {
-		display: block;
-		height: 100%;
-		border-radius: var(--radius-round);
-		/* Not the accent: orange is only the page's main button (Start calling). */
-		background: var(--text-strong);
 	}
 	.added:empty {
 		margin: 0;

@@ -10,9 +10,10 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Meter from '$lib/ui/Meter.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, unansweredLine, type BoardRep, type BoardRepExtra } from './board';
+	import { groupByMarket, calledText, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, unansweredLine, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
@@ -40,9 +41,8 @@
 		{#snippet detail()}
 			<span class="called">
 				<span><span class="what">{'Called '}</span>{n.called}</span>
-				<span class="bar" aria-hidden="true"
-					><span class="fill" style:width="{calledPercent(rep)}%"></span
-					>{#if expectedPercent(rep) !== null}<span class="expected" style:left="{expectedPercent(rep)}%" title="Expected by now"></span>{/if}</span
+				<span class="bar"
+					><Meter value={rep.called_today} max={rep.target} label="Called today" valuetext="{calledText(rep)} called" expected={expectedPercent(rep)} /></span
 				>
 				{#if lastCallText(rep.last_call_at)}<span class="last">Last call {lastCallText(rep.last_call_at)}</span>{/if}
 				{#if dialsLine(rep)}<span class="last" data-testid="board-dials">{dialsLine(rep)}</span>{/if}
@@ -113,29 +113,12 @@
 		gap: 2px;
 		min-width: 0;
 	}
-	/* A thin bar under the number: how far through the day's target. The words say the same. */
+	/* The calls meter under the number (the one Today and My numbers draw): how far through the
+	   day's target, with a tick where "expected by now" falls. The words say the same. */
 	.bar {
-		position: relative;
 		display: block;
-		height: 4px;
 		max-width: 8rem;
-		border-radius: 2px;
-		background: var(--surface-3);
-		overflow: hidden;
-	}
-	.fill {
-		display: block;
-		height: 100%;
-		background: var(--text-2);
-	}
-	/* Where "expected by now" falls: a short upright tick across the bar. */
-	.expected {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		width: 2px;
-		margin-left: -1px;
-		background: var(--text-strong);
+		padding: 2px 0;
 	}
 	.last,
 	.why {
