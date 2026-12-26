@@ -161,9 +161,13 @@ test('delete your latest outcome and the lead goes back', async ({ page, request
 	await page.getByTestId('call-main').click();
 	const card = page.getByTestId('outcome-form');
 	await card.getByTestId('toggle-no-answer').click();
+	// The save's own answer, not a quiet network (round 5, 8.1): live hints and the needs-email
+	// card keep reading after a save, so "network idle" is not a sign that it is done.
+	const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/sales/people/${anita.id}/wrap-up`));
 	await card.getByTestId('wrapup-save').click();
+	expect((await saved).ok()).toBeTruthy();
+	await expect(card).toHaveCount(0);
 	// Save and next may open another lead: back to Anita.
-	await page.waitForLoadState('networkidle');
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	const outcome = page.getByTestId('timeline-entry').filter({ hasText: /No answer/ }).first();

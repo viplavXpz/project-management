@@ -76,10 +76,18 @@
 		const mine = ++seq;
 		try {
 			const res = await api(fetch, '/api/sales/me/needs-email');
-			if (!res.ok || mine !== seq) return;
+			// The body is always read, even when a newer load has overtaken this one: a response left
+			// unread stays open in the browser until it is collected, and the page never goes quiet
+			// (round 5, 8.1: a test waiting for the network to settle timed out on it).
+			if (!res.ok) {
+				await res.body?.cancel();
+				return;
+			}
+			const body = (await res.json()) as NeedsEmail;
+			if (mine !== seq) return;
 			// A "won't share" still held for its Undo stays out of the list (in the phone's sheet it
 			// stays, saying "Noted", with its Undo).
-			list = [...held.keys()].reduce((l, id) => (noted[id] ? l : without(l, id)), (await res.json()) as NeedsEmail);
+			list = [...held.keys()].reduce((l, id) => (noted[id] ? l : without(l, id)), body);
 		} catch {
 			// Offline for a moment: the next hint or page tries again.
 		}
