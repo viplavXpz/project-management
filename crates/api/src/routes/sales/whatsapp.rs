@@ -24,7 +24,7 @@ use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::UserId;
-use domain::sales::chat::refusal::{UNREACHABLE, refusal_message};
+use domain::sales::chat::refusal::{MAY_HAVE_GONE, UNREACHABLE, refusal_message};
 use domain::sales::chat::templates::is_reminder_template;
 use domain::sales::chat::{
     FillPerson, SendBlock, Window, check_send, fill, normalize_codes, render_preview,
@@ -702,14 +702,20 @@ async fn deliver(
                 ProviderError::Unavailable(d) => (d.as_str(), true),
             };
             let code = providers::whatsapp::refusal_code(detail);
-            let words = if code.is_none() && transient {
-                UNREACHABLE
+            // No answer after Meta may have taken it (a timeout, a 5xx): it may have gone. The
+            // message keeps the reminder job's "may have gone" state and the rep is told to look
+            // in the conversation before sending again (round 4, 6.4).
+            let may_have_gone = !providers::whatsapp::surely_not_sent(&e);
+            let (words, stored) = if may_have_gone {
+                (MAY_HAVE_GONE, crate::sales_jobs::reminders::MAY_HAVE_GONE)
+            } else if code.is_none() && transient {
+                (UNREACHABLE, UNREACHABLE)
             } else {
-                refusal_message(code)
+                (refusal_message(code), refusal_message(code))
             };
-            tracing::warn!(meta_error = ?code, transient, "sales whatsapp send refused");
+            tracing::warn!(meta_error = ?code, transient, may_have_gone, "sales whatsapp send refused");
             with_user(&state.db, p.user_id, async |c| {
-                messages::fail_send(c, go.message.id, words).await?;
+                messages::fail_send(c, go.message.id, stored).await?;
                 Ok::<_, ApiError>(())
             })
             .await?;

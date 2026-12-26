@@ -2,6 +2,11 @@
 //!
 //! **Only mail to or from a known sales person's address is stored** (design §8.5): the rest of
 //! the mailbox is skipped without being written or logged.
+//!
+//! Round 4 (6.3): a "delayed delivery" notice is not a bounce ([`is_delay`]), and a bounce only
+//! counts when it refers to a message the portal has with that lead (the mailbox check matches
+//! [`Mail::references`] and the Gmail thread against what it stored): a mail from
+//! `postmaster@` anywhere naming the lead's address is not enough.
 
 use std::collections::HashSet;
 
@@ -17,6 +22,12 @@ pub struct Mail {
     pub failed_recipients: Vec<String>,
     /// A delivery report (`multipart/report`).
     pub is_report: bool,
+    /// The Message-IDs this mail refers to (`In-Reply-To`, `References`, and a delivery report's
+    /// copy of the original message's `Message-ID`), as `<id>`.
+    pub references: Vec<String>,
+    /// The text of a delivery report's `message/delivery-status` part (its `Action:` and
+    /// `Status:` lines); empty when there is none.
+    pub delivery_status: String,
 }
 
 /// Who wrote a kept message, seen from the rep's side.
@@ -106,11 +117,67 @@ fn addresses_in(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A notice that delivery is only late and will be tried again (Gmail's "Delivery Status
+/// Notification (Delay)": "will retry for 46 more hours"): not a bounce (round 4, 6.3). Its
+/// subject says so, or its delivery report's action is `delayed` (and none `failed`), or every
+/// status it gives is a temporary `4.x.x`.
+pub fn is_delay(mail: &Mail) -> bool {
+    let subject = mail.subject.to_lowercase();
+    if ["(delay)", "delayed", "not delivered yet", "will retry"]
+        .iter()
+        .any(|p| subject.contains(p))
+    {
+        return true;
+    }
+    let field = |name: &str| -> Vec<String> {
+        mail.delivery_status
+            .lines()
+            .filter_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case(name)
+                    .then(|| v.trim().to_lowercase())
+            })
+            .collect()
+    };
+    let actions = field("Action");
+    if actions.iter().any(|a| a == "delayed") && !actions.iter().any(|a| a == "failed") {
+        return true;
+    }
+    let statuses = field("Status");
+    !statuses.is_empty() && statuses.iter().all(|s| s.starts_with("4."))
+}
+
+/// The Message-IDs (`<local@domain>`) in a header value or header text, in order, once each.
+pub fn message_ids(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(a) = rest.find('<') {
+        let Some(b) = rest[a..].find('>') else {
+            break;
+        };
+        let id = rest[a + 1..a + b].trim();
+        if id.contains('@') && !id.contains(char::is_whitespace) && !id.contains('<') {
+            let id = format!("<{id}>");
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        rest = &rest[a + b + 1..];
+    }
+    out
+}
+
 /// A bounce: the address that could not be reached. A mailer-daemon or postmaster message, or a
 /// delivery report with a failure subject; the address is `X-Failed-Recipients`, else the first
-/// address in the text that is not the mailer's own. A normal reply is `None`.
+/// address in the text that is not the mailer's own. A normal reply, and a notice that delivery
+/// is only delayed ([`is_delay`]), are `None`. Whether it refers to a message the portal sent is
+/// the mailbox check's to decide (round 4, 6.3).
 pub fn is_bounce(mail: &Mail) -> Option<String> {
     let from = normalise(&mail.from);
+    if is_delay(mail) {
+        return None;
+    }
     let bounce = is_mailer(&from) || (mail.is_report && looks_like_failure(&mail.subject));
     if !bounce || !(looks_like_failure(&mail.subject) || !mail.failed_recipients.is_empty()) {
         return None;
@@ -201,6 +268,64 @@ mod tests {
             ..Mail::default()
         };
         assert_eq!(is_bounce(&m).as_deref(), Some("bob@x.io"));
+    }
+
+    /// Round 4 (6.3): Gmail's own "the delivery is late" notice is no bounce, by its subject or
+    /// by its delivery report alone.
+    #[test]
+    fn a_delay_notice_is_not_a_bounce() {
+        let gmail_delay = Mail {
+            from: "mailer-daemon@googlemail.com".into(),
+            to: vec!["asha@xperie.nz".into()],
+            subject: "Delivery Status Notification (Delay)".into(),
+            body_text: "Message not delivered yet. There was a temporary problem delivering your \
+                        message to anita@brightleaf.example. Gmail will retry for 46 more hours."
+                .into(),
+            is_report: true,
+            delivery_status: "Final-Recipient: rfc822; anita@brightleaf.example\n\
+                              Action: delayed\nStatus: 4.4.1\n"
+                .into(),
+            ..Mail::default()
+        };
+        assert!(is_delay(&gmail_delay));
+        assert_eq!(is_bounce(&gmail_delay), None);
+        // The report alone says it: a temporary status, under a plain subject.
+        let report_only = Mail {
+            subject: "Undeliverable: Films for Brightleaf".into(),
+            delivery_status: "Action: delayed\nStatus: 4.7.0".into(),
+            ..gmail_delay.clone()
+        };
+        assert_eq!(is_bounce(&report_only), None);
+        let temporary = Mail {
+            delivery_status: "Status: 4.2.2".into(),
+            ..report_only.clone()
+        };
+        assert_eq!(is_bounce(&temporary), None);
+        // A failure for good still is one.
+        let failed = Mail {
+            subject: "Delivery Status Notification (Failure)".into(),
+            delivery_status: "Action: failed\nStatus: 5.1.1".into(),
+            failed_recipients: vec!["anita@brightleaf.example".into()],
+            ..gmail_delay
+        };
+        assert!(!is_delay(&failed));
+        assert_eq!(
+            is_bounce(&failed).as_deref(),
+            Some("anita@brightleaf.example")
+        );
+    }
+
+    #[test]
+    fn message_ids_are_read_from_headers() {
+        assert_eq!(
+            message_ids("<a1@mail.gmail.com> <b2@x.example>\r\n <a1@mail.gmail.com>"),
+            vec!["<a1@mail.gmail.com>", "<b2@x.example>"]
+        );
+        assert_eq!(
+            message_ids("Message-ID: < c3@y.example >"),
+            vec!["<c3@y.example>"]
+        );
+        assert!(message_ids("no ids <here> or <a b@c>").is_empty());
     }
 
     #[test]

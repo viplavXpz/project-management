@@ -31,6 +31,10 @@ use crate::{AppState, Config};
 pub const KEY_VAR: &str = "SALES_TOKEN_KEY";
 /// Refresh an access token this close to its expiry.
 pub const REFRESH_MARGIN_SECS: i64 = 120;
+/// The mailbox check refreshes a token this close to its expiry: the job may run for 6 minutes
+/// (its lease), and a token that ran out part way marked a working connection "needs reconnect"
+/// (round 4, 6.1).
+pub const CHECK_REFRESH_MARGIN_SECS: i64 = 6 * 60;
 /// The key `fake()` uses (tests and the dev server only).
 pub const FAKE_KEY: [u8; 32] = *b"fake-sales-token-key-not-secret!";
 
@@ -283,6 +287,38 @@ pub async fn access_token(
     ctx: Ctx,
     user: UserId,
 ) -> Result<String, GoogleAuthError> {
+    token_for(state, ctx, user, Some(REFRESH_MARGIN_SECS)).await
+}
+
+/// [`access_token`], refreshing when fewer than `margin_secs` are left (the mailbox check:
+/// [`CHECK_REFRESH_MARGIN_SECS`]).
+pub async fn access_token_with_margin(
+    state: &AppState,
+    ctx: Ctx,
+    user: UserId,
+    margin_secs: i64,
+) -> Result<String, GoogleAuthError> {
+    token_for(state, ctx, user, Some(margin_secs)).await
+}
+
+/// A newly refreshed access token, whatever the stored one says: Gmail refused the stored one
+/// part way through a check (round 4, 6.1). Only Google refusing the refresh itself
+/// (`invalid_grant`) marks the connection `needs_reconnect`.
+pub async fn refreshed_token(
+    state: &AppState,
+    ctx: Ctx,
+    user: UserId,
+) -> Result<String, GoogleAuthError> {
+    token_for(state, ctx, user, None).await
+}
+
+/// The stored token while it has more than `margin_secs` left (`None`: always refresh).
+async fn token_for(
+    state: &AppState,
+    ctx: Ctx,
+    user: UserId,
+    margin_secs: Option<i64>,
+) -> Result<String, GoogleAuthError> {
     let deps = &state.sales.google;
     let Some(TokenKey(key)) = deps.key else {
         return Err(GoogleAuthError::NotSetUp);
@@ -304,8 +340,9 @@ pub async fn access_token(
     if !row.is_connected() {
         return Err(GoogleAuthError::NeedsReconnect);
     }
-    if let (Some(enc), Some(exp)) = (&row.access_token_enc, row.access_expires_at)
-        && exp > now + Duration::seconds(REFRESH_MARGIN_SECS)
+    if let (Some(margin), Some(enc), Some(exp)) =
+        (margin_secs, &row.access_token_enc, row.access_expires_at)
+        && exp > now + Duration::seconds(margin)
         && let Ok(plain) = open(&key, enc)
         && let Ok(token) = String::from_utf8(plain)
     {

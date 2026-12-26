@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeZone, Utc};
-use domain::sales::google::links;
+use domain::sales::google::{links, mail as mail_rules};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -100,6 +100,14 @@ pub struct InMail {
     pub is_report: bool,
     /// Gmail's `labelIds` (`INBOX`, `SENT`, `DRAFT`, ...).
     pub labels: Vec<String>,
+    /// The Message-IDs it refers to: `In-Reply-To`, `References`, and a delivery report's copy
+    /// of the original's `Message-ID` (round 4, 6.3: a bounce counts only for our own mail).
+    pub references: Vec<String>,
+    /// A delivery report's `message/delivery-status` text (`Action:`, `Status:`), else empty.
+    pub delivery_status: String,
+    /// An automatic reply (`Auto-Submitted` other than `no`, `X-Autoreply`, `X-Autorespond`):
+    /// an out-of-office note is kept in the thread but raises no "Replied" (round 4, 6.6).
+    pub auto_submitted: bool,
 }
 
 /// Labels a message is read again for when they come off it: a draft that was sent, mail moved
@@ -482,6 +490,68 @@ fn html_to_text(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// One header's value in header text (`Name: value`, folded lines joined).
+fn header_in_text(text: &str, name: &str) -> Option<String> {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        if !k.trim().eq_ignore_ascii_case(name) || k.starts_with([' ', '\t']) {
+            continue;
+        }
+        let mut value = v.trim().to_string();
+        for more in lines.by_ref() {
+            if !more.starts_with([' ', '\t']) {
+                break;
+            }
+            value.push(' ');
+            value.push_str(more.trim());
+        }
+        return Some(value.trim().to_string());
+    }
+    None
+}
+
+/// What a delivery report carries beyond its text: the `message/delivery-status` part's text,
+/// and the original message's `Message-ID` (from a `text/rfc822-headers` or `message/rfc822`
+/// part, whose headers Gmail gives as the part's data or as its own parts' headers).
+fn report_parts(part: &Part, status: &mut String, ids: &mut Vec<String>, original: bool) {
+    let mime = part.mime_type.to_ascii_lowercase();
+    let data = || {
+        part.body
+            .data
+            .as_deref()
+            .and_then(decode_b64url)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    };
+    match mime.as_str() {
+        "message/delivery-status" => {
+            if let Some(t) = data() {
+                status.push_str(&no_nul(&t));
+                status.push('\n');
+            }
+        }
+        "text/rfc822-headers" | "message/rfc822" => {
+            if let Some(id) = data().and_then(|t| header_in_text(&t, "Message-ID")) {
+                ids.extend(mail_rules::message_ids(&id));
+            }
+        }
+        _ => {}
+    }
+    if original {
+        for h in &part.headers {
+            if h.name.eq_ignore_ascii_case("Message-ID") {
+                ids.extend(mail_rules::message_ids(&h.value));
+            }
+        }
+    }
+    let inside = original || mime == "message/rfc822";
+    for p in &part.parts {
+        report_parts(p, status, ids, inside);
+    }
+}
+
 /// Text without NUL: Postgres cannot store it, and one such message stopped a rep's mail check
 /// for good (round 2, 5.3).
 fn no_nul(s: &str) -> String {
@@ -511,6 +581,24 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
         .and_then(|d| d.parse::<i64>().ok())
         .and_then(|ms| Utc.timestamp_millis_opt(ms).single())
         .unwrap_or_else(|| Utc.timestamp_opt(0, 0).unwrap());
+    let mut references: Vec<String> = Vec::new();
+    for name in ["In-Reply-To", "References"] {
+        references.extend(mail_rules::message_ids(header(name).unwrap_or_default()));
+    }
+    let mut delivery_status = String::new();
+    for p in &m.payload.parts {
+        report_parts(p, &mut delivery_status, &mut references, false);
+    }
+    let mut seen: Vec<String> = Vec::new();
+    references.retain(|r| {
+        let new = !seen.contains(r);
+        seen.push(r.clone());
+        new
+    });
+    let auto_submitted = header("Auto-Submitted")
+        .is_some_and(|v| !v.trim().eq_ignore_ascii_case("no") && !v.trim().is_empty())
+        || header("X-Autoreply").is_some()
+        || header("X-Autorespond").is_some();
     let body_text = find_text(&m.payload, "text/plain")
         .or_else(|| find_text(&m.payload, "text/html").map(|h| html_to_text(&h)))
         .map(|t| no_nul(&t))
@@ -533,6 +621,9 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
         failed_recipients: parse_addresses(header("X-Failed-Recipients").unwrap_or_default()),
         is_report: m.payload.mime_type.eq_ignore_ascii_case("multipart/report"),
         labels: m.label_ids.clone(),
+        references,
+        delivery_status,
+        auto_submitted,
     })
 }
 
@@ -793,6 +884,9 @@ impl Mailbox for HttpGmail {
                         ("metadataHeaders", "Cc"),
                         ("metadataHeaders", "Subject"),
                         ("metadataHeaders", "Message-ID"),
+                        ("metadataHeaders", "In-Reply-To"),
+                        ("metadataHeaders", "References"),
+                        ("metadataHeaders", "Auto-Submitted"),
                     ]),
             )
             .await?;
@@ -834,6 +928,10 @@ struct FakeBox {
 #[derive(Default)]
 struct FakeMailState {
     boxes: HashMap<String, FakeBox>,
+    /// Access tokens used so far, and those that no longer work ([`FakeMailbox::expire_tokens_after`]).
+    used_tokens: Vec<String>,
+    expired_tokens: Vec<String>,
+    expire_at_read: Option<usize>,
     history: u64,
     next_id: u64,
     sent: Vec<(String, OutMail)>,
@@ -876,6 +974,12 @@ impl FakeMailbox {
 
     fn open<'a>(s: &'a mut FakeMailState, token: &str) -> Result<&'a mut FakeBox, MailError> {
         let email = Self::mailbox_of(token)?;
+        if s.expired_tokens.iter().any(|t| t == token) {
+            return Err(MailError::Unauthorized);
+        }
+        if !s.used_tokens.iter().any(|t| t == token) {
+            s.used_tokens.push(token.to_string());
+        }
         let b = s.boxes.entry(email).or_default();
         if b.unauthorized {
             return Err(MailError::Unauthorized);
@@ -992,6 +1096,14 @@ impl FakeMailbox {
     /// Every full read asked so far, by message id.
     pub fn reads(&self) -> Vec<String> {
         self.state.lock().unwrap().reads.clone()
+    }
+
+    /// Every access token used so far stops working once `reads` more full reads have been
+    /// answered (an hour's token running out part way through a check); a newly refreshed one
+    /// works (round 4, 6.1).
+    pub fn expire_tokens_after(&self, reads: usize) {
+        let mut s = self.state.lock().unwrap();
+        s.expire_at_read = Some(s.reads.len() + reads);
     }
 
     /// Every send waits `d` before Gmail answers (a large upload); `None` answers at once.
@@ -1136,6 +1248,11 @@ impl Mailbox for FakeMailbox {
         let mut s = self.state.lock().unwrap();
         Self::open(&mut s, token)?;
         s.reads.push(id.to_string());
+        if s.expire_at_read.is_some_and(|n| s.reads.len() >= n) {
+            s.expire_at_read = None;
+            let used = std::mem::take(&mut s.used_tokens);
+            s.expired_tokens.extend(used);
+        }
         if let Some((e, left)) = s.failing_reads.get_mut(id)
             && *left > 0
         {
@@ -1387,6 +1504,83 @@ mod tests {
         assert_eq!(m.rfc_message_id.as_deref(), Some("<x1@mail>"));
         assert_eq!(m.at.timestamp_millis(), 1_765_530_000_000);
         assert!(!m.is_unsent());
+    }
+
+    /// Round 4 (6.3): a delivery report gives its status lines and the original's Message-ID,
+    /// whether Gmail hands the original's headers over as data or as a part's own headers; the
+    /// bounce's own `In-Reply-To` and `References` count too.
+    #[test]
+    fn a_delivery_report_gives_its_status_and_the_original_message() {
+        let status = "Reporting-MTA: dns; googlemail.com\r\n\r\n\
+                      Final-Recipient: rfc822; anita@brightleaf.example\r\n\
+                      Action: failed\r\nStatus: 5.1.1\r\n";
+        let original = "From: Asha <asha@xperie.nz>\r\nMessage-ID:\r\n <orig1@mail.gmail.com>\r\n\
+                        Subject: Films\r\n";
+        let body = json!({
+            "id": "b1", "threadId": "t1",
+            "payload": {
+                "mimeType": "multipart/report",
+                "headers": [
+                    {"name": "From", "value": "Mail Delivery Subsystem <mailer-daemon@googlemail.com>"},
+                    {"name": "Subject", "value": "Delivery Status Notification (Failure)"},
+                    {"name": "In-Reply-To", "value": "<orig1@mail.gmail.com>"},
+                    {"name": "References", "value": "<older@mail.gmail.com> <orig1@mail.gmail.com>"}
+                ],
+                "parts": [
+                    {"mimeType": "text/plain", "body": {"data": URL_SAFE_NO_PAD.encode("Address not found")}},
+                    {"mimeType": "message/delivery-status", "body": {"data": URL_SAFE_NO_PAD.encode(status)}},
+                    {"mimeType": "text/rfc822-headers", "body": {"data": URL_SAFE_NO_PAD.encode(original)}},
+                    {"mimeType": "message/rfc822", "parts": [
+                        {"mimeType": "text/plain", "headers": [
+                            {"name": "Message-ID", "value": "<inner@x.example>"}
+                        ]}
+                    ]}
+                ]
+            }
+        });
+        let m = parse_message(body.to_string().as_bytes()).unwrap();
+        assert!(m.is_report);
+        assert!(
+            m.delivery_status.contains("Action: failed"),
+            "{}",
+            m.delivery_status
+        );
+        assert_eq!(
+            m.references,
+            vec![
+                "<orig1@mail.gmail.com>",
+                "<older@mail.gmail.com>",
+                "<inner@x.example>"
+            ]
+        );
+        assert!(!m.auto_submitted);
+        assert_eq!(
+            header_in_text(original, "message-id").as_deref(),
+            Some("<orig1@mail.gmail.com>")
+        );
+    }
+
+    /// Round 4 (6.6): an automatic reply says so in its headers.
+    #[test]
+    fn auto_replies_are_marked() {
+        let parsed = |headers: Value| {
+            let body = json!({"id": "a1", "threadId": "t1",
+                "payload": {"mimeType": "text/plain", "headers": headers}});
+            parse_message(body.to_string().as_bytes())
+                .unwrap()
+                .auto_submitted
+        };
+        assert!(parsed(
+            json!([{"name": "Auto-Submitted", "value": "auto-replied"}])
+        ));
+        assert!(parsed(json!([{"name": "X-Autoreply", "value": "yes"}])));
+        assert!(parsed(
+            json!([{"name": "X-Autorespond", "value": "Out of office"}])
+        ));
+        assert!(!parsed(json!([{"name": "Auto-Submitted", "value": "no"}])));
+        assert!(!parsed(
+            json!([{"name": "Subject", "value": "Out of office"}])
+        ));
     }
 
     /// Audit of 23 Dec (A6): Gmail lists a saved draft as an added message, from the rep to the

@@ -31,6 +31,18 @@
 //!   an Admin is told.
 //! - Round 3 (5.5): a bounce found in spam is not acted on (it may be forged to block a lead's
 //!   email); a lead's reply found there says so on its history entry (`in_spam`).
+//! - Round 4 (6.1): the check refreshes a token with less than six minutes left (the job's
+//!   lease), and a `401` part way through refreshes once and asks again. Only Google refusing
+//!   the refresh itself marks the connection `needs_reconnect`; a connection that moved there in
+//!   the last hour raises an Admin alert.
+//! - Round 4 (6.2): a message the check stopped at [`STUCK_AFTER_CHECKS`] checks in a row (a
+//!   repeated 5xx, or a `403` that is not a rate limit) is skipped as unreadable: its trace for a
+//!   lead's reply, the Admin alert, and the check reads on.
+//! - Round 4 (6.3): a "delayed delivery" notice is not a bounce, and a bounce is acted on only
+//!   when it refers to mail the portal has with that lead (the same Gmail thread, or a
+//!   Message-ID it quotes): a `postmaster@` mail from anywhere naming the lead is not enough.
+//! - Round 4 (6.6): an automatic reply (out of office) is kept in the thread but raises no
+//!   "Replied" and does not put the lead first on Today.
 
 use std::collections::{HashMap, HashSet};
 
@@ -49,7 +61,8 @@ use serde_json::json;
 use super::{BoxFuture, Handler, JobError, Periodic};
 use crate::AppState;
 use crate::sales_deps::google::{
-    Ctx, GoogleAuthError, TokenKey, access_token, mark_needs_reconnect, open,
+    CHECK_REFRESH_MARGIN_SECS, Ctx, GoogleAuthError, TokenKey, access_token_with_margin, open,
+    refreshed_token,
 };
 
 /// Reads connected reps' mailboxes for mail with known people. Payload `{}` (the periodic run:
@@ -78,6 +91,11 @@ pub const RATE_LIMIT_RETRIES: u32 = 2;
 pub const RATE_LIMIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 /// What a lead's reply Gmail would not give us says, in the Inbox and the thread.
 pub const UNREADABLE_PREVIEW: &str = "Could not be read: open Gmail";
+/// A message the check stopped at this many checks in a row (15 minutes) is skipped as
+/// unreadable, so one message Gmail keeps refusing never stops a rep's mail for good (6.2).
+pub const STUCK_AFTER_CHECKS: i32 = 5;
+/// A connection that moved to "needs reconnect" this recently raises an Admin alert (6.1).
+pub const RECONNECT_ALERT_MINUTES: i64 = 60;
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
@@ -225,8 +243,28 @@ pub fn refused_mail_alert(
     }
 }
 
+/// The Admin alert for a rep whose Google connection Google no longer accepts (round 4, 6.1):
+/// their leads' replies stop reaching the portal, and Send and Book refuse, until they connect
+/// again. One per rep every 6 hours; no name or address in it.
+pub fn needs_reconnect_alert(rep: UserId, app_origin: &str) -> notify::alerts::AdminAlert {
+    notify::alerts::AdminAlert {
+        kind: notify::alerts::AlertKind::QueueStuck,
+        dedupe_key: format!("mail_needs_reconnect:{rep}"),
+        title: "A rep must connect Google again".into(),
+        detail: format!(
+            "Google no longer accepts one rep's connection, so replies from their leads are not \
+             showing in the portal and they cannot send email or book meetings. They should \
+             connect Google again in Settings > Email and calendar. The person: \
+             {}/settings/people/{rep}",
+            app_origin.trim_end_matches('/')
+        ),
+    }
+}
+
 /// Raise [`late_check_alert`] for every connected rep with no successful check for
-/// [`LATE_AFTER_MINUTES`]. Returns how many were raised (a repeat within 6 hours is not).
+/// [`LATE_AFTER_MINUTES`], and [`needs_reconnect_alert`] for every rep whose connection moved to
+/// "needs reconnect" in the last [`RECONNECT_ALERT_MINUTES`]. Returns how many were raised (a
+/// repeat within 6 hours is not).
 pub async fn alert_late_checks(
     state: &AppState,
     studio: StudioId,
@@ -243,9 +281,26 @@ pub async fn alert_late_checks(
         .bind(now - Duration::minutes(LATE_AFTER_MINUTES))
         .fetch_all(&mut *c)
         .await?;
+        // `mark_needs_reconnect` stamps `checked_at` when it moves the connection.
+        let lost: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "select g.user_id from app.sales_google_connections g \
+             where g.state = 'needs_reconnect' and g.checked_at >= $1 and g.checked_at <= $2 \
+               and g.user_id in (select r.user_id from app.sales_reps(app.sales_studio_id()) r) \
+             order by g.user_id",
+        )
+        .bind(now - Duration::minutes(RECONNECT_ALERT_MINUTES))
+        .bind(now)
+        .fetch_all(&mut *c)
+        .await?;
         let mut raised = 0;
-        for rep in late {
-            let a = late_check_alert(UserId(rep), &origin);
+        let alerts = late
+            .into_iter()
+            .map(|r| late_check_alert(UserId(r), &origin))
+            .chain(
+                lost.into_iter()
+                    .map(|r| needs_reconnect_alert(UserId(r), &origin)),
+            );
+        for a in alerts {
             if notify::alerts::raise_in(c, Some(studio), &a, now).await? {
                 raised += 1;
             }
@@ -283,7 +338,9 @@ pub async fn check_rep(
     rep: UserId,
 ) -> Result<Checked, CheckError> {
     let ctx = Ctx::System(studio);
-    let token = match access_token(state, ctx, rep).await {
+    // A token that would run out during the check is refreshed first (round 4, 6.1).
+    let mut token = match access_token_with_margin(state, ctx, rep, CHECK_REFRESH_MARGIN_SECS).await
+    {
         Ok(t) => t,
         Err(
             GoogleAuthError::NotConnected
@@ -293,7 +350,6 @@ pub async fn check_rep(
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
         Err(GoogleAuthError::Unavailable(e)) => return Err(CheckError::Auth(e)),
     };
-    let mailbox = &state.sales.google.mail;
     let Some(conn_row) =
         with_system(&state.db, studio, async |c| connections::get(c, rep).await).await?
     else {
@@ -306,37 +362,33 @@ pub async fn check_rep(
     .await?;
 
     let mut checked = Checked::default();
-    // The marker to keep afterwards; read before a search so nothing in between is missed.
-    // `marks` (history reads only) say where to read on from after each message.
-    let listed = match &conn_row.history_id {
-        Some(h) => match mailbox.changes_since(&token, h).await {
-            Ok(ch) => Ok((ch.message_ids, ch.resume_marks, Some(ch.history_id))),
-            Err(MailError::HistoryExpired) => {
-                checked.fell_back = true;
-                fallback(state, &token, &recent)
-                    .await
-                    .map(|(ids, m)| (ids, Vec::new(), m))
+    // Gmail refusing the token part way: refreshed once, and the call asked again (6.1).
+    let mut refreshed = false;
+    let listed = loop {
+        match list(state, conn_row.history_id.as_deref(), &token, &recent).await {
+            Err(MailError::Unauthorized) if !refreshed => {
+                refreshed = true;
+                match renew(state, ctx, rep).await? {
+                    Some(t) => token = t,
+                    None => return Ok(Checked::default()),
+                }
             }
-            Err(e) => Err(e),
-        },
-        None => {
-            checked.fell_back = true;
-            fallback(state, &token, &recent)
-                .await
-                .map(|(ids, m)| (ids, Vec::new(), m))
+            other => break other,
         }
     };
     let (ids, marks, next_marker) = match listed {
-        Ok(x) => x,
-        Err(MailError::Unauthorized) => {
-            mark_needs_reconnect(state, ctx, rep, "revoked").await?;
-            return Ok(Checked::default());
+        Ok(l) => {
+            checked.fell_back = l.fell_back;
+            (l.ids, l.marks, l.next_marker)
         }
+        Err(MailError::Unauthorized) => return Err(fresh_token_refused()),
         Err(e) => return Err(CheckError::Mail(e)),
     };
 
     let mut fetched = 0;
     let mut stopped_early = false;
+    // The check was stuck at a message last time (6.2): forgotten once it reads on.
+    let mut stuck = conn_row.stuck_message_id.is_some();
     // Where the next check reads on from, once everything up to here is handled.
     let mut done_mark: Option<&String> = None;
     for (i, id) in ids.iter().enumerate() {
@@ -350,10 +402,35 @@ pub async fn check_rep(
                 break;
             }
             fetched += 1;
-            match read_one(state, studio, rep, &token, id, conn_row.connected_at).await {
-                Ok(Read::Kept(n)) => checked.kept += n,
-                Ok(Read::Bounce) => checked.bounces += 1,
-                Ok(Read::Skipped) => {}
+            let mut read = read_one(state, studio, rep, &token, id, conn_row.connected_at).await;
+            if matches!(read, Err(ReadError::Revoked)) && !refreshed {
+                refreshed = true;
+                let renewed = renew(state, ctx, rep).await;
+                match renewed {
+                    Ok(Some(t)) => {
+                        token = t;
+                        read =
+                            read_one(state, studio, rep, &token, id, conn_row.connected_at).await;
+                    }
+                    // Google refused the refresh itself: marked "needs reconnect" by then.
+                    other => {
+                        save_done(state, studio, rep, done_mark).await?;
+                        return other.map(|_| checked);
+                    }
+                }
+            }
+            match read {
+                Ok(r) => {
+                    match r {
+                        Read::Kept(n) => checked.kept += n,
+                        Read::Bounce => checked.bounces += 1,
+                        Read::Skipped => {}
+                    }
+                    if stuck {
+                        unstick(state, studio, rep).await?;
+                        stuck = false;
+                    }
+                }
                 Err(ReadError::Refused(why)) => {
                     // Never retried for ever: one bad message stopped the rep's check for good.
                     // A lead's reply among them was kept as a trace (`read_one`).
@@ -364,19 +441,54 @@ pub async fn check_rep(
                         "mailbox check: a message was refused for good and skipped"
                     );
                     checked.refused += 1;
+                    if stuck {
+                        unstick(state, studio, rep).await?;
+                        stuck = false;
+                    }
                 }
                 Err(ReadError::Revoked) => {
-                    if let Some(mark) = done_mark {
-                        save_marker(state, studio, rep, Some(mark.as_str())).await?;
+                    // Refused even with a token just refreshed: the next check tries again, and
+                    // the hour's alert speaks if it never works.
+                    save_done(state, studio, rep, done_mark).await?;
+                    return Err(fresh_token_refused());
+                }
+                Err(ReadError::Check(CheckError::Mail(e))) if !e.surely_not_done() => {
+                    // Gmail refuses this message, not for a moment (a rate limit): counted, and
+                    // skipped as unreadable once it has stopped enough checks in a row (6.2).
+                    let n = with_system(&state.db, studio, async |c| {
+                        connections::note_stuck(c, rep, id).await
+                    })
+                    .await?;
+                    if n < STUCK_AFTER_CHECKS {
+                        save_done(state, studio, rep, done_mark).await?;
+                        return Err(CheckError::Mail(e));
                     }
-                    mark_needs_reconnect(state, ctx, rep, "revoked").await?;
-                    return Ok(checked);
+                    match keep_unreadable(state, studio, rep, &token, id, conn_row.connected_at)
+                        .await
+                    {
+                        Ok(()) | Err(ReadError::Refused(_)) => {}
+                        Err(ReadError::Revoked) => {
+                            save_done(state, studio, rep, done_mark).await?;
+                            return Err(fresh_token_refused());
+                        }
+                        Err(ReadError::Check(e)) => {
+                            save_done(state, studio, rep, done_mark).await?;
+                            return Err(e);
+                        }
+                    }
+                    tracing::warn!(
+                        rep = %rep,
+                        gmail_message = %id,
+                        checks = n,
+                        "mailbox check: a message Gmail keeps refusing was skipped"
+                    );
+                    checked.refused += 1;
+                    unstick(state, studio, rep).await?;
+                    stuck = false;
                 }
                 Err(ReadError::Check(e)) => {
                     // What was handled so far stays handled.
-                    if let Some(mark) = done_mark {
-                        save_marker(state, studio, rep, Some(mark.as_str())).await?;
-                    }
+                    save_done(state, studio, rep, done_mark).await?;
                     return Err(e);
                 }
             }
@@ -400,6 +512,87 @@ pub async fn check_rep(
         alert_refused(state, studio, rep, checked.refused).await;
     }
     Ok(checked)
+}
+
+/// What the check reads: message ids in order, where to read on from after each (history reads
+/// only), the marker to keep afterwards, and whether it was the bounded search.
+struct Listed {
+    ids: Vec<String>,
+    marks: Vec<String>,
+    next_marker: Option<String>,
+    fell_back: bool,
+}
+
+/// The changes since the marker, or the bounded search (no marker, or an expired one). The
+/// marker to keep is read before a search, so nothing in between is missed.
+async fn list(
+    state: &AppState,
+    history_id: Option<&str>,
+    token: &str,
+    recent: &HashMap<String, SalesPersonId>,
+) -> Result<Listed, MailError> {
+    if let Some(h) = history_id {
+        match state.sales.google.mail.changes_since(token, h).await {
+            Ok(ch) => {
+                return Ok(Listed {
+                    ids: ch.message_ids,
+                    marks: ch.resume_marks,
+                    next_marker: Some(ch.history_id),
+                    fell_back: false,
+                });
+            }
+            Err(MailError::HistoryExpired) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let (ids, next_marker) = fallback(state, token, recent).await?;
+    Ok(Listed {
+        ids,
+        marks: Vec::new(),
+        next_marker,
+        fell_back: true,
+    })
+}
+
+/// A newly refreshed token after Gmail refused the stored one (6.1). `None`: the rep is not
+/// connected any more, or Google refused the refresh (`invalid_grant`, which marked the
+/// connection "needs reconnect").
+async fn renew(state: &AppState, ctx: Ctx, rep: UserId) -> Result<Option<String>, CheckError> {
+    match refreshed_token(state, ctx, rep).await {
+        Ok(t) => Ok(Some(t)),
+        Err(
+            GoogleAuthError::NotConnected
+            | GoogleAuthError::NeedsReconnect
+            | GoogleAuthError::NotSetUp,
+        ) => Ok(None),
+        Err(GoogleAuthError::Db(e)) => Err(e.into()),
+        Err(GoogleAuthError::Unavailable(e)) => Err(CheckError::Auth(e)),
+    }
+}
+
+fn fresh_token_refused() -> CheckError {
+    CheckError::Auth("gmail refused a newly refreshed token".into())
+}
+
+/// Keep the marker of what was handled so far, if any (a check that stops part way).
+async fn save_done(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    done_mark: Option<&String>,
+) -> Result<(), sqlx::Error> {
+    match done_mark {
+        Some(mark) => save_marker(state, studio, rep, Some(mark.as_str())).await,
+        None => Ok(()),
+    }
+}
+
+/// The check read on past the message it was stuck at.
+async fn unstick(state: &AppState, studio: StudioId, rep: UserId) -> Result<(), sqlx::Error> {
+    with_system(&state.db, studio, async |c| {
+        connections::clear_stuck(c, rep).await
+    })
+    .await
 }
 
 /// Tell an Admin that mail was skipped (best effort: the check itself worked).
@@ -547,17 +740,20 @@ async fn read_one(
     })
     .await?;
     let known_set: HashSet<String> = known.keys().cloned().collect();
-    if let Some(addr) = bounce {
+    if let Some(addr) = &bounce {
         // A "bounce" in spam may be forged to stop the rep emailing a lead (round 3, 5.5): it
         // is not acted on.
         if m.is_spam() {
             return Ok(Read::Skipped);
         }
-        if let Some(person) = known.get(&addr) {
+        // Only a bounce of mail the portal has with that lead counts (round 4, 6.3); anything
+        // else is ordinary mail, kept or not by who it is from and to.
+        if let Some(person) = known.get(addr)
+            && bounces_our_mail(state, studio, rep, *person, &m).await?
+        {
             bounced(state, studio, *person, &m).await?;
             return Ok(Read::Bounce);
         }
-        return Ok(Read::Skipped);
     }
     let Some(rel) = mail::relevant(&facts, &known_set) else {
         // Not ours to keep: not written, not logged.
@@ -592,6 +788,34 @@ async fn read_one(
     } else {
         Read::Skipped
     })
+}
+
+/// Whether a bounce refers to mail the rep has with `person` (round 4, 6.3): it is in the same
+/// Gmail thread as a message to them (Gmail threads its own bounces with the original), or it
+/// quotes such a message's Message-ID (`In-Reply-To`, `References`, the report's copy).
+async fn bounces_our_mail(
+    state: &AppState,
+    studio: StudioId,
+    rep: UserId,
+    person: SalesPersonId,
+    m: &InMail,
+) -> Result<bool, sqlx::Error> {
+    with_system(&state.db, studio, async |c| {
+        sqlx::query_scalar(
+            "select exists (select 1 from app.sales_email_threads t \
+               join app.sales_email_messages e on e.thread_id = t.id \
+               where t.person_id = $1 and t.rep_id = $2 and e.direction = 'out' \
+                 and ((t.gmail_thread_id = $3 and $3 <> '') \
+                      or btrim(e.rfc_message_id) = any($4)))",
+        )
+        .bind(person.as_uuid())
+        .bind(rep.as_uuid())
+        .bind(&m.thread_id)
+        .bind(&m.references)
+        .fetch_one(c)
+        .await
+    })
+    .await
 }
 
 /// A message Gmail will never give whole: when its headers show a lead's reply, keep a trace of
@@ -704,6 +928,8 @@ fn facts_of(m: &InMail) -> Mail {
         body_text: m.body_text.clone(),
         failed_recipients: m.failed_recipients.clone(),
         is_report: m.is_report,
+        references: m.references.clone(),
+        delivery_status: m.delivery_status.clone(),
     }
 }
 
@@ -771,6 +997,11 @@ async fn keep(
         if unreadable {
             data["unreadable"] = json!(true);
         }
+        // An automatic reply (out of office) is kept, but is no reply to answer (6.6).
+        let auto_reply = direction == Direction::In && m.auto_submitted;
+        if auto_reply {
+            data["auto_reply"] = json!(true);
+        }
         timeline::add(
             c,
             studio,
@@ -787,8 +1018,8 @@ async fn keep(
         .await?;
         match direction {
             // A reply waits in the rep's Inbox (only replies after Connect: older ones were
-            // the old tool's business).
-            Direction::In if m.at > connected_at => {
+            // the old tool's business; never an automatic one).
+            Direction::In if m.at > connected_at && !auto_reply => {
                 inbox::raise(c, person, Channel::Email, m.at, &reply_preview(m)).await?;
             }
             Direction::In => {}
