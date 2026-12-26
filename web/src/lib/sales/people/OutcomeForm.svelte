@@ -258,6 +258,8 @@
 	});
 	/** Nobody has reached the lead yet (New, Fresh, No response): a miss is a try. */
 	const untouched = $derived(person.status === 'UNKNOWN' || person.status === 'NR' || person.status === 'FU');
+	/** A miss leaves a lead at No response, or sets a New or Fresh one to it (round 5, 8.2). */
+	const nrWord = $derived(person.status === 'NR' ? 'Stays at' : 'Set to');
 	/** The lead's status by its name ("Discovery call done"), for the no-answer line. */
 	const statusName = $derived(person.status_label || defs.find((d) => d.code === person.status)?.label || person.status);
 	// The "Call back on…" choice of the no-answer form: a call-back on that day. The server keeps a
@@ -313,6 +315,8 @@
 			.then((g) => (calendar = g?.state === 'connected'))
 			.catch(() => (calendar = false));
 	});
+	/** A booking still follows from this form: the remarks go on the client's invitation. */
+	const invites = $derived(!bookedAt && !person.meeting_id);
 	const bookFirst = $derived(why === '' && ready && !editing && calendar === true && chosen?.lane === 'meeting' && !bookedAt && !person.meeting_id);
 	let bookOpen = $state(false);
 	/** Save and book was pressed: the outcome saves once the meeting is booked and its window shut. */
@@ -725,15 +729,18 @@ if (ok && plan.note) {
 			<!-- Nothing else until Answered or No answer is chosen. -->
 		{:else if form === 'no_answer'}
 			<!-- What the save does (round 3, sdr #7: a qualified lead's miss is not a try). Round 4, 3.4: a
-			     qualified lead keeps its status (1.2); a lead nobody has reached still goes to another rep on
-			     its last try, a day picked or not (B9). -->
+			     qualified lead keeps its status (1.2); a lead nobody has reached still moves on at its last
+			     try, a day picked or not (B9). Round 5, 8.2: a closed lead counts no try and reopens as Call
+			     back only with a day (the server's rule); a new lead is set to No response. -->
 			<p class="line" data-testid="no-answer-line">
-				{#if !untouched}
+				{#if person.lane === 'closed'}
+					{callBackDay && callBackOpen ? 'Reopens as Call back on that day. No try is counted.' : 'The status stays as it is. No try is counted.'}
+				{:else if !untouched}
 					{callBackDay && callBackOpen ? `Stays at ${statusName}. You call back on that day. No try is counted.` : 'The status stays as it is. No try is counted.'}
 				{:else if callBackDay && callBackOpen}
-					Stays at No response, back on that day. The try counts once per morning or afternoon. On the last try the lead goes to another rep.
+					{nrWord} No response, back on that day. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.
 				{:else}
-					The try counts once per morning or afternoon, and the next try is set for you.
+					{nrWord} No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.
 				{/if}
 			</p>
 			{#if callBackOpen}
@@ -800,9 +807,10 @@ if (ok && plan.note) {
 							<span class="label">Next action</span>
 							<div class="chips">
 								{#each chips as c, i (c.id)}
+									<!-- Compact, as the statuses and the buttons under Save (round 5, 8.6: three heights). -->
 									<button
 										type="button"
-										class="btn quiet choice"
+										class="btn quiet small choice"
 										aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
 										data-testid="chip-{c.label}"
 										onclick={() => chip(c)}
@@ -819,7 +827,9 @@ if (ok && plan.note) {
 								{/if}
 							</div>
 						</div>
-						<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+						<!-- Each label on top, as Next action and Note (round 5, 8.6: Do and Waiting for had theirs at
+						     the side, and WhatsApp wrapped alone). -->
+						<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
 					{/if}
 					{#if chosen.lane === 'meeting'}
 						<div class="row">
@@ -838,10 +848,12 @@ if (ok && plan.note) {
 								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} bind:open={bookOpen} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} email={emailTyped} onbooked={booked} />
 								</div>
 								</div>
-								<!-- The client reads it (round 3, priv #1): a real label says so. -->
+								<!-- The client reads it while a booking follows (round 3, priv #1): a real label says so.
+								     Booked already, the words stay with the studio (round 5, 8.3); the invitation takes
+								     1,000 characters, so the box does too. -->
 								<label class="remark"
-								>Remarks · goes on the client's invitation
-								<input class="input" bind:value={input.meetingRemarks} maxlength="4000" data-testid="meeting-remarks" />
+								>{invites ? "Remarks · goes on the client's invitation" : 'Meeting notes (studio only)'}
+								<input class="input" bind:value={input.meetingRemarks} maxlength="1000" data-testid="meeting-remarks" />
 								</label>
 								{/if}
 				</div>
@@ -879,11 +891,11 @@ if (ok && plan.note) {
 	</div>
 
 	<div class="foot" use:footRoom>
-		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.</span>{/if}
+		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
 			{#if bookFirst}
-				<button type="button" class="btn text small" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
+				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
 			{#if form === 'no_answer' && !editing && !undecided}
 				<!-- The three other ways on, in one row (round 3, ui #74: five full-width buttons on a phone). -->
@@ -891,7 +903,7 @@ if (ok && plan.note) {
 					<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 					<!-- "WhatsApp", not "WhatsApp instead": the three fit one row in the desktop card (round 4, ui #10). -->
 					<button type="button" class="btn quiet small" aria-disabled={saving || !!waWhy} aria-describedby={waWhy ? `wa-why-${person.id}` : undefined} title={waWhy || undefined} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp</button>
-					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on">Call back on…</button>
+					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on">Call back<span class="on"> on</span>…</button>
 					{#if waWhy}<span class="sr-only" id="wa-why-{person.id}">{waWhy}</span>{/if}
 				</div>
 			{/if}
@@ -1103,7 +1115,8 @@ if (ok && plan.note) {
 			gap: 5px;
 		}
 		.status {
-			min-height: 32px;
+			/* The compact height of the card's other choices (round 5, 8.6). */
+			min-height: var(--hit-s);
 			/* Tight enough that "Meeting scheduled" stays on one line at 1366 (round 3, ui #5). */
 			gap: var(--space-1);
 			padding-inline: 6px;
@@ -1188,17 +1201,27 @@ if (ok && plan.note) {
 		.statuses {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		/* Full width with room inside: the narrow card's tight padding is not a phone's (round 5,
+		   8.4: the text sat 6 px from the border, and the tick touched the name). */
 		.status {
 			min-height: var(--hit);
+			gap: var(--space-2);
+			padding-inline: var(--space-3);
+			font: var(--t-body);
 		}
 		.actions > .btn {
 			flex: 1 1 100%;
 		}
-		/* The three other ways on share one row, a third each (a long name wraps inside it). */
+		/* The three other ways on share one row, each as wide as its words and the last taking the
+		   rest (round 5, 8.5: "Call back on…" broke onto three lines in a third). */
 		.others {
 			flex: 1 1 100%;
 			display: grid;
-			grid-template-columns: repeat(3, minmax(0, 1fr));
+			grid-template-columns: auto auto minmax(0, 1fr);
+		}
+		/* "Call back…" on a phone: with its tick, "Call back on…" still took two lines. */
+		.others .on {
+			display: none;
 		}
 		.others .btn {
 			height: auto;

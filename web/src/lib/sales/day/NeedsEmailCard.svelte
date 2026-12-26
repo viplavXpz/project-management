@@ -76,10 +76,18 @@
 		const mine = ++seq;
 		try {
 			const res = await api(fetch, '/api/sales/me/needs-email');
-			if (!res.ok || mine !== seq) return;
+			// The body is always read, even when a newer load has overtaken this one: a response left
+			// unread stays open in the browser until it is collected, and the page never goes quiet
+			// (round 5, 8.1: a test waiting for the network to settle timed out on it).
+			if (!res.ok) {
+				await res.body?.cancel();
+				return;
+			}
+			const body = (await res.json()) as NeedsEmail;
+			if (mine !== seq) return;
 			// A "won't share" still held for its Undo stays out of the list (in the phone's sheet it
 			// stays, saying "Noted", with its Undo).
-			list = [...held.keys()].reduce((l, id) => (noted[id] ? l : without(l, id)), (await res.json()) as NeedsEmail);
+			list = [...held.keys()].reduce((l, id) => (noted[id] ? l : without(l, id)), body);
 		} catch {
 			// Offline for a moment: the next hint or page tries again.
 		}
@@ -278,8 +286,10 @@
 		if (index < 0 || held.has(id)) return;
 		const item = list.people[index];
 		const text = `Noted: ${name} won't share an email`;
-		toast(text, { undo: () => undoWont(id), ms: HOLD_MS });
-		const shown = toasts.findLast((t) => t.text === text)?.id ?? null;
+		// In the phone's sheet the row says Noted with its own Undo, so no toast repeats it (round 5,
+		// 8.8: it showed twice, with two Undos); the hold keeps its own 8 s there.
+		if (!inSheet) toast(text, { undo: () => undoWont(id), ms: HOLD_MS });
+		const shown = inSheet ? null : (toasts.findLast((t) => t.text === text)?.id ?? null);
 		const now = Date.now();
 		held.set(id, { toastId: shown, item, index, name, at: now, left: HOLD_MS, since: now, paused: false });
 		// No toast to follow (it could not be shown): the hold keeps its own 8 s.
@@ -546,7 +556,9 @@
 		gap: var(--space-1);
 		flex: none;
 	}
-	.pill {
+	/* Above the kit's \`.btn.quiet\` (transparent) whatever order the sheets load in (round 5, 8.8:
+	   the list's text ran through the pill when it loaded first). */
+	.needs-email .pill {
 		gap: var(--space-2);
 		background: var(--surface-2);
 		border: 1px solid var(--control-line);
@@ -625,8 +637,9 @@
 		flex: 1 1 auto;
 		min-width: 0;
 	}
-	/* The text button's words line up with the email box above it. */
-	.wont {
+	/* The text button's words line up with the email box above it (round 5, 8.8: \`.btn.text\`'s
+	   padding won when it loaded later, 13 px in). */
+	.row .wont {
 		justify-self: start;
 		padding-inline: 0;
 	}

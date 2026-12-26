@@ -221,6 +221,39 @@ test('"won\'t share" goes when its toast goes: held while the focus is on it, se
 	await expect.poll(() => summaries(page, c.id), { timeout: 10_000 }).toContain(WONT);
 });
 
+test('a "won\'t share" pushed out by other toasts still waits its 8 seconds (round 5, 8.13) @integration', async ({ page }) => {
+	const [b, c, d] = mine();
+	await signInAs(page, f.rep_a.email);
+	for (const p of [b, c, d]) {
+		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
+		expect(res.ok(), await res.text()).toBeTruthy();
+	}
+	await page.clock.install();
+	await page.goto('/sales/people');
+	await hydrated(page);
+	const card = page.getByTestId('needs-email');
+	await card.getByTestId('needs-email-show').click();
+	await card.locator(`[data-person="${b.id}"]`).getByTestId('needs-email-wont-share').click();
+	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
+	await expect(noted).toBeVisible();
+	// Two seconds on, two more toasts take the two places (round 4, ux #6: the Noted one went, and
+	// the "won't share" went with it, 6 seconds early).
+	await page.clock.runFor(2_000);
+	for (const p of [c, d]) {
+		const box = card.getByLabel(`Email for ${p.name}`);
+		await box.fill(`${p.id.slice(0, 8)}@example.test`);
+		await box.press('Enter');
+		await expect(page.getByTestId('toast').filter({ hasText: `Email added for ${p.name}` })).toBeVisible();
+	}
+	await expect(noted).toHaveCount(0);
+	// Six seconds after it was noted: still held.
+	await page.clock.runFor(4_000);
+	expect(await summaries(page, b.id)).not.toContain(WONT);
+	// Its 8 seconds are up: sent, and the history says so.
+	await page.clock.runFor(3_000);
+	await expect.poll(() => summaries(page, b.id), { timeout: 10_000 }).toContain(WONT);
+});
+
 test('in the phone sheet "won\'t share" says Noted in its row, with an Undo that can be reached @integration', async ({ page }) => {
 	const [p, q] = mine();
 	await signInAs(page, f.rep_a.email);
@@ -244,6 +277,9 @@ test('in the phone sheet "won\'t share" says Noted in its row, with an Undo that
 	await expect(row.getByTestId('needs-email-noted')).toHaveText(new RegExp(`Noted: ${p.name} won't share an email`));
 	await expect(row.getByTestId('needs-email-noted-undo')).toBeFocused();
 	await expect(sheet.getByTestId('needs-email-said')).toHaveText(`Noted: ${p.name} won't share an email. Undo is beside it.`);
+	// Said once, in the row: no toast repeats it with a second Undo (round 5, 8.8). (So no toast
+	// can be pushed out from under the row's Undo either: its focus alone holds the clock, below.)
+	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${p.name}` })).toHaveCount(0);
 	await row.getByTestId('needs-email-noted-undo').click();
 	await expect(row.getByTestId('needs-email-input')).toBeVisible();
 	await expect(row.getByTestId('needs-email-input')).toBeFocused();

@@ -298,11 +298,11 @@ describe('the Status column (UI round 2, no. 11)', () => {
 });
 
 describe('the widths at 1366 (round 4, ui no. 1)', () => {
-	it('keeps Name and Company at 160 or more, and lets Rep go to 110', () => {
+	it('keeps Name and Company at 160 or more, and Rep at 120, so "Unassigned" is whole (round 5, 8.7)', () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
 		const min = (id: string) => cols.find((c) => c.id === id)?.minWidth;
 		expect(min('name')).toBe(160);
 		expect(min('company')).toBe(160);
-		expect(min('owner')).toBe(110);
+		expect(min('owner')).toBe(120);
 	});
 });

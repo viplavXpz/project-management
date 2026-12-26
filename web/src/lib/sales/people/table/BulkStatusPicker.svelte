@@ -3,7 +3,12 @@
 	 * The Status choice of the bulk bar: the same list and the same extra questions as the Status
 	 * cell. A status that needs a day, a meeting time or a reason asks for it here (`StatusForm`, the
 	 * lead page's rules), and the answer is applied to every ticked person.
+	 *
+	 * "New status" is the box's visible heading, and Apply is drawn from the start, greyed with its
+	 * reason until a status is chosen (round 5, 8.11: the box held only "Choose…" and an X).
 	 */
+	import ActionButton from '$lib/ui/ActionButton.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import { bulkStatuses, statusNeedsMore } from './columns';
@@ -23,15 +28,17 @@
 	const asks = $derived(def ? statusNeedsMore(def, 'MS') : false);
 </script>
 
-<Select label="New status" value={code} options={bulkStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => (code = v)} />
+<Field label="New status" width="full">
+	{#snippet children(a)}<Select value={code} options={bulkStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => (code = v)} {...a.kit} />{/snippet}
+</Field>
 {#if def}
 	<!-- The ticked people's next actions (the owner's rule, 14 Dec): kept, removed by a close. -->
 	<p class="next-line" data-testid="bulk-next-line">{def.lane === 'closed' ? 'Next actions are removed.' : 'Next actions stay.'}</p>
 {/if}
 {#if def && asks}
 	<StatusForm {def} from="MS" {lostReasons} {today} submitLabel="Apply" onsubmit={done} oncancel={cancel} />
-{:else if def}
-	<button type="button" class="btn" onclick={() => done({ code: def.code })} data-testid="bulk-status-apply">Apply</button>
+{:else}
+	<ActionButton action={{ label: 'Apply', onclick: () => def && done({ code: def.code }), reason: def ? undefined : 'Choose a status first.', testid: 'bulk-status-apply' }} />
 {/if}
 
 <style>

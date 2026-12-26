@@ -16,6 +16,10 @@
  * (3.2); the no-answer line's words (3.4); a held template says "sent" (3.5); Save and book saves
  * once booked (3.10, tc #7); Help's No answer (3.9).
  *
+ * Round 5, area 8: the no-answer line on a closed lead (8.2); the meeting remarks say who reads
+ * them, and Book never sends the lead's stored ones (8.3); Save and book on a lead in India, and
+ * the night-hour question on one far away (8.13, tc #17).
+ *
  * Calls are "Call from my phone" (no dialler in a test browser); nothing leaves this machine.
  *
  * From web/:  npx playwright test sales-outcome-r3
@@ -81,7 +85,7 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	await expect(sheet.getByTestId('wrapup-save')).toHaveAttribute('aria-disabled', 'true');
 
 	await sheet.getByTestId('toggle-no-answer').click();
-	await expect(sheet.getByTestId('no-answer-line')).toHaveText('The try counts once per morning or afternoon, and the next try is set for you.');
+	await expect(sheet.getByTestId('no-answer-line')).toHaveText('Set to No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.');
 	// The three other ways on share one row (ui #74).
 	const tops = await Promise.all(['call-again', 'whatsapp-instead', 'call-back-on'].map(async (id) => Math.round((await sheet.getByTestId(id).boundingBox())!.y)));
 	expect(new Set(tops).size, `one row: ${tops}`).toBe(1);
@@ -91,8 +95,10 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	await sheet.getByTestId('call-back-on').click();
 	await sheet.getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// Round 4, 3.4: the last try still moves the lead on (B9), so the line no longer promises the day.
+	// Round 5, 8.2: a new lead is set to No response (not "stays"), and the last try parks it or
+	// moves it on the first time.
 	await expect(sheet.getByTestId('no-answer-line')).toHaveText(
-		'Stays at No response, back on that day. The try counts once per morning or afternoon. On the last try the lead goes to another rep.'
+		'Set to No response, back on that day. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.'
 	);
 	await sheet.getByTestId('wrapup-save').click();
 	await expect(sheet).toHaveCount(0);
@@ -115,7 +121,7 @@ test('closing Call back on… drops the day picked in it: Save saves the plain m
 	// Closed again: the day goes with it, and the line says the plain miss.
 	await card.getByTestId('call-back-on').click();
 	await expect(card.getByTestId('callback')).toHaveCount(0);
-	await expect(card.getByTestId('no-answer-line')).toHaveText('The try counts once per morning or afternoon, and the next try is set for you.');
+	await expect(card.getByTestId('no-answer-line')).toHaveText('Set to No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.');
 	// Opened again, nothing is picked.
 	await card.getByTestId('call-back-on').click();
 	await expect(card.getByTestId('callback').getByTestId('chip-Tomorrow')).toHaveAttribute('aria-pressed', 'false');
@@ -205,6 +211,8 @@ test('Meeting scheduled has one main action, and Remarks says the client reads i
 	const card = form(page);
 	await card.getByTestId('status-MS').click();
 	await expect(card.getByTestId('meeting-remarks')).toHaveAccessibleName("Remarks · goes on the client's invitation");
+	// The invitation takes 1,000 characters, and so does the box (round 5, 8.3).
+	await expect(card.getByTestId('meeting-remarks')).toHaveAttribute('maxlength', '1000');
 	await card.getByTestId('outcome-email-input').fill('client@example.test');
 	await pickDate(card.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), istDay(3));
 	await pickOption(card.getByTestId('meeting-time'), '15:00');
@@ -218,6 +226,9 @@ test('Meeting scheduled has one main action, and Remarks says the client reads i
 	await expect(book).toHaveCount(0);
 	await expect(card).toBeVisible();
 	expect((await lead(page, p.id)).status).not.toBe('MS');
+	// Saved without a booking, remarks typed stay on the lead and are not sent: the button says so.
+	await card.getByTestId('meeting-remarks').fill('Agenda');
+	await expect(card.getByTestId('save-unbooked')).toHaveAccessibleDescription(/Saved without booking, the remarks stay on the lead and are not sent\./);
 	// Saved without a booking when the rep says so.
 	await card.getByTestId('save-unbooked').click();
 	await expect(card).toHaveCount(0);
@@ -229,7 +240,9 @@ test('Save and book saves the outcome once the meeting is booked, and only once 
 	await signInAs(page, f.rep_a.email);
 	// The lead has an email (the booking's own saving of it is played here, not run).
 	const before = await lead(page, p.id);
-	const mail = await page.request.patch(`/api/sales/people/${p.id}`, { data: { updated_at: before.updated_at, email: 'client@example.test' } });
+	// In India, as the rep: 15:00 is an ordinary hour for both, so Book never asks about the hour
+	// (round 5, 8.13 / tc #17: it depended on the lead's zone and the day).
+	const mail = await page.request.patch(`/api/sales/people/${p.id}`, { data: { updated_at: before.updated_at, email: 'client@example.test', time_zone: 'Asia/Kolkata' } });
 	expect(mail.ok(), await mail.text()).toBeTruthy();
 	// The rep's calendar is connected and Google books the meeting: only their answers are played.
 	await page.route('**/api/sales/google', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'connected', email: 'rep@example.test' }) }));
@@ -265,8 +278,6 @@ test('Save and book saves the outcome once the meeting is booked, and only once 
 	const go = book.getByTestId('meeting-book');
 	await expect(go).not.toHaveAttribute('aria-disabled', 'true');
 	await go.click();
-	// An hour odd for the client asks once more.
-	if ((await go.count()) > 0 && /Book anyway/.test((await go.textContent()) ?? '')) await go.click();
 	const done = page.getByRole('dialog', { name: 'Meeting booked' });
 	await expect(done).toBeVisible();
 	// Nothing is saved while the booked window is open; closed, the outcome saves by itself.
@@ -355,4 +366,117 @@ test("Today at 1366: the reason under a name wraps to a second line before it is
 	const line = (await reason.boundingBox())!;
 	expect(box.height).toBeLessThanOrEqual(56.5);
 	expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+});
+
+test('on a closed lead a miss counts no try, and Call back on… says it reopens the lead (round 5, 8.2)', async ({ page }) => {
+	const p = mine()[1];
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'LO' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await openLead(page, p.id);
+	await page.getByTestId('call-main').click();
+	const card = form(page);
+	await card.getByTestId('toggle-no-answer').click();
+	await expect(card.getByTestId('no-answer-line')).toHaveText('The status stays as it is. No try is counted.');
+	await card.getByTestId('call-back-on').click();
+	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
+	// The server reopens a closed lead as Call back on that day (its rule, kept): the line says so,
+	// not "Stays at Left org".
+	await expect(card.getByTestId('no-answer-line')).toHaveText('Reopens as Call back on that day. No try is counted.');
+	await card.getByTestId('wrapup-save').click();
+	await expect(card).toHaveCount(0);
+	const after = await lead(page, p.id);
+	expect([after.status, after.follow_up_on, after.tries]).toEqual(['CB', istDay(1), 0]);
+});
+
+/** The rep's calendar connected, and every booking Google would make played here: the bodies sent. */
+async function fakeBookings(page: Page) {
+	await page.route('**/api/sales/google', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ state: 'connected', email: 'rep@example.test' }) }));
+	const sent: Record<string, unknown>[] = [];
+	await page.route('**/api/sales/meetings', (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		const body = r.request().postDataJSON() as { at: string; minutes: number };
+		sent.push(body);
+		return r.fulfill({
+			status: 201,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				id: '00000000-0000-4000-8000-000000000002',
+				at: body.at,
+				minutes: body.minutes,
+				state: 'booked',
+				confirmed_at: new Date().toISOString(),
+				meet_url: 'https://meet.example.test/xyz',
+				copy_text: 'Meeting with the studio',
+				guests: [{ name: 'The client', email: 'client@example.test', role: 'client' }],
+				attendees: ['client@example.test']
+			})
+		});
+	});
+	return sent;
+}
+
+/** The lead at Meeting scheduled for 15:00 India time in three days, with remarks kept for the studio. */
+async function meetingLead(page: Page, id: string, zone: string) {
+	const before = await lead(page, id);
+	const mail = await page.request.patch(`/api/sales/people/${id}`, { data: { updated_at: before.updated_at, email: 'client@example.test', time_zone: zone } });
+	expect(mail.ok(), await mail.text()).toBeTruthy();
+	const at = new Date(`${istDay(3)}T15:00:00+05:30`).toISOString();
+	const set = await page.request.post(`/api/sales/people/${id}/status`, { data: { code: 'MS', meeting_at: at, meeting_remarks: 'internal only' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+}
+
+async function openBook(page: Page) {
+	await page.getByTestId('person-more').first().click();
+	await page.getByRole('menuitem', { name: 'Book meeting' }).click();
+	const book = page.getByRole('dialog', { name: 'Book a meeting' });
+	await expect(book).toBeVisible();
+	await expect(book.getByTestId('meeting-book')).not.toHaveAttribute('aria-disabled', 'true');
+	return book;
+}
+
+test("Book meeting never sends the lead's stored remarks; what is typed for the invitation goes (round 5, 8.3)", async ({ page }) => {
+	const p = mine()[4];
+	await signInAs(page, f.rep_a.email);
+	await meetingLead(page, p.id, 'Asia/Kolkata');
+	const sent = await fakeBookings(page);
+	await openLead(page, p.id);
+
+	// The stored "internal only" never fills the invitation's box, and nothing is sent for it.
+	let book = await openBook(page);
+	await expect(book.getByTestId('meeting-note')).toHaveValue('');
+	await book.getByTestId('meeting-book').click();
+	let done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done).toBeVisible();
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).not.toHaveProperty('remarks');
+	await done.getByRole('button', { name: 'Close' }).click();
+	await expect(done).toHaveCount(0);
+
+	// Typed for the invitation, it goes.
+	book = await openBook(page);
+	await book.getByTestId('meeting-note').fill('Agenda');
+	await book.getByTestId('meeting-book').click();
+	done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done).toBeVisible();
+	expect(sent).toHaveLength(2);
+	expect(sent[1]).toMatchObject({ remarks: 'Agenda' });
+});
+
+test('a night hour for the lead asks once more before Book (round 5, 8.13)', async ({ page }) => {
+	const p = mine()[5];
+	await signInAs(page, f.rep_a.email);
+	// 15:00 in India is 01:30 or 02:30 at night in Los Angeles, whatever the day.
+	await meetingLead(page, p.id, 'America/Los_Angeles');
+	const sent = await fakeBookings(page);
+	await openLead(page, p.id);
+	const book = await openBook(page);
+	await book.getByTestId('meeting-book').click();
+	await expect(book.getByTestId('meeting-odd-hour')).toHaveText(/^\d{1,2}:30 am for the lead\b.*: is that right\?$/);
+	await expect(book.getByTestId('meeting-book')).toHaveText('Book anyway');
+	expect(sent).toHaveLength(0);
+	await book.getByRole('button', { name: 'Cancel' }).click();
+	await expect(book).toHaveCount(0);
+	expect(sent).toHaveLength(0);
 });

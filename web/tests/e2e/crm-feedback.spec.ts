@@ -161,9 +161,13 @@ test('delete your latest outcome and the lead goes back', async ({ page, request
 	await page.getByTestId('call-main').click();
 	const card = page.getByTestId('outcome-form');
 	await card.getByTestId('toggle-no-answer').click();
+	// The save's own answer, not a quiet network (round 5, 8.1): live hints and the needs-email
+	// card keep reading after a save, so "network idle" is not a sign that it is done.
+	const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/sales/people/${anita.id}/wrap-up`));
 	await card.getByTestId('wrapup-save').click();
+	expect((await saved).ok()).toBeTruthy();
+	await expect(card).toHaveCount(0);
 	// Save and next may open another lead: back to Anita.
-	await page.waitForLoadState('networkidle');
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	const outcome = page.getByTestId('timeline-entry').filter({ hasText: /No answer/ }).first();
@@ -175,7 +179,7 @@ test('delete your latest outcome and the lead goes back', async ({ page, request
 	await expect.poll(facts).toEqual(before);
 });
 
-test('the call card stands at the top of Activity, above the note box and the list', async ({ page, request }) => {
+test('the call card stands at the top of Activity, above the list; the note box folds away under it', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await onLead(page, f);
 	await page.getByTestId('call-main').click();
@@ -186,10 +190,10 @@ test('the call card stands at the top of Activity, above the note box and the li
 	await expect(card.getByLabel('Note')).toBeVisible();
 	await card.getByTestId('toggle-connected').click();
 	await expect(card.getByLabel('Note')).toBeVisible();
-	// The card is above the note box and the list (the box stays, under the card).
+	// The card is above the list. The note box folds away while it is open, so it never peeks out
+	// under the card's foot (round 5, 8.9; the card has its own Note).
 	const top = (await card.boundingBox())!.y;
-	await expect(page.getByTestId('note-text')).toBeVisible();
-	expect(top).toBeLessThan((await page.getByTestId('activity-composer').boundingBox())!.y);
+	await expect(page.getByTestId('note-text')).toBeHidden();
 	const list = page.getByTestId('timeline').or(page.getByTestId('timeline-empty'));
 	expect(top).toBeLessThan((await list.first().boundingBox())!.y);
 	await card.getByTestId('didnt-call').click();

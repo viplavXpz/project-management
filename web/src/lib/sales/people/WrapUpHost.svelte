@@ -14,6 +14,7 @@
 	import { page } from '$app/state';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { wrapUp } from '../wrapup.svelte';
+	import { firstName } from './brief';
 	import { restoreTarget } from './outcome';
 
 	/** The tab a call was started in (`sessionStorage` is one tab's). */
@@ -107,9 +108,12 @@
 </script>
 
 {#if shown && pending}
+	<!-- A phone gets the short words on one 44 px line, Log it at the right (round 5, 8.12: three
+	     lines, 94 px, above the bulk bar and the bottom menu). -->
 	<p class="waiting" role="status" use:room data-testid="wrapup-banner">
-		{pending.name ? `Your call to ${pending.name} is not logged yet.` : 'A call is not logged yet.'}
-		<a href={leadHref} data-testid="wrapup-banner-open">Log it now</a>
+		<span class="wide">{pending.name ? `Your call to ${pending.name} is not logged yet.` : 'A call is not logged yet.'}</span>
+		<span class="narrow">{pending.name ? `Call to ${firstName(pending.name)} not logged` : 'A call is not logged'}</span>
+		<a href={leadHref} data-testid="wrapup-banner-open">Log it<span class="wide"> now</span></a>
 	</p>
 {/if}
 
@@ -145,5 +149,31 @@
 		min-height: 24px;
 		display: inline-flex;
 		align-items: center;
+	}
+	.narrow {
+		display: none;
+	}
+	@media (max-width: 767px) {
+		.waiting {
+			flex-wrap: nowrap;
+			width: calc(100vw - 2 * var(--space-4));
+			min-height: var(--hit);
+			padding-block: 0;
+		}
+		.wide {
+			display: none;
+		}
+		.narrow {
+			display: inline;
+			flex: 1 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		a {
+			flex: none;
+			min-height: var(--hit);
+		}
 	}
 </style>

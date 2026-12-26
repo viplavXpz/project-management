@@ -201,7 +201,22 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${p.id}\\?queue=today$`));
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
-	await page.getByTestId('wrapup-save').click();
+	// Save and next goes on to another of Today's leads, still in the queue (round 5, 8.13 / tc #5:
+	// only the address of Open the outcome was checked, so a Save and next that went nowhere passed).
+	const today = (await (await page.request.get('/api/sales/today')).json()) as {
+		sections: { items: { person_id: string; name: string; worked?: boolean | null }[] }[];
+	};
+	const others = today.sections.flatMap((s) => s.items).filter((i) => i.person_id !== p.id && !i.worked);
+	expect(others.length, 'Today has another lead to go on to').toBeGreaterThan(0);
+	const save = page.getByTestId('wrapup-save');
+	await expect(save).toContainText('Save and next');
+	await save.click();
+	await expect(page).not.toHaveURL(new RegExp(`/sales/people/${p.id}`));
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?queue=today$/);
+	const landed = /\/sales\/people\/([0-9a-f-]+)\?/.exec(page.url())![1];
+	const next = others.find((i) => i.person_id === landed);
+	expect(next, `the lead Save and next opened (${landed}) is one of Today's`).toBeTruthy();
+	await expect(page.getByRole('heading', { level: 1, name: next!.name })).toBeVisible();
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	// Saved: a reload brings nothing back.
 	await page.reload();

@@ -322,21 +322,30 @@
 	h2 a:hover {
 		text-decoration-color: currentColor;
 	}
-	/* A phone: each link answers a 44 px press round its words (they were 18 to 20 px tall); an
-	   invisible layer, so the words keep their line. */
+	/* A phone: each link is a 44 px press round its words (they were 18 to 20 px tall; round 5,
+	   8.10: Edit, Book meeting and the next action's "First call" too). The box itself is 44 px
+	   tall, by padding that negative margins take back, so the words keep their line; an
+	   invisible layer makes a short word 44 px wide. */
 	.phone .link,
+	.phone .link-v,
 	.phone h2 a {
 		position: relative;
+		display: inline-block;
+		box-sizing: border-box;
+		min-height: 44px;
+		padding-block: 12px;
+		margin-block: -12px;
 	}
 	.phone .link::after,
+	.phone .link-v::after,
 	.phone h2 a::after {
 		content: '';
 		position: absolute;
 		left: 50%;
-		top: 50%;
+		top: 0;
 		width: max(100%, 44px);
-		height: 44px;
-		transform: translate(-50%, -50%);
+		height: 100%;
+		transform: translateX(-50%);
 	}
 	.link-v {
 		font: var(--t-strong);
