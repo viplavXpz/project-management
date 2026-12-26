@@ -21,6 +21,10 @@ pub struct ConnectionRow {
     pub last_error: Option<String>,
     pub connected_at: DateTime<Utc>,
     pub checked_at: Option<DateTime<Utc>>,
+    /// The Gmail message the last check stopped at (0147, round 4 6.2), and how many checks in a
+    /// row stopped there.
+    pub stuck_message_id: Option<String>,
+    pub stuck_count: i32,
 }
 
 impl std::fmt::Debug for ConnectionRow {
@@ -43,7 +47,8 @@ pub const STATE_CONNECTED: &str = "connected";
 pub const STATE_NEEDS_RECONNECT: &str = "needs_reconnect";
 
 const COLS: &str = "user_id, studio_id, email, scopes, refresh_token_enc, access_token_enc, \
-     access_expires_at, history_id, state, last_error, connected_at, checked_at";
+     access_expires_at, history_id, state, last_error, connected_at, checked_at, \
+     stuck_message_id, stuck_count";
 
 /// What a successful consent stores.
 pub struct NewConnection<'a> {
@@ -84,7 +89,8 @@ pub async fn upsert(conn: &mut PgConnection, c: &NewConnection<'_>) -> Result<()
            access_token_enc = excluded.access_token_enc, \
            access_expires_at = excluded.access_expires_at, \
            history_id = excluded.history_id, state = 'connected', last_error = null, \
-           connected_at = excluded.connected_at, checked_at = null",
+           connected_at = excluded.connected_at, checked_at = null, \
+           stuck_message_id = null, stuck_count = 0",
     )
     .bind(c.user.as_uuid())
     .bind(c.studio.as_uuid())
@@ -155,6 +161,38 @@ pub async fn set_checked(
     .bind(user.as_uuid())
     .bind(history_id)
     .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The check stopped at Gmail message `message_id` (round 4, 6.2): one more stop there, or the
+/// first at a new message. Returns how many checks in a row have now stopped at it.
+pub async fn note_stuck(
+    conn: &mut PgConnection,
+    user: UserId,
+    message_id: &str,
+) -> Result<i32, sqlx::Error> {
+    let n: Option<i32> = sqlx::query_scalar(
+        "update app.sales_google_connections set \
+           stuck_count = case when stuck_message_id = $2 then stuck_count + 1 else 1 end, \
+           stuck_message_id = $2 \
+         where user_id = $1 returning stuck_count",
+    )
+    .bind(user.as_uuid())
+    .bind(message_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(n.unwrap_or(1))
+}
+
+/// The check read on past the message it was stuck at: forget it.
+pub async fn clear_stuck(conn: &mut PgConnection, user: UserId) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_google_connections set stuck_message_id = null, stuck_count = 0 \
+         where user_id = $1 and (stuck_message_id is not null or stuck_count <> 0)",
+    )
+    .bind(user.as_uuid())
     .execute(conn)
     .await?;
     Ok(())

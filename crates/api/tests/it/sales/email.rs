@@ -766,11 +766,18 @@ async fn a_bounce_blocks_further_sending(pool: PgPool) {
     check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     let (status, _) = g.send(&s, anita, hello(), None).await;
     assert_eq!(status, StatusCode::CREATED);
+    // Gmail threads its bounce with the message sent (round 4, 6.3: only a bounce of our own
+    // mail counts).
+    let sent_thread: String =
+        sqlx::query_scalar("select gmail_thread_id from app.sales_email_threads")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
     let mut bounce = g.incoming(
         "mailer-daemon@googlemail.com",
         &["ravi@xperie.nz"],
         "Delivery Status Notification (Failure)",
-        "",
+        &sent_thread,
     );
     bounce.body_text = format!(
         "Address not found\nYour message wasn't delivered to {ANITA} because the address \
