@@ -7772,7 +7772,15 @@ export interface components {
             to: string;
         };
         DelaysView: {
-            /** @description The caller may confirm suggestions (`date_change.request`). */
+            /**
+             * @description The caller may keep the dates as they are (`milestone.edit`): the studio absorbs the
+             *     delay and nothing reaches the client.
+             */
+            can_keep: boolean;
+            /**
+             * @description The caller may move the dates or ask the client to (`date_change.request`: the project's
+             *     Lead, B19).
+             */
             can_move: boolean;
             /** @description The caller may pause and resume (`project.edit`). */
             can_pause: boolean;

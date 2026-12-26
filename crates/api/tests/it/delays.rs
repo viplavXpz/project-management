@@ -538,3 +538,144 @@ async fn a_new_york_clients_days_are_the_same_for_every_reader(pool: PgPool) {
         assert_eq!(m["approved_on"], "2027-01-04", "{who}: {m}");
     }
 }
+
+/// B19 (owner, 27 Dec 2026): moving the client's agreed dates and asking the client for new ones
+/// are the project's Lead's; keeping the dates (the studio absorbs the delay, nothing reaches the
+/// client) is the team's. Omar, an artist on the project who neither created it nor is its
+/// contact, reads the same suggestions as the Lead, may keep them (`milestone.edit`), and is
+/// refused moving them or asking the client, as if the project were not there.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_team_keeps_the_dates_and_only_the_lead_moves_them(pool: PgPool) {
+    let w = world(pool).await;
+    let omar =
+        w.h.studio
+            .staff("Omar", "omar@xperie.nz", builtin_artist(&w.h).await)
+            .await
+            .unwrap();
+    w.h.studio.assign(w.p, omar).await.unwrap();
+    let omar_s = w.h.session_for(omar).await;
+    // The client's feedback on Look, due Mon 4 Jan, arrived Wed 6 Jan; the plan was confirmed.
+    let look: uuid::Uuid =
+        sqlx::query_scalar("select id from app.milestones where project_id = $1 and position = 1")
+            .bind(w.p.as_uuid())
+            .fetch_one(&w.h.studio.admin)
+            .await
+            .unwrap();
+    let version =
+        w.h.studio
+            .version(NewVersion::internal(
+                domain::ids::MilestoneId(look),
+                1,
+                w.lena,
+            ))
+            .await
+            .unwrap();
+    sqlx::query(
+        "insert into app.client_delay_flags (studio_id, project_id, milestone_id, expected_on, \
+             arrived_on, note, source, created_at, version_id) \
+         values ($1, $2, $3, $4, $5, '', 'auto', $5::date + time '08:00', $6)",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.p.as_uuid())
+    .bind(look)
+    .bind(d(1, 4))
+    .bind(d(1, 6))
+    .bind(version)
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    let mut tx = w.h.studio.admin.begin().await.unwrap();
+    sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.milestones set agreed_date = planned_end \
+         where project_id = $1 and kind <> 'internal'",
+    )
+    .bind(w.p.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+        .bind(w.p.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    w.h.clock
+        .set(Utc.with_ymd_and_hms(2027, 1, 6, 9, 0, 0).unwrap());
+
+    let (status, lead_view) = w.call(Method::GET, "/delays", &w.lead, None).await;
+    assert_eq!(status, StatusCode::OK, "{lead_view}");
+    assert_eq!(
+        (
+            lead_view["can_move"].as_bool(),
+            lead_view["can_keep"].as_bool()
+        ),
+        (Some(true), Some(true))
+    );
+    let (status, omar_view) = w.call(Method::GET, "/delays", &omar_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{omar_view}");
+    assert_eq!(
+        (
+            omar_view["can_move"].as_bool(),
+            omar_view["can_keep"].as_bool(),
+            omar_view["can_pause"].as_bool()
+        ),
+        (Some(false), Some(true), Some(false)),
+        "{omar_view}"
+    );
+    assert_eq!(
+        omar_view["suggestions"], lead_view["suggestions"],
+        "the team reads what the Lead reads"
+    );
+
+    // Moving the dates and asking the client are the Lead's.
+    let refused = (StatusCode::NOT_FOUND, json!({ "error": "not_found" }));
+    for (path, body) in [
+        (
+            "/delays/move",
+            json!({ "cause": "client_late", "subject": version, "days": 2, "shown": [] }),
+        ),
+        (
+            "/delays/ask",
+            json!({ "subject": look, "expected_on": d(1, 8), "shown": [], "reason": "More time" }),
+        ),
+    ] {
+        assert_eq!(
+            w.call(Method::POST, path, &omar_s, Some(body)).await,
+            refused,
+            "{path}"
+        );
+    }
+
+    // Keeping them is the team's.
+    let late = lead_view["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["cause"] == "client_late")
+        .cloned();
+    let keep = json!({
+        "cause": "client_late",
+        "subject": late.as_ref().map_or(json!(version), |s| s["subject"].clone()),
+    });
+    let (status, body) = w
+        .call(Method::POST, "/delays/keep", &omar_s, Some(keep))
+        .await;
+    if late.is_some() {
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        let (_, after) = w.call(Method::GET, "/delays", &w.lead, None).await;
+        assert!(
+            after["suggestions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["cause"] != "client_late"),
+            "{after}"
+        );
+    } else {
+        assert_ne!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+}

@@ -1,15 +1,18 @@
 -- The studio fixes of the 23 Dec 2026 audit (owner decisions D1, D2, D12, D14), with round 5's
--- (area 6: 6.1, 6.4, B16). Expand-only: one function is redefined, functions are added, five
+-- (area 6: 6.1, 6.4, B16) and round 6's (area 6: 6.2, B19; 6.6). Expand-only: one function is redefined, functions are added, five
 -- policies are narrowed (same names and commands), two policies are added, one nullable column.
 -- The release before this one keeps working on it.
 --
 --  1. D2: someone on a project only as a guest (to QC one draft, or for a comment passed on to
---     them) holds no more there than a freelancer would: `app.guest_caps()`. Round 5 (6.1): the
+--     them) holds no more there than a freelancer would, less brief files, which the API refuses
+--     them anyway (round 6, 6.6): `app.guest_caps()`. Round 5 (6.1): the
 --     freelancer's "own jobs only" and "no brief files" rules (0100, 0103, 0109) bite on such a
 --     guest too: `app.current_user_limited_on(project)`. (A guest never shares: 0145, B3.)
 --  2. D1 and B16 (owner, 26 Dec 2026): the Lead's powers, `app.lead_caps()`: sharing, the
 --     project's settings, archiving it, sending the plan, recording the client's decisions,
---     inviting or removing client people, extra rounds and marking a round not counted. On a
+--     inviting or removing client people, extra rounds and marking a round not counted; and
+--     (B19, owner 27 Dec 2026) moving the client's agreed dates or asking the client for a date
+--     change, the client-visible studio note, and the watermark. On a
 --     project a role reaches only by being on it, they count where the person created the project
 --     or is its contact. Roles that reach every project (Admin, Lead Artist) are not narrowed. So
 --     "the Lead shares", "QC required" (only the Lead shares without it), take back, finals and
@@ -22,8 +25,10 @@
 --     without the companies right (`project.create`, or sales) reads only the companies of the
 --     projects they see.
 --  4. D12: `notifications.batch_items`, so the comments a client adds to an open round within 15
---     minutes are one notice per person. Its CHECK is added `not valid` and validated after, so
---     the table is not scanned under the exclusive lock (round 5, 6.4).
+--     minutes are one notice per person. Its CHECK is added `not valid` and left so (round 6,
+--     6.6): the column is new, so every existing row is null and passes, and new rows are
+--     checked; validating it in this transaction would scan the table under the exclusive lock
+--     that adding the column takes.
 --
 -- Every statement may run again (`create or replace`, `drop policy if exists`, `if not exists`).
 -- Redefined from its latest definition (0032): `app.current_user_has_project_cap`.
@@ -36,15 +41,16 @@ set local lock_timeout = '3s';
 -- 1. Guests
 ------------------------------------------------------------------------------------------
 
--- The capabilities a guest membership may use: the freelancer's list (`db::roles::FREELANCER_CAPS`;
--- a test keeps the two the same).
+-- The capabilities a guest membership may use: the freelancer's list less `brief.upload`, which
+-- the database (`freelancer_no_brief` below) and the API refuse a guest anyway (round 6, 6.6)
+-- (`db::roles::GUEST_CAPS`; a test keeps the two the same).
 create or replace function app.guest_caps() returns text[]
 language sql immutable
 set search_path = app, pg_temp
 as $$
     select array['project.view', 'milestone.view_internal_work', 'version.view_internal',
                  'version.view_shared', 'version.upload', 'comment.create', 'comment.resolve_own',
-                 'files.view_internal', 'brief.upload', 'final.download', 'final.upload',
+                 'files.view_internal', 'final.download', 'final.upload',
                  'people.view_artist_names', 'work.status_own']::text[]
 $$;
 revoke all on function app.guest_caps() from public;
@@ -93,20 +99,24 @@ alter policy freelancer_no_brief on app.files
 -- 2. The project capability, with guests and the Lead's powers
 ------------------------------------------------------------------------------------------
 
--- The Lead's powers (D1, B16): the capabilities an assigned-scope role holds on a project only
--- where the person created it or is its contact (`db::roles::LEAD_CAPS`; a test keeps the two
--- the same). Client-facing or hard to undo: sharing, the project's settings (round limit,
+-- The Lead's powers (D1, B16, B19): the capabilities an assigned-scope role holds on a project
+-- only where the person created it or is its contact (`db::roles::LEAD_CAPS`; a test keeps the
+-- two the same). Client-facing or hard to undo: sharing, the project's settings (round limit,
 -- feedback mode, company), archiving, sending the plan, recording the client's decisions
 -- (approvals, date changes), inviting or removing client people, extra rounds, marking a round
--- not counted. Taking a colleague off the project follows the same rule
--- (`db::project_people::remove_studio_member`).
+-- not counted; and (B19) moving the client's agreed dates or asking the client for a date change
+-- (`date_change.request`), the client-visible studio note (`studio_note.post`) and the watermark
+-- (`watermark.manage`). Taking a colleague off the project follows the same rule
+-- (`db::project_people::remove_studio_member`, and when their last assignment goes,
+-- `app.current_user_leads_project` in 0145).
 create or replace function app.lead_caps() returns text[]
 language sql immutable
 set search_path = app, pg_temp
 as $$
     select array['version.share', 'project.edit', 'project.archive', 'plan.send',
                  'client_decision.record', 'client.invite', 'extra_round.decide',
-                 'round.mark_not_counted']::text[]
+                 'round.mark_not_counted', 'date_change.request', 'studio_note.post',
+                 'watermark.manage']::text[]
 $$;
 revoke all on function app.lead_caps() from public;
 grant execute on function app.lead_caps() to xp_app;
@@ -233,9 +243,11 @@ create policy app_companies_right on app.companies as restrictive for select to 
 ------------------------------------------------------------------------------------------
 
 -- The items of a grouped notice (`{key, kind, id, item}`, as `notify_sends.batch_items`).
--- The CHECK is added `not valid`, then validated under a lock that lets writes through (6.4).
+-- The CHECK is added `not valid` and not validated here (round 6, 6.6): the column is new, so
+-- every row already there is null and passes, and every row written from now on is checked.
+-- A VALIDATE in this transaction would still scan the table under the exclusive lock that
+-- adding the column takes.
 alter table app.notifications add column if not exists batch_items jsonb null;
 alter table app.notifications drop constraint if exists notifications_batch_items_check;
 alter table app.notifications add constraint notifications_batch_items_check
     check (batch_items is null or jsonb_typeof(batch_items) = 'array') not valid;
-alter table app.notifications validate constraint notifications_batch_items_check;

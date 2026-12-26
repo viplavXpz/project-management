@@ -1,7 +1,8 @@
 -- Round 2 of the 23 Dec 2026 audit, studio permissions (area 3), with round 3's studio fixes (area
--- 4), round 4's (area 7) and round 5's (area 6). Expand-only: three functions are redefined with
--- the same signatures; one trigger function and its trigger, and four functions, are added. The
--- release before this one keeps working on it.
+-- 4), round 4's (area 7), round 5's (area 6) and round 6's (area 6). Expand-only: three functions
+-- are redefined with the same signatures; one trigger function and its trigger, five functions and
+-- one restrictive policy are added. The release before this one keeps working on it, except that
+-- an artist who is not the project's Lead can no longer take a colleague off it (6.1).
 --
 --  1. 3.1: only a Lead changes the client contact. Being the contact makes a person the project's
 --     Lead (0142, D1), so the contact is changed only by someone who holds `version.share` on the
@@ -27,13 +28,23 @@
 --     (`app.keeps_as_guest`). Round 5 (6.3): whoever it removes also loses the comments still
 --     given to them (closed ones: open ones keep them), as taking someone off by hand does, and
 --     each is audited as `comment.unassigned`.
+--  6. Round 6 (6.1, owner B16): only the project's Lead takes a colleague off it, also when the
+--     colleague's last task or milestone assignment is reassigned or deleted:
+--     `app.current_user_leads_project` (whoever manages people, a role reaching every project, or
+--     the project's creator or contact on it as a full member) gates
+--     `app.release_or_keep_unassigned`, and a restrictive policy holds a direct write of a
+--     studio membership to `removed` to the same test (or to the person themselves). An artist
+--     assigned to a colleague's project, who may assign its tasks, reassigns the work but the
+--     colleague stays on the project. The API decides the same in
+--     `db::project_people::release_if_unassigned`.
 --
--- Every statement may run again (`create or replace`; the two-argument
+-- Every statement may run again (`create or replace`, `drop policy if exists`; the two-argument
 -- `app.release_or_keep_unassigned` of an earlier draft of this file is dropped if it exists).
 -- Redefined from their latest definitions (0050, 0048): `app.artist_may_share`,
 -- `app.not_for_artists`, `app.release_unassigned`.
 -- Added: `app.version_makers`, `app.client_time_zones`, `app.keeps_as_guest`,
--- `app.release_or_keep_unassigned`.
+-- `app.current_user_leads_project`, `app.release_or_keep_unassigned`; the policy
+-- `studio_member_removed_by_lead` on `app.project_members`.
 
 set local lock_timeout = '3s';
 
@@ -174,8 +185,51 @@ revoke all on function app.client_time_zones(uuid[]) from public;
 grant execute on function app.client_time_zones(uuid[]) to xp_app, xp_notifier;
 
 ------------------------------------------------------------------------------------------
--- 5. Who stays when their last assignment goes (round 4, 7.1 and 7.2)
+-- 5. Who stays when their last assignment goes (round 4, 7.1 and 7.2; round 6, 6.1)
 ------------------------------------------------------------------------------------------
+
+-- Round 6 (6.1, owner B16): whether the caller leads `p_project`, so may take a colleague off it:
+-- whoever manages people (`users.manage`), a role reaching every project (Admin, Lead Artist), or
+-- the project's creator or contact on it as a full member (not a guest). The same test as
+-- `db::project_people::caller_leads`, which asks this function. Only for a studio caller, about a
+-- project of their studio. Security definer: the caller may not read every membership. Runs for
+-- the caller only.
+create or replace function app.current_user_leads_project(p_project uuid) returns boolean
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select coalesce(app.current_side() = 'studio', false)
+       and exists (select 1 from app.projects p
+                   where p.id = p_project and p.studio_id = app.current_studio_id())
+       and (app.current_user_has_studio_cap('users.manage')
+            or exists (select 1 from app.studio_memberships m
+                       join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id
+                       where m.user_id = app.current_user_id()
+                         and m.studio_id = app.current_studio_id()
+                         and r.project_scope = 'all')
+            or exists (select 1 from app.project_members pm
+                       join app.projects p on p.id = pm.project_id
+                       where pm.project_id = p_project and pm.user_id = app.current_user_id()
+                         and pm.role_id is null and pm.status = 'active' and not pm.guest
+                         and pm.user_id in (p.created_by, p.contact_user_id)))
+$$;
+revoke all on function app.current_user_leads_project(uuid) from public;
+grant execute on function app.current_user_leads_project(uuid) to xp_app;
+
+-- Round 6 (6.1): a studio membership is ended (`removed`) only by the project's Lead
+-- (`app.current_user_leads_project`), by the person themselves, or by the definers above and
+-- below (they run as the owner). An artist on a colleague's project may assign its tasks
+-- (`app.may_write_project_member`), so without this a direct write could take the colleague off
+-- with their last task. Client memberships (`role_id` set) are left to `client.invite`
+-- (`app.may_write_project_member`). Only the row as written is tested: reactivating someone, or
+-- making a guest a full member, is not a removal.
+drop policy if exists studio_member_removed_by_lead on app.project_members;
+create policy studio_member_removed_by_lead on app.project_members as restrictive for update to xp_app
+    with check (current_user = 'xp_migrator'
+                or role_id is not null
+                or status <> 'removed'
+                or user_id = (select app.current_user_id())
+                or (select app.current_user_leads_project(project_id)));
 
 -- Whether review work still on `p_user` keeps them on `p_project` as a guest once no assignment
 -- does: a comment passed on to them that is still open, or a QC check they were asked for. Not a
@@ -215,8 +269,11 @@ grant execute on function app.keeps_as_guest(uuid, uuid) to xp_app;
 --  - anyone else whom `app.keeps_as_guest` does not keep is removed (not `kept`).
 -- Each person removed loses the comments still given to them on the project (round 5, 6.3), one
 -- `comment.unassigned` audit row each at `p_at`, as `db::assignments::clear_for_user` does.
--- Only for whoever may change the project's people or record the client's decision, or a client
--- while a change window is open (XSEC-8). The caller audits both lists.
+-- Only for the project's Lead who may change its people (round 6, 6.1:
+-- `app.current_user_leads_project`, where 0048 asked only `app.may_write_project_member`), whoever
+-- records the client's decision there, or a client while a change window is open (XSEC-8). Anyone
+-- else who may change its people (an artist assigned to a colleague's project) releases only
+-- themselves: the colleague stays on it as they are. The caller audits both lists.
 drop function if exists app.release_or_keep_unassigned(uuid, uuid[]);
 create or replace function app.release_or_keep_unassigned(p_project uuid, p_users uuid[],
                                                           p_at timestamptz)
@@ -225,19 +282,27 @@ language plpgsql volatile security definer
 set search_path = app, pg_temp
 as $$
 declare
+    v_users uuid[];
     v_kept uuid[];
     v_removed uuid[];
 begin
-    if not (p_project in (select app.visible_project_ids())
-            and ((app.current_side() = 'studio'
-                  and (app.may_write_project_member(p_project, null)
-                       or app.current_user_has_project_cap(p_project, 'client_decision.record')))
-                 or (app.current_side() = 'client' and app.change_window_open()))) then
+    if not coalesce(p_project in (select app.visible_project_ids()), false) then
+        return;
+    end if;
+    if (app.current_side() = 'studio'
+        and ((app.may_write_project_member(p_project, null)
+              and app.current_user_leads_project(p_project))
+             or app.current_user_has_project_cap(p_project, 'client_decision.record')))
+       or (app.current_side() = 'client' and app.change_window_open()) then
+        v_users := p_users;
+    elsif app.current_side() = 'studio' and app.may_write_project_member(p_project, null) then
+        v_users := array(select u from unnest(p_users) u where u = app.current_user_id());
+    else
         return;
     end if;
     with k as (
         update app.project_members pm set guest = true
-        where pm.project_id = p_project and pm.user_id = any(p_users)
+        where pm.project_id = p_project and pm.user_id = any(v_users)
           and pm.role_id is null and pm.status = 'active' and not pm.guest
           and not exists (select 1 from app.projects lp
                           where lp.id = p_project and pm.user_id in (lp.created_by, lp.contact_user_id))
@@ -253,7 +318,7 @@ begin
     select coalesce(array_agg(k.user_id), '{}') into v_kept from k;
     with r as (
         update app.project_members pm set status = 'removed'
-        where pm.project_id = p_project and pm.user_id = any(p_users)
+        where pm.project_id = p_project and pm.user_id = any(v_users)
           and pm.role_id is null and pm.status = 'active'
           and not exists (select 1 from app.projects lp
                           where lp.id = p_project and pm.user_id in (lp.created_by, lp.contact_user_id))

@@ -54,13 +54,16 @@ pub(crate) const MEMBERSHIPS: &str = "select pm.user_id, pm.project_id, pm.guest
      from app.project_members pm join app.projects p on p.id = pm.project_id \
      where pm.user_id = any($1) and pm.status = 'active'";
 
-/// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2; 26 Dec: B16).
+/// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2; 26 Dec: B16;
+/// 27 Dec: B19).
 ///
 /// - A guest (someone on the project only to QC a draft or for work passed on to them) gets no
-///   more than a freelancer would ([`crate::roles::FREELANCER_CAPS`]) and never shares, not even a
-///   draft they made themselves (owner, B3; `app.artist_may_share`): the project's Lead shares it.
+///   more than a freelancer would, less brief files ([`crate::roles::GUEST_CAPS`]), and never
+///   shares, not even a draft they made themselves (owner, B3; `app.artist_may_share`): the
+///   project's Lead shares it.
 /// - The Lead's powers ([`crate::roles::LEAD_CAPS`]: sharing, settings, archiving, the plan, the
-///   client's decisions and people, extra rounds, rounds not counted) are the Lead's: on a project
+///   client's decisions and people, extra rounds, rounds not counted, and since B19 the agreed
+///   dates, the client-visible note and the watermark) are the Lead's: on a project
 ///   it reaches only because they are on it, a role holds them only where the person created the
 ///   project or is its contact. Artists keep full control of their own projects (9 Dec 2026), and
 ///   keep drafts, comments and tasks on everyone else's. A role that reaches every project (Admin,
@@ -74,7 +77,7 @@ pub fn project_grant(role: &RoleGrant, guest: bool, leads: bool) -> RoleGrant {
     let caps = role
         .caps
         .iter()
-        .filter(|c| !guest || crate::roles::FREELANCER_CAPS.contains(c))
+        .filter(|c| !guest || crate::roles::GUEST_CAPS.contains(c))
         .filter(|c| !crate::roles::LEAD_CAPS.contains(c) || (leads && !guest))
         .collect();
     RoleGrant {
@@ -260,9 +263,17 @@ mod tests {
             Cap::TaskEdit,
             Cap::TaskAssign,
             Cap::MilestoneEdit,
-            Cap::DateChangeRequest,
         ] {
             assert!(other.caps.contains(cap), "nothing else changes: {cap:?}");
+        }
+        // B19: the agreed dates, the client-visible note and the watermark are the Lead's.
+        for cap in [
+            Cap::DateChangeRequest,
+            Cap::StudioNotePost,
+            Cap::WatermarkManage,
+        ] {
+            assert!(own.caps.contains(cap), "their own project: {cap:?}");
+            assert!(!other.caps.contains(cap), "a colleague's project: {cap:?}");
         }
         assert_eq!(
             other.caps.len() + crate::roles::LEAD_CAPS.len(),
@@ -276,14 +287,16 @@ mod tests {
         assert_eq!(project_grant(&all, true, false), all);
     }
 
-    /// D2: a guest holds what a freelancer would, whatever their role.
+    /// D2: a guest holds what a freelancer would, whatever their role, less brief files, which
+    /// the API refuses them (round 6, 6.6).
     #[test]
     fn a_guest_holds_a_freelancers_rights() {
         let guest = project_grant(&artist(), true, true);
         let mut caps: Vec<Cap> = guest.caps.iter().collect();
         caps.sort();
-        let mut free = crate::roles::FREELANCER_CAPS.to_vec();
+        let mut free = crate::roles::GUEST_CAPS.to_vec();
         free.sort();
         assert_eq!(caps, free);
+        assert!(!guest.caps.contains(Cap::BriefUpload));
     }
 }

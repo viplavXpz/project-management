@@ -359,3 +359,241 @@ async fn openapi_permission_matrix(pool: PgPool) {
         failures.join("\n")
     );
 }
+
+/// Every project route gated by one of the Lead's powers (`db::roles::LEAD_CAPS`: owner, D1, B16,
+/// B19). An artist on a colleague's project gets `404` from each, whatever the body, as if the
+/// project were not there; so does a guest. A route that refuses an assigned artist while it
+/// answers the project's creator (who holds the same role) must be listed here, or
+/// [`an_assigned_artist_is_refused_every_lead_power`] fails.
+const LEAD_ROUTES: &[(&str, &str)] = &[
+    // The project's settings and archiving.
+    ("PATCH", "/api/projects/{id}"),
+    ("POST", "/api/projects/{id}/archive"),
+    ("POST", "/api/projects/{id}/unarchive"),
+    ("PUT", "/api/projects/{id}/media-settings"),
+    ("PUT", "/api/projects/{id}/sharing"),
+    ("PUT", "/api/projects/{id}/contact"),
+    ("POST", "/api/projects/{id}/pause"),
+    ("POST", "/api/projects/{id}/resume"),
+    // The plan.
+    ("POST", "/api/projects/{id}/plan/send"),
+    ("GET", "/api/projects/{id}/plan/questions"),
+    ("POST", "/api/projects/{id}/plan/questions/{qid}/answered"),
+    // The client's decisions, recorded by the studio.
+    ("POST", "/api/projects/{id}/plan/record-confirmation"),
+    ("POST", "/api/projects/{id}/record"),
+    ("POST", "/api/projects/{id}/versions/{vid}/record-feedback"),
+    ("POST", "/api/projects/{id}/versions/{vid}/record-approval"),
+    ("GET", "/api/projects/{id}/versions/{vid}/approval-check"),
+    ("POST", "/api/projects/{id}/versions/{vid}/logged-comments"),
+    (
+        "POST",
+        "/api/projects/{id}/versions/{vid}/logged-comments/bulk",
+    ),
+    (
+        "PATCH",
+        "/api/projects/{id}/versions/{vid}/logged-comments/{cid}",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{id}/versions/{vid}/logged-comments/{cid}",
+    ),
+    // Client people and colleagues.
+    ("GET", "/api/projects/{id}/people"),
+    ("PATCH", "/api/projects/{id}/people/{user_id}"),
+    ("DELETE", "/api/projects/{id}/people/{user_id}"),
+    ("POST", "/api/projects/{id}/invitations"),
+    ("DELETE", "/api/projects/{id}/studio-people/{user_id}"),
+    // Sharing and what the client holds.
+    ("POST", "/api/projects/{id}/versions/{vid}/stop-uploads"),
+    ("POST", "/api/projects/{id}/versions/{vid}/unshare"),
+    ("POST", "/api/projects/{id}/versions/{vid}/release"),
+    ("POST", "/api/projects/{id}/versions/{vid}/withdraw"),
+    ("POST", "/api/projects/{id}/milestones/{mid}/review/reopen"),
+    // Extra rounds and rounds not counted.
+    ("POST", "/api/projects/{id}/requests/{rqid}/decide"),
+    ("POST", "/api/projects/{id}/rounds/{rid}/not-counted"),
+    // B19: the client's agreed dates, the client-visible note and the watermark.
+    ("POST", "/api/projects/{id}/delays/move"),
+    ("POST", "/api/projects/{id}/delays/ask"),
+    ("POST", "/api/projects/{id}/date-changes"),
+    ("POST", "/api/projects/{id}/date-changes/record"),
+    ("POST", "/api/projects/{id}/delay-flags"),
+    ("POST", "/api/projects/{id}/delay-flags/{fid}/settle"),
+    ("PUT", "/api/projects/{id}/note"),
+    ("PUT", "/api/projects/{id}/watermark"),
+    ("PUT", "/api/projects/{id}/versions/{vid}/watermark"),
+];
+
+/// What an assigned artist keeps on a colleague's project (B16, B19): drafts, comments, tasks,
+/// and keeping the dates when the studio absorbs a delay. Never `404` for them. `{mid}` is a
+/// real milestone.
+const TEAM_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/projects/{id}/milestones"),
+    ("POST", "/api/projects/{id}/milestones"),
+    ("POST", "/api/projects/{id}/milestones/{mid}/tasks"),
+    ("POST", "/api/projects/{id}/versions"),
+    ("POST", "/api/projects/{id}/comments/assign"),
+    ("GET", "/api/projects/{id}/delays"),
+    ("POST", "/api/projects/{id}/delays/keep"),
+];
+
+/// Of [`TEAM_ROUTES`], what a guest (on the project to QC a draft, or for a comment passed on)
+/// keeps with a freelancer's rights (D2): reading the plan and the delays, uploading drafts.
+const GUEST_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/projects/{id}/milestones"),
+    ("POST", "/api/projects/{id}/versions"),
+    ("GET", "/api/projects/{id}/delays"),
+];
+
+/// [`fill`], with `{mid}` the real milestone `milestone`.
+fn fill_real(template: &str, project: &str, milestone: &str) -> String {
+    fill(&template.replace("{mid}", milestone), project)
+}
+
+/// Round 6 (6.3): the matrix as an artist assigned to a colleague's project (Omar) and as a guest
+/// on it (Gita), against its creator (Ari, the same built-in Artist role). Every route of
+/// [`LEAD_ROUTES`] is `404` for both, whatever the body; the team's routes are not for Omar; a
+/// guest keeps only a freelancer's. Then every project route of the contract is called as Omar
+/// and as Ari: one that refuses Omar but answers Ari must be in [`LEAD_ROUTES`], so a route that
+/// needs a Lead power later is caught.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
+    let h = harness(pool).await;
+    let doc = body_json(h.get("/api/openapi.json", None).await).await;
+    let ops: Vec<Op> = operations(&doc)
+        .into_iter()
+        .filter(|o| !listed(SKIP, o) && is_project_route(&o.template))
+        .collect();
+    for (method, template) in LEAD_ROUTES.iter().chain(TEAM_ROUTES) {
+        assert!(
+            ops.iter()
+                .any(|o| o.method.as_str() == *method && o.template == *template),
+            "{method} {template} is not in the contract"
+        );
+    }
+    let artist = builtin_artist(&h).await;
+    let ari = h
+        .studio
+        .staff("Ari", "ari@xperie.nz", artist)
+        .await
+        .unwrap();
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", artist)
+        .await
+        .unwrap();
+    let gita = h
+        .studio
+        .staff("Gita", "gita@xperie.nz", artist)
+        .await
+        .unwrap();
+    let (ari_s, omar_s, gita_s) = (
+        h.session_for(ari).await,
+        h.session_for(omar).await,
+        h.session_for(gita).await,
+    );
+    let kestrel = h.studio.client_company("Kestrel").await.unwrap();
+    let project = h.studio.project(kestrel, "KES-1", "Alpha").await.unwrap();
+    sqlx::query("update app.projects set created_by = $2 where id = $1")
+        .bind(project.as_uuid())
+        .bind(ari.as_uuid())
+        .execute(&h.studio.admin)
+        .await
+        .unwrap();
+    h.studio.assign(project, ari).await.unwrap();
+    h.studio.assign(project, omar).await.unwrap();
+    sqlx::query(
+        "insert into app.project_members (project_id, user_id, studio_id, role_id, status, guest) \
+         values ($1, $2, $3, null, 'active', true)",
+    )
+    .bind(project.as_uuid())
+    .bind(gita.as_uuid())
+    .bind(h.studio.id.as_uuid())
+    .execute(&h.studio.admin)
+    .await
+    .unwrap();
+    let milestone = h
+        .studio
+        .milestone(
+            project,
+            0,
+            "Layout",
+            MilestoneKind::Internal,
+            NaiveDate::from_ymd_opt(2026, 12, 6).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+        )
+        .await
+        .unwrap();
+    let real = project.as_uuid().to_string();
+    let m = milestone.as_uuid().to_string();
+    let find = |method: &str, template: &str| {
+        ops.iter()
+            .find(|o| o.method.as_str() == method && o.template == template)
+            .unwrap()
+    };
+
+    let mut failures: Vec<String> = Vec::new();
+    // The Lead's powers: 404 for Omar and Gita, whatever the body.
+    for (method, template) in LEAD_ROUTES {
+        let op = find(method, template);
+        for (who, session) in [("assigned artist", &omar_s), ("guest", &gita_s)] {
+            for body in BODIES {
+                let uri = fill_real(template, &real, &m);
+                let (status, json_ok, text) = call(&h, op, &uri, Some(session), Some(body)).await;
+                if status != StatusCode::NOT_FOUND || !json_ok {
+                    failures.push(format!(
+                        "{who} {method} {template} body {body}: {status} (json={json_ok}) {text}"
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+    // The team's work: never 404 for Omar; for Gita only what a freelancer holds.
+    for (method, template) in TEAM_ROUTES {
+        let op = find(method, template);
+        let uri = fill_real(template, &real, &m);
+        let (status, _, text) = call(&h, op, &uri, Some(&omar_s), Some("{}")).await;
+        if status == StatusCode::NOT_FOUND {
+            failures.push(format!("assigned artist {method} {template}: 404 {text}"));
+        }
+        let (status, _, text) = call(&h, op, &uri, Some(&gita_s), Some("{}")).await;
+        let guest_keeps = listed(GUEST_ROUTES, op);
+        if guest_keeps == (status == StatusCode::NOT_FOUND) {
+            failures.push(format!(
+                "guest {method} {template}: {status} (keeps it: {guest_keeps}) {text}"
+            ));
+        }
+    }
+    // Every project route: refused to Omar but answered to Ari means a Lead power, so listed.
+    // Archiving is listed and checked above; Ari archiving here would answer every later write
+    // `project_archived` first. Deleting the milestone would leave the routes after it nothing
+    // real to reach.
+    for op in &ops {
+        if (op.method == Method::POST && op.template == "/api/projects/{id}/archive")
+            || (op.method == Method::DELETE && op.template == "/api/projects/{id}/milestones/{mid}")
+        {
+            continue;
+        }
+        let uri = fill_real(&op.template, &real, &m);
+        let (omar_status, _, _) = call(&h, op, &uri, Some(&omar_s), Some("{}")).await;
+        let (ari_status, _, ari_text) = call(&h, op, &uri, Some(&ari_s), Some("{}")).await;
+        if omar_status == StatusCode::NOT_FOUND
+            && ari_status != StatusCode::NOT_FOUND
+            && !listed(LEAD_ROUTES, op)
+        {
+            failures.push(format!(
+                "{} {}: 404 for an assigned artist, {ari_status} for the creator ({ari_text}): \
+                 a Lead power not in LEAD_ROUTES",
+                op.method, op.template
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

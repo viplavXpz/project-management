@@ -852,3 +852,181 @@ async fn a_role_preview_shows_an_artist_without_the_leads_share(pool: PgPool) {
     assert!(caps.contains(&"version.upload".to_string()), "{me}");
     assert!(!caps.contains(&"version.share".to_string()), "{me}");
 }
+
+/// Round 6 (6.1, owner B16): an artist on a colleague's project may assign its tasks but may not
+/// take a colleague off it, also not by reassigning or deleting the colleague's last task or
+/// dropping them from their milestone: Carl, Dana and Erin stay on Ari's project. Omar's own last
+/// assignment still ends his own access, and the creator's reassignment takes Carl off as before.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_lead_takes_a_colleague_off_by_moving_their_last_work(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let artist = builtin_artist(&w.h).await;
+    let mut team = Vec::new();
+    for (name, email) in [
+        ("Carl", "carl@xperie.nz"),
+        ("Dana", "dana@xperie.nz"),
+        ("Erin", "erin@xperie.nz"),
+    ] {
+        let u = w.h.studio.staff(name, email, artist).await.unwrap();
+        w.h.studio.assign(w.project, u).await.unwrap();
+        team.push(u);
+    }
+    let (carl, dana, erin) = (team[0], team[1], team[2]);
+    let m =
+        w.h.studio
+            .milestone(
+                w.project,
+                10,
+                "Rig",
+                MilestoneKind::Internal,
+                d(12, 7),
+                d(12, 11),
+            )
+            .await
+            .unwrap();
+    let light =
+        w.h.studio
+            .milestone(
+                w.project,
+                11,
+                "Light",
+                MilestoneKind::Internal,
+                d(12, 14),
+                d(12, 16),
+            )
+            .await
+            .unwrap();
+    // Each one's only work: Carl's task, Dana's task, Erin's milestone.
+    let rig =
+        w.h.studio
+            .task(m, 0, "Rig the car", d(12, 7), d(12, 9), Some(carl))
+            .await
+            .unwrap();
+    let paint =
+        w.h.studio
+            .task(m, 1, "Paint", d(12, 9), d(12, 11), Some(dana))
+            .await
+            .unwrap();
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+         select id, $2, studio_id, project_id from app.milestones where id = $1",
+    )
+    .bind(light.as_uuid())
+    .bind(erin.as_uuid())
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    let active = async |user: UserId| -> bool {
+        sqlx::query_scalar(
+            "select exists (select 1 from app.project_members \
+                            where project_id = $1 and user_id = $2 and status = 'active')",
+        )
+        .bind(w.project.as_uuid())
+        .bind(user.as_uuid())
+        .fetch_one(&w.h.studio.admin)
+        .await
+        .unwrap()
+    };
+    let task_uri = |t: domain::ids::TaskId| {
+        format!(
+            "/api/projects/{}/milestones/{}/tasks/{}",
+            w.id,
+            m.as_uuid(),
+            t.as_uuid()
+        )
+    };
+
+    // Omar reassigns Carl's task to himself, deletes Dana's and empties Erin's milestone.
+    let (status, body) = send(
+        &w.h,
+        Method::PATCH,
+        &task_uri(rig),
+        &w.omar_s,
+        Some(json!({ "assignee_user_id": w.omar.as_uuid(), "accept_access_ends": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(
+        &w.h,
+        Method::DELETE,
+        &format!("{}?accept_access_ends=true", task_uri(paint)),
+        &w.omar_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = send(
+        &w.h,
+        Method::PUT,
+        &format!(
+            "/api/projects/{}/milestones/{}/assignees",
+            w.id,
+            light.as_uuid()
+        ),
+        &w.omar_s,
+        Some(json!({ "user_ids": [], "accept_access_ends": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    for (who, user) in [("Carl", carl), ("Dana", dana), ("Erin", erin)] {
+        assert!(active(user).await, "{who} stays on the project");
+    }
+    let released: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where action = 'project_member.released'",
+    )
+    .fetch_one(&w.h.studio.admin)
+    .await
+    .unwrap();
+    assert_eq!(released, 0);
+
+    // Omar's own last assignment still ends his own access.
+    let (status, body) = send(
+        &w.h,
+        Method::PATCH,
+        &task_uri(rig),
+        &w.omar_s,
+        Some(json!({ "assignee_user_id": carl.as_uuid(), "accept_access_ends": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(!active(w.omar).await, "Omar's own access ended");
+
+    // The creator leads it: moving Carl's last task takes him off.
+    let (status, body) = send(
+        &w.h,
+        Method::PATCH,
+        &task_uri(rig),
+        &w.ari_s,
+        Some(json!({ "assignee_user_id": w.ari.as_uuid(), "accept_access_ends": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(!active(carl).await, "the creator took Carl off");
+}
+
+/// Round 6 (6.6): a guest is never offered brief files, which the server refuses anyone held to a
+/// freelancer's limits; drafts and comments stay. B19: Omar, on Ari's project, is not offered the
+/// agreed dates, the client-visible note or the watermark; Ari is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn what_the_pages_offer_a_guest_and_a_colleague(pool: PgPool) {
+    let w = colleagues(pool).await;
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.gita_s, None).await;
+    let gita = caps_on(&me, &w.id);
+    assert!(!gita.contains(&"brief.upload".to_string()), "{me}");
+    for keep in ["version.upload", "comment.create"] {
+        assert!(gita.contains(&keep.to_string()), "{keep}: {me}");
+    }
+    let (_, me) = send(&w.h, Method::GET, "/api/me", &w.omar_s, None).await;
+    let omar = caps_on(&me, &w.id);
+    let (_, me_ari) = send(&w.h, Method::GET, "/api/me", &w.ari_s, None).await;
+    let ari = caps_on(&me_ari, &w.id);
+    for b19 in [
+        "date_change.request",
+        "studio_note.post",
+        "watermark.manage",
+    ] {
+        assert!(!omar.contains(&b19.to_string()), "{b19}: {me}");
+        assert!(ari.contains(&b19.to_string()), "{b19}: {me_ari}");
+    }
+    assert!(omar.contains(&"milestone.edit".to_string()), "{me}");
+}

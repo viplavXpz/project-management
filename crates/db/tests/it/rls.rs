@@ -1192,6 +1192,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
+        // Round 6 of the 23 Dec audit (0145, 6.1): whether the caller leads the project, so may
+        // take a colleague off it (B16).
+        "current_user_leads_project",
         // Round 5 of the 23 Dec audit (0142, 6.1): a freelancer, or a guest on the project, is
         // held to the freelancer's own jobs and no brief files.
         "current_user_limited_on",
@@ -1660,6 +1663,9 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             // Audit D14 (0142): client contacts and company details for those who may see them.
             || name == "app_client_contacts"
             || name == "app_companies_right"
+            // Round 6 of the 23 Dec audit (0145, 6.1): only the project's Lead (or the person)
+            // ends a studio membership.
+            || name == "studio_member_removed_by_lead"
         {
             assert_eq!(
                 roles,

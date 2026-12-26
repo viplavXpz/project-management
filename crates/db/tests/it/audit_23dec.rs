@@ -3,7 +3,7 @@
 //! stay with those who may see them (D14).
 
 use chrono::NaiveDate;
-use db::roles::{FREELANCER_CAPS, LEAD_CAPS, seed_builtin_roles};
+use db::roles::{GUEST_CAPS, LEAD_CAPS, seed_builtin_roles};
 use db::testing::{MemberStatus, TestDb};
 use db::tx::with_user;
 use domain::ids::{ProjectId, UserId};
@@ -30,7 +30,8 @@ async fn count(db: &TestDb, user: UserId, sql: &str) -> i64 {
     .unwrap()
 }
 
-/// The guest list in SQL is the freelancer list in Rust.
+/// The guest list in SQL is the guest list in Rust: the freelancer's, less brief files (round 6,
+/// 6.6).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn guest_caps_are_the_freelancers(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
@@ -39,15 +40,13 @@ async fn guest_caps_are_the_freelancers(pool: PgPool) {
         .await
         .unwrap();
     sql.sort();
-    let mut rust: Vec<String> = FREELANCER_CAPS
-        .iter()
-        .map(|c| c.key().to_string())
-        .collect();
+    let mut rust: Vec<String> = GUEST_CAPS.iter().map(|c| c.key().to_string()).collect();
     rust.sort();
     assert_eq!(sql, rust);
+    assert!(!sql.contains(&"brief.upload".to_string()));
 }
 
-/// The Lead's powers in SQL are the Lead's powers in Rust (B16, round 5).
+/// The Lead's powers in SQL are the Lead's powers in Rust (B16, round 5; B19, round 6).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn lead_caps_are_the_same_in_sql_and_rust(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
@@ -59,6 +58,13 @@ async fn lead_caps_are_the_same_in_sql_and_rust(pool: PgPool) {
     let mut rust: Vec<String> = LEAD_CAPS.iter().map(|c| c.key().to_string()).collect();
     rust.sort();
     assert_eq!(sql, rust);
+    for b19 in [
+        "date_change.request",
+        "studio_note.post",
+        "watermark.manage",
+    ] {
+        assert!(sql.contains(&b19.to_string()), "{b19}");
+    }
 }
 
 /// D1 and D2: an artist holds `version.share` on the project they created or are the contact of,
@@ -391,4 +397,217 @@ async fn a_guest_never_shares_and_a_colleagues_draft_is_not_the_leads(pool: PgPo
         got, want,
         "Omar shares his own; Gita's and the creator's are the Lead's"
     );
+}
+
+fn sqlstate(err: &sqlx::Error) -> Option<String> {
+    err.as_database_error()
+        .and_then(|e| e.code())
+        .map(|c| c.to_string())
+}
+
+/// Round 6 (6.4): 0142's narrowing of the "own jobs only" and "no brief files" policies holds a
+/// staff guest in the database itself, not only in the API. Gita (an artist on the project only
+/// as a guest) cannot add a draft to a milestone she has no work on, add a brief file, or change
+/// or remove the items of a draft she has no work on, though she reads them; Omar (a full member)
+/// passes the same row rules.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_staff_guest_is_held_by_the_database_too(pool: PgPool) {
+    let w = round2(pool).await;
+    let aruns = draft(&w, w.arun, 1).await;
+    let m: Uuid = sqlx::query_scalar("select milestone_id from app.versions where id = $1")
+        .bind(aruns)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let add_draft = async |who: UserId| {
+        with_user(&w.db.app, who, async |c| {
+            sqlx::query(
+                "insert into app.versions (studio_id, project_id, milestone_id, kind, number, created_by) \
+                 select studio_id, project_id, id, 'review', 9, $2 from app.milestones where id = $1",
+            )
+            .bind(m)
+            .bind(who.as_uuid())
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+        })
+        .await
+    };
+    let add_brief = async |who: UserId| {
+        let id = Uuid::now_v7();
+        let key = format!("s/{}/p/{}/f/{id}/original", w.s.id.as_uuid(), w.p.as_uuid());
+        with_user(&w.db.app, who, async |c| {
+            sqlx::query(
+                "insert into app.files (id, studio_id, project_id, purpose, media_kind, \
+                 source_format, original_name, content_type, size_bytes, object_key, uploaded_by) \
+                 values ($1, $2, $3, 'brief', 'document', 'pdf', 'x.pdf', 'application/pdf', 10, \
+                 $4, $5)",
+            )
+            .bind(id)
+            .bind(w.s.id.as_uuid())
+            .bind(w.p.as_uuid())
+            .bind(&key)
+            .bind(who.as_uuid())
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+        })
+        .await
+    };
+    let items = async |who: UserId, sql: &str| -> u64 {
+        with_user(&w.db.app, who, async |c| {
+            sqlx::query(sql)
+                .bind(aruns)
+                .execute(c)
+                .await
+                .map(|r| r.rows_affected())
+        })
+        .await
+        .unwrap()
+    };
+
+    let err = add_draft(w.gita).await.unwrap_err();
+    assert_eq!(
+        sqlstate(&err).as_deref(),
+        Some("42501"),
+        "a guest's draft: {err}"
+    );
+    let err = add_brief(w.gita).await.unwrap_err();
+    assert_eq!(
+        sqlstate(&err).as_deref(),
+        Some("42501"),
+        "a guest's brief: {err}"
+    );
+    let seen: i64 = count_with(&w, w.gita, aruns).await;
+    assert!(seen > 0, "she reads the draft's items");
+    assert_eq!(
+        items(
+            w.gita,
+            "update app.version_items set position = position where version_id = $1"
+        )
+        .await,
+        0,
+        "a guest changes no item of a draft she has no work on"
+    );
+    assert_eq!(
+        items(
+            w.gita,
+            "delete from app.version_items where version_id = $1"
+        )
+        .await,
+        0,
+        "a guest removes no item of a draft she has no work on"
+    );
+    assert_eq!(count_with(&w, w.gita, aruns).await, seen, "nothing changed");
+
+    // A full member passes the same row rules.
+    match add_draft(w.omar).await {
+        Ok(n) => assert_eq!(n, 1),
+        Err(e) => assert_ne!(sqlstate(&e).as_deref(), Some("42501"), "{e}"),
+    }
+    assert_eq!(add_brief(w.omar).await.unwrap(), 1, "a full member's brief");
+}
+
+async fn count_with(w: &Round2, who: UserId, version: Uuid) -> i64 {
+    with_user(&w.db.app, who, async |c| {
+        sqlx::query_scalar("select count(*) from app.version_items where version_id = $1")
+            .bind(version)
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap()
+}
+
+/// Round 6 (6.1, owner B16): only the project's Lead takes a colleague off it, also when the
+/// colleague's last assignment goes. Omar (an artist assigned to Arun's project, who may assign
+/// its tasks) is not its Lead: `app.release_or_keep_unassigned` releases nobody else for him, and
+/// a direct write cannot end another's membership; he may still release himself. Arun (its
+/// creator) and Lena (a Lead Artist) lead it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_the_lead_releases_a_colleague_when_their_last_assignment_goes(pool: PgPool) {
+    let w = round2(pool).await;
+    let artist: Uuid = sqlx::query_scalar(
+        "select id from app.roles where studio_id = $1 and builtin_key = 'artist'",
+    )
+    .bind(w.s.id.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    let carl =
+        w.s.staff(
+            "Carl Colleague",
+            "carl@xperie.nz",
+            domain::ids::RoleId(artist),
+        )
+        .await
+        .unwrap();
+    w.s.assign(w.p, carl).await.unwrap();
+    let leads = async |who: UserId| -> bool {
+        with_user(&w.db.app, who, async |c| {
+            sqlx::query_scalar("select app.current_user_leads_project($1)")
+                .bind(w.p.as_uuid())
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    assert!(leads(w.arun).await, "the creator");
+    assert!(leads(w.lena).await, "a Lead Artist");
+    assert!(!leads(w.omar).await, "an assigned artist");
+    assert!(!leads(w.gita).await, "a guest");
+
+    let release = async |who: UserId, people: Vec<Uuid>| -> Vec<(Uuid, bool)> {
+        with_user(&w.db.app, who, async |c| {
+            sqlx::query_as("select person, kept from app.release_or_keep_unassigned($1, $2, now())")
+                .bind(w.p.as_uuid())
+                .bind(people)
+                .fetch_all(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    let active = async |user: UserId| -> bool {
+        sqlx::query_scalar(
+            "select exists (select 1 from app.project_members \
+                            where project_id = $1 and user_id = $2 and status = 'active')",
+        )
+        .bind(w.p.as_uuid())
+        .bind(user.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+    };
+
+    // Omar releases nobody else, through the definer or by a direct write.
+    assert!(release(w.omar, vec![carl.as_uuid()]).await.is_empty());
+    assert!(active(carl).await, "Carl stays");
+    let err = with_user(&w.db.app, w.omar, async |c| {
+        sqlx::query(
+            "update app.project_members set status = 'removed' \
+             where project_id = $1 and user_id = $2",
+        )
+        .bind(w.p.as_uuid())
+        .bind(carl.as_uuid())
+        .execute(c)
+        .await
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(sqlstate(&err).as_deref(), Some("42501"), "{err}");
+    assert!(active(carl).await, "Carl still stays");
+
+    // He may release himself, and the Lead may release Carl.
+    assert_eq!(
+        release(w.omar, vec![w.omar.as_uuid(), carl.as_uuid()]).await,
+        vec![(w.omar.as_uuid(), false)]
+    );
+    assert!(!active(w.omar).await, "Omar released himself");
+    assert_eq!(
+        release(w.arun, vec![carl.as_uuid()]).await,
+        vec![(carl.as_uuid(), false)]
+    );
+    assert!(!active(carl).await, "the creator released Carl");
 }
