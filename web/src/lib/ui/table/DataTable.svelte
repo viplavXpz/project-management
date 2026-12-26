@@ -1024,14 +1024,32 @@
 	   3, ui no. 4: two-line headings read as "Job / title"). Where a heading is tight
 	   (\`data-tight\`, above) its small menu leaves the line: the label stays whole, and the menu
 	   comes over the label's end on hover, on focus or while it is open (round 4, ui no. 1). Never
-	   half a chevron. Where there is room the menu shows as always. */
+	   half a chevron. Where there is room the menu shows as always.
+	   It comes over the heading's end padding, where the resize grip is, not over the label: there
+	   it hid the label's last words and took the press meant to sort (round 5, ux 4). The grip of
+	   such a heading narrows to the 8 px at the column's edge and lies over the menu, so both can
+	   still be pressed (the menu also has Wider and Narrower). A finger has no hover: the menu is
+	   not drawn, so it never takes the tap on the label. */
 	.headrow :global(.head[data-tight] > .menu-btn) {
 		position: absolute;
-		inset-inline-end: 24px;
+		inset-inline-end: 0;
 		top: 50%;
+		z-index: 1;
 		transform: translateY(-50%);
 		opacity: 0;
 		background: var(--bg);
+	}
+	.headrow :global(.head[data-tight] > .grip) {
+		z-index: 2;
+		width: 8px;
+	}
+	.headrow :global(.head[data-tight] > .grip::after) {
+		inset-inline-end: 3px;
+	}
+	@media (hover: none) {
+		.headrow :global(.head[data-tight] > .menu-btn) {
+			pointer-events: none;
+		}
 	}
 	.headrow :global(.head[data-tight]:is(:hover, :focus-within) > .menu-btn),
 	.headrow :global(.head[data-tight] > .menu-btn[data-state='open']) {

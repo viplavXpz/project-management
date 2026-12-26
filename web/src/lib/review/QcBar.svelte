@@ -210,4 +210,34 @@
 	.look {
 		color: var(--text-strong);
 	}
+	/* While this box stands in the room's comment column (the room has no "Add a general comment"
+	   then), the column's ⋯ needs no line of its own: it sits at the right of the first heading,
+	   "What the client asked for" (round 5, 7.9 / ui S1). Only when that heading comes first. */
+	:global(aside:has(> [data-testid='qc-bar']) [data-comments-scroll] > .head:not(:has(p, .add-general, .btn.text)):has(+ [data-testid='addresses-picker'])) {
+		position: absolute;
+		top: 0;
+		right: 0;
+		z-index: 2;
+		min-height: var(--hit);
+		padding: 0 var(--space-2);
+	}
+	:global(aside:has(> [data-testid='qc-bar']) [data-comments-scroll] > .head:not(:has(p, .add-general, .btn.text)) + [data-testid='addresses-picker'] h3) {
+		display: flex;
+		align-items: center;
+		min-height: var(--hit);
+		padding-inline-end: calc(var(--hit) + var(--space-3));
+	}
+	/* On a phone the box takes room from the column above it, whose list shrank to one ask and then
+	   to none as the box opened (round 5, 7.1 / ui B1). While the box is there the column scrolls as
+	   a whole instead: the asks keep their height, and the box follows them. */
+	@media (max-width: 767px) {
+		:global(aside:has(> [data-testid='qc-bar'])) {
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+		:global(aside:has(> [data-testid='qc-bar']) > [data-comments-scroll]) {
+			flex: none;
+			overflow: visible;
+		}
+	}
 </style>

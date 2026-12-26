@@ -162,15 +162,16 @@
 				{:else if client && comment.assignee}
 					<p data-testid="assignee-line">{isMine ? 'Yours' : comment.assignee.name}</p>
 				{/if}
+				<!-- Sized to its words, beside the picker (round 5, ui S7: it took the card's width). -->
+				{#if mayPass && !comment.done}
+					<button type="button" class="btn quiet small" data-testid="pass-on" onclick={() => ((passFrom = assigneeId ?? ''), (passOpen = true))}>Pass on…<span class="sr-only"> {what}</span></button>
+				{/if}
 				{#if menu.length > 0}<OverflowMenu label="Work on {what}" items={menu} testid="work-menu" />{/if}
 			</div>
 			{#if movedTo}
 				<p role="status" data-testid="moved-away">{firstName(movedTo)} has this now</p>
 			{/if}
 			{#if handedOver}<p data-testid="handed-over">{handedOverLine(handedOver)}</p>{/if}
-			{#if mayPass && !comment.done}
-				<button type="button" class="btn quiet small who" data-testid="pass-on" onclick={() => ((passFrom = assigneeId ?? ''), (passOpen = true))}>Pass on…<span class="sr-only"> {what}</span></button>
-			{/if}
 			{#if isMine && mayAct && workable}
 				<div class="steps" role="group" aria-label="State of {what}" data-testid="work-strip">
 					{#each STEPS as [key, word] (key)}
@@ -234,6 +235,7 @@
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}

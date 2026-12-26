@@ -239,3 +239,59 @@ test('the_words_of_a_checker_stay_when_somebody_else_is_asked_also_after_a_reloa
 	}
 	await check.ctx.close();
 });
+
+test('on_a_phone_the_asks_keep_their_height_when_the_check_box_opens', async ({ page, browser }) => {
+	await openRoom(page);
+	const who = await ask(page);
+	const check = await windowOf(browser, fx.emails[who.name]);
+	await check.page.setViewportSize({ width: 390, height: 844 });
+	await openRoom(check.page);
+	const asks = check.page.getByTestId('addresses-picker').locator('li');
+	await expect(asks.first()).toBeVisible();
+	const count = await asks.count();
+	expect(count).toBeGreaterThan(0);
+	const heights = () => asks.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+	const atRest = await heights();
+	// Round 5, 7.1: the box opens, then Needs work with nothing written adds its line.
+	await check.page.getByTestId('qc-write').click();
+	await expect(check.page.getByTestId('qc-text')).toBeFocused();
+	await check.page.getByTestId('qc-needs').click();
+	await expect(check.page.getByText('Write what needs work first, then press Needs work.')).toBeVisible();
+	// Every ask keeps its height, and the list is not clipped inside a smaller box of its own: the
+	// column scrolls as a whole.
+	expect(await heights()).toEqual(atRest);
+	const clipped = await check.page.locator('[data-comments-scroll]').evaluate((el) => el.scrollHeight - el.clientHeight);
+	expect(clipped).toBeLessThanOrEqual(1);
+	for (let i = 0; i < count; i++) {
+		await asks.nth(i).scrollIntoViewIfNeeded();
+		await expect(asks.nth(i)).toBeInViewport({ ratio: 1 });
+	}
+	// The fixed bar holds only Pass and Needs work.
+	const bar = check.page.getByTestId('qc-actions');
+	await expect(bar.getByRole('button')).toHaveCount(2);
+	await expect(bar.getByRole('button', { name: 'Pass' })).toBeVisible();
+	await expect(bar.getByRole('button', { name: 'Needs work' })).toBeVisible();
+	await check.ctx.close();
+});
+
+test('a_checker_sees_their_open_check_in_now', async ({ page, browser }) => {
+	await openRoom(page);
+	const who = await ask(page);
+	const check = await windowOf(browser, fx.emails[who.name]);
+	await check.page.goto(`/projects/${fx.project}`);
+	await check.page.locator('html[data-hydrated]').waitFor();
+	// Round 5, 7.5: the row names the milestone and the draft, and leads to the room.
+	const row = check.page.getByTestId('now-check');
+	await expect(row).toHaveCount(1);
+	await expect(row.getByRole('link', { name: /^Check .+, Draft \d+$/ }).first()).toHaveAttribute('href', new RegExp(`/versions/${draft}`));
+	await expect(check.page.getByTestId('now')).not.toContainText('Nothing for you');
+	await row.getByTestId('now-check-open').click();
+	await expect(check.page).toHaveURL(new RegExp(`/versions/${draft}`));
+	await check.page.locator('html[data-hydrated]').waitFor();
+	await check.page.getByTestId('qc-pass').click();
+	await expect(check.page.getByText(/has been told/)).toBeVisible();
+	await check.page.goto(`/projects/${fx.project}`);
+	await check.page.locator('html[data-hydrated]').waitFor();
+	await expect(check.page.getByTestId('now-check')).toHaveCount(0);
+	await check.ctx.close();
+});

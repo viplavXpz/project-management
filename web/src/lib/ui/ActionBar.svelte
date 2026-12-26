@@ -51,8 +51,12 @@
 <div class="bar" class:hidden={keyboard} role="group" aria-label={label} data-bottom-bar data-testid={testid} bind:offsetHeight={height}>
 	{#if note}<p>{note}</p>{/if}
 	<div class="buttons">
-		{#if main}<ActionButton action={main} />{/if}
-		{#if second}<ActionButton action={second} look="quiet" />{/if}
+		<!-- The buttons may take two rows in a narrow column; "..." stays beside them, never alone on a
+		     row of its own (round 5, 7.7: it fell under "Send for QC" and "Share with client" at 1366). -->
+		{#if main || second}<div class="group">
+			{#if main}<ActionButton action={main} />{/if}
+			{#if second}<ActionButton action={second} look="quiet" />{/if}
+		</div>{/if}
 		{#if menu?.length}<OverflowMenu label="More for {label}" items={menu} />{/if}
 	</div>
 </div>
@@ -84,6 +88,13 @@
 	}
 	.buttons {
 		display: flex;
+		align-items: flex-end;
+		gap: var(--space-2);
+	}
+	.group {
+		display: flex;
+		flex: 1 1 auto;
+		min-width: 0;
 		/* Two long labels (D7's "Send for changes (uses a round)" beside "Approve with these notes
 		   (no new round)") take two lines in a narrow column rather than run out of it. */
 		flex-wrap: wrap;
@@ -93,7 +104,7 @@
 	/* The column is narrow: its buttons share the width. A label stays on one line while it fits
 	   on a line of its own; one longer than the column (D7's "Approve with these notes (no new
 	   round)" at 768) breaks inside its button rather than run off the column. */
-	.buttons > :global(.btn:not(.icon)) {
+	.group > :global(.btn:not(.icon)) {
 		flex: 1 1 auto;
 		min-width: 0;
 		text-align: center;
@@ -121,7 +132,7 @@
 			overflow: hidden;
 		}
 		/* 12rem each: two never share a row at 390, so neither label breaks; "..." sits beside the last. */
-		.buttons > :global(.btn:not(.icon)) {
+		.group > :global(.btn:not(.icon)) {
 			flex: 1 1 12rem;
 			padding: 0 var(--space-3);
 		}

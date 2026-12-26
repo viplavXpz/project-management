@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import Icon from './Icon.svelte';
 	import { CHECK, CLOSE, INFO } from './icons';
@@ -100,6 +101,41 @@
 		opening = null;
 	});
 
+	// Where the focus was before it came into a toast (round 5, ux 3): Dismiss and Undo take the
+	// toast, and the button with it, away, so the focus goes back there (or to the page's main
+	// content when that is gone) instead of falling to the page's body.
+	const cameFrom = new Map<number, HTMLElement>();
+	function entered(id: number, event: FocusEvent) {
+		hold(id);
+		const from = event.relatedTarget;
+		const box = event.currentTarget as HTMLElement;
+		if (from instanceof HTMLElement && !box.contains(from) && !cameFrom.has(id)) cameFrom.set(id, from);
+	}
+	function giveFocusBack(id: number) {
+		const from = cameFrom.get(id);
+		cameFrom.delete(id);
+		// Only when the focus is still in the toast (or fell to the body with it).
+		const now = document.activeElement;
+		if (now && now !== document.body && !stack?.contains(now)) return;
+		void tick().then(() => {
+			const back = from?.isConnected && !from.closest('[inert]') ? from : document.getElementById('main');
+			back?.focus({ preventScroll: true });
+		});
+	}
+	function dismissHere(id: number) {
+		giveFocusBack(id);
+		dismiss(id);
+	}
+	function undoHere(id: number) {
+		giveFocusBack(id);
+		undoToast(id);
+	}
+	$effect(() => {
+		// A toast that went by itself forgets where the focus came from.
+		const ids = new Set(toasts.map((t) => t.id));
+		for (const id of [...cameFrom.keys()]) if (!ids.has(id)) cameFrom.delete(id);
+	});
+
 	function keys(event: KeyboardEvent) {
 		if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
 		// In a text field Ctrl+Z is the field's own.
@@ -122,7 +158,7 @@
 			data-testid={t ? 'toast' : undefined}
 			onpointerenter={() => t && hold(t.id)}
 			onpointerleave={() => t && release(t.id)}
-			onfocusin={() => t && hold(t.id)}
+			onfocusin={(e) => t && entered(t.id, e)}
 			onfocusout={() => t && release(t.id)}
 		>
 			{#if t}<span class="mark"><Icon path={t.tone === 'ok' ? CHECK : INFO} size={18} /></span>{/if}
@@ -131,10 +167,10 @@
 				<a class="btn text" href={t.link.href} onclick={() => followed(t)} data-testid="toast-link">{t.link.label}</a>
 			{/if}
 			{#if t?.undo}
-				<button type="button" class="btn text" onclick={() => undoToast(t.id)}>Undo</button>
+				<button type="button" class="btn text" onclick={() => undoHere(t.id)}>Undo</button>
 			{/if}
 			{#if t?.sticky}
-				<button type="button" class="btn icon" aria-label="Dismiss" onclick={() => dismiss(t.id)}><Icon path={CLOSE} size={18} /></button>
+				<button type="button" class="btn icon" aria-label="Dismiss" onclick={() => dismissHere(t.id)}><Icon path={CLOSE} size={18} /></button>
 			{/if}
 		</div>
 	{/each}

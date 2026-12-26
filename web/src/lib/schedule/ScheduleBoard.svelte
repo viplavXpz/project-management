@@ -25,7 +25,7 @@
 	import { buildLayout, clashesOf, freePeople, orderRows, takers, type BarModel, type Clash, type Who } from '$lib/schedule/layout';
 	import { DAY_WIDTH, ZOOMS, ZOOM_LABEL, type ProjectInfo, type ScheduleView, type ViewMode, type Zoom } from '$lib/schedule/types';
 	import { ScheduleWindow } from '$lib/schedule/window.svelte';
-	import { scheduleTwinNames } from '$lib/studio/twins';
+	import { loadProjectStarts, scheduleTwinNames } from '$lib/studio/twins';
 
 	/**
 	 * The schedule page's body, drawn once the first window has arrived (the route streams it, so
@@ -52,9 +52,20 @@
 
 	// Two projects with one name are told apart on every bar, card and row of this page (round 3,
 	// ui 11), worked out from the projects on the schedule itself, so a twin the viewer is not on
-	// counts too (round 4, stu 5).
+	// counts too (round 4, stu 5). By the day it was started (from the viewer's project list, as the
+	// Projects list says it) or its code, so the names stay put as the board scrolls (round 5, stu 3).
+	let starts = $state<Record<string, string>>({});
+	$effect(() => {
+		let gone = false;
+		void loadProjectStarts().then((s) => {
+			if (!gone) starts = s;
+		});
+		return () => {
+			gone = true;
+		};
+	});
 	function withTwins(view: ScheduleView): ScheduleView {
-		const named = scheduleTwinNames(view.projects, [...view.milestones, ...view.tasks], view.today);
+		const named = scheduleTwinNames(view.projects, starts, view.today);
 		if (Object.keys(named).length === 0) return view;
 		return { ...view, projects: view.projects.map((p) => (named[p.id] ? { ...p, name: named[p.id] } : p)) };
 	}
@@ -383,8 +394,8 @@
 		{#if !listForced}
 			<div class="timeline-only">
 				{#if trayCount > 0}
-					<p class="tray-line" class:drop={drag.target?.kind === 'tray' && !trayOpen} data-tray-drop={trayOpen ? undefined : ''} data-testid="tray-line">
-						<span class="tray-count">Unassigned: {trayCount}</span>
+					<p class="fold-line tray-line" class:drop={drag.target?.kind === 'tray' && !trayOpen} data-tray-drop={trayOpen ? undefined : ''} data-testid="tray-line">
+						<span class="fold-name">Unassigned: {trayCount}</span>
 						<span aria-hidden="true">·</span>
 						<button type="button" class="btn text" aria-expanded={trayOpen} aria-controls="schedule-tray" aria-label="{trayOpen ? 'Hide' : 'Show'} the {trayCount} unassigned {trayCount === 1 ? 'job' : 'jobs'}" onclick={() => (trayOpen = !trayOpen)} data-testid="tray-toggle"
 							>{trayOpen ? 'Hide' : 'Show'}</button
@@ -422,9 +433,14 @@
 					saving={flow.saving}
 				/>
 				{#if idleCount > 0 && idleCount < layout.rows.length}
-					<button type="button" class="btn text idle" aria-expanded={showIdle} onclick={() => (showIdle = !showIdle)} data-testid="idle-toggle"
-						>{showIdle ? `Fold the ${idleCount} with nothing planned` : `${idleCount} with nothing planned: show`}</button
-					>
+					<!-- Drawn as the Unassigned fold is: "<what> · Show", in label size (round 5, ui S3). -->
+					<p class="fold-line idle" data-testid="idle-line">
+						<span class="fold-name">{idleCount} with nothing planned</span>
+						<span aria-hidden="true">·</span>
+						<button type="button" class="btn text" aria-expanded={showIdle} aria-label="{showIdle ? 'Hide' : 'Show'} the {idleCount} with nothing planned" onclick={() => (showIdle = !showIdle)} data-testid="idle-toggle"
+							>{showIdle ? 'Hide' : 'Show'}</button
+						>
+					</p>
 				{/if}
 			</div>
 		{/if}
@@ -509,8 +525,8 @@
 	.clash .brief {
 		display: none;
 	}
-	.idle {
-		margin-top: var(--space-2);
+	.fold-line.idle {
+		margin: var(--space-2) 0 0;
 	}
 	/* A filter is on: a dot on the phone's "Filters". In a Windows contrast theme the dot keeps a
 	   system colour (a background is dropped there, round 4, ux 4). */
@@ -526,8 +542,9 @@
 			forced-color-adjust: none;
 		}
 	}
-	/* The folded Unassigned tray: one line above the timeline (round 4, ui 9). */
-	.tray-line {
+	/* The two folds: the Unassigned tray, one line above the timeline (round 4, ui 9), and the people
+	   with nothing planned, under it. Each reads "<what> · Show" in label size (round 5, ui S3). */
+	.fold-line {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
@@ -535,9 +552,12 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
-	.tray-line .tray-count {
+	.fold-line .fold-name {
 		color: var(--text-strong);
 		font-weight: 600;
+	}
+	.fold-line .btn.text {
+		font: var(--t-label);
 	}
 	.tray-line.drop {
 		outline: 2px solid var(--focus);
