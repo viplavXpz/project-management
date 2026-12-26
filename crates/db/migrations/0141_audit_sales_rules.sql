@@ -18,6 +18,14 @@
 -- and `sales_rep_results` do: a re-save at MS or DC (a Book press on a lead at MS, a new DC date
 -- in the table) is no second meeting or discovery call. Locks are waited for at most 3 s, so a
 -- slow reader cannot stall the site behind this migration. Re-runnable.
+--
+-- Round 5:
+-- - B17 (the owner, 26 Dec): booking a lead already at DC still sets MS, but a lead that already
+--   reached DC counts no new "meeting booked", and setting it back to DC no second "discovery
+--   call" (`app.sales_reached_dc`, used by the numbers below and the board).
+-- - sdr #2: "With the Call button" counts what it says: calls through the portal's calling
+--   (`browser`), and "Call from my phone" presses, which save their press key (`client_key`,
+--   0093). Log outcome and a status set by hand save none, so they stay "Logged by hand".
 
 set local lock_timeout = '3s';
 
@@ -43,8 +51,29 @@ update app.sales_timeline t
    and not (t.data ? 'bulk');
 
 ------------------------------------------------------------------------------------------
--- 3. The numbers (only `and c.counted`, the `bulk` / `undo_of` lines and, round 4, a status
--- entry's `from` / `to` check are new)
+-- 2b. Round 5 (B17): had the lead reached DC before `p_before`? A move to DC on its history (a
+-- status or a call entry, not a re-save at DC, a bulk change or an Undo; an outcome undone on
+-- its own is deleted). A move to MS or DC after that is no new meeting or discovery call.
+-- Plain SQL with no settings, so the planner inlines it; the (person_id, at) index serves it.
+------------------------------------------------------------------------------------------
+create or replace function app.sales_reached_dc(p_person uuid, p_before timestamptz)
+returns boolean
+language sql stable
+as $$
+    select exists (
+        select 1 from app.sales_timeline e
+        where e.person_id = p_person and e.at < p_before
+          and e.kind in ('status', 'call')
+          and e.data ->> 'to' = 'DC'
+          and (e.data ->> 'from') is distinct from 'DC'
+          and not (e.data ?| array['bulk', 'undo_of']))
+$$;
+revoke all on function app.sales_reached_dc(uuid, timestamptz) from public;
+grant execute on function app.sales_reached_dc(uuid, timestamptz) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 3. The numbers (only `and c.counted`, the `bulk` / `undo_of` lines, round 4's check of a
+-- status entry's `from` / `to` and round 5's `app.sales_reached_dc` lines are new)
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
                                        p_market text)
@@ -118,6 +147,8 @@ as $$
                or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
           and not (t.data ? 'rule')
           and not (t.data ?| array['bulk', 'undo_of'])
+          and not (coalesce(t.data ->> 'to', '') in ('MS', 'DC')
+                   and app.sales_reached_dc(t.person_id, t.at))
           and t.at >= ($2::date::timestamp - interval '1 day') at time zone 'UTC'
           and t.at <  ($3::date::timestamp + interval '2 days') at time zone 'UTC'
           and ($5::uuid is null or coalesce(t.actor_id, p.owner_id) = $5::uuid)
@@ -261,6 +292,8 @@ as $$
         select t.person_id, p.company_id, t.kind, t.actor_id,
                case when t.kind in ('status', 'call')
                          and (t.data ->> 'from') is distinct from (t.data ->> 'to')
+                         and not (coalesce(t.data ->> 'to', '') in ('MS', 'DC')
+                                  and app.sales_reached_dc(t.person_id, t.at))
                     then t.data ->> 'to' end as reached,
                (p.sdr_id = p_rep or p.owner_id = p_rep) as theirs
         from z
@@ -283,8 +316,9 @@ as $$
 $$;
 
 ------------------------------------------------------------------------------------------
--- 4. A rep's outgoing calls through the portal on their dates p_from..p_to (D11). The rest of
--- My numbers' calls were logged by hand.
+-- 4. A rep's outgoing calls started with the Call button on their dates p_from..p_to (D11):
+-- through the portal's calling, or "Call from my phone" (a press key; round 5, sdr #2). The rest
+-- of My numbers' calls were logged by hand (Log outcome, a status set by hand).
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_rep_portal_calls(p_studio uuid, p_rep uuid, p_from date, p_to date)
 returns bigint
@@ -297,7 +331,8 @@ as $$
     cross join app.sales_calls c
     where app.sales_rep_numbers_allowed(p_studio, p_rep)
       and c.studio_id = p_studio and c.rep_id = p_rep and c.direction = 'out'
-      and c.source = 'browser' and c.counted
+      and (c.source = 'browser' or (c.source = 'phone' and c.client_key is not null))
+      and c.counted
       and c.started_at >= (p_from::timestamp - interval '1 day') at time zone 'UTC'
       and c.started_at <  (p_to::timestamp + interval '2 days') at time zone 'UTC'
       and (c.started_at at time zone z.tz)::date between p_from and p_to

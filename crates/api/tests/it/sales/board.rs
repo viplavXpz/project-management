@@ -314,6 +314,25 @@ async fn the_board_alerts_on_fresh_leads_parked_leads_and_the_number(pool: PgPoo
         .execute(&mut *c)
         .await
         .unwrap();
+    // A closed lead that kept its park mark is not waiting for review, as the Parked list
+    // leaves it out (data #3, round 5).
+    let closed = fx::person_alone(
+        &mut c,
+        w.studio,
+        Some(w.rep_a),
+        "Parked then closed",
+        "NR",
+        Some("+919800000201"),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.sales_people set parked_at = '2026-11-28T00:00:00Z', lane = 'closed' where id = $1",
+    )
+    .bind(closed.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
     sqlx::query(
         "insert into app.sales_settings (studio_id, key, value) values ($1, 'chat.number_health', '{\"rating\":\"RED\"}')",
     )

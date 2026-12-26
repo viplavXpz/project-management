@@ -61,15 +61,16 @@ pub struct CallTotals {
     pub timed: i64,
     /// Different people called, answered or not (D11, the owner, 23 Dec).
     pub people_called: i64,
-    /// Of `calls`, those made through the portal's own calling (a real dial on record) and those
-    /// logged by hand (a status or an outcome saved for a call made from the rep's phone). The
-    /// two always add up to `calls` ([`CallTotals::with_portal`]).
+    /// Of `calls`, those started with the Call button ("With the Call button": through the
+    /// portal's calling, or a "Call from my phone" press) and those logged by hand (Log outcome
+    /// or a status set by hand, for a call made from the rep's phone; sdr #2, round 5). The two
+    /// always add up to `calls` ([`CallTotals::with_portal`]). The field names stay as they were.
     pub via_portal: i64,
     pub by_hand: i64,
 }
 
 impl CallTotals {
-    /// The totals with `via_portal` of their calls made through the portal: the rest were
+    /// The totals with `via_portal` of their calls started with the Call button: the rest were
     /// logged by hand.
     pub fn with_portal(mut self, via_portal: i64) -> CallTotals {
         self.via_portal = via_portal.clamp(0, self.calls);

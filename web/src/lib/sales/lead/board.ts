@@ -29,7 +29,7 @@ export type BoardRepExtra = {
 	owned_companies?: number;
 	/** The sales lead, or an Admin who takes leads. */
 	is_lead?: boolean;
-	/** Of today's calls: through the portal, and logged by hand (D11, 23 Dec). */
+	/** Of today's calls: started with the Call button, and logged by hand (D11, 23 Dec). */
 	dials_via_portal_today?: number;
 	dials_by_hand_today?: number;
 	/** Leads they closed as No number found this week by taking away the last number (D13). */
@@ -38,8 +38,11 @@ export type BoardRepExtra = {
 	qualified_unanswered?: number;
 };
 
-/** Today's calls, split (D11, the owner, 23 Dec): "14 calls today: 12 logged by hand, 2 via the
- *  portal". '' before the first call, or when the server does not say. */
+/** Today's calls, split (D11, the owner, 23 Dec): "14 calls today: 12 logged by hand, 2 with the
+ *  Call button". The Call button is a press of "Call from my phone" (or the portal's calling);
+ *  logged by hand is Log outcome or a status set by hand (round 5, sdr #2). The server's field
+ *  names (`dials_via_portal_today`) stay as they were. '' before the first call, or when the
+ *  server does not say. */
 export function dialsLine(rep: { dials_today?: number } & BoardRepExtra): string {
 	const n = rep.dials_today ?? 0;
 	if (n === 0 || rep.dials_by_hand_today == null || rep.dials_via_portal_today == null) return '';

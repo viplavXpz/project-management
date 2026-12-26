@@ -52,8 +52,9 @@ pub async fn calls(
         .collect())
 }
 
-/// Of the rep's calls on their dates `from..=to`, those made through the portal's own calling
-/// (migration 0141): the rest of [`calls`] were logged by hand (D11).
+/// Of the rep's calls on their dates `from..=to`, those started with the Call button: through
+/// the portal's own calling, or a "Call from my phone" press, which saves its press key
+/// (migration 0141; sdr #2, round 5). The rest of [`calls`] were logged by hand (D11).
 pub async fn portal_calls(
     conn: &mut PgConnection,
     studio: StudioId,

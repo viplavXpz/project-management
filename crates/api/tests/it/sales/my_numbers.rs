@@ -754,3 +754,70 @@ async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
     assert_eq!(b["period"]["results"]["meetings_booked"], 1, "{b}");
     assert_eq!(b["previous"]["results"]["meetings_booked"], 0);
 }
+
+/// sdr #2 (round 5): a press of the Call button ("Call from my phone", which saves its press key)
+/// is "With the Call button"; Log outcome, with no press, is "Logged by hand". In My numbers and
+/// on the board alike; the field names stay `via_portal` / `dials_via_portal_today`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_call_button_press_is_with_the_call_button_and_log_outcome_is_by_hand(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let pressed = person_of(&h, &w, w.rep_a, "Alpha", "Anu", "FU", "+919876501251").await;
+    let logged = person_of(&h, &w, w.rep_a, "Beta", "Bela", "FU", "+919876501252").await;
+    wrap(
+        &h,
+        w.rep_a,
+        pressed,
+        json!({ "source": "phone", "connected": true,
+                "client_key": "6f1c2a3e-0000-4000-8000-000000000001",
+                "status": { "code": "CB", "follow_up_on": "2026-12-31" } }),
+    )
+    .await;
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{logged}/status"),
+        Some(json!({ "code": "CB", "follow_up_on": "2026-12-31", "log_outcome": true })),
+    )
+    .await;
+    assert!(st.is_success(), "{r}");
+    // Log outcome saved a call, with no press key.
+    let keys: Vec<Option<uuid::Uuid>> =
+        sqlx::query_scalar("select client_key from app.sales_calls where person_id = $1")
+            .bind(logged.as_uuid())
+            .fetch_all(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(keys, vec![None]);
+
+    let (st, m) = get(&h, w.rep_a, "/api/sales/numbers/rep?period=today").await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let t = &m["period"]["totals"];
+    assert_eq!(
+        (&t["calls"], &t["via_portal"], &t["by_hand"]),
+        (&json!(2), &json!(1), &json!(1)),
+        "{t}"
+    );
+    assert_eq!(
+        (&m["report"]["via_portal"], &m["report"]["by_hand"]),
+        (&json!(1), &json!(1)),
+        "{m}"
+    );
+    let (st, b) = get(&h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let r = b["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{b}"));
+    assert_eq!(
+        (
+            &r["dials_today"],
+            &r["dials_via_portal_today"],
+            &r["dials_by_hand_today"]
+        ),
+        (&json!(2), &json!(1), &json!(1)),
+        "{r}"
+    );
+}
