@@ -13,7 +13,7 @@ import { expect, test, type Locator, type Page, type Request } from '@playwright
 import { callingOn, fakeSoftphone } from './calls';
 import { pickOption } from './controls';
 import { goTo, itemName, mainNav } from './nav';
-import { reachable } from './reach';
+import { coveredBy, reachable } from './reach';
 import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -612,7 +612,7 @@ for (const size of [
 			const n = Math.min(6, await choices.count());
 			expect(n, state).toBeGreaterThanOrEqual(6);
 			// The first screen shows the first choice uncovered, without scrolling.
-			expect(await reachable(choices.first()), `${state}: choice 1 on the first screen`).toBe(true);
+			expect(await coveredBy(choices.first()), `${state}: choice 1 on the first screen`).toBe('');
 			// Every quick choice (1 to 6), scrolled to, is not under the card. Since the call card has a
 			// row of its own under the name (UI audit, 23 Dec), 1280x720 no longer shows all six on the
 			// first screen: the panel's middle scrolls, as it is meant to, and the card stays above it.

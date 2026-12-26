@@ -148,7 +148,14 @@ try {
         if ($_ -match '"level":"([a-z]+)".*?"logger":"([^"]+)"') { "$($Matches[2]) ($($Matches[1]))" } else { "(not JSON)" }
       } | Sort-Object -Unique)
     Write-Host "   Caddy's log lines for the 502s: $($kinds -join ', ')"
-    $errors = @($after | Where-Object { $_ -match '"level":"error".*"logger":"http\.log\.error' })
+    # Caddy's own error line can reach the container log a moment after the answers, and the line
+    # count above can slip (stdout and stderr are two streams), so read the whole log for it, for up
+    # to 10 s. Nothing before this case makes Caddy write an error line: the upstream answered.
+    $errors = @()
+    for ($i = 0; $i -lt 10 -and -not $errors; $i++) {
+      $errors = @(@(docker logs $a 2>&1) | ForEach-Object { "$_" } | Where-Object { $_ -match '"level":"error".*"logger":"http\.log\.error' })
+      if (-not $errors) { Start-Sleep -Seconds 1 }
+    }
     if (-not $errors) { Fail "no error-level line from Caddy's own log for the 502s (the case did not run)" }
     elseif (-not ($errors | Where-Object { $_ -match [regex]::Escape('"uri":"/api/sales/apollo/numbers/"') })) {
       Fail "Caddy's own log lost the Apollo path, or kept its token: $($errors -join ' | ')"
