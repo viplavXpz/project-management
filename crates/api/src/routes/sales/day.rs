@@ -1135,9 +1135,9 @@ async fn today(
         // "No fresh International leads left" while the hand-out finds the market empty and the
         // rep is still short of people for their target (the top-up's own count, round 7, 2.4).
         let market = db::sales::markets::rep_market(c, rep).await?;
-        let counted =
-            db::sales::day::today::counted_toward_target(c, p.studio_id, rep, &data).await?;
-        let short = domain::sales::day::topup::need(data.rep_day.target, counted) > 0;
+        let short =
+            db::sales::day::today::short_of_people(c, p.studio_id, rep, &data, filters.is_empty())
+                .await?;
         let none_left = match market {
             Some(m) if short => settings::get::<MarketEmptyKey>(c, p.studio_id)
                 .await?

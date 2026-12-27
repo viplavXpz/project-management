@@ -767,6 +767,32 @@ pub async fn counted_toward_target(
     Ok(waiting + worked.max(data.called_today))
 }
 
+/// Is `rep` short of people for the day: is [`counted_toward_target`] below the target? Today's
+/// `short`. When `data` was built without filters its own totals settle most days with no
+/// second read of the day (Today must stay fast with thousands of leads listed): the count is at
+/// least the people listed (a listed person worked today is among the worked), and at most the
+/// people listed plus the worked or called.
+pub async fn short_of_people(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    data: &TodayData,
+    unfiltered: bool,
+) -> Result<bool, sqlx::Error> {
+    let target = i64::from(data.rep_day.target);
+    let listed = data.sections.iter().map(|s| s.total).sum::<i64>() - data.no_step();
+    if unfiltered && listed >= target {
+        return Ok(false);
+    }
+    let worked = worked_since(conn, studio, rep, data.day_start).await?;
+    let done = worked.max(data.called_today);
+    if unfiltered && listed + done < target {
+        return Ok(true);
+    }
+    let waiting = listed_not_called(conn, studio, rep, data).await?;
+    Ok(waiting + done < target)
+}
+
 /// Different people `rep` called between `from` and `to`: outgoing calls only, as the team board
 /// counts them (round 7, 2.5: a lead who rang the rep is not one they called).
 pub async fn called_since(
