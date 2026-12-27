@@ -19277,7 +19277,7 @@
           },
           "other_market_ok": {
             "type": "boolean",
-            "description": "Giving leads to an SDR of the other market needs this (the confirm \"This lead is\nInternational. Give it to Simran (India)?\"); without it the answer is `409 other_market`."
+            "description": "Giving leads to an SDR of the other market needs this (the confirm \"This lead is\nInternational. Give it to Asha (India)?\"); without it the answer is `409 other_market`."
           },
           "person_ids": {
             "type": "array",
@@ -24454,7 +24454,7 @@
           },
           "other_market_ok": {
             "type": "boolean",
-            "description": "Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market\nyet, needs this (the confirm \"This lead is International. Give it to Simran (India)?\");\nwithout it the answer is `409 other_market` and nothing is added."
+            "description": "Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market\nyet, needs this (the confirm \"This lead is International. Give it to Asha (India)?\");\nwithout it the answer is `409 other_market` and nothing is added."
           },
           "owner_id": {
             "type": [
@@ -25285,6 +25285,7 @@
         "required": [
           "day",
           "dials",
+          "counted",
           "connected",
           "via_portal",
           "by_hand",
@@ -25301,13 +25302,19 @@
             "type": "integer",
             "format": "int64"
           },
+          "counted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the calls that count (call records, D11), as the calls target counts them\n(round 7, 3.2: \"5 logged · 4 counted\")."
+          },
           "day": {
             "type": "string",
             "format": "date"
           },
           "dials": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Every call logged that day: call records, and a status changed with no call record."
           },
           "people_called": {
             "type": "integer",
@@ -33510,7 +33517,7 @@
           },
           "message": {
             "type": "string",
-            "description": "\"These 3 leads are International. Give them to Simran (India)?\""
+            "description": "\"These 3 leads are International. Give them to Asha (India)?\""
           },
           "rep_market": {
             "oneOf": [
@@ -33923,7 +33930,7 @@
         "properties": {
           "other_market_ok": {
             "type": "boolean",
-            "description": "Giving them to an SDR of the other market (or one with no market yet) needs this (the\nconfirm \"This lead is International. Give it to Simran (India)?\"); without it the answer\nis `409 other_market`."
+            "description": "Giving them to an SDR of the other market (or one with no market yet) needs this (the\nconfirm \"This lead is International. Give it to Anaya (India)?\"); without it the answer\nis `409 other_market`."
           },
           "person_ids": {
             "type": "array",
@@ -38297,9 +38304,14 @@
           "from",
           "to",
           "totals",
+          "counted",
           "results"
         ],
         "properties": {
+          "counted": {
+            "type": "integer",
+            "format": "int64"
+          },
           "from": {
             "type": "string",
             "format": "date"
@@ -38312,7 +38324,8 @@
             "format": "date"
           },
           "totals": {
-            "$ref": "#/components/schemas/CallTotals"
+            "$ref": "#/components/schemas/CallTotals",
+            "description": "`totals.calls` is every call logged; `counted` the calls that count, as in\n[`DayReport::counted`]."
           }
         }
       },
@@ -43388,13 +43401,14 @@
           "time_zone",
           "sections",
           "no_next_step",
-          "done_today"
+          "done_today",
+          "short"
         ],
         "properties": {
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people the rep had a call with today (the rep's day; outgoing or incoming,\nthe same calls `done_today` lists): words only, beside the meter."
+            "description": "Different people the rep called today (the rep's day; outgoing calls only, as the team\nboard counts them, round 7, 2.5): words only, beside the meter."
           },
           "dials_today": {
             "type": "integer",
@@ -43406,7 +43420,7 @@
             "items": {
               "$ref": "#/components/schemas/DoneTodayItem"
             },
-            "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not: the calls `called_today` counts), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
+            "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
           },
           "filtered": {
             "type": [
@@ -43436,7 +43450,7 @@
               "string",
               "null"
             ],
-            "description": "\"No fresh International leads left\": the hand-out found the rep's market empty (the\nsales manager has been told). Null while there are fresh leads."
+            "description": "\"No fresh International leads left\": the hand-out found the rep's market empty (the\nsales manager has been told). Null while there are fresh leads, or while the rep is not\n`short`."
           },
           "rep_id": {
             "type": "string",
@@ -43450,6 +43464,10 @@
             "items": {
               "$ref": "#/components/schemas/TodaySection"
             }
+          },
+          "short": {
+            "type": "boolean",
+            "description": "The rep is short of people for the day (round 7, 2.4): the people still listed and not\nworked, plus the different people worked or called today, are fewer than the target. The\nsame count as the top-up's, so \"Get more leads\" shows exactly when a top-up would give\nsome. The meter (`dials_today`) counts calls."
           },
           "target": {
             "type": "integer",

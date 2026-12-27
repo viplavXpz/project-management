@@ -5612,7 +5612,7 @@ export interface components {
             company_ids?: string[];
             /**
              * @description Giving leads to an SDR of the other market needs this (the confirm "This lead is
-             *     International. Give it to Simran (India)?"); without it the answer is `409 other_market`.
+             *     International. Give it to Asha (India)?"); without it the answer is `409 other_market`.
              */
             other_market_ok?: boolean;
             person_ids?: string[];
@@ -7394,7 +7394,7 @@ export interface components {
             note?: string | null;
             /**
              * @description Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market
-             *     yet, needs this (the confirm "This lead is International. Give it to Simran (India)?");
+             *     yet, needs this (the confirm "This lead is International. Give it to Asha (India)?");
              *     without it the answer is `409 other_market` and nothing is added.
              */
             other_market_ok?: boolean;
@@ -7690,9 +7690,18 @@ export interface components {
             by_hand: number;
             /** Format: int64 */
             connected: number;
+            /**
+             * Format: int64
+             * @description Of those, the calls that count (call records, D11), as the calls target counts them
+             *     (round 7, 3.2: "5 logged · 4 counted").
+             */
+            counted: number;
             /** Format: date */
             day: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Every call logged that day: call records, and a status changed with no call record.
+             */
             dials: number;
             /** Format: int64 */
             people_called: number;
@@ -10610,7 +10619,7 @@ export interface components {
         OtherMarketView: {
             count: number;
             lead_market: components["schemas"]["Market"];
-            /** @description "These 3 leads are International. Give them to Simran (India)?" */
+            /** @description "These 3 leads are International. Give them to Asha (India)?" */
             message: string;
             rep_market?: null | components["schemas"]["Market"];
         };
@@ -10760,7 +10769,7 @@ export interface components {
         ParkedBringBackBody: {
             /**
              * @description Giving them to an SDR of the other market (or one with no market yet) needs this (the
-             *     confirm "This lead is International. Give it to Simran (India)?"); without it the answer
+             *     confirm "This lead is International. Give it to Anaya (India)?"); without it the answer
              *     is `409 other_market`.
              */
             other_market_ok?: boolean;
@@ -12238,11 +12247,17 @@ export interface components {
             today_calls: number;
         };
         RepPeriod: {
+            /** Format: int64 */
+            counted: number;
             /** Format: date */
             from: string;
             results: components["schemas"]["RepResults"];
             /** Format: date */
             to: string;
+            /**
+             * @description `totals.calls` is every call logged; `counted` the calls that count, as in
+             *     [`DayReport::counted`].
+             */
             totals: components["schemas"]["CallTotals"];
         };
         RepResults: {
@@ -14052,8 +14067,8 @@ export interface components {
         TodayResponse: {
             /**
              * Format: int64
-             * @description Different people the rep had a call with today (the rep's day; outgoing or incoming,
-             *     the same calls `done_today` lists): words only, beside the meter.
+             * @description Different people the rep called today (the rep's day; outgoing calls only, as the team
+             *     board counts them, round 7, 2.5): words only, beside the meter.
              */
             called_today: number;
             /**
@@ -14065,7 +14080,7 @@ export interface components {
             dials_today: number;
             /**
              * @description The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
-             *     up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+             *     up or not), newest first, at most 100, as they are now.
              *     People moved to another rep since are left out, so the list can be shorter than the count.
              */
             done_today: components["schemas"]["DoneTodayItem"][];
@@ -14081,13 +14096,21 @@ export interface components {
             no_next_step: number;
             /**
              * @description "No fresh International leads left": the hand-out found the rep's market empty (the
-             *     sales manager has been told). Null while there are fresh leads.
+             *     sales manager has been told). Null while there are fresh leads, or while the rep is not
+             *     `short`.
              */
             none_left?: string | null;
             /** Format: uuid */
             rep_id: string;
             rep_name: string;
             sections: components["schemas"]["TodaySection"][];
+            /**
+             * @description The rep is short of people for the day (round 7, 2.4): the people still listed and not
+             *     worked, plus the different people worked or called today, are fewer than the target. The
+             *     same count as the top-up's, so "Get more leads" shows exactly when a top-up would give
+             *     some. The meter (`dials_today`) counts calls.
+             */
+            short: boolean;
             /** Format: int32 */
             target: number;
             /**
