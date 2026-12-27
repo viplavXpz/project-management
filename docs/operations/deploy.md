@@ -659,7 +659,7 @@ step 1 is done by the release itself (check it as step 1 says).
 
 Record the date in the launch checklist's notes when done.
 
-## Release of the audit rounds (2 to 7, migrations 0140 to 0149): the operator's steps
+## Release of the audit rounds (2 to 7, migrations 0140 to 0151): the operator's steps
 
 (Planned for 25 Dec and first written then; other pages still call it "Release of 25 Dec".
 Round 7 of the audit changed the same migrations in place before any release and added 0149.)
@@ -692,6 +692,7 @@ right after the new api). In this order.
 - 0146 adds a column to `app.sales_meetings` and fills it.
 - 0147 locks `app.sales_google_connections` and `app.sales_email_messages` (a new column, an index).
 - 0148 locks `app.sales_people` (a new column).
+- 0151 locks `app.sales_lists` (a new column, `archived_at`); it rewrites no rows.
 - 0140 and 0143 only add or replace functions.
 - 0149 changes data only: it rewrites `meeting_at` and the next action (`follow_up_on` and its
   time) of open Meeting scheduled leads in `app.sales_people` and adds one `app.sales_timeline`
