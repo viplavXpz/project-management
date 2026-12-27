@@ -24,6 +24,9 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/lists", &["get"]),
     ("/api/sales/lists/order", &["put"]),
     ("/api/sales/lists/{id}", &["patch"]),
+    // The Imports page (27 Dec 2026): archive a list, and bring it back.
+    ("/api/sales/lists/{id}/archive", &["post"]),
+    ("/api/sales/lists/{id}/unarchive", &["post"]),
     // Markets (22 Dec 2026): a list's market, and its leads with it.
     ("/api/sales/lists/{id}/market", &["post"]),
 ];

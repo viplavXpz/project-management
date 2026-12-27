@@ -310,4 +310,11 @@ export const closeSafe = (f: Fetch, id: string) =>
 export const saveOrder = (f: Fetch, ids: string[]) =>
 	sendJson(f, 'PUT', '/api/sales/lists/order', { ids });
 
+export const renameList = (f: Fetch, id: string, name: string) =>
+	sendJson(f, 'PATCH', `/api/sales/lists/${id}`, { name });
+
+/** Archive a list (`true`), or bring it back to its place (`false`). */
+export const archiveList = (f: Fetch, id: string, archived: boolean) =>
+	postJson(f, `/api/sales/lists/${id}/${archived ? 'archive' : 'unarchive'}`, {});
+
 export type { Counts, ImportPreview, ImportRecount };

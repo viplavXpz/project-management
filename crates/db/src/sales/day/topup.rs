@@ -244,33 +244,47 @@ async fn mark_empty(
     Ok(())
 }
 
+/// The pool's conditions on a person `p`, whatever their market and list: no rep, in the working
+/// lane, still UNKNOWN or FU, not do-not-contact, not parked, never an unknown caller, with a
+/// valid, usable main number. The Imports page counts each list's "fresh left" with the same
+/// words (lists.rs), so the two never disagree. The pool also skips archived lists' people.
+macro_rules! fresh_lead {
+    () => {
+        "p.owner_id is null and p.lane = 'working' \
+         and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
+         and not p.unknown_caller \
+         and exists (select 1 from app.sales_phones ph \
+                     where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable)"
+    };
+}
+pub(crate) use fresh_lead;
+
 /// The unassigned pool of `market`, in sharing order: list priority, then lead date, then id.
 /// People with no rep, in the working lane, still UNKNOWN or FU, not do-not-contact, not parked,
-/// with a valid main number. Never an unknown caller: they wait in the Inbox for a rep to claim
-/// them (design §8.6, fix S3). Rows another run holds are skipped.
+/// with a valid main number ([`fresh_lead`]), on no archived list. Never an unknown caller: they
+/// wait in the Inbox for a rep to claim them (design §8.6, fix S3). Rows another run holds are
+/// skipped.
 async fn pool(
     conn: &mut PgConnection,
     studio: StudioId,
     market: Market,
     limit: i64,
 ) -> Result<Vec<PoolLead>, sqlx::Error> {
-    let rows: Vec<PoolRow> = sqlx::query_as(
+    let rows: Vec<PoolRow> = sqlx::query_as(concat!(
         "select p.id, p.company_id, coalesce(p.country, c.country)::text, \
                 s.segment, p.list_id, p.market \
          from app.sales_people p \
          left join app.companies c on c.id = p.company_id \
          left join app.company_sales s on s.company_id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
-         where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
-           and p.market = $3 \
-           and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
-           and not p.unknown_caller \
-           and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
+         where p.studio_id = $1 and p.market = $3 and ",
+        fresh_lead!(),
+        " \
+           and l.archived_at is null \
          order by coalesce(l.priority, 2147483647), p.lead_date nulls last, p.id \
          limit $2 \
          for update of p skip locked",
-    )
+    ))
     .bind(studio.as_uuid())
     .bind(limit)
     .bind(market.as_str())
@@ -307,21 +321,20 @@ async fn pool_has(
         .iter()
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    sqlx::query_scalar(
+    sqlx::query_scalar(concat!(
         "select exists (select 1 from app.sales_people p \
          left join app.companies c on c.id = p.company_id \
          left join app.company_sales s on s.company_id = p.company_id \
-         where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
-           and p.market = $2 \
-           and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
-           and not p.unknown_caller \
-           and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
+         left join app.sales_lists l on l.id = p.list_id \
+         where p.studio_id = $1 and p.market = $2 and ",
+        fresh_lead!(),
+        " \
+           and l.archived_at is null \
            and (cardinality($3::text[]) = 0 \
                 or lower(btrim(coalesce(p.country, c.country)::text)) = any($3)) \
            and (cardinality($4::text[]) = 0 or lower(btrim(s.segment)) = any($4)) \
            and (cardinality($5::uuid[]) = 0 or p.list_id = any($5)))",
-    )
+    ))
     .bind(studio.as_uuid())
     .bind(market.as_str())
     .bind(&countries)

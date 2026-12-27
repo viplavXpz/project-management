@@ -14222,7 +14222,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "Import lists in priority order, with what each holds.",
+        "summary": "Import lists in priority order, with what each holds and where the Imports page shows it.\nUsed-up and archived lists come in their places in the order too: the page sends the whole\norder back when it moves a list, so their places stay.",
         "operationId": "lists",
         "responses": {
           "200": {
@@ -14331,6 +14331,39 @@
         ]
       }
     },
+    "/api/sales/lists/{id}/archive": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Archive a list: it leaves the calling order and hands out no fresh leads. Its people stay as\nthey are (those with a rep keep being worked); its place is kept for Unarchive.",
+        "operationId": "list_archive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "List id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/lists/{id}/market": {
       "post": {
         "tags": [
@@ -14374,6 +14407,39 @@
           },
           "422": {
             "description": "choose_sdr | not_in_market"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/lists/{id}/unarchive": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Bring an archived list back to its place in the calling order (or to Used up when it has no\nfresh lead left).",
+        "operationId": "list_unarchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "List id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
           }
         },
         "security": [
@@ -30443,6 +30509,15 @@
           }
         }
       },
+      "ListSection": {
+        "type": "string",
+        "description": "Where a list shows on the Imports page (27 Dec 2026).",
+        "enum": [
+          "order",
+          "used_up",
+          "archived"
+        ]
+      },
       "ListView": {
         "type": "object",
         "required": [
@@ -30456,9 +30531,19 @@
           "meetings",
           "created_at",
           "market",
-          "other_market"
+          "other_market",
+          "fresh_left",
+          "section"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the list was archived; null while it is not."
+          },
           "called": {
             "type": "integer",
             "format": "int64"
@@ -30466,6 +30551,11 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "fresh_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads the top-up could still hand out, by the pool's own conditions (any market). Less\nthan `unassigned`, which also counts closed, do-not-contact, parked and no-number leads."
           },
           "id": {
             "type": "string",
@@ -30494,6 +30584,10 @@
           "priority": {
             "type": "integer",
             "format": "int32"
+          },
+          "section": {
+            "$ref": "#/components/schemas/ListSection",
+            "description": "Where the Imports page shows the list: in the calling order, used up (no fresh lead left,\nan empty list too) or archived. Worked out on every read."
           },
           "source": {
             "type": "string"

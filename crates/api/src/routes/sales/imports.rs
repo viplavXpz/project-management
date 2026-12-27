@@ -80,6 +80,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/lists", get(lists))
         .route("/api/sales/lists/order", put(lists_order))
         .route("/api/sales/lists/{id}", patch(list_rename))
+        .route("/api/sales/lists/{id}/archive", post(list_archive))
+        .route("/api/sales/lists/{id}/unarchive", post(list_unarchive))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -351,6 +353,26 @@ pub struct ListView {
     pub market: domain::sales::market::Market,
     /// Leads in the list of the other market.
     pub other_market: i64,
+    /// Leads the top-up could still hand out, by the pool's own conditions (any market). Less
+    /// than `unassigned`, which also counts closed, do-not-contact, parked and no-number leads.
+    pub fresh_left: i64,
+    /// Where the Imports page shows the list: in the calling order, used up (no fresh lead left,
+    /// an empty list too) or archived. Worked out on every read.
+    pub section: ListSection,
+    /// When the list was archived; null while it is not.
+    pub archived_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Where a list shows on the Imports page (27 Dec 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ListSection {
+    /// In the calling order: fresh leads are left to hand out.
+    Order,
+    /// No fresh lead left to hand out. Back in the order by itself once it has one.
+    UsedUp,
+    /// Archived: out of the order, hands out no leads.
+    Archived,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1825,7 +1847,9 @@ async fn apollo_lists(
     }))
 }
 
-/// Import lists in priority order, with what each holds.
+/// Import lists in priority order, with what each holds and where the Imports page shows it.
+/// Used-up and archived lists come in their places in the order too: the page sends the whole
+/// order back when it moves a list, so their places stay.
 #[utoipa::path(
     get, path = "/api/sales/lists", tag = "sales_imports", security(("session" = [])),
     responses((status = 200, body = ListsView), (status = 404, description = "not_found"))
@@ -1845,6 +1869,11 @@ async fn lists(
 }
 
 fn list_view(l: db_lists::ListWithCounts) -> ListView {
+    let section = match l.section() {
+        db_lists::ListSection::Order => ListSection::Order,
+        db_lists::ListSection::UsedUp => ListSection::UsedUp,
+        db_lists::ListSection::Archived => ListSection::Archived,
+    };
     ListView {
         id: l.id,
         name: l.name,
@@ -1858,6 +1887,9 @@ fn list_view(l: db_lists::ListWithCounts) -> ListView {
         market: domain::sales::market::Market::parse(&l.market)
             .unwrap_or(domain::sales::market::Market::India),
         other_market: l.other_market,
+        fresh_left: l.fresh_left,
+        section,
+        archived_at: l.archived_at,
     }
 }
 
@@ -1916,6 +1948,73 @@ async fn list_rename(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Archive a list: it leaves the calling order and hands out no fresh leads. Its people stay as
+/// they are (those with a rep keep being worked); its place is kept for Unarchive.
+#[utoipa::path(
+    post, path = "/api/sales/lists/{id}/archive", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "List id")),
+    responses((status = 204), (status = 404, description = "not_found"))
+)]
+async fn list_archive(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    set_list_archived(state, user, id, true).await
+}
+
+/// Bring an archived list back to its place in the calling order (or to Used up when it has no
+/// fresh lead left).
+#[utoipa::path(
+    post, path = "/api/sales/lists/{id}/unarchive", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "List id")),
+    responses((status = 204), (status = 404, description = "not_found"))
+)]
+async fn list_unarchive(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    set_list_archived(state, user, id, false).await
+}
+
+async fn set_list_archived(
+    state: AppState,
+    user: SalesUser,
+    id: String,
+    archived: bool,
+) -> Result<StatusCode, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let now = state.clock.now();
+    with_user(&state.db, uid, async |c| {
+        if !db_lists::set_archived(c, id, archived, now).await? {
+            return Err(ApiError::NotFound);
+        }
+        db::audit::record(
+            c,
+            db::audit::AuditEntry {
+                actor: Some(uid),
+                preview_of: user.0.preview_of,
+                action: if archived {
+                    "sales.list_archived"
+                } else {
+                    "sales.list_unarchived"
+                },
+                target_type: "sales_list",
+                target_id: Some(id),
+                data: json!({}),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -1934,7 +2033,9 @@ async fn list_rename(
         apollo_lists,
         lists,
         lists_order,
-        list_rename
+        list_rename,
+        list_archive,
+        list_unarchive
     ),
     components(schemas(
         ApolloPreviewBody,
@@ -1960,6 +2061,7 @@ async fn list_rename(
         ApolloListView,
         ApolloLists,
         ListView,
+        ListSection,
         ListsView,
         OrderBody,
         RenameBody,

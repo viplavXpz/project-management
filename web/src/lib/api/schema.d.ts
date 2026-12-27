@@ -4193,7 +4193,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Import lists in priority order, with what each holds. */
+        /**
+         * Import lists in priority order, with what each holds and where the Imports page shows it.
+         *     Used-up and archived lists come in their places in the order too: the page sends the whole
+         *     order back when it moves a list, so their places stay.
+         */
         get: operations["lists"];
         put?: never;
         post?: never;
@@ -4237,6 +4241,26 @@ export interface paths {
         patch: operations["list_rename"];
         trace?: never;
     };
+    "/api/sales/lists/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a list: it leaves the calling order and hands out no fresh leads. Its people stay as
+         *     they are (those with a rep keep being worked); its place is kept for Unarchive.
+         */
+        post: operations["list_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/lists/{id}/market": {
         parameters: {
             query?: never;
@@ -4247,6 +4271,26 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["list_market"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/lists/{id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring an archived list back to its place in the calling order (or to Used up when it has no
+         *     fresh lead left).
+         */
+        post: operations["list_unarchive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9541,11 +9585,27 @@ export interface components {
             /** @description Never called: back to the new market's fresh pool. */
             to_pool: number;
         };
+        /**
+         * @description Where a list shows on the Imports page (27 Dec 2026).
+         * @enum {string}
+         */
+        ListSection: "order" | "used_up" | "archived";
         ListView: {
+            /**
+             * Format: date-time
+             * @description When the list was archived; null while it is not.
+             */
+            archived_at?: string | null;
             /** Format: int64 */
             called: number;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description Leads the top-up could still hand out, by the pool's own conditions (any market). Less
+             *     than `unassigned`, which also counts closed, do-not-contact, parked and no-number leads.
+             */
+            fresh_left: number;
             /** Format: uuid */
             id: string;
             /** @description The list's market (22 Dec 2026): its new leads arrive in it. */
@@ -9562,6 +9622,11 @@ export interface components {
             people: number;
             /** Format: int32 */
             priority: number;
+            /**
+             * @description Where the Imports page shows the list: in the calling order, used up (no fresh lead left,
+             *     an empty list too) or archived. Worked out on every read.
+             */
+            section: components["schemas"]["ListSection"];
             source: string;
             /** Format: int64 */
             unassigned: number;
@@ -25940,6 +26005,33 @@ export interface operations {
             };
         };
     };
+    list_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description List id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_market: {
         parameters: {
             query?: never;
@@ -25972,6 +26064,33 @@ export interface operations {
             };
             /** @description choose_sdr | not_in_market */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_unarchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description List id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
