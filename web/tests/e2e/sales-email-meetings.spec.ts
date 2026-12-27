@@ -389,10 +389,16 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 		status: string;
 		meeting_at: string | null;
 		follow_up_on: string | null;
+		follow_up_action: string | null;
 	};
 	expect(after.status).toBe('MS');
 	expect(after.meeting_at).not.toBeNull();
-	expect(after.follow_up_on).toBeNull();
+	// Round 7, 1.1 (B22): the next action is the call on the lead's day after the meeting (India
+	// here), to log how it went; Tomorrow's call-back went with the CB.
+	const meetingDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(after.meeting_at!));
+	const [y, m, d] = meetingDay.split('-').map(Number);
+	expect(after.follow_up_on).toBe(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10));
+	expect(after.follow_up_action).toBe('call');
 });
 
 test('book a meeting and copy the text @integration', async ({ page, request, context }) => {
