@@ -800,7 +800,11 @@ struct RepNumbersQuery {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct DayReport {
     pub day: NaiveDate,
+    /// Every call logged that day: call records, and a status changed with no call record.
     pub dials: i64,
+    /// Of those, the calls that count (call records, D11), as the calls target counts them
+    /// (round 7, 3.2: "5 logged · 4 counted").
+    pub counted: i64,
     pub connected: i64,
     /// Of `dials`: made through the portal's calling, and logged by hand; and the different
     /// people called (D11, the owner, 23 Dec).
@@ -825,7 +829,10 @@ pub struct RepResults {
 pub struct RepPeriod {
     pub from: NaiveDate,
     pub to: NaiveDate,
+    /// `totals.calls` is every call logged; `counted` the calls that count, as in
+    /// [`DayReport::counted`].
     pub totals: CallTotals,
+    pub counted: i64,
     pub results: RepResults,
 }
 
@@ -861,11 +868,13 @@ async fn rep_period(
 ) -> Result<(RepPeriod, Vec<domain::sales::lead::mine::RepCall>), sqlx::Error> {
     let calls = db_mine::calls(c, studio, rep, from, to).await?;
     let portal = db_mine::portal_calls(c, studio, rep, from, to).await?;
+    let counted = db_mine::counted_calls(c, studio, rep, from, to).await?;
     let r = db_mine::results(c, studio, rep, from, to).await?;
     let period = RepPeriod {
         from,
         to,
         totals: call_totals(&calls).with_portal(portal),
+        counted,
         results: RepResults {
             meetings_booked: r.meetings_booked,
             discovery_done: r.discovery_done,
@@ -939,6 +948,7 @@ async fn rep_numbers(
         let report = DayReport {
             day,
             dials: totals.calls,
+            counted: db_mine::counted_calls(c, studio, rep, day, day).await?,
             connected: totals.connected,
             via_portal: totals.via_portal,
             by_hand: totals.by_hand,

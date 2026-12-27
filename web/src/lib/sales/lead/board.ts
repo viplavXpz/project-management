@@ -50,10 +50,12 @@ export function dialsLine(rep: { dials_today?: number } & BoardRepExtra): string
 }
 
 /** "12 people called": the different people behind today's calls, in words only (the meter and
- *  "18 of 50" count calls, as Today and My numbers do; round 6, 2.2). '' before the first call. */
-export function peopleLine(rep: { called_today?: number }): string {
+ *  "18 of 50" count calls, as Today and My numbers do; round 6, 2.2). '' before the first call,
+ *  and when the people are as many as the calls (round 7, 3.4: "3 of 50" beside "3 people
+ *  called" says nothing new), as Today's `peopleCalledLine`. */
+export function peopleLine(rep: { called_today?: number; dials_today?: number }): string {
 	const n = rep.called_today ?? 0;
-	if (n === 0) return '';
+	if (n === 0 || n === rep.dials_today) return '';
 	return `${n} ${n === 1 ? 'person' : 'people'} called`;
 }
 

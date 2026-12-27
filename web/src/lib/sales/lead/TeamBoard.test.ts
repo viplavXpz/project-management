@@ -229,6 +229,11 @@ describe('the Called column counts calls against the calls target (round 6, 2.2)
 		expect(peopleLine({})).toBe('');
 	});
 
+	it('says nothing of the people when they are as many as the calls (round 7, 3.4)', () => {
+		expect(peopleLine({ dials_today: 3, called_today: 3 })).toBe('');
+		expect(peopleLine({ dials_today: 4, called_today: 3 })).toBe('3 people called');
+	});
+
 	it('judges "expected by now" by the calls made, not the people', () => {
 		const flagless = { flags: [], away_today: false, expected_called_by_now: 20 };
 		expect(checkText({ ...flagless, dials_today: 30 })).toBe('On track');

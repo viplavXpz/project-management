@@ -196,13 +196,13 @@
 	.num {
 		font-variant-numeric: tabular-nums;
 	}
-	/* The four columns that judge a rep are stronger; the rest are lighter. */
+	/* The four columns that judge a rep are darker; the rest are lighter. One weight in a body row
+	   (round 7, 3.5: bold and regular figures side by side read as totals): only totals are bold. */
 	td.num {
 		color: var(--text-2);
 	}
 	td.num.key {
 		color: var(--text-strong);
-		font-weight: 600;
 	}
 	.starts {
 		margin: 0 0 var(--space-2);

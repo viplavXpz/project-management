@@ -2,7 +2,8 @@
 	/**
 	 * The calling queue as a bar across the top of the lead page (16 Dec 2026, owner's decision:
 	 * the bar, so the menu keeps its words): back to Today, "Lead 3 of 14" with a progress line and
-	 * how many are called, the whole list on demand ("All 14"), who is next, and Skip. It draws
+	 * how many are done ("2 done": rows of the queue, not calls, which Today, the board and My
+	 * numbers count; round 7, 3.2), the whole list on demand ("All 14"), who is next, and Skip. It draws
 	 * what it is given (`queue-feed.svelte.ts` reads Today), like the column it replaces.
 	 *
 	 * While the open lead's call waits for its outcome, Skip and the list step back: Save and next
@@ -38,14 +39,14 @@
 	} = $props();
 
 	const at = $derived(position(rows, current));
-	const called = $derived(rows.filter((r) => r.done).length);
+	const done = $derived(rows.filter((r) => r.done).length);
 	const gone = $derived(ready && at.index === 0);
 	const over = $derived(ready && finished(rows, current));
 	// The end while leads are held for their calling hours: who is next is only a matter of time.
 	const later = $derived(ready ? heldUntil(rows, current) : null);
 	const heldFrom = $derived(over ? later : null);
 	const busy = $derived(waiting !== null && waiting === current);
-	const progress = $derived(rows.length ? Math.round((called / rows.length) * 100) : 0);
+	const progress = $derived(rows.length ? Math.round((done / rows.length) * 100) : 0);
 	let listOpen = $state(false);
 	// While a call card stands under the lead's header (`data-call-head`), the list opens below it,
 	// so Hang up is never under the list (UI audit, 23 Dec). Measured each time it opens.
@@ -87,8 +88,8 @@
 			<span class="num count" data-testid="queue-count">{phone ? '' : 'Lead '}{at.index} of {at.total}</span>
 		{/if}
 		{#if !phone}
-			<span class="prog" role="img" aria-label="{called} of {rows.length} called"><i style:width="{progress}%"></i></span>
-			<span class="num muted">{called} called</span>
+			<span class="prog" role="img" aria-label="{done} of {rows.length} done"><i style:width="{progress}%"></i></span>
+			<span class="num muted" data-testid="queue-done">{done} done</span>
 		{/if}
 		<span class="sp"></span>
 		{#if !phone && !busy && rows.length > 0}

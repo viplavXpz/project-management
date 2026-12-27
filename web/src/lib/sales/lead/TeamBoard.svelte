@@ -170,6 +170,15 @@
 			justify-self: start;
 			margin-block: var(--space-1);
 		}
+		/* The "…" on the name's line, not floating in the middle of the card (round 7, 3.6): a box
+		   one name line high at the top, the button centred on it (it overflows into the padding). */
+		.board :global(.row.has-menu .menu) {
+			align-self: start;
+			display: flex;
+			align-items: center;
+			font: var(--t-strong);
+			height: 1lh;
+		}
 	}
 	.late:hover :global(.ui-pill) {
 		text-decoration: underline;

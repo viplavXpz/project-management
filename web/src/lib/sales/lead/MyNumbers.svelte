@@ -11,6 +11,9 @@
 
 	type RepNumbers = components['schemas']['RepNumbers'];
 	type Period = 'today' | 'week' | 'month' | 'custom';
+	/** The calls that count (round 7, 3.2), sent beside every call logged; read loosely, so an
+	 *  older server (or API types not yet regenerated) still draws the logged figure alone. */
+	type Counted = { counted?: number | null };
 
 	let {
 		numbers,
@@ -31,6 +34,14 @@
 
 	const report = $derived(numbers.report);
 	const text = $derived(reportText(report));
+	/** "5 logged · 4 counted" (round 7, 3.2: four "called today" numbers for one rep): every call
+	 *  logged (call records, and a status set by hand with no call record), and those the calls
+	 *  target counts (call records, not a miss logged again in the same half-day). */
+	function loggedLine(logged: number, counted: number | null | undefined): string {
+		return counted == null ? String(logged) : `${logged} logged · ${counted} counted`;
+	}
+	const reportCounted = $derived((numbers.report as RepNumbers['report'] & Counted).counted);
+	const periodCounted = $derived((numbers.period as RepNumbers['period'] & Counted).counted);
 	let day = $state('');
 	let range = $state({ start: '', end: '' });
 	$effect(() => {
@@ -50,7 +61,11 @@
 	const now = $derived(numbers.period.totals);
 	const results = $derived(numbers.period.results);
 	const calling = $derived([
-		{ label: 'Calls', value: String(now.calls) },
+		{
+			label: 'Calls',
+			value: loggedLine(now.calls, periodCounted),
+			help: 'Logged: every call saved, a status you set after a call from your own phone included. Counted: the calls your target counts'
+		},
 		// D11 (the owner, 23 Dec): calls logged by hand against those started with the Call button.
 		// Not "Via the portal" (round 4, ui): with the portal's calling off, "portal" read as its
 		// dialler. A press of "Call from my phone" counts as the Call button (round 5, sdr #2);
@@ -105,6 +120,9 @@
 		<DatePicker bind:value={day} label="Report day" max={numbers.today} today={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
 	</div>
 	<pre data-testid="report-text">{text}</pre>
+	{#if reportCounted != null}
+		<p class="meta" data-testid="report-counted">Calls Dialed is every call logged: {loggedLine(report.dials, reportCounted)} towards your target.</p>
+	{/if}
 	{#if report.unsaved > 0}
 		<p class="meta">{report.unsaved === 1 ? '1 call has' : `${report.unsaved} calls have`} no outcome saved yet, so {report.unsaved === 1 ? 'it is' : 'they are'} in no status line.</p>
 	{/if}

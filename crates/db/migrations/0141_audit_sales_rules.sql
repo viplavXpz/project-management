@@ -35,6 +35,15 @@
 --   do: booked, no-show, booked again is 2.
 -- - 2.2 (sdr #3): `app.sales_rep_dials`, a rep's counted calls on their dates, for My numbers'
 --   calls meter (the same calls as the board's and Today's).
+--
+-- Round 7:
+-- - 3.1 (reg #1, data #5): the "left DC" clause of `app.sales_reached_dc` takes only the lead's
+--   first sign of DC (an entry leaving DC with no move to DC of any kind before it: it came in at
+--   DC), and never an Undo. An Undo of a bulk move to DC, or a mistaken bulk move to DC put back
+--   by hand, no longer counts as "reached DC", so the lead's later booking counts its meeting.
+-- - 3.3 (sdr #8): a status taken from a file in the import review is tagged `import` (and
+--   `no_call`): team numbers, `sales_rep_results` and the board leave it out, so the importer
+--   books no meeting and makes no call by merging a file.
 
 set local lock_timeout = '3s';
 
@@ -66,6 +75,9 @@ update app.sales_timeline t
 -- Round 6 (2.1): or an entry that leaves DC, at or before `p_before` (the entry asked about
 -- included, a bulk change included): the lead was at DC then, even one that came in at DC with
 -- no move to it on its history (an import, the Twenty copy).
+-- Round 7 (3.1): only such an entry with no move to DC of any kind (a bulk one, an Undo) before
+-- it, which is the lead that came in at DC, and never an Undo: a bulk move to DC and its Undo
+-- (`from` DC, `undo_of`) are no DC reached.
 -- Plain SQL with no settings, so the planner inlines it; the (person_id, at) index serves it.
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_reached_dc(p_person uuid, p_before timestamptz)
@@ -83,15 +95,21 @@ as $$
         select 1 from app.sales_timeline e
         where e.person_id = p_person and e.at <= p_before
           and e.kind in ('status', 'call')
-          and e.data ->> 'from' = 'DC')
+          and e.data ->> 'from' = 'DC'
+          and not (e.data ? 'undo_of')
+          and not exists (
+              select 1 from app.sales_timeline b
+              where b.person_id = p_person and b.at < e.at
+                and b.kind in ('status', 'call')
+                and b.data ->> 'to' = 'DC'))
 $$;
 revoke all on function app.sales_reached_dc(uuid, timestamptz) from public;
 grant execute on function app.sales_reached_dc(uuid, timestamptz) to xp_app;
 
 ------------------------------------------------------------------------------------------
 -- 3. The numbers (only `and c.counted`, the `bulk` / `undo_of` lines, round 4's check of a
--- status entry's `from` / `to`, round 5's `app.sales_reached_dc` lines and round 6's count of
--- bookings in `sales_rep_results` are new)
+-- status entry's `from` / `to`, round 5's `app.sales_reached_dc` lines, round 6's count of
+-- bookings in `sales_rep_results` and round 7's `import` are new)
 ------------------------------------------------------------------------------------------
 create or replace function app.sales_numbers_core(p_studio uuid, p_from date, p_to date, p_by text, p_rep uuid,
                                        p_market text)
@@ -164,7 +182,7 @@ as $$
                    and (t.data ->> 'from') is distinct from (t.data ->> 'to'))
                or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
           and not (t.data ? 'rule')
-          and not (t.data ?| array['bulk', 'undo_of'])
+          and not (t.data ?| array['bulk', 'undo_of', 'import'])
           and not (coalesce(t.data ->> 'to', '') in ('MS', 'DC')
                    and app.sales_reached_dc(t.person_id, t.at))
           and t.at >= ($2::date::timestamp - interval '1 day') at time zone 'UTC'
@@ -243,7 +261,7 @@ as $$
            or (t.kind = 'call' and coalesce(t.data ->> 'lost_reason', '') <> ''))
       and coalesce(t.data ->> 'lost_reason', '') <> ''
       and not (t.data ? 'rule')
-      and not (t.data ?| array['bulk', 'undo_of'])
+      and not (t.data ?| array['bulk', 'undo_of', 'import'])
       and t.at >= ($2::date::timestamp - interval '1 day') at time zone 'UTC'
       and t.at <  ($3::date::timestamp + interval '2 days') at time zone 'UTC'
       and (t.at at time zone coalesce(z.tz, 'Asia/Kolkata'))::date between $2::date and $3::date
@@ -319,7 +337,7 @@ as $$
         join app.sales_people p on p.id = t.person_id
         where app.sales_rep_numbers_allowed(p_studio, p_rep)
           and t.studio_id = p_studio and t.kind in ('status', 'call', 'onboarded')
-          and not (t.data ?| array['bulk', 'undo_of'])
+          and not (t.data ?| array['bulk', 'undo_of', 'import'])
           and (t.actor_id = p_rep or p.sdr_id = p_rep or p.owner_id = p_rep)
           and t.at >= (p_from::timestamp - interval '1 day') at time zone 'UTC'
           and t.at <  (p_to::timestamp + interval '2 days') at time zone 'UTC'

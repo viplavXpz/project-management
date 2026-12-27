@@ -236,7 +236,7 @@ pub async fn decide(
             )
             .await
             {
-                Ok(_) => {}
+                Ok(change) => mark_imported(conn, change.timeline_id).await?,
                 Err(people::SetStatusError::Db(e)) => return Err(e.into()),
                 // A status that cannot be set leaves the person as they are.
                 Err(_) => {}
@@ -580,8 +580,23 @@ async fn take_status(
         ..Default::default()
     };
     match people::set_status_by(conn, Some(actor), SalesPersonId(person), &req, now).await {
-        Ok(_) => Ok(()),
+        Ok(change) => mark_imported(conn, change.timeline_id).await,
         Err(people::SetStatusError::Db(e)) => Err(e),
         Err(_) => Ok(()),
     }
+}
+
+/// Mark a Status history entry the import review wrote (a status taken from the file, a repeat
+/// marked RE) as no call (My numbers, `app.sales_rep_calls`) and as the file's (`import`): team
+/// numbers, My numbers' results and the board count no meeting or outcome for the person who
+/// merged the file (round 7, 3.3; sdr #8).
+async fn mark_imported(conn: &mut PgConnection, entry: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_timeline \
+         set data = data || '{\"no_call\": true, \"import\": true}'::jsonb where id = $1",
+    )
+    .bind(entry)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

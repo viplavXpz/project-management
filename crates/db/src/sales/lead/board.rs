@@ -37,7 +37,8 @@ pub struct RepCounts {
     pub dials_window: i64,
     pub answered_window: i64,
     /// Meetings booked this week, each booking once (a re-booking after a no-show counts): a lead
-    /// that already reached DC, or came in at DC, books none (B17, round 5; round 6, 2.1).
+    /// that already reached DC, or came in at DC, books none (B17, round 5; round 6, 2.1). A
+    /// status taken from a file in the import review books none either (round 7, 3.3).
     pub meetings_week: i64,
     pub late_follow_ups: i64,
     /// People they own who are not closed (their Today list is made of these).
@@ -91,7 +92,7 @@ pub async fn rep_counts(
                 and ((t.kind = 'status' and (t.data ->> 'from') is distinct from 'MS') \
                      or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC') \
                          and (t.data ->> 'from') is distinct from (t.data ->> 'to'))) \
-                and not (t.data ?| array['bulk', 'undo_of']) \
+                and not (t.data ?| array['bulk', 'undo_of', 'import']) \
                 and not app.sales_reached_dc(t.person_id, t.at) \
                 and t.at >= r.week_from and t.at < r.today_to \
                 and coalesce(t.actor_id, p.owner_id) = r.rep), \
