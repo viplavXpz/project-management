@@ -7,7 +7,9 @@
 	 * move or cancel. `version` reloads the line (a meeting was just booked). Under a booked
 	 * meeting, who was invited (the client with their address, the organizer, the colleagues) and
 	 * the reminders the lead will get; the sales manager and admins can cancel one. A booking Google
-	 * never confirmed offers Book again (the same window, at its time) and Cancel meeting.
+	 * never confirmed offers Book again (the same window, at its time) and Cancel meeting. Edit
+	 * guests (the owner, 27 Dec) changes who is invited: colleagues, extra guests and the client's
+	 * address; extra guests show by their address and stay when the meeting moves.
 	 */
 	import { page } from '$app/state';
 	import { dayAt } from '$lib/format';
@@ -24,6 +26,8 @@
 	import { NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import BookMeeting from './BookMeeting.svelte';
+	import EditGuests from './EditGuests.svelte';
+	import type { Guest } from './book-meeting';
 	import type { MeetingList } from './types';
 
 	let { personId, fromStatus = null, version = 0 }: {
@@ -42,6 +46,14 @@
 	/** Book again for a booking Google never confirmed: the window, at that booking's time. */
 	let bookAgainOpen = $state(false);
 	let again = $state({ date: '', time: '' });
+	/** Edit guests: the meeting and its guests as they are. */
+	let editOpen = $state(false);
+	let editing = $state<{ id: string; guests: Guest[] }>({ id: '', guests: [] });
+
+	function editGuests(id: string, guests: Guest[] | undefined) {
+		editing = { id, guests: guests ?? [] };
+		editOpen = true;
+	}
 
 	async function load() {
 		try {
@@ -160,6 +172,7 @@
 					{:else}
 						<div class="acts" data-testid="meeting-acts">
 							<button type="button" class="btn quiet" onclick={() => startMove(id, m.at)} data-testid="meeting-move">Move</button>
+							<button type="button" class="btn quiet" onclick={() => editGuests(id, m.guests)} data-testid="meeting-edit-guests">Edit guests</button>
 							<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
 						</div>
 					{/if}
@@ -189,6 +202,9 @@
 	</section>
 {/if}
 <BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={load} />
+{#if editing.id}
+	<EditGuests meetingId={editing.id} guests={editing.guests} {list} bind:open={editOpen} onsaved={load} />
+{/if}
 
 <style>
 	.meetings {

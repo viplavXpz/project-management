@@ -483,10 +483,14 @@ test('no email: Book asks for the client’s email, lists the guests, and saves 
 	await expect(guests).toContainText(`${p.name}, kiran@shah.example`);
 	// A colleague ticked joins the guests, by name.
 	const colleague = dialog.locator('fieldset.team label').first();
-	const colleagueName = (await colleague.textContent())?.trim() ?? '';
+	const colleagueName = (await colleague.locator('.name').textContent())?.trim() ?? '';
 	expect(colleagueName).not.toBe('');
 	await colleague.getByRole('checkbox').check();
 	await expect(guests).toContainText(colleagueName);
+	// Anyone else by address (the owner, 27 Dec): added, shown as a guest, and invited.
+	await dialog.getByTestId('meeting-guest-input').fill('CFO@Shah.example');
+	await dialog.getByTestId('meeting-guest-add').click();
+	await expect(guests).toContainText('cfo@shah.example');
 	await expect(bookButton).not.toHaveAttribute('aria-disabled', 'true');
 	await bookButton.click();
 	const done = page.getByRole('dialog', { name: 'Meeting booked' });
@@ -494,6 +498,7 @@ test('no email: Book asks for the client’s email, lists the guests, and saves 
 	await expect(invited).toContainText(`${p.name}, kiran@shah.example`);
 	await expect(invited).toContainText('you, organizer');
 	await expect(invited).toContainText(colleagueName);
+	await expect(invited).toContainText('cfo@shah.example');
 	await done.getByRole('button', { name: 'Close' }).click();
 	// The meeting line on the lead page shows who was invited; the lead keeps the address.
 	await expect(page.getByTestId('meeting-line').getByTestId('meeting-guests-line')).toContainText(`${p.name}, kiran@shah.example`);

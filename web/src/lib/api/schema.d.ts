@@ -4317,11 +4317,15 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
-         *     calendar event (and its invitations, with the agenda sent at booking) and the person's
-         *     meeting time follow; `invitation_sent` says whether Google told the guests. `409 opted_out`
-         *     when the lead asked not to be contacted or emailed (Google would email them);
-         *     `409 not_confirmed` for a booking Google never confirmed (Book again, or cancel it).
+         * `PATCH /api/sales/meetings/{id} {at?, minutes?, team_user_ids?, guests?, email?,
+         *     update_email?}`: move the caller's own meeting, or change who is invited (Edit guests, the
+         *     owner, 27 Dec), or both; the calendar event (and its invitations, with the agenda sent at
+         *     booking) and the person's meeting time follow, and Google tells every guest
+         *     (`sendUpdates=all`); `invitation_sent` says whether it did. The client stays invited; extra
+         *     guests stay unless `guests` is sent. `409 opted_out` when the lead asked not to be contacted
+         *     or emailed (Google would email them); `409 not_confirmed` for a booking Google never
+         *     confirmed (Book again, or cancel it); `409 has_email` for an `email` other than the lead's
+         *     own without `update_email`; 422 as for Book.
          */
         patch: operations["move_meeting"];
         trace?: never;
@@ -9818,10 +9822,16 @@ export interface components {
              */
             at: string;
             /**
-             * @description The client's email, when the lead has none (or it bounced): checked, saved to the lead
-             *     as an edit of its email, and invited, in the same request.
+             * @description The client's email, when the lead has none (or it bounced), or the rep's correction of the
+             *     one on file (with `update_email`): checked, saved to the lead as an edit of its email (a
+             *     history entry says so), and invited, in the same request.
              */
             email?: string | null;
+            /**
+             * @description Extra guests by address (anyone, not only the client and the team): checked, each once,
+             *     never the organizer; at most 20 (`422 invalid_guest`, `422 too_many_guests`).
+             */
+            guests?: string[];
             /**
              * @description Kept for older screens: the person is always invited (23 Dec), so only `true` is
              *     accepted; `false` is refused (422 `client_must_be_invited`).
@@ -9837,16 +9847,29 @@ export interface components {
             remarks?: string | null;
             /** @description Sales colleagues who join. */
             team_user_ids?: string[];
+            /**
+             * @description `email` replaces the lead's own address (the rep corrected it in the booking window).
+             *     Without it, an `email` that differs from the one on file is refused (`409 has_email`).
+             */
+            update_email?: boolean;
         };
         /** @description One guest of a meeting. */
         MeetingGuest: {
             email?: string | null;
             name: string;
-            /** @description `client`, `organizer` (the rep whose calendar holds it) or `team`. */
+            /**
+             * @description `client`, `organizer` (the rep whose calendar holds it), `team` (a sales colleague) or
+             *     `guest` (an extra address the rep added; its name is the address).
+             */
             role: string;
         };
         MeetingList: {
             meetings: components["schemas"]["MeetingOut"][];
+            /**
+             * @description The caller, who organizes what they book: their name, and the address the calendar is on
+             *     (their connected Google account, else their portal address).
+             */
+            organizer: components["schemas"]["MeetingTeamMember"];
             /**
              * @description The lead's address the invitation goes to; none when it is missing or bounced (the
              *     booking window then asks for it).
@@ -9867,11 +9890,22 @@ export interface components {
             /** @description Colleagues who can be invited (the sales team, without the caller). */
             team: components["schemas"]["MeetingTeamMember"][];
         };
+        /** @description Move a meeting, change who is invited, or both. A field left out keeps what the meeting has. */
         MeetingMoveBody: {
             /** Format: date-time */
             at?: string | null;
+            /**
+             * @description The client's address, corrected: invited in place of the old one and saved to the lead
+             *     (as Book's `email`; `update_email` when the lead has another address on file).
+             */
+            email?: string | null;
+            /** @description The extra guests' addresses, in place of those on it now (`[]` removes them all). */
+            guests?: string[] | null;
             /** Format: int32 */
             minutes?: number | null;
+            /** @description The sales colleagues invited, in place of those on it now. */
+            team_user_ids?: string[] | null;
+            update_email?: boolean;
         };
         MeetingOut: {
             /** Format: date-time */
@@ -9937,6 +9971,8 @@ export interface components {
         };
         /** @description A sales colleague who can join a meeting. */
         MeetingTeamMember: {
+            /** @description The address their invitation goes to (none: they cannot be invited). */
+            email?: string | null;
             /** Format: uuid */
             id: string;
             name: string;

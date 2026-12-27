@@ -58,7 +58,8 @@ describe('names and buttons on the lead page (6.10)', () => {
 	});
 	it("puts a meeting's Move and Cancel meeting together on a row of their own", () => {
 		const line = src('../sales/google/MeetingLine.svelte');
-		expect(line).toMatch(/<div class="acts" data-testid="meeting-acts">\s*<button[^\n]*data-testid="meeting-move">Move<\/button>\s*<button[^\n]*data-testid="meeting-cancel">Cancel meeting<\/button>\s*<\/div>/);
+		// Edit guests (the owner, 27 Dec) sits between them on the same row.
+		expect(line).toMatch(/<div class="acts" data-testid="meeting-acts">\s*<button[^\n]*data-testid="meeting-move">Move<\/button>\s*<button[^\n]*data-testid="meeting-edit-guests">Edit guests<\/button>\s*<button[^\n]*data-testid="meeting-cancel">Cancel meeting<\/button>\s*<\/div>/);
 		expect(line).toMatch(/\.acts \{\s*flex: 1 1 100%;/);
 	});
 });
