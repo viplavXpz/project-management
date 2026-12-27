@@ -50,8 +50,8 @@
 		try {
 			const res = await saveOrder(fetch, next);
 			if (res.ok) {
-				announce = said;
 				await invalidateAll();
+				announce = said;
 			} else message = await refusal(res);
 		} catch {
 			message = NETWORK_ERROR;
@@ -96,7 +96,8 @@
 		const items: MenuEntry[] = [];
 		if (inOrder) items.push({ label: 'Move to top', onselect: () => top(l), disabled: first || busy });
 		items.push({ label: 'Rename…', onselect: () => (renaming = l) }, { label: 'Change market…', onselect: () => (changing = l) });
-		items.push(l.section === 'archived' ? { label: 'Unarchive', onselect: () => archive(l, false) } : { label: 'Archive', onselect: () => archive(l, true) });
+		// Greyed while a move or another archive is saved: pressed then, it would do nothing.
+		items.push(l.section === 'archived' ? { label: 'Unarchive', onselect: () => archive(l, false), disabled: busy } : { label: 'Archive', onselect: () => archive(l, true), disabled: busy });
 		return items;
 	}
 </script>

@@ -176,10 +176,13 @@ test('the lists page: a new list goes on top, lists move to the top, archive and
 	await page.getByRole('menuitem', { name: 'Move to top' }).click();
 	await expect(rows.nth(0).locator('.name')).toHaveText('Cold list');
 	await expect(page.getByRole('status').filter({ hasText: 'moved to the top' })).toBeAttached();
+	// Saved: the first list's Down arrow is usable again.
+	await expect(rows.nth(0).getByTestId('list-down')).not.toHaveAttribute('aria-disabled', 'true');
 
 	// Archived: out of the order, in the folded Archived group, and back with Unarchive.
 	await page.getByRole('button', { name: 'More for Cold list' }).click();
 	await page.getByRole('menuitem', { name: 'Archive' }).click();
+	await expect(page.getByText('Cold list archived')).toBeVisible();
 	await expect(rows).toHaveCount(2);
 	const archived = page.getByTestId('lists-archived');
 	await expect(archived).toContainText('Archived');
