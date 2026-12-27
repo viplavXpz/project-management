@@ -1373,6 +1373,20 @@ async fn old_call_back_tries_follow_d11_for_calls_before_0141() {
         "/../../deploy/sql/b20-call-backs.sql"
     ))
     .unwrap();
+    // The helper's function is the migration's, character for character.
+    let migration = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/migrations/0144_audit_r2_sales_rules.sql"
+    ))
+    .unwrap();
+    let function = |sql: &str| -> String {
+        let start = sql
+            .find("create or replace function pg_temp.sales_b20_call_backs")
+            .expect("the B20 function");
+        let end = start + sql[start..].find("$$;").expect("its end") + 3;
+        sql[start..end].to_string()
+    };
+    assert_eq!(function(&helper), function(&migration), "one B20 move");
     let run = async || -> String {
         let mut c = PgConnection::connect(&url).await.unwrap();
         sqlx::raw_sql(&helper).execute(&mut c).await.unwrap();

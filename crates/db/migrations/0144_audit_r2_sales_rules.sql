@@ -27,8 +27,8 @@
 --    are all `counted`), since the last answered call or the last change of its rep, whichever is
 --    later, and at most the studio's retry limit less one, so every lead moved gets one real try
 --    before it parks. A Bring back to the same rep left no trace before this release, so it can't
---    reset them: the limit caps those. `app.sales_b20_call_backs` does it, so
---    deploy/sql/b20-call-backs.sql re-runs the same move after the api roll. Runs before part 3,
+--    reset them: the limit caps those. deploy/sql/b20-call-backs.sql re-runs the same move
+--    after the api roll. Runs before part 3,
 --    which zeroes the tries of every open lead at CB. Idempotent: a lead moved back is at NR,
 --    with that entry as its latest change.
 -- 3. Qualified leads the old rule parked (sdr #6): an open lead at a status that counts no tries
@@ -134,11 +134,12 @@ $$;
 ------------------------------------------------------------------------------------------
 -- 2b. Never-reached leads the old "Call back on…" made CB: back to No response (B20)
 ------------------------------------------------------------------------------------------
--- One function, so deploy/sql/b20-call-backs.sql runs the very same move again after the api
--- roll (and after a rollback) for what the release before writes meanwhile: `p_since` limits it
--- to CB entries written after that instant (-infinity here: every one). It returns how many
--- leads it moved. Runs as its caller (the migrator); no grant to xp_app.
-create or replace function app.sales_b20_call_backs(p_since timestamptz) returns bigint
+-- A function of this session only (pg_temp: nothing stays in the schema). deploy/sql/
+-- b20-call-backs.sql holds the very same function, character for character (a test compares
+-- them), and runs it again after the api roll (and after a rollback) for what the release before
+-- writes meanwhile: `p_since` limits it to CB entries written after that instant (-infinity
+-- here: every one). It returns how many leads it moved.
+create or replace function pg_temp.sales_b20_call_backs(p_since timestamptz) returns bigint
 language sql volatile
 set search_path = app, pg_temp
 as $$
@@ -268,9 +269,9 @@ as $$
     )
     select count(*) from entries
 $$;
-revoke all on function app.sales_b20_call_backs(timestamptz) from public;
 
-select app.sales_b20_call_backs('-infinity');
+select pg_temp.sales_b20_call_backs('-infinity');
+drop function pg_temp.sales_b20_call_backs(timestamptz);
 
 ------------------------------------------------------------------------------------------
 -- 3. Qualified leads the old rule parked
