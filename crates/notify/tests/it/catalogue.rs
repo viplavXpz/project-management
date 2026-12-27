@@ -1385,6 +1385,9 @@ async fn client_texts_carry_no_studio_data(pool: PgPool) {
         // UX review 11.1, 11.6: a client email is signed by the studio person the client sees
         // (here "Ada Admin": no contact is named), so that one name is allowed; nothing else.
         let t = &t.replace("Ada Admin", "");
+        // Links carry random tokens (unsubscribe, portal): "Ada" or "SECRET" can turn up in
+        // one by chance, so only the words around them are checked.
+        let t = &without_links(t);
         for bad in [
             "Ada",
             "Lena",
@@ -1556,4 +1559,20 @@ async fn rows_without_a_subject_are_finished_not_stuck(pool: PgPool) {
         vec![("round.not_counted".into(), "done".into())]
     );
     let _ = Recorded::call(d(11, 30), w.lead);
+}
+
+/// The text with every link (from `http` to the next space, quote or angle bracket) taken out.
+fn without_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("http") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }

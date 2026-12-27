@@ -744,9 +744,6 @@ makes a migration wait.
    Then the leads B20 will move back to No response, and the closed leads that still have tries
    (read-only; ids only, never names), and keep both:
 
-   <!-- MERGE (round 7, area 2, items 2.1 and 2.2): this list must select what 0144's part 2b
-   selects (its `found` set) once area 2's change is in; check it against the final 0144. -->
-
    ```bash
    xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - >~/b20-before.txt <<'SQL'
    select p.id
@@ -758,12 +755,19 @@ makes a migration wait.
        order by x.at desc, x.id desc limit 1) t
    where p.status = 'CB' and p.lane <> 'closed'
      and t.kind = 'call' and t.data ->> 'connected' = 'false'
-     and t.data ->> 'from' in ('UNKNOWN', 'FU', 'NR') and t.data ->> 'to' = 'CB'
+     and t.data ->> 'from' in ('UNKNOWN', 'FU', 'NR', 'NC', 'NNF') and t.data ->> 'to' = 'CB'
      and not exists (select 1 from app.sales_calls a
                      where a.person_id = p.id and a.result = 'answered' and a.started_at > t.at)
      and not exists (select 1 from app.sales_timeline x
                      where x.person_id = p.id and x.kind = 'call' and x.at > t.at
                        and x.data ->> 'connected' = 'true')
+     and p.needs_whatsapp_at is null and p.needs_email_at is null
+     and not exists (select 1 from app.sales_wa_messages w
+                     where w.person_id = p.id and w.direction = 'in' and w.at > t.at)
+     and not exists (select 1 from app.sales_timeline x
+                     where x.person_id = p.id and x.kind = 'email' and x.at > t.at
+                       and x.data ->> 'direction' = 'in'
+                       and coalesce(x.data ->> 'auto_reply', 'false') <> 'true')
    order by p.id;
    SQL
    wc -l <~/b20-before.txt                         # B20's leads: write the number down
