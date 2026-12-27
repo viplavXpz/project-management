@@ -620,6 +620,7 @@ async fn a_colleague_is_not_asked_about_access_that_does_not_end(pool: PgPool) {
             Some(ProjectScope::Assigned),
             &[
                 Cap::ProjectView,
+                Cap::PeopleViewArtistNames,
                 Cap::ScheduleViewAll,
                 Cap::ScheduleEdit,
                 Cap::MilestoneEdit,

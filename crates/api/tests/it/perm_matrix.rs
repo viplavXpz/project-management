@@ -405,6 +405,9 @@ const LEAD_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/invitations"),
     ("DELETE", "/api/projects/{id}/studio-people/{user_id}"),
     // Sharing and what the client holds.
+    ("POST", "/api/projects/{id}/versions/{vid}/share"),
+    ("DELETE", "/api/projects/{id}/versions/{vid}/share"),
+    ("GET", "/api/projects/{id}/versions/{vid}/share-check"),
     ("POST", "/api/projects/{id}/versions/{vid}/stop-uploads"),
     ("POST", "/api/projects/{id}/versions/{vid}/unshare"),
     ("POST", "/api/projects/{id}/versions/{vid}/release"),
