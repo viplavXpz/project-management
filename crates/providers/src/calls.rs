@@ -988,7 +988,7 @@ mod tests {
             exotel_name("Imogen P.", "imogen@x.example"),
             "Imogen Imogen"
         );
-        assert_eq!(exotel_name("Simran", "simran@x.nz"), "Simran Simran");
+        assert_eq!(exotel_name("Mira", "mira@x.nz"), "Mira Mira");
         assert_eq!(exotel_name("  ", "asha+calls@x.nz"), "asha asha");
         assert_eq!(exotel_name("S", "r.kumar@x.nz"), "kumar kumar");
         assert_eq!(exotel_name("S", "s@x.nz"), "Rep Rep");

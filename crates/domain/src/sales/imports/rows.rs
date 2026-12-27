@@ -614,7 +614,7 @@ mod tests {
             Some(Target::FollowUpDate),
         ]);
         let row = map_row(
-            &cells(&["A", "not-an-email", "31/02/2026", "Wow", "Simran"]),
+            &cells(&["A", "not-an-email", "31/02/2026", "Wow", "Asha"]),
             &m,
             "IN",
         );
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(row.lead_date, None);
         assert_eq!(row.status, None);
         assert_eq!(row.follow_up_date, None);
-        assert_eq!(row.assignee.as_deref(), Some("Simran"));
+        assert_eq!(row.assignee.as_deref(), Some("Asha"));
         assert_eq!(
             row.issues,
             vec!["Invalid email", "Date is not a date", "Unknown status"]

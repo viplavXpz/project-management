@@ -1157,7 +1157,7 @@ pub struct CreatePerson {
     #[serde(default)]
     pub check_company: bool,
     /// Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market
-    /// yet, needs this (the confirm "This lead is International. Give it to Simran (India)?");
+    /// yet, needs this (the confirm "This lead is International. Give it to Asha (India)?");
     /// without it the answer is `409 other_market` and nothing is added.
     #[serde(default)]
     pub other_market_ok: bool,
@@ -2538,7 +2538,7 @@ pub struct AssignBody {
     /// A sales rep, or null to return them to the unassigned pool.
     pub to: Option<Uuid>,
     /// Giving leads to an SDR of the other market needs this (the confirm "This lead is
-    /// International. Give it to Simran (India)?"); without it the answer is `409 other_market`.
+    /// International. Give it to Asha (India)?"); without it the answer is `409 other_market`.
     #[serde(default)]
     pub other_market_ok: bool,
 }

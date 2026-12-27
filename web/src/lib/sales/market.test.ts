@@ -41,18 +41,18 @@ describe('markets', () => {
 
 	it('puts the lead market SDRs first and asks before the other market', () => {
 		const reps = [
-			{ user_id: '1', name: 'Simran', market: 'india' as const },
+			{ user_id: '1', name: 'Asha', market: 'india' as const },
 			{ user_id: '2', name: 'Lata', is_lead: true },
 			{ user_id: '3', name: 'Tom', market: 'international' as const }
 		];
-		expect(repsForMarket(reps, 'international').map((r) => r.name)).toEqual(['Tom', 'Lata', 'Simran']);
-		expect(repWithMarket(reps[0])).toBe('Simran · India');
+		expect(repsForMarket(reps, 'international').map((r) => r.name)).toEqual(['Tom', 'Lata', 'Asha']);
+		expect(repWithMarket(reps[0])).toBe('Asha · India');
 		expect(repWithMarket(reps[1])).toBe('Lata');
 		expect(needsMarketConfirm(reps[0], 'international')).toBe(true);
 		expect(needsMarketConfirm(reps[2], 'international')).toBe(false);
 		expect(needsMarketConfirm(reps[1], 'international')).toBe(false);
 		expect(otherMarketQuestion(reps[0], 'international')).toBe(
-			'This lead is International. Give it to Simran (India)?'
+			'This lead is International. Give it to Asha (India)?'
 		);
 	});
 

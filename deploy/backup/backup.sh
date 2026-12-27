@@ -10,6 +10,10 @@
 #   deploy/backup/backup.sh --local-only    # dump to deploy/backup/local/ only (e.g. before an update)
 #                                           # (not reported as a backup: round 2, 6.3, below)
 #   deploy/backup/backup.sh --safety        # a local dump that deletes no other dump (restore.sh)
+#   deploy/backup/backup.sh --local-only --no-prune
+#                                           # a local dump that deletes no other dump (release.sh, when
+#                                           # it runs again after a release that stopped part way: the
+#                                           # dump taken before any data moved must survive the re-runs)
 #
 # Settings come from deploy/.env (BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID,
 # BACKUP_S3_SECRET_ACCESS_KEY, optional BACKUP_S3_PREFIX). The upload runs in a throwaway rclone
@@ -34,18 +38,26 @@ rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6
 
 local_only=false
 prune=true
-case "${1:-}" in
-"") ;;
---local-only) local_only=true ;;
---safety)
-	local_only=true
-	prune=false
-	;;
-*)
-	echo "usage: $0 [--local-only | --safety]" >&2
+for a in "$@"; do
+	case "$a" in
+	--local-only) local_only=true ;;
+	--safety)
+		local_only=true
+		prune=false
+		;;
+	--no-prune) prune=false ;;
+	*)
+		echo "usage: $0 [--local-only [--no-prune] | --safety]" >&2
+		exit 64
+		;;
+	esac
+done
+# Round 7, 7.3: --no-prune is for release.sh's local dump only; the nightly run always keeps the
+# three newest, so the server's disk cannot fill with dumps unseen.
+if ! $prune && ! $local_only; then
+	echo "usage: $0 [--local-only [--no-prune] | --safety]: --no-prune needs --local-only" >&2
 	exit 64
-	;;
-esac
+fi
 
 # shellcheck source=../lib/backup-common.sh
 . "$deploy/lib/backup-common.sh"
@@ -93,7 +105,8 @@ echo "dump ok ($(du -h "$out_dir/$file" | cut -f1))"
 dump_bytes="$(wc -c <"$out_dir/$file" | tr -d ' ')"
 
 # Keep the three newest local dumps only; a safety dump deletes nothing (the dump about to be
-# restored may well be an older one).
+# restored may well be an older one), nor does a --no-prune one (release.sh run again after a
+# release that stopped: the oldest of them may be the only dump from before the data moved).
 if $prune; then
 	ls -1t "$out_dir"/xperienz-*.dump 2>/dev/null | tail -n +4 | xargs -r rm -f
 fi

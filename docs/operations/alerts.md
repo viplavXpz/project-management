@@ -139,7 +139,7 @@ nothing for them. Tell them apart by the title. Each is sent at most once every 
 | Alert | Key | When |
 |---|---|---|
 | **Google Calendar's daily limit is reached** | `calendar_limit` | Google refused a booking with `dailyLimitExceeded`: the portal's Calendar quota for the day (the Google Cloud project's) is used up, so **no rep** can book until Google resets it |
-| **One rep hit Google Calendar's usage limits** | `calendar_limit:<rep>` | Google refused one rep's booking with `quotaExceeded`: that rep's own Google account hit Calendar's limits (often too many invitations to outside guests). Other reps can still book |
+| **A rep's Google account hit Google Calendar's limits** | `calendar_limit:<rep>` | Google refused one rep's booking with `quotaExceeded`: that rep's own Google account hit Calendar's limits (often too many invitations to outside guests). Other reps can still book |
 | **A rep's mail is not being read** (late check) | `mail_check_late:<rep>` | a connected rep's mailbox has had no successful check for over an hour (or none since Connect): their leads' replies are not reaching the portal |
 | **Some of a rep's mail could not be read** (refused mail) | `mail_refused:<rep>` | Gmail would not give the portal some messages, but their headers were read: a lead's reply among them shows in the Inbox and on the lead as "Could not be read: open Gmail" |
 | **Some of a rep's mail was skipped unread** | `mail_skipped_unread:<rep>` | Gmail would give neither a message nor its headers (or the database could not store it) for long enough that the check moved past it: **nothing** of it shows in the portal. Names the rep (a colleague) so you can ask them |

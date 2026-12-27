@@ -14,7 +14,9 @@
 #   1. refuse unless deploy/.env is accepted by compose and holds real secrets, and unless the
 #      pinned Caddy accepts deploy/Caddyfile (`caddy validate`; nothing running is touched);
 #   2. start postgres if it is not running (the first deploy on an empty server) and wait for it;
-#   3. a local database dump (deploy/backup/backup.sh --local-only);
+#   3. a local database dump (deploy/backup/backup.sh --local-only); when the last line of
+#      deploy/releases.log is `action=release-started` (a release that stopped part way, being run
+#      again) with --no-prune, so the dump taken before any data moved is never pruned by re-runs;
 #   4. pull (or build) the images;
 #   5. stop the notifier (an old one would drop the messages of events it does not know; they wait
 #      for the new one), then record `action=release-started` (with the migration mode) in deploy/releases.log, then run
@@ -24,8 +26,10 @@
 #   6. replace api, wait until healthy; put back the history rows a rollback over migration 0128 set
 #      aside (lib/delay-history.sh), if there are any; then, still right after the new api, run the
 #      data fixes again for what the old api wrote during the deploy (sql/retag-bulk-entries.sql:
-#      tag its bulk status changes; sql/confirm-meetings.sql: confirm its bookings). A failure there
-#      warns and the release goes on. Then the notifier, web, the workers, render and watchdog;
+#      tag its bulk status changes; sql/confirm-meetings.sql: confirm its bookings;
+#      sql/b20-call-backs.sql: move its never-reached Call backs back to No response;
+#      sql/meeting-scheduled.sql: 0149's Meeting scheduled clean-up for its leads). A failure
+#      there warns and the release goes on. Then the notifier, web, the workers, render and watchdog;
 #   7. recreate Caddy when the Caddyfile it runs is not deploy/Caddyfile (a single-file mount
 #      keeps the old file after `git pull`), then check https://$APP_HOST/api/health/ready through it;
 #   8. record `action=release` in deploy/releases.log, and XP_IMAGE_TAG=<tag> and
@@ -136,7 +140,15 @@ has_app="$("${compose[@]}" exec -T postgres psql -U postgres -d xperienz -qtA 	-
 if [[ "$has_app" == f ]]; then
 	say "the database is empty (first release): no pre-release dump"
 else
-	"$deploy/backup/backup.sh" --local-only
+	# Round 7, 7.3: backup.sh keeps the three newest local dumps. A release that stopped after its
+	# migration started and is run again (the log still ends `release-started`) would prune, by
+	# its third re-run, the only dump from before the data moved: keep them all until one succeeds.
+	dump_flags=(--local-only)
+	if [[ "$(field "$(last_line)" action)" == release-started ]]; then
+		say "the last release did not finish: this dump keeps every older one"
+		dump_flags+=(--no-prune)
+	fi
+	"$deploy/backup/backup.sh" "${dump_flags[@]}"
 fi
 
 if $build; then
@@ -172,7 +184,8 @@ stage="after the migration"
 # which then can show them, and before the notifier, which then sends the emails that waited.
 # Round 4, 9.2: the old api served between the migration and its replacement. What it wrote then
 # misses what this release's migrations backfilled: its bulk status changes carry no `bulk` mark
-# (0144, part 1) and its bookings no `confirmed_at` (0146). Run here, right after the new api is
+# (0144, part 1), its bookings no `confirmed_at` (0146), and its "Call back on…" still makes a
+# never-reached lead a Call back (0144, part 2b, B20). Run here, right after the new api is
 # healthy, so a later failure (a service that does not come up, the Caddy check) cannot skip them.
 # rollback.sh runs the same files. A failure warns: it does not fail a release that is serving.
 # run_backfill <task> <file in deploy/sql> <what is left undone>
@@ -189,6 +202,9 @@ run_backfill() {
 run_backfills() {
 	run_backfill retag-bulk retag-bulk-entries.sql "the bulk status changes made during the release are not tagged yet and count as calls."
 	run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during the release are not confirmed yet: their reminders stop and Move refuses them."
+	run_backfill b20-call-backs b20-call-backs.sql "the never-reached leads the old api made Call backs during the release are not back at No response yet: they never park."
+	# B22 (owner: yes): 0149's clean-up again, for the Meeting scheduled leads the old api wrote.
+	run_backfill meeting-scheduled meeting-scheduled.sql "the Meeting scheduled leads the old api changed during the release are not cleaned up yet: an old next action can keep them at the top of Priority."
 }
 
 after_api_roll() {
