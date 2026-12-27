@@ -9,8 +9,10 @@
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
-	import { EMPTY_INPUT, MISSING_TEXT, buildStatusBody, followUpChips, type StatusInput } from '../status-picker';
+	import { EMPTY_INPUT, MISSING_TEXT, bookedLine, buildStatusBody, followUpChips, meetingPrefill, saveCheck, type StatusInput } from '../status-picker';
 	import { meetingBookedPick } from '../outcome';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { untrack } from 'svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import KeepNextAction from '../KeepNextAction.svelte';
 	import NextActionFields from '../NextActionFields.svelte';
@@ -22,7 +24,7 @@
 		/** One lead (the cell): its next action is offered to keep or remove (CRM feedback, 14 Dec).
 		 *  With its booked meeting (`meeting_id`), a status that is not a meeting is refused until
 		 *  the meeting is cancelled on the meeting line (round 7, 1.6). */
-		person?: (NextFields & { meeting_id?: string | null; meeting_at?: string | null }) | null;
+		person?: (NextFields & { meeting_id?: string | null; meeting_at?: string | null; lane?: string; time_zone?: string | null }) | null;
 		/** The studio's "Waiting for" list. */
 		waitingOptions?: string[];
 		def: StatusDef;
@@ -36,7 +38,10 @@
 	} = $props();
 	const uid = $props.id();
 
-	let input = $state<StatusInput>({ ...EMPTY_INPUT });
+	// A meeting status starts from the lead's meeting time (round 7, 1.2: it started empty).
+	let input = $state<StatusInput>({ ...EMPTY_INPUT, ...(untrack(() => def.lane === 'meeting') ? meetingPrefill(untrack(() => person?.meeting_at), repZone.zone) : {}) });
+	/** Booked on the calendar: the meeting row is read-only (moved on the meeting line). */
+	const bookedAt = $derived(person?.meeting_id && person.meeting_at ? person.meeting_at : null);
 	let missing = $state('');
 	const chips = $derived(followUpChips(today));
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
@@ -44,7 +49,7 @@
 	 *  invitation would stay live (round 7, 1.6). Save stays off, with the reason. */
 	const booked = $derived(person ? meetingBookedPick(person.meeting_id, person.meeting_at, def, repZone.zone) : null);
 
-	function submit(e: Event) {
+	async function submit(e: Event) {
 		e.preventDefault();
 		if (booked) return;
 		const built = buildStatusBody(def, input, from, repZone.zone);
@@ -52,6 +57,13 @@
 			missing = MISSING_TEXT[built.error];
 			return;
 		}
+		// A past meeting time is refused; an odd hour is asked about once (round 7, 1.3).
+		const check = saveCheck(def, $state.snapshot(input), repZone.zone, new Date(), person?.time_zone, !!bookedAt);
+		if (check.refuse) {
+			missing = check.refuse;
+			return;
+		}
+		if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
 		onsubmit(built.body);
 	}
 </script>
@@ -70,14 +82,23 @@
 		</div>
 		<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
 	{:else if person}
-		<KeepNextAction {person} closed={def.lane === 'closed'} bind:keep={input.keepNext} />
+		<KeepNextAction
+			{person}
+			closed={def.lane === 'closed'}
+			meeting={def.lane === 'meeting' && person.lane !== 'meeting' && from !== def.code ? { day: input.meetingDay, today } : null}
+			bind:keep={input.keepNext}
+		/>
 	{/if}
 	{#if def.lane === 'meeting'}
 		<div class="row" role="group" aria-label="Meeting">
 			<span class="label">Meeting</span>
 			<div class="line">
-				<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
-				<div class="time"><Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} /></div>
+				{#if bookedAt}
+					<span class="booked" data-testid="status-form-booked-line">{bookedLine(bookedAt, repZone.zone)}</span>
+				{:else}
+					<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
+					<div class="time"><Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} /></div>
+				{/if}
 				<input class="input" placeholder="Meeting notes" aria-label="Meeting notes (studio only)" aria-describedby="{uid}-remarks" bind:value={input.meetingRemarks} />
 			</div>
 			<!-- No invitation goes from here (the table, the bulk change): the words stay with the studio
@@ -113,6 +134,9 @@
 	}
 	.time {
 		width: 9rem;
+	}
+	.booked {
+		color: var(--text-strong);
 	}
 	.hint {
 		margin: 0;
