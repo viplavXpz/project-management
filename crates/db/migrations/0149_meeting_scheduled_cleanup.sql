@@ -1,11 +1,12 @@
 -- Round 7, area 1, item 1.4 (B22, the owner, 27 Dec): a one-off clean-up of open Meeting
--- scheduled leads. Expand-only: one new function, no column, nothing the release before reads
--- changes shape. Locks are waited for at most 3 s. It never writes app.sales_meetings and never
--- calls Google: the calendar and the reminders stay exactly as they are.
+-- scheduled leads. Expand-only: data only, no new object or column, nothing the release before
+-- reads changes shape. Locks are waited for at most 3 s. It never writes app.sales_meetings and
+-- never calls Google: the calendar and the reminders stay exactly as they are.
 --
--- `app.sales_meeting_scheduled_cleanup()` does the work and returns what it did; this migration
--- calls it once, and deploy/sql/meeting-scheduled.sql calls it again after the new api serves
--- (for what the release before writes meanwhile). Idempotent: a second run changes nothing.
+-- deploy/sql/meeting-scheduled.sql runs the same block again after the new api serves (for what
+-- the release before writes meanwhile): the text between the "body" lines is the same in both
+-- files (an api test checks it). Idempotent: a second run changes nothing. It leaves what it did
+-- in the setting `xp.meeting_scheduled` (the last line prints it).
 --
 -- (a) An open MS lead with a confirmed booked meeting ahead (booked, confirmed, not cancelled,
 --     later than now) whose meeting_at differs takes the booking's time. Before round 7, logging
@@ -27,7 +28,7 @@
 --
 -- Read-only, for the operator: MS leads with NO booked meeting and a meeting time between 00:00
 -- and 06:59 on the lead's clock (probably an AM/PM slip), ids only, for their reps to check by
--- hand. Nothing is changed for them. The function counts them (`night_to_check`); to list them:
+-- hand. Nothing is changed for them. The block counts them (`night_to_check`); to list them:
 --
 --   select p.id, p.owner_id from app.sales_people p
 --    where p.status = 'MS' and p.lane = 'meeting' and p.meeting_at is not null
@@ -41,12 +42,13 @@
 
 set local lock_timeout = '3s';
 
-create or replace function app.sales_meeting_scheduled_cleanup()
-returns table (times_from_booking int, next_actions_moved int, night_to_check int)
-language plpgsql
-set search_path = app, pg_temp
-as $$
+do $cleanup$
+declare
+    times_from_booking int;
+    next_actions_moved int;
+    night_to_check int;
 begin
+    -- body: start
     -- (a) The booked meeting's time.
     with booked as (
         select distinct on (m.person_id) m.person_id, m.id, m.at
@@ -135,9 +137,12 @@ begin
       and extract(hour from p.meeting_at at time zone coalesce(
             (select z.name from pg_timezone_names z where z.name = p.time_zone),
             'Asia/Kolkata')) < 7;
-    return next;
+    perform set_config('xp.meeting_scheduled',
+        times_from_booking || ' meeting times set from the booking, '
+            || next_actions_moved || ' next actions moved after the meeting, '
+            || night_to_check || ' night-time meetings with no booking to check by hand',
+        false);
+    -- body: end
 end
-$$;
-revoke all on function app.sales_meeting_scheduled_cleanup() from public;
-
-select * from app.sales_meeting_scheduled_cleanup();
+$cleanup$;
+select current_setting('xp.meeting_scheduled');

@@ -2164,6 +2164,36 @@ const CLEANUP_0149: &str =
     include_str!("../../../../db/migrations/0149_meeting_scheduled_cleanup.sql");
 const MEETING_SCHEDULED: &str = include_str!("../../../../../deploy/sql/meeting-scheduled.sql");
 
+impl G {
+    /// Run a clean-up file on one connection and read what it said (`xp.meeting_scheduled`).
+    async fn cleanup_said(&self, sql: &str) -> String {
+        let mut c = self.h.db.admin.acquire().await.unwrap();
+        sqlx::raw_sql(sql).execute(&mut *c).await.unwrap();
+        let said: String = sqlx::query_scalar("select current_setting('xp.meeting_scheduled')")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+        sqlx::raw_sql("reset role; reset lock_timeout")
+            .execute(&mut *c)
+            .await
+            .unwrap();
+        said
+    }
+}
+
+/// The text between the "body" lines of `sql`.
+fn cleanup_body(sql: &str) -> &str {
+    let start = sql.find("-- body: start").expect("a body start");
+    let end = sql.find("-- body: end").expect("a body end");
+    &sql[start..end]
+}
+
+/// Round 7 (1.4): the release's copy runs the migration's own clean-up, word for word.
+#[test]
+fn the_release_copy_of_0149_is_the_migrations_own() {
+    assert_eq!(cleanup_body(MEETING_SCHEDULED), cleanup_body(CLEANUP_0149));
+}
+
 /// Round 7 (1.4, B22): migration 0149 on rows written before it. (a) a lead whose time differs
 /// from its booking takes the booking's; (b) a lead whose overdue next action dates from before
 /// its move to MS gets the call after the meeting; a lead whose meeting has passed, and a night-
@@ -2262,19 +2292,10 @@ async fn the_0149_cleanup_fixes_live_meeting_scheduled_rows_once(pool: PgPool) {
         .fetch_one(db)
     };
     let (passed_before, night_before) = (state(passed).await.unwrap(), state(night).await.unwrap());
-    let counts: (i32, i32, i32) = {
-        let mut c = db.acquire().await.unwrap();
-        sqlx::raw_sql(CLEANUP_0149).execute(&mut *c).await.unwrap();
-        // The migration ran it once; the counts of a second run are nothing to do.
-        sqlx::query_as("select * from app.sales_meeting_scheduled_cleanup()")
-            .fetch_one(&mut *c)
-            .await
-            .unwrap()
-    };
     assert_eq!(
-        counts,
-        (0, 0, 1),
-        "a second run changes nothing; one night-time lead to check"
+        g.cleanup_said(CLEANUP_0149).await,
+        "1 meeting times set from the booking, 1 next actions moved after the meeting, \
+         1 night-time meetings with no booking to check by hand"
     );
     // (a) The booking's time, and one entry for it.
     let booked: DateTime<Utc> = sqlx::query_scalar(&format!("select {ten}"))
@@ -2316,8 +2337,12 @@ async fn the_0149_cleanup_fixes_live_meeting_scheduled_rows_once(pool: PgPool) {
             ),
         ]
     );
-    // The release's copy runs it again: still nothing to change, and the calendar is untouched.
-    g.run_release_sql(MEETING_SCHEDULED).await;
+    // The release's copy runs it again: nothing to change, and the calendar is untouched.
+    assert_eq!(
+        g.cleanup_said(MEETING_SCHEDULED).await,
+        "0 meeting times set from the booking, 0 next actions moved after the meeting, \
+         1 night-time meetings with no booking to check by hand"
+    );
     assert_eq!(
         g.count("select count(*) from app.sales_timeline where data ? 'rule'")
             .await,
