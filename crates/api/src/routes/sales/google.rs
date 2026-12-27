@@ -848,16 +848,23 @@ async fn merge_vars(
         person.country.as_deref(),
         &zone,
     );
-    // The booked meeting's time when there is one (round 7, 1.2: the lead's own time could
-    // differ from its booking, and the client read the wrong one), else the lead's.
+    // The booked meeting's time for a lead at a meeting status (round 7, 1.2: the lead's own
+    // time could differ from its booking, and the client read the wrong one), else the lead's.
     let booked = meetings::next_booked(c, SalesPersonId(person.id), now).await?;
-    if let Some(m) = &booked {
+    if let Some(m) = booked
+        .as_ref()
+        .filter(|_| person.lane == domain::sales::status::Lane::Meeting.as_str())
+    {
         let (date, time) = meeting_parts(m.at, theirs.name());
         vars.meeting_date = Some(date);
         vars.meeting_time = Some(time);
         vars.meeting_day = Some(long_day(m.at, theirs.name()));
     }
-    let at = booked.as_ref().map(|m| m.at).or(person.meeting_at);
+    let at = booked
+        .as_ref()
+        .filter(|_| person.lane == domain::sales::status::Lane::Meeting.as_str())
+        .map(|m| m.at)
+        .or(person.meeting_at);
     vars.meeting_when = at.map(|at| meeting_when(at, now, theirs));
     vars.meet_link = booked.and_then(|m| m.meet_url);
     Ok(vars)
