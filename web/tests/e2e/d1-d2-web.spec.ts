@@ -143,15 +143,11 @@ test('an_assigned_artist_keeps_the_dates_and_the_banner_goes', async ({ page }) 
 	await expect(banner).toHaveCount(0);
 });
 
-// Round 7 (5.4, owner B23): taking back the plan the client has is the Lead's. On SCH-A's sent
-// plan Sameer adding a review step is told whom to ask, with no "withdraw plan" question, and
-// nothing is added; the server refuses it too.
-test('an_assigned_artist_is_told_to_ask_the_lead_before_changing_a_sent_plan', async ({ page }) => {
+// Round 7 (5.4, owner B23): reopening the plan the client confirmed is the Lead's. On SCH-A,
+// whose plan the client confirmed, Sameer adding a review step is told whom to ask, with no
+// "reopen plan" question, and nothing is added; the server refuses it too.
+test('an_assigned_artist_is_told_to_ask_the_lead_before_reopening_the_clients_plan', async ({ page }) => {
 	const project = world.detail.project;
-	await signInAs(page, world.people.admin.email);
-	const sent = await page.request.post(`/api/projects/${project}/plan/send`);
-	expect(sent.status(), await sent.text()).toBe(200);
-
 	await signInAs(page, world.people.artist.email);
 	expect(await capsOn(page, project)).not.toContain('plan.send');
 	await page.goto(`/projects/${project}`);
