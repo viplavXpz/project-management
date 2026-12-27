@@ -44,7 +44,7 @@
 	import { nextWork, nowThings } from './now';
 	import { createPlanActions } from './plan-actions.svelte';
 	import PlanPart from './PlanPart.svelte';
-	import { createProjectMenu, recordsInHeader, seesSettings } from './project-menu.svelte';
+	import { createProjectMenu, recordsInHeader, showsSettings } from './project-menu.svelte';
 	import ProjectHead from './ProjectHead.svelte';
 	import ReopenDialog from './ReopenDialog.svelte';
 	import RoundsPanel from './RoundsPanel.svelte';
@@ -75,7 +75,7 @@
 	/** A freelancer (the only studio person with an end date) works on her own jobs only. */
 	const myId = $derived<string>(page.data.me?.user_id ?? '');
 	const freelancer = $derived(!!page.data.me?.access_ends_on);
-	const settings = $derived(seesSettings(has));
+	const settings = $derived(showsSettings(has));
 
 	// ---- the one side panel, over the page
 	let panelDirty = $state(false);
