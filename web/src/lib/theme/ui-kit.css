@@ -970,6 +970,15 @@ details[open] > summary::before {
 .ui-navrow__dot.accent {
 	background: var(--tone-orange);
 }
+/* Contrast themes drop background colours: the nav's dots would vanish (round 7, 6.9). Drawn in
+   the theme's text colour, as the Meter's fill. */
+@media (forced-colors: active) {
+	.ui-navrow__dot,
+	.ui-navrow__chip.accent::before {
+		forced-color-adjust: none;
+		background: CanvasText;
+	}
+}
 .ui-navrow.folded {
 	justify-content: center;
 	padding-inline: 0;

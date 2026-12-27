@@ -9,7 +9,7 @@
 	import { api } from '$lib/api/client';
 	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 	import { isSheetName } from './mapping';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { keepReading, previewFile, readApolloList, readingToResume, rememberReading, result, type ApolloReading } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
 
@@ -31,6 +31,9 @@
 	let runs = 0;
 	// The run going is a wait for Apollo (it can be stopped, even with the spreadsheet chosen).
 	let waiting = $state(false);
+	/** Said in the live line once a wait is stopped (round 7, 6.9). */
+	let stopped = $state(false);
+	let checkBtn: HTMLButtonElement | undefined = $state();
 
 	// Back on the page while Apollo's list was being read (round 5, 5.1): go on waiting for it.
 	// With Apollo not set up, the remembered reading is forgotten (round 6, 5.1).
@@ -79,6 +82,7 @@
 		busy = true;
 		message = '';
 		read = null;
+		stopped = false;
 		const list = listId;
 		waiting = !(source === 'file' && file);
 		const r = waiting
@@ -101,7 +105,9 @@
 		else message = r.message;
 	}
 
-	/** Stop waiting for Apollo's list (round 6, 5.1): forget the reading, so a file can be checked at once. */
+	/** Stop waiting for Apollo's list (round 6, 5.1): forget the reading, so a file can be checked at once.
+	 *  The pressed button goes, so the focus goes to "Check the list" (never to the page), and the live
+	 *  line says it stopped (round 7, 6.9). */
 	function stopWaiting() {
 		runs += 1;
 		rememberReading(null);
@@ -109,9 +115,18 @@
 		waiting = false;
 		read = null;
 		message = '';
+		stopped = true;
+		void tick().then(() => checkBtn?.focus());
 	}
 
 	const reading = $derived(busy && waiting && read !== null);
+	// Another source chosen: the stop is old news.
+	$effect(() => {
+		void source;
+		untrack(() => {
+			if (!waiting) stopped = false;
+		});
+	});
 </script>
 
 <section class="start" aria-labelledby="start-h">
@@ -167,16 +182,17 @@
 		</Field>
 	{/if}
 
-	{#if source === 'apollo'}
-		<!-- Kept mounted while Apollo is the source, so the start is announced, once (round 6, 5.8);
+	{#if source === 'apollo' || waiting || stopped}
+		<!-- Kept mounted while Apollo is the source or its wait runs, so the start is announced, once
+		     (round 6, 5.8), and so is the stop (round 7);
 		     the running count sits outside it, so it is not read out on every ask. -->
-		<p class="note" class:idle={!reading} aria-live="polite" data-testid="import-reading">{#if reading}Reading the list from Apollo. It goes on while this page is open.{/if}</p>
+		<p class="note" class:idle={!reading && !stopped} aria-live="polite" data-testid="import-reading">{#if reading}Reading the list from Apollo. It goes on while this page is open.{:else if stopped}Stopped waiting.{/if}</p>
 		{#if reading && read !== null}<p class="note" data-testid="import-read-count">{read.toLocaleString('en-IN')} {read === 1 ? 'contact' : 'contacts'} so far.</p>{/if}
 	{/if}
 	<FormMessage {message} />
 	<div class="actions">
 		<!-- Apollo not set up: the line above says why, once (round 6, 5.10). -->
-		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={notSetUp ? 'import-apollo-why' : !ready ? 'import-check-why' : undefined} onclick={() => check()} data-testid="import-check">
+		<button type="button" class="btn" bind:this={checkBtn} aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={notSetUp ? 'import-apollo-why' : !ready ? 'import-check-why' : undefined} onclick={() => check()} data-testid="import-check">
 			{busy ? 'Reading' : source === 'file' ? 'Check the file' : 'Check the list'}
 		</button>
 		{#if busy && waiting}<button type="button" class="btn quiet" onclick={stopWaiting} data-testid="import-stop">Stop waiting</button>{/if}

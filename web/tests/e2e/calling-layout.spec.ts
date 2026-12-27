@@ -665,3 +665,65 @@ for (const size of [
 	});
 }
 
+
+// Round 7 (6.1): at 1280x720 the lead's two columns become one (the lead is under 1000 px) and the
+// outcome card opened under the brief, below the fold. In one column it now stands above the brief
+// while it is open: from "Call from my phone" (the way reps call) its choices and Save are on the
+// first screen, at 1366x768 (two columns, the card at the top of Activity) too.
+for (const size of [
+	{ width: 1280, height: 720 },
+	{ width: 1366, height: 768 }
+]) {
+	test(`round 7: at ${size.width}x${size.height} "Call from my phone" opens the outcome with its choices and Save in view`, async ({ page }) => {
+		await page.setViewportSize(size);
+		await noDialler(page);
+		await signInAs(page, f.rep_a.email);
+		const ids = await todayIds(page);
+		await page.goto(`/sales/people/${ids[0]}?queue=today`);
+		await hydrated(page);
+		await page.getByTestId('call-main').click();
+		const form = page.getByTestId('outcome-form');
+		await expect(form).toBeVisible();
+		const answered = form.getByTestId('toggle-connected');
+		const missed = form.getByTestId('toggle-no-answer');
+		const save = form.getByTestId('wrapup-save');
+		for (const l of [answered, missed, save]) {
+			await expect(l).toBeInViewport({ ratio: 1 });
+			expect(await reachable(l)).toBe(true);
+		}
+		// One column: the card comes before the brief.
+		const card = (await form.boundingBox())!;
+		const brief = (await page.locator('#brief-call-h').boundingBox())!;
+		if (size.width === 1280) expect(card.y).toBeLessThan(brief.y);
+		// A choice made: Save is still in view.
+		await missed.click();
+		await expect(save).toBeInViewport({ ratio: 1 });
+		expect(await reachable(save)).toBe(true);
+	});
+
+	// tc #5 (round 7): Log outcome's room is kept while the card is open, so the header row never
+	// jumps a line as it opens and closes.
+	test(`round 7: at ${size.width}x${size.height} the header keeps its height when Log outcome opens and closes`, async ({ page }) => {
+		await page.setViewportSize(size);
+		await signInAs(page, f.rep_a.email);
+		const mine = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+		await page.goto(`/sales/people/${mine.id}`);
+		await hydrated(page);
+		const head = page.locator('[data-testid="lead-page"] > header');
+		const before = { head: (await head.boundingBox())!.height };
+		// In the page, not the window (the open card may be scrolled into view).
+		const callAt = async () => (await page.getByTestId('call-main').boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+		const callY = await callAt();
+		await page.getByTestId('log-outcome').click();
+		const form = page.getByTestId('outcome-form');
+		await expect(form).toBeVisible();
+		await expect(page.getByTestId('log-outcome')).toHaveCount(0);
+		expect(Math.abs((await head.boundingBox())!.height - before.head), 'open').toBeLessThan(1);
+		// Call stays on the name's row: the kept room is Log outcome's own width.
+		expect(Math.abs((await callAt()) - callY), 'Call on its row').toBeLessThan(1);
+		await form.getByTestId('outcome-close').first().click();
+		await expect(form).toHaveCount(0);
+		await expect(page.getByTestId('log-outcome')).toBeVisible();
+		expect(Math.abs((await head.boundingBox())!.height - before.head), 'closed').toBeLessThan(1);
+	});
+}

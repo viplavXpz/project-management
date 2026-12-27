@@ -8,6 +8,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pickOption } from './controls';
 import { API, WEB } from './stack';
@@ -70,7 +71,11 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	await expect(page.getByTestId('import-results')).toContainText('25 added');
 	await expect(page.getByTestId('import-summary')).toContainText('Skipped, no mobile: 3');
 	await expect(page.getByTestId('import-results')).not.toContainText('no mobile');
-	await expect(page.getByTestId('import-results')).toContainText('1 waiting for you');
+	// The row that waits: the tile and the queue's heading say how many, not the lines too (round 7, 6.6).
+	await expect(page.getByTestId('import-tiles')).toContainText('Need a decision');
+	await expect(page.getByTestId('review-queue')).toContainText('1 row needs a decision');
+	await expect(page.getByTestId('import-results')).not.toContainText('waiting for you');
+	await expect(page.getByTestId('import-summary')).not.toContainText('waiting for your decision');
 	await expect(page.getByTestId('import-summary')).toContainText('1 row repeated someone earlier in this file');
 	await expect(page.getByTestId('import-person').first()).toBeVisible();
 	await expect(page.getByTestId('see-people')).toBeVisible();
@@ -166,4 +171,47 @@ test('@integration the people of an import open on their own page', async ({ pag
 	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
 	await page.getByTestId('import-person').first().getByRole('link').first().click();
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]{36}$/);
+});
+
+test('round 7 (6.6, 6.5): an import with only a row to decide has one main button and says the count twice; on a phone its row keeps a short name beside the status', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await open(page);
+	// The sheet's Anita Rao alone: the seed's Anita Rao at the same company has other details, so the
+	// row waits and nobody is added.
+	const [head, anita] = readFileSync(SHEET, 'utf8').split(/\r?\n/);
+	await page.getByTestId('import-file').setInputFiles({ name: 'review-only.csv', mimeType: 'text/csv', buffer: Buffer.from(`${head}\n${anita}\n`) });
+	await page.getByTestId('import-check').click();
+	await expect(page.getByTestId('import-check-step')).toBeVisible();
+	await page.getByLabel('India', { exact: true }).check();
+	await expect(page.getByTestId('preview-counts')).toContainText('1 to review');
+	await page.getByTestId('import-list-name').fill('Kiwi');
+	await page.getByTestId('import-start').click();
+	const progress = page.getByTestId('import-progress');
+	await expect(progress).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+	await expect(page.getByTestId('import-finished')).toContainText('0 added');
+
+	// The count: the tile and the queue's heading, not two lines more.
+	await expect(page.getByTestId('import-tiles')).toContainText('Need a decision');
+	await expect(page.getByTestId('review-queue')).toContainText('1 row needs a decision');
+	await expect(progress).not.toContainText('waiting for you');
+	await expect(progress).not.toContainText('waiting for your decision');
+	// "Try another file" steps back while the row waits: the queue's Merge is the one main button.
+	await expect(page.getByTestId('try-another')).toHaveClass(/\bquiet\b/);
+	const mains = page.locator('[data-testid="import-progress"] .btn:not(.quiet):not(.text), [data-testid="review-queue"] .btn:not(.quiet):not(.text)');
+	await expect(mains).toHaveCount(1);
+	await expect(mains).toHaveAttribute('data-testid', 'review-merge');
+
+	// 390: the row's status takes its own width beside a short name (more than the 45% it was held
+	// to), and the name stays on one line.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await open(page);
+	const row = page.getByTestId('import-row').filter({ hasText: 'Kiwi' });
+	await expect(row).toHaveCount(1);
+	const rowBox = (await row.boundingBox())!;
+	const pill = (await row.locator('.status .ui-pill').boundingBox())!;
+	expect(pill.width).toBeGreaterThan(0.45 * rowBox.width);
+	const name = row.locator('.name a');
+	const line = await name.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+	expect((await name.boundingBox())!.height).toBeLessThan(line * 1.5);
 });

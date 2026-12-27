@@ -219,4 +219,13 @@
 	.tile {
 		background-repeat: no-repeat;
 	}
+	/* Contrast themes drop background colours: the played part and the comment ticks would vanish
+	   (round 7, 6.9). Drawn in the theme's text colour, as the Meter's fill. */
+	@media (forced-colors: active) {
+		.fill,
+		.tick {
+			forced-color-adjust: none;
+			background: CanvasText;
+		}
+	}
 </style>

@@ -288,3 +288,90 @@ test('the form has no accessibility violations at desktop and phone width', asyn
 		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	}
 });
+
+test('round 7 (6.2): the "not logged yet" banner keeps quiet where the page says it, and under a dialog or sheet', async ({ page }) => {
+	const p = mineAt(1);
+	const other = mineAt(2);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	// Another lead's page says it beside Call ("Wrap up the last call first · Open …"): said once.
+	await page.goto(`/sales/people/${other.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('call-reason')).toHaveText(/^Wrap up the last call first/);
+	await expect(page.getByTestId('wrapup-banner')).toHaveCount(0);
+	// Elsewhere the banner says it.
+	await page.goto('/sales/companies');
+	await hydrated(page);
+	const banner = page.getByTestId('wrapup-banner');
+	await expect(banner).toBeVisible();
+	// A phone: never over a sheet (Find's, here); back once it closes.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(banner).toBeVisible();
+	await page.getByTestId('strip-find').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await expect(banner).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(banner).toBeVisible();
+});
+
+test('round 7 (6.3): on a phone the bulk bar takes the banner into its top row as a "Log call" chip', async ({ page }) => {
+	const p = mineAt(1);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	const banner = page.getByTestId('wrapup-banner');
+	await expect(banner).toBeVisible();
+	await page.getByTestId('phone-select').click();
+	await page.getByTestId('pick-row').nth(0).check();
+	await page.getByTestId('pick-row').nth(1).check();
+	const bar = page.getByTestId('bulk-bar');
+	await expect(bar.getByTestId('bulk-count')).toHaveText('2 selected');
+	await expect(banner).toHaveCount(0);
+	const chip = bar.getByTestId('wrapup-chip');
+	await expect(chip).toHaveText('Log call');
+	await expect(chip).toHaveAttribute('href', `/sales/people/${p.id}`);
+	await expect(chip).toHaveAccessibleName(`Log call to ${p.name}: not logged yet`);
+	// On the count's line, not a row of its own; the bar stands on the bottom menu, with no banner
+	// between them.
+	const count = (await bar.getByTestId('bulk-count').boundingBox())!;
+	const c = (await chip.boundingBox())!;
+	expect(Math.abs(c.y + c.height / 2 - (count.y + count.height / 2))).toBeLessThan(4);
+	expect(c.x + c.width).toBeLessThanOrEqual((await bar.boundingBox())!.x + (await bar.boundingBox())!.width);
+	const barBox = (await bar.boundingBox())!;
+	const menu = (await page.locator('nav[data-bottom-bar]').boundingBox())!;
+	expect(menu.y - (barBox.y + barBox.height)).toBeLessThan(24);
+	// The selection cleared: the banner is back.
+	await bar.getByTestId('bulk-clear').click();
+	await expect(bar).toHaveCount(0);
+	await expect(banner).toBeVisible();
+});
+
+test('round 7 (6.8): on a lead page the email reminder starts folded; elsewhere it stands as its one line', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await signInAs(page, f.rep_a.email);
+	// A call-back with no email (the fixture's leads have none): the card has one lead to list.
+	const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 2 * 86_400_000));
+	const set = await page.request.post(`/api/sales/people/${mineAt(0).id}/status`, { data: { code: 'CB', follow_up_on: tomorrow } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.goto('/sales/people');
+	await hydrated(page);
+	const card = page.getByTestId('needs-email');
+	await expect(card.getByTestId('needs-email-show')).toBeVisible();
+	await page.goto(`/sales/people/${mineAt(0).id}`);
+	await hydrated(page);
+	await expect(card.getByTestId('needs-email-pill')).toBeVisible();
+	await expect(card.getByTestId('needs-email-show')).toHaveCount(0);
+	// Opened by hand, as anywhere.
+	await card.getByTestId('needs-email-pill').click();
+	await expect(card.getByTestId('needs-email-show')).toBeFocused();
+});

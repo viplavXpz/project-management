@@ -27,7 +27,11 @@
 			{ label: 'Need a decision', value: job.review_open }
 		].filter((t) => !nobody || t.value > 0)
 	);
-	const lines = $derived(resultLines(job).filter((l) => !nobody || !l.startsWith('0 ')));
+	// Rows waiting for a decision: the tile and the review queue's heading under it say how many, so
+	// the result lines and the summary do not say it again (round 7, 6.6: the count four times).
+	const queued = $derived(job.state === 'done' && job.review_open > 0);
+	const lines = $derived(resultLines(job).filter((l) => (!nobody || !l.startsWith('0 ')) && !(queued && l.endsWith(' waiting for you'))));
+	const summary = $derived((job.summary ?? []).filter((l) => !(queued && / waiting for your decision\b/.test(l))));
 
 	async function undo() {
 		if (busy || !job.undo) return;
@@ -95,10 +99,10 @@
 			{#each lines as line (line)}<li>{line}</li>{/each}
 		</ul>
 	{/if}
-	{#if job.summary?.length}
+	{#if summary.length}
 		<!-- What happened to the rows and why, in plain sentences (how each was matched). -->
 		<ul class="results summary" data-testid="import-summary">
-			{#each job.summary as line (line)}<li>{line}</li>{/each}
+			{#each summary as line (line)}<li>{line}</li>{/each}
 		</ul>
 	{/if}
 
@@ -115,7 +119,9 @@
 			<button type="button" class="btn quiet" aria-disabled="true" aria-describedby="undo-why" data-testid="undo-import-off">Undo this import</button>
 		{/if}
 		{#if nobody}
-			<a class="btn" href="/sales/imports" data-testid="try-another">Try another file</a>
+			<!-- The main button while nothing else is left to do; with rows to decide, the queue's own
+			     button is (round 7, 6.6: two orange buttons). -->
+			<a class={queued ? 'btn quiet' : 'btn'} href="/sales/imports" data-testid="try-another">Try another file</a>
 		{/if}
 	</div>
 	{#if undoWhy(job) && job.state !== 'undone' && !nobody}<p class="why" id="undo-why" data-testid="undo-why">{undoWhy(job)}</p>{/if}

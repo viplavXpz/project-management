@@ -25,6 +25,11 @@
 	/** The confirm's words; `confirmLabel` replaces "Change" (the market question says "Give it"). */
 	export type ConfirmWords = string | { title: string; note?: { text: string; testid: string }; confirmLabel?: string };
 
+	/** Bulk bars up on a phone's screen now. Something else at the screen's foot (the sales "call not
+	 *  logged yet" banner) folds into the bar's top row then, into `#bulk-chip-slot` (round 7, 6.3:
+	 *  the bar, the banner and the bottom menu left about three rows of the list). */
+	export const bulkBarUp = $state({ phone: 0 });
+
 	export interface BulkResult {
 		changed: number;
 		requested: number;
@@ -44,6 +49,7 @@
 	 * phone (round 3, ui no. 1: it took a third of the window): the count, X and "Select all 11",
 	 * then the buttons side by side, each named by its field alone ("Status", "List").
 	 */
+	import { untrack } from 'svelte';
 	import Icon from '../Icon.svelte';
 	import { CLOSE } from '../icons';
 	import ActionButton from '../ActionButton.svelte';
@@ -103,6 +109,12 @@
 		return () => q.removeEventListener('change', set);
 	});
 
+	$effect(() => {
+		if (!phone || count <= 0) return;
+		untrack(() => (bulkBarUp.phone += 1));
+		return () => untrack(() => (bulkBarUp.phone -= 1));
+	});
+
 	const tooMany = $derived(count > limit);
 	const canSelectAll = $derived(!allMatching && matching !== null && matching > count);
 
@@ -147,6 +159,7 @@
 			<p class="count" role="status" aria-live="polite" data-testid="bulk-count">{n(count)} selected</p>
 			<button type="button" class="btn quiet icon" aria-label="Clear selection" title="Clear selection" onclick={onclear} data-testid="bulk-clear"><Icon path={CLOSE} /></button>
 		</div>
+		{#if phone}<span class="slot" id="bulk-chip-slot" data-testid="bulk-chip-slot"></span>{/if}
 		{#each fields as field (field.id)}
 			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top" anchor={phone ? bar : null} class="bulk-pop">
 				{#snippet trigger({ props })}
@@ -296,6 +309,16 @@
 		.note {
 			order: -1;
 			margin-inline-start: auto;
+		}
+		/* A chip folded in from the foot of the screen, after the count, cut rather than wrapped. */
+		.slot {
+			order: -2;
+			display: flex;
+			flex: 0 1 auto;
+			min-width: 0;
+		}
+		.slot:empty {
+			display: none;
 		}
 		.break {
 			display: block;
