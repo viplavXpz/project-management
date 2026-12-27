@@ -2244,11 +2244,13 @@ async fn the_0149_cleanup_fixes_live_meeting_scheduled_rows_once(pool: PgPool) {
         ),
     )
     .await;
-    // Passed: the meeting was two days ago and its next action is due (log how it went).
+    // Passed: the meeting was two days ago (at 15:30 on the lead's clock, so the night count
+    // never depends on when the test runs) and its next action is due (log how it went).
     g.set_lead(
         passed,
         &format!(
-            "status = 'MS', lane = 'meeting', meeting_at = now() - interval '2 days', \
+            "status = 'MS', lane = 'meeting', \
+                  meeting_at = ({today} - 2 + time '15:30') at time zone 'Asia/Kolkata', \
                   follow_up_on = {today} - 3, follow_up_action = 'call'"
         ),
     )
