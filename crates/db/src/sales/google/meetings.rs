@@ -4,9 +4,11 @@
 //! saved (`confirmed_at`, 0146). A reservation Google never confirmed is no meeting: it gets no
 //! reminders, is not the lead's booked meeting and cannot be moved (round 3, 5.2).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{StudioId, UserId};
+use domain::sales::day::zone_or_default;
 use domain::sales::ids::SalesPersonId;
+use domain::sales::status::{FollowUpAction, after_meeting_day};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -207,26 +209,62 @@ pub async fn cancel(conn: &mut PgConnection, id: Uuid) -> Result<Option<MeetingR
     .await
 }
 
-/// The person's meeting time follows a moved meeting while they are still at MS for it.
+/// What [`follow_move`] reads of the lead: follow-up day and action, zone and country.
+type FollowRow = (
+    Option<NaiveDate>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The person's meeting time follows a moved meeting while they are in the meeting lane and it
+/// is their next booked meeting (round 7, 1.2: matched on the booking, not on equal times, so a
+/// lead whose time once differed from its booking still follows its moves). The call that logs
+/// how the meeting went (a call on the lead's day after it) moves with the meeting's day. Call
+/// it after [`move_to`]: `meeting` is then at `to`; `from` is where it was.
 pub async fn follow_move(
     conn: &mut PgConnection,
     person: SalesPersonId,
+    meeting: Uuid,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let n = sqlx::query(
-        "update app.sales_people set meeting_at = $3, updated_at = $4 \
-         where id = $1 and status = 'MS' and meeting_at = $2",
+    let next = next_booked(conn, person, now).await?;
+    if next.is_none_or(|m| m.id != meeting) {
+        return Ok(false);
+    }
+    let row: Option<FollowRow> = sqlx::query_as(
+        "select follow_up_on, follow_up_action, time_zone, country::text \
+             from app.sales_people where id = $1 and lane = 'meeting'",
     )
     .bind(person.as_uuid())
-    .bind(from)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((on, action, tz, country)) = row else {
+        return Ok(false);
+    };
+    let zone = zone_or_default(tz.as_deref(), country.as_deref());
+    let (old_after, new_after) = (after_meeting_day(from, zone), after_meeting_day(to, zone));
+    let carries = on == Some(old_after)
+        && old_after != new_after
+        && action
+            .as_deref()
+            .is_none_or(|a| a == FollowUpAction::Call.as_str());
+    sqlx::query(
+        "update app.sales_people set meeting_at = $2, updated_at = $3, \
+           follow_up_on = case when $4 then $5 else follow_up_on end, \
+           follow_up_time = case when $4 then null else follow_up_time end \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
     .bind(to)
     .bind(now)
-    .execute(conn)
-    .await?
-    .rows_affected();
-    Ok(n > 0)
+    .bind(carries)
+    .bind(new_after)
+    .execute(&mut *conn)
+    .await?;
+    Ok(true)
 }
 
 /// Whether `rep` already has a booked (and confirmed) meeting with `person` still ahead (review

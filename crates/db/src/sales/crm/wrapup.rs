@@ -8,7 +8,7 @@ use domain::sales::day::{half_day_start, local_day, same_half_day, zone_or_defau
 use domain::sales::ids::{SalesCallId, SalesPersonId};
 use domain::sales::status::{
     Lane, SetStatus, StatusError, apply_status, is_no_answer, missed_call_back, missed_next_action,
-    plain_change, spent_call_back,
+    plain_change, spend_on_answer, spent_call_back,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
@@ -213,6 +213,9 @@ pub async fn status_by_hand(
     .fetch_optional(&mut *conn)
     .await?;
     let (current, current_lane, owner) = row.ok_or(WrapUpFail::NotFound)?;
+    // A meeting status on a lead with a booked meeting takes the booking's time (round 7, 1.2).
+    let booked = people::with_booked_time(conn, person, req, now).await?;
+    let req = booked.as_ref().unwrap_or(req);
     if req.later_today && req.code != CALL_BACK {
         return Err(WrapUpError::LaterTodayOtherStatus.into());
     }
@@ -282,6 +285,13 @@ pub async fn status_by_hand(
     // "Later today" with no call: the same rule as after a call, on the clock of the rep whose
     // Today it lands on.
     let mut req = req.clone();
+    // An answered outcome with no follow-up spends a call due today or earlier (round 7, 1.1).
+    if connected
+        && (current != req.code || req.log_outcome)
+        && let Some(before) = people::before_of(conn, person).await?
+    {
+        spend_on_connected(conn, person, &before, &mut req, now).await?;
+    }
     if req.later_today {
         let rep = owner.map_or(actor, UserId);
         let (on, at) = crate::sales::followups::later_today(conn, studio, rep, now).await?;
@@ -418,6 +428,38 @@ pub(super) async fn spend_due_call_back(
     Ok(())
 }
 
+/// An answered call to a status with no follow-up (FOK, DC without a closer...): a call due on or
+/// before the lead's today was this call, so it is spent (round 7, 1.1; the booking's rule of
+/// round 6, 3.8). `before` is the lead before the call.
+pub(super) async fn spend_on_connected(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    before: &Before,
+    req: &mut SetStatus,
+    at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if before.follow_up_on.is_none() {
+        return Ok(());
+    }
+    let Some(def) = people::status_def(conn, &req.code).await? else {
+        return Ok(());
+    };
+    let (zone, country): (Option<String>, Option<String>) =
+        sqlx::query_as("select time_zone, country::text from app.sales_people where id = $1")
+            .bind(person.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    let today = local_day(at, zone_or_default(zone.as_deref(), country.as_deref()));
+    spend_on_answer(
+        &def,
+        req,
+        before.follow_up_on,
+        before.follow_up_action.as_deref(),
+        today,
+    );
+    Ok(())
+}
+
 /// Wrap up a call. `actor` is the rep (or the lead) saving the card. An untouched working lead
 /// with only office lines (no number to call) is saved, then closes as NNF
 /// ([`numbers::settle`]); a lead moved on stays open, followed up by email.
@@ -470,11 +512,21 @@ pub async fn wrap_up(
             .and_then(|d| missed_next_action(&d, false, s)),
         _ => None,
     };
-    // A plain miss on the day of the call-back spends it (round 4, 1.1).
+    // A plain miss on the day of the call-back spends it (round 4, 1.1); so does an answer to a
+    // status with no follow-up (round 7, 1.1).
     if let Some(req) = plan.status.as_mut()
         && let Some(before) = &snapshot
     {
         spend_due_call_back(conn, person, before, w.connected, req, now).await?;
+        if w.connected {
+            spend_on_connected(conn, person, before, req, now).await?;
+        }
+    }
+    // A meeting status on a lead with a booked meeting takes the booking's time (round 7, 1.2).
+    if let Some(req) = plan.status.as_mut()
+        && let Some(timed) = people::with_booked_time(conn, person, req, now).await?
+    {
+        *req = timed;
     }
     // "Later today": a call-back a few hours on, on the clock of the rep whose Today it lands on.
     if plan.later_today
@@ -516,6 +568,8 @@ pub async fn wrap_up(
             .ok_or(StatusError::UnknownStatus)?;
         let req = with_reason(&current, &def, req)?;
         let mut sw = apply_status(&def, &req)?;
+        // The meeting lane's time and next action, as written, so the entry says so (round 7).
+        people::settle_meeting(conn, person, &mut sw, now).await?;
         // A lead nobody had reached that the rep moves on after a miss keeps its count (B1, the
         // owner, 24 Dec): the new status does not start its tries again, the miss is one more. A
         // closed lead (Not contactable) the miss reopens starts again (round 5, 1.1).

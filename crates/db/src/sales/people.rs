@@ -2,11 +2,13 @@
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
+use domain::sales::day::{local_day, zone_or_default};
 use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
 use domain::sales::live::SalesTopic;
 use domain::sales::phone::classify_phone;
 use domain::sales::status::{
-    Lane, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
+    Lane, LeadBefore, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
+    meeting_next_action,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
@@ -439,6 +441,10 @@ pub async fn set_status(
 /// for are left as they are when `w.keep_follow_up` (CRM feedback, 14 Dec). A follow-up date
 /// written cancels the old retry (sdr #11, 23 Dec) and keeps the count of tries (B1, the owner,
 /// 24 Dec): a lead nobody reaches still parks. `reset_retry` starts the tries again.
+///
+/// A meeting status is settled first ([`settle_meeting`]): the time of a booked meeting, and the
+/// call after the meeting as the next action. Every status write comes through here, so no path
+/// misses it; callers that record the write settle it before, so their history says the same.
 pub async fn write_status_fields(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -446,6 +452,9 @@ pub async fn write_status_fields(
     reset_retry: bool,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let mut settled = w.clone();
+    settle_meeting(conn, person, &mut settled, now).await?;
+    let w = &settled;
     sqlx::query(
         "update app.sales_people set status = $2, lane = $3, \
            follow_up_on = case when $11 then follow_up_on else $4 end, \
@@ -480,6 +489,95 @@ pub async fn write_status_fields(
     super::reminders::sync_person(conn, person, now).await
 }
 
+/// The lead's confirmed booked meeting still ahead, if any: its time is the lead's meeting time.
+pub async fn booked_meeting_at(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    Ok(super::google::meetings::next_booked(conn, person, now)
+        .await?
+        .map(|m| m.at))
+}
+
+/// A meeting status asked for with no time, on a lead with a booked meeting ahead: the booking's
+/// time (round 7, 1.2: the forms no longer ask again for a booked meeting's time). `None` when
+/// the request stands as sent.
+pub async fn with_booked_time(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    req: &SetStatus,
+    now: DateTime<Utc>,
+) -> Result<Option<SetStatus>, sqlx::Error> {
+    if req.meeting_at.is_some()
+        || status_def(conn, &req.code)
+            .await?
+            .is_none_or(|d| d.lane != Lane::Meeting)
+    {
+        return Ok(None);
+    }
+    Ok(booked_meeting_at(conn, person, now)
+        .await?
+        .map(|at| SetStatus {
+            meeting_at: Some(at),
+            ..req.clone()
+        }))
+}
+
+/// What [`settle_meeting`] reads of the lead: lane, follow-up day and action, meeting time, zone
+/// and country.
+type MeetingLeadRow = (
+    String,
+    Option<NaiveDate>,
+    Option<String>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Round 7, 1.1 and 1.2 (B22, the owner, 27 Dec): a write in the meeting lane, settled against
+/// the lead as it is now.
+///
+/// - A booked meeting ahead is the lead's meeting: its time is written whatever time was typed
+///   (a retyped "03:30" for a 15:30 booking moved the lead off its booking, the reminders and the
+///   client emails with it).
+/// - The next action follows [`meeting_next_action`]: into the lane, a call on the lead's day
+///   after the meeting; in it, that call moves with the meeting's day.
+///
+/// Idempotent: settling a settled write changes nothing. Nothing for another lane.
+pub async fn settle_meeting(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    w: &mut StatusWrite,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if w.lane != Lane::Meeting {
+        return Ok(());
+    }
+    if let Some(at) = booked_meeting_at(conn, person, now).await? {
+        w.meeting_at = Some(at);
+    }
+    let row: Option<MeetingLeadRow> = sqlx::query_as(
+        "select lane, follow_up_on, follow_up_action, meeting_at, time_zone, country::text \
+         from app.sales_people where id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((lane, follow_up_on, follow_up_action, meeting_at, tz, country)) = row else {
+        return Ok(());
+    };
+    let zone = zone_or_default(tz.as_deref(), country.as_deref());
+    let before = LeadBefore {
+        lane: Lane::parse(&lane).unwrap_or(Lane::Working),
+        follow_up_on,
+        follow_up_action,
+        meeting_at,
+    };
+    meeting_next_action(w, &before, zone, local_day(now, zone));
+    Ok(())
+}
+
 /// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
 pub async fn set_status_by(
     conn: &mut PgConnection,
@@ -502,7 +600,12 @@ pub async fn set_status_by(
     let def = status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;
-    let w = apply_status(&def, req)?;
+    // A booked meeting's time when none is sent (round 7, 1.2).
+    let booked = with_booked_time(conn, person, req, now).await?;
+    let req = booked.as_ref().unwrap_or(req);
+    let mut w = apply_status(&def, req)?;
+    // The meeting lane's time and next action, as written (round 7, 1.1), so the entry says so.
+    settle_meeting(conn, person, &mut w, now).await?;
     // A rep's status change resets the tries; picking the same status again does not.
     write_status_fields(conn, person, &w, w.reset_retry && from != w.code, now)
         .await

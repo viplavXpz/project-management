@@ -848,10 +848,18 @@ async fn merge_vars(
         person.country.as_deref(),
         &zone,
     );
-    vars.meeting_when = person.meeting_at.map(|at| meeting_when(at, now, theirs));
-    vars.meet_link = meetings::next_booked(c, SalesPersonId(person.id), now)
-        .await?
-        .and_then(|m| m.meet_url);
+    // The booked meeting's time when there is one (round 7, 1.2: the lead's own time could
+    // differ from its booking, and the client read the wrong one), else the lead's.
+    let booked = meetings::next_booked(c, SalesPersonId(person.id), now).await?;
+    if let Some(m) = &booked {
+        let (date, time) = meeting_parts(m.at, theirs.name());
+        vars.meeting_date = Some(date);
+        vars.meeting_time = Some(time);
+        vars.meeting_day = Some(long_day(m.at, theirs.name()));
+    }
+    let at = booked.as_ref().map(|m| m.at).or(person.meeting_at);
+    vars.meeting_when = at.map(|at| meeting_when(at, now, theirs));
+    vars.meet_link = booked.and_then(|m| m.meet_url);
     Ok(vars)
 }
 
@@ -2670,18 +2678,6 @@ async fn lock_person(c: &mut sqlx::PgConnection, person: SalesPersonId) -> Resul
         .map(|_| ())
 }
 
-/// Whether a booking spends the lead's next action (round 6, 3.8): a call (or none named, which
-/// reads as a call) due on or before the lead's `today` was the call that booked it. A day still
-/// ahead, or an email or WhatsApp to send, is kept.
-pub fn booking_spends_call_back(
-    next_on: Option<chrono::NaiveDate>,
-    next_action: Option<&str>,
-    today: chrono::NaiveDate,
-) -> bool {
-    next_on.is_some_and(|d| d <= today)
-        && next_action.is_none_or(|a| a == domain::sales::status::FollowUpAction::Call.as_str())
-}
-
 /// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
 /// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
 /// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
@@ -3120,7 +3116,9 @@ async fn book_meeting(
         }
         // A call-back due today or earlier was this call: spent with the booking, or the booked
         // lead sat at the top of Priority as late (round 6, 3.8). Also the closer's "call today"
-        // from the hand-off. A day still ahead, or an email or WhatsApp to send, stays.
+        // from the hand-off. A day still ahead, or an email or WhatsApp to send, stays. Round 7,
+        // 1.1: a lead coming into the meeting lane gets the call after the meeting instead
+        // (`people::settle_meeting`); this still spends a due call on a lead already there.
         let cur = people::person(c, person_id)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -3128,7 +3126,7 @@ async fn book_meeting(
             now,
             domain::sales::day::zone_or_default(cur.time_zone.as_deref(), cur.country.as_deref()),
         );
-        let spent = booking_spends_call_back(
+        let spent = domain::sales::status::spends_due_call(
             cur.follow_up_on,
             cur.follow_up_action.as_deref(),
             lead_today,
@@ -3426,7 +3424,7 @@ async fn move_meeting(
         let moved = meetings::move_to(c, id, at, minutes, &attendees)
             .await?
             .ok_or(ApiError::NotFound)?;
-        meetings::follow_move(c, person_id, m.at, at, now).await?;
+        meetings::follow_move(c, person_id, id, m.at, at, now).await?;
         timeline::add(
             c,
             studio,
@@ -3661,29 +3659,6 @@ mod tests {
         let r = cancel_if_failed(Ok(7), &cal, token, &kept.id).await;
         assert_eq!(r.ok(), Some(7));
         assert!(!cal.events()[1].cancelled);
-    }
-
-    /// Round 6 (3.8): a booking spends a call due today or earlier (none named reads as a call),
-    /// never a day ahead or an email or WhatsApp to send.
-    #[test]
-    fn a_booking_spends_only_a_due_call_back() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
-        let yesterday = today.pred_opt().unwrap();
-        let tomorrow = today.succ_opt().unwrap();
-        assert!(booking_spends_call_back(Some(today), Some("call"), today));
-        assert!(booking_spends_call_back(Some(yesterday), None, today));
-        assert!(!booking_spends_call_back(
-            Some(tomorrow),
-            Some("call"),
-            today
-        ));
-        assert!(!booking_spends_call_back(Some(today), Some("email"), today));
-        assert!(!booking_spends_call_back(
-            Some(today),
-            Some("whatsapp"),
-            today
-        ));
-        assert!(!booking_spends_call_back(None, None, today));
     }
 
     /// Round 6 (3.4): one rep's Calendar limits are their own alert, naming them, one per rep.
