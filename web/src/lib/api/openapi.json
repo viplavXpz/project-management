@@ -14539,7 +14539,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations, with the agenda sent at booking) and the person's\nmeeting time follow; `invitation_sent` says whether Google told the guests. `409 opted_out`\nwhen the lead asked not to be contacted or emailed (Google would email them);\n`409 not_confirmed` for a booking Google never confirmed (Book again, or cancel it).",
+        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?, team_user_ids?, guests?, email?,\nupdate_email?}`: move the caller's own meeting, or change who is invited (Edit guests, the\nowner, 27 Dec), or both; the calendar event (and its invitations, with the agenda sent at\nbooking) and the person's meeting time follow, and Google tells every guest\n(`sendUpdates=all`); `invitation_sent` says whether it did. The client stays invited; extra\nguests stay unless `guests` is sent. `409 opted_out` when the lead asked not to be contacted\nor emailed (Google would email them); `409 not_confirmed` for a booking Google never\nconfirmed (Book again, or cancel it); `409 has_email` for an `email` other than the lead's\nown without `update_email`; 422 as for Book.",
         "operationId": "move_meeting",
         "parameters": [
           {
@@ -31395,7 +31395,14 @@
               "string",
               "null"
             ],
-            "description": "The client's email, when the lead has none (or it bounced): checked, saved to the lead\nas an edit of its email, and invited, in the same request."
+            "description": "The client's email, when the lead has none (or it bounced), or the rep's correction of the\none on file (with `update_email`): checked, saved to the lead as an edit of its email (a\nhistory entry says so), and invited, in the same request."
+          },
+          "guests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra guests by address (anyone, not only the client and the team): checked, each once,\nnever the organizer; at most 20 (`422 invalid_guest`, `422 too_many_guests`)."
           },
           "invite_person": {
             "type": [
@@ -31426,6 +31433,10 @@
               "format": "uuid"
             },
             "description": "Sales colleagues who join."
+          },
+          "update_email": {
+            "type": "boolean",
+            "description": "`email` replaces the lead's own address (the rep corrected it in the booking window).\nWithout it, an `email` that differs from the one on file is refused (`409 has_email`)."
           }
         },
         "additionalProperties": false
@@ -31449,7 +31460,7 @@
           },
           "role": {
             "type": "string",
-            "description": "`client`, `organizer` (the rep whose calendar holds it) or `team`."
+            "description": "`client`, `organizer` (the rep whose calendar holds it), `team` (a sales colleague) or\n`guest` (an extra address the rep added; its name is the address)."
           }
         }
       },
@@ -31459,7 +31470,8 @@
           "person_name",
           "person_opted_out",
           "meetings",
-          "team"
+          "team",
+          "organizer"
         ],
         "properties": {
           "meetings": {
@@ -31467,6 +31479,10 @@
             "items": {
               "$ref": "#/components/schemas/MeetingOut"
             }
+          },
+          "organizer": {
+            "$ref": "#/components/schemas/MeetingTeamMember",
+            "description": "The caller, who organizes what they book: their name, and the address the calendar is on\n(their connected Google account, else their portal address)."
           },
           "person_email": {
             "type": [
@@ -31501,6 +31517,7 @@
       },
       "MeetingMoveBody": {
         "type": "object",
+        "description": "Move a meeting, change who is invited, or both. A field left out keeps what the meeting has.",
         "properties": {
           "at": {
             "type": [
@@ -31509,12 +31526,43 @@
             ],
             "format": "date-time"
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's address, corrected: invited in place of the old one and saved to the lead\n(as Book's `email`; `update_email` when the lead has another address on file)."
+          },
+          "guests": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The extra guests' addresses, in place of those on it now (`[]` removes them all)."
+          },
           "minutes": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int32"
+          },
+          "team_user_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The sales colleagues invited, in place of those on it now."
+          },
+          "update_email": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -31691,6 +31739,13 @@
           "name"
         ],
         "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address their invitation goes to (none: they cannot be invited)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
