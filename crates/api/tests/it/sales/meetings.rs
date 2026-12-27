@@ -2351,3 +2351,477 @@ async fn the_0149_cleanup_fixes_live_meeting_scheduled_rows_once(pool: PgPool) {
     assert_eq!(g.count("select count(*) from app.sales_meetings").await, 1);
     assert!(g.cal.events().is_empty(), "no calendar call");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The owner's invite (27 Dec): its title, the guests shown, extra guests and the client's email
+// corrected in the window.
+// ---------------------------------------------------------------------------------------------
+
+impl G {
+    async fn patch_meeting(&self, s: &str, id: &str, body: Value) -> (StatusCode, Value) {
+        let res = self
+            .req(
+                Method::PATCH,
+                &format!("/api/sales/meetings/{id}"),
+                s,
+                None,
+                Some(body),
+            )
+            .await;
+        (res.status(), body_json(res).await)
+    }
+
+    async fn set_company_name(&self, p: SalesPersonId, name: &str) {
+        sqlx::query(
+            "update app.companies set name = $2 \
+             where id = (select company_id from app.sales_people where id = $1)",
+        )
+        .bind(p.as_uuid())
+        .bind(name)
+        .execute(&self.h.db.admin)
+        .await
+        .unwrap();
+    }
+}
+
+/// The title is `Xplorazzi - {Company} | {KDM} ({Designation})` on create, on Book again after a
+/// lost answer, and on every move; the description stays as it was.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_invite_is_titled_for_the_company_and_the_kdm(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.set_person(anita, "job_title = 'Head of Marketing'").await;
+    g.set_company_name(anita, "Brightleaf").await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    let e = &g.cal.events()[0];
+    assert_eq!(
+        e.event.summary,
+        "Xplorazzi - Brightleaf | Anita Rao (Head of Marketing)"
+    );
+    assert_eq!(
+        e.event.description.as_deref(),
+        Some("Call with Anita Rao, Brightleaf.")
+    );
+    let id = m["id"].as_str().unwrap().to_string();
+    // No designation: no brackets, on the next move.
+    g.set_person(anita, "job_title = '  '").await;
+    g.move_meeting(&s, &id, at() + chrono::Duration::hours(1))
+        .await;
+    let e = &g.cal.events()[0];
+    assert_eq!(e.event.summary, "Xplorazzi - Brightleaf | Anita Rao");
+    assert_eq!(
+        e.event.description.as_deref(),
+        Some("Call with Anita Rao, Brightleaf."),
+        "the agenda stays"
+    );
+    // No company: the KDM first.
+    g.set_person(anita, "job_title = 'CMO', company_id = null")
+        .await;
+    g.move_meeting(&s, &id, at() + chrono::Duration::hours(2))
+        .await;
+    assert_eq!(
+        g.cal.events()[0].event.summary,
+        "Xplorazzi - Anita Rao (CMO)"
+    );
+    g.set_person(anita, "job_title = null").await;
+    g.move_meeting(&s, &id, at() + chrono::Duration::hours(3))
+        .await;
+    assert_eq!(g.cal.events()[0].event.summary, "Xplorazzi - Anita Rao");
+}
+
+/// Book again after Google's answer was lost carries the same title.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn booking_again_keeps_the_invite_title(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.set_person(anita, "job_title = 'CEO'").await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.lose_next_answer();
+    let body = json!({ "person_id": anita, "at": at(), "minutes": 30 });
+    let (status, _) = g.book(&s, body.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, m) = g.book(&s, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    let events = g.cal.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].event.summary,
+        "Xplorazzi - Anita Rao Co | Anita Rao (CEO)"
+    );
+}
+
+/// The booking window lists everyone with their address: the team with emails, and the caller
+/// as the organizer on their Google account.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_meetings_list_names_the_team_and_the_organizer_with_emails(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let list = g.meeting_list(&s, anita).await;
+    assert_eq!(
+        list["organizer"],
+        json!({ "id": g.w.rep_a, "name": "Ravi Rep", "email": "ravi@xperie.nz" })
+    );
+    let rina = list["team"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!(g.w.rep_b))
+        .cloned()
+        .unwrap();
+    assert_eq!(rina["email"], "rina@xperie.nz");
+    assert!(
+        list["team"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["id"] != json!(g.w.rep_a)),
+        "the caller is the organizer, not a colleague to tick"
+    );
+}
+
+/// Extra guests on Book: checked, lower-cased, each once, never the organizer or someone
+/// already invited; shown as `guest`, never as the client.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn extra_guests_are_invited_with_the_booking(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "team_user_ids": [g.w.rep_b],
+                    "guests": [" CFO@Brightleaf.example ", "cfo@brightleaf.example", "Ravi@Xperie.nz",
+                               ANITA.to_uppercase(), "rina@xperie.nz", "ops@brightleaf.example", ""] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    let want = vec![
+        ANITA,
+        "rina@xperie.nz",
+        "cfo@brightleaf.example",
+        "ops@brightleaf.example",
+    ];
+    assert_eq!(g.cal.events()[0].event.attendees, want);
+    assert_eq!(m["attendees"], json!(want));
+    assert_eq!(
+        m["guests"],
+        json!([
+            { "name": "Anita Rao", "email": ANITA, "role": "client" },
+            { "name": "Ravi Rep", "email": "ravi@xperie.nz", "role": "organizer" },
+            { "name": "Rina Rep", "email": "rina@xperie.nz", "role": "team" },
+            { "name": "cfo@brightleaf.example", "email": "cfo@brightleaf.example", "role": "guest" },
+            { "name": "ops@brightleaf.example", "email": "ops@brightleaf.example", "role": "guest" },
+        ])
+    );
+    let id = m["id"].as_str().unwrap();
+    assert_eq!(g.stored_attendees(id).await, json!(want));
+    assert_eq!(
+        g.meeting_list(&s, anita).await["meetings"][0]["guests"],
+        m["guests"]
+    );
+}
+
+/// A bad address or too many extra guests are refused before anything happens.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn extra_guests_are_validated(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, body) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "guests": ["cfo at brightleaf"] }),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_guest"))
+    );
+    let many: Vec<String> = (0..21).map(|i| format!("g{i}@x.example")).collect();
+    let (status, body) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "guests": many }),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("too_many_guests"))
+    );
+    assert!(g.cal.events().is_empty());
+    assert_eq!(g.count("select count(*) from app.sales_meetings").await, 0);
+    // Twenty is the limit, not over it.
+    let twenty: Vec<String> = (0..20).map(|i| format!("g{i}@x.example")).collect();
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "guests": twenty }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(g.cal.events()[0].event.attendees.len(), 21);
+    // Edit guests checks the same way.
+    let id = m["id"].as_str().unwrap();
+    let (status, body) = g
+        .patch_meeting(&s, id, json!({ "guests": ["not an address"] }))
+        .await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_guest"))
+    );
+    let many: Vec<String> = (0..21).map(|i| format!("h{i}@x.example")).collect();
+    let (status, body) = g.patch_meeting(&s, id, json!({ "guests": many })).await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("too_many_guests"))
+    );
+    let (status, body) = g
+        .patch_meeting(&s, id, json!({ "team_user_ids": [g.w.artist] }))
+        .await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!("unknown_team_member")
+        )
+    );
+    assert_eq!(g.cal.events()[0].updates_sent, 1, "Google not asked");
+}
+
+/// Move keeps the extra guests (they were dropped before), and an old client address is still
+/// replaced by the new one.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_keeps_the_extra_guests(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (_, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "team_user_ids": [g.w.rep_b],
+                    "guests": ["cfo@brightleaf.example"] }),
+        )
+        .await;
+    let id = m["id"].as_str().unwrap().to_string();
+    let moved = g
+        .move_meeting(&s, &id, at() + chrono::Duration::hours(1))
+        .await;
+    let want = json!([ANITA, "rina@xperie.nz", "cfo@brightleaf.example"]);
+    assert_eq!(moved["attendees"], want);
+    assert_eq!(moved["guests"][3]["role"], "guest");
+    assert_eq!(g.stored_attendees(&id).await, want);
+    // The client's address changed on the lead page: the new one replaces it; the extra stays.
+    g.set_person(anita, "email = 'anita.rao@brightleaf.example'")
+        .await;
+    let moved = g
+        .move_meeting(&s, &id, at() + chrono::Duration::hours(2))
+        .await;
+    let want = json!([
+        "anita.rao@brightleaf.example",
+        "rina@xperie.nz",
+        "cfo@brightleaf.example"
+    ]);
+    assert_eq!(moved["attendees"], want);
+    assert_eq!(
+        g.cal.events()[0].event.attendees,
+        vec![
+            "anita.rao@brightleaf.example",
+            "rina@xperie.nz",
+            "cfo@brightleaf.example"
+        ]
+    );
+    assert_eq!(moved["guests"][0]["role"], "client");
+    assert_eq!(moved["guests"][0]["email"], "anita.rao@brightleaf.example");
+}
+
+/// Edit guests on a booked meeting: extras added and removed, colleagues changed; Google tells
+/// everyone (`sendUpdates=all`); the client stays; the history says who changed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn edit_guests_patches_the_invitation(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (_, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "team_user_ids": [g.w.rep_b],
+                    "guests": ["cfo@brightleaf.example"] }),
+        )
+        .await;
+    let id = m["id"].as_str().unwrap().to_string();
+    let (status, out) = g
+        .patch_meeting(
+            &s,
+            &id,
+            json!({ "team_user_ids": [], "guests": ["ops@brightleaf.example", "Ravi@xperie.nz"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["invitation_sent"], true);
+    let want = json!([ANITA, "ops@brightleaf.example"]);
+    assert_eq!(out["attendees"], want);
+    let e = &g.cal.events()[0];
+    assert_eq!(e.event.attendees, vec![ANITA, "ops@brightleaf.example"]);
+    assert_eq!(e.updates_sent, 2, "Google told everyone");
+    assert_eq!(e.event.start, at(), "the time stays");
+    assert_eq!(g.stored_attendees(&id).await, want);
+    let lines = g.summaries(anita).await;
+    assert!(
+        lines.contains(
+            &"Meeting guests changed: added ops@brightleaf.example; removed rina@xperie.nz, cfo@brightleaf.example"
+                .to_string()
+        ),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("Meeting moved")),
+        "{lines:?}"
+    );
+    // `guests: []` removes every extra; the client always stays.
+    let (status, out) = g.patch_meeting(&s, &id, json!({ "guests": [] })).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["attendees"], json!([ANITA]));
+    // Opted out: Edit guests would email them too, so it is refused.
+    g.set_person(anita, "email_opt_out = true").await;
+    let (status, out) = g
+        .patch_meeting(&s, &id, json!({ "guests": ["x@y.example"] }))
+        .await;
+    assert_eq!(
+        (status, out["code"].clone()),
+        (StatusCode::CONFLICT, json!("opted_out"))
+    );
+}
+
+/// The client's email corrected in the booking window: invited, saved to the lead, and logged on
+/// its history. Without `update_email` a different address is still refused.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_clients_email_corrected_in_the_window_is_saved_and_logged(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, body) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "email": "anita.rao@brightleaf.example" }),
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].clone()),
+        (StatusCode::CONFLICT, json!("has_email"))
+    );
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30,
+                    "email": " Anita.Rao@Brightleaf.example ", "update_email": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(
+        g.cal.events()[0].event.attendees,
+        vec!["anita.rao@brightleaf.example"]
+    );
+    let (email, bounced, edited) = g.email_row(anita).await;
+    assert_eq!(email.as_deref(), Some("anita.rao@brightleaf.example"));
+    assert!(!bounced);
+    assert!(edited.contains(&"email".to_string()), "{edited:?}");
+    let lines = g.summaries(anita).await;
+    assert!(
+        lines.contains(&format!(
+            "Email changed from {ANITA} to anita.rao@brightleaf.example for the meeting invite"
+        )),
+        "{lines:?}"
+    );
+    let kind: String = sqlx::query_scalar(
+        "select kind from app.sales_timeline where person_id = $1 and data ->> 'field' = 'email'",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(kind, "change");
+    // The same address again changes nothing and logs nothing more.
+    let id = m["id"].as_str().unwrap().to_string();
+    let (status, _) = g
+        .patch_meeting(
+            &s,
+            &id,
+            json!({ "email": "anita.rao@brightleaf.example", "update_email": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        g.count("select count(*) from app.sales_timeline where data ->> 'field' = 'email'")
+            .await,
+        1
+    );
+}
+
+/// Edit guests corrects the client's email on a booked meeting: the new address replaces the old
+/// on the invitation, the lead keeps it, and the history says so.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn edit_guests_corrects_the_clients_email(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (_, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "guests": ["cfo@brightleaf.example"] }),
+        )
+        .await;
+    let id = m["id"].as_str().unwrap().to_string();
+    let (status, out) = g
+        .patch_meeting(&s, &id, json!({ "email": "anita.rao@brightleaf.example" }))
+        .await;
+    assert_eq!(
+        (status, out["code"].clone()),
+        (StatusCode::CONFLICT, json!("has_email"))
+    );
+    let (status, out) = g
+        .patch_meeting(
+            &s,
+            &id,
+            json!({ "email": "anita.rao@brightleaf.example", "update_email": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let want = json!(["anita.rao@brightleaf.example", "cfo@brightleaf.example"]);
+    assert_eq!(out["attendees"], want);
+    assert_eq!(out["guests"][0]["role"], "client");
+    assert_eq!(out["guests"][0]["email"], "anita.rao@brightleaf.example");
+    assert_eq!(
+        g.cal.events()[0].event.attendees,
+        vec!["anita.rao@brightleaf.example", "cfo@brightleaf.example"]
+    );
+    assert_eq!(
+        g.email_row(anita).await.0.as_deref(),
+        Some("anita.rao@brightleaf.example")
+    );
+    let lines = g.summaries(anita).await;
+    assert!(
+        lines.contains(&format!(
+            "Email changed from {ANITA} to anita.rao@brightleaf.example for the meeting invite"
+        )),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&format!(
+            "Meeting guests changed: added anita.rao@brightleaf.example; removed {ANITA}"
+        )),
+        "{lines:?}"
+    );
+    // A bad address is refused before anything happens.
+    let (status, out) = g
+        .patch_meeting(&s, &id, json!({ "email": "anita at brightleaf" }))
+        .await;
+    assert_eq!(
+        (status, out["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_email"))
+    );
+}
