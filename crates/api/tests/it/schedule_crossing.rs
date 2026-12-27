@@ -295,6 +295,78 @@ async fn crossing_needs_the_capabilities(pool: PgPool) {
     untouched(&w).await;
 }
 
+/// Round 7 (5.8, owner B19): asking the client for a new date and recording that they agreed
+/// are the project's Lead's. Omar, on the project with a role that holds both powers but neither
+/// its creator nor its contact, sees the crossing and may do neither (`{crossing: ask}` and
+/// `record` are 404, nothing is written); Ari, who created it with the same role, may do both.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_colleague_sees_the_crossing_but_cannot_ask_or_record(pool: PgPool) {
+    let w = world(pool).await;
+    let s = w.h.studio.clone();
+    let planner = s
+        .role(
+            Side::Studio,
+            "Planner",
+            Some(ProjectScope::Assigned),
+            &[
+                Cap::ProjectView,
+                Cap::ScheduleViewAll,
+                Cap::ScheduleEdit,
+                Cap::MilestoneEdit,
+                Cap::TaskEdit,
+                Cap::TaskAssign,
+                Cap::DateChangeRequest,
+                Cap::ClientDecisionRecord,
+            ],
+        )
+        .await
+        .unwrap();
+    let ari = s.staff("Ari", "ari@xperie.nz", planner).await.unwrap();
+    let omar = s.staff("Omar", "omar@xperie.nz", planner).await.unwrap();
+    for u in [ari, omar] {
+        s.assign(w.project, u).await.unwrap();
+    }
+    sqlx::query("update app.projects set created_by = $2 where id = $1")
+        .bind(w.project.as_uuid())
+        .bind(ari.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+
+    let omar_s = w.h.session_for(omar).await;
+    let (status, res) = post(&w.h, &omar_s, w.project, past(w.review, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(
+        (
+            &res["crossing"]["can_request"],
+            &res["crossing"]["can_record"]
+        ),
+        (&json!(false), &json!(false)),
+        "{res}"
+    );
+    for choice in [ask(), record()] {
+        let (status, res) = post(&w.h, &omar_s, w.project, past(w.review, choice)).await;
+        assert_eq!(
+            (status, res),
+            (StatusCode::NOT_FOUND, json!({ "error": "not_found" }))
+        );
+    }
+    untouched(&w).await;
+
+    let ari_s = w.h.session_for(ari).await;
+    let (status, res) = post(&w.h, &ari_s, w.project, past(w.review, Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(
+        (
+            &res["crossing"]["can_request"],
+            &res["crossing"]["can_record"]
+        ),
+        (&json!(true), &json!(true)),
+        "{res}"
+    );
+    untouched(&w).await;
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn artist_and_client_get_404(pool: PgPool) {
     let w = world(pool).await;

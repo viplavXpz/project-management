@@ -18,7 +18,7 @@
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::NaiveDate;
-use db::testing::MemberStatus;
+use db::testing::{MemberStatus, NewVersion};
 use domain::planning::MilestoneKind;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -405,6 +405,9 @@ const LEAD_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/invitations"),
     ("DELETE", "/api/projects/{id}/studio-people/{user_id}"),
     // Sharing and what the client holds.
+    ("POST", "/api/projects/{id}/versions/{vid}/share"),
+    ("DELETE", "/api/projects/{id}/versions/{vid}/share"),
+    ("GET", "/api/projects/{id}/versions/{vid}/share-check"),
     ("POST", "/api/projects/{id}/versions/{vid}/stop-uploads"),
     ("POST", "/api/projects/{id}/versions/{vid}/unshare"),
     ("POST", "/api/projects/{id}/versions/{vid}/release"),
@@ -418,16 +421,15 @@ const LEAD_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/delays/ask"),
     ("POST", "/api/projects/{id}/date-changes"),
     ("POST", "/api/projects/{id}/date-changes/record"),
-    ("POST", "/api/projects/{id}/delay-flags"),
-    ("POST", "/api/projects/{id}/delay-flags/{fid}/settle"),
     ("PUT", "/api/projects/{id}/note"),
     ("PUT", "/api/projects/{id}/watermark"),
     ("PUT", "/api/projects/{id}/versions/{vid}/watermark"),
 ];
 
 /// What an assigned artist keeps on a colleague's project (B16, B19): drafts, comments, tasks,
-/// and keeping the dates when the studio absorbs a delay. Never `404` for them. `{mid}` is a
-/// real milestone.
+/// and keeping the dates when the studio absorbs a delay (round 7, 5.2: recording that feedback
+/// came late and settling a flag too, as `…/delays/keep`). Never `404` for them. `{mid}` is a
+/// real milestone and `{fid}` a real delay flag, so a refusal cannot hide behind a missing row.
 const TEAM_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/projects/{id}/milestones"),
     ("POST", "/api/projects/{id}/milestones"),
@@ -436,6 +438,8 @@ const TEAM_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/comments/assign"),
     ("GET", "/api/projects/{id}/delays"),
     ("POST", "/api/projects/{id}/delays/keep"),
+    ("POST", "/api/projects/{id}/delay-flags"),
+    ("POST", "/api/projects/{id}/delay-flags/{fid}/settle"),
 ];
 
 /// Of [`TEAM_ROUTES`], what a guest (on the project to QC a draft, or for a comment passed on)
@@ -446,9 +450,34 @@ const GUEST_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/projects/{id}/delays"),
 ];
 
-/// [`fill`], with `{mid}` the real milestone `milestone`.
-fn fill_real(template: &str, project: &str, milestone: &str) -> String {
-    fill(&template.replace("{mid}", milestone), project)
+/// The real rows of the project the Lead matrix runs on.
+struct Real {
+    project: String,
+    milestone: String,
+    version: String,
+    flag: String,
+}
+
+/// [`fill`], with `{mid}`, `{vid}` and a delay flag's `{fid}` the real rows (round 7, 5.7: a
+/// random id answers `404` to everyone, so a row would prove nothing).
+fn fill_real(template: &str, r: &Real) -> String {
+    let mut t = template
+        .replace("{mid}", &r.milestone)
+        .replace("{vid}", &r.version);
+    if t.contains("/delay-flags/{fid}") {
+        t = t.replace("{fid}", &r.flag);
+    }
+    fill(&t, &r.project)
+}
+
+/// The template's parameters are all real ones, so the creator never gets `404` from it.
+fn all_real(template: &str) -> bool {
+    let rest = template
+        .replacen("{id}", "", 1)
+        .replace("{mid}", "")
+        .replace("{vid}", "")
+        .replace("/delay-flags/{fid}", "/delay-flags/");
+    !rest.contains('{')
 }
 
 /// Round 6 (6.3): the matrix as an artist assigned to a colleague's project (Omar) and as a guest
@@ -525,8 +554,31 @@ async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
         )
         .await
         .unwrap();
-    let real = project.as_uuid().to_string();
-    let m = milestone.as_uuid().to_string();
+    let version = h
+        .studio
+        .version(NewVersion::internal(milestone, 1, ari))
+        .await
+        .unwrap();
+    let flag: Uuid = sqlx::query_scalar(
+        "insert into app.client_delay_flags (studio_id, project_id, milestone_id, expected_on, \
+             arrived_on, note, source, flagged_by, created_at) \
+         values ($1, $2, $3, $4, $5, 'Feedback came late', 'manual', $6, now()) returning id",
+    )
+    .bind(h.studio.id.as_uuid())
+    .bind(project.as_uuid())
+    .bind(milestone.as_uuid())
+    .bind(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
+    .bind(NaiveDate::from_ymd_opt(2026, 12, 9).unwrap())
+    .bind(ari.as_uuid())
+    .fetch_one(&h.studio.admin)
+    .await
+    .unwrap();
+    let real = Real {
+        project: project.as_uuid().to_string(),
+        milestone: milestone.as_uuid().to_string(),
+        version: version.to_string(),
+        flag: flag.to_string(),
+    };
     let find = |method: &str, template: &str| {
         ops.iter()
             .find(|o| o.method.as_str() == method && o.template == template)
@@ -539,7 +591,7 @@ async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
         let op = find(method, template);
         for (who, session) in [("assigned artist", &omar_s), ("guest", &gita_s)] {
             for body in BODIES {
-                let uri = fill_real(template, &real, &m);
+                let uri = fill_real(template, &real);
                 let (status, json_ok, text) = call(&h, op, &uri, Some(session), Some(body)).await;
                 if status != StatusCode::NOT_FOUND || !json_ok {
                     failures.push(format!(
@@ -553,7 +605,7 @@ async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
     // The team's work: never 404 for Omar; for Gita only what a freelancer holds.
     for (method, template) in TEAM_ROUTES {
         let op = find(method, template);
-        let uri = fill_real(template, &real, &m);
+        let uri = fill_real(template, &real);
         let (status, _, text) = call(&h, op, &uri, Some(&omar_s), Some("{}")).await;
         if status == StatusCode::NOT_FOUND {
             failures.push(format!("assigned artist {method} {template}: 404 {text}"));
@@ -566,17 +618,70 @@ async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
             ));
         }
     }
+    // B23 (round 7, 5.4): renaming a client-facing step of a sent plan takes the plan back from
+    // the client, so it is the Lead's: `422 plan_sent_lead_only` for Omar (he keeps the route
+    // itself, B16), applied for Ari.
+    let review = h
+        .studio
+        .milestone(
+            project,
+            1,
+            "Look review",
+            MilestoneKind::Review,
+            NaiveDate::from_ymd_opt(2026, 12, 11).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap(),
+        )
+        .await
+        .unwrap();
+    sqlx::query("update app.projects set plan_status = 'sent' where id = $1")
+        .bind(project.as_uuid())
+        .execute(&h.studio.admin)
+        .await
+        .unwrap();
+    let rename = find("PATCH", "/api/projects/{id}/milestones/{mid}");
+    let uri = fill(
+        &"/api/projects/{id}/milestones/{mid}".replace("{mid}", &review.as_uuid().to_string()),
+        &real.project,
+    );
+    let body = r#"{"name":"Look"}"#;
+    let (status, _, text) = call(&h, rename, &uri, Some(&omar_s), Some(body)).await;
+    if status != StatusCode::UNPROCESSABLE_ENTITY || !text.contains("plan_sent_lead_only") {
+        failures.push(format!(
+            "assigned artist renaming on a sent plan: {status} {text}"
+        ));
+    }
+    let (status, _, text) = call(&h, rename, &uri, Some(&ari_s), Some(body)).await;
+    if status != StatusCode::OK {
+        failures.push(format!("creator renaming on a sent plan: {status} {text}"));
+    }
+    // The Lead's side (round 7, 5.7): every row with only real ids answers the project's creator,
+    // so its 404 for Omar is the refusal and not a missing row. Archiving is skipped (each later
+    // write would answer `project_archived`).
+    for (method, template) in LEAD_ROUTES {
+        if (*method, *template) == ("POST", "/api/projects/{id}/archive") || !all_real(template) {
+            continue;
+        }
+        let op = find(method, template);
+        let uri = fill_real(template, &real);
+        let (status, _, text) = call(&h, op, &uri, Some(&ari_s), Some("{}")).await;
+        if status == StatusCode::NOT_FOUND {
+            failures.push(format!(
+                "creator {method} {template}: 404 {text}: the row proves nothing"
+            ));
+        }
+    }
     // Every project route: refused to Omar but answered to Ari means a Lead power, so listed.
     // Archiving is listed and checked above; Ari archiving here would answer every later write
     // `project_archived` first. Deleting the milestone would leave the routes after it nothing
-    // real to reach.
+    // real to reach; so would deleting the version.
     for op in &ops {
         if (op.method == Method::POST && op.template == "/api/projects/{id}/archive")
             || (op.method == Method::DELETE && op.template == "/api/projects/{id}/milestones/{mid}")
+            || (op.method == Method::DELETE && op.template == "/api/projects/{id}/versions/{vid}")
         {
             continue;
         }
-        let uri = fill_real(&op.template, &real, &m);
+        let uri = fill_real(&op.template, &real);
         let (omar_status, _, _) = call(&h, op, &uri, Some(&omar_s), Some("{}")).await;
         let (ari_status, _, ari_text) = call(&h, op, &uri, Some(&ari_s), Some("{}")).await;
         if omar_status == StatusCode::NOT_FOUND

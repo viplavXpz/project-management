@@ -77,6 +77,7 @@ export const MESSAGES: Record<string, string> = {
 	invalid_date: 'Enter a date between the years 2000 and 2100.',
 	bad_order: 'The milestone list changed meanwhile. It now shows the latest list: try again.',
 	request_pending: 'A request for this milestone is already waiting for the client.',
+	plan_sent_lead_only: 'Ask the project\u2019s Lead: this changes the plan the client has, so only the Lead can save it.',
 	strands_request:
 		'A date change is waiting for the client, and this would leave it impossible to approve. Withdraw that request first, or choose other dates.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",

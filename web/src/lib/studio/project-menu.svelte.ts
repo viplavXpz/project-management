@@ -13,8 +13,15 @@ import type { MenuEntry } from '$lib/ui/types';
 import { askPlanChange } from './plan-change';
 import { sendPlan } from './send-plan';
 
-/** Who sees the Settings part on the overview: whoever may change something in it. */
+/** Who may change something in the overview's Settings. The "…" lists Client delays and Review
+ *  rounds for everyone else, on every page of the project. */
 export const seesSettings = (can: (cap: string) => boolean): boolean => ['project.edit', 'version.share', 'watermark.manage'].some(can);
+
+/** Who sees the Settings part on the overview: everyone on the project, read-only unless they may
+ *  change something in it (round 7, 5.5). The round limit, who shares and whether QC is asked
+ *  explain why an artist has no Share button and why a check is asked; changing them stays the
+ *  Lead's (B16). */
+export const showsSettings = (can: (cap: string) => boolean): boolean => can('project.view') || seesSettings(can);
 
 /** "Record the client's answer" stands in the header once the client was sent a plan; before, in "…". */
 export const recordsInHeader = (head: Pick<StudioHead, 'planEverSent' | 'planStatus'>): boolean => head.planEverSent || head.planStatus !== 'draft';

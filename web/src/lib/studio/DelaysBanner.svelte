@@ -22,7 +22,9 @@
 	import { STATUS_SHAPE } from '$lib/ui/icons';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import {
+		bannerPowers,
 		deliveryMove,
+		keepOnlyLine,
 		moveRows,
 		onHoldLine,
 		refusedText,
@@ -35,10 +37,12 @@
 		type Suggestion
 	} from './delays';
 
-	let { id, client, delays, today, readOnly = false, main = false, more = () => [], pausing = $bindable(false), resuming = $bindable(false) }: {
+	let { id, client, lead = null, delays, today, readOnly = false, main = false, more = () => [], pausing = $bindable(false), resuming = $bindable(false) }: {
 		id: string;
 		/** The client company, as the sentences name it. */
 		client: string;
+		/** The project's Lead, named to a reader who may keep the dates but not move them. */
+		lead?: string | null;
 		delays: DelaysView | null;
 		today: string;
 		readOnly?: boolean;
@@ -54,6 +58,8 @@
 	const m = useMutator();
 	const screen = usePhone();
 	const base = $derived(`/api/projects/${encodeURIComponent(id)}`);
+	/** Move and Ask with `can_move` (the Lead, B19); Keep dates with `can_keep` (the team). */
+	const may = $derived(bannerPowers(delays, readOnly));
 	let message = $state('');
 	let about = $state('');
 	/** The studio-late dialog is open on this step: the day it now comes, and (agreed dates) why and
@@ -271,14 +277,22 @@
 		<p class="dim">{deliveryMove(s.moves, today)}</p>
 		{#if s.blocked}
 			<p class="why" data-testid="delay-blocked">{refusedText(s.blocked, client)}</p>
-			{#if !readOnly && delays?.can_move}
+			{#if may.keep}
 				<!-- The dates cannot move now; what is not about moving them still can be done. -->
 				<div class="actions">
 					<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
 					{#if more(s0).length > 0}<OverflowMenu label="More for {suggestionTitle(s, client, today)}" items={more(s0)} />{/if}
 				</div>
+				{#if !may.move}<p class="why" data-testid="delay-keep-only">{keepOnlyLine(lead, client)}</p>{/if}
 			{/if}
-		{:else if !readOnly && delays?.can_move}
+		{:else if may.keep && !may.move}
+			<!-- B19: keeping the dates is the team's; moving them or asking the client is the Lead's. -->
+			<div class="actions">
+				<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
+				{#if more(s0).length > 0}<OverflowMenu label="More for {suggestionTitle(s, client, today)}" items={more(s0)} />{/if}
+			</div>
+			<p class="why" data-testid="delay-keep-only">{keepOnlyLine(lead, client)}</p>
+		{:else if may.move}
 			<div class="actions">
 				{#if s.cause === 'studio_late'}
 					<button type="button" class={look} aria-disabled={m.busy} onclick={() => ((datingOn = s0.subject), (about = s0.subject), (message = ''))}>
@@ -288,7 +302,7 @@
 					<button type="button" class={look} aria-disabled={m.busy} onclick={() => act(s0, 'move')}>{s.arrived_on ? 'Move dates' : 'Move dates now'}</button>
 					<button type="button" class="btn quiet" disabled={!s.before_delivery} aria-disabled={m.busy} onclick={() => act(s0, 'before')}>Move only steps before delivery</button>
 				{/if}
-				<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>
+				{#if may.keep}<button type="button" class="btn quiet last" aria-disabled={m.busy} onclick={() => act(s0, 'keep')}>Keep dates</button>{/if}
 				<OverflowMenu label="More for {suggestionTitle(s, client, today)}" items={others} />
 			</div>
 			{#if s.cause === 'client_late' && !s.before_delivery && s.before_delivery_refused}

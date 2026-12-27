@@ -558,7 +558,10 @@ fn one_project(
             out.needs_you.push(row);
         }
     }
-    if may(Cap::DateChangeRequest) && !delivered && f.on_hold.is_none() {
+    // B19 (round 7, 5.2): keeping the dates is the team's (`milestone.edit`, nothing reaches the
+    // client); moving them or asking the client for a new date is the Lead's.
+    let (asks, keeps) = (may(Cap::DateChangeRequest), may(Cap::MilestoneEdit));
+    if (asks || keeps) && !delivered && f.on_hold.is_none() {
         for d in loaded.delays.iter().filter(|d| d.project_id == x.id) {
             // 0127: the project page suggests the move for a review version; the row goes with
             // the suggestion (nothing left to decide: the days were moved while it was awaited).
@@ -576,10 +579,11 @@ fn one_project(
             let days = (d.arrived_on - d.expected_on).num_days();
             let new_date = new_date(d.milestone, days).filter(|_| d.version.is_none());
             let ask = if d.version.is_some() {
-                Some(HomeAction::MoveDates)
+                asks.then_some(HomeAction::MoveDates)
             } else {
                 new_date.is_some().then_some(HomeAction::AskNewDate)
             };
+            let keep = keeps.then_some(HomeAction::SettleDelay);
             out.needs_you.push(StudioItem {
                 milestone_id: d.milestone,
                 milestone_name: d.milestone_name.clone(),
@@ -590,7 +594,7 @@ fn one_project(
                 arrived_on: Some(d.arrived_on),
                 overdue_days: Some(days),
                 new_date,
-                actions: ask.into_iter().chain([HomeAction::SettleDelay]).collect(),
+                actions: ask.into_iter().chain(keep).collect(),
                 ..item(
                     StudioItemKind::ClientLate,
                     format!("client_late:{}", d.flag),

@@ -606,6 +606,88 @@ async fn reassigning_answers_who_lost_access(pool: PgPool) {
     assert_eq!(res["released"], json!([{ "id": arjun, "name": "Arjun" }]));
 }
 
+/// Round 7 (5.3, owner B16): only the project's Lead takes a colleague off it, so the schedule
+/// asks a non-Lead nothing about a colleague's access: moving Arjun's last work to Meera is
+/// applied at once and Arjun stays on the project. Omar's own last work still asks about Omar.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_colleague_is_not_asked_about_access_that_does_not_end(pool: PgPool) {
+    let w = world(pool).await;
+    let s = w.h.studio.clone();
+    let planner = s
+        .role(
+            Side::Studio,
+            "Planner",
+            Some(ProjectScope::Assigned),
+            &[
+                Cap::ProjectView,
+                Cap::PeopleViewArtistNames,
+                Cap::ScheduleViewAll,
+                Cap::ScheduleEdit,
+                Cap::MilestoneEdit,
+                Cap::TaskEdit,
+                Cap::TaskAssign,
+            ],
+        )
+        .await
+        .unwrap();
+    let omar = s.staff("Omar", "omar@xperie.nz", planner).await.unwrap();
+    let arjun = s
+        .staff("Arjun", "arjun@xperie.nz", w.h.roles.artist)
+        .await
+        .unwrap();
+    let meera = s
+        .staff("Meera", "meera@xperie.nz", w.h.roles.artist)
+        .await
+        .unwrap();
+    for u in [omar, arjun] {
+        s.assign(w.alpha, u).await.unwrap();
+    }
+    sqlx::query("update app.tasks set assignee_user_id = $2 where id = $1")
+        .bind(w.task.as_uuid())
+        .bind(arjun.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let active = async |user: UserId| -> bool {
+        sqlx::query_scalar(
+            "select exists (select 1 from app.project_members \
+                            where project_id = $1 and user_id = $2 and status = 'active')",
+        )
+        .bind(w.alpha.as_uuid())
+        .bind(user.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap()
+    };
+    let reassign = |from: UserId, to: UserId| {
+        json!({
+            "item": { "kind": "task", "id": w.task },
+            "assignee": { "from": from, "to": to },
+            "expected": { "start": "2026-12-14", "end": "2026-12-15", "assignees": [from] },
+            "accept": [],
+        })
+    };
+    let session = w.h.session_for(omar).await;
+    let (status, res) = post(&w, &session, w.alpha, reassign(arjun, meera)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["status"], "applied", "{res}");
+    assert_eq!(res["released"], json!([]), "{res}");
+    assert!(active(arjun).await, "Arjun stays on the project");
+
+    // His own last work: asked first, naming only himself.
+    let (status, res) = post(&w, &session, w.alpha, reassign(meera, omar)).await;
+    assert_eq!(
+        (status, res["status"].clone()),
+        (StatusCode::OK, json!("applied")),
+        "{res}"
+    );
+    let (status, res) = post(&w, &session, w.alpha, reassign(omar, meera)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["status"], "needs_consent", "{res}");
+    assert_eq!(res["needs"], json!(["removes_access"]));
+    assert_eq!(res["removes_access"], json!({ "id": omar, "name": "Omar" }));
+}
+
 /// Audit 23 Dec, round 5, 6.2: the Schedule asks the question release answers
 /// (`app.keeps_as_guest`). A share Arjun pressed and that still waits does not keep him on the
 /// project (round 4, 7.2), so moving his last work to Meera asks for `removes_access` first.

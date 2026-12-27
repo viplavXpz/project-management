@@ -78,3 +78,16 @@ export const moveRows = (moves: MoveView[], today: string): { id: string; name: 
 
 /** What the server checks the press against: each step and its new due day. */
 export const shown = (moves: MoveView[]): { milestone_id: string; to: string }[] => moves.map((m) => ({ milestone_id: m.milestone_id, to: m.to }));
+
+/** What the reader may press on a suggestion: move the dates or ask the client (`can_move`, the
+ *  project's Lead since B19), and keep them as they are (`can_keep`, the team too: nothing reaches
+ *  the client). Nothing on an archived project or a preview. */
+export function bannerPowers(delays: Pick<DelaysView, 'can_move' | 'can_keep'> | null | undefined, readOnly = false): { move: boolean; keep: boolean; any: boolean } {
+	const move = !readOnly && !!delays?.can_move;
+	const keep = !readOnly && !!delays?.can_keep;
+	return { move, keep, any: move || keep };
+}
+
+/** Under Keep dates, for a reader who may keep but not move: who does the rest. */
+export const keepOnlyLine = (lead: string | null | undefined, client: string): string =>
+	`${lead?.trim() || 'The project’s Lead'} moves the dates or asks ${client}.`;
