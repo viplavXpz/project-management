@@ -8,7 +8,12 @@ import {
 	instantAt,
 	moreStatuses,
 	quickStatuses,
-	reasonNeeded
+	reasonNeeded,
+	bookedLine,
+	meetingNextAction,
+	meetingPrefill,
+	saveCheck,
+	type StatusInput
 } from './status-picker';
 import type { StatusDef } from './types';
 
@@ -147,5 +152,46 @@ describe('the next action with a status (CRM feedback, 14 Dec)', () => {
 			ok: true,
 			body: { code: 'NI', keep_next_action: true }
 		});
+	});
+});
+
+describe('round 7, area 1 (B22): the meeting lane in the status forms', () => {
+	const ms = { lane: 'meeting' as const, needs_follow_up: false };
+	const cb = { lane: 'working' as const, needs_follow_up: true };
+	const ist = 'Asia/Kolkata';
+	// Wed 23 Dec 2026, 11:00 in India.
+	const now = new Date('2026-12-23T05:30:00Z');
+	const input = (over: Partial<StatusInput>): StatusInput => ({ ...EMPTY_INPUT, ...over });
+
+	it('1.1: into the meeting lane the next action is the call the day after the meeting', () => {
+		expect(meetingNextAction('2027-01-12', '2026-12-22', '2026-12-23')).toEqual({ after: '2027-01-13', text: 'call on Wed 13 Jan to log how it went', keepable: false });
+		// Kept only after today and before the meeting.
+		expect(meetingNextAction('2027-01-12', '2026-12-30', '2026-12-23').keepable).toBe(true);
+		expect(meetingNextAction('2027-01-12', '2026-12-23', '2026-12-23').keepable).toBe(false);
+		expect(meetingNextAction('2027-01-12', '2027-01-12', '2026-12-23').keepable).toBe(false);
+		expect(meetingNextAction('2027-01-12', null, '2026-12-23').keepable).toBe(false);
+		expect(meetingNextAction('', '2026-12-30', '2026-12-23')).toEqual({ after: '', text: 'a call the day after the meeting, to log how it went', keepable: false });
+	});
+
+	it('1.2: the pickers start from the lead’s meeting, and a booked one reads as booked', () => {
+		expect(meetingPrefill('2027-01-12T10:00:00Z', ist)).toEqual({ meetingDay: '2027-01-12', meetingTime: '15:30' });
+		expect(meetingPrefill(null, ist)).toEqual({ meetingDay: '', meetingTime: '' });
+		expect(bookedLine('2027-01-12T10:00:00Z', ist)).toBe('Booked: Tue 12 Jan at 15:30, with a Meet link · move it from the meeting line');
+	});
+
+	it('1.3: a past meeting time is refused; an odd hour is asked about once', () => {
+		expect(saveCheck(ms, input({ meetingDay: '2026-12-23', meetingTime: '10:00' }), ist, now).refuse).toMatch(/has passed/);
+		// 03:30 typed for 15:30.
+		expect(saveCheck(ms, input({ meetingDay: '2027-01-12', meetingTime: '03:30' }), ist, now)).toEqual({ refuse: null, ask: "That's 3:30 at night for you. Save anyway?" });
+		expect(saveCheck(ms, input({ meetingDay: '2027-01-12', meetingTime: '07:00' }), ist, now).ask).toBe("That's 7:00 in the morning for you. Save anyway?");
+		expect(saveCheck(ms, input({ meetingDay: '2027-01-12', meetingTime: '15:30' }), ist, now)).toEqual({ refuse: null, ask: null });
+		// 15:30 in India is 5:00 am in New York.
+		expect(saveCheck(ms, input({ meetingDay: '2027-01-12', meetingTime: '15:30' }), ist, now, 'America/New_York').ask).toMatch(/^5:00 am for the lead \(.+\): is that right\? Save anyway\?$/);
+		// A booked meeting is not typed here: nothing to check.
+		expect(saveCheck(ms, input({ meetingDay: '2026-12-01', meetingTime: '03:00' }), ist, now, null, true)).toEqual({ refuse: null, ask: null });
+		// A next action outside working hours is asked about; inside them, nothing.
+		expect(saveCheck(cb, input({ followUpOn: '2026-12-24', followUpTime: '21:30' }), ist, now).ask).toBe("That's 9:30 at night for you, outside working hours. Save anyway?");
+		expect(saveCheck(cb, input({ followUpOn: '2026-12-24', followUpTime: '11:00' }), ist, now)).toEqual({ refuse: null, ask: null });
+		expect(saveCheck(cb, input({ followUpOn: '2026-12-24' }), ist, now)).toEqual({ refuse: null, ask: null });
 	});
 });

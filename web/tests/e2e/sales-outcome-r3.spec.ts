@@ -24,6 +24,10 @@
  * lead nobody reached says it reopens at No response; "attempt N" only on a miss that is a try
  * (8.4); "Didn't call" beside Save (8.5); the bulk Next action panel (8.3).
  *
+ * Round 7, area 1: "Call back on…" names its chips, keeps its date box at the date width and
+ * says the day is being picked (1.8); "attempt N" is pinned by the heading's `data-attempt`, and
+ * the second-miss test runs on a browser clock in the half-day of the saved miss (1.9).
+ *
  * Calls are "Call from my phone" (no dialler in a test browser); nothing leaves this machine.
  *
  * From web/:  npx playwright test sales-outcome-r3
@@ -98,6 +102,10 @@ test('the phone sheet opens with nothing ticked; Call back on… keeps a new lea
 	// B9: Call back on… a day says what the save does (the server's rule is area 2's, tested in
 	// sales-wrap-up); the day is kept and the try counted.
 	await sheet.getByTestId('call-back-on').click();
+	// Round 7, 1.8: the chips are named, and the line speaks of the day being picked at once.
+	await expect(sheet.getByRole('group', { name: 'Call back on' })).toBeVisible();
+	await expect(sheet.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'untouched-day');
+	await expect(sheet.getByTestId('no-answer-line')).toContainText('you call back on the day you pick');
 	await sheet.getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// Round 4, 3.4: the last try still moves the lead on (B9), so the line no longer promises the day.
 	// Round 5, 8.2: a new lead is set to No response (not "stays"), and the last try parks it or
@@ -120,6 +128,8 @@ test('closing Call back on… drops the day picked in it: Save saves the plain m
 	const card = form(page);
 	await card.getByTestId('toggle-no-answer').click();
 	await card.getByTestId('call-back-on').click();
+	// Round 7, 1.8: the date box keeps the kit's date width (it stretched to about 930 px).
+	expect((await card.getByTestId('callback-date').boundingBox())!.width).toBeLessThanOrEqual(200.5);
 	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	await expect(card.getByTestId('call-back-on')).toHaveAttribute('aria-pressed', 'true');
 	// Closed again: the day goes with it, and the line says the plain miss.
@@ -182,7 +192,7 @@ test('on a qualified lead a miss counts no try, and the laptop shows the dialled
 	await form(page).getByTestId('toggle-no-answer').click();
 	await expect(form(page).getByTestId('no-answer-line')).toHaveAttribute('data-line', 'qualified-stays');
 	// No try is counted, so the heading names no attempt (round 6, 8.4).
-	await expect(form(page).getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
+	await expect(form(page).getByRole('heading', { level: 2 }).first()).toHaveAttribute('data-attempt', '');
 	await form(page).getByTestId('call-back-on').click();
 	await form(page).getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// Round 4, 3.4 (with area 1's 1.2): a miss never changes a qualified lead's status.
@@ -389,7 +399,7 @@ test('on a closed lead a miss counts no try, and Call back on… says it reopens
 	const card = form(page);
 	await card.getByTestId('toggle-no-answer').click();
 	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'closed-stays');
-	await expect(card.getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
+	await expect(card.getByRole('heading', { level: 2 }).first()).toHaveAttribute('data-attempt', '');
 	await card.getByTestId('call-back-on').click();
 	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// The server reopens a closed lead as Call back on that day (its rule, kept): the line says so,
@@ -504,7 +514,7 @@ test('a closed lead nobody reached reopens at No response with the day, and no a
 	const card = form(page);
 	await card.getByTestId('toggle-no-answer').click();
 	await expect(card.getByTestId('no-answer-line')).toHaveAttribute('data-line', 'closed-stays');
-	await expect(card.getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
+	await expect(card.getByRole('heading', { level: 2 }).first()).toHaveAttribute('data-attempt', '');
 	await card.getByTestId('call-back-on').click();
 	await card.getByTestId('callback').getByTestId('chip-Tomorrow').click();
 	// Area 1's 1.1 (B9 for a lead nobody reached): No response with the day, not Call back. The
@@ -527,14 +537,20 @@ test('a second miss in the same half-day names no attempt; the first names attem
 	await page.getByTestId('call-main').click();
 	const card = form(page);
 	await card.getByTestId('toggle-no-answer').click();
+	await expect(card.getByRole('heading', { level: 2 }).first()).toHaveAttribute('data-attempt', '1');
 	await expect(card.getByRole('heading', { level: 2 }).first()).toContainText('attempt 1');
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
-	expect((await lead(page, p.id)).tries).toBe(1);
+	const saved = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { tries: number; last_call: { at: string } | null };
+	expect(saved.tries).toBe(1);
+	// Round 7, 1.9 (tc #9): the page's clock is the saved miss's own instant, so the second look is
+	// in the same morning or afternoon whenever the run is (it failed near 13:00 and midnight).
+	expect(saved.last_call, 'the miss is the last call').not.toBeNull();
+	await page.clock.install({ time: new Date(saved.last_call!.at) });
 	// Rung again at once: the miss would not count (D11), so the heading names no attempt 2.
 	await openLead(page, p.id);
 	await page.getByTestId('call-main').click();
 	await form(page).getByTestId('toggle-no-answer').click();
 	await expect(form(page).getByTestId('no-answer-line')).toHaveAttribute('data-line', 'untouched-retry');
-	await expect(form(page).getByRole('heading', { level: 2 }).first()).not.toContainText('attempt');
+	await expect(form(page).getByRole('heading', { level: 2 }).first()).toHaveAttribute('data-attempt', '');
 });

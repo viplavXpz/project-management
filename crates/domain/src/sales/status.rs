@@ -217,6 +217,10 @@ pub struct StatusWrite {
     /// Leave the lead's follow-up, next action and waiting-for as they are (a status that needs
     /// no follow-up, the next action kept). The four fields above are then not written.
     pub keep_follow_up: bool,
+    /// The rep asked to keep the next action (`keep_next_action: true`), not the default: a move
+    /// into the meeting lane keeps it only then, and only before the meeting
+    /// ([`meeting_next_action`]).
+    pub keep_asked: bool,
 }
 
 /// The code the tool sets after an unanswered call.
@@ -286,6 +290,7 @@ pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, Sta
             None
         },
         reset_retry: closed || !is_no_answer(&def.code),
+        keep_asked: req.keep_next_action == Some(true),
     })
 }
 
@@ -346,6 +351,7 @@ pub fn missed_next_action(
         follow_up_action: Some(FollowUpAction::Call),
         waiting_for: None,
         keep_follow_up: false,
+        keep_asked: false,
     })
 }
 
@@ -371,6 +377,110 @@ pub fn spent_call_back(
         && req.keep_next_action.is_none()
         && next_action.is_none_or(|a| a == FollowUpAction::Call.as_str())
         && next_on.is_some_and(|d| d <= today)
+}
+
+/// Whether an answered call spends the lead's next action (round 6, 3.8 for a booking; round 7,
+/// 1.1 for every connected outcome to a status with no follow-up): a call (or none named, which
+/// reads as a call) due on or before the lead's `today` was this call. A day still ahead, or an
+/// email or WhatsApp to send, is kept.
+pub fn spends_due_call(
+    next_on: Option<NaiveDate>,
+    next_action: Option<&str>,
+    today: NaiveDate,
+) -> bool {
+    next_on.is_some_and(|d| d <= today)
+        && next_action.is_none_or(|a| a == FollowUpAction::Call.as_str())
+}
+
+/// A connected outcome to a status that needs no follow-up and is not a meeting (FOK, DC without
+/// a closer...): a call due today or earlier was this call, so the request drops it
+/// (`keep_next_action: Some(false)`), unless the rep chose. Round 7, 1.1: the old call-back sat
+/// in Priority as late. The meeting lane has its own rule ([`meeting_next_action`]); a closed
+/// status removes the next action anyway.
+pub fn spend_on_answer(
+    def: &StatusDef,
+    req: &mut SetStatus,
+    next_on: Option<NaiveDate>,
+    next_action: Option<&str>,
+    today: NaiveDate,
+) {
+    if def.code == req.code
+        && def.lane == Lane::Working
+        && !def.needs_follow_up
+        && !is_no_answer(&def.code)
+        && req.keep_next_action.is_none()
+        && spends_due_call(next_on, next_action, today)
+    {
+        req.keep_next_action = Some(false);
+    }
+}
+
+/// The lead as it is before a status write, for [`meeting_next_action`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeadBefore {
+    pub lane: Lane,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_action: Option<String>,
+    pub meeting_at: Option<DateTime<Utc>>,
+}
+
+/// The day of the call that logs how a meeting at `at` went: the lead's day after it.
+pub fn after_meeting_day(at: DateTime<Utc>, zone: chrono_tz::Tz) -> NaiveDate {
+    let day = at.with_timezone(&zone).date_naive();
+    day.succ_opt().unwrap_or(day)
+}
+
+/// Round 7, 1.1 (B22, the owner, 27 Dec): the next action of a lead going into the meeting lane.
+///
+/// - From another lane (the outcome form, the wrap-up, the table, Book meeting), the next action
+///   becomes a Call on the lead's day after the meeting, to log how it went. A kept next action
+///   survives only when the rep asked to keep it ([`StatusWrite::keep_asked`]) and it falls after
+///   `today` and before the meeting's day. Before, the old call-back stayed: an overdue one put
+///   the lead at the top of Priority every day until the meeting.
+/// - Already in the lane, a new meeting day carries the "log how it went" call with it, when that
+///   is what the next action is (the old meeting's day after, a call). Anything else, and a
+///   re-save on the same day, changes nothing.
+///
+/// `zone` is the lead's; `today` its day now. Writes into `w`; nothing for another lane.
+pub fn meeting_next_action(
+    w: &mut StatusWrite,
+    before: &LeadBefore,
+    zone: chrono_tz::Tz,
+    today: NaiveDate,
+) {
+    let Some(at) = w.meeting_at.filter(|_| w.lane == Lane::Meeting) else {
+        return;
+    };
+    let after = after_meeting_day(at, zone);
+    let meeting_day = at.with_timezone(&zone).date_naive();
+    let is_call = before
+        .follow_up_action
+        .as_deref()
+        .is_none_or(|a| a == FollowUpAction::Call.as_str());
+    let set_after = |w: &mut StatusWrite| {
+        w.follow_up_on = Some(after);
+        w.follow_up_time = None;
+        w.follow_up_action = Some(FollowUpAction::Call);
+        w.waiting_for = None;
+        w.keep_follow_up = false;
+    };
+    if before.lane != Lane::Meeting {
+        let kept = w.keep_asked
+            && before
+                .follow_up_on
+                .is_some_and(|d| d > today && d < meeting_day);
+        if kept {
+            w.keep_follow_up = true;
+        } else {
+            set_after(w);
+        }
+        return;
+    }
+    // Already in the lane: the "log how it went" call follows a meeting moved to another day.
+    let old_after = before.meeting_at.map(|m| after_meeting_day(m, zone));
+    if old_after.is_some_and(|d| d != after) && before.follow_up_on == old_after && is_call {
+        set_after(w);
+    }
 }
 
 /// The untouched statuses (sdr #1, the owner, 23 Dec): a lead nobody has qualified yet, or one
@@ -1105,5 +1215,191 @@ mod tests {
             messages::move_to_required(3),
             "Pick a status to move its 3 people to."
         );
+    }
+
+    fn ms_write(at: DateTime<Utc>, keep: Option<bool>) -> StatusWrite {
+        apply_status(
+            &def("MS", Lane::Meeting, false),
+            &SetStatus {
+                code: "MS".into(),
+                meeting_at: Some(at),
+                keep_next_action: keep,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn before(lane: Lane, on: Option<NaiveDate>, meeting: Option<DateTime<Utc>>) -> LeadBefore {
+        LeadBefore {
+            lane,
+            follow_up_on: on,
+            follow_up_action: Some("call".into()),
+            meeting_at: meeting,
+        }
+    }
+
+    /// 10:00 UTC on a day of January 2027: 3:30 pm in India.
+    fn jan(d: u32) -> DateTime<Utc> {
+        use chrono::TimeZone;
+        Utc.with_ymd_and_hms(2027, 1, d, 10, 0, 0).unwrap()
+    }
+
+    fn jan_day(d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2027, 1, d).unwrap()
+    }
+
+    const IST: chrono_tz::Tz = chrono_tz::Asia::Kolkata;
+
+    #[test]
+    fn into_the_meeting_lane_the_next_action_is_the_call_after_the_meeting() {
+        // Round 7, 1.1: an overdue call-back (22 Dec) moved to MS for 12 Jan on 23 Dec.
+        let mut w = ms_write(jan(12), None);
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Working, Some(day(22)), None),
+            IST,
+            day(23),
+        );
+        assert_eq!(w.follow_up_on, Some(jan_day(13)));
+        assert_eq!(w.follow_up_action, Some(FollowUpAction::Call));
+        assert_eq!((w.follow_up_time, w.waiting_for.clone()), (None, None));
+        assert!(!w.keep_follow_up);
+        // No next action before: the same call after the meeting.
+        let mut w = ms_write(jan(12), None);
+        meeting_next_action(&mut w, &before(Lane::Working, None, None), IST, day(23));
+        assert_eq!(w.follow_up_on, Some(jan_day(13)));
+        // The day after is the lead's: 20:00 UTC on 12 Jan is already the 13th in India.
+        let late = jan(12) + chrono::Duration::hours(10);
+        let mut w = ms_write(late, None);
+        meeting_next_action(&mut w, &before(Lane::Working, None, None), IST, day(23));
+        assert_eq!(w.follow_up_on, Some(jan_day(14)));
+        // Removing it is not an option: the call after the meeting is set all the same.
+        let mut w = ms_write(jan(12), Some(false));
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Working, Some(day(30)), None),
+            IST,
+            day(23),
+        );
+        assert_eq!(w.follow_up_on, Some(jan_day(13)));
+    }
+
+    #[test]
+    fn a_kept_next_action_survives_only_after_today_and_before_the_meeting() {
+        let keep = |on: NaiveDate| {
+            let mut w = ms_write(jan(12), Some(true));
+            meeting_next_action(&mut w, &before(Lane::Working, Some(on), None), IST, day(23));
+            w
+        };
+        // Kept and ahead of the meeting: it stays (the write leaves the next action alone).
+        let w = keep(day(30));
+        assert!(w.keep_follow_up);
+        // Due today, overdue, on the meeting's day or after it: the call after the meeting.
+        for on in [day(23), day(22), jan_day(12), jan_day(20)] {
+            let w = keep(on);
+            assert!(!w.keep_follow_up, "{on}");
+            assert_eq!(w.follow_up_on, Some(jan_day(13)), "{on}");
+        }
+        // The default (not asked) is the call after the meeting, even for a day ahead.
+        let mut w = ms_write(jan(12), None);
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Working, Some(day(30)), None),
+            IST,
+            day(23),
+        );
+        assert_eq!(w.follow_up_on, Some(jan_day(13)));
+    }
+
+    #[test]
+    fn in_the_meeting_lane_only_a_new_meeting_day_moves_the_call_after_it() {
+        // A re-save at MS changes nothing (the default keeps the next action).
+        let mut w = ms_write(jan(12), None);
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Meeting, Some(day(22)), Some(jan(12))),
+            IST,
+            day(23),
+        );
+        assert!(w.keep_follow_up);
+        assert_eq!(w.follow_up_on, None);
+        // The meeting moved to the 20th: the "log how it went" call moves with it.
+        let mut w = ms_write(jan(20), None);
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Meeting, Some(jan_day(13)), Some(jan(12))),
+            IST,
+            day(23),
+        );
+        assert_eq!(w.follow_up_on, Some(jan_day(21)));
+        assert!(!w.keep_follow_up);
+        // Another next action (an email on the 13th, a call on the 5th) stays as it is.
+        let mut w = ms_write(jan(20), None);
+        let mut b = before(Lane::Meeting, Some(jan_day(13)), Some(jan(12)));
+        b.follow_up_action = Some("email".into());
+        meeting_next_action(&mut w, &b, IST, day(23));
+        assert!(w.keep_follow_up);
+        let mut w = ms_write(jan(20), None);
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Meeting, Some(jan_day(5)), Some(jan(12))),
+            IST,
+            day(23),
+        );
+        assert!(w.keep_follow_up);
+        // Another lane is not touched.
+        let mut w = apply_status(
+            &def("CB", Lane::Working, true),
+            &SetStatus {
+                code: "CB".into(),
+                follow_up_on: Some(day(30)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        meeting_next_action(
+            &mut w,
+            &before(Lane::Working, Some(day(22)), None),
+            IST,
+            day(23),
+        );
+        assert_eq!(w.follow_up_on, Some(day(30)));
+    }
+
+    #[test]
+    fn an_answered_outcome_with_no_follow_up_spends_a_due_call() {
+        let fok = def("FOK", Lane::Working, false);
+        let spend = |action: Option<&str>, on: NaiveDate, keep: Option<bool>| {
+            let mut req = SetStatus {
+                code: "FOK".into(),
+                keep_next_action: keep,
+                ..Default::default()
+            };
+            spend_on_answer(&fok, &mut req, Some(on), action, day(23));
+            req.keep_next_action
+        };
+        assert_eq!(spend(Some("call"), day(22), None), Some(false));
+        assert_eq!(spend(None, day(23), None), Some(false));
+        // Ahead, an email to send, or the rep's own choice: left alone.
+        assert_eq!(spend(Some("call"), day(24), None), None);
+        assert_eq!(spend(Some("email"), day(22), None), None);
+        assert_eq!(spend(Some("call"), day(22), Some(true)), Some(true));
+        // A status with its own follow-up, the meeting lane and a closed one are not this rule's.
+        for d in [
+            def("CB", Lane::Working, true),
+            def("MS", Lane::Meeting, false),
+            def("NI", Lane::Closed, false),
+        ] {
+            let mut req = SetStatus {
+                code: d.code.clone(),
+                ..Default::default()
+            };
+            spend_on_answer(&d, &mut req, Some(day(22)), None, day(23));
+            assert_eq!(req.keep_next_action, None, "{}", d.code);
+        }
+        assert!(spends_due_call(Some(day(23)), Some("call"), day(23)));
+        assert!(!spends_due_call(None, None, day(23)));
+        assert!(!spends_due_call(Some(day(23)), Some("whatsapp"), day(23)));
     }
 }

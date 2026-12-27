@@ -41,6 +41,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { askToClose, useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { askCallingHours } from '../calls/calling-hours.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
@@ -72,7 +73,8 @@
 		statusKeys,
 		statusNote,
 		bookedPick,
-		extrasBook
+		extrasBook,
+		meetingBookedPick
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
@@ -80,10 +82,13 @@
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
+		bookedLine,
 		bookedMeeting,
 		buildStatusBody,
+		meetingPrefill,
 		moreStatuses,
 		quickStatuses,
+		saveCheck,
 		wallClock,
 		type StatusInput
 	} from './status-picker';
@@ -263,7 +268,9 @@
 				...EMPTY_INPUT,
 				followUpOn: e.followUpOn ?? '',
 				followUpTime: e.followUpTime?.slice(0, 5) ?? '',
-				reason: e.reason ?? ''
+				reason: e.reason ?? '',
+				// Change outcome on a meeting status starts from the lead's meeting (round 7, 1.2).
+				...(def.lane === 'meeting' ? meetingPrefill(person.meeting_at, zone) : {})
 			};
 		});
 	});
@@ -288,25 +295,29 @@
 	/** This miss counts a try: an untouched lead, unless a miss this morning or afternoon (the lead's
 	 *  own clock) already counted (D11). Only then does the heading say "attempt N". */
 	const countsTry = $derived(untouched && !(person.tries > 0 && missedThisHalfDay(person.last_call, person.zone || repZone.zone)));
+	/** The try a miss saved now counts as, for the heading's "attempt N" ('' when it counts none). */
+	const attempt = $derived(!editing && pending && form === 'no_answer' && countsTry ? String(person.tries + 1) : '');
 	/** A miss leaves a lead at No response, or sets a New or Fresh one to it (round 5, 8.2). */
 	const nrWord = $derived(person.status === 'NR' ? 'Stays at' : 'Set to');
 	/** The lead's status by its name ("Discovery call done"), for the no-answer line. */
 	const statusName = $derived(person.status_label || defs.find((d) => d.code === person.status)?.label || person.status);
 	/** What a miss saved now does, in words, and which of the lines it is (`data-line`). */
+	// Round 7, 1.8: while "Call back on…" is open the line speaks of the day being picked, not of
+	// the next try the server would set without one.
 	const noAnswer = $derived.by((): { line: string; text: string } => {
-		const day = !!callBackDay && callBackOpen;
+		const day = callBackOpen;
 		if (person.lane === 'closed') {
 			if (!day) return { line: 'closed-stays', text: 'The status stays as it is. No try is counted.' };
-			if (neverReached) return { line: 'closed-to-nr', text: 'Reopens at No response, back on that day, as try 1.' };
-			return { line: 'closed-to-cb', text: 'Reopens as Call back on that day. No try is counted.' };
+			if (neverReached) return { line: 'closed-to-nr', text: 'Reopens at No response; you call back on the day you pick, as try 1.' };
+			return { line: 'closed-to-cb', text: 'Reopens as Call back; you call back on the day you pick. No try is counted.' };
 		}
 		if (!untouched) {
 			return day
-				? { line: 'qualified-day', text: `Stays at ${statusName}. You call back on that day. No try is counted.` }
+				? { line: 'qualified-day', text: `Stays at ${statusName}; you call back on the day you pick. No try is counted.` }
 				: { line: 'qualified-stays', text: 'The status stays as it is. No try is counted.' };
 		}
 		return day
-			? { line: 'untouched-day', text: `${nrWord} No response, back on that day. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.` }
+			? { line: 'untouched-day', text: `${nrWord} No response; you call back on the day you pick. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.` }
 			: { line: 'untouched-retry', text: `${nrWord} No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.` };
 	});
 	// The "Call back on…" choice of the no-answer form: a call-back on that day. The server keeps a
@@ -409,9 +420,10 @@
 	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
 
 	function pick(def: StatusDef) {
-		// Booked from this form: only a meeting status keeps the lead and the calendar in step
-		// (the keys 1 to 6 come here too).
-		const refused = bookedPick(bookedAt, def);
+		// Booked from this form, or booked already on the meeting line: only a meeting status keeps
+		// the lead and the calendar in step (the keys 1 to 6 come here too). Round 7, 1.6: another
+		// status left the client's invitation live; the meeting is cancelled there first.
+		const refused = bookedPick(bookedAt, def) ?? meetingBookedPick(person.meeting_id, person.meeting_at, def, zone);
 		if (refused) {
 			error = refused;
 			return;
@@ -436,11 +448,15 @@
 					waitingFor: person.waiting_for ?? ''
 				}
 			: { ...EMPTY_INPUT };
-		// A meeting already booked from this form keeps its day and time.
+		// A meeting already booked from this form keeps its day and time; else the lead's own
+		// meeting time is the start (round 7, 1.2: the pickers started empty and a retyped time
+		// overwrote it). A booked meeting's row is read-only (it moves on the meeting line).
 		if (def.lane === 'meeting' && bookedAt) {
 			const w = wallClock(bookedAt, zone);
 			input.meetingDay = w.day;
 			input.meetingTime = w.time;
+		} else if (def.lane === 'meeting') {
+			Object.assign(input, meetingPrefill(person.meeting_at, zone));
 		}
 		later = false;
 		error = '';
@@ -520,6 +536,16 @@
 		if (!email.ok) {
 			toEmailBox();
 			return;
+		}
+		// A meeting time already past is refused; an odd hour, or a next action outside working
+		// hours, is asked about once (round 7, 1.3).
+		if (form === 'connected' && chosen && !laterNow) {
+			const check = saveCheck(chosen, $state.snapshot(input), zone, new Date(), person.zone, !!bookedAt || !!person.meeting_id);
+			if (check.refuse) {
+				error = check.refuse;
+				return;
+			}
+			if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
 		}
 		saving = true;
 		if (editing) {
@@ -736,7 +762,8 @@ if (ok && plan.note) {
 
 <section class="form" class:bare bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
-		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
+		<!-- `data-attempt`: the try this miss counts as ("" when none), for the tests (round 7, 1.9). -->
+		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare} data-attempt={attempt}>
 			{#if editing}
 				Change this outcome
 			{:else if undecided}
@@ -744,7 +771,7 @@ if (ok && plan.note) {
 			{:else if pending && form === 'no_answer'}
 				<!-- "attempt N" only when this miss is a try (round 6, 8.4: a closed or qualified lead, or a
 				     second miss this half-day, showed an attempt that was never counted). -->
-				{noAnswerHeading(person.name, countsTry ? person.tries + 1 : null)}
+				{noAnswerHeading(person.name, attempt ? Number(attempt) : null)}
 			{:else if pending}
 				Call ended · {person.name}
 			{:else}
@@ -785,11 +812,16 @@ if (ok && plan.note) {
 			     line shows is in `data-line`, for the tests. -->
 			<p class="line" data-testid="no-answer-line" data-line={noAnswer.line}>{noAnswer.text}</p>
 			{#if callBackOpen}
-				<div class="chips" data-testid="callback">
-					{#each chips.filter((c) => !c.later) as c (c.id)}
-						<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)} data-testid="chip-{c.label}">{c.label}</button>
-					{/each}
-					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
+				<!-- Named, and the date box at the kit's date width (round 7, 1.8: unlabelled chips and a
+				     930 px box at 1280). -->
+				<div class="row" role="group" aria-labelledby="callback-label-{person.id}" data-testid="callback">
+					<span class="label" id="callback-label-{person.id}">Call back on</span>
+					<div class="chips">
+						{#each chips.filter((c) => !c.later) as c (c.id)}
+							<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)} data-testid="chip-{c.label}">{c.label}</button>
+						{/each}
+						<div class="date"><DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" testid="callback-date" /></div>
+					</div>
 				</div>
 			{/if}
 			<!-- The note goes with a no-answer too: one card for the call (CRM feedback, 14 Dec). -->
@@ -830,7 +862,14 @@ if (ok && plan.note) {
 				</div>
 			{/if}
 			{#if chosen && !chosen.needs_follow_up}
-				<KeepNextAction {person} closed={chosen.lane === 'closed'} bind:keep={input.keepNext} />
+				<!-- Into the meeting lane: the call after the meeting, unless a next action before it is kept
+				     (round 7, 1.1). -->
+				<KeepNextAction
+					{person}
+					closed={chosen.lane === 'closed'}
+					meeting={chosen.lane === 'meeting' && person.lane !== 'meeting' ? { day: input.meetingDay, today } : null}
+					bind:keep={input.keepNext}
+				/>
 			{/if}
 			<!-- A meeting status says what it still needs once, beside Save (UI round 2, no. 7: "Pick the
 			     meeting day below." and "Pick the day and time of the meeting." both showed). -->
@@ -878,6 +917,9 @@ if (ok && plan.note) {
 							<div class="chips">
 								{#if bookedAt}
 									<span class="booked" data-testid="meeting-booked">Booked: {whenText(input.meetingDay, input.meetingTime)}, with a Meet link</span>
+								{:else if person.meeting_id && person.meeting_at}
+									<!-- Booked already: read-only, moved on the meeting line (round 7, 1.2). -->
+									<span class="booked" data-testid="meeting-booked-line">{bookedLine(person.meeting_at, zone)}</span>
 								{:else}
 									<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
 									<div class="time">
@@ -1195,6 +1237,11 @@ if (ok && plan.note) {
 	}
 	.time {
 		min-width: 9rem;
+	}
+	/* The kit's date width (`Field width="date"`). */
+	.date {
+		width: 200px;
+		max-width: 100%;
 	}
 	.why {
 		align-self: center;

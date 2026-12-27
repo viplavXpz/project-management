@@ -769,7 +769,9 @@ pub(crate) struct Sender<'a> {
 }
 
 /// What a template is filled with for `person`: their facts and the sender's. Dates read like
-/// "Fri 18 Dec" and times like "3:00 pm", in the rep's zone.
+/// "Fri 18 Dec". `zone` is the rep's; the meeting codes are in the lead's zone (their own, else
+/// their country's, else the rep's), as the automatic reminder fills them, and outside India the
+/// time names its zone ("4:30 am EST").
 pub(crate) fn vars_for(
     person: &PersonRow,
     company: Option<&CompanyRow>,
@@ -777,7 +779,8 @@ pub(crate) fn vars_for(
     status_label: &str,
     zone: &str,
 ) -> TemplateVars {
-    let meeting = person.meeting_at.map(|at| meeting_parts(at, zone));
+    let theirs = lead_zone(person.time_zone.as_deref(), person.country.as_deref(), zone);
+    let meeting = person.meeting_at.map(|at| meeting_parts(at, theirs.name()));
     let some = |s: &Option<String>| {
         s.as_deref()
             .map(str::trim)
@@ -797,7 +800,7 @@ pub(crate) fn vars_for(
         follow_up_date: person.follow_up_on.map(day_label),
         meeting_date: meeting.as_ref().map(|m| m.0.clone()),
         meeting_time: meeting.map(|m| m.1),
-        meeting_day: person.meeting_at.map(|at| long_day(at, zone)),
+        meeting_day: person.meeting_at.map(|at| long_day(at, theirs.name())),
         // Filled by the caller, which knows the clock and the booked meeting.
         meeting_when: None,
         meet_link: None,
@@ -845,10 +848,25 @@ async fn merge_vars(
         person.country.as_deref(),
         &zone,
     );
-    vars.meeting_when = person.meeting_at.map(|at| meeting_when(at, now, theirs));
-    vars.meet_link = meetings::next_booked(c, SalesPersonId(person.id), now)
-        .await?
-        .and_then(|m| m.meet_url);
+    // The booked meeting's time for a lead at a meeting status (round 7, 1.2: the lead's own
+    // time could differ from its booking, and the client read the wrong one), else the lead's.
+    let booked = meetings::next_booked(c, SalesPersonId(person.id), now).await?;
+    if let Some(m) = booked
+        .as_ref()
+        .filter(|_| person.lane == domain::sales::status::Lane::Meeting.as_str())
+    {
+        let (date, time) = meeting_parts(m.at, theirs.name());
+        vars.meeting_date = Some(date);
+        vars.meeting_time = Some(time);
+        vars.meeting_day = Some(long_day(m.at, theirs.name()));
+    }
+    let at = booked
+        .as_ref()
+        .filter(|_| person.lane == domain::sales::status::Lane::Meeting.as_str())
+        .map(|m| m.at)
+        .or(person.meeting_at);
+    vars.meeting_when = at.map(|at| meeting_when(at, now, theirs));
+    vars.meet_link = booked.and_then(|m| m.meet_url);
     Ok(vars)
 }
 
@@ -2667,18 +2685,6 @@ async fn lock_person(c: &mut sqlx::PgConnection, person: SalesPersonId) -> Resul
         .map(|_| ())
 }
 
-/// Whether a booking spends the lead's next action (round 6, 3.8): a call (or none named, which
-/// reads as a call) due on or before the lead's `today` was the call that booked it. A day still
-/// ahead, or an email or WhatsApp to send, is kept.
-pub fn booking_spends_call_back(
-    next_on: Option<chrono::NaiveDate>,
-    next_action: Option<&str>,
-    today: chrono::NaiveDate,
-) -> bool {
-    next_on.is_some_and(|d| d <= today)
-        && next_action.is_none_or(|a| a == domain::sales::status::FollowUpAction::Call.as_str())
-}
-
 /// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
 /// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
 /// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
@@ -3117,7 +3123,9 @@ async fn book_meeting(
         }
         // A call-back due today or earlier was this call: spent with the booking, or the booked
         // lead sat at the top of Priority as late (round 6, 3.8). Also the closer's "call today"
-        // from the hand-off. A day still ahead, or an email or WhatsApp to send, stays.
+        // from the hand-off. A day still ahead, or an email or WhatsApp to send, stays. Round 7,
+        // 1.1: a lead coming into the meeting lane gets the call after the meeting instead
+        // (`people::settle_meeting`); this still spends a due call on a lead already there.
         let cur = people::person(c, person_id)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -3125,12 +3133,12 @@ async fn book_meeting(
             now,
             domain::sales::day::zone_or_default(cur.time_zone.as_deref(), cur.country.as_deref()),
         );
-        let spent = booking_spends_call_back(
+        let spent = domain::sales::status::spends_due_call(
             cur.follow_up_on,
             cur.follow_up_action.as_deref(),
             lead_today,
         );
-        people::set_status(
+        let change = people::set_status(
             c,
             me,
             person_id,
@@ -3152,6 +3160,15 @@ async fn book_meeting(
             SetStatusError::Status(_) => ApiError::Unprocessable("invalid_status"),
             SetStatusError::Db(e) => e.into(),
         })?;
+        // A booking with no call behind it in the last 30 minutes is no answered call: My
+        // numbers must not count its status entry as one logged by hand (round 7, 1.7). An MS
+        // logged after the booking is that call, and records it.
+        if db::sales::crm::wrapup::recent_call(c, person_id, me, now)
+            .await?
+            .is_none()
+        {
+            people::mark_no_call(c, change.timeline_id).await?;
+        }
         timeline::add(
             c,
             studio,
@@ -3414,7 +3431,7 @@ async fn move_meeting(
         let moved = meetings::move_to(c, id, at, minutes, &attendees)
             .await?
             .ok_or(ApiError::NotFound)?;
-        meetings::follow_move(c, person_id, m.at, at, now).await?;
+        meetings::follow_move(c, person_id, id, m.at, at, now).await?;
         timeline::add(
             c,
             studio,
@@ -3649,29 +3666,6 @@ mod tests {
         let r = cancel_if_failed(Ok(7), &cal, token, &kept.id).await;
         assert_eq!(r.ok(), Some(7));
         assert!(!cal.events()[1].cancelled);
-    }
-
-    /// Round 6 (3.8): a booking spends a call due today or earlier (none named reads as a call),
-    /// never a day ahead or an email or WhatsApp to send.
-    #[test]
-    fn a_booking_spends_only_a_due_call_back() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
-        let yesterday = today.pred_opt().unwrap();
-        let tomorrow = today.succ_opt().unwrap();
-        assert!(booking_spends_call_back(Some(today), Some("call"), today));
-        assert!(booking_spends_call_back(Some(yesterday), None, today));
-        assert!(!booking_spends_call_back(
-            Some(tomorrow),
-            Some("call"),
-            today
-        ));
-        assert!(!booking_spends_call_back(Some(today), Some("email"), today));
-        assert!(!booking_spends_call_back(
-            Some(today),
-            Some("whatsapp"),
-            today
-        ));
-        assert!(!booking_spends_call_back(None, None, today));
     }
 
     /// Round 6 (3.4): one rep's Calendar limits are their own alert, naming them, one per rep.

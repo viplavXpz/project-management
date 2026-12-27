@@ -1676,43 +1676,678 @@ async fn next_action(g: &G, p: SalesPersonId) -> (Option<chrono::NaiveDate>, Opt
         .unwrap()
 }
 
-/// Round 6 (3.8): booking from the lead page spends a call-back due today or earlier (that call
-/// booked it), so the booked lead does not sit at the top of Priority as late; a call-back still
-/// ahead, or an email to send, stays.
+/// Round 6 (3.8), round 7 (1.1, B22): booking a lead into Meeting scheduled sets its next action
+/// to the call after the meeting (the lead's day after it), whatever it was, so a due or overdue
+/// call-back never keeps the booked lead at the top of Priority. On a lead already at Meeting
+/// scheduled the booking still spends a call due today or earlier, and keeps one ahead.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_booking_spends_a_due_call_back_and_keeps_the_rest(pool: PgPool) {
+async fn a_booking_sets_the_call_after_the_meeting(pool: PgPool) {
     let g = g_harness(pool).await;
     let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
-    // The harness's today in India is 1 Dec 2026.
+    // The harness's today in India is 1 Dec 2026; every meeting here is on Fri 11 Dec in India.
+    let after = chrono::NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
     let cases = [
-        ("Due Today", "2026-12-01", "call", true),
-        ("Late Lead", "2026-11-28", "call", true),
-        ("Ahead Lead", "2026-12-02", "call", false),
-        ("Mail Lead", "2026-12-01", "email", false),
+        ("Due Today", "CB", "2026-12-01", "call", Some(after)),
+        ("Late Lead", "CB", "2026-11-28", "call", Some(after)),
+        ("Ahead Lead", "CB", "2026-12-02", "call", Some(after)),
+        ("Mail Lead", "CB", "2026-12-01", "email", Some(after)),
+        // Already at MS (set by hand with its date): a due call is spent, one ahead stays.
+        ("Ms Due", "MS", "2026-11-30", "call", None),
+        (
+            "Ms Ahead",
+            "MS",
+            "2026-12-05",
+            "call",
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 5),
+        ),
     ];
-    for (i, (name, on, action, spent)) in cases.into_iter().enumerate() {
+    for (i, (name, status, on, action, want)) in cases.into_iter().enumerate() {
         let email = format!("lead{i}@brightleaf.example");
         let p = g.person(g.w.rep_a, name, Some(&email)).await;
         sqlx::query(&format!(
-            "update app.sales_people set status = 'CB', follow_up_on = date '{on}', \
-             follow_up_action = '{action}' where id = $1"
+            "update app.sales_people set status = '{status}', \
+             lane = case when '{status}' = 'MS' then 'meeting' else 'working' end, \
+             meeting_at = case when '{status}' = 'MS' then $2 end, \
+             follow_up_on = date '{on}', follow_up_action = '{action}' where id = $1"
         ))
         .bind(p.as_uuid())
+        .bind(at())
         .execute(&g.h.db.admin)
         .await
         .unwrap();
-        let when = at() + chrono::Duration::hours(i as i64);
+        let when = at() + chrono::Duration::hours(i as i64 % 4);
         let (code, m) = g
             .book(&s, json!({ "person_id": p, "at": when, "minutes": 30 }))
             .await;
         assert_eq!(code, StatusCode::CREATED, "{name}: {m}");
-        assert_eq!(g.person_row(p).await.0, "MS", "{name}");
+        assert_eq!(
+            g.person_row(p).await,
+            ("MS".to_string(), Some(when)),
+            "{name}"
+        );
         let (on_after, action_after) = next_action(&g, p).await;
-        if spent {
-            assert_eq!((on_after, action_after), (None, None), "{name}");
-        } else {
-            assert!(on_after.is_some(), "{name}: kept");
-            assert_eq!(action_after.as_deref(), Some(action), "{name}");
+        assert_eq!(on_after, want, "{name}");
+        if want.is_some() {
+            assert_eq!(action_after.as_deref(), Some("call"), "{name}");
         }
     }
+}
+
+/// Round 7 (1.5): the meeting codes in a rep's email read in the lead's zone, as the automatic
+/// reminder does, and outside India the time names its zone; an India lead reads as before.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn meeting_codes_in_a_reps_email_read_in_the_leads_zone(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(json!({ "templates": [{
+                "name": "When",
+                "subject": "Our meeting",
+                "body": "{{meeting_date}}|{{meeting_time}}|{{meeting_day}}"
+            }] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // 09:30 UTC on Mon 21 Dec: 3:00 pm in India, 4:30 am in New York.
+    let cases = [
+        (
+            "New York Lead",
+            Some("America/New_York"),
+            "Mon 21 Dec|4:30 am EST|Monday, 21 December",
+        ),
+        ("India Lead", None, "Mon 21 Dec|3:00 pm|Monday, 21 December"),
+    ];
+    for (i, (name, zone, want)) in cases.into_iter().enumerate() {
+        let p = g
+            .person(
+                g.w.rep_a,
+                name,
+                Some(&format!("lead{i}@brightleaf.example")),
+            )
+            .await;
+        sqlx::query(
+            "update app.sales_people set time_zone = $2, \
+             meeting_at = '2026-12-21T09:30:00Z' where id = $1",
+        )
+        .bind(p.as_uuid())
+        .bind(zone)
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+        let res = g
+            .req(
+                Method::GET,
+                &format!("/api/sales/email/{p}"),
+                &s,
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let v = body_json(res).await;
+        let body = v["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "When")
+            .unwrap()["body"]
+            .clone();
+        assert_eq!(body, want, "{name}");
+    }
+}
+
+/// The rep's calls in December, as My numbers counts them.
+async fn rep_calls(g: &G) -> i64 {
+    db::tx::with_user(&g.h.db.app, g.w.rep_a, async |c| {
+        sqlx::query_scalar(
+            "select count(*) from app.sales_rep_calls($1, $2, '2026-11-01', '2026-12-31')",
+        )
+        .bind(g.w.studio.as_uuid())
+        .bind(g.w.rep_a.as_uuid())
+        .fetch_one(c)
+        .await
+    })
+    .await
+    .unwrap()
+}
+
+/// Whether the lead's latest status entry is marked as no call.
+async fn status_entry_no_call(g: &G, p: SalesPersonId) -> bool {
+    sqlx::query_scalar(
+        "select data ? 'no_call' from app.sales_timeline where person_id = $1 and kind = 'status' \
+         order by at desc, created_at desc limit 1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 7 (1.7): a booking with no call behind it writes a status entry My numbers does not
+/// count as an answered call logged by hand; a booking straight after a call leaves that call
+/// as the one count.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_booking_with_no_call_is_no_call_in_my_numbers(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    assert_eq!(rep_calls(&g).await, 0);
+    let (code, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    assert!(status_entry_no_call(&g, anita).await);
+    assert_eq!(rep_calls(&g).await, 0, "no call, no count");
+    // Booked ten minutes after a call: the call is the one count, and the entry is about it.
+    let bina = g
+        .person(g.w.rep_a, "Bina Shah", Some("bina@brightleaf.example"))
+        .await;
+    let mut c = g.h.db.admin.acquire().await.unwrap();
+    db::sales::testing::call(
+        &mut c,
+        bina,
+        g.w.rep_a,
+        "answered",
+        g.h.clock.now() - chrono::Duration::minutes(10),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    let (code, m) = g
+        .book(
+            &s,
+            json!({ "person_id": bina, "at": at() + chrono::Duration::hours(2), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    assert!(!status_entry_no_call(&g, bina).await);
+    assert_eq!(rep_calls(&g).await, 1);
+}
+
+impl G {
+    /// Log outcome on the lead page (`POST /api/sales/people/{id}/status`), as the rep.
+    async fn log_outcome(
+        &self,
+        session: &str,
+        p: SalesPersonId,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let res = self
+            .req(
+                Method::POST,
+                &format!("/api/sales/people/{p}/status"),
+                session,
+                None,
+                Some(body),
+            )
+            .await;
+        let status = res.status();
+        (status, body_json(res).await)
+    }
+
+    /// The names in one section of the rep's Today ("due" is Priority); none when it is absent.
+    async fn today_names(&self, session: &str, key: &str) -> Vec<String> {
+        let res = self
+            .req(Method::GET, "/api/sales/today", session, None, None)
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        body["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["key"] == key)
+            .flat_map(|s| s["items"].as_array().unwrap().clone())
+            .map(|i| i["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    async fn set_lead(&self, p: SalesPersonId, set: &str) {
+        sqlx::query(&format!("update app.sales_people set {set} where id = $1"))
+            .bind(p.as_uuid())
+            .execute(&self.h.db.admin)
+            .await
+            .unwrap();
+    }
+}
+
+fn dec(d: u32) -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
+}
+
+/// Round 7 (1.1, B22): a lead at Call back with an overdue call, moved to Meeting scheduled from
+/// Log outcome (the only way with no calendar connected), gets the call after the meeting as its
+/// next action: it is not in Priority until the day after the meeting, then it is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn ms_from_log_outcome_waits_for_the_day_after_the_meeting(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.h.session_for(g.w.rep_a).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    // The harness's today in India is 1 Dec 2026: a call-back due on 28 Nov is 3 days late.
+    g.set_lead(
+        anita,
+        "status = 'CB', follow_up_on = '2026-11-28', follow_up_action = 'call'",
+    )
+    .await;
+    assert!(
+        g.today_names(&s, "due")
+            .await
+            .contains(&"Anita Rao".to_string())
+    );
+    let (code, body) = g
+        .log_outcome(
+            &s,
+            anita,
+            json!({ "code": "MS", "meeting_at": at(), "log_outcome": true }),
+        )
+        .await;
+    assert!(code.is_success(), "{body}");
+    assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(at())));
+    // The meeting is on Fri 11 Dec in India: the call to log how it went is on Sat 12 Dec.
+    assert_eq!(
+        next_action(&g, anita).await,
+        (Some(dec(12)), Some("call".to_string()))
+    );
+    assert!(
+        !g.today_names(&s, "due")
+            .await
+            .contains(&"Anita Rao".to_string())
+    );
+    // From the day after the meeting it is in Priority (Mon 14 Dec, a working day).
+    g.h.clock
+        .set(Utc.with_ymd_and_hms(2026, 12, 14, 5, 0, 0).unwrap());
+    assert!(
+        g.today_names(&s, "due")
+            .await
+            .contains(&"Anita Rao".to_string())
+    );
+}
+
+/// Round 7 (1.1): a next action the rep keeps survives the move to Meeting scheduled only when it
+/// is after today and before the meeting; a re-save at Meeting scheduled changes nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_kept_next_action_before_the_meeting_survives_the_move_to_ms(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.h.session_for(g.w.rep_a).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.set_lead(
+        anita,
+        "status = 'CB', follow_up_on = '2026-12-05', follow_up_action = 'email'",
+    )
+    .await;
+    let (code, body) = g
+        .log_outcome(
+            &s,
+            anita,
+            json!({ "code": "MS", "meeting_at": at(), "keep_next_action": true, "log_outcome": true }),
+        )
+        .await;
+    assert!(code.is_success(), "{body}");
+    assert_eq!(
+        next_action(&g, anita).await,
+        (Some(dec(5)), Some("email".to_string()))
+    );
+    // Saved again at MS (another remark, the same meeting): nothing moves.
+    let (code, body) = g
+        .log_outcome(&s, anita, json!({ "code": "MS", "meeting_at": at() }))
+        .await;
+    assert!(code.is_success(), "{body}");
+    assert_eq!(
+        next_action(&g, anita).await,
+        (Some(dec(5)), Some("email".to_string()))
+    );
+}
+
+/// Round 7 (1.1): an answered call to a status with no follow-up (Find other KDM, Discovery call
+/// done with no closer) spends a call that was due yesterday: that call was this one.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_answered_outcome_with_no_follow_up_spends_the_due_call(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let s = g.h.session_for(g.w.rep_a).await;
+    for (i, code) in ["FOK", "DC"].into_iter().enumerate() {
+        let p = g
+            .person(
+                g.w.rep_a,
+                &format!("Lead {code}"),
+                Some(&format!("l{i}@brightleaf.example")),
+            )
+            .await;
+        g.set_lead(
+            p,
+            "status = 'CB', follow_up_on = '2026-11-30', follow_up_action = 'call'",
+        )
+        .await;
+        let (status, body) = g
+            .log_outcome(&s, p, json!({ "code": code, "log_outcome": true }))
+            .await;
+        assert!(status.is_success(), "{code}: {body}");
+        assert_eq!(next_action(&g, p).await, (None, None), "{code}");
+    }
+    // A call still ahead is kept.
+    let p = g
+        .person(g.w.rep_a, "Lead Ahead", Some("ahead@brightleaf.example"))
+        .await;
+    g.set_lead(
+        p,
+        "status = 'CB', follow_up_on = '2026-12-04', follow_up_action = 'call'",
+    )
+    .await;
+    let (status, body) = g
+        .log_outcome(&s, p, json!({ "code": "FOK", "log_outcome": true }))
+        .await;
+    assert!(status.is_success(), "{body}");
+    assert_eq!(
+        next_action(&g, p).await,
+        (Some(dec(4)), Some("call".to_string()))
+    );
+}
+
+/// Round 7 (1.2, B22): with a meeting booked for 15:30, Meeting scheduled saved again with a
+/// retyped "03:30" (or with no time) keeps the booked time; a move after an old mismatch still
+/// reaches the lead; `{{meeting_time}}` reads the booking.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_lead_follows_its_booked_meeting(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (code, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    // 03:30 the same day in India, typed for 15:30.
+    let slip = at() - chrono::Duration::hours(12);
+    let (code, body) = g
+        .log_outcome(
+            &s,
+            anita,
+            json!({ "code": "MS", "meeting_at": slip, "log_outcome": true }),
+        )
+        .await;
+    assert!(code.is_success(), "{body}");
+    assert_eq!(
+        g.person_row(anita).await.1,
+        Some(at()),
+        "the booked time stays"
+    );
+    let (code, body) = g.log_outcome(&s, anita, json!({ "code": "MS" })).await;
+    assert!(code.is_success(), "no time needed with a booking: {body}");
+    assert_eq!(g.person_row(anita).await.1, Some(at()));
+
+    // As the live rows were before round 7: the lead's time differs from its booking.
+    g.set_lead(anita, &format!("meeting_at = '{}'", slip.to_rfc3339()))
+        .await;
+    // The email codes read the booking, not the lead's own time.
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(
+                json!({ "templates": [{ "name": "When", "subject": "Our meeting",
+                                         "body": "{{meeting_date}} {{meeting_time}}" }] }),
+            ),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = g
+        .req(
+            Method::GET,
+            &format!("/api/sales/email/{anita}"),
+            &s,
+            None,
+            None,
+        )
+        .await;
+    let v = body_json(res).await;
+    let body = v["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "When")
+        .unwrap()["body"]
+        .clone();
+    assert_eq!(body, "Fri 11 Dec 3:30 pm");
+    // A move still syncs the lead (it matched on equal times before).
+    let later = at() + chrono::Duration::hours(1);
+    let res = g
+        .req(
+            Method::PATCH,
+            &format!("/api/sales/meetings/{}", m["id"].as_str().unwrap()),
+            &s,
+            None,
+            Some(json!({ "at": later })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(g.person_row(anita).await.1, Some(later));
+}
+
+/// Round 7 (1.1): moving a booked meeting to another day carries the call that logs how it went.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moving_the_meeting_moves_the_call_after_it(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (code, m) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{m}");
+    assert_eq!(
+        next_action(&g, anita).await,
+        (Some(dec(12)), Some("call".to_string()))
+    );
+    let res = g
+        .req(
+            Method::PATCH,
+            &format!("/api/sales/meetings/{}", m["id"].as_str().unwrap()),
+            &s,
+            None,
+            Some(json!({ "at": at() + chrono::Duration::days(3) })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        next_action(&g, anita).await,
+        (Some(dec(15)), Some("call".to_string()))
+    );
+}
+
+const CLEANUP_0149: &str =
+    include_str!("../../../../db/migrations/0149_meeting_scheduled_cleanup.sql");
+const MEETING_SCHEDULED: &str = include_str!("../../../../../deploy/sql/meeting-scheduled.sql");
+
+impl G {
+    /// Run a clean-up file on one connection and read what it said (`xp.meeting_scheduled`).
+    async fn cleanup_said(&self, sql: &str) -> String {
+        let mut c = self.h.db.admin.acquire().await.unwrap();
+        sqlx::raw_sql(sql).execute(&mut *c).await.unwrap();
+        let said: String = sqlx::query_scalar("select current_setting('xp.meeting_scheduled')")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+        sqlx::raw_sql("reset role; reset lock_timeout")
+            .execute(&mut *c)
+            .await
+            .unwrap();
+        said
+    }
+}
+
+/// The text between the "body" lines of `sql`.
+fn cleanup_body(sql: &str) -> &str {
+    let start = sql.find("-- body: start").expect("a body start");
+    let end = sql.find("-- body: end").expect("a body end");
+    &sql[start..end]
+}
+
+/// Round 7 (1.4): the release's copy runs the migration's own clean-up, word for word.
+#[test]
+fn the_release_copy_of_0149_is_the_migrations_own() {
+    assert_eq!(cleanup_body(MEETING_SCHEDULED), cleanup_body(CLEANUP_0149));
+}
+
+/// Round 7 (1.4, B22): migration 0149 on rows written before it. (a) a lead whose time differs
+/// from its booking takes the booking's; (b) a lead whose overdue next action dates from before
+/// its move to MS gets the call after the meeting; a lead whose meeting has passed, and a night-
+/// time meeting with no booking, are left alone. A second run (the release's own copy) changes
+/// nothing. The database's own clock is used here: 0149 reads `now()`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_0149_cleanup_fixes_live_meeting_scheduled_rows_once(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let db = &g.h.db.admin;
+    let (a, b, passed, night) = (
+        g.person(g.w.rep_a, "Lead Booked", Some("a@brightleaf.example"))
+            .await,
+        g.person(g.w.rep_a, "Lead Overdue", Some("b@brightleaf.example"))
+            .await,
+        g.person(g.w.rep_a, "Lead Passed", Some("c@brightleaf.example"))
+            .await,
+        g.person(g.w.rep_a, "Lead Night", Some("d@brightleaf.example"))
+            .await,
+    );
+    // India's day now, and a 15:30 India meeting ten days on.
+    let ten = "((now() at time zone 'Asia/Kolkata')::date + 10 + time '15:30') at time zone 'Asia/Kolkata'";
+    let today = "(now() at time zone 'Asia/Kolkata')::date";
+    // (a) Booked for 15:30, the lead says 03:30 (an AM/PM slip).
+    g.set_lead(
+        a,
+        &format!(
+            "status = 'MS', lane = 'meeting', meeting_at = {ten} - interval '12 hours', \
+                  follow_up_on = {today} + 11, follow_up_action = 'call'"
+        ),
+    )
+    .await;
+    sqlx::query(&format!(
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, created_at, \
+           confirmed_at) select studio_id, id, $2, {ten}, 30, now(), now() \
+         from app.sales_people where id = $1"
+    ))
+    .bind(a.as_uuid())
+    .bind(g.w.rep_a.as_uuid())
+    .execute(db)
+    .await
+    .unwrap();
+    // (b) Moved to MS yesterday with its call-back of three days ago left on it.
+    g.set_lead(
+        b,
+        &format!(
+            "status = 'MS', lane = 'meeting', meeting_at = {ten}, \
+                  follow_up_on = {today} - 3, follow_up_action = 'call', waiting_for = 'Budget'"
+        ),
+    )
+    .await;
+    // Passed: the meeting was two days ago and its next action is due (log how it went).
+    g.set_lead(
+        passed,
+        &format!(
+            "status = 'MS', lane = 'meeting', meeting_at = now() - interval '2 days', \
+                  follow_up_on = {today} - 3, follow_up_action = 'call'"
+        ),
+    )
+    .await;
+    // Night: no booking, at 03:00 on the lead's clock, its next action ahead.
+    g.set_lead(
+        night,
+        &format!(
+            "status = 'MS', lane = 'meeting', \
+                  meeting_at = ({today} + 5 + time '03:00') at time zone 'Asia/Kolkata', \
+                  follow_up_on = {today} + 6, follow_up_action = 'call'"
+        ),
+    )
+    .await;
+    for p in [b, passed] {
+        sqlx::query(
+            "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data) \
+             select studio_id, id, now() - interval '1 day', null, 'status', \
+               'Call back → Meeting scheduled', '{\"from\": \"CB\", \"to\": \"MS\"}' \
+             from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    let state = |p: SalesPersonId| {
+        sqlx::query_as::<
+            _,
+            (
+                Option<DateTime<Utc>>,
+                Option<chrono::NaiveDate>,
+                Option<String>,
+                Option<String>,
+            ),
+        >(
+            "select meeting_at, follow_up_on, follow_up_action, waiting_for \
+             from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(db)
+    };
+    let (passed_before, night_before) = (state(passed).await.unwrap(), state(night).await.unwrap());
+    assert_eq!(
+        g.cleanup_said(CLEANUP_0149).await,
+        "1 meeting times set from the booking, 1 next actions moved after the meeting, \
+         1 night-time meetings with no booking to check by hand"
+    );
+    // (a) The booking's time, and one entry for it.
+    let booked: DateTime<Utc> = sqlx::query_scalar(&format!("select {ten}"))
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(state(a).await.unwrap().0, Some(booked));
+    // (b) The call on the day after the meeting, nothing waited for.
+    let after: chrono::NaiveDate = sqlx::query_scalar(&format!("select {today} + 11"))
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(
+        state(b).await.unwrap(),
+        (Some(booked), Some(after), Some("call".to_string()), None)
+    );
+    // Left alone.
+    assert_eq!(state(passed).await.unwrap(), passed_before);
+    assert_eq!(state(night).await.unwrap(), night_before);
+    let rules: Vec<(uuid::Uuid, String, String)> = sqlx::query_as(
+        "select person_id, kind, data ->> 'rule' from app.sales_timeline \
+         where data ? 'rule' order by kind",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rules,
+        vec![
+            (
+                a.as_uuid(),
+                "meeting".to_string(),
+                "meeting_time_from_booking".to_string()
+            ),
+            (
+                b.as_uuid(),
+                "next_action".to_string(),
+                "ms_next_action".to_string()
+            ),
+        ]
+    );
+    // The release's copy runs it again: nothing to change, and the calendar is untouched.
+    assert_eq!(
+        g.cleanup_said(MEETING_SCHEDULED).await,
+        "0 meeting times set from the booking, 0 next actions moved after the meeting, \
+         1 night-time meetings with no booking to check by hand"
+    );
+    assert_eq!(
+        g.count("select count(*) from app.sales_timeline where data ? 'rule'")
+            .await,
+        2
+    );
+    assert_eq!(g.count("select count(*) from app.sales_meetings").await, 1);
+    assert!(g.cal.events().is_empty(), "no calendar call");
 }
