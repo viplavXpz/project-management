@@ -20,6 +20,15 @@ export function canSave(s: DialogState, needsChoice = false): boolean {
 	return s.projectName.trim() !== '' && s.contacts.length > 0 && (!needsChoice || s.useExisting !== null);
 }
 
+/** What is still missing, said when "Mark onboarded" is pressed too soon (ui-components.md: press
+ *  and say what is missing; UI audit 23 Dec, no. 76); null when it can be saved. */
+export function missing(s: DialogState, needsChoice = false): string | null {
+	if (s.projectName.trim() === '') return 'Name the project first.';
+	if (s.contacts.length === 0) return 'Tick at least one client contact.';
+	if (needsChoice && s.useExisting === null) return 'Say whether it is the same company.';
+	return null;
+}
+
 /** Another client with the same name, which the dialog asks about. */
 export function existingClient(check: Pick<OnboardCheck, 'existing_clients'>): { id: string; name: string } | null {
 	return check.existing_clients[0] ?? null;

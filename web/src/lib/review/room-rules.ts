@@ -180,8 +180,9 @@ export interface Bar {
 	note: string[];
 	/** Full-size lines standing over the buttons: what a send costs, why approving waits, by when. */
 	lead?: string[];
-	/** On a phone the fixed foot keeps only this line beside the buttons (UX review 11.7):
-	 *  "2 comments · uses round 1 of 3". The rest is in the send dialog. */
+	/** On a phone the fixed foot keeps only this beside the buttons (UX review 11.7): the note, the
+	 *  same words a desktop shows (round 6, ui 14), without the lines over the buttons. The rest is
+	 *  in the send dialog. */
 	short?: string;
 	/** The one orange button. */
 	main?: BarButton;
@@ -254,7 +255,8 @@ export function roundCostSentence(p: Cost, studio = 'the studio'): string {
 export const APPROVE_AFTER_SEND = 'To approve this version, send or delete your comments first';
 
 /** D7 (owner, 16 Dec): the two ways on with draft comments, side by side. */
-export const APPROVE_WITH_NOTES = 'Approve with these notes (no new round)';
+/** No "(no new round)": it wrapped under the main button, and the line above already says it (round 3, 18). */
+export const APPROVE_WITH_NOTES = 'Approve with these notes';
 export const APPROVE_WITH_NOTES_LINE = 'Or approve it now: your comments go to the studio as notes, and no feedback round is used.';
 /** "Send for changes (uses a round)", or what the send really costs when it is no new round. */
 export function sendForChanges(p: Cost): string {
@@ -270,7 +272,8 @@ export function roundCost(p: Cost, studio = 'the studio'): string {
 	return `Uses round ${p.round_next.number} of ${p.round_next.limit}${onStep(p)}`;
 }
 
-const lowerFirst = (t: string) => (t ? t[0].toLowerCase() + t.slice(1) : t);
+/** The note as one text, a line each (the phone's foot says what a desktop's does: round 6, ui 14). */
+const lines = (...note: string[]) => note.join('\n');
 
 export function clientBar(i: ClientBarInput): Bar {
 	const p = i.panel;
@@ -339,19 +342,19 @@ export function clientBar(i: ClientBarInput): Bar {
 			// What the send costs and by when stand over the buttons, full size.
 			const lead = [roundCostSentence(p, studio), ...(i.due ? [i.due] : [])];
 			const mine: BarButton = { ...send, label: `Send my ${count(n, 'comment')}`, name: `Send my ${count(n, 'comment')} to the studio` };
-			const short = `${count(n, 'comment')} · ${lowerFirst(roundCost(p, studio))}`;
 			const rest = leads.length ? `${nameList(leads)} ${leads.length === 1 ? 'sends' : 'send'} the rest` : 'Your client lead sends the rest';
 			// They handed over to the lead: sending stays possible, never the loud thing (S9).
-			if (p.ready.done && leads.length) return { note: [first, knows], lead, short, second: mine, menu: [] };
+			if (p.ready.done && leads.length) return { note: [first, knows], lead, short: lines(first, knows), second: mine, menu: [] };
 			// A reviewer's own thing is "I'm done"; sending their own is beside it.
-			return { note: [first, `You can send yours. ${rest}.`], lead, short, main: tell, second: mine, menu: [] };
+			const yours = `You can send yours. ${rest}.`;
+			return { note: [first, yours], lead, short: lines(first, yours), main: tell, second: mine, menu: [] };
 		}
 		// D7: Approve is always there. "Send for changes" says what it costs; beside it, approving
 		// with the comments as notes uses no round. An extra round that waits holds both back.
 		const changes: BarButton = { ...send, label: sendForChanges(p), name: `${send.label}: ${sendForChanges(p).toLowerCase()}` };
 		const notes: BarButton | undefined = approve ? { key: 'approve', label: APPROVE_WITH_NOTES } : undefined;
 		const lead = [roundCostSentence(p, studio), ...(notes ? [APPROVE_WITH_NOTES_LINE] : []), ...(i.due ? [i.due] : [])];
-		const short = `${count(n, 'comment')} · ${lowerFirst(roundCost(p, studio))}`;
+		const short = lines(first);
 		// S3: not the loudest thing while only a colleague wrote and not everything was opened.
 		const loud = i.ticked > 0 && (p.unsent.some((u) => u.mine) || i.opened);
 		return loud
@@ -647,18 +650,48 @@ export function startTicked(
 
 /**
  * The line over a client's comments: how to make one, and once there are some how to add another.
- * Never for the studio's side, never for someone who may not comment.
+ * Never for the studio's side, never for someone who may not comment. `press` is the device's word
+ * ("Tap" on a touch screen, "Click" with a mouse); with no picture (no preview yet) only a general
+ * comment can be written, so the line says that (UI audit 23 Dec, 37).
  */
 export function commentHint(
 	side: 'client' | 'studio',
 	mayComment: boolean,
 	comments: number,
-	approved?: { contact?: string | null } | null
+	approved?: { contact?: string | null } | null,
+	press: 'Tap' | 'Click' = 'Tap',
+	picture = true
 ): string {
 	// UX review 11.8: an approved version takes no comments here: say who to write to instead.
 	if (side === 'client' && approved) return `Approved. Want a change? Write to ${approved.contact ? firstName(approved.contact) : 'the studio'}.`;
 	if (side !== 'client' || !mayComment) return '';
-	// With comments there, a short line stays: a person who wants a third must know the picture is tappable.
-	if (comments > 0) return 'Tap the picture to add another comment.';
-	return 'Tap the picture where you want a change, or write a general comment.';
+	// Round 4 (7.7): with comments there and no picture, the "Add a general comment" button says it all.
+	if (!picture) return comments > 0 ? '' : 'Write a general comment with the changes you want.';
+	// With comments there, a short line stays: a person who wants a third must know the picture is pressable.
+	if (comments > 0) return `${press} the picture to add another comment.`;
+	return `${press} the picture where you want a change, or write a general comment.`;
+}
+
+/**
+ * A comment card's heading (round 4, 7.7). A comment keeps its number for good, so a list of one can
+ * hold "4": the heading says it is the comment's name, not a count. A team note has no number.
+ */
+export function cardHeading(number: number | null, who: string): string {
+	return number != null ? `Comment ${number} · ${who}` : who;
+}
+
+/** "Added by …" under a comment the studio logged, unless it only repeats the author (round 4, 7.7). */
+export function addedByLine(author: string, loggedBy: string | null | undefined): string {
+	return loggedBy && loggedBy !== author ? `Added by ${loggedBy}` : '';
+}
+
+/**
+ * Whether the checker's comment box shows (round 4, 7.5). On a phone it waits behind one "Add comment"
+ * button (the same label that saves it once open: round 6, ui 12), so the draft being checked keeps the screen; words already typed always show. Once the request
+ * is no longer open, only words typed before show ("What you wrote").
+ */
+export function qcBoxShown(o: { phone: boolean; open: boolean; writing: boolean; text: string }): boolean {
+	const typed = o.text.trim() !== '';
+	if (!o.open) return typed;
+	return !o.phone || o.writing || typed;
 }

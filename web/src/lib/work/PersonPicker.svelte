@@ -105,4 +105,18 @@
 		color: var(--text-2);
 		text-align: right;
 	}
+	/* On a phone the role stands under the name: beside it the name broke ("Ravi / Kumar") and the
+	   role wrapped into ragged right-aligned lines (UI audit 23 Dec, 69). */
+	@media (max-width: 767px) {
+		.pick {
+			flex-direction: column;
+			align-items: flex-start;
+			justify-content: center;
+			gap: 0;
+		}
+		.detail {
+			margin-left: 0;
+			text-align: left;
+		}
+	}
 </style>

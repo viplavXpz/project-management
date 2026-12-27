@@ -8,6 +8,7 @@ use domain::sales::ids::SalesPersonId;
 use domain::sales::status::SetStatus;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::common::*;
 
@@ -631,4 +632,382 @@ async fn the_numbers_say_when_the_data_starts_for_the_caller_or_the_rep_asked(po
     )
     .await;
     assert!(b["first_call_on"].is_null());
+}
+
+/// Round 4 (data #1): a status saved again at the same status (a Book press on a lead at MS, a new
+/// DC date, a closed lead's reason changed) is no new meeting, discovery call or "not going
+/// ahead". Team numbers agree with the board and My numbers.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_saved_again_counts_once_in_team_numbers_the_board_and_my_numbers(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let met = fx::person(&mut c, co, "Met", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    let done = fx::person(&mut c, co, "Done", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    let lost = fx::person(&mut c, co, "Lost", "CB", Some("+919800000003"))
+        .await
+        .unwrap();
+    drop(c);
+    // The harness clock is 1 Dec 09:00 UTC: every change is today, for the board too.
+    status(&h, w.rep_a, met, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, met, "MS", None, at(1, 5, 30)).await;
+    status(&h, w.rep_a, done, "DC", None, at(1, 6, 0)).await;
+    status(&h, w.rep_a, done, "DC", None, at(1, 6, 30)).await;
+    status(&h, w.rep_a, lost, "NI", Some("Budget"), at(1, 7, 0)).await;
+    status(&h, w.rep_a, lost, "NI", Some("Timing"), at(1, 7, 30)).await;
+    // The re-save writes no reason on its history entry.
+    let reasons: Vec<Option<String>> = sqlx::query_scalar(
+        "select data ->> 'lost_reason' from app.sales_timeline \
+         where person_id = $1 and kind = 'status' order by at",
+    )
+    .bind(lost.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(reasons, [Some("Budget".to_string()), None]);
+
+    let (st, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let t = &b["totals"];
+    assert_eq!(
+        (&t["meetings"], &t["discovery_done"], &t["not_going_ahead"]),
+        (&json!(1), &json!(1), &json!(1)),
+        "{b}"
+    );
+    assert_eq!(b["reasons"], json!([{ "reason": "Budget", "count": 1 }]));
+    // The board's meetings this week.
+    let (st, board) = get(&h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["meetings_week"], 1, "{board}");
+    // My numbers.
+    let (st, m) = get(
+        &h,
+        w.rep_a,
+        "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let r = &m["period"]["results"];
+    assert_eq!(
+        (&r["meetings_booked"], &r["discovery_done"]),
+        (&json!(1), &json!(1)),
+        "{m}"
+    );
+}
+
+/// B17 (the owner, 26 Dec): booking a lead already at DC sets MS again, but a lead that already
+/// reached DC counts no new meeting booked, and set back to DC no second discovery call: in team
+/// numbers, on the board and in My numbers. A lead booked for the first time still counts.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_that_reached_dc_counts_no_second_meeting_or_discovery_call(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let again = fx::person(&mut c, co, "Again", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    let fresh = fx::person(&mut c, co, "Fresh", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    drop(c);
+    // In November: booked, then the discovery call done.
+    status(&h, w.rep_a, again, "MS", None, nov(20, 5)).await;
+    status(&h, w.rep_a, again, "DC", None, nov(23, 5)).await;
+    // Today (the harness clock is 1 Dec 09:00 UTC): the follow-up meeting is booked (MS again),
+    // and done (DC again). Another lead's first meeting today still counts.
+    status(&h, w.rep_a, again, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, again, "DC", None, at(1, 6, 0)).await;
+    status(&h, w.rep_a, fresh, "MS", None, at(1, 7, 0)).await;
+    let people: String = sqlx::query_scalar("select status from app.sales_people where id = $1")
+        .bind(again.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(people, "DC");
+
+    let (st, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let t = &b["totals"];
+    assert_eq!(
+        (&t["meetings"], &t["discovery_done"]),
+        (&json!(2), &json!(1)),
+        "{b}"
+    );
+    let (st, b) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers?by=rep&from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (&b["totals"]["meetings"], &b["totals"]["discovery_done"]),
+        (&json!(1), &json!(0)),
+        "{b}"
+    );
+    // The board's meetings this week: only the fresh lead's.
+    let (st, board) = get(&h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["meetings_week"], 1, "{board}");
+    // My numbers today.
+    let (st, m) = get(
+        &h,
+        w.rep_a,
+        "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let r = &m["period"]["results"];
+    assert_eq!(
+        (&r["meetings_booked"], &r["discovery_done"]),
+        (&json!(1), &json!(0)),
+        "{m}"
+    );
+}
+
+/// The meetings and discovery calls of rep A in team numbers for 1 Dec, the board's meetings this
+/// week, and My numbers' for 1 Dec.
+async fn counts_today(h: &Harness, w: &fx::SalesWorld) -> [Value; 5] {
+    let (st, b) = get(
+        h,
+        w.lead,
+        "/api/sales/numbers?by=rep&from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, board) = get(h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .cloned()
+        .unwrap_or_else(|| panic!("{board}"));
+    let (st, m) = get(
+        h,
+        w.rep_a,
+        "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let r = &m["period"]["results"];
+    [
+        b["totals"]["meetings"].clone(),
+        b["totals"]["discovery_done"].clone(),
+        ravi["meetings_week"].clone(),
+        r["meetings_booked"].clone(),
+        r["discovery_done"].clone(),
+    ]
+}
+
+/// Round 6, 2.1 (data #1): a lead that came in already at DC (an import, the Twenty copy) has no
+/// move to DC on its history. Booked (MS from DC) it counts no meeting, and set back to DC no
+/// discovery call: in team numbers, on the board and in My numbers. A first booking still counts.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_that_came_in_at_dc_counts_no_meeting_or_discovery_call(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let imported = fx::person(&mut c, co, "Imported", "DC", Some("+919800000001"))
+        .await
+        .unwrap();
+    let fresh = fx::person(&mut c, co, "Fresh", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    drop(c);
+    let history: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_timeline where person_id = $1")
+            .bind(imported.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(history, 0, "imported with no history");
+    // Today (the harness clock is 1 Dec 09:00 UTC): the imported lead is booked, then its
+    // discovery call is done again; another lead's first meeting.
+    status(&h, w.rep_a, imported, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, imported, "DC", None, at(1, 6, 0)).await;
+    status(&h, w.rep_a, fresh, "MS", None, at(1, 7, 0)).await;
+    assert_eq!(
+        counts_today(&h, &w).await,
+        [json!(1), json!(0), json!(1), json!(1), json!(0)]
+    );
+}
+
+/// A status entry written straight into `p`'s history by rep A at `when` (a bulk change or an Undo
+/// from before bulk DC was refused: the API no longer writes one).
+async fn history(
+    h: &Harness,
+    w: &fx::SalesWorld,
+    p: SalesPersonId,
+    when: DateTime<Utc>,
+    data: Value,
+) {
+    sqlx::query(
+        "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data) \
+         values ($1, $2, $3, $4, 'status', 'Status', $5)",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(p.as_uuid())
+    .bind(when)
+    .bind(w.rep_a.as_uuid())
+    .bind(data)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
+/// Round 7, 3.1 (reg #1, data #5): a bulk move to DC put back with Undo (`from` DC, `undo_of`),
+/// or by a second bulk move, is no "reached DC": the lead's later booking counts its meeting, in
+/// team numbers, on the board and in My numbers. A lead that came in at DC still books none
+/// (round 6's test above).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_move_to_dc_put_back_is_no_dc_reached(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let undone = fx::person(&mut c, co, "Undone", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    let moved_back = fx::person(&mut c, co, "Moved back", "CB", Some("+919800000002"))
+        .await
+        .unwrap();
+    drop(c);
+    let bulk = json!({ "from": "CB", "to": "DC", "bulk": true, "no_call": true });
+    history(&h, &w, undone, at(1, 3, 0), bulk.clone()).await;
+    let first: Uuid = sqlx::query_scalar(
+        "select id from app.sales_timeline where person_id = $1 and kind = 'status'",
+    )
+    .bind(undone.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    history(
+        &h,
+        &w,
+        undone,
+        at(1, 4, 0),
+        json!({ "from": "DC", "to": "CB", "undo_of": first }),
+    )
+    .await;
+    history(&h, &w, moved_back, at(1, 3, 0), bulk).await;
+    history(
+        &h,
+        &w,
+        moved_back,
+        at(1, 4, 0),
+        json!({ "from": "DC", "to": "CB", "bulk": true, "no_call": true }),
+    )
+    .await;
+    // Today (the harness clock is 1 Dec 09:00 UTC) both are booked.
+    status(&h, w.rep_a, undone, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, moved_back, "MS", None, at(1, 6, 0)).await;
+    assert_eq!(
+        counts_today(&h, &w).await,
+        [json!(2), json!(0), json!(2), json!(2), json!(0)]
+    );
+}
+
+/// Round 6, 2.3 (sdr #7): every booking is a meeting booked, the same in team numbers, on the
+/// board and in My numbers: booked, a no-show, booked again counts 2 everywhere.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rebooking_after_a_no_show_counts_twice_everywhere(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Again", "CB", Some("+919800000001"))
+        .await
+        .unwrap();
+    drop(c);
+    status(&h, w.rep_a, p, "MS", None, at(1, 5, 0)).await;
+    status(&h, w.rep_a, p, "NS", None, at(1, 6, 0)).await;
+    status(&h, w.rep_a, p, "MS", None, at(1, 7, 0)).await;
+    assert_eq!(
+        counts_today(&h, &w).await,
+        [json!(2), json!(0), json!(2), json!(2), json!(0)]
+    );
+}
+
+/// Round 6, 2.4 (tc #9): B17 through Book itself (`POST /api/sales/meetings`, the fake
+/// calendar), not only a status set by hand: a lead with MS then DC on its history, and a lead
+/// that came in at DC, are booked; both are at MS, and no meeting is counted in team numbers, on
+/// the board or in My numbers.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn booking_a_lead_that_reached_dc_counts_no_meeting(pool: PgPool) {
+    use super::google_connect::g_harness;
+    let g = g_harness(pool).await;
+    let (h, w) = (&g.h, &g.w);
+    let had = g
+        .person(w.rep_a, "Had DC", Some("had@brightleaf.example"))
+        .await;
+    let imported = g
+        .person(w.rep_a, "Came at DC", Some("came@brightleaf.example"))
+        .await;
+    sqlx::query(
+        "update app.sales_people p set status = 'DC', lane = s.lane from app.sales_statuses s \
+         where p.id = $1 and s.studio_id = p.studio_id and s.code = 'DC'",
+    )
+    .bind(imported.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    // In November: booked, then the discovery call done.
+    status(h, w.rep_a, had, "MS", None, nov(20, 5)).await;
+    status(h, w.rep_a, had, "DC", None, nov(23, 5)).await;
+    let s = g.connected(w.rep_a, "ravi@xperie.nz").await;
+    for p in [had, imported] {
+        let res = g
+            .req(
+                Method::POST,
+                "/api/sales/meetings",
+                &s,
+                None,
+                Some(json!({ "person_id": p, "at": at(11, 10, 0), "minutes": 30 })),
+            )
+            .await;
+        let st = res.status();
+        assert_eq!(st, StatusCode::CREATED, "{}", body_json(res).await);
+        let now: String = sqlx::query_scalar("select status from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+        assert_eq!(now, "MS");
+    }
+    assert_eq!(g.cal.events().len(), 2);
+    assert_eq!(
+        counts_today(h, w).await,
+        [json!(0), json!(0), json!(0), json!(0), json!(0)]
+    );
 }

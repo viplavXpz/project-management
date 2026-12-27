@@ -7,7 +7,9 @@
 	 *
 	 * The meeting's day and time are asked once (17 Dec): when the outcome form (or the lead's
 	 * Meeting scheduled) already has them, they come in here as `day` and `time`, shown as one line
-	 * with Change, not asked again. The outcome's meeting remarks go on the calendar event.
+	 * with Change, not asked again. Only the note in the window's own box goes on the client's
+	 * invitation (round 4, 5.1): the outcome form's remarks (labelled as going to the client) fill
+	 * it; the lead's stored meeting remarks never do.
 	 *
 	 * The client is always invited (23 Dec): with no email on file (or a bounced one) the window
 	 * asks for it first and saves it to the lead with the booking. The guests are listed before
@@ -15,6 +17,10 @@
 	 * The outcome form's typed email comes in as `email` (asked once, review 23 Dec), and the address
 	 * the invitation went to goes back with `onbooked`. A lead who opted out of email is said so up
 	 * front, with Book greyed: no invitation can go.
+	 *
+	 * The guests (the owner, 27 Dec) are listed with their addresses: the client, you as organizer,
+	 * the colleagues ticked and any extra guests. The rep may correct the client's address there
+	 * (saved to the lead, `update_email`), add anyone by address and remove them again.
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -30,7 +36,8 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, LENGTHS, OPTED_OUT, clockIn, defaultStart, emailOk, givenStart, guestText, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText, type Guest } from './book-meeting';
+	import { EMAIL_NEEDED, EMAIL_REFUSALS, GOOGLE_REFUSALS, GUEST_REFUSALS, INVITATION_NOTE, LENGTHS, OPTED_OUT, addGuest, clientEmailBody, clockIn, defaultStart, emailOk, givenStart, guestsBefore, inputsFor, instantOf, invitedClient, oddHour, onceOnly, resultOf, whenText } from './book-meeting';
+	import MeetingGuests from './MeetingGuests.svelte';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 	import { EMAIL_INVALID } from '../email-rule';
 
@@ -48,7 +55,8 @@
 		 *  shown, not asked again, while they are still ahead. */
 		day?: string;
 		time?: string;
-		/** The meeting's remarks, for the calendar event. */
+		/** Remarks for the client's invitation already typed (the outcome form's box, which says it
+		 *  goes to the client): fills the window's own box. Never the lead's stored remarks. */
 		remarks?: string;
 		/** The client's email already typed (the outcome form's box): fills the window's own. */
 		email?: string;
@@ -70,7 +78,19 @@
 	/** The client's email typed here, when the lead has none. */
 	let typedEmail = $state('');
 	let emailTouched = $state(false);
+	/** The note for the client's invitation, shown and changeable before Book. */
+	let note = $state('');
 	let members = $state<TeamMember[]>([]);
+	/** The caller as organizer (their Google account's address). */
+	let organizer = $state<TeamMember | null>(null);
+	/** Extra guests added by address, the one still typed in the box, and why it was refused. */
+	let extras = $state<string[]>([]);
+	let draft = $state('');
+	let addError = $state<string | null>(null);
+	/** The client's address on file, corrected here (saved to the lead with the booking). */
+	let changing = $state(false);
+	let correction = $state('');
+	let correctionTouched = $state(false);
 	let google = $state<GoogleStatus | null>(null);
 	let message = $state('');
 	let result = $state<ReturnType<typeof resultOf> | null>(null);
@@ -93,7 +113,10 @@
 	const needsEmail = $derived(loaded && listed && !clientEmail && !optedOut);
 	const emailValid = $derived(emailOk(typedEmail));
 	const emailError = $derived(needsEmail && emailTouched && typedEmail.trim() && !emailValid ? EMAIL_INVALID : null);
-	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : clientEmail, optedOut }, members, team));
+	const correctionValid = $derived(emailOk(correction));
+	const correctionError = $derived(changing && correctionTouched && !correctionValid ? EMAIL_INVALID : null);
+	const shownClient = $derived(needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : changing && correctionValid ? correction.trim().toLowerCase() : clientEmail);
+	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: shownClient, optedOut }, members, team, extras, organizer));
 	const bookBlocked = $derived(!loaded || optedOut || (needsEmail && !emailValid));
 
 	async function prepare() {
@@ -112,6 +135,7 @@
 		listed = list !== null;
 		loaded = true;
 		members = list?.team ?? [];
+		organizer = list?.organizer ?? null;
 		google = status;
 		if (!given) ({ date, time } = inputsFor(defaultStart(new Date(), personZone, minutes), zone));
 	}
@@ -139,7 +163,14 @@
 			listed = false;
 			typedEmail = givenEmail.trim();
 			emailTouched = false;
+			note = remarks.trim();
 			optedOut = false;
+			extras = [];
+			draft = '';
+			addError = null;
+			changing = false;
+			correction = '';
+			correctionTouched = false;
 			finish = onceOnly<Booked>((m) => onbooked?.(m));
 			prepare();
 		});
@@ -162,6 +193,22 @@
 			message = EMAIL_NEEDED;
 			return;
 		}
+		if (changing && !correctionValid) {
+			correctionTouched = true;
+			message = EMAIL_INVALID;
+			return;
+		}
+		// A guest still typed in the box goes too, once it is an address.
+		if (draft.trim()) {
+			const added = addGuest(extras, draft, { organizer: organizer?.email, invited: guests.filter((g) => g.role !== 'guest').map((g) => g.email) });
+			addError = added.error;
+			if (added.error) {
+				message = `Add a guest: ${added.error}`;
+				return;
+			}
+			extras = added.extras;
+			draft = '';
+		}
 		if (odd && asked !== at.toISOString()) {
 			asked = at.toISOString();
 			return;
@@ -173,14 +220,16 @@
 					at: at.toISOString(),
 					minutes,
 					team_user_ids: team,
-					...(needsEmail ? { email: typedEmail.trim() } : {}),
-					...(remarks.trim() ? { remarks: remarks.trim() } : {})
+					...(extras.length ? { guests: extras } : {}),
+					...(needsEmail ? { email: typedEmail.trim() } : clientEmailBody(clientEmail, correction, changing)),
+					...(note.trim() ? { remarks: note.trim() } : {})
 				}),
 			{
 				messages: {
 					...WHY_NOT,
 					...GOOGLE_REFUSALS,
 					...EMAIL_REFUSALS,
+					...GUEST_REFUSALS,
 					in_the_past: 'That time has already passed.',
 					unknown_team_member: 'One of the people chosen is not on the sales team.'
 				},
@@ -217,12 +266,6 @@
 	}
 </script>
 
-<!-- A guest: the client's address on its own muted line under the name (a long one wrapped
-     mid-name, UI review 23 Dec); anyone else as one line. -->
-{#snippet guest(g: Guest)}
-	{#if g.role === 'client' && g.email && !g.optedOut}<span>{g.name},</span> <span class="mail">{g.email}</span>{:else}{guestText(g)}{/if}
-{/snippet}
-
 {#if button}
 	<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">{label}</button>
 {/if}
@@ -234,14 +277,7 @@
 				<p>Google Meet: <a href={result.meetUrl} target="_blank" rel="noopener noreferrer" data-testid="meet-link">{result.meetUrl}</a></p>
 			{/if}
 			{#if result.guests.length > 0}
-				<div class="guests" data-testid="meeting-result-guests">
-					<span class="copy-label">Invited</span>
-					<ul>
-						{#each result.guests as g, i (i)}
-							<li>{@render guest(g)}</li>
-						{/each}
-					</ul>
-				</div>
+				<MeetingGuests guests={result.guests} editable={false} testid="meeting-result-guests" />
 			{/if}
 			<label class="copy-label" for="meeting-copy-text">Text to send</label>
 			<textarea id="meeting-copy-text" class="input" rows="4" readonly value={result.copyText} data-testid="meeting-copy-text"></textarea>
@@ -251,7 +287,7 @@
 			</div>
 		</div>
 	{:else if google && google.state !== 'connected'}
-		<ConnectGoogle status={google} returnTo={page.url.pathname} compact />
+		<ConnectGoogle status={google} returnTo={page.url.pathname} compact oncancel={() => (open = false)} />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
 			{#if optedOut}
@@ -289,19 +325,15 @@
 				<fieldset class="team">
 					<legend>Who joins from the team</legend>
 					{#each members as m (m.id)}
-						<label><input type="checkbox" value={m.id} bind:group={team} /> {m.name}</label>
+						<label><input type="checkbox" value={m.id} bind:group={team} /> <span class="name">{m.name}</span>{#if m.email}<span class="mail">{m.email}</span>{/if}</label>
 					{/each}
 				</fieldset>
 			{/if}
+			<Field label={INVITATION_NOTE} optional>
+				{#snippet children(a)}<textarea class="input" rows="2" maxlength="1000" bind:value={note} {...a.input} data-testid="meeting-note"></textarea>{/snippet}
+			</Field>
 			{#if listed}
-				<div class="guests" data-testid="meeting-guests">
-					<span class="copy-label">Guests</span>
-					<ul>
-						{#each guests as g, i (i)}
-							<li class:missing={g.role === 'client' && !g.email}>{@render guest(g)}</li>
-						{/each}
-					</ul>
-				</div>
+				<MeetingGuests {guests} editable={!optedOut} canChange={!!clientEmail && !needsEmail} {correctionError} organizer={organizer?.email} bind:correction bind:changing bind:extras bind:draft bind:addError />
 			{/if}
 			{#if confirming}
 				<p class="odd" role="alert" use:seen data-testid="meeting-odd-hour">{odd}</p>
@@ -368,26 +400,16 @@
 		margin: 0;
 		color: var(--text-strong);
 	}
-	.guests {
-		display: grid;
-		gap: var(--space-1);
-	}
-	.guests ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		display: grid;
-		gap: 2px;
-	}
-	.guests li {
+	.team label {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 var(--space-1);
 		overflow-wrap: anywhere;
 	}
-	.guests li.missing {
-		color: var(--text-2);
-	}
-	.guests .mail {
-		display: block;
+	.team .mail {
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 </style>

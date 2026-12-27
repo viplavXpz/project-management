@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * PageHeader: the one head of every page. A "← Back to <parent>" link (`parent`, when the page
+	 * PageHeader: the one head of every page. A "Back to <parent>" link (`parent`, when the page
 	 * is inside something: see `BackLink`), one `h1` (the focus target after a navigation or a
 	 * save) with its status beside it, one meta line on its own row under the title, and the
 	 * page's buttons and the rare actions in "..." at the right.
@@ -78,7 +78,10 @@
 		margin: 0;
 		min-width: 0;
 	}
-	h1:focus:not(:focus-visible) {
+	/* The heading takes the focus from code only (after a move or a save; it is not in the Tab
+	   order), where a browser may still draw the ring and make the title look like a field (UI
+	   audit 23 Dec, no. 52). */
+	h1:focus {
 		outline: none;
 	}
 	/* Always its own line under the title, never beside it. */
@@ -100,6 +103,12 @@
 		max-width: 100%;
 	}
 	@media (max-width: 767px) {
+		/* A settings page inside another (a person under Staff, a role under Roles) has its own way
+		   back: the phone's "Settings" link above it goes, so there is one back link, not two in two
+		   looks (UI audit 24 Dec, no. 24). "Settings" stays on More in the bottom bar. */
+		:global(main:has(.ph > .back-link) > .phone-only:has(> .settings-back)) {
+			display: none;
+		}
 		/* A long reason ("Modelling is 3 days late") wraps inside the pill instead of widening the page. */
 		.status :global(.ui-pill) {
 			height: auto;
@@ -115,14 +124,25 @@
 			flex-wrap: wrap;
 			gap: var(--space-2);
 		}
-		/* A title keeps at least its words whole: the buttons go under it instead. */
+		/* The buttons stand beside the title when the title fits on one line with them, and go
+		   under it otherwise ("Companies" keeps "Add company" beside it; "15 things need you" puts
+		   "New project" under it instead of breaking the title: UI audit 23 Dec, nos. 17 and 32). */
 		.text {
-			flex: 1 1 12rem;
+			flex: 1 1 auto;
 		}
 		.side {
 			flex: 0 1 auto;
 			max-width: 100%;
 			flex-wrap: wrap;
+		}
+		/* With no button ("side" not given, or drawing nothing for this reader), "..." alone never
+		   takes a row of its own under the meta: it stays at the right end of the title line, on the
+		   content edge (round 6, ui 8). */
+		.line:has(> .side > .more:only-child) {
+			flex-wrap: nowrap;
+		}
+		.line:has(> .side > .more:only-child) > .text {
+			flex: 1 1 0;
 		}
 	}
 </style>

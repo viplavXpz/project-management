@@ -194,14 +194,16 @@
 		display: grid;
 		min-width: 0;
 	}
-	.name,
-	small {
+	.name {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* The role whole ("Sales manager", "Artist (limited)"): it wraps to a second line beside the
+	   two icon buttons rather than being cut (UI audit 23 Dec, no. 71). */
 	small {
 		color: var(--text-2);
 		font: var(--t-tiny);
+		overflow-wrap: anywhere;
 	}
 </style>

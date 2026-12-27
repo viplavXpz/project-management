@@ -58,6 +58,7 @@
 		type WaPhase
 	} from './activity';
 	import ActivityComposer from './ActivityComposer.svelte';
+	import FailedMessage from '../whatsapp/FailedMessage.svelte';
 	import { deleteQuestion, editableText, entryActions } from './entry-edits';
 	import { PEOPLE_MESSAGES } from './messages';
 	import { firstName, talkText } from './brief';
@@ -200,7 +201,16 @@
 			waSendingTemplate = null;
 		}
 	}
-	const retryWa = (m: WaMessage) => void (m.template ? postWa({ template: m.template }) : postWa({ text: m.body }));
+	// Retry waits for its send, so the row stays grey meanwhile and a double press sends once (4.3).
+	// A refusal is said under the row itself (round 7, 4.6): the composer may be on Note or Email,
+	// or folded, where its WhatsApp line would never show.
+	async function retryWa(m: WaMessage): Promise<string> {
+		const ok = await (m.template ? postWa({ template: m.template }) : postWa({ text: m.body }));
+		if (ok) return '';
+		const why = waProblem || 'WhatsApp did not take it. Try again later.';
+		waProblem = '';
+		return why;
+	}
 
 	// ---- Email.
 	let email = $state<EmailView | null>(null);
@@ -457,9 +467,9 @@
 					</div>
 				{/if}
 				{#if i.wa?.status === 'failed'}
-					<div class="acts problem" role="alert">
-						<span>{i.wa.error ?? 'WhatsApp did not accept the message.'}</span>
-						<button type="button" class="btn text small" onclick={() => i.wa && retryWa(i.wa)}>Retry</button>
+					<!-- The shared row (round 6, 4.3): "Send again?" first when it may have gone. -->
+					<div class="acts">
+						<FailedMessage message={i.wa} busy={waSending} onretry={retryWa} messageBox={() => document.getElementById('wa-text')} />
 					</div>
 				{/if}
 			</div>
@@ -548,6 +558,12 @@
 			/>
 		</div>
 	</div>
+	<!-- While the outcome card is open the note's box folds away (the card has its own Note), so it
+	     never peeks out under the card's foot as the page scrolls (round 5, 8.9). Only the box folds:
+	     the Note · WhatsApp · Email switch stays, and keeps focus (round 6, 4.5). It stays mounted,
+	     so a half-written note is kept; WhatsApp and Email (WhatsApp instead, Email the brochure)
+	     still show. -->
+	<div class="composer" class:folded={!!outcome && mode === 'note'} data-testid="activity-composer-wrap">
 	<ActivityComposer
 		personId={person.id}
 		leadName={person.name}
@@ -560,7 +576,7 @@
 		{waProblem}
 		{waOff}
 		onwasend={(t) => postWa({ text: t })}
-		onwatemplate={(name) => void postWa({ template: name })}
+		onwatemplate={(name) => postWa({ template: name })}
 		onwaretry={loadWa}
 		{email}
 		{emailFailed}
@@ -573,6 +589,11 @@
 			if (done) onactiondone();
 		}}
 	/>
+	{#if outcome && mode === 'note'}
+		<!-- Folded, "Note" stays pressed: say where the note goes meanwhile (round 7, 4.9). -->
+		<p class="folded-line" data-testid="composer-folded">Your note is kept. Use the note in the outcome form while it is open.</p>
+	{/if}
+	</div>
 
 	{#if days.length === 0}
 		<EmptyState
@@ -661,6 +682,16 @@
 
 	/* ---- One anatomy for every entry (owner, 17 Dec). Icon 24 px + 8 px gap: cards and
 	   buttons line up 32 px in, under the words. */
+	/* Folded: the note's box and its "Not sent to …" line go; the switch row stays (4.5). */
+	.composer.folded :global([data-testid='activity-composer'] > .body),
+	.composer.folded :global([data-testid='compose-where']) {
+		display: none;
+	}
+	.folded-line {
+		margin: var(--space-1) 0 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
 	.feed {
 		list-style: none;
 		margin: 0;
@@ -695,10 +726,11 @@
 		width: 100%;
 		min-width: 0;
 	}
-	/* A message is as wide as its words, up to most of the column. */
-	.entry:is([data-side='ours'], [data-side='theirs']) > .col {
-		width: auto;
-		max-width: 80%;
+	/* A message's head runs across the column, so its time stands at the right edge like every other
+	   entry's (round 5, 8.12: "Sana 05:38" had it beside the name); the words stay as wide as they
+	   are, up to most of the column. */
+	.entry:is([data-side='ours'], [data-side='theirs']) > .col > .card {
+		max-width: min(80%, calc(100% - 32px));
 	}
 	.eh {
 		display: flex;
@@ -710,7 +742,7 @@
 		color: var(--text-2);
 	}
 	.entry[data-side='ours'] > .col > .eh {
-		flex-direction: row-reverse;
+		justify-content: flex-end;
 	}
 	.ic {
 		width: 24px;
@@ -742,9 +774,6 @@
 	}
 	.entry[data-side='ours'] > .col > .eh .wh {
 		margin-left: 0;
-		margin-right: auto;
-		padding-left: 0;
-		padding-right: var(--space-2);
 	}
 	/* The words: one card shape for all. Theirs on a plain surface, ours in a faint green (like
 	   WhatsApp; the side carries it, the colour only helps), notes and remarks outlined. */
@@ -772,7 +801,6 @@
 	.entry[data-side='ours'] > .col > .card {
 		justify-self: end;
 		margin-left: 0;
-		margin-right: 32px;
 		border-color: transparent;
 		border-top-right-radius: var(--space-1);
 		background: color-mix(in srgb, var(--success) 16%, var(--surface-1));
@@ -800,7 +828,6 @@
 	.entry[data-side='ours'] > .col > .acts {
 		justify-content: flex-end;
 		margin-left: 0;
-		margin-right: 32px;
 	}
 	.acts .btn.text.small {
 		padding-inline: 0;
@@ -866,9 +893,6 @@
 	audio {
 		height: 32px;
 		max-width: 100%;
-	}
-	.problem {
-		color: var(--danger);
 	}
 	.ask span {
 		color: var(--text-strong);

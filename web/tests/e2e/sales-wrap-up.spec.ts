@@ -197,9 +197,26 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await hydrated(page);
 	await expect(page).toHaveURL(/\/sales\/today$/);
 	await page.getByTestId('open-outcome').click();
+	// In the calling queue, as Open first lead (round 4, 3.3).
+	await expect(page).toHaveURL(new RegExp(`/sales/people/${p.id}\\?queue=today$`));
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
-	await page.getByTestId('wrapup-save').click();
+	// Save and next goes on to another of Today's leads, still in the queue (round 5, 8.13 / tc #5:
+	// only the address of Open the outcome was checked, so a Save and next that went nowhere passed).
+	const today = (await (await page.request.get('/api/sales/today')).json()) as {
+		sections: { items: { person_id: string; name: string; worked?: boolean | null }[] }[];
+	};
+	const others = today.sections.flatMap((s) => s.items).filter((i) => i.person_id !== p.id && !i.worked);
+	expect(others.length, 'Today has another lead to go on to').toBeGreaterThan(0);
+	const save = page.getByTestId('wrapup-save');
+	await expect(save).toContainText('Save and next');
+	await save.click();
+	await expect(page).not.toHaveURL(new RegExp(`/sales/people/${p.id}`));
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?queue=today$/);
+	const landed = /\/sales\/people\/([0-9a-f-]+)\?/.exec(page.url())![1];
+	const next = others.find((i) => i.person_id === landed);
+	expect(next, `the lead Save and next opened (${landed}) is one of Today's`).toBeTruthy();
+	await expect(page.getByRole('heading', { level: 1, name: next!.name })).toBeVisible();
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	// Saved: a reload brings nothing back.
 	await page.reload();
@@ -207,7 +224,7 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 });
 
-test('a call back from the no answer form sets Call back', async ({ page }) => {
+test('a call back from the no answer form keeps a lead nobody has reached at No response, with the day', async ({ page }) => {
 	const p = mineAt(3);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -218,8 +235,13 @@ test('a call back from the no answer form sets Call back', async ({ page }) => {
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await saveAndBack(page, p.id);
+	// The miss is try 1: nobody had reached the lead before the call, so it counts (B1, the owner,
+	// 24 Dec), and the lead stays at No response with the day the rep picked (B9, 25 Dec).
 	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'No answer' }).filter({ hasText: 'try 1' })).toBeVisible();
-	await expect(page.getByTestId('next-step')).toContainText('Call back');
+	await expect(page.getByTestId('next-step')).toContainText(/Try 2 of \d+, due /);
+	const saved = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { status: string; follow_up_on: string | null };
+	expect(saved.status).toBe('NR');
+	expect(saved.follow_up_on).not.toBeNull();
 });
 
 test('an outcome can be logged by hand, without a call', async ({ page }) => {
@@ -265,4 +287,91 @@ test('the form has no accessibility violations at desktop and phone width', asyn
 		expect((await saved).ok(), 'the call is saved').toBe(true);
 		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	}
+});
+
+test('round 7 (6.2): the "not logged yet" banner keeps quiet where the page says it, and under a dialog or sheet', async ({ page }) => {
+	const p = mineAt(1);
+	const other = mineAt(2);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	// Another lead's page says it beside Call ("Wrap up the last call first · Open …"): said once.
+	await page.goto(`/sales/people/${other.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('call-reason')).toHaveText(/^Wrap up the last call first/);
+	await expect(page.getByTestId('wrapup-banner')).toHaveCount(0);
+	// Elsewhere the banner says it.
+	await page.goto('/sales/companies');
+	await hydrated(page);
+	const banner = page.getByTestId('wrapup-banner');
+	await expect(banner).toBeVisible();
+	// A phone: never over a sheet (Find's, here); back once it closes.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(banner).toBeVisible();
+	await page.getByTestId('strip-find').click();
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await expect(banner).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(banner).toBeVisible();
+});
+
+test('round 7 (6.3): on a phone the bulk bar takes the banner into its top row as a "Log call" chip', async ({ page }) => {
+	const p = mineAt(1);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	const banner = page.getByTestId('wrapup-banner');
+	await expect(banner).toBeVisible();
+	await page.getByTestId('phone-select').click();
+	await page.getByTestId('pick-row').nth(0).check();
+	await page.getByTestId('pick-row').nth(1).check();
+	const bar = page.getByTestId('bulk-bar');
+	await expect(bar.getByTestId('bulk-count')).toHaveText('2 selected');
+	await expect(banner).toHaveCount(0);
+	const chip = bar.getByTestId('wrapup-chip');
+	await expect(chip).toHaveText('Log call');
+	await expect(chip).toHaveAttribute('href', `/sales/people/${p.id}`);
+	await expect(chip).toHaveAccessibleName(`Log call to ${p.name}: not logged yet`);
+	// On the count's line, not a row of its own; the bar stands on the bottom menu, with no banner
+	// between them.
+	const count = (await bar.getByTestId('bulk-count').boundingBox())!;
+	const c = (await chip.boundingBox())!;
+	expect(Math.abs(c.y + c.height / 2 - (count.y + count.height / 2))).toBeLessThan(4);
+	expect(c.x + c.width).toBeLessThanOrEqual((await bar.boundingBox())!.x + (await bar.boundingBox())!.width);
+	const barBox = (await bar.boundingBox())!;
+	const menu = (await page.locator('nav[data-bottom-bar]').boundingBox())!;
+	expect(menu.y - (barBox.y + barBox.height)).toBeLessThan(24);
+	// The selection cleared: the banner is back.
+	await bar.getByTestId('bulk-clear').click();
+	await expect(bar).toHaveCount(0);
+	await expect(banner).toBeVisible();
+});
+
+test('round 7 (6.8): on a lead page the email reminder starts folded; elsewhere it stands as its one line', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await signInAs(page, f.rep_a.email);
+	// A call-back with no email (the fixture's leads have none): the card has one lead to list.
+	const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 2 * 86_400_000));
+	const set = await page.request.post(`/api/sales/people/${mineAt(0).id}/status`, { data: { code: 'CB', follow_up_on: tomorrow } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.goto('/sales/people');
+	await hydrated(page);
+	const card = page.getByTestId('needs-email');
+	await expect(card.getByTestId('needs-email-show')).toBeVisible();
+	await page.goto(`/sales/people/${mineAt(0).id}`);
+	await hydrated(page);
+	await expect(card.getByTestId('needs-email-pill')).toBeVisible();
+	await expect(card.getByTestId('needs-email-show')).toHaveCount(0);
+	// Opened by hand, as anywhere.
+	await card.getByTestId('needs-email-pill').click();
+	await expect(card.getByTestId('needs-email-show')).toBeFocused();
 });

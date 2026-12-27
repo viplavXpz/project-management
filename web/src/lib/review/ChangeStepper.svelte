@@ -115,7 +115,7 @@
 		color: var(--text-strong);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		hyphens: auto;
+		hyphens: manual;
 	}
 	.meta {
 		margin: 0;

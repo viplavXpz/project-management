@@ -17,9 +17,14 @@ pub enum Staged {
 }
 
 impl Staged {
+    /// As stored. A row's empty cells at its end are left out (round 6, 5.6): a cell is read by
+    /// its place, and a missing one reads as empty, so nothing changes but the size.
     pub fn to_json(&self) -> Value {
         match self {
-            Staged::Cells(c) => json!({ "cells": c }),
+            Staged::Cells(c) => {
+                let kept = c.iter().rposition(|v| !v.is_empty()).map_or(0, |i| i + 1);
+                json!({ "cells": &c[..kept] })
+            }
             Staged::Mapped(m) => json!({ "mapped": m }),
         }
     }
@@ -87,4 +92,35 @@ pub async fn count(conn: &mut PgConnection, job: Uuid) -> Result<i64, sqlx::Erro
         .bind(job)
         .fetch_one(conn)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Round 6, 5.6: a row's empty cells at its end are not stored; the cells before them are
+    /// read as they were.
+    #[test]
+    fn trailing_empty_cells_are_not_stored() {
+        let mut cells = vec![
+            "Asha".to_string(),
+            String::new(),
+            "+91 98765 00001".to_string(),
+        ];
+        cells.resize(16_384, String::new());
+        let v = Staged::Cells(cells).to_json();
+        assert_eq!(v, json!({ "cells": ["Asha", "", "+91 98765 00001"] }));
+        assert_eq!(
+            Staged::from_json(&v),
+            Some(Staged::Cells(vec![
+                "Asha".into(),
+                String::new(),
+                "+91 98765 00001".into()
+            ]))
+        );
+        assert_eq!(
+            Staged::Cells(vec![String::new(); 3]).to_json(),
+            json!({ "cells": [] })
+        );
+    }
 }

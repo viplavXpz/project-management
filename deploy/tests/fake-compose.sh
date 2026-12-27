@@ -5,6 +5,12 @@
 # (`docker run ...`) as `docker <args>`. It fails and answers on demand:
 #
 #   FAKE_FAIL        a substring: a call whose recorded text contains it exits 1
+#   FAKE_FAIL_STATUS the exit status of such a call instead of 1
+#   FAKE_FAIL_TIMES  only the first N calls that contain FAKE_FAIL fail; later ones succeed
+#   FAKE_CADDY_STALE   set: Caddy keeps the old Caddyfile even when recreated. Otherwise `exec -T
+#                      caddy cat /etc/caddy/Caddyfile` prints an old file until `--force-recreate
+#                      caddy` was recorded, then deploy/Caddyfile of $XP_DEPLOY_DIR
+#   FAKE_CADDY_CURRENT set: Caddy already runs deploy/Caddyfile
 #   FAKE_UNHEALTHY   a service name that never becomes healthy
 #   FAKE_NO_POSTGRES set: `ps -q postgres` prints nothing until an `up -d postgres` was recorded
 #   FAKE_NO_START    set: `docker start` fails
@@ -28,11 +34,13 @@ else
 	kind=docker
 fi
 # How often this call was made before (for FAKE_ANSWERS sequences), counted before recording it.
-printf '%s [tag=%s pgtag=%s]%s\n' "$call" "${XP_IMAGE_TAG:-}" "${XP_POSTGRES_TAG:-}" "$io" >>"$log"
+printf '%s [tag=%s pgtag=%s ahead=%s]%s\n' "$call" "${XP_IMAGE_TAG:-}" "${XP_POSTGRES_TAG:-}" "${XP_MIGRATE_DB_AHEAD:-}" "$io" >>"$log"
 
 if [[ -n "${FAKE_FAIL:-}" && "$call" == *"$FAKE_FAIL"* ]]; then
-	echo "fake docker: failing on demand: $call" >&2
-	exit 1
+	if [[ -z "${FAKE_FAIL_TIMES:-}" ]] || (($(grep -c -F -- "$FAKE_FAIL" "$log") <= FAKE_FAIL_TIMES)); then
+		echo "fake docker: failing on demand: $call" >&2
+		exit "${FAKE_FAIL_STATUS:-1}"
+	fi
 fi
 
 if [[ -n "${FAKE_NO_START:-}" && "$call" == "docker start "* ]]; then exit 1; fi
@@ -56,6 +64,16 @@ fi
 
 [[ "$kind" == compose ]] || exit 0
 case "${1:-}" in
+exec)
+	if [[ "$*" == "exec -T caddy cat /etc/caddy/Caddyfile" ]]; then
+		if [[ -n "${FAKE_CADDY_CURRENT:-}" ]] ||
+			{ [[ -z "${FAKE_CADDY_STALE:-}" ]] && grep -q -- '^up -d --no-deps --force-recreate caddy' "$log"; }; then
+			cat "$XP_DEPLOY_DIR/Caddyfile"
+		else
+			echo "# the Caddyfile Caddy started with"
+		fi
+	fi
+	;;
 start)
 	# As Compose does: `start` wants the containers of what the service depends on too, and nothing in
 	# these scripts leaves a migrate container behind (`run --rm`, `up --no-deps`).

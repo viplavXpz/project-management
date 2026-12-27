@@ -2,9 +2,11 @@
 //! 2026-12-18-rounds-and-delays-design.md). Studio only: a client never reads a suggestion.
 //!
 //! - `GET /api/projects/{id}/delays?expected_on=` (`project.view`, studio): what the portal
-//!   suggests (only with `date_change.request`), whether the project is on hold, and what resuming
-//!   would do (only with `project.edit`). `expected_on`: the day the person picked for a step the
-//!   studio is late on; the suggestion is worked out to it.
+//!   suggests (only with `date_change.request` or `milestone.edit`), whether the project is on
+//!   hold, and what resuming would do (only with `project.edit`). `expected_on`: the day the person
+//!   picked for a step the studio is late on; the suggestion is worked out to it. `can_move`: the
+//!   caller may move the dates or ask the client (`date_change.request`, the project's Lead since
+//!   B19); `can_keep`: the caller may keep them (`milestone.edit`, the team too).
 //! - `POST /api/projects/{id}/delays/move {cause, subject, days?, scope?, expected_on?, shown,
 //!   note?}` (`date_change.request`): `200 {shift_id, moves}`; `409 dates_changed` (what moves
 //!   now differs from `shown`); `422 not_suggested | not_late | expected_on_required |
@@ -12,7 +14,9 @@
 //!   dates_out_of_order | nothing_to_move | too_many_days | project_archived` (the project gate
 //!   answers `project_archived` before any of these).
 //!   409 answers carry no new suggestion: read `GET …/delays` again.
-//! - `POST /api/projects/{id}/delays/keep {cause, subject, note?}` (`date_change.request`): `204`.
+//! - `POST /api/projects/{id}/delays/keep {cause, subject, note?}` (`milestone.edit`): `204`. The
+//!   studio absorbs the delay and nothing reaches the client, so the team keeps it (owner, B19:
+//!   moving the client's agreed dates is the Lead's, keeping them is not).
 //! - `POST /api/projects/{id}/delays/ask {subject, expected_on, scope?, shown, reason, agreed?}`
 //!   (`date_change.request`; with `agreed` also `client_decision.record`): the studio is late on
 //!   dates the client agreed (owner answer 2). `200 {group_id, requests, moves}`; `422` as move,
@@ -184,8 +188,12 @@ pub struct DelaysView {
     pub paused: Option<PausedView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<ResumeView>,
-    /// The caller may confirm suggestions (`date_change.request`).
+    /// The caller may move the dates or ask the client to (`date_change.request`: the project's
+    /// Lead, B19).
     pub can_move: bool,
+    /// The caller may keep the dates as they are (`milestone.edit`): the studio absorbs the
+    /// delay and nothing reaches the client.
+    pub can_keep: bool,
     /// The caller may pause and resume (`project.edit`).
     pub can_pause: bool,
 }
@@ -231,15 +239,17 @@ async fn read(
     require_in(&p, Cap::ProjectView, project)?;
     crate::scope::check_dates(&[q.expected_on])?;
     let can_move = can(&p, Cap::DateChangeRequest, Some(project));
+    let can_keep = can(&p, Cap::MilestoneEdit, Some(project));
     let can_pause = can(&p, Cap::ProjectEdit, Some(project));
-    let today = today_ist(state.clock.now());
+    let now = state.clock.now();
+    let today = today_ist(now);
     let view = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
         let names = names(c, project).await?;
-        let suggestions = if can_move {
-            db::delays::suggestions_for(c, project, today, q.expected_on)
+        let suggestions = if can_move || can_keep {
+            db::delays::suggestions_for(c, project, now, q.expected_on)
                 .await?
                 .iter()
                 .map(|s| suggestion_view(s, &names))
@@ -271,6 +281,7 @@ async fn read(
             }),
             resume,
             can_move,
+            can_keep,
             can_pause,
         })
     })
@@ -401,7 +412,9 @@ async fn keep(
 ) -> Result<StatusCode, ApiError> {
     let project = parse_project_id(&raw)?;
     studio_only(&p)?;
-    require_in(&p, Cap::DateChangeRequest, project)?;
+    // B19: keeping the dates is the team's (nothing reaches the client); moving them is the
+    // Lead's (`date_change.request`).
+    require_in(&p, Cap::MilestoneEdit, project)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let input = MoveInput {
         cause: body.cause,

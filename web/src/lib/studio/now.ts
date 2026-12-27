@@ -4,7 +4,7 @@
  * said twice on one page, and while a project is on hold nothing is late.
  */
 import type { StudioMilestone } from '$lib/project/types';
-import type { DelaysView } from './delays';
+import { bannerPowers, type DelaysView } from './delays';
 import { unassigned } from './left-to-do';
 import type { Row } from './milestones';
 import type { Thing } from './things';
@@ -19,6 +19,8 @@ export interface NowInput {
 	milestones: StudioMilestone[];
 	rows: Row[];
 	delays: DelaysView | null;
+	/** The banner shows no buttons (an archived project, a preview). */
+	readOnly?: boolean;
 	onHold: boolean;
 	/** "Before the client sees it" is on the page: it lists who is missing. */
 	before: boolean;
@@ -33,7 +35,9 @@ const ONE_BY_ONE = 2;
 const unhurried = (t: Thing): Thing => ({ ...t, overdue_days: null, urgency: null, due_on: t.kind === 'nobody_on_it' ? t.due_on : null });
 
 export function nowThings(p: NowInput): { rows: Thing[]; toDo: number } {
-	const said = p.delays?.suggestions ?? [];
+	// The banner says it instead only when the reader can do something there (round 7, 5.1): a
+	// reader with no button on it keeps the row.
+	const said = bannerPowers(p.delays, p.readOnly).any ? (p.delays?.suggestions ?? []) : [];
 	const aboutVersion = (t: Thing) => !!t.version_id && said.some((s) => s.cause === 'client_late' && s.subject === t.version_id);
 	const studioLate = (id: string) => said.some((s) => s.cause === 'studio_late' && s.milestone_id === id);
 	const listed = p.needsYou.filter(

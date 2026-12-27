@@ -71,9 +71,10 @@
 	import FilterEditor from './FilterEditor.svelte';
 	import HeadCell from './HeadCell.svelte';
 	import { fitWidths, headerMin } from './fit';
-	import { gridKey, keysLine } from './keys';
+	import { gridKey, keysLine, keysShort } from './keys';
 	import KeysHint from './KeysHint.svelte';
 	import Menu from '../Menu.svelte';
+	import { edgesY } from '../scroll-hint';
 	import type { Rows } from './rows.svelte';
 	import {
 		type View,
@@ -119,9 +120,12 @@
 		phoneRow,
 		toolbar,
 		menu,
+		phoneFilters,
+		phoneFiltersOn = 0,
 		emptyLine,
 		filteredLine = 'Nothing matches these filters.',
-		empty
+		empty,
+		contentMin
 	}: {
 		/** Every column this person may use (a rep's list has no Owner). */
 		columns: ColumnDef<Row>[];
@@ -170,17 +174,67 @@
 		toolbar?: Snippet;
 		/** The toolbar's last part: the "..." menu. */
 		menu?: Snippet;
+		/** Under 768 px: the page's own filters, at the top of the Filters panel (Leads: "Booked by
+		 *  me", round 3, ui no. 1: alone on a toolbar row of its own it cost a row of the list). */
+		phoneFilters?: Snippet<[{ close: () => void }]>;
+		/** How many of those are on, counted in the Filters button's badge under 768 px. */
+		phoneFiltersOn?: number;
 		/** Said when nothing matches and no filter is on. */
 		emptyLine?: string;
 		/** Said when nothing matches and a filter is on. */
 		filteredLine?: string;
 		/** The page's own empty state (an "Add person" button) when nothing is on and nothing is filtered. */
 		empty?: Snippet;
+		/** A column's least width for the rows loaded, when the page can say it (Leads: Status as
+		 *  wide as the longest status on screen, round 4, ui no. 1); undefined for the others. It
+		 *  stands in for the column's own `minWidth` while the table fits itself to its box, never
+		 *  under its heading; a width a person set is kept. `measure` is the heading font's. */
+		contentMin?: (columnId: string, rows: Row[], measure?: (text: string) => number) => number | undefined;
 	} = $props();
 
 	// ---- Columns, through TanStack Table -------------------------------------------------------
-	// A heading never loses a word of its label: no column is narrower than its longest word needs.
-	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headerMin(c.label)) })));
+	// A heading never loses a word of its label: no column is narrower than its label on one line,
+	// measured in the heading's own font once it has loaded (round 3, ui no. 4).
+	let measure = $state<((text: string) => number) | undefined>();
+	$effect(() => {
+		if (!root || typeof document === 'undefined') return;
+		const el = root;
+		let gone = false;
+		void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+			if (gone) return;
+			const probe = document.createElement('span');
+			probe.style.font = 'var(--t-label)';
+			el.append(probe);
+			const cs = getComputedStyle(probe);
+			const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+			probe.remove();
+			const ctx = document.createElement('canvas').getContext('2d');
+			if (!ctx || !cs.fontSize) return;
+			ctx.font = font;
+			const seen = new Map<string, number>();
+			measure = (t) => {
+				let w = seen.get(t);
+				if (w === undefined) seen.set(t, (w = ctx.measureText(t).width));
+				return w;
+			};
+		});
+		return () => (gone = true);
+	});
+	// A finger has no hover (round 6, 8.7): a tight heading's menu shows only on hover or focus, so
+	// on a touch tablet it could not be tapped. Without hover every heading's least width holds its
+	// label and its menu side by side (and the sort arrow on the sorted one), so none is tight.
+	let noHover = $state(false);
+	$effect(() => {
+		const mq = window.matchMedia('(hover: none)');
+		noHover = mq.matches;
+		const on = () => (noHover = mq.matches);
+		mq.addEventListener('change', on);
+		return () => mq.removeEventListener('change', on);
+	});
+	const MENU_ROOM = 32;
+	const SORT_ROOM = 20;
+	const headMin = (label: string, id: string) => headerMin(label, measure) + (noHover ? MENU_ROOM + (view.sort?.column === id ? SORT_ROOM : 0) : 0);
+	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headMin(c.label, c.id)) })));
 	let live = $state<Record<string, number>>({});
 	const baseWidths = $derived(widthsOf(view, columns));
 	const order = $derived(shownIds(columns, view.columns.map((c) => c.id)));
@@ -234,29 +288,53 @@
 	const leaf = $derived(table.getVisibleLeafColumns());
 	const baseShown = $derived(leaf.map((l) => ({ def: byId(columns, l.id)!, width: l.getSize() })).filter((s) => s.def).map((s) => ({ ...s, width: Math.max(s.width, s.def.minWidth) })));
 	// The table fills its box. Wider than the box: columns whose width the person did not set shrink
-	// toward their minimum first, and only then does it scroll sideways. Narrower: the spare goes to
-	// the text columns (Name counts double), else to the last column. A width the person set is kept.
+	// toward their minimum first (Name and Company last), and only then does it scroll sideways.
+	// Narrower: the spare goes to Name and Company (Name counts double), else to the text columns,
+	// else to the last column. A width the person set is kept.
 	let boxW = $state(0);
 	// The last column exists only for a page's own buttons (Today's Call): the name is the link, so no "Open" on every row.
 	const hasAct = $derived(actionsWidth > 0);
 	const fixedW = $derived((selectable ? TICK_WIDTH : 0) + (hasAct ? actionsWidth : 0));
+	// A column every loaded row leaves empty ("–" all the way down) starts from its least width (its
+	// heading on one line), so the room goes to what has words (UI round 2, no. 11: Job title, Next
+	// action and Last note held only "–" at full width while Status, Company and Rep were cut).
+	const emptyCol = (def: ColumnDef<Row>) => rows.items.length > 0 && rows.items.every((r) => /^[\s–—-]*$/.test(textOf(def, r) ?? ''));
 	const shown = $derived.by(() => {
 		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
 		const widths = fitWidths(
-			baseShown.map((s) => ({ kind: s.def.kind, width: s.width, minWidth: s.def.minWidth, set: set.has(s.def.id) })),
+			baseShown.map((s) => {
+				// Empty and not sized by the person: its heading's least width. Sized by what is on
+				// screen (the page says): that, never under its heading.
+				const empty = !set.has(s.def.id) && !s.def.alwaysShown && emptyCol(s.def);
+				const fits = set.has(s.def.id) || !contentMin || rows.items.length === 0 ? undefined : contentMin(s.def.id, rows.items, measure);
+				const min =
+					fits !== undefined
+						? Math.max(fits, headMin(s.def.label, s.def.id))
+						: empty
+							? Math.min(s.def.minWidth, headMin(s.def.label, s.def.id))
+							: s.def.minWidth;
+				return { kind: s.def.kind, width: empty ? min : s.width, minWidth: min, set: set.has(s.def.id), grow: s.def.grow };
+			}),
 			boxW,
 			fixedW
 		);
 		return baseShown.map((s, i) => ({ def: s.def, base: s.width, width: widths[i] }));
 	});
-	// One scroll: the grid runs from under the toolbar to the foot of the window (never under five
-	// rows), so the page itself does not scroll on a table page.
+	// One scroll: the grid runs from under the toolbar to the foot of the window at most (never under
+	// five rows), so the page itself does not scroll on a table page. At most: a short list ends with
+	// its last row, not an empty box (round 7, 6.7).
 	let gridH = $state(520);
 	let root = $state<HTMLElement>();
 	function fit() {
 		if (!scroller) return;
 		const top = scroller.getBoundingClientRect().top + window.scrollY;
-		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 56));
+		// 64: the page's own room under the grid, so the page itself never scrolls (UI audit, 23 Dec:
+		// it scrolled 8 px with 56). What floats at the page's foot keeps its room under the grid too
+		// (the sales "need an email" card, a call card), so the grid ends above it, never under it.
+		const css = getComputedStyle(document.documentElement);
+		// The "call not logged yet" banner too (`--wrapup-space`, round 4, ui no. 2).
+		const foot = ['--needs-email-space', '--call-space', '--wrapup-space'].reduce((a, v) => a + (parseFloat(css.getPropertyValue(v)) || 0), 0);
+		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 64 - foot));
 	}
 	$effect(() => {
 		void scroller;
@@ -267,8 +345,12 @@
 		const ro = new ResizeObserver(fit);
 		ro.observe(root);
 		window.addEventListener('resize', fit);
+		// A floating card at the foot writes its room on <html> as it comes, goes or grows.
+		const foot = new MutationObserver(fit);
+		foot.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 		return () => {
 			ro.disconnect();
+			foot.disconnect();
 			window.removeEventListener('resize', fit);
 		};
 	});
@@ -334,6 +416,19 @@
 		mq.addEventListener('change', on);
 		return () => mq.removeEventListener('change', on);
 	});
+	// A phone has no tick boxes until "Select" is pressed (UI audit, 23 Dec: a rep could not change
+	// status, next action or list on a phone). Leaving it clears what was ticked.
+	let picking = $state(false);
+	$effect(() => {
+		if (!phone || !selectable) untrack(() => (picking = false));
+	});
+	function pickMode(on: boolean) {
+		picking = on;
+		if (!on) {
+			selected = [];
+			allMatching = false;
+		}
+	}
 	let sentinel = $state<HTMLElement>();
 	$effect(() => {
 		if (!phone || !sentinel) return;
@@ -344,6 +439,23 @@
 		return () => io.disconnect();
 	});
 
+	/** Rows cut off below the box: its foot fades, the kit's cue for "more below" (round 7, 6.7: a
+	 *  box ending on a whole row looked like the end of the list). */
+	function moreBelow(node: HTMLElement) {
+		const mark = () => node.toggleAttribute('data-more-bottom', edgesY(node).bottom);
+		mark();
+		node.addEventListener('scroll', mark, { passive: true });
+		const sizes = new ResizeObserver(mark);
+		sizes.observe(node);
+		const body = node.querySelector('.body');
+		if (body) sizes.observe(body);
+		return {
+			destroy() {
+				node.removeEventListener('scroll', mark);
+				sizes.disconnect();
+			}
+		};
+	}
 	// ---- Virtual rows --------------------------------------------------------------------------
 	let scroller = $state<HTMLDivElement>();
 	const keyAt = (i: number): string | number => {
@@ -576,6 +688,18 @@
 
 	// ---- The view ------------------------------------------------------------------------------
 	const sort = $derived(view.sort);
+	// A heading too tight for its label and its small menu side by side (`headerMin` gives the menu
+	// no room of its own: round 4, ui no. 1) is marked `data-tight`: its menu then comes over the
+	// label's end on hover, on focus or while open, and is not drawn otherwise (CSS below). The mark
+	// is put on the heading's own element, which HeadCell draws.
+	let headrow = $state<HTMLElement>();
+	const tightIds = $derived(
+		new Set(noHover ? [] : shown.filter((s) => s.width < headerMin(s.def.label, measure) + MENU_ROOM + (sort?.column === s.def.id ? SORT_ROOM : 0)).map((s) => s.def.id))
+	);
+	$effect(() => {
+		const ids = tightIds;
+		headrow?.querySelectorAll<HTMLElement>('[role="columnheader"][data-col]').forEach((h) => h.toggleAttribute('data-tight', ids.has(h.dataset.col ?? '')));
+	});
 	const sortItems = $derived.by<import('../types').MenuEntry[]>(() => {
 		const shownNow = shownIds(columns, view.columns.map((x) => x.id));
 		const out: import('../types').MenuEntry[] = columns
@@ -619,6 +743,7 @@
 		closeFilter();
 	}
 	const nFilters = $derived(filterCount(view));
+	const nBadge = $derived(nFilters + (phone && phoneFilters ? phoneFiltersOn : 0));
 </script>
 
 <div class="table" bind:this={root} data-testid="data-table">
@@ -627,9 +752,12 @@
 		<Popover bind:open={filterOpen} label={filterIndex !== null ? 'Change filter' : 'Add a filter'} titled align="start" onOpenChange={(o) => !o && closeFilter()}>
 			{#snippet trigger({ props })}
 				<button {...props} bind:this={filtersBtn} type="button" class="btn quiet" data-testid="filters-button">
-					Filters{#if nFilters} <span class="badge">{nFilters}</span><span class="sr-only"> on</span>{/if}
+					Filters{#if nBadge} <span class="badge">{nBadge}</span><span class="sr-only"> on</span>{/if}
 				</button>
 			{/snippet}
+			{#if phone && phoneFilters}
+				<div class="pagefilters">{@render phoneFilters({ close: closeFilter })}</div>
+			{/if}
 			{#key filterSeed}
 				<FilterEditor
 					{columns}
@@ -655,11 +783,17 @@
 				<ColumnsPanel {columns} {view} onchange={onviewchange} />
 			</Popover>
 		{/if}
+		{#if phone && selectable && rows.items.length > 0}
+			<!-- On the toolbar's row (UI round 2, no. 12: it stood alone on a row of its own). Its name
+			     says what it does; no pressed state on top of it (UX round 2, no. 6). -->
+			<button type="button" class="btn text pickbtn" onclick={() => pickMode(!picking)} data-testid="phone-select">{picking ? 'Done' : 'Select'}</button>
+		{/if}
 		{@render menu?.()}
 	</div>
 
 	{#if !phone && rows.items.length > 0}
-		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun, rowAction: hasAct })} />
+		<!-- One short line; the whole sentence is behind "All keys" (UI round 2, no. 9: it was cut mid-word). -->
+		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun, rowAction: hasAct })} short={keysShort({ editable: editable && !!onedit, rowNoun })} />
 	{/if}
 
 	<FilterBar
@@ -681,14 +815,31 @@
 	/>
 
 	{#if phone}
-		<ul class="phone" aria-label={label} data-testid="phone-rows">
-			{#each rows.items as row (row.id)}
-				<li class="prow">
-					{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
-				</li>
-			{/each}
-		</ul>
-		<div bind:this={sentinel} class="sentinel"></div>
+		{#if selectable && rows.items.length > 0 && picking}
+			<div class="pickline">
+				<label class="pickall"
+					><input type="checkbox" aria-label="Select the rows that are loaded" checked={allLoaded} indeterminate={someLoaded} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="pick-all-loaded" />
+					Select all</label
+				>
+			</div>
+		{/if}
+		<!-- Only with rows: an empty list and its sentinel were two more gaps of the grid, so "Nobody
+		     matches" stood 80 px under the toolbar on a phone, 48 on a desk (round 6, 8.8). -->
+		{#if rows.items.length > 0}
+			<ul class="phone" class:picking aria-label={label} data-testid="phone-rows">
+				{#each rows.items as row (row.id)}
+					<li class="prow" class:picked={picking && picked.has(row.id)}>
+						{#if picking}
+							<label class="ptick"><input type="checkbox" aria-label={`Select ${textOf(columns[0], row)}`} checked={picked.has(row.id)} onchange={() => toggleRow(row.id)} data-testid="pick-row" /></label>
+						{/if}
+						<div class="pbody">
+							{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
+						</div>
+					</li>
+				{/each}
+			</ul>
+			<div bind:this={sentinel} class="sentinel"></div>
+		{/if}
 	{:else if rows.items.length > 0}
 		<span id={keysId} class="sr-only">{editable ? `Arrows move. Enter edits the cell, or opens the ${rowNoun} when the cell cannot be edited. Ctrl+Enter opens the ${rowNoun}. Space ticks the row.` : `Arrows move. Enter or Ctrl+Enter opens the ${rowNoun}. Space ticks the row.`}{hasAct ? ` Shift+Enter presses the ${rowNoun}'s button.` : ''} Up from the first row reaches the column headings.</span>
 		<!-- svelte-ignore a11y_interactive_supports_focus -->
@@ -704,12 +855,13 @@
 			aria-multiselectable={selectable ? 'true' : undefined}
 			class:stale={rows.loading && !rows.ready}
 			aria-busy={rows.loading}
-			style:height={`${gridH}px`}
+			style:max-height={`${gridH}px`}
+			use:moreBelow
 			style:--sticky-left={`${stickyLeft + (shown[0]?.width ?? 0)}px`}
 			{onkeydown}
 		>
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<div class="headrow" role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
+			<div class="headrow" bind:this={headrow} role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
 				{#if selectable}
 					<div class="tickhead" role="columnheader">
 						<input
@@ -892,6 +1044,18 @@
 	.scroller.stale {
 		opacity: 0.55;
 	}
+	/* More rows below the box: its last 36 px fade out (the sidebar's cue), and a row reached by the
+	   keyboard stops clear of the fade. */
+	.scroller[data-more-bottom] {
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+		scroll-padding-bottom: 36px;
+	}
+	.pagefilters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-bottom: var(--space-3);
+	}
 	.headrow {
 		position: sticky;
 		top: 0;
@@ -899,6 +1063,63 @@
 		display: grid;
 		height: var(--hit);
 		background: var(--bg);
+	}
+	/* Headings keep one line: a column is never narrower than its label (fit.ts \`headerMin\`; round
+	   3, ui no. 4: two-line headings read as "Job / title"). Where a heading is tight
+	   (\`data-tight\`, above) its small menu leaves the line: the label stays whole, and the menu
+	   comes over the label's end on hover, on focus or while it is open (round 4, ui no. 1). Never
+	   half a chevron. Where there is room the menu shows as always.
+	   It comes over the heading's end padding, where the resize grip is, not over the label: there
+	   it hid the label's last words and took the press meant to sort (round 5, ux 4). The grip of
+	   such a heading narrows to the 8 px at the column's edge and lies over the menu, so both can
+	   still be pressed (the menu also has Wider and Narrower). A finger has no hover: the menu is
+	   not drawn, so it never takes the tap on the label. */
+	.headrow :global(.head[data-tight] > .menu-btn) {
+		position: absolute;
+		inset-inline-end: 0;
+		top: 50%;
+		z-index: 1;
+		transform: translateY(-50%);
+		opacity: 0;
+		background: var(--bg);
+	}
+	.headrow :global(.head[data-tight] > .grip) {
+		z-index: 2;
+		width: 8px;
+	}
+	.headrow :global(.head[data-tight] > .grip::after) {
+		inset-inline-end: 3px;
+	}
+	@media (hover: none) {
+		.headrow :global(.head[data-tight] > .menu-btn) {
+			pointer-events: none;
+		}
+	}
+	/* At rest a tight heading keeps a faint chevron in its end room, so it looks like its neighbours
+	   (round 7, 6.7: "Next action" alone had none); the menu takes its place on hover or focus. */
+	.headrow :global(.head[data-tight]::after) {
+		content: '';
+		position: absolute;
+		inset-inline-end: 12px;
+		top: 50%;
+		width: 5px;
+		height: 5px;
+		margin-top: -4px;
+		border-inline-end: 1.5px solid var(--text-2);
+		border-block-end: 1.5px solid var(--text-2);
+		transform: rotate(45deg);
+		pointer-events: none;
+	}
+	.headrow :global(.head[data-tight]:is(:hover, :focus-within)::after),
+	.headrow :global(.head[data-tight]:has(> .menu-btn[data-state='open'])::after) {
+		display: none;
+	}
+	.headrow :global(.head[data-tight]:is(:hover, :focus-within) > .menu-btn),
+	.headrow :global(.head[data-tight] > .menu-btn[data-state='open']) {
+		opacity: 1;
+	}
+	.headrow :global(.head[data-tight] > .menu-btn:is(:hover, [data-state='open'])) {
+		background: var(--surface-3);
 	}
 	.tickhead,
 	.tick {
@@ -1078,10 +1299,74 @@
 		padding: 0;
 		list-style: none;
 	}
+	/* Ticking: the last rows stay above the bulk bar that floats at the foot. */
+	.phone.picking {
+		padding-bottom: 160px;
+	}
 	.prow {
 		content-visibility: auto;
 		contain-intrinsic-size: auto 72px;
 		border-bottom: 1px solid var(--border);
+	}
+	.phone.picking .prow {
+		display: grid;
+		grid-template-columns: var(--hit) minmax(0, 1fr);
+		align-items: center;
+	}
+	.prow.picked {
+		background: var(--surface-2);
+	}
+	.pbody {
+		min-width: 0;
+	}
+	.ptick,
+	.pickall {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: var(--hit);
+		min-height: var(--hit);
+	}
+	.pickall {
+		gap: var(--space-2);
+		justify-content: flex-start;
+		color: var(--text-strong);
+	}
+	.pickline {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-3);
+	}
+	.pickall {
+		margin-inline-end: auto;
+	}
+	@media (max-width: 767px) {
+		.bar {
+			gap: var(--space-2);
+		}
+		/* A phone (UI round 2, no. 12): the search on the first row, with the page's "…" beside it;
+		   View, Filters, Sort and Select on the next. A page's search is `.search` in its toolbar. */
+		.bar :global(.search) {
+			order: -2;
+			flex: 1 1 calc(100% - var(--hit) - var(--space-2));
+			max-width: none;
+		}
+		.bar > :global(.btn.icon) {
+			order: -1;
+		}
+		/* Four buttons share the second row: a little less padding each, and Select's words alone
+		   (still 44 px tall), so the view's name is not cut on a 390 px phone. */
+		.bar > :global(.btn:not(.icon)),
+		.bar :global(.switcher .btn) {
+			padding-inline: var(--space-2);
+		}
+		/* Svelte scopes the second class with :where(), so the button's own classes carry the weight
+		   over the rule above. */
+		.bar > .btn.text.pickbtn {
+			margin-left: auto;
+			padding-inline: 0;
+		}
 	}
 	.sentinel {
 		height: 1px;

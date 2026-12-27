@@ -252,9 +252,11 @@ async fn request_pending(
 }
 
 /// Whether taking `item` off `person` would end their access to the project (gate QA-2): they
-/// hold it through assignments only (an active membership without a role) and `item` is the
-/// last of them. The same rule [`crate::project_people::release_if_unassigned`] applies after
-/// the write; this asks it before, so the person can be told first.
+/// hold it through assignments only (an active membership without a role, not the project's
+/// creator or contact, no review work that keeps them as a guest) and `item` is the last of them.
+/// The same rule [`crate::project_people::release_if_unassigned`] applies after the write
+/// (`app.keeps_as_guest`, which leaves out a waiting share: audit 23 Dec, round 5, 6.2); this asks
+/// it before, so the person can be told first.
 async fn would_release(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -268,12 +270,13 @@ async fn would_release(
     sqlx::query_scalar(&format!(
         "select exists (select 1 from app.project_members pm where pm.project_id = $1 \
          and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' and not {} \
-         and not (pm.guest and app.guest_has_review_work($1, pm.user_id))) \
+         and not {} and not app.keeps_as_guest($1, pm.user_id)) \
          and not exists (select 1 from app.milestone_assignees a where a.project_id = $1 \
          and a.user_id = $2 and a.milestone_id is distinct from $3) \
          and not exists (select 1 from app.tasks t where t.project_id = $1 \
          and t.assignee_user_id = $2 and t.id is distinct from $4)",
-        crate::project_people::REACHES_ALL
+        crate::project_people::REACHES_ALL,
+        crate::project_people::LEADS_IT
     ))
     .bind(project.as_uuid())
     .bind(person.as_uuid())
@@ -283,16 +286,23 @@ async fn would_release(
     .await
 }
 
-/// The person whose access the assignee part of a change would end, if any.
+/// The person whose access the assignee part of a change by `by` would end, if any. Only the
+/// project's Lead takes a colleague off it (B16; [`crate::project_people::release_if_unassigned`]
+/// leaves the colleague on otherwise), so a non-Lead is asked only about their own access (round
+/// 7, 5.3), as `set_assignees_consented` does.
 async fn removes_access(
     conn: &mut PgConnection,
     project: ProjectId,
     assignee: Option<AssigneeChange>,
     item: ItemRef,
+    by: UserId,
 ) -> Result<Option<UserId>, sqlx::Error> {
     let Some(from) = assignee.and_then(|a| a.from.filter(|f| a.to != Some(*f))) else {
         return Ok(None);
     };
+    if from != by && !crate::project_people::caller_leads(conn, project).await? {
+        return Ok(None);
+    }
     Ok(would_release(conn, project, from, item)
         .await?
         .then_some(from))
@@ -661,7 +671,7 @@ async fn change_milestone(
             }
         }
     }
-    let removes = removes_access(conn, project, assignee, ItemRef::Milestone(id)).await?;
+    let removes = removes_access(conn, project, assignee, ItemRef::Milestone(id), by).await?;
     let task_spans: Vec<Span> = tasks.iter().map(task_span).collect::<Result<_, _>>()?;
     let mut date_plan = match dates {
         Some(to) => match plan_milestone_dates(plan, &row.facts(), id, &task_spans, to) {
@@ -701,6 +711,12 @@ async fn change_milestone(
                 date_plan = Some(p);
             }
         }
+    }
+    // B23 (round 7, 5.4): a move that takes back or reopens the client's plan is the Lead's.
+    if let Some(p) = &date_plan
+        && let Some(code) = crate::milestones::lead_only(conn, project, p.effect).await?
+    {
+        return Ok(ChangeOutcome::Refused(code));
     }
     let needs = with_removal(
         date_plan
@@ -937,7 +953,7 @@ async fn change_task(
             return Ok(ChangeOutcome::Refused("invalid_assignee"));
         }
     }
-    let removes = removes_access(conn, project, assignee, ItemRef::Task(id)).await?;
+    let removes = removes_access(conn, project, assignee, ItemRef::Task(id), by).await?;
     let siblings: Vec<Span> = crate::tasks::list(conn, parent.id)
         .await?
         .iter()
@@ -994,6 +1010,12 @@ async fn change_task(
         .is_some_and(|p| p.milestone_span.is_some() && !input.may_extend_milestone)
     {
         return Ok(ChangeOutcome::Refused("needs_milestone_edit"));
+    }
+    // B23 (round 7, 5.4): a move that takes back or reopens the client's plan is the Lead's.
+    if let Some(p) = &date_plan
+        && let Some(code) = crate::milestones::lead_only(conn, project, p.effect).await?
+    {
+        return Ok(ChangeOutcome::Refused(code));
     }
     let needs = with_removal(
         date_plan

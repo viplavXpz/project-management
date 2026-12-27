@@ -2,11 +2,13 @@
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
+use domain::sales::day::{local_day, zone_or_default};
 use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
 use domain::sales::live::SalesTopic;
 use domain::sales::phone::classify_phone;
 use domain::sales::status::{
-    Lane, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
+    Lane, LeadBefore, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
+    meeting_next_action,
 };
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
@@ -436,7 +438,13 @@ pub async fn set_status(
 
 /// Write a status change's fields on the person: the one statement every status write uses
 /// (the person page, the wrap-up, the tables). The follow-up, its next action and what we wait
-/// for are left as they are when `w.keep_follow_up` (CRM feedback, 14 Dec).
+/// for are left as they are when `w.keep_follow_up` (CRM feedback, 14 Dec). A follow-up date
+/// written cancels the old retry (sdr #11, 23 Dec) and keeps the count of tries (B1, the owner,
+/// 24 Dec): a lead nobody reaches still parks. `reset_retry` starts the tries again.
+///
+/// A meeting status is settled first ([`settle_meeting`]): the time of a booked meeting, and the
+/// call after the meeting as the next action. Every status write comes through here, so no path
+/// misses it; callers that record the write settle it before, so their history says the same.
 pub async fn write_status_fields(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -444,6 +452,9 @@ pub async fn write_status_fields(
     reset_retry: bool,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let mut settled = w.clone();
+    settle_meeting(conn, person, &mut settled, now).await?;
+    let w = &settled;
     sqlx::query(
         "update app.sales_people set status = $2, lane = $3, \
            follow_up_on = case when $11 then follow_up_on else $4 end, \
@@ -454,7 +465,8 @@ pub async fn write_status_fields(
            meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
            lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
            tries = case when $9 then 0 else tries end, \
-           next_try_at = case when $9 then null else next_try_at end, \
+           next_try_at = case when $9 or ($4::date is not null and not $11) then null \
+                              else next_try_at end, \
            parked_at = case when $9 then null else parked_at end, \
            updated_at = $10 \
          where id = $1",
@@ -475,6 +487,95 @@ pub async fn write_status_fields(
     .execute(&mut *conn)
     .await?;
     super::reminders::sync_person(conn, person, now).await
+}
+
+/// The lead's confirmed booked meeting still ahead, if any: its time is the lead's meeting time.
+pub async fn booked_meeting_at(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    Ok(super::google::meetings::next_booked(conn, person, now)
+        .await?
+        .map(|m| m.at))
+}
+
+/// A meeting status asked for with no time, on a lead with a booked meeting ahead: the booking's
+/// time (round 7, 1.2: the forms no longer ask again for a booked meeting's time). `None` when
+/// the request stands as sent.
+pub async fn with_booked_time(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    req: &SetStatus,
+    now: DateTime<Utc>,
+) -> Result<Option<SetStatus>, sqlx::Error> {
+    if req.meeting_at.is_some()
+        || status_def(conn, &req.code)
+            .await?
+            .is_none_or(|d| d.lane != Lane::Meeting)
+    {
+        return Ok(None);
+    }
+    Ok(booked_meeting_at(conn, person, now)
+        .await?
+        .map(|at| SetStatus {
+            meeting_at: Some(at),
+            ..req.clone()
+        }))
+}
+
+/// What [`settle_meeting`] reads of the lead: lane, follow-up day and action, meeting time, zone
+/// and country.
+type MeetingLeadRow = (
+    String,
+    Option<NaiveDate>,
+    Option<String>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Round 7, 1.1 and 1.2 (B22, the owner, 27 Dec): a write in the meeting lane, settled against
+/// the lead as it is now.
+///
+/// - A booked meeting ahead is the lead's meeting: its time is written whatever time was typed
+///   (a retyped "03:30" for a 15:30 booking moved the lead off its booking, the reminders and the
+///   client emails with it).
+/// - The next action follows [`meeting_next_action`]: into the lane, a call on the lead's day
+///   after the meeting; in it, that call moves with the meeting's day.
+///
+/// Idempotent: settling a settled write changes nothing. Nothing for another lane.
+pub async fn settle_meeting(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    w: &mut StatusWrite,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if w.lane != Lane::Meeting {
+        return Ok(());
+    }
+    if let Some(at) = booked_meeting_at(conn, person, now).await? {
+        w.meeting_at = Some(at);
+    }
+    let row: Option<MeetingLeadRow> = sqlx::query_as(
+        "select lane, follow_up_on, follow_up_action, meeting_at, time_zone, country::text \
+         from app.sales_people where id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((lane, follow_up_on, follow_up_action, meeting_at, tz, country)) = row else {
+        return Ok(());
+    };
+    let zone = zone_or_default(tz.as_deref(), country.as_deref());
+    let before = LeadBefore {
+        lane: Lane::parse(&lane).unwrap_or(Lane::Working),
+        follow_up_on,
+        follow_up_action,
+        meeting_at,
+    };
+    meeting_next_action(w, &before, zone, local_day(now, zone));
+    Ok(())
 }
 
 /// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
@@ -499,7 +600,12 @@ pub async fn set_status_by(
     let def = status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;
-    let w = apply_status(&def, req)?;
+    // A booked meeting's time when none is sent (round 7, 1.2).
+    let booked = with_booked_time(conn, person, req, now).await?;
+    let req = booked.as_ref().unwrap_or(req);
+    let mut w = apply_status(&def, req)?;
+    // The meeting lane's time and next action, as written (round 7, 1.1), so the entry says so.
+    settle_meeting(conn, person, &mut w, now).await?;
     // A rep's status change resets the tries; picking the same status again does not.
     write_status_fields(conn, person, &w, w.reset_retry && from != w.code, now)
         .await
@@ -536,7 +642,8 @@ pub async fn set_status_by(
                 "follow_up_on": w.follow_up_on,
                 "follow_up_time": w.follow_up_time,
                 "meeting_at": w.meeting_at,
-                "lost_reason": w.lost_reason,
+                // A re-save at the same status is no new "not going ahead" (data #1, round 4).
+                "lost_reason": if from == w.code { None } else { w.lost_reason.clone() },
                 "follow_up_action": w.follow_up_action.map(|a| a.as_str()),
                 "waiting_for": w.waiting_for,
                 "before": snapshot,
@@ -719,25 +826,80 @@ pub async fn assign_person(
 }
 
 /// An Email or WhatsApp next action was done (CRM feedback, 14 Dec): one sent from the lead page to
-/// a lead whose next action is of that `kind` and due on `today` or earlier clears it (no entry:
-/// the email or message is the record). True when it cleared one.
-pub async fn clear_due_action(
+/// a lead whose next action is of that `kind` and due on `today` (the sender's day) or earlier
+/// moves it on. Until 23 Dec it was cleared, and the lead fell off Today for good (audit 23 Dec):
+/// now the lead comes back [`REPLY_WAIT_WORKING_DAYS`] working days on (the working days of the
+/// rep whose Today it lands on), as a call, waiting for the reply, with a "Next action" line on
+/// its history. True when it moved one.
+///
+/// [`REPLY_WAIT_WORKING_DAYS`]: domain::sales::followups::REPLY_WAIT_WORKING_DAYS
+pub async fn move_due_action(
     conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
     person: SalesPersonId,
     kind: domain::sales::status::FollowUpAction,
     today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query(
-        "update app.sales_people set follow_up_on = null, follow_up_time = null, \
-           follow_up_action = null, waiting_for = null, updated_at = now() \
-         where id = $1 and follow_up_action = $2 and follow_up_on <= $3",
+    use domain::sales::followups::{REPLY_WAIT_WORKING_DAYS, reply_waiting, working_days_on};
+    type Due = (
+        Option<Uuid>,
+        Option<NaiveDate>,
+        Option<NaiveTime>,
+        Option<String>,
+    );
+    let due: Option<Due> = sqlx::query_as(
+        "select owner_id, follow_up_on, follow_up_time, waiting_for from app.sales_people \
+         where id = $1 and follow_up_action = $2 and follow_up_on <= $3 for update",
     )
     .bind(person.as_uuid())
     .bind(kind.as_str())
     .bind(today)
-    .execute(conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    Ok(done.rows_affected() > 0)
+    let Some((owner, was_on, was_time, was_waiting)) = due else {
+        return Ok(false);
+    };
+    let rep = owner.map_or(actor, UserId);
+    let (days, _) = crate::sales::day::retry::working_days(conn, Some(rep), today).await?;
+    let on = working_days_on(today, REPLY_WAIT_WORKING_DAYS, |d| days.is_working(d));
+    let waiting = reply_waiting(kind);
+    sqlx::query(
+        "update app.sales_people set follow_up_on = $2, follow_up_time = null, \
+           follow_up_action = null, waiting_for = $3, updated_at = $4 where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(on)
+    .bind(waiting)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor: Some(actor),
+            kind: EntryKind::NextAction,
+            summary: crate::sales::crm::write::next_action_summary(
+                Some(on),
+                None,
+                None,
+                Some(waiting),
+            ),
+            data: json!({
+                "from": { "on": was_on, "time": was_time, "action": kind.as_str(),
+                          "waiting_for": was_waiting },
+                "to": { "on": on, "time": null, "action": null, "waiting_for": waiting },
+                "sent": kind.as_str(),
+            }),
+            ref_id: None,
+        },
+    )
+    .await?;
+    Ok(true)
 }
 
 /// The lead as it was just before an outcome (CRM feedback, 14 Dec): kept in the outcome's history
@@ -776,13 +938,35 @@ pub async fn before_of(
     .await
 }
 
-/// Put the lead back as `b` says (undoing an outcome).
+/// Put the lead back as `b` says (undoing an outcome). A lead put back at a status that counts no
+/// tries, or closed, has no retry and is not parked, whatever the snapshot says (data #6, round
+/// 4): 0144 cleared those on qualified leads with no history entry, so a snapshot taken before
+/// it would park the lead again. The lane is the status's lane now ([`lane_now`]), not the
+/// snapshot's (round 5, 1.2): a lead saved at Not contactable before 0144 closed it, or at a
+/// status an Admin has moved to the closed lane since, comes back closed, with no retry and no
+/// next action (as the move to the closed lane left its other leads). A lead put back closed has
+/// no tries either (round 6, 1.3): reopened later, it starts again.
 pub async fn restore(
     conn: &mut PgConnection,
     person: SalesPersonId,
     b: &Before,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let lane = lane_now(conn, person, &b.status, &b.lane).await?;
+    let (next_try_at, parked_at) = retry_fits(&b.status, &lane, b.next_try_at, b.parked_at);
+    let tries = tries_fit(&lane, b.tries);
+    // Closed since the snapshot: the next action went with the move to the closed lane.
+    let closed_since = lane == Lane::Closed.as_str() && b.lane != lane;
+    let (follow_up_on, follow_up_time, follow_up_action, waiting_for) = if closed_since {
+        (None, None, None, None)
+    } else {
+        (
+            b.follow_up_on,
+            b.follow_up_time,
+            b.follow_up_action.clone(),
+            b.waiting_for.clone(),
+        )
+    };
     sqlx::query(
         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
            follow_up_time = $5, follow_up_action = $6, waiting_for = $7, meeting_at = $8, \
@@ -792,22 +976,166 @@ pub async fn restore(
     )
     .bind(person.as_uuid())
     .bind(&b.status)
-    .bind(&b.lane)
-    .bind(b.follow_up_on)
-    .bind(b.follow_up_time)
-    .bind(&b.follow_up_action)
-    .bind(&b.waiting_for)
+    .bind(&lane)
+    .bind(follow_up_on)
+    .bind(follow_up_time)
+    .bind(&follow_up_action)
+    .bind(&waiting_for)
     .bind(b.meeting_at)
     .bind(&b.meeting_remarks)
     .bind(&b.lost_reason)
-    .bind(b.tries)
-    .bind(b.next_try_at)
-    .bind(b.parked_at)
+    .bind(tries)
+    .bind(next_try_at)
+    .bind(parked_at)
     .bind(now)
     .bind(b.last_try_at)
     .execute(&mut *conn)
     .await?;
     super::reminders::sync_person(conn, person, now).await
+}
+
+/// The lane `status` has now in `person`'s studio, for putting saved values back (an outcome's
+/// Undo or Change, a bulk Undo): a snapshot's lane may be out of date (round 5, 1.2). `saved` when
+/// the status is gone (the write then refuses it as before).
+pub async fn lane_now(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    status: &str,
+    saved: &str,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "select coalesce((select s.lane from app.sales_statuses s \
+                            join app.sales_people p on p.studio_id = s.studio_id \
+                          where p.id = $1 and s.code = $2), $3)",
+    )
+    .bind(person.as_uuid())
+    .bind(status)
+    .bind(saved)
+    .fetch_one(conn)
+    .await
+}
+
+/// May a lead at `status` in `lane` have a retry date and be parked? Only when the status counts
+/// tries and the lead is open (invariants SA1–SA3).
+pub fn may_retry(status: &str, lane: &str) -> bool {
+    domain::sales::status::counts_tries(status) && lane != Lane::Closed.as_str()
+}
+
+/// The retry date and parked time a lead at `status` in `lane` may keep ([`may_retry`]): for
+/// every put-back of saved values.
+pub fn retry_fits(
+    status: &str,
+    lane: &str,
+    next_try_at: Option<DateTime<Utc>>,
+    parked_at: Option<DateTime<Utc>>,
+) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
+    if may_retry(status, lane) {
+        (next_try_at, parked_at)
+    } else {
+        (None, None)
+    }
+}
+
+/// The tries a lead in `lane` may keep when saved values are put back: none when closed (round
+/// 6, 1.3: invariant SA11), as a change to a closed status leaves it.
+pub fn tries_fit(lane: &str, tries: i32) -> i32 {
+    if lane == Lane::Closed.as_str() {
+        0
+    } else {
+        tries
+    }
+}
+
+/// Of `ids`, the parked open leads a move to `to` would give a new rep (read before the move,
+/// with no lock: the move takes the company's lock first); [`unpark_moved`] takes them after it.
+/// None when `to` is nobody (round 6, 1.2: sdr #2): an unassigned lead is on no rep's Today and
+/// the morning top-up hands out only fresh leads, so it stays in Parked, where the sales manager
+/// sees it.
+pub async fn parked_moving(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    to: Option<UserId>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from app.sales_people \
+         where id = any($1) and parked_at is not null and lane <> 'closed' \
+           and $2::uuid is not null and owner_id is distinct from $2 \
+         order by id",
+    )
+    .bind(ids)
+    .bind(to.map(|u| u.as_uuid()))
+    .fetch_all(conn)
+    .await
+}
+
+/// A parked lead the sales manager moved to another rep starts again with that rep (sdr #4,
+/// round 4): [`start_afresh`], free to move on again. Only the manager's moves (Assign, the
+/// table's bulk move, a leaver's Hand over, a market change that gives the lead to someone else:
+/// round 5, 1.6); the rule's reshuffle and the closer keep the lead as it is.
+pub async fn unpark_moved(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    start_afresh(conn, ids, true, now).await.map(|_| ())
+}
+
+/// The one fresh start of a parked lead (round 5, 1.6), for the manager's moves and Parked's
+/// "Bring back" alike: no tries, not parked, due from the start of its owner's next working day
+/// (the owner's working days and the studio's holidays; with no owner, the default day). `free`:
+/// it may be moved on by the rule again (`reshuffled_at` cleared), as after a manager's move;
+/// Bring back keeps a lead the rule moved once from being moved again. Open parked leads of `ids`
+/// with an owner only (round 6, 1.2: a lead with no rep stays in Parked, as nobody's Today would
+/// take it); answers them. The owner's days are read once per owner, and each owner's leads are
+/// written in one update.
+pub async fn start_afresh(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    free: bool,
+    now: DateTime<Utc>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    use domain::sales::day::{day_bounds, local_day, zone_or_default};
+    let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "select id, owner_id from app.sales_people \
+         where id = any($1) and parked_at is not null and lane <> 'closed' \
+           and owner_id is not null order by id for update",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut by_owner: std::collections::BTreeMap<Option<Uuid>, Vec<Uuid>> =
+        std::collections::BTreeMap::new();
+    for (id, owner) in &rows {
+        by_owner.entry(*owner).or_default().push(*id);
+    }
+    // The holidays are read a year either way, so the default zone's day is near enough.
+    let around = local_day(now, zone_or_default(None, None));
+    for (owner, ids) in by_owner {
+        let (days, rep_day) =
+            super::day::retry::working_days(conn, owner.map(UserId), around).await?;
+        let zone = zone_or_default(Some(&rep_day.time_zone), None);
+        let today = local_day(now, zone);
+        let mut next = today.succ_opt().unwrap_or(today);
+        for _ in 0..400 {
+            if days.is_working(next) {
+                break;
+            }
+            next = next.succ_opt().unwrap_or(next);
+        }
+        let (start, _) = day_bounds(next, zone);
+        sqlx::query(
+            "update app.sales_people set tries = 0, parked_at = null, \
+               reshuffled_at = case when $4 then null else reshuffled_at end, \
+               next_try_at = $2, updated_at = $3 where id = any($1)",
+        )
+        .bind(&ids)
+        .bind(start)
+        .bind(now)
+        .bind(free)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(rows.into_iter().map(|(id, _)| id).collect())
 }
 
 /// Mark a Status history entry as a change that was not a call with the lead (a bulk change,

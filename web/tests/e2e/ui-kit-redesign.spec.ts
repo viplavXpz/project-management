@@ -293,7 +293,8 @@ for (const [name, size] of [
 
 		test(`${name}: action_bar_is_low_and_never_covers_the_focused_control`, async ({ page }) => {
 			const bar = page.getByRole('group', { name: 'Review', exact: true });
-			if (phone) expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(72);
+			// The note on its own line, the buttons under it (UI audit 23 Dec, 36).
+			if (phone) expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(120);
 			await big(bar.getByRole('button', { name: 'Send 3 comments' }), 'main');
 			await page.getByRole('button', { name: 'Open dialog' }).focus();
 			for (let i = 0; i < 60; i++) {

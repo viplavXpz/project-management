@@ -77,6 +77,7 @@ export const MESSAGES: Record<string, string> = {
 	invalid_date: 'Enter a date between the years 2000 and 2100.',
 	bad_order: 'The milestone list changed meanwhile. It now shows the latest list: try again.',
 	request_pending: 'A request for this milestone is already waiting for the client.',
+	plan_sent_lead_only: 'Ask the project\u2019s Lead: this changes the plan the client has, so only the Lead can save it.',
 	strands_request:
 		'A date change is waiting for the client, and this would leave it impossible to approve. Withdraw that request first, or choose other dates.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",
@@ -156,9 +157,9 @@ export const MESSAGES: Record<string, string> = {
 	file_purpose_mismatch:
 		'That file was uploaded for a different use (review, final files or brief), so it can’t go here.',
 	not_your_job:
-		'Freelancers upload only to their own milestones. Ask the Lead Artist to give you this milestone first.',
+		'Freelancers, and anyone on this project only for one check or comment, upload only to milestones given to them. Ask the Lead Artist to give you this milestone first.',
 	freelancer_brief:
-		'Brief files go straight to the client, so a staff member adds them. Send the file to your Lead Artist.',
+		'Brief files go straight to the client, so they come from the project’s own team, not a freelancer or someone on this project only for one check or comment. Send the file to the project’s Lead.',
 	version_frozen:
 		'This version has been shown to the client, so its files can’t change any more. Make a new version instead.',
 	slot_not_found: 'That item doesn’t belong to this milestone. Reload the page and try again.',
@@ -570,7 +571,9 @@ Object.assign(MESSAGES, {
 	holiday_in_past: 'That day has already passed, so it cannot be added as a holiday.',
 	too_many_items: 'A template can hold up to 50 milestones.',
 	too_many_assignees: 'A milestone can have up to 20 people.',
-	item_has_comments: 'That file already has comments on it, so it cannot be removed or swapped.',
+	item_has_comments: 'That file has comments on it, so it cannot be removed. Upload a new file for it instead.',
+	not_attached: 'The file is uploaded, but it is not in the version. Add it from the uploaded files.',
+	version_not_found: 'That version was deleted while the file was uploading. Add the file to another version.',
 	idempotency_key_reused: 'That request was already used for something else. Reload the page and try again.',
 	request_in_progress: 'That is still being saved. Wait a moment.',
 	already_saved: 'That was already saved. Reload the page to see it.'

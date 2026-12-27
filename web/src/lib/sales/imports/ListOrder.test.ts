@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { marketHint, mergeMarketLine, misfitLine, misfitsLink } from './counts';
-import { keptLine, listDetail, listMarketBody, listMarketProblem, move, takersFor, toPoolLine } from './order';
+import { freshLine, groups, keptLine, listDetail, listMarketBody, listMarketProblem, listPeopleHref, move, swapIn, takersFor, toPoolLine, toTop } from './order';
 
 describe('ordering lists', () => {
 	it('up_and_down_move_one_place_and_stop_at_the_ends', () => {
@@ -12,10 +12,44 @@ describe('ordering lists', () => {
 	});
 });
 
+describe('the lists page (27 Dec 2026)', () => {
+	const l = (id: string, section?: 'order' | 'used_up' | 'archived') => ({ id, section });
+
+	it('splits the lists into the order, used up and archived, keeping the server order', () => {
+		const g = groups([l('a', 'used_up'), l('b', 'order'), l('c', 'archived'), l('d'), l('e', 'used_up')]);
+		expect(g.order.map((x) => x.id)).toEqual(['b', 'd']);
+		expect(g.usedUp.map((x) => x.id)).toEqual(['a', 'e']);
+		expect(g.archived.map((x) => x.id)).toEqual(['c']);
+	});
+
+	it('swaps two lists of the order and leaves the used-up and archived lists in their slots', () => {
+		// b and d are in the order; a (used up) and c (archived) sit between them.
+		expect(swapIn(['a', 'b', 'c', 'd'], 'd', 'b')).toEqual(['a', 'd', 'c', 'b']);
+		expect(swapIn(['a', 'b'], 'a', 'x')).toEqual(['a', 'b']);
+		expect(swapIn(['a', 'b'], 'a', 'a')).toEqual(['a', 'b']);
+	});
+
+	it('moves a list above every list, the used-up ones too', () => {
+		expect(toTop(['a', 'b', 'c', 'd'], 'c')).toEqual(['c', 'a', 'b', 'd']);
+		const all = ['a', 'b'];
+		expect(toTop(all, 'a')).toBe(all);
+		expect(toTop(all, 'x')).toBe(all);
+	});
+
+	it("opens People filtered to the list, with the people page's own filter", () => {
+		expect(listPeopleHref('l-1')).toBe('/sales/people?f=list%3Aany_of%3Al-1');
+	});
+
+	it('says how many fresh leads are left of the people', () => {
+		expect(freshLine(34, 1200)).toBe('34 of 1,200 fresh left');
+		expect(freshLine(0, 0)).toBe('0 of 0 fresh left');
+	});
+});
+
 describe('the lists and their markets', () => {
 	const list = { people: 3, unassigned: 1, called: 2, meetings: 0 };
 	it('says_each_lists_market_and_the_leads_of_another', () => {
-		expect(listDetail({ ...list, market: 'india', other_market: 0 })).toBe('India · 3 people, 1 waiting for an SDR, 2 called, 0 in meetings');
+		expect(listDetail({ ...list, market: 'india', other_market: 0 })).toBe('India · 3 people, 2 called, 0 in meetings');
 		expect(listDetail({ ...list, market: 'international', other_market: 2 })).toMatch(/^International · .*, 2 of another market$/);
 	});
 	it('offers_the_new_markets_sdrs_and_the_sales_manager', () => {

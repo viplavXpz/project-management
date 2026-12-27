@@ -9,12 +9,15 @@
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
+	import { api } from '$lib/api/client';
+	import { onLive } from '$lib/live/connection.svelte';
 	import { rowDay } from '$lib/format';
 	import { loadReach, loadSending, planTold } from '$lib/notify/sending';
 	import { studioHead } from '$lib/project/head';
 	import type { StudioMilestone } from '$lib/project/types';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
+	import type { WorkView } from '$lib/work/types';
 	import type { StudioProjectData } from '$lib/server/studio-project';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -41,7 +44,7 @@
 	import { nextWork, nowThings } from './now';
 	import { createPlanActions } from './plan-actions.svelte';
 	import PlanPart from './PlanPart.svelte';
-	import { createProjectMenu, recordsInHeader, seesSettings } from './project-menu.svelte';
+	import { createProjectMenu, recordsInHeader, showsSettings } from './project-menu.svelte';
 	import ProjectHead from './ProjectHead.svelte';
 	import ReopenDialog from './ReopenDialog.svelte';
 	import RoundsPanel from './RoundsPanel.svelte';
@@ -67,13 +70,12 @@
 	let ready = $state(false);
 	const canRecord = $derived(has('client_decision.record') && open);
 	const canEdit = $derived(has('milestone.edit') && open);
-	const canRequest = $derived(has('date_change.request') && !project.archived);
 	const canInvite = $derived(has('client.invite') && open);
 	const delivered = $derived(project.stage === 'delivered');
 	/** A freelancer (the only studio person with an end date) works on her own jobs only. */
 	const myId = $derived<string>(page.data.me?.user_id ?? '');
 	const freelancer = $derived(!!page.data.me?.access_ends_on);
-	const settings = $derived(seesSettings(has));
+	const settings = $derived(showsSettings(has));
 
 	// ---- the one side panel, over the page
 	let panelDirty = $state(false);
@@ -212,6 +214,7 @@
 			milestones,
 			rows: overview.milestones,
 			delays: data.delays,
+			readOnly: !open,
 			onHold: !!project.on_hold,
 			before,
 			delivered,
@@ -219,6 +222,38 @@
 		})
 	);
 	const mine = $derived(freelancer && !project.archived ? nextWork(milestones, myId) : null);
+	// Round 4 (7.4): a draft the reader was asked to check here is theirs to do now. Read from My work
+	// (the checks are the reader's own) once per project, and again when a live hint says the
+	// reader's work changed (a check asked, answered or taken back), not on every change of the
+	// page's data (round 5, 7.5: each one read the whole of My work again).
+	let checks = $state<WorkView['checks']>([]);
+	const readsChecks = $derived(!project.archived && !data.previewing);
+	$effect(() => {
+		const pid = id;
+		if (!readsChecks) {
+			checks = [];
+			return;
+		}
+		let gone = false;
+		let seq = 0;
+		const read = () => {
+			const mine = ++seq;
+			void api(fetch, '/api/me/work')
+				.then(async (r) => (r.ok ? ((await r.json()) as WorkView) : null))
+				.then((w) => {
+					if (!gone && mine === seq && w) checks = (w.checks ?? []).filter((c) => c.project.id === pid);
+				})
+				.catch(() => {});
+		};
+		read();
+		const off = onLive(['work'], (changes, reset) => {
+			if (reset || changes.some((c) => c.p === null || c.p === pid)) read();
+		});
+		return () => {
+			gone = true;
+			off();
+		};
+	});
 	const nextDate = $derived(freelancer ? undefined : milestones.find((m) => m.status !== 'done'));
 	const movesDates = $derived(open && !!data.delays?.can_move && !!data.delays.suggestions.some((s) => !s.blocked));
 
@@ -302,7 +337,7 @@
 	});
 
 	/** The panel's one Save, only when there is something to save. */
-	const foot = $derived(opened && panelDirty && canEdit ? footMilestone : key === 'delays' && canRequest && open ? footDelay : undefined);
+	const foot = $derived(opened && panelDirty && canEdit ? footMilestone : key === 'delays' && canEdit ? footDelay : undefined);
 </script>
 
 <ProjectHead {id} {head} menu={menu.items} message={menu.message} onsaid={canRecord && recordsInHeader(head) ? () => clientSaid() : undefined} />
@@ -318,7 +353,7 @@
 
 		{#if sending}<p class="dim" role="status" data-testid="brief-sending-top">{sending}</p>{/if}
 
-		<DelaysBanner {id} {client} delays={data.delays} {today} readOnly={!open} main={movesDates && !sendHere} more={moreFor} bind:pausing bind:resuming />
+		<DelaysBanner {id} {client} lead={overview.lead?.name ?? null} delays={data.delays} {today} readOnly={!open} main={movesDates && !sendHere} more={moreFor} bind:pausing bind:resuming />
 
 		{#if delivered && !project.archived}
 			<section class="delivered" aria-label="Delivered" data-testid="delivered">
@@ -347,9 +382,18 @@
 			/>
 		{/if}
 
-		{#if now.rows.length > 0 || mine}
+		{#if now.rows.length > 0 || mine || checks.length > 0}
 			<section class="now" data-testid="now">
-				<List label="Now" count={now.rows.length + (mine ? 1 : 0)}>
+				<List label="Now" count={now.rows.length + (mine ? 1 : 0) + checks.length}>
+					{#each checks as c (c.request_id)}
+						<ListRow
+							testid="now-check"
+							name="Check {c.milestone_name}, Draft {c.draft}"
+							href={c.link}
+							detail="Asked by {c.asked_by}.{c.look_at ? ` Look at: ${c.look_at}` : ''}"
+							action={{ label: 'Check', name: `Check ${c.milestone_name}, Draft ${c.draft}`, href: c.link, testid: 'now-check-open' }}
+						/>
+					{/each}
 					{#if mine}
 						<ListRow
 							testid="next-work"
@@ -456,7 +500,7 @@
 		{/key}
 		<FormMessage message={actions.message} />
 	{:else if key === 'delays'}
-		<DelaysPanel projectId={id} flags={data.flags} {milestones} canAdd={canRequest && open} formId={FORM} bind:dirty={panelDirty} />
+		<DelaysPanel projectId={id} flags={data.flags} {milestones} canAdd={canEdit} formId={FORM} bind:dirty={panelDirty} />
 	{:else if key === 'rounds'}
 		<RoundsPanel projectId={id} canMarkNotCounted={has('round.mark_not_counted')} onchanged={() => {}} />
 	{/if}

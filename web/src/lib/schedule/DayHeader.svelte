@@ -54,6 +54,9 @@
 	const months = $derived(monthSegments(canvasStartN, first, last, dayWidth));
 	const showNumbers = $derived(dayWidth >= 20);
 	const showWeekday = $derived(dayWidth >= 32);
+	/** "Mo 21" needs about 40 px: narrower days (the month zoom) get the weekday's letter, "M 21", so
+	 *  labels never run together or cut today's to "We 2" (UI audit 23 Dec, 45). */
+	const weekday = (day: string) => shortWeekday(day).slice(0, dayWidth >= 44 ? 2 : 1);
 	const showWeeks = $derived(dayWidth >= 8 && dayWidth < 20);
 </script>
 
@@ -75,7 +78,7 @@
 						data-holiday={c.day}
 						aria-label={`Holiday: ${c.holiday}, ${formatDay(c.day)}`}
 						style="left:{nameWidth + c.i * dayWidth}px;width:{dayWidth}px"
-						data-text={showNumbers ? `${showWeekday ? shortWeekday(c.day).slice(0, 2) + ' ' : ''}${Number(c.day.slice(8))}` : undefined}></button
+						data-text={showNumbers ? `${showWeekday ? weekday(c.day) + ' ' : ''}${Number(c.day.slice(8))}` : undefined}></button
 					>
 				{/snippet}
 			</Tooltip>
@@ -87,7 +90,7 @@
 				aria-hidden="true"
 				style="left:{nameWidth + c.i * dayWidth}px;width:{dayWidth}px"
 			>
-				{#if showNumbers}{#if showWeekday}<small>{shortWeekday(c.day).slice(0, 2)}</small>{/if}{Number(c.day.slice(8))}{:else if showWeeks && c.weekStart}<small class="wk">{Number(c.day.slice(8))}</small>{/if}
+				{#if showNumbers}{#if showWeekday}<small>{weekday(c.day)}</small>{/if}{Number(c.day.slice(8))}{:else if showWeeks && c.weekStart}<small class="wk">{Number(c.day.slice(8))}</small>{/if}
 			</span>
 		{/if}
 	{/each}

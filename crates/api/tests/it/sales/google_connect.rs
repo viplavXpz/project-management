@@ -361,7 +361,7 @@ async fn status_never_returns_a_token(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(
         body_json(res).await,
-        serde_json::json!({ "state": "not_connected", "email": null })
+        serde_json::json!({ "state": "not_connected", "email": null, "checked_at": null })
     );
     g.connected(g.w.rep_a, "ravi@xperie.nz").await;
     let res = g
@@ -370,7 +370,7 @@ async fn status_never_returns_a_token(pool: PgPool) {
     let text = body_json(res).await.to_string();
     assert_eq!(
         text,
-        r#"{"email":"ravi@xperie.nz","state":"connected"}"#.to_string()
+        r#"{"checked_at":null,"email":"ravi@xperie.nz","state":"connected"}"#.to_string()
     );
     assert!(!text.contains("fake-"));
 }
@@ -511,4 +511,568 @@ async fn the_rep_comes_back_to_the_sales_page_they_started_from(pool: PgPool) {
         let to = g.come_back(&s, &cookie, &state, "ravi@xperie.nz").await;
         assert_eq!(to, back, "{asked}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 4, area 6: the mailbox check's token, a message Gmail keeps refusing, bounces and
+// automatic replies.
+// ---------------------------------------------------------------------------------------------
+
+const ANITA: &str = "anita@brightleaf.example";
+const RAVI: &str = "ravi@xperie.nz";
+
+/// A message from `from` to `to`, a minute after the harness's now.
+fn mail_from(g: &G, from: &str, to: &str, subject: &str, thread: &str) -> providers::gmail::InMail {
+    providers::gmail::InMail {
+        thread_id: thread.into(),
+        from_addr: from.into(),
+        to: vec![to.into()],
+        subject: subject.into(),
+        at: g.h.clock.now() + chrono::Duration::minutes(1),
+        snippet: format!("{subject} snippet"),
+        body_text: "Thanks, sounds good.".into(),
+        ..Default::default()
+    }
+}
+
+async fn summaries(g: &G, person: SalesPersonId) -> Vec<String> {
+    sqlx::query_scalar(
+        "select summary from app.sales_timeline where person_id = $1 order by at, created_at",
+    )
+    .bind(person.as_uuid())
+    .fetch_all(&g.h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn connection_state(g: &G) -> String {
+    sqlx::query_scalar("select state from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 4 (6.1): a token that runs out part way through a check (Gmail answers `401`) is
+/// refreshed once and the check reads on: the connection stays connected and nothing is lost.
+/// A token with less than six minutes left is refreshed before the check starts.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_token_that_runs_out_mid_check_is_refreshed_and_stays_connected(pool: PgPool) {
+    use api::sales_jobs::google::check_rep;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(g.oauth.refreshes(), 0);
+    for (i, subject) in ["One", "Two", "Three"].iter().enumerate() {
+        g.mail
+            .deliver(RAVI, mail_from(&g, ANITA, RAVI, subject, &format!("t-{i}")));
+    }
+    // The token Gmail accepted stops working after the first message is read.
+    g.mail.expire_tokens_after(1);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 3, "{done:?}");
+    assert_eq!(g.oauth.refreshes(), 1);
+    assert_eq!(connection_state(&g).await, "connected");
+    let lines = summaries(&g, anita).await;
+    for want in ["Email reply: One", "Email reply: Two", "Email reply: Three"] {
+        assert!(lines.contains(&want.to_string()), "{want}: {lines:?}");
+    }
+    // Under six minutes left (the job's lease): refreshed before the check, not part way.
+    g.h.clock
+        .set(g.h.clock.now() + chrono::Duration::seconds(3600 - 300));
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(g.oauth.refreshes(), 2);
+    assert_eq!(connection_state(&g).await, "connected");
+}
+
+/// Round 4 (6.1): only Google refusing the refresh itself marks "needs reconnect", and a
+/// connection that moved there in the last hour raises one Admin alert (no address in it).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lost_connection_raises_an_admin_alert(pool: PgPool) {
+    use api::sales_jobs::google::{RECONNECT_ALERT_MINUTES, alert_late_checks, check_rep};
+    let g = g_harness(pool).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    // Gmail refuses the token, but Google still refreshes it: a passing hiccup, not a lost grant.
+    g.mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Hello", "t-h"));
+    g.mail.expire_tokens_after(1);
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(g.oauth.refreshes(), 1);
+    assert_eq!(connection_state(&g).await, "connected");
+    // Google revokes the grant: the refresh is refused, and that marks it.
+    g.mail.revoke_access(RAVI);
+    g.oauth.kill_grant(RAVI);
+    g.mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Again", "t-a"));
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(connection_state(&g).await, "needs_reconnect");
+    let now = g.h.clock.now();
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, now)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, now + chrono::Duration::minutes(3))
+            .await
+            .unwrap(),
+        0,
+        "one alert, not one every run"
+    );
+    let (key, detail): (String, String) = sqlx::query_as(
+        "select data ->> 'dedupe_key', data ->> 'detail' from app.notify_outbox \
+         where source = 'alert'",
+    )
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert!(key.starts_with("mail_needs_reconnect:"), "{key}");
+    assert!(
+        !detail.contains("ravi@"),
+        "no address in an alert: {detail}"
+    );
+    // Long after, it is not raised again by this rule.
+    let later = now + chrono::Duration::minutes(RECONNECT_ALERT_MINUTES + 400);
+    assert_eq!(
+        alert_late_checks(&g.h.state, g.w.studio, later)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+/// Round 4 (6.2): one message Gmail keeps refusing (a 5xx every time) stops the check four times.
+/// Round 6 (3.1): the fifth reads on past it, so the rep's later mail is read; round 5 (3.1):
+/// it is skipped as unreadable (its trace for a lead's reply, the Admin alert) only once the
+/// first stop is two hours old. The stuck message is forgotten afterwards.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_message_gmail_keeps_refusing_is_skipped_after_five_checks(pool: PgPool) {
+    use api::sales_jobs::google::{
+        STUCK_AFTER_CHECKS, STUCK_AFTER_MINUTES, UNREADABLE_PREVIEW, check_rep,
+    };
+    use providers::gmail::MailError;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (bad, _) = g
+        .mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Re: Films", "t-s"));
+    g.mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "After", "t-n"));
+    g.mail
+        .fail_reads(&bad, MailError::Unavailable("status 500".into()), u32::MAX);
+    for n in 1..STUCK_AFTER_CHECKS {
+        assert!(
+            check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err(),
+            "check {n} stops at the message"
+        );
+        assert_eq!(stuck_of(&g).await, (Some(bad.clone()), n));
+        assert!(
+            !summaries(&g, anita)
+                .await
+                .contains(&"Email reply: After".to_string())
+        );
+    }
+    // The fifth stop, within minutes of the first: not skipped, but read past.
+    let past = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((past.kept, past.refused), (1, 0), "{past:?}");
+    assert_eq!(stuck_of(&g).await, (Some(bad.clone()), STUCK_AFTER_CHECKS));
+    let lines = summaries(&g, anita).await;
+    assert!(
+        lines.contains(&"Email reply: After".to_string()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.contains(&"Email reply: Re: Films".to_string()),
+        "{lines:?}"
+    );
+    // Two hours on, asked for again: skipped, with its trace.
+    g.h.clock
+        .set(g.h.clock.now() + chrono::Duration::minutes(STUCK_AFTER_MINUTES));
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((done.kept, done.refused), (0, 1), "{done:?}");
+    assert!(
+        summaries(&g, anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
+    let snippet: String = sqlx::query_scalar(
+        "select snippet from app.sales_email_messages where gmail_message_id = $1",
+    )
+    .bind(&bad)
+    .fetch_one(&g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(snippet, UNREADABLE_PREVIEW);
+    assert_eq!(
+        g.count(
+            "select count(*) from app.notify_outbox where source = 'alert' \
+             and data ->> 'dedupe_key' like 'mail_refused:%'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(stuck_of(&g).await, (None, 0));
+    let next = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!((next.kept, next.refused), (0, 0), "{next:?}");
+}
+
+async fn stuck_of(g: &G) -> (Option<String>, i32) {
+    sqlx::query_as("select stuck_message_id, stuck_count from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 6 (3.6): the four mail alerts link to the person's page that exists
+/// (`/settings/people/<id>/data`); `/settings/people/<id>` was a 404.
+#[test]
+fn the_mail_alerts_link_to_the_persons_page() {
+    use api::sales_jobs::google::{
+        held_mail_alert, late_check_alert, needs_reconnect_alert, refused_mail_alert,
+        skipped_unread_alert,
+    };
+    use chrono::TimeZone;
+    let rep = UserId(uuid::Uuid::nil());
+    let origin = "https://studio.example/";
+    let want = format!("https://studio.example/settings/people/{rep}/data");
+    let since = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 27, 8, 35, 0)
+        .unwrap();
+    for a in [
+        late_check_alert(rep, origin),
+        refused_mail_alert(rep, 2, origin),
+        skipped_unread_alert(rep, "Ravi Rep", 1, None, origin),
+        skipped_unread_alert(rep, "Ravi Rep", 1, Some(since), origin),
+        held_mail_alert(rep, "Ravi Rep", "m-1", since, origin),
+        needs_reconnect_alert(rep, origin),
+    ] {
+        assert!(a.detail.ends_with(&want), "{}: {}", a.dedupe_key, a.detail);
+    }
+}
+
+/// Round 7 (4.4): a held message raises an alert that says since when to look in Gmail (IST),
+/// deduped per message; the skipped-unread alert names the same time instead of "the last few
+/// hours" when the mail skipped was held.
+#[test]
+fn the_held_and_skipped_mail_alerts_say_since_when() {
+    use api::sales_jobs::google::{held_mail_alert, skipped_unread_alert};
+    use chrono::TimeZone;
+    let rep = UserId(uuid::Uuid::nil());
+    let origin = "https://studio.example";
+    let since = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 27, 8, 35, 0)
+        .unwrap();
+    let held = held_mail_alert(rep, "Ravi Rep", "m-1", since, origin);
+    assert_eq!(held.dedupe_key, format!("mail_held:{rep}:m-1"));
+    assert!(
+        held.detail.starts_with(
+            "One message in Ravi Rep's Gmail can't be read by the portal yet; it keeps trying. \
+             Ravi Rep should check Gmail for leads' replies since Sun 27 Dec, 14:05 IST."
+        ),
+        "{}",
+        held.detail
+    );
+    let other = held_mail_alert(rep, "Ravi Rep", "m-2", since, origin);
+    assert_ne!(held.dedupe_key, other.dedupe_key);
+    let skipped = skipped_unread_alert(rep, "Ravi Rep", 1, Some(since), origin);
+    assert!(
+        skipped
+            .detail
+            .contains("leads' replies since Sun 27 Dec, 14:05 IST."),
+        "{}",
+        skipped.detail
+    );
+    assert!(!skipped.detail.contains("last few hours"));
+    let came = skipped_unread_alert(rep, "Ravi Rep", 1, None, origin);
+    assert!(
+        came.detail.contains("from the last few hours"),
+        "{}",
+        came.detail
+    );
+}
+
+async fn bounced(g: &G, person: SalesPersonId) -> bool {
+    sqlx::query_scalar("select email_bounced from app.sales_people where id = $1")
+        .bind(person.as_uuid())
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 4 (6.3): Gmail's "delivery is late" notice is no bounce; a postmaster mail from another
+/// domain naming the lead, with nothing tying it to mail we sent, is no bounce; a real bounce in
+/// the thread of our message, or quoting its Message-ID, is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_a_bounce_of_our_own_mail_marks_the_address_bounced(pool: PgPool) {
+    use api::sales_jobs::google::check_rep;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    // Ravi writes to Anita from Gmail (kept by the check, with its Message-ID).
+    let mut sent = mail_from(&g, RAVI, ANITA, "Films for Brightleaf", "t-ours");
+    sent.labels = vec!["SENT".into()];
+    sent.rfc_message_id = Some("<ours-1@mail.gmail.com>".into());
+    g.mail.deliver(RAVI, sent);
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+
+    // 1. Gmail's delay notice, in our thread.
+    let mut delay = mail_from(
+        &g,
+        "mailer-daemon@googlemail.com",
+        RAVI,
+        "Delivery Status Notification (Delay)",
+        "t-ours",
+    );
+    delay.body_text = format!(
+        "Message not delivered yet. There was a temporary problem delivering your message to \
+         {ANITA}. Gmail will retry for 46 more hours."
+    );
+    delay.is_report = true;
+    delay.delivery_status = "Action: delayed\nStatus: 4.4.1".into();
+    g.mail.deliver(RAVI, delay);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.bounces, 0, "{done:?}");
+    assert!(!bounced(&g, anita).await);
+
+    // 2. A postmaster at another domain, naming Anita, tied to nothing we sent.
+    let mut forged = mail_from(
+        &g,
+        "postmaster@someone-else.example",
+        RAVI,
+        "Undeliverable: your message",
+        "",
+    );
+    forged.body_text = format!("Delivery has failed to these recipients: {ANITA}");
+    forged.failed_recipients = vec![ANITA.into()];
+    g.mail.deliver(RAVI, forged);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.bounces, 0, "{done:?}");
+    assert!(!bounced(&g, anita).await);
+    assert!(
+        !summaries(&g, anita)
+            .await
+            .contains(&"Email bounced".to_string())
+    );
+
+    // 3. Another domain's real bounce, quoting our message's Message-ID.
+    let mut real = mail_from(
+        &g,
+        "postmaster@brightleaf.example",
+        RAVI,
+        "Undeliverable: Films for Brightleaf",
+        "",
+    );
+    real.body_text = format!("Delivery has failed to these recipients: {ANITA}");
+    real.failed_recipients = vec![ANITA.into()];
+    real.is_report = true;
+    real.delivery_status = "Action: failed\nStatus: 5.1.1".into();
+    real.references = vec!["<ours-1@mail.gmail.com>".into()];
+    g.mail.deliver(RAVI, real);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.bounces, 1, "{done:?}");
+    assert!(bounced(&g, anita).await);
+}
+
+/// Round 4 (6.3): Gmail's own bounce, threaded with the message the portal sent, still counts.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gmails_bounce_in_our_thread_counts(pool: PgPool) {
+    use api::sales_jobs::google::check_rep;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let mut sent = mail_from(&g, RAVI, ANITA, "Films", "t-ours");
+    sent.labels = vec!["SENT".into()];
+    g.mail.deliver(RAVI, sent);
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let mut bounce = mail_from(
+        &g,
+        "mailer-daemon@googlemail.com",
+        RAVI,
+        "Delivery Status Notification (Failure)",
+        "t-ours",
+    );
+    bounce.body_text = format!(
+        "Address not found\nYour message wasn't delivered to {ANITA} because the address \
+         couldn't be found."
+    );
+    g.mail.deliver(RAVI, bounce);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.bounces, 1, "{done:?}");
+    assert!(bounced(&g, anita).await);
+}
+
+/// Round 4 (6.6): an out-of-office auto-reply is kept in the thread and on the history, but
+/// raises no "Replied" (the lead is not put first on Today); a real reply does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_automatic_reply_is_kept_but_raises_no_reply(pool: PgPool) {
+    use api::sales_jobs::google::check_rep;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let mut ooo = mail_from(&g, ANITA, RAVI, "Out of office", "t-o");
+    ooo.auto_submitted = true;
+    g.mail.deliver(RAVI, ooo);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1);
+    assert!(
+        summaries(&g, anita)
+            .await
+            .contains(&"Email reply: Out of office".to_string())
+    );
+    let waiting = || async {
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "select needs_email_at from app.sales_people where id = $1",
+        )
+        .bind(anita.as_uuid())
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+        .is_some()
+    };
+    assert!(!waiting().await, "an auto-reply is no reply to answer");
+    g.mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Re: Films", "t-o"));
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert!(waiting().await);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 5, area 3: a 401 refreshes once and asks again; a refresh Google cannot answer.
+// ---------------------------------------------------------------------------------------------
+
+/// Round 5 (3.7): Gmail refusing a send with a `401` (an access token Google dropped before its
+/// time) refreshes the token once and sends: the mail goes once and the connection stays
+/// connected.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_401_on_send_refreshes_once_and_sends(pool: PgPool) {
+    use providers::gmail::MailError;
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, RAVI).await;
+    g.mail.refuse_next_send(MailError::Unauthorized);
+    let res = g
+        .req(
+            Method::POST,
+            &format!("/api/sales/email/{anita}/send"),
+            &s,
+            None,
+            Some(serde_json::json!({ "subject": "Films", "body": "Hi Anita" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(g.mail.sent().len(), 1);
+    assert_eq!(g.oauth.refreshes(), 1);
+    assert_eq!(connection_state(&g).await, "connected");
+    // Refused even with the new token: nothing goes, and the connection is not marked.
+    g.mail.revoke_access(RAVI);
+    let res = g
+        .req(
+            Method::POST,
+            &format!("/api/sales/email/{anita}/send"),
+            &s,
+            None,
+            Some(serde_json::json!({ "subject": "Films 2", "body": "Hi again" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(g.mail.sent().len(), 1);
+    assert_eq!(connection_state(&g).await, "connected");
+    // Google refusing the refresh itself marks it.
+    g.oauth.kill_grant(RAVI);
+    let res = g
+        .req(
+            Method::POST,
+            &format!("/api/sales/email/{anita}/send"),
+            &s,
+            None,
+            Some(serde_json::json!({ "subject": "Films 3", "body": "Hi" })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await["code"], "needs_reconnect");
+    assert_eq!(connection_state(&g).await, "needs_reconnect");
+}
+
+/// The fake OAuth client, with a refresh that can be made to fail as an outage would (a 503).
+struct FlakyOAuth {
+    inner: Arc<FakeGoogleOAuth>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl providers::google_oauth::GoogleOAuth for FlakyOAuth {
+    fn consent_url(&self, state: &str, login_hint: &str, redirect: &str) -> String {
+        self.inner.consent_url(state, login_hint, redirect)
+    }
+    async fn exchange(
+        &self,
+        code: &str,
+        redirect: &str,
+    ) -> Result<providers::google_oauth::Tokens, providers::google_oauth::OAuthError> {
+        self.inner.exchange(code, redirect).await
+    }
+    async fn refresh(
+        &self,
+        refresh_token: &str,
+    ) -> Result<providers::google_oauth::Tokens, providers::google_oauth::OAuthError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(providers::google_oauth::OAuthError::Unavailable(
+                "status 503".into(),
+            ));
+        }
+        self.inner.refresh(refresh_token).await
+    }
+    async fn revoke(&self, token: &str) -> Result<(), providers::google_oauth::OAuthError> {
+        self.inner.revoke(token).await
+    }
+}
+
+/// Round 5 (3.9): Google's token service answering a refresh with a 503 leaves the connection
+/// connected, raises no alert, and the next check (once Google answers) reads the mail.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_refresh_google_cannot_answer_leaves_the_connection_connected(pool: PgPool) {
+    use api::sales_jobs::google::check_rep;
+    let mut g = g_harness(pool).await;
+    let flaky = Arc::new(FlakyOAuth {
+        inner: g.oauth.clone(),
+        down: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut deps = (*g.h.state.sales).clone();
+    deps.google.oauth = Some(flaky.clone());
+    g.h.state.sales = Arc::new(deps);
+    g.h.app = api::build_app(g.h.state.clone());
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, RAVI).await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail
+        .deliver(RAVI, mail_from(&g, ANITA, RAVI, "Re: Films", "t-r"));
+    // The token is out of date, and Google cannot refresh it just now.
+    flaky.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    g.h.clock
+        .set(g.h.clock.now() + chrono::Duration::seconds(3600));
+    assert!(check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.is_err());
+    assert_eq!(connection_state(&g).await, "connected");
+    assert_eq!(
+        g.count("select count(*) from app.notify_outbox where source = 'alert'")
+            .await,
+        0
+    );
+    assert!(
+        !summaries(&g, anita)
+            .await
+            .contains(&"Email reply: Re: Films".to_string())
+    );
+    // Google answers again: the next check reads the reply.
+    flaky.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert_eq!(connection_state(&g).await, "connected");
 }

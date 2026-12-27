@@ -38,7 +38,6 @@ use domain::ids::{
     SlotId, StudioId, UserId, VersionId, VersionItemId,
 };
 use domain::on_behalf::{Agreement, SubjectKind};
-use domain::planning::today_ist;
 use domain::principal::Side;
 use domain::review::{
     ClientPowers, ReviewEvent, ReviewState, RoundMode, SendKind, SendMode, client_may_comment,
@@ -473,6 +472,18 @@ pub(crate) async fn auto_assign(
         .await
 }
 
+/// The day the client's own answer arrives on (D15): their calendar day when they are behind IST,
+/// so feedback sent on the due day in their own time is not late. Read as the client who sends.
+async fn client_day(c: &mut PgConnection, now: DateTime<Utc>) -> Result<NaiveDate, sqlx::Error> {
+    let tz: Option<String> = sqlx::query_scalar(
+        "select time_zone from app.notify_profiles where user_id = app.current_user_id()",
+    )
+    .fetch_optional(&mut *c)
+    .await?
+    .flatten();
+    Ok(domain::notify::quiet::arrival_day(now, tz.as_deref()))
+}
+
 /// Write a decided send (inside the review window for a client).
 async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcome, sqlx::Error> {
     let now = p.now;
@@ -480,7 +491,10 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         Who::Record(a) => Some(a),
         Who::Client => None,
     };
-    let arrived = agreement.map_or_else(|| today_ist(now), |a| a.agreed_on);
+    let arrived = match agreement {
+        Some(a) => a.agreed_on,
+        None => client_day(c, now).await?,
+    };
     let client = p.who.side() == Side::Client;
 
     // The round, after its record (D38: the record precedes the row it links).
@@ -1519,7 +1533,10 @@ async fn approve_inner(
             .await?;
         }
         verify_all_addressed(c, client, version, now).await?;
-        let arrived = agreement.map_or_else(|| today_ist(now), |a| a.agreed_on);
+        let arrived = match agreement {
+            Some(a) => a.agreed_on,
+            None => client_day(c, now).await?,
+        };
         if let Some(due) = t.feedback_due_on {
             crate::delay_flags::create_auto(
                 c,

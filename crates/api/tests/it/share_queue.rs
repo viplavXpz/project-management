@@ -1111,8 +1111,11 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     t.v = t.version(3, t.w.lead, Some(t.file(t.w.lead).await)).await;
     assert_eq!(ready_rows(&t).await, 1, "made by the Lead");
 
+    // Round 3 (4.1): a freelancer's is the Lead's, though Arjun may share it too.
     t.v = t.version(4, fay, Some(t.file(fay).await)).await;
-    assert_eq!(ready_rows(&t).await, 0, "a freelancer's: Arjun can");
+    assert_eq!(ready_rows(&t).await, 1, "a freelancer's: no artist made it");
+    let (_, seen) = t.call(Method::GET, &t.uri(""), &t.w.artist_s, None).await;
+    assert_eq!(seen["may_share"], true, "{seen}");
     let off = "update app.project_members set status = 'removed' where user_id = $1";
     t.sql(off, t.w.artist.as_uuid()).await;
     assert_eq!(ready_rows(&t).await, 1, "no full-time artist is left");
@@ -1121,7 +1124,7 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     assert_eq!(ready_rows(&t).await, 1);
     let back = "update app.project_members set status = 'active' where user_id = $1";
     t.sql(back, t.w.artist.as_uuid()).await;
-    assert_eq!(ready_rows(&t).await, 0);
+    assert_eq!(ready_rows(&t).await, 1);
 
     // Taken back.
     t.v = t
@@ -1136,10 +1139,10 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     assert_eq!(ready_rows(&t).await, 1, "taken back");
 }
 
-/// A guest (somebody from outside, here for a check or a hand-over) who made this draft can share
-/// it, so the Lead has no row for it; a draft the guest only checked stays the Lead's.
+/// A guest (somebody from outside, here for a check or a hand-over) never shares (B3), not even a
+/// draft they made: the Lead keeps the row for it.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_guest_who_made_the_draft_takes_the_row_away(pool: PgPool) {
+async fn a_guest_who_made_the_draft_leaves_the_row_with_the_lead(pool: PgPool) {
     let mut t = s(pool).await;
     let off = "update app.project_members set status = 'removed' where user_id = $1";
     t.sql(off, t.w.artist.as_uuid()).await;
@@ -1151,9 +1154,33 @@ async fn a_guest_who_made_the_draft_takes_the_row_away(pool: PgPool) {
     t.v = t.version(4, guest, Some(t.file(guest).await)).await;
     assert_eq!(
         ready_rows(&t).await,
-        0,
-        "the guest made it and can share it"
+        1,
+        "the guest made it, and a guest never shares"
     );
+}
+
+/// Round 3 (4.5, tc #3): a guest's share that was already waiting when B3 shipped is refused at
+/// the end of the 5 minutes, nothing reaches the client, and the Lead's row comes back.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guests_share_waiting_from_before_b3_is_refused(pool: PgPool) {
+    let t = s(pool).await;
+    // Arjun uploaded the draft's file and pressed share before B3; since then he is a guest.
+    sqlx::query(
+        "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+         asked_by, asked_at, due_at) \
+         select id, studio_id, project_id, milestone_id, $2, $3, $3 from app.versions where id = $1",
+    )
+    .bind(t.v)
+    .bind(t.w.artist.as_uuid())
+    .bind(t.now())
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let make = "update app.project_members set guest = true where user_id = $1";
+    t.sql(make, t.w.artist.as_uuid()).await;
+    assert_eq!(ready_rows(&t).await, 0, "its share waits");
+    t.fails_with("not_allowed").await;
+    assert_eq!(ready_rows(&t).await, 1, "the Lead's again");
 }
 
 /// A passed request.
@@ -1226,9 +1253,10 @@ async fn qc_that_no_longer_counts_stops_the_share(pool: PgPool) {
     assert_eq!(open, 1, "the question stands: nothing was shared");
 }
 
-/// A guest who pressed share stays until it is carried out, though nothing else is left for them.
+/// B3 (owner, 24 Dec 2026): a guest never shares, not even a draft they made; with nothing else
+/// left for them, they go.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_waiting_share_keeps_its_guest(pool: PgPool) {
+async fn a_guest_does_not_share(pool: PgPool) {
     let t = s(pool).await;
     let h = &t.w.h;
     let make = "update app.project_members set guest = true where user_id = $1";
@@ -1237,10 +1265,8 @@ async fn a_waiting_share_keeps_its_guest(pool: PgPool) {
         "select status from app.project_members where user_id = '{}'",
         t.w.artist
     );
-    t.pressed(&t.w.artist_s).await;
-    api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
-    assert_eq!(t.one::<String>(&status).await, "active");
-    assert_eq!(h.five_minutes_later().await[0].1, Ran::Shared(2));
+    assert_eq!(t.press(&t.w.artist_s).await, not_found());
+    assert_eq!(t.pending().await, 0);
     api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
     assert_eq!(t.one::<String>(&status).await, "removed");
 }
@@ -1281,17 +1307,14 @@ async fn a_guest_checker_does_not_share_a_freelancers_draft(pool: PgPool) {
     assert_eq!(t.pending().await, 0);
 }
 
-/// A guest who made the draft shares it. The share ends what was asked of them about it, and their
-/// access with it only after the share is written.
+/// B3: a guest who made the draft, whether they asked for its check or answer one, does not share
+/// it.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_guest_maker_stays_until_the_share_is_written(pool: PgPool) {
+async fn a_guest_maker_does_not_share(pool: PgPool) {
     let t = s(pool).await;
     let h = &t.w.h;
     let (mia, _) = t.staff("Mia", true).await;
     let make = "update app.project_members set guest = true where user_id = $1";
-    t.sql(make, t.w.artist.as_uuid()).await;
-    let status =
-        |u: UserId| format!("select status from app.project_members where user_id = '{u}'");
     let insert = "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, \
                   checker_id, asked_at) select studio_id, project_id, id, $2, $3, $4 \
                   from app.versions where id = $1";
@@ -1301,8 +1324,8 @@ async fn a_guest_maker_stays_until_the_share_is_written(pool: PgPool) {
         t.version(3, t.w.artist, Some(t.file(t.w.artist).await))
             .await,
     );
+    t.sql(make, arjun.as_uuid()).await;
     for (v, by, checker) in [(t.v, arjun, mia), (v2, mia, arjun)] {
-        t.sql(make, arjun.as_uuid()).await;
         sqlx::query(insert)
             .bind(v)
             .bind(by.as_uuid())
@@ -1313,16 +1336,9 @@ async fn a_guest_maker_stays_until_the_share_is_written(pool: PgPool) {
             .unwrap();
         let uri = t.uri_of(v, "/share");
         let got = t.call(Method::POST, &uri, &t.w.artist_s, None).await;
-        assert_eq!(got.0, StatusCode::OK, "{}", got.1);
-        let ran = h.five_minutes_later().await;
-        assert!(matches!(ran[0].1, Ran::Shared(_)), "{ran:?}");
-        assert_eq!(t.visibility(v).await, "shared");
-        assert_eq!(t.one::<String>(&status(arjun)).await, "active");
-        let open = "select count(*) from app.qc_requests where state = 'asked'";
-        assert_eq!(t.one::<i64>(open).await, 0, "the share ended it");
+        assert_eq!(got, not_found(), "{v}");
     }
-    api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
-    assert_eq!(t.one::<String>(&status(arjun)).await, "removed");
+    assert_eq!(t.pending().await, 0);
 }
 
 /// Freelancers hand nothing to a client, finals included, whatever their role holds; and nothing

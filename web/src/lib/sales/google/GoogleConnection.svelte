@@ -10,7 +10,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import ConnectGoogle from './ConnectGoogle.svelte';
-	import { OUTCOME, type GoogleStatus } from './types';
+	import { OUTCOME, mailCheckLine, type GoogleStatus } from './types';
 
 	/** Where Google brings the person back. */
 	const RETURN_TO = '/settings/email';
@@ -22,6 +22,7 @@
 	// A code this page has no words for is still a failure to say (never a silent return from Google).
 	const asked = $derived(page.url.searchParams.get('google') ?? '');
 	const outcome = $derived(OUTCOME[asked] ?? (asked ? OUTCOME.failed : undefined));
+	const checked = $derived(status ? mailCheckLine(status) : null);
 
 	async function load() {
 		try {
@@ -51,6 +52,9 @@
 	{#if status}
 		<ConnectGoogle {status} returnTo={RETURN_TO} ondisconnect={disconnect} />
 	{/if}
+	{#if checked}
+		<p class="checked" class:bad={checked.late} data-testid="google-checked">{checked.text}</p>
+	{/if}
 	<FormMessage {message} />
 </section>
 
@@ -62,7 +66,12 @@
 	.outcome {
 		margin: 0;
 	}
-	.outcome.bad {
+	.outcome.bad,
+	.checked.bad {
 		color: var(--danger);
+	}
+	.checked {
+		margin: 0;
+		color: var(--text-2);
 	}
 </style>

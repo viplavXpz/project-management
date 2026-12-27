@@ -74,7 +74,7 @@
 	const rendition = $derived(full && fullReady === full.url ? 'image_full' : (review?.rendition ?? ''));
 	const percent = $derived(Math.round(view.scale * 100));
 	const contentBox = $derived(applyView({ left: 0, top: 0, width: imgW, height: imgH }, view));
-	// QA3-11: one button is pressed at a time. At fit, Fit is; 100% only when it differs.
+	// QA3-11: one button is pressed at a time. At fit, Fit is; Actual size only when it differs.
 	const atFit = $derived(zoom === 1);
 	const atActual = $derived(!atFit && Math.abs(view.scale - 1) < 1e-6);
 
@@ -127,7 +127,7 @@
 		const v = zoomAround(view, fit * z, px, py);
 		zoom = z;
 		view = { ...clampPan(v.x, v.y, v.scale, boxW, boxH, imgW, imgH), scale: v.scale };
-		status = `Zoom ${Math.round(v.scale * 100)} %`;
+		status = `Zoom ${Math.round(v.scale * 100)}%`;
 	}
 
 	function pan(dx: number, dy: number) {
@@ -210,7 +210,7 @@
 		class="box"
 		class:zoomed={zoom > 1}
 		role="application"
-		aria-label={`${label}, zoom ${percent} %. Use plus and minus to zoom, 0 to fit, arrow keys to pan.`}
+		aria-label={`${label}, zoom ${percent}%. Use plus and minus to zoom, 0 to fit, arrow keys to pan.`}
 		tabindex="0"
 		bind:this={box}
 		bind:clientWidth={boxW}
@@ -250,8 +250,10 @@
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z" /></svg>
 			</button>
 			<button type="button" class="btn quiet small" onclick={() => setZoom(1)} aria-pressed={atFit}>Fit</button>
+			<!-- Round 4, ui 12: "Actual size" (one image pixel to one screen pixel), so the readout
+			     beside it ("32%") is the only number on the bar. -->
 			<button type="button" class="btn quiet small" onclick={() => setZoom(1 / fit)} aria-pressed={atActual}>
-				100%
+				Actual size
 			</button>
 			<button
 				type="button"
@@ -263,7 +265,7 @@
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" /></svg>
 			</button>
 		</div>
-		<span class="zoom" data-testid="zoom-display">{percent} %</span>
+		<span class="zoom" data-testid="zoom-display">{percent}%</span>
 		{#if ontogglefullscreen}
 			<button
 				type="button"

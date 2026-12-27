@@ -23,10 +23,11 @@ backup_secret="BKSECRET-$RANDOM-do-not-print"
 new_dir() {
 	local d
 	d="$(mktemp -d)"
-	mkdir -p "$d/lib" "$d/backup" "$d/rollback"
+	mkdir -p "$d/lib" "$d/backup" "$d/rollback" "$d/sql"
 	cp "$deploy_src/release.sh" "$deploy_src/rollback.sh" "$d/"
 	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$deploy_src/lib/delay-history.sh" "$d/lib/"
 	cp "$deploy_src/rollback/"*.sql "$d/rollback/"
+	cp "$deploy_src/sql/"*.sql "$d/sql/"
 	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
 	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
 	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
@@ -40,8 +41,10 @@ fi
 FAKE
 	chmod +x "$d/release.sh" "$d/rollback.sh"
 	: >"$d/docker-compose.yml"
+	printf 'portal.example.test {\n\trespond "the new Caddyfile"\n}\n' >"$d/Caddyfile"
 	{
 		echo "APP_HOST=portal.example.test"
+		echo "ACME_EMAIL=ops@example.test"
 		for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD NOTIFIER_DB_PASSWORD WATCHDOG_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET NOTIFY_UNSUBSCRIBE_SECRET; do
 			echo "$k=$(hex $RANDOM)"
 		done
@@ -65,6 +68,8 @@ run_in() {
 	out="$(env XP_DEPLOY_DIR="$d" XP_DOCKER="$here/fake-compose.sh" XP_CURL="$here/fake-curl.sh" \
 		FAKE_LOG="$d/calls.log" XP_WAIT_MAX=2 XP_WAIT_STEP=1 \
 		FAKE_FAIL="${FAKE_FAIL:-}" FAKE_UNHEALTHY="${FAKE_UNHEALTHY:-}" \
+		FAKE_FAIL_STATUS="${FAKE_FAIL_STATUS:-}" FAKE_FAIL_TIMES="${FAKE_FAIL_TIMES:-}" \
+		FAKE_CADDY_STALE="${FAKE_CADDY_STALE:-}" FAKE_CADDY_CURRENT="${FAKE_CADDY_CURRENT:-}" XP_MIGRATE_RETRY_SECS=0 \
 		FAKE_NO_POSTGRES="${FAKE_NO_POSTGRES:-}" FAKE_FAIL_CURL="${FAKE_FAIL_CURL:-}" FAKE_ANSWERS="${FAKE_ANSWERS:-}" \
 		FAKE_SLOW_SERVICES="${FAKE_SLOW_SERVICES:-}" \
 		RESTORE_ARCHIVE_WAIT_SECS=3 RESTORE_WAIT_STEP=1 RESTORE_WAIT_SECS=3 \
@@ -879,6 +884,472 @@ case_delay_history_back() {
 	pass $name
 }
 
+# --- round 2, 6.2: a changed Caddyfile is checked first and then really loaded -------------------
+case_caddyfile() {
+	local d name=release_checks_and_loads_a_changed_caddyfile validate backup migrate api recreate
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	validate="$(line_of 'caddy validate --config /etc/caddy/Caddyfile')"
+	backup="$(line_of 'backup.sh --local-only')"
+	migrate="$(line_of 'run --rm --no-deps migrate')"
+	api="$(line_of 'up -d --no-deps api')"
+	recreate="$(line_of 'up -d --no-deps --force-recreate caddy')"
+	((validate > 0 && validate < backup && backup < migrate)) || { fail $name "validate at $validate, dump at $backup, migrate at $migrate"; return; }
+	((recreate > api)) || { fail $name "Caddy with the old file was not recreated after the roll (at $recreate)"; return; }
+	grep -F 'caddy validate' <<<"$log" | grep -q -- '-e ACME_EMAIL=ops@example.test' || { fail $name "validated without the ACME_EMAIL: $(grep -F 'caddy validate' <<<"$log")"; return; }
+	if grep -q 'caddy reload' <<<"$log"; then fail $name "still reloads inside the old container"; return; fi
+	# Caddy already runs this file: not recreated.
+	FAKE_CADDY_CURRENT=1 run_in "$d" release.sh def456
+	((status == 0)) || { fail $name "second release failed: $out"; return; }
+	if grep -q -- '--force-recreate caddy' <<<"$log"; then fail $name "recreated a Caddy that runs the same file"; return; fi
+	grep -q '^up -d --no-deps caddy ' <<<"$log" || { fail $name "caddy not started: $log"; return; }
+	# Caddy refuses the file: nothing is touched, not even the dump.
+	d="$(new_dir)"
+	FAKE_FAIL="caddy validate" run_in "$d" release.sh abc123
+	if ((status == 0)) || grep -qE "backup.sh|^pull|run --rm --no-deps migrate|^up -d|^stop" <<<"$log"; then
+		fail $name "an invalid Caddyfile did not stop the release first ($status): $log"
+		return
+	fi
+	grep -q "Caddy refuses deploy/Caddyfile" <<<"$out" || { fail $name "no message: $out"; return; }
+	# An empty ACME_EMAIL for a real host: refused the same way, before anything.
+	d="$(new_dir)"
+	sed -i 's/^ACME_EMAIL=.*/ACME_EMAIL=/' "$d/.env"
+	run_in "$d" release.sh abc123
+	if ((status == 0)) || grep -qE "backup.sh|run --rm --no-deps migrate|^up -d" <<<"$log"; then fail $name "empty ACME_EMAIL: release went on"; return; fi
+	# A Caddy that still has the old file after being recreated fails the release loudly.
+	d="$(new_dir)"
+	FAKE_CADDY_STALE=1 run_in "$d" release.sh abc123
+	if ((status == 0)); then fail $name "a Caddy left on the old file passed"; return; fi
+	grep -q "Caddy still does not run deploy/Caddyfile" <<<"$out" || { fail $name "no message for the stale Caddy: $out"; return; }
+	pass $name
+}
+
+# --- round 2, 6.5: a migration that did not get its lock in 3 s is run again ----------------------
+case_migrate_lock_retry() {
+	local d name=release_runs_a_migration_again_after_a_lock_timeout n
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" FAKE_FAIL_STATUS=75 FAKE_FAIL_TIMES=2 run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "two lock timeouts then success failed the release: $out"; return; }
+	n="$(grep -c 'run --rm --no-deps migrate' <<<"$log")"
+	((n == 3)) || { fail $name "$n migrate runs, not 3"; return; }
+	# Three in a row: the release stops before anything was rolled.
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" FAKE_FAIL_STATUS=75 run_in "$d" release.sh abc123
+	((status == 75)) || { fail $name "three lock timeouts: exit $status"; return; }
+	n="$(grep -c 'run --rm --no-deps migrate' <<<"$log")"
+	((n == 3)) || { fail $name "$n migrate runs after three timeouts, not 3"; return; }
+	if grep -q "up -d --no-deps api" <<<"$log"; then fail $name "api rolled after the migration failed"; return; fi
+	# Any other failure is not retried.
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" FAKE_FAIL_TIMES=1 run_in "$d" release.sh abc123
+	if ((status == 0)); then fail $name "a failed migration (exit 1) was retried into a release"; return; fi
+	n="$(grep -c 'run --rm --no-deps migrate' <<<"$log")"
+	((n == 1)) || { fail $name "exit 1 was retried ($n runs)"; return; }
+	pass $name
+}
+
+# --- round 2, 6.4: deploy/.env says when the database may be ahead of its release ----------------
+case_db_ahead() {
+	local d name=env_records_when_the_database_is_ahead
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	grep -qx "XP_MIGRATE_DB_AHEAD=0" "$d/.env" || { fail $name "a release did not write 0: $(grep AHEAD "$d/.env")"; return; }
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" || { fail $name "a rollback did not write 1: $(grep AHEAD "$d/.env")"; return; }
+	((1 == $(grep -c '^XP_MIGRATE_DB_AHEAD=' "$d/.env"))) || { fail $name "more than one line"; return; }
+	grep -q "xp up -d --no-deps" <<<"$out" || { fail $name "the rollback does not say how to start one service: $out"; return; }
+	# The next release migrates strict, whatever the file says, and writes 0 again.
+	run_in "$d" release.sh ccc333
+	((status == 0)) || { fail $name "release after the rollback failed: $out"; return; }
+	grep -F 'run --rm --no-deps migrate' <<<"$log" | grep -q 'ahead=0\]' || { fail $name "release migrated leniently: $(grep -F migrate <<<"$log")"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=0" "$d/.env" || { fail $name "release after the rollback did not write 0"; return; }
+	# A release that fails after migrating leaves the old tag with a database ahead of it.
+	FAKE_UNHEALTHY=api run_in "$d" release.sh ddd444
+	((status != 0)) || { fail $name "the unhealthy release passed"; return; }
+	grep -qx "XP_IMAGE_TAG=ccc333" "$d/.env" && grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" ||
+		{ fail $name "after a failure past the migration: $(grep -E 'TAG|AHEAD' "$d/.env")"; return; }
+	# A restore starts the writers with it, and keeps it in the file.
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	((status == 0)) || { fail $name "restore failed: $out"; return; }
+	grep -F 'up -d web api worker-video worker-general' <<<"$log" | grep -q 'ahead=1\]' || { fail $name "restore started the writers strict: $(grep -F 'up -d' <<<"$log")"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" || { fail $name "restore did not write 1"; return; }
+	pass $name
+}
+
+# --- round 3, 6.3: a migration that fails part way leaves a database that may be ahead ----------
+case_failed_migrate_db_ahead() {
+	local d name=a_failed_migration_marks_the_database_as_ahead
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "a failed migration was no failure"; return; }
+	grep -qx "XP_MIGRATE_DB_AHEAD=1" "$d/.env" || { fail $name "not written: $(grep AHEAD "$d/.env")"; return; }
+	grep -qF 'Start single services with `--no-deps`; fix the cause and run the release again.' <<<"$out" ||
+		{ fail $name "the operator is not told: $out"; return; }
+	# A failure before the migration says nothing of the kind.
+	d="$(new_dir)"
+	FAKE_FAIL="pull " run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "a failed pull was no failure"; return; }
+	if grep -q "AHEAD" "$d/.env" || grep -qF -- "--no-deps" <<<"$out"; then fail $name "marked before the migration: $out"; return; fi
+	pass $name
+}
+
+# --- round 3, 6.4: 0144's UPDATE runs again once the new api serves -----------------------------
+case_retag_bulk() {
+	local d name=release_tags_the_bulk_changes_made_during_the_deploy retag api
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	retag="$(line_of 'task=retag-bulk')"
+	api="$(line_of 'up -d --no-deps api')"
+	((api > 0 && retag > api)) || { fail $name "api $api, retag $retag"; return; }
+	# It fails: the release stands, loudly.
+	d="$(new_dir)"
+	FAKE_FAIL="task=retag-bulk" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed retag failed the release: $out"; return; }
+	grep -qF "WARNING: the bulk status changes" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -q " tag=abc123 .*action=release$" "$d/releases.log" || { fail $name "release not recorded"; return; }
+	pass $name
+}
+
+# --- round 4, 9.2: the retag runs right after the new api, so a later failure cannot skip it -------
+case_retag_before_a_late_failure() {
+	local d name=release_retags_before_the_rest_of_the_services retag api web
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	retag="$(line_of 'task=retag-bulk')"
+	api="$(line_of 'up -d --no-deps api')"
+	web="$(line_of 'up -d --no-deps web')"
+	((api > 0 && retag > api && web > retag)) || { fail $name "api $api, retag $retag, web $web"; return; }
+	# web never becomes healthy: the release fails, but the retag already ran.
+	d="$(new_dir)"
+	FAKE_UNHEALTHY=web run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "an unhealthy web did not fail the release"; return; }
+	(($(line_of 'task=retag-bulk') > 0)) || { fail $name "a late failure skipped the retag: $log"; return; }
+	(($(line_of 'task=confirm-meetings') > 0)) || { fail $name "a late failure skipped confirm-meetings: $log"; return; }
+	pass $name
+}
+
+# --- round 4, 9.2: 0146's backfill runs again once the new api serves -----------------------------
+case_confirm_meetings() {
+	local d name=release_confirms_the_meetings_booked_during_the_deploy confirm api
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	confirm="$(line_of 'task=confirm-meetings')"
+	api="$(line_of 'up -d --no-deps api')"
+	((api > 0 && confirm > api)) || { fail $name "api $api, confirm-meetings $confirm"; return; }
+	# It fails: the release stands, loudly.
+	d="$(new_dir)"
+	FAKE_FAIL="task=confirm-meetings" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed confirm-meetings failed the release: $out"; return; }
+	grep -qF "WARNING: the meetings booked during the release" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -qF "deploy/sql/confirm-meetings.sql" <<<"$out" || { fail $name "no command to run by hand: $out"; return; }
+	grep -q " tag=abc123 .*action=release$" "$d/releases.log" || { fail $name "release not recorded"; return; }
+	# The file is missing: a warning, not a failure, and nothing is run.
+	d="$(new_dir)"
+	rm "$d/sql/confirm-meetings.sql"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a missing confirm-meetings.sql failed the release: $out"; return; }
+	grep -qF "WARNING: the meetings booked during the release" <<<"$out" || { fail $name "no warning for a missing file: $out"; return; }
+	(($(line_of 'task=confirm-meetings') == 0)) || { fail $name "ran a missing file"; return; }
+	pass $name
+}
+
+# --- round 4, 9.2: a rollback runs both data fixes again at the end -------------------------------
+case_rollback_backfills() {
+	local d name=rollback_runs_the_data_fixes_again api retag confirm
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	retag="$(line_of 'task=retag-bulk')"
+	confirm="$(line_of 'task=confirm-meetings')"
+	((api > 0 && retag > api && confirm > api)) || { fail $name "api $api, retag $retag, confirm $confirm"; return; }
+	grep -F 'task=retag-bulk' <<<"$log" | grep -q "tag=aaa111" || { fail $name "not run with the target in effect: $log"; return; }
+	# A failure warns; the rollback is done and recorded.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_FAIL="task=" run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "a failed data fix failed the rollback: $out"; return; }
+	grep -qF "WARNING: the bulk status changes made during the rollback" <<<"$out" || { fail $name "no retag warning: $out"; return; }
+	grep -qF "WARNING: the meetings booked during the rollback" <<<"$out" || { fail $name "no confirm warning: $out"; return; }
+	tail -n 1 "$d/releases.log" | grep -q "action=rollback from=bbb222" || { fail $name "rollback not recorded"; return; }
+	pass $name
+}
+
+# --- round 2, 6.3: a pre-release dump is not reported as the nightly backup -----------------------
+case_local_dump_not_recorded() {
+	local d name=local_dump_is_not_a_backup_run
+	d="$(new_dir)"
+	run_in "$d" backup/real-backup.sh --local-only
+	((status == 0)) || { fail $name "backup.sh --local-only failed: $out"; return; }
+	if grep -q "ops_record_backup" <<<"$log"; then fail $name "a local dump was recorded: $(grep ops_record <<<"$log")"; return; fi
+	d="$(new_dir)"
+	run_in "$d" backup/real-backup.sh
+	((status == 0)) || { fail $name "backup.sh failed: $out"; return; }
+	grep -q "ops_record_backup" <<<"$log" || { fail $name "the nightly dump was not recorded"; return; }
+	pass $name
+}
+
+# --- round 5, 9.5: the data fixes the scripts run exist, and each skips a database whose migration
+# never ran (a release stopped at an earlier migration, then rolled back) instead of failing ------
+case_backfill_files_and_guards() {
+	local name=data_fixes_exist_and_skip_an_unmigrated_database f files script guard update
+	files="$(grep -ho 'run_backfill [a-z-]* [a-z-]*\.sql' "$deploy_src/release.sh" "$deploy_src/rollback.sh" | awk '{print $3}' | sort -u)"
+	[[ -n "$files" ]] || { fail $name "no run_backfill lines found"; return; }
+	# Files a branch still has to add (the scripts warn while one is missing); none now.
+	local pending=" "
+	for f in $files; do
+		if [[ ! -f "$deploy_src/sql/$f" && "$pending" == *" $f "* ]]; then continue; fi
+		[[ -f "$deploy_src/sql/$f" ]] || { fail $name "deploy/sql/$f is run by the release but missing"; return; }
+		# Plain SQL: the api tests run these files with sqlx, which knows no psql meta-commands.
+		if grep -q '^[[:space:]]*\\' "$deploy_src/sql/$f"; then fail $name "$f uses a psql meta-command"; return; fi
+	done
+	script="$deploy_src/sql/confirm-meetings.sql"
+	guard="$(grep -n "attname = 'confirmed_at'" "$script" | head -n 1 | cut -d: -f1)"
+	update="$(grep -n 'update app.sales_meetings' "$script" | head -n 1 | cut -d: -f1)"
+	((${guard:-0} > 0 && ${update:-0} > guard)) || { fail $name "confirm-meetings.sql does not check confirmed_at before its UPDATE"; return; }
+	grep -q "return;" "$script" || { fail $name "confirm-meetings.sql does not stop early"; return; }
+	script="$deploy_src/sql/retag-bulk-entries.sql"
+	guard="$(grep -n 'version = 144' "$script" | head -n 1 | cut -d: -f1)"
+	update="$(grep -n 'update app.sales_timeline' "$script" | head -n 1 | cut -d: -f1)"
+	((${guard:-0} > 0 && ${update:-0} > guard)) || { fail $name "retag-bulk-entries.sql does not check 0144 before its UPDATE"; return; }
+	grep -q "return;" "$script" || { fail $name "retag-bulk-entries.sql does not stop early"; return; }
+	pass $name
+}
+
+# --- round 5, 9.2: a rollback that stops half-way says it is not done and to run it again ----------
+case_rollback_not_done() {
+	local d name=rollback_that_stops_says_run_it_again
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy web did not fail the rollback"; return; }
+	grep -qF "rollback: NOT done" <<<"$out" || { fail $name "no 'NOT done': $out"; return; }
+	grep -qF "run deploy/rollback.sh aaa111 again until it prints \"rollback to aaa111 done\"" <<<"$out" ||
+		{ fail $name "no 'run it again': $out"; return; }
+	grep -qF "Caddyfile" <<<"$out" || { fail $name "no word on backing out the Caddyfile first: $out"; return; }
+	if grep -q "action=rollback" "$d/releases.log"; then fail $name "a stopped rollback was recorded"; return; fi
+	# Run again (web healthy now): done, recorded.
+	run_in "$d" rollback.sh aaa111
+	((status == 0)) || { fail $name "the second run failed: $out"; return; }
+	grep -qF "rollback to aaa111 done" <<<"$out" || { fail $name "no 'done' on the second run: $out"; return; }
+	if grep -qF "NOT done" <<<"$out"; then fail $name "a finished rollback said NOT done"; return; fi
+	pass $name
+}
+
+# --- round 6, 9.1: a rollback that stops after a FAILED release names what deploy/.env really holds
+case_rollback_not_done_after_failed_release() {
+	local d name=rollback_that_stops_after_a_failed_release_names_the_last_good_one env_tag
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	printf '\nXP_IMAGE_TAG=bbb222\n' >>"$d/.env"
+	# ccc333 fails after its migration: release.sh records release-started and leaves .env alone.
+	FAKE_UNHEALTHY=web run_in "$d" release.sh ccc333
+	((status != 0)) || { fail $name "an unhealthy web did not fail the release"; return; }
+	tail -n 1 "$d/releases.log" | grep -q " tag=ccc333 .*action=release-started" ||
+		{ fail $name "no release-started line: $(cat "$d/releases.log")"; return; }
+	env_tag="$(sed -n 's/^XP_IMAGE_TAG=//p' "$d/.env" | tail -n 1)"
+	[[ "$env_tag" == bbb222 ]] || { fail $name "the failed release changed deploy/.env to $env_tag"; return; }
+	# Back to an older release, and that stops too.
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh aaa111
+	((status != 0)) || { fail $name "an unhealthy web did not fail the rollback"; return; }
+	grep -qF "deploy/.env and deploy/releases.log still name bbb222." <<<"$out" ||
+		{ fail $name "does not name what deploy/.env holds (bbb222): $out"; return; }
+	grep -qF "The failed release was ccc333" <<<"$out" || { fail $name "the failed release is not named apart: $out"; return; }
+	if grep -qF "still name ccc333" <<<"$out"; then fail $name "names the failed release as in deploy/.env: $out"; return; fi
+	# The default target after a failure is the last good release; the message says the same.
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy web did not fail the default rollback"; return; }
+	grep -qF "still name bbb222." <<<"$out" && grep -qF "The failed release was ccc333" <<<"$out" ||
+		{ fail $name "default rollback after a failure: $out"; return; }
+	grep -qF "run deploy/rollback.sh bbb222 again" <<<"$out" || { fail $name "no 'run it again' for bbb222: $out"; return; }
+	# After an ordinary release no failed release is mentioned.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_UNHEALTHY=web run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy web did not fail the plain rollback"; return; }
+	if grep -qF "failed release was" <<<"$out"; then fail $name "a failed release named after a good one: $out"; return; fi
+	grep -qF "still name bbb222." <<<"$out" || { fail $name "plain rollback: $out"; return; }
+	pass $name
+}
+
+# --- round 6, 9.1: over 0128, a stopped rollback to the release .env already starts does not say
+# "put them back by hand"; to an older one it names the release in .env
+case_rollback_not_done_held_after_failed_release() {
+	local d name=stopped_rollback_over_0128_after_a_failed_release_says_the_right_way_back applied
+	applied="$(date -u -d 2026-12-02T09:59:00Z +%s)"
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T09:58:30Z tag=bbb222 previous=aaa111 migrations=expand action=release-started"
+	} >"$d/releases.log"
+	printf '\nXP_IMAGE_TAG=aaa111\n' >>"$d/.env"
+	printf '%s\t%s\n' "_sqlx_migrations" "$applied" >"$d/answers"
+	FAKE_UNHEALTHY=api FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	((status != 0)) || { fail $name "an unhealthy api was no failure"; return; }
+	if grep -qF "put them back by hand" <<<"$out"; then fail $name "asks to put back rows aaa111 needs aside: $out"; return; fi
+	grep -qF "set aside, as aaa111 needs them" <<<"$out" || { fail $name "no word on the rows: $out"; return; }
+	grep -qF "still name aaa111." <<<"$out" && grep -qF "The failed release was bbb222" <<<"$out" ||
+		{ fail $name "wrong names: $out"; return; }
+	pass $name
+}
+
+# --- round 5, 9.9: after "Server lost", the README's releases.log line lets a later rollback come back
+case_server_lost_log() {
+	local d name=server_lost_line_makes_the_restored_release_a_rollback_target cmd
+	cmd="$(grep -m1 "^ *printf '%s tag=%s previous=none migrations=expand action=release" "$deploy_src/backup/README.md")"
+	[[ -n "$cmd" ]] || { fail $name "deploy/backup/README.md has no releases.log line for a lost server"; return; }
+	d="$(new_dir)"
+	cmd="${cmd//<sha>/aaa111}"
+	cmd="${cmd//deploy\/releases.log/$d/releases.log}"
+	bash -c "$cmd" || { fail $name "the README's line did not run: $cmd"; return; }
+	run_in "$d" release.sh bbb222
+	((status == 0)) || { fail $name "the next release failed: $out"; return; }
+	grep -q " tag=bbb222 previous=aaa111 .*action=release$" "$d/releases.log" || { fail $name "the next release names no previous: $(cat "$d/releases.log")"; return; }
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback to the restored release failed: $out"; return; }
+	grep -qF "rollback to aaa111 done" <<<"$out" || { fail $name "not back on the restored release: $out"; return; }
+	pass $name
+}
+
+# --- round 7, 7.2: B20's move runs again once the new api serves, and after a rollback -----------
+case_b20_call_backs() {
+	local d name=release_and_rollback_run_the_b20_fix_again api b20 web
+	d="$(new_dir)"
+	# The file is another area's (item 2.3); a stand-in where it is not on this branch yet.
+	[[ -f "$d/sql/b20-call-backs.sql" ]] || echo "select 1;" >"$d/sql/b20-call-backs.sql"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	b20="$(line_of 'task=b20-call-backs')"
+	web="$(line_of 'up -d --no-deps web')"
+	((api > 0 && b20 > api && web > b20)) || { fail $name "release: api $api, b20 $b20, web $web"; return; }
+	# It fails: the release stands, loudly, with the command to run by hand.
+	d="$(new_dir)"
+	[[ -f "$d/sql/b20-call-backs.sql" ]] || echo "select 1;" >"$d/sql/b20-call-backs.sql"
+	FAKE_FAIL="task=b20-call-backs" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed B20 fix failed the release: $out"; return; }
+	grep -qF "WARNING: the never-reached leads the old api made Call backs" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -qF "deploy/sql/b20-call-backs.sql" <<<"$out" || { fail $name "no command to run by hand: $out"; return; }
+	grep -q " tag=abc123 .*action=release$" "$d/releases.log" || { fail $name "release not recorded"; return; }
+	# The rollback runs it too, with the target in effect.
+	d="$(new_dir)"
+	[[ -f "$d/sql/b20-call-backs.sql" ]] || echo "select 1;" >"$d/sql/b20-call-backs.sql"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	b20="$(line_of 'task=b20-call-backs')"
+	((api > 0 && b20 > api)) || { fail $name "rollback: api $api, b20 $b20"; return; }
+	grep -F 'task=b20-call-backs' <<<"$log" | grep -q "tag=aaa111" || { fail $name "rollback: not run with the target in effect: $log"; return; }
+	pass $name
+}
+
+# --- round 7, 7.2 (B22 yes): 0149's Meeting scheduled clean-up runs again after the api roll -----
+case_meeting_scheduled() {
+	local d name=release_and_rollback_run_the_meeting_scheduled_fix_again api ms f
+	d="$(new_dir)"
+	# The files are other areas' (items 1.4, 2.3); stand-ins where they are not on this branch yet.
+	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	ms="$(line_of 'task=meeting-scheduled')"
+	((api > 0 && ms > api)) || { fail $name "release: api $api, meeting-scheduled $ms"; return; }
+	d="$(new_dir)"
+	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
+	FAKE_FAIL="task=meeting-scheduled" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed clean-up failed the release: $out"; return; }
+	grep -qF "WARNING: the Meeting scheduled leads the old api changed" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -qF "deploy/sql/meeting-scheduled.sql" <<<"$out" || { fail $name "no command to run by hand: $out"; return; }
+	d="$(new_dir)"
+	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	ms="$(line_of 'task=meeting-scheduled')"
+	((api > 0 && ms > api)) || { fail $name "rollback: api $api, meeting-scheduled $ms"; return; }
+	pass $name
+}
+
+# --- round 7, 7.3: a release run again after one that stopped keeps every pre-release dump --------
+case_rerun_keeps_dumps() {
+	local d name=rerun_of_a_stopped_release_prunes_no_dump
+	# A first release (empty log) and one after a finished release: the usual pruning dump.
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	grep -qx "backup.sh --local-only" <<<"$log" || { fail $name "first release: $(grep '^backup.sh' <<<"$log")"; return; }
+	d="$(new_dir)"
+	echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release" >"$d/releases.log"
+	run_in "$d" release.sh abc123
+	grep -qx "backup.sh --local-only" <<<"$log" || { fail $name "after a finished release: $(grep '^backup.sh' <<<"$log")"; return; }
+	# The migration failed: the log ends `release-started`. The run again prunes nothing.
+	d="$(new_dir)"
+	echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release" >"$d/releases.log"
+	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
+	((status != 0)) || { fail $name "a failed migration did not fail the release"; return; }
+	tail -n 1 "$d/releases.log" | grep -q "action=release-started$" || { fail $name "last line: $(tail -n 1 "$d/releases.log")"; return; }
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "the run again failed: $out"; return; }
+	grep -qx "backup.sh --local-only --no-prune" <<<"$log" || { fail $name "run again: $(grep '^backup.sh' <<<"$log")"; return; }
+	# Once it succeeded, the next release prunes again.
+	run_in "$d" release.sh def456
+	grep -qx "backup.sh --local-only" <<<"$log" || { fail $name "after the run again succeeded: $(grep '^backup.sh' <<<"$log")"; return; }
+	# backup.sh itself: --no-prune keeps every local dump; without it the three newest stay.
+	d="$(new_dir)"
+	mkdir -p "$d/backup/local"
+	local i
+	for i in 1 2 3 4; do
+		: >"$d/backup/local/xperienz-2026120${i}T000000Z.dump"
+		touch -d "2026-12-0${i} 00:00:00" "$d/backup/local/xperienz-2026120${i}T000000Z.dump"
+	done
+	run_in "$d" backup/real-backup.sh --local-only --no-prune
+	((status == 0)) || { fail $name "backup.sh --local-only --no-prune failed: $out"; return; }
+	[[ -f "$d/backup/local/xperienz-20261201T000000Z.dump" ]] || { fail $name "--no-prune removed the oldest dump"; return; }
+	(($(ls -1 "$d/backup/local"/xperienz-*.dump | wc -l) == 5)) || { fail $name "--no-prune: $(ls -1 "$d/backup/local")"; return; }
+	run_in "$d" backup/real-backup.sh --local-only
+	((status == 0)) || { fail $name "backup.sh --local-only failed: $out"; return; }
+	(($(ls -1 "$d/backup/local"/xperienz-*.dump | wc -l) == 3)) || { fail $name "--local-only kept: $(ls -1 "$d/backup/local")"; return; }
+	[[ ! -f "$d/backup/local/xperienz-20261201T000000Z.dump" ]] || { fail $name "--local-only kept the oldest dump"; return; }
+	# The nightly upload never skips pruning.
+	run_in "$d" backup/real-backup.sh --no-prune
+	((status == 64)) || { fail $name "--no-prune without --local-only: exit $status"; return; }
+	pass $name
+}
+
 case_delay_history
 case_delay_history_back
 case_notifier_first
@@ -909,6 +1380,23 @@ case_restore_notifier
 case_early_probe
 case_restore_future
 case_backup_secret
+case_caddyfile
+case_migrate_lock_retry
+case_failed_migrate_db_ahead
+case_retag_bulk
+case_retag_before_a_late_failure
+case_confirm_meetings
+case_rollback_backfills
+case_db_ahead
+case_local_dump_not_recorded
+case_backfill_files_and_guards
+case_rollback_not_done
+case_rollback_not_done_after_failed_release
+case_rollback_not_done_held_after_failed_release
+case_server_lost_log
+case_b20_call_backs
+case_meeting_scheduled
+case_rerun_keeps_dumps
 
 echo "release-selftest: $passes passed, $fails failed"
 ((fails == 0))

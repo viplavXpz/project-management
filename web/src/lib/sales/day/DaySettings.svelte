@@ -121,9 +121,12 @@
 		display: grid;
 		margin-bottom: var(--space-6);
 	}
+	/* A section's heading, not another field label (round 4, ui no. 8: on a phone "Tries and
+	   retries" read like "Tries per rep…" under it): the kit's section size, with the room between
+	   sections above it (docs/ui-components.md, "Space"). */
 	.h {
-		margin: var(--space-5) 0 0;
-		font: var(--t-strong);
+		margin: var(--space-7) 0 0;
+		font: var(--t-head);
 		color: var(--text-strong);
 	}
 	.rule .h:first-child {

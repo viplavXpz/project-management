@@ -24,6 +24,8 @@
 	let box: HTMLElement | undefined = $state();
 	let url = $state<string | null>(null);
 	let failed = $state(false);
+	/** No picture will come: the tile says so and stays small. */
+	const none = $derived(!hasSnapshot || failed);
 
 	$effect(() => {
 		if (!hasSnapshot || !box || url || typeof IntersectionObserver === 'undefined') return;
@@ -54,12 +56,13 @@
 	}
 </script>
 
-<span class="thumb" bind:this={box} data-testid="board-thumb">
+<span class="thumb" bind:this={box} data-testid="board-thumb" data-empty={none ? '' : undefined}>
 	{#if url && !failed}
 		<img src={url} {alt} loading="lazy" onerror={() => (failed = true)} />
 	{:else}
 		<span class="placeholder" role="img" aria-label={alt} data-testid="thumb-fallback">
-			<span aria-hidden="true">▣</span>
+			<!-- Words, not a symbol: an empty box with a mark looked like a broken picture (UI audit 23 Dec, 33). -->
+			{#if none}<span aria-hidden="true">No preview</span>{/if}
 		</span>
 	{/if}
 </span>
@@ -85,7 +88,10 @@
 		place-items: center;
 		width: 100%;
 		height: 100%;
+		padding: 0 var(--space-1);
 		color: var(--text-2);
-		font-size: 1.4rem;
+		font: var(--t-label);
+		font-weight: 400;
+		text-align: center;
 	}
 </style>

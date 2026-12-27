@@ -636,9 +636,9 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		rec.note(`lists before: ${names.join(' > ')}`);
 		const autumn = rows.filter({ hasText: 'Autumn sheet' });
 		await expect(autumn).toHaveCount(1);
-		// UX 9.9: each list has its own up and down arrows.
-		await autumn.getByRole('button', { name: 'Move Autumn sheet up' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'moved up' })).toBeAttached();
+		// UX 9.9: each list has its own up and down arrows. A new list is on top (27 Dec 2026).
+		await autumn.getByRole('button', { name: 'Move Autumn sheet down' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'moved down' })).toBeAttached();
 		rec.note(`lists after: ${(await rows.locator('.name').allInnerTexts()).join(' > ')}`);
 		await rec.shot(page, 'list-priority');
 	});
@@ -746,6 +746,8 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await page.goto('/sales/team');
 		await hydrated(page);
 		await page.getByTestId('cover-row').getByRole('button', { name: 'End cover' }).click();
+		// It asks first (UX round 2, no. 13).
+		await page.getByRole('dialog').getByRole('button', { name: 'End cover' }).click();
 		await expect(page.getByTestId('toast').getByText('Cover for Ravi Rep ended')).toBeVisible();
 		await expect(page.getByTestId('cover-row')).toHaveCount(0);
 		await rec.shot(page, 'cover-ended');

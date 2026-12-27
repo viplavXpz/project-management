@@ -4,11 +4,20 @@
 //! - `GET /api/projects/{id}/contact` (`project.view`): the current contact, whether the caller may
 //!   set it, who can be chosen, how many client logins the project has and whether the note's
 //!   "Also send to the client" is on.
-//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit`; choosing a person
-//!   also needs `people.view_artist_names`, since the picker lists names): `204`, `404`,
-//!   `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
+//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit`, and [`lead_ok`];
+//!   choosing a person also needs `people.view_artist_names`, since the picker lists names):
+//!   `204`, `404`, `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
 //!
-//! Eligible: an active studio user, not a freelancer, who holds `studio_note.post` on the project.
+//! Only a Lead sets it (audit 23 Dec, round 2, 3.1): the contact leads the project (D1), so whoever
+//! could set it could make themselves the Lead. `version.share` on the project is the Lead's: its
+//! creator, its contact, an Admin or a Lead Artist (`db::principal_loader::project_grant`).
+//! Whoever manages people (`users.manage`) may too. Migration 0145 refuses the same in the
+//! database; taking the creator or contact off the project uses the same rule (round 3, 3.4).
+//!
+//! Eligible: an active studio user, not a freelancer, whose role holds `studio_note.post` and who
+//! reaches the project ([`may_be_contact`]). The role is asked, not the project grant: since B19
+//! (owner, 27 Dec 2026) `studio_note.post` on a project is the Lead's, which a person becomes by
+//! being made the contact.
 //! An unknown id gives the same `422` as an ineligible one, so nothing is learned from it.
 //! Owner override (1 Dec 2026): no WhatsApp number; the client sees a name and an email.
 
@@ -93,7 +102,7 @@ async fn read(
     if p.side != Side::Studio {
         return Err(ApiError::NotFound);
     }
-    let can_set = can(&p, Cap::ProjectEdit, Some(project));
+    let can_set = may_set(&p, project);
     let names_ok = can(&p, Cap::PeopleViewArtistNames, Some(project));
     let view = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
@@ -141,6 +150,35 @@ async fn read(
     Ok(Json(view))
 }
 
+/// Whether `p` may change who leads the project: set its contact, or take its creator or contact
+/// off it. The project's `version.share` (its Lead: creator, contact, an Admin or a Lead Artist)
+/// or `users.manage`, as migration 0145's trigger decides (audit 23 Dec, round 3, 3.4).
+pub(crate) fn lead_ok(p: &domain::principal::Principal, project: domain::ids::ProjectId) -> bool {
+    can(p, Cap::VersionShare, Some(project)) || can(p, Cap::UsersManage, None)
+}
+
+/// Whether `who` may be made the contact of `project`: their role holds `studio_note.post` and
+/// reaches the project (it reaches every project, or they are on it). Asked of the role, not of
+/// the project grant (round 6, 6.2): since B19 the note is one of the Lead's powers
+/// (`db::roles::LEAD_CAPS`), which someone who is not yet the creator or the contact lacks there,
+/// so asking the grant would make nobody new eligible. `app.contact_eligible` decides the rest.
+pub(crate) fn may_be_contact(
+    who: &domain::principal::Principal,
+    project: domain::ids::ProjectId,
+) -> bool {
+    who.side == domain::principal::Side::Studio
+        && who.studio_role.as_ref().is_some_and(|role| {
+            role.caps.contains(Cap::StudioNotePost)
+                && (role.scope == domain::principal::ProjectScope::All
+                    || who.memberships.contains_key(&project))
+        })
+}
+
+/// Whether `p` may change the project's contact: its Lead only (`replace` checks the same).
+fn may_set(p: &domain::principal::Principal, project: domain::ids::ProjectId) -> bool {
+    can(p, Cap::ProjectEdit, Some(project)) && lead_ok(p, project)
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetContact {
@@ -164,7 +202,9 @@ async fn replace(
     body: Result<Json<SetContact>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
-    require_in(&p, Cap::ProjectEdit, project)?;
+    if !may_set(&p, project) {
+        return Err(ApiError::NotFound);
+    }
     let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.user_id.is_some() {
         require_in(&p, Cap::PeopleViewArtistNames, project)?;
@@ -173,7 +213,7 @@ async fn replace(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         let outcome = db::contact::set(c, project, to, state.clock.as_ref(), |who| {
-            can(who, Cap::StudioNotePost, Some(project))
+            may_be_contact(who, project)
         })
         .await?;
         let before = match outcome {

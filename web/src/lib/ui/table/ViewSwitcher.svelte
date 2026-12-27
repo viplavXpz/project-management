@@ -112,7 +112,7 @@
 	<Popover bind:open label="Views" titled align="start" onOpenChange={(o) => o && (mode = 'list')}>
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="btn quiet" data-testid="view-switcher">
-				<span class="vlabel">View:</span> <span class="vname">{current?.name ?? builtInName}</span>{#if changed}<span class="chg"> (changed)</span>{/if}<Icon path={CHEVRON_DOWN} size={16} />
+				<span class="vlabel">View:</span> <span class="vname">{current?.name ?? builtInName}</span>{#if changed}<span class="chg">{' (changed)'}</span>{/if}<Icon path={CHEVRON_DOWN} size={16} />
 			</button>
 		{/snippet}
 
@@ -176,6 +176,35 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
+	}
+	/* A phone: View starts a row of its own and shares it with Filters, Sort and Select (UI audit,
+	   23 Dec: the toolbar took four rows); it keeps its name's width, and only a long name is cut. */
+	@media (max-width: 767px) {
+		.switcher {
+			flex: 0 1 auto;
+			min-width: 0;
+			max-width: 50%;
+		}
+		.switcher :global(.btn[data-testid='view-switcher']) {
+			min-width: 0;
+			max-width: 100%;
+		}
+		.vname {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		/* The view's name alone on a phone: "View:" took the room the name needed (UI round 2, no.
+		   12: "View: St…"). The button's name still says it (the label is kept for screen readers). */
+		.vlabel {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
 	}
 	.changed {
 		display: inline-flex;

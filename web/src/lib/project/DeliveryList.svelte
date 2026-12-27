@@ -706,10 +706,12 @@
 		width: 100%;
 		box-sizing: border-box;
 	}
+	/* The kit's field label (UI audit 23 Dec, nos. 75 and 103). */
 	.field-label {
 		display: block;
 		margin-bottom: var(--space-1);
-		font-weight: 600;
+		color: var(--text-2);
+		font: var(--t-label);
 	}
 	#withdraw-reason-error {
 		color: var(--danger);

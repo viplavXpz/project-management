@@ -1,6 +1,6 @@
 //! Email threads and messages with known people, and send reservations (`Idempotency-Key`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
@@ -172,15 +172,30 @@ pub async fn have_message(
     rep: UserId,
     gmail_message_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "select exists (select 1 from app.sales_email_messages m \
+    let ids = [gmail_message_id.to_string()];
+    Ok(!have_messages(conn, rep, &ids).await?.is_empty())
+}
+
+/// Which of these Gmail messages are already kept for `rep`: one query for a whole check, on
+/// the `gmail_message_id` index (0147; round 6, 3.3: it was a transaction and a scan per id).
+pub async fn have_messages(
+    conn: &mut PgConnection,
+    rep: UserId,
+    gmail_message_ids: &[String],
+) -> Result<HashSet<String>, sqlx::Error> {
+    if gmail_message_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let found: Vec<String> = sqlx::query_scalar(
+        "select distinct m.gmail_message_id from app.sales_email_messages m \
            join app.sales_email_threads t on t.id = m.thread_id \
-           where t.rep_id = $1 and m.gmail_message_id = $2)",
+           where t.rep_id = $1 and m.gmail_message_id = any($2)",
     )
     .bind(rep.as_uuid())
-    .bind(gmail_message_id)
-    .fetch_one(conn)
-    .await
+    .bind(gmail_message_ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 /// The addresses of the people `rep` owns (lower case), most recently active first, at most

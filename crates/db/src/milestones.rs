@@ -357,6 +357,26 @@ pub(crate) async fn lock_projects(
     Ok(())
 }
 
+/// B23 (owner, 27 Dec 2026; round 7, 5.4): an edit that takes back the plan the client has
+/// (`WithdrawsSentPlan`) or reopens one they confirmed (`ReopensPlan`) is the project's Lead's,
+/// as sending the plan is (B16): anyone else is refused `plan_sent_lead_only`, before anything is
+/// written. Every edit that leaves the client's plan alone, and every edit of a draft plan, stays
+/// the team's. The Lead set is the database's own (`app.current_user_leads_project`).
+pub(crate) async fn lead_only(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    effect: EditEffect,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    if matches!(
+        effect,
+        EditEffect::WithdrawsSentPlan | EditEffect::ReopensPlan
+    ) && !crate::project_people::caller_leads(conn, project).await?
+    {
+        return Ok(Some("plan_sent_lead_only"));
+    }
+    Ok(None)
+}
+
 /// Carry out what an edit does to the plan and return the plan state afterwards.
 pub(crate) async fn apply_effect(
     conn: &mut PgConnection,
@@ -439,6 +459,10 @@ pub async fn create(
             return Ok(EditOutcome::Refused("delivery_exists"));
         }
     }
+    let effect = structure_edit_effect(plan, input.kind);
+    if let Some(code) = lead_only(conn, project, effect).await? {
+        return Ok(EditOutcome::Refused(code));
+    }
     let last: Option<i32> =
         sqlx::query_scalar("select max(position) from app.milestones where project_id = $1")
             .bind(project.as_uuid())
@@ -495,7 +519,6 @@ pub async fn create(
         .execute(&mut *conn)
         .await?;
     }
-    let effect = structure_edit_effect(plan, input.kind);
     sqlx::query(
         "insert into app.milestones (id, studio_id, project_id, position, name, kind, planned_start, planned_end) \
          values ($6, app.current_studio_id(), $1, $7, $2, $3, $4, $5)",
@@ -645,6 +668,9 @@ pub async fn update_expecting(
     {
         effect = EditEffect::WithdrawsSentPlan;
     }
+    if let Some(code) = lead_only(conn, before.project_id, effect).await? {
+        return Ok((EditOutcome::Refused(code), None));
+    }
     // A milestone with an agreed date never stops being client-facing through an edit (the rules
     // refuse it: that takes a client-approved change request), so the agreed date is never
     // written here. Becoming client-facing starts without an agreed date; confirmation sets it.
@@ -758,6 +784,9 @@ pub async fn delete_returning(
         return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let effect = structure_edit_effect(plan, found.kind);
+    if let Some(code) = lead_only(conn, found.project_id, effect).await? {
+        return Ok((EditOutcome::Refused(code), None));
+    }
     // Its assignees (whole-milestone and on its tasks) go with it; whoever has no assignment
     // left on the project loses access (review S3-1).
     let people = people_of(conn, id).await?;
@@ -836,8 +865,11 @@ pub(crate) async fn people_of(
 }
 
 /// [`crate::project_people::release_if_unassigned`] for several people after their milestone
-/// went (through `app.release_unassigned`, which also works in the client's context while it
-/// approves a removal). Each ended membership is audited as `project_member.released`.
+/// went (through `app.release_or_keep_unassigned`, which also works in the client's context while
+/// it approves a removal). Each ended membership is audited as `project_member.released`, each
+/// person kept on as a guest for their open review work as `project_member.guest_added`. Whoever
+/// is removed also loses the comments still given to them there, inside the definer (audit 23
+/// Dec, round 5, 6.3), as [`crate::project_people::remove_studio_member`] does.
 pub(crate) async fn release_people(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -848,21 +880,46 @@ pub(crate) async fn release_people(
     if people.is_empty() {
         return Ok(());
     }
-    let released: Vec<Uuid> = sqlx::query_scalar("select app.release_unassigned($1, $2)")
-        .bind(project.as_uuid())
-        .bind(people)
-        .fetch_all(&mut *conn)
-        .await?;
-    for user in released {
+    // Audit 23 Dec, round 3: the project's creator and contact lead it and stay (3.1). The
+    // database function keeps them too (round 4, 7.1): a client approving a removal cannot see
+    // the studio's memberships, so this filter matches nobody for them and is a second guard.
+    let people: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "select u from unnest($2::uuid[]) u where not exists ( \
+           select 1 from app.project_members pm where pm.project_id = $1 and pm.user_id = u \
+           and {})",
+        crate::project_people::LEADS_IT
+    ))
+    .bind(project.as_uuid())
+    .bind(people)
+    .fetch_all(&mut *conn)
+    .await?;
+    // Someone whose review work is still open (`app.keeps_as_guest`) stays as a guest (round 3,
+    // 3.2), decided inside the definer for the same reason (round 4, 7.1). Where the caller may
+    // not change memberships, it changes nothing.
+    let outcome: Vec<(Uuid, bool)> = sqlx::query_as(
+        "select person, kept from app.release_or_keep_unassigned($1, $2, $3) \
+         order by kept desc, person",
+    )
+    .bind(project.as_uuid())
+    .bind(&people)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, kept) in outcome {
+        let (action, reason) = if kept {
+            ("project_member.guest_added", "review_work_open")
+        } else {
+            ("project_member.released", "no_assignments_left")
+        };
         crate::audit::record(
             conn,
             crate::audit::AuditEntry {
                 actor: by,
                 preview_of: None,
-                action: "project_member.released",
+                action,
                 target_type: "project",
                 target_id: Some(project.as_uuid()),
-                data: serde_json::json!({ "user": user, "reason": "no_assignments_left" }),
+                data: serde_json::json!({ "user": user, "reason": reason }),
                 at: now,
             },
         )
@@ -903,6 +960,9 @@ pub async fn reorder(
             EditEffect::Free => {}
             other => effect = other,
         }
+    }
+    if let Some(code) = lead_only(conn, project, effect).await? {
+        return Ok(EditOutcome::Refused(code));
     }
     // Once the client has a plan, its client-facing milestones stay in order of their due dates
     // (review P3-5): a reorder that breaks it is refused, as a send would be.
@@ -1175,7 +1235,11 @@ pub(crate) async fn all_active_studio_users(
 }
 
 /// Make `user` an active studio member of the project (what gives an Assigned-scope person
-/// access). An existing client membership is never touched: only studio users get here.
+/// access). An existing client membership is never touched: only studio users get here. A guest
+/// (on the project only to QC a draft, or for work passed on to them) given real work here becomes
+/// a full member: their role's rights, no longer a freelancer's (audit 23 Dec, round 2, 3.4). When
+/// that work goes while their review work is still open, they are a guest again
+/// ([`crate::project_people::release_if_unassigned`]).
 pub(crate) async fn ensure_member(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1185,7 +1249,7 @@ pub(crate) async fn ensure_member(
         "insert into app.project_members as pm (project_id, user_id, studio_id, role_id, status) \
          values ($1, $2, app.current_studio_id(), null, 'active') \
          on conflict (project_id, user_id) do update set status = 'active', guest = false \
-         where pm.status <> 'active' and pm.role_id is null",
+         where pm.role_id is null and (pm.status <> 'active' or pm.guest)",
     )
     .bind(project.as_uuid())
     .bind(user)
@@ -1282,15 +1346,24 @@ pub async fn set_assignees_consented(
              and a.milestone_id <> $3) \
              and not exists (select 1 from app.tasks t \
              where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
-             and not (pm.guest and app.guest_has_review_work($1, pm.user_id)) \
-             and not {} order by pm.user_id",
-            crate::project_people::REACHES_ALL
+             and not app.keeps_as_guest($1, pm.user_id) \
+             and not {} and not {} order by pm.user_id",
+            crate::project_people::REACHES_ALL,
+            crate::project_people::LEADS_IT
         ))
         .bind(found.project_id.as_uuid())
         .bind(&leaving)
         .bind(id.as_uuid())
         .fetch_all(&mut *conn)
         .await?;
+        // Only the project's Lead takes a colleague off (B16): for anyone else a colleague stays
+        // on as they are, so only the caller's own access can end and only they are named.
+        let ending: Vec<Uuid> =
+            if crate::project_people::caller_leads(conn, found.project_id).await? {
+                ending
+            } else {
+                ending.into_iter().filter(|u| *u == by.as_uuid()).collect()
+            };
         if !ending.is_empty() {
             return Ok(AssignOutcome::AccessEnds(
                 ending.into_iter().map(UserId).collect(),

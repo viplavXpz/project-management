@@ -67,7 +67,7 @@ pub struct OtherMarket {
 }
 
 impl OtherMarket {
-    /// "This lead is International. Give it to Simran (India)?"; "(no market yet)" for an SDR
+    /// "This lead is International. Give it to Asha (India)?"; "(no market yet)" for an SDR
     /// with none.
     pub fn question(&self, total: usize) -> String {
         let rep = format!(

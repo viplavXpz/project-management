@@ -78,8 +78,9 @@ async fn days_of(conn: &mut PgConnection) -> Result<Days, sqlx::Error> {
     })
 }
 
-fn step_of(m: &MilestoneRow) -> Step {
+fn step_of(m: &MilestoneRow, work: &HashMap<Uuid, NaiveDate>) -> Step {
     Step {
+        work_from: work.get(&m.id.as_uuid()).copied(),
         id: m.id.as_uuid(),
         position: m.position,
         kind: m.kind,
@@ -305,6 +306,24 @@ struct Ground {
     expected: Option<NaiveDate>,
     /// The IST day the suggestion is for.
     today: NaiveDate,
+    /// Per milestone, the earliest start of its tasks that have begun (T6).
+    work_from: HashMap<Uuid, NaiveDate>,
+}
+
+/// Per milestone of `project`, the earliest start of its tasks that have begun (in progress or
+/// done): no shift moves the milestone's start past it (T6).
+async fn work_started(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<HashMap<Uuid, NaiveDate>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select milestone_id, min(planned_start) from app.tasks \
+         where project_id = $1 and status <> 'not_started' group by milestone_id",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 async fn ground(
@@ -352,12 +371,16 @@ async fn ground(
         arrivals: late_arrivals(conn, project).await?,
         expected,
         today,
+        work_from: work_started(conn, project).await?,
     }))
 }
 
 impl Ground {
     fn steps(&self) -> Vec<Step> {
-        self.milestones.iter().map(step_of).collect()
+        self.milestones
+            .iter()
+            .map(|m| step_of(m, &self.work_from))
+            .collect()
     }
 
     fn paused(&self) -> bool {
@@ -444,7 +467,9 @@ impl Ground {
         })
     }
 
-    fn all(&self, today: NaiveDate) -> Vec<Suggestion> {
+    /// `client_today`: the client's own day ([`client_today`]); their review is late only once its
+    /// feedback day is over on it (D15).
+    fn all(&self, today: NaiveDate, client_today: NaiveDate) -> Vec<Suggestion> {
         if self.paused() {
             return Vec::new();
         }
@@ -482,14 +507,14 @@ impl Ground {
             else {
                 continue;
             };
-            if seen.contains(&version.as_uuid()) || today <= due {
+            if seen.contains(&version.as_uuid()) || client_today <= due {
                 continue;
             }
             let Some(m) = by_id.get(&r.milestone_id.as_uuid()) else {
                 continue;
             };
             let covered = self.covered(Cause::ClientLate, version.as_uuid(), None);
-            let days = late_days(due, today, &spans, covered, &cal);
+            let days = late_days(due, client_today, &spans, covered, &cal);
             if days == 0 {
                 continue;
             }
@@ -548,13 +573,63 @@ impl Ground {
     }
 }
 
-/// What the portal suggests for the project today (empty when paused, archived or not visible).
+/// Per project (of `projects`, else every one the caller reads), the stored time zones of its
+/// active client members who may answer: send feedback or approve (with "anyone at the client"
+/// sending, whoever may comment). `None` for a member with no zone stored (IST). The zones are
+/// read through `app.client_time_zones` (round 3, 4.4), so a client reads their colleagues' as
+/// the studio does.
+pub async fn answerer_zones(
+    conn: &mut PgConnection,
+    projects: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, Vec<Option<String>>>, sqlx::Error> {
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "with m as ( \
+             select pm.project_id, pm.user_id from app.project_members pm \
+             join app.projects p on p.id = pm.project_id \
+             join app.users u on u.id = pm.user_id and u.side = 'client' and u.status = 'active' \
+             where ($1::uuid[] is null or pm.project_id = any($1)) \
+               and pm.status = 'active' and pm.role_id is not null \
+               and exists (select 1 from app.role_capabilities rc where rc.role_id = pm.role_id \
+                           and (rc.cap_key in ('feedback.send', 'version.approve') \
+                                or (rc.cap_key = 'comment.create' \
+                                    and p.feedback_send_mode = 'any_member')))) \
+         select m.project_id, z.time_zone from m \
+         left join app.client_time_zones(array(select distinct user_id from m)) z \
+           on z.user_id = m.user_id",
+    )
+    .bind(projects)
+    .fetch_all(conn)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<Option<String>>> = HashMap::new();
+    for (project, zone) in rows {
+        out.entry(project).or_default().push(zone);
+    }
+    Ok(out)
+}
+
+/// The client's own day at `now` (owner, 23 Dec 2026: audit D15; round 2, 4.1): the day of the
+/// latest-placed of [`answerer_zones`], as `domain::notify::quiet::client_day`. A New York client
+/// is not late at 09:20 IST on the day after their due day: it is still their due day. Read in the
+/// caller's context; nobody who may answer is IST.
+async fn client_today(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<NaiveDate, sqlx::Error> {
+    let zones = answerer_zones(conn, Some(&[project.as_uuid()])).await?;
+    Ok(domain::notify::quiet::client_day(
+        now,
+        zones.values().flatten().map(Option::as_deref),
+    ))
+}
+
+/// What the portal suggests for the project at `now` (empty when paused, archived or not visible).
 pub async fn suggestions(
     conn: &mut PgConnection,
     project: ProjectId,
-    today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Result<Vec<Suggestion>, sqlx::Error> {
-    suggestions_for(conn, project, today, None).await
+    suggestions_for(conn, project, now, None).await
 }
 
 /// [`suggestions`], with the studio's lateness worked out to `expected_on` (the day the person
@@ -562,16 +637,18 @@ pub async fn suggestions(
 pub async fn suggestions_for(
     conn: &mut PgConnection,
     project: ProjectId,
-    today: NaiveDate,
+    now: DateTime<Utc>,
     expected_on: Option<NaiveDate>,
 ) -> Result<Vec<Suggestion>, sqlx::Error> {
+    let today = today_ist(now);
     let Some(mut g) = ground(conn, project, today).await? else {
         return Ok(Vec::new());
     };
     if expected_on.is_some() {
         g.expected = expected_on;
     }
-    Ok(g.all(today))
+    let client = client_today(conn, project, now).await?;
+    Ok(g.all(today, client))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -677,7 +754,20 @@ async fn write_move(
     (source, request): (&'static str, Option<DateChangeId>),
     by: UserId,
     now: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
+) -> Result<NaiveDate, sqlx::Error> {
+    // T6: never past the start of work that has begun on the step, whatever the plan said (an
+    // ask is landed days after it was planned).
+    let work: Option<NaiveDate> = sqlx::query_scalar(
+        "select min(planned_start) from app.tasks \
+         where milestone_id = $1 and status <> 'not_started'",
+    )
+    .bind(m.milestone_id)
+    .fetch_one(&mut *c)
+    .await?;
+    let m = &StepMove {
+        start_to: domain::delays::kept_start(m.start_to, work),
+        ..*m
+    };
     sqlx::query(
         "update app.milestones set planned_start = $2, planned_end = $3, agreed_date = $4 \
          where id = $1",
@@ -718,7 +808,8 @@ async fn write_move(
             at: now,
         },
     )
-    .await
+    .await?;
+    Ok(m.start_to)
 }
 
 /// What an ask planned: its working days and every step's move. The client's own decision reads
@@ -791,8 +882,8 @@ async fn land_step(
         ..*m
     };
     let source = (crate::schedule_change::APPROVAL_SOURCE, request);
-    write_move(c, project, &m, &row, days, &cal, source, by, now).await?;
-    Ok(Span::new(m.start_to, m.end_to))
+    let start = write_move(c, project, &m, &row, days, &cal, source, by, now).await?;
+    Ok(Span::new(start, m.end_to))
 }
 
 /// The steps of an ask the client has no date on (internal ones, ones nobody agreed): they move
@@ -929,7 +1020,7 @@ pub async fn move_dates(
     if plan == PlanStatus::Sent {
         return Ok(MoveOutcome::Refused("plan_sent"));
     }
-    let all = suggestions(conn, project, today).await?;
+    let all = suggestions(conn, project, now).await?;
     let s = match matching(&all, input) {
         Ok(s) => s,
         Err(code) => return Ok(MoveOutcome::Refused(code)),
@@ -1158,7 +1249,7 @@ pub async fn keep_dates(
         return Ok(MoveOutcome::NotFound);
     }
     let now = crate::history::after_lock(conn, project, now).await?;
-    let all = suggestions(conn, project, today_ist(now)).await?;
+    let all = suggestions(conn, project, now).await?;
     let s = match matching(&all, input) {
         Ok(s) => s.clone(),
         Err(code) => return Ok(MoveOutcome::Refused(code)),
@@ -1239,7 +1330,7 @@ pub async fn ask_client(
     if plan == PlanStatus::Sent {
         return Ok(MoveOutcome::Refused("plan_sent"));
     }
-    let all = suggestions(conn, project, today_ist(now)).await?;
+    let all = suggestions(conn, project, now).await?;
     let s = match matching(&all, input) {
         Ok(s) => s.clone(),
         Err(code) => return Ok(MoveOutcome::Refused(code)),

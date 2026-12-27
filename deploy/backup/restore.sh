@@ -23,6 +23,11 @@
 # personal data back; app.privacy_reapply puts the erasures back), end the shares
 # that waited for their 5 minutes (listed: share them again), then start the writers again
 # on the release recorded in deploy/.env (XP_IMAGE_TAG, written by release.sh; never :latest).
+# The restored database may hold migrations newer than that release (a dump or a moment from
+# before a rollback): XP_MIGRATE_DB_AHEAD=1 is written to deploy/.env and used for the start, so
+# that release's `migrate` accepts it and still applies any migration the database lacks (round 2,
+# 6.4; a release from before 24 Dec 2026 does not know the switch: the message on failure says
+# what to type).
 # The roles (xp_app, xp_migrator, xp_worker) are not part of a dump: they exist from the first
 # initialisation of the data directory (or deploy/roles/add-worker-role.sql); a point-in-time
 # restore brings them with it.
@@ -144,6 +149,9 @@ if [[ "$mode" == "pitr" ]]; then
 fi
 # Fix round C-1: the writers come back on the release this server runs.
 use_release_tags
+# Round 2, 6.4: on a database that may be ahead of it (above). The shell's value wins over the
+# file's for this run; the file keeps it for a later `xp up -d`, until the next release.
+export XP_MIGRATE_DB_AHEAD=1
 # OPS-5: the notifier replays the outbox: a rewound database would make it resend notices that
 # were already delivered, so it is stopped and restarted with the writers.
 if "${compose[@]}" config --services 2>/dev/null | grep -qx notifier; then writers+=(notifier); fi
@@ -182,6 +190,8 @@ restart() {
 	fi
 	if [[ $status -ne 0 ]]; then
 		echo "restore FAILED (exit $status). The safety dump taken just now (if any) is the newest file in $here/local/." >&2
+		echo "If the writers did not start because migrate says a migration \"was previously applied but is missing\", the" >&2
+		echo "release in deploy/.env predates the switch for a database that is ahead: xp up -d --no-deps ${writers[*]}" >&2
 		if [[ "$mode" == "pitr" ]]; then
 			echo "A point-in-time restore moves the old data directory aside (xp-restore message above) instead of deleting it." >&2
 		fi
@@ -329,6 +339,11 @@ else
 fi
 # Before a writer starts: a share that waited at the restored moment must not reach the client now.
 end_waiting_shares || { echo "restore: the shares that wait could not be ended (app.pending_shares)" >&2; exit 1; }
+if grep -q '^XP_MIGRATE_DB_AHEAD=' "$env_file"; then
+	sed -i 's/^XP_MIGRATE_DB_AHEAD=.*/XP_MIGRATE_DB_AHEAD=1/' "$env_file"
+else
+	printf '\n# Written by release.sh, rollback.sh and restore.sh: 1 when the database may be ahead of XP_IMAGE_TAG.\nXP_MIGRATE_DB_AHEAD=1\n' >>"$env_file"
+fi
 stopped=false
 "${compose[@]}" up -d "${writers[@]}"
 if [[ "$mode" == "pitr" ]]; then

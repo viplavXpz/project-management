@@ -68,7 +68,7 @@
 <div class="page">
 	<PageHeader title="Notifications">
 		{#snippet side()}
-			<a class="btn text" href="/settings/notifications" data-testid="notification-settings-link">Notification settings</a>
+			<a class="btn quiet" href="/settings/notifications" data-testid="notification-settings-link">Notification settings</a>
 			{#if !preview && hasUnread}
 				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => markAll()}>
 					Mark all as read
@@ -135,8 +135,10 @@
 </div>
 
 <style>
-	/* The same left edge as the other pages (the page is "wide"); its list keeps a reading width. */
-	.page {
+	/* The same left edge as the other pages (the page is "wide"); its list keeps a reading width.
+	   The header spans the page, so "Notification settings" stands on the page's right edge, not
+	   mid-page at the end of the list's width (UI audit 23 Dec, 35). */
+	.page > :global(:not(.ph)) {
 		max-width: var(--read);
 	}
 	/* A client's pages are one centred 720 px column under the top bar (review 3.1, CL-11). */

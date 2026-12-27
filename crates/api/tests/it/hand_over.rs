@@ -5,6 +5,7 @@ use std::future::Future;
 
 use axum::http::{Method, StatusCode};
 use chrono::{Duration, NaiveDate};
+use db::testing::{NewFile, NewVersion};
 use domain::ids::{CommentId, ProjectId, UserId};
 use domain::planning::MilestoneKind;
 use serde_json::{Value, json};
@@ -1047,9 +1048,12 @@ async fn a_milestone_keeps_a_guest_and_open_comments_outlive_it(pool: PgPool) {
         .unwrap();
         assert!(matches!(r, db::milestones::AssignOutcome::Applied), "{r:?}");
     };
-    // The milestone goes while the comment is open: no question, and they stay.
+    // The milestone goes while the comment is open: no question, and they stay, as a guest again
+    // with a freelancer's rights (audit 23 Dec, round 3, 3.2).
     assign(vec![t.mia]).await;
+    assert_eq!(t.member(t.mia).await, Some(("active".into(), false)));
     assign(vec![]).await;
+    assert_eq!(t.member(t.mia).await, Some(("active".into(), true)));
     assert!(t.sees_project(&t.mia_s).await);
     assert_eq!(t.holder(t.comments[0]).await, Some(t.mia.as_uuid()));
     // The comment is closed while they have the milestone: they stay.
@@ -1057,6 +1061,110 @@ async fn a_milestone_keeps_a_guest_and_open_comments_outlive_it(pool: PgPool) {
     t.close(t.comments[0]).await;
     assert_eq!(t.run_release(3600).await, 0);
     assert!(t.sees_project(&t.mia_s).await);
+}
+
+/// Audit 23 Dec, round 3, 3.2: a QC checker given a task, then taken off it, is a guest again:
+/// nobody is asked, the check stays open and they can still open the draft, with a freelancer's
+/// rights. When the check is answered, the access ends as usual.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_checker_given_a_task_and_taken_off_it_is_a_guest_again(pool: PgPool) {
+    let t = t(pool, 1).await;
+    let mut files = Vec::new();
+    for name in ["a2.png", "b2.png"] {
+        files.push(
+            t.w.h
+                .studio
+                .file(NewFile {
+                    media_kind: "image",
+                    source_format: "png",
+                    content_type: "image/png",
+                    ..NewFile::ready(t.w.p1, "review", name, t.arun)
+                })
+                .await
+                .unwrap(),
+        );
+    }
+    let v =
+        t.w.h
+            .studio
+            .version(NewVersion {
+                items: &[(t.w.slots[0], files[0]), (t.w.slots[1], files[1])],
+                ..NewVersion::internal(t.w.ms, 2, t.arun)
+            })
+            .await
+            .unwrap();
+    let (status, body) =
+        t.w.call(
+            Method::POST,
+            &t.w.vv(v, "qc"),
+            &t.w.arun_s,
+            Some(json!({ "checker": t.mia })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let q: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(t.member(t.mia).await, Some(("active".into(), true)));
+
+    let task =
+        t.w.h
+            .studio
+            .task(t.w.ms, 0, "Lighting", d(12, 2), d(12, 3), None)
+            .await
+            .unwrap();
+    let uri = format!(
+        "/api/projects/{}/milestones/{}/tasks/{task}",
+        t.w.p1, t.w.ms
+    );
+    let (status, body) =
+        t.w.call(
+            Method::PATCH,
+            &uri,
+            &t.w.lena_s,
+            Some(json!({ "assignee_user_id": t.mia })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(t.member(t.mia).await, Some(("active".into(), false)));
+    // "Lighting" goes back to nobody: no question, since she keeps the project for the check.
+    let (status, body) =
+        t.w.call(
+            Method::PATCH,
+            &uri,
+            &t.w.lena_s,
+            Some(json!({ "assignee_user_id": null })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(t.member(t.mia).await, Some(("active".into(), true)));
+    let state: String = sqlx::query_scalar("select state from app.qc_requests where id = $1")
+        .bind(q)
+        .fetch_one(&t.w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(state, "asked");
+    let draft = format!("/api/projects/{}/versions/{v}", t.w.p1);
+    assert_eq!(
+        t.w.call(Method::GET, &draft, &t.mia_s, None).await.0,
+        StatusCode::OK
+    );
+    let (_, me) = t.w.call(Method::GET, "/api/me", &t.mia_s, None).await;
+    let caps = me["project_caps"][t.w.p1.to_string()].clone();
+    assert!(caps.is_array(), "{me}");
+    assert!(
+        !caps.as_array().unwrap().iter().any(|k| k == "task.assign"),
+        "a freelancer's rights: {caps}"
+    );
+    // She passes it: her part is done and the access ends with it.
+    let (status, body) =
+        t.w.call(
+            Method::POST,
+            &t.w.vv(v, &format!("qc/{q}/answer")),
+            &t.mia_s,
+            Some(json!({ "passed": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(t.member(t.mia).await, Some(("removed".into(), true)));
 }
 
 /// An ended freelancer, or one who was a member once, is not brought back by a hand-over.

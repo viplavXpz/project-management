@@ -22,7 +22,9 @@
 //! - `GET /api/projects/{id}/studio-people` (`task.assign` and `people.view_artist_names`):
 //!   studio people whose access to the project comes from being assigned work.
 //! - `DELETE /api/projects/{id}/studio-people/{user_id}` (`task.assign`): take them off the
-//!   project; their milestone and task assignments on it go too.
+//!   project; their milestone and task assignments on it go too. The project's creator or its
+//!   contact (its Lead, D1) is taken off only by someone who holds `version.share` there or whose
+//!   role reaches every project (audit 23 Dec, round 2, 3.2): else `404`, as for any right.
 //!
 //! Inviting someone is `POST /api/projects/{id}/invitations` (routes/invitations.rs).
 
@@ -445,8 +447,14 @@ async fn remove_studio_person(
     require_in(&p, Cap::TaskAssign, project)?;
     let user: UserId = parse_id(&raw_user)?;
     let now = state.clock.now();
+    // Under D1 the creator and the contact are the project's Lead: taking them off takes it over,
+    // so it needs what setting the contact needs (audit 23 Dec, round 3, 3.4).
+    let lead_ok = crate::routes::contact::lead_ok(&p, project);
     with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
+            return Err(ApiError::NotFound);
+        }
+        if !lead_ok && db::project_people::leads_project(c, project, user).await? {
             return Err(ApiError::NotFound);
         }
         if !db::project_people::remove_studio_member(c, project, user, p.user_id, now).await? {

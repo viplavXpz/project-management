@@ -197,6 +197,8 @@ async fn reminder_for_a_far_time_zone_names_the_date(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn reminder_when_nobody_can_finish_goes_to_all_and_says_who_must_act(pool: PgPool) {
     let w = world(pool).await;
+    // Lou in IST: a client behind IST also has an evening message of the due day (D15).
+    set_tz(&w, w.lou, "Asia/Kolkata").await;
     open_review(&w, ist(1, 9, 0), d(12, 4)).await;
     // Both client leads become viewers: nobody can send feedback.
     let viewer_role: Uuid = sqlx::query_scalar(
@@ -469,10 +471,6 @@ fn stop_variants_match_after_normalising() {
         "STOP ALL",
         "unsubscribe",
         "UNSUBSCRIBE.",
-        "end",
-        "End.",
-        "cancel",
-        "Quit",
         "opt out",
         "Opt-out!",
         "optout",
@@ -491,7 +489,6 @@ fn stop_variants_match_after_normalising() {
         "pls stop",
         "Stop, thank you",
         "please stop all",
-        "please cancel",
         "please opt out",
         "please stop messaging me",
         "stop sending me messages",
@@ -511,6 +508,14 @@ fn stop_variants_match_after_normalising() {
         "do not stop",
         "cancel it please",
         "the end please",
+        // Owner, B7 (24 Dec): only STOP and UNSUBSCRIBE opt out alone.
+        "please cancel",
+        "Cancel",
+        "end",
+        "End.",
+        "cancel",
+        "QUIT",
+        "Quit",
         "please",
         "thanks",
         "please stop sending me low-res files",

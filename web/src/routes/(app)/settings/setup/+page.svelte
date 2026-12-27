@@ -7,6 +7,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import Checklist from '$lib/setup/Checklist.svelte';
+	import { progress } from '$lib/setup/setup';
 	import { setup } from '$lib/setup/store.svelte';
 	import { settingsPlace } from '$lib/shell/items';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -19,8 +20,9 @@
 	// Whether it is hidden is known in the browser only: no control until then.
 	let mounted = $state(false);
 	onMount(() => (mounted = true));
-	// UX 10.10: one count, the same as the "Done (N)" fold below (it was "1 of 3 done by you" beside "Done (3)").
-	const doneAll = $derived(data.items.filter((i) => i.done).length);
+	// One count, the sidebar's (UI audit 23 Dec, no. 77: the block said "0 of 2" and this page
+	// "0 of 3"): what the person can fix, as the server group's own line says ("not in your count").
+	const count = $derived(progress(data.items));
 	const offers = $derived(mounted && !data.readOnly && data.items.length > 0);
 	const admin = $derived(data.me.studio_caps.includes('settings.manage'));
 </script>
@@ -31,7 +33,7 @@
 
 <PageHeader
 	title="Setup"
-	meta={data.items.length ? `${doneAll} of ${data.items.length} done` : undefined}
+	meta={count.total > 0 ? `${count.done} of ${count.total} done` : undefined}
 >
 	{#snippet side()}
 		{#if offers}

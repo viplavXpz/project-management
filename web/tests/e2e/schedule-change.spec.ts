@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { pickOption } from './controls';
 import { API, WEB } from './stack';
 
 // Plan 5 S2: changing work from the schedule: drag, resize, reassign, the consent question, the
@@ -51,6 +52,16 @@ async function open(page: Page, today: string, view: 'person' | 'project') {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
+/** What the page sends from now on to an address matching `path`, other than GETs: a press that
+ *  only says what is missing must send nothing. */
+function writesTo(page: Page, path: RegExp): string[] {
+	const seen: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && path.test(new URL(r.url()).pathname)) seen.push(`${r.method()} ${r.url()}`);
+	});
+	return seen;
+}
+
 function addDays(day: string, n: number): string {
 	const [y, m, d] = day.split('-').map(Number);
 	return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
@@ -78,6 +89,13 @@ async function drag(page: Page, bar: Locator, dx: number, dy = 0, at: 'body' | '
 }
 
 const bar = (page: Page, name: RegExp) => page.locator('[data-timeline]').getByRole('button', { name });
+
+/** The Unassigned jobs wait behind one line ("Unassigned: 3 · Show", round 4, ui 9): open it. */
+async function openTray(page: Page) {
+	const toggle = page.getByTestId('tray-toggle');
+	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
 
 async function centreOf(row: Locator) {
 	const box = (await row.boundingBox())!;
@@ -151,6 +169,7 @@ test('tray_to_person_assigns', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'person');
+	await openTray(page);
 	const item = page.locator('[data-tray-item]').filter({ hasText: 'Comp' });
 	await item.scrollIntoViewIfNeeded();
 	const from = (await item.boundingBox())!;
@@ -171,13 +190,13 @@ test('sent_plan_asks_before_moving @ci', async ({ page }) => {
 	await signIn(page);
 	await open(page, fx.today, 'person');
 	await drag(page, bar(page, /^Client review,/), DAY);
-	const dialog = page.getByRole('dialog', { name: 'Before this changes' });
+	const dialog = page.getByRole('dialog', { name: 'Take the plan back to draft?' });
 	await expect(dialog).toContainText("This project's plan is waiting for the client's confirmation");
 	// Cancel leaves it as it was.
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(bar(page, /^Client review,/)).toHaveAttribute('aria-label', new RegExp(words(addDays(fx.today, 7), addDays(fx.today, 12))));
 	await drag(page, bar(page, /^Client review,/), DAY);
-	await page.getByRole('dialog', { name: 'Before this changes' }).getByRole('button', { name: 'Confirm' }).click();
+	await page.getByRole('dialog', { name: 'Take the plan back to draft?' }).getByRole('button', { name: 'Change it and reopen the plan' }).click();
 	await expect(bar(page, /^Client review,/)).toHaveAttribute('aria-label', new RegExp(words(addDays(fx.today, 8), addDays(fx.today, 13))));
 });
 
@@ -313,7 +332,10 @@ test('keyboard_alternative_for_every_drag', async ({ page }) => {
 		await expect(dialog).toBeHidden();
 		await endAccessIfAsked(page);
 		if (expectIn) await expect(page.getByRole('group', { name: expectIn }).getByRole('button', { name: /^Storyboard,/ })).toBeVisible();
-		else await expect(page.locator('[data-tray-item]').filter({ hasText: 'Storyboard' })).toBeVisible();
+		else {
+			await openTray(page);
+			await expect(page.locator('[data-tray-item]').filter({ hasText: 'Storyboard' })).toBeVisible();
+		}
 	}
 });
 
@@ -332,7 +354,7 @@ test('phone_list_change_dialog', async ({ page }) => {
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_clicks', async ({ page }) => {
+test('a_double_booking_is_one_row_and_fixed_by_giving_a_job_to_someone_free', async ({ page }) => {
 	const fx = (await fixture(page)) as Small & { double_booked: { person: string; start: string; end: string } };
 	await signIn(page);
 	await open(page, fx.today, 'person');
@@ -340,27 +362,97 @@ test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_click
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Schedule');
 	await expect(page.getByTestId('clash-row')).toHaveCount(1);
 	await expect(page.getByTestId('clash-row')).toContainText('Meera');
-	// Click 1: the clash row. Click 2: a free person under one of its jobs.
+	// The clash row opens the jobs. Nobody is chosen at first: a press with nobody picked gives
+	// nothing and says so (UI audit 24 Dec, stu 11), and sends nothing (round 3, 9.6).
 	await page.getByTestId('clash-row').getByRole('button', { name: /^Reassign/ }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('clash-jobs').locator('li')).toHaveCount(2);
+	const changes = writesTo(page, /\/schedule\/change$/);
 	await dialog.getByTestId('give-job').first().click();
-	// Kavya's only work may end her access, which is asked first (the third click).
+	await expect(dialog.getByRole('alert')).toContainText('Choose who gets');
+	// Someone free (the list also offers people busy on some of the days).
+	await pickOption(dialog.getByRole('combobox', { name: /^Give / }).first(), /, free\s*$/);
+	await expect(dialog.getByTestId('give-job').first()).toHaveText(/^Give to /);
+	// Checked again just before the real press, so a late save of the empty one is caught too.
+	expect(changes).toEqual([]);
+	await dialog.getByTestId('give-job').first().click();
+	// Kavya's only work may end her access, which is asked first.
 	await endAccessIfAsked(page);
 	await expect(page.getByTestId('toast').first()).toBeVisible();
 	await expect(page.getByTestId('clash-row')).toHaveCount(0, { timeout: 15_000 });
+	expect(changes.length).toBeGreaterThan(0);
 });
 
-test('tray_above_the_rows_shows_four_then_more', async ({ page }) => {
+test('tray_is_one_line_above_the_rows_until_shown', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'person');
-	const tray = page.getByRole('region', { name: /Unassigned/ });
-	// The tray comes before the timeline on the page.
-	const trayY = (await tray.boundingBox())!.y;
+	// Round 4, ui 9: folded to one line before the timeline, so the timeline starts high.
+	const line = page.getByTestId('tray-line');
+	await expect(line).toHaveText(/^Unassigned: \d+\s*·\s*Show$/);
+	await expect(page.locator('[data-tray-item]')).toHaveCount(0);
+	const lineY = (await line.boundingBox())!.y;
 	const timelineY = (await page.locator('[data-timeline]').boundingBox())!.y;
-	expect(trayY).toBeLessThan(timelineY);
+	expect(lineY).toBeLessThan(timelineY);
+	// Show opens the tray above the rows; Hide folds it again.
+	await page.getByTestId('tray-toggle').click();
+	const tray = page.getByRole('region', { name: /Unassigned/ });
 	await expect(tray.locator('[data-tray-item]').first()).toBeVisible();
+	expect((await tray.boundingBox())!.y).toBeLessThan((await page.locator('[data-timeline]').boundingBox())!.y);
+	await page.getByTestId('tray-toggle').click();
+	await expect(page.locator('[data-tray-item]')).toHaveCount(0);
+});
+
+test('people_with_nothing_planned_fold_under_one_line', async ({ page }) => {
+	const fx = await fixture(page);
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	// Round 3, ui 10 (tested in round 4, tc 4): the double-booked first, then work, the idle folded.
+	const rows = page.locator('[data-timeline]').getByRole('group');
+	// Meera (double-booked) and Kavya (work past the day her access ends) need a look: they come first.
+	await expect(rows.first()).toBeVisible();
+	expect((await rows.evaluateAll((els) => els.slice(0, 2).map((e) => e.getAttribute('aria-label')))).sort()).toEqual(['Kavya', 'Meera']);
+	// Round 5, ui S3: drawn as the Unassigned fold is, "<what> · Show".
+	const line = page.getByTestId('idle-line');
+	const toggle = page.getByTestId('idle-toggle');
+	await expect(line).toHaveText(/^\d+ with nothing planned\s*·\s*Show$/);
+	const idle = Number((await line.textContent())!.match(/\d+/)![0]);
+	await expect(toggle).toHaveAccessibleName(`Show the ${idle} with nothing planned`);
+	const before = await rows.count();
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	await expect(rows).toHaveCount(before + idle);
+	// Both folds are the same size of type.
+	const size = (l: Locator) => l.evaluate((el) => getComputedStyle(el).fontSize);
+	expect(await size(toggle)).toBe(await size(page.getByTestId('tray-toggle')));
+	expect(await size(line)).toBe(await size(page.getByTestId('tray-line')));
+});
+
+test('a_bar_dropped_on_the_folded_unassigned_line_is_unassigned_without_opening_it', async ({ page }) => {
+	// A tall window shows both ends of the drag (the line is above the rows).
+	await page.setViewportSize({ width: 1280, height: 1100 });
+	const fx = await fixture(page);
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	// Round 5, tc 8: the folded line is a drop target of its own.
+	const line = page.getByTestId('tray-line');
+	await expect(page.getByTestId('tray-toggle')).toHaveAttribute('aria-expanded', 'false');
+	const count = Number((await line.textContent())!.match(/Unassigned: (\d+)/)![1]);
+	const lighting = bar(page, /^Lighting, .*Ravi/);
+	await lighting.scrollIntoViewIfNeeded();
+	await line.scrollIntoViewIfNeeded();
+	const from = (await lighting.boundingBox())!;
+	const to = (await line.boundingBox())!;
+	await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 10 });
+	await page.mouse.up();
+	await endAccessIfAsked(page);
+	await expect(line).toHaveText(new RegExp(`^Unassigned: ${count + 1}\\s*·\\s*Show$`));
+	await expect(page.getByTestId('tray-toggle')).toHaveAttribute('aria-expanded', 'false');
+	await expect(page.getByRole('group', { name: 'Ravi' }).getByRole('button', { name: /^Lighting,/ })).toHaveCount(0);
+	await openTray(page);
+	await expect(page.locator('[data-tray-item]').filter({ hasText: 'Lighting' })).toBeVisible();
 });
 
 test('back_forward_and_today_move_the_timeline_and_the_legend_hides_behind_a_button', async ({ page }) => {

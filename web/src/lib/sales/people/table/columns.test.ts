@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusDef } from '../types';
-import { type PeopleContext, type PersonRow, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusNeedsMore, statusOptions } from './columns';
+import { TICK_WIDTH } from '$lib/ui/table/columns';
+import { type PeopleContext, type PersonRow, bulkStatuses, choiceOptions, pickableStatuses, countryName, followUpText, isLate, nextActionPatch, nextActionValue, noteText, phoneSecondLine, peopleColumns, statusFitWidth, statusMinWidth, statusNeedsMore, statusOptions } from './columns';
 
 const def = (code: string, over: Partial<StatusDef> = {}): StatusDef => ({
 	code,
@@ -59,11 +60,16 @@ describe('peopleColumns', () => {
 		expect(ids).not.toContain('booked_by');
 		expect(ids).toHaveLength(30);
 	});
-	it('someone who sees the whole team has all 28 columns (and 4 filter-only filters, 32 in all), Owner in the default view', () => {
+	it('someone who sees the whole team has all 28 columns (and 4 filter-only filters, 32 in all), Owner in the default view and Job title not (B21)', () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
 		expect(cols).toHaveLength(32);
 		expect(cols.filter((c) => !c.filterOnly)).toHaveLength(28);
-		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note', 'owner']);
+		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'status', 'follow_up', 'last_note', 'owner']);
+		// Still one of the columns to switch on.
+		expect(cols.some((c) => c.id === 'job_title' && !c.filterOnly)).toBe(true);
+	});
+	it("a rep's default view keeps Job title (B21 is the manager's table only)", () => {
+		expect(peopleColumns(ctx()).filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note']);
 	});
 	it('Name is always shown and first', () => {
 		const cols = peopleColumns(ctx());
@@ -237,11 +243,20 @@ describe('words', () => {
 		expect(choiceOptions('country', { column: 'country', options: [{ id: 'IN', label: 'IN' }] })).toEqual([{ value: 'IN', label: 'India' }]);
 	});
 
-	it('the phone second line keeps the space before every dot and names the follow-up', () => {
-		const row = { company_name: 'Nord Home', job_title: null, follow_up_on: '2026-12-15', follow_up_time: null } as PersonRow;
-		const line = phoneSecondLine(row, '2026-12-13', 'Lata Lead');
-		expect(line).toMatch(/^Nord Home · Next action .+ · Lata Lead$/);
+	it('the phone second line starts with the next action day, named, and keeps the space before every dot', () => {
+		const row = { company_name: 'Nord Home', job_title: null, follow_up_on: '2026-12-15', follow_up_time: null, lane: 'working' } as PersonRow;
+		expect(phoneSecondLine(row, '2026-12-13', 'Lata Lead')).toBe('Next Tue 15 Dec · Nord Home · Lata Lead');
 		expect(phoneSecondLine({ ...row, company_name: null, follow_up_on: null } as PersonRow, '2026-12-13')).toBe('No company');
+		// The time stays with the day; the action and what we wait for come after the company (round 3, ui no. 2).
+		const email = { ...row, follow_up_time: '10:30:00', follow_up_action: 'email', waiting_for: 'A reply to my email' } as PersonRow;
+		expect(phoneSecondLine(email, '2026-12-13')).toBe('Next Tue 15 Dec, 10:30 · Nord Home · Email · waiting for a reply to my email');
+	});
+	it('a late next action says Due, as its Late pill does (round 4, ux no. 10)', () => {
+		const row = { company_name: 'Nord Home', job_title: 'CEO', follow_up_on: '2026-12-11', follow_up_time: null, lane: 'working' } as PersonRow;
+		expect(phoneSecondLine(row, '2026-12-13')).toBe('Due Fri 11 Dec · Nord Home · CEO');
+		// Today's is not late yet; a closed lead's old day is not due.
+		expect(phoneSecondLine({ ...row, follow_up_on: '2026-12-13' } as PersonRow, '2026-12-13')).toBe('Next Sun 13 Dec · Nord Home · CEO');
+		expect(phoneSecondLine({ ...row, lane: 'closed' } as PersonRow, '2026-12-13')).toBe('Next Fri 11 Dec · Nord Home · CEO');
 	});
 });
 
@@ -256,5 +271,58 @@ describe('the next action in the Next action cell (CRM feedback, 14 Dec)', () =>
 	});
 	it('a plain call reads as before', () => {
 		expect(followUpText({ follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'call' }, '2026-12-13')).not.toContain('·');
+	});
+});
+
+describe('the bulk bar’s statuses (sdr #36, 23 Dec)', () => {
+	it('leave out Meeting scheduled, Discovery call done and Company onboarded', () => {
+		const defs = ['FU', 'CB', 'MS', 'DC', 'CO', 'NI'].map((c) => def(c));
+		expect(bulkStatuses(defs).map((o) => o.value)).toEqual(['FU', 'CB', 'NI']);
+	});
+});
+
+describe('the Status column (UI round 2, no. 11)', () => {
+	it('is never narrower than its longest shown status name', () => {
+		const long = [def('FU', { label: 'Fresh Unqualified Lead' }), def('CB', { label: 'Call back' })];
+		expect(statusMinWidth(long)).toBe(Math.ceil(22 * 7.2 + 52));
+		expect(statusMinWidth([def('CB', { label: 'Call back' })])).toBe(150);
+		// A hidden status does not widen it.
+		expect(statusMinWidth([def('X', { label: 'A very long hidden status name here', hidden: true })])).toBe(150);
+		const cols = peopleColumns(ctx({ statuses: long }));
+		expect(cols.find((c) => c.id === 'status')?.minWidth).toBe(statusMinWidth(long));
+	});
+	it('on the Leads page, is as wide as the longest status on screen, measured (round 4, ui no. 1)', () => {
+		const m = (t: string) => t.length * 6;
+		expect(statusFitWidth(['New lead', 'New lead'], false, m)).toBe(8 * 6 + 48);
+		expect(statusFitWidth(['New lead', 'Fresh Unqualified Lead'], false, m)).toBe(22 * 6 + 48);
+		// A "Late" pill beside one of them adds its own room.
+		expect(statusFitWidth(['Call back'], true, m)).toBe(9 * 6 + 48 + 4 * 6 + 38);
+		// Unmeasured: 7.2 px a letter.
+		expect(statusFitWidth(['New lead'], false)).toBe(Math.ceil(8 * 7.2 + 48));
+		expect(statusFitWidth([], false)).toBe(48);
+	});
+});
+
+describe('the widths at 1366 (round 4, ui no. 1)', () => {
+	it('keeps Name and Company at 160 or more, and Rep at 120, so "Unassigned" is whole (round 5, 8.7)', () => {
+		const cols = peopleColumns(ctx({ canSeeAll: true }));
+		const min = (id: string) => cols.find((c) => c.id === id)?.minWidth;
+		expect(min('name')).toBe(160);
+		expect(min('owner')).toBe(120);
+		const rep = peopleColumns(ctx());
+		expect(rep.find((c) => c.id === 'company')?.minWidth).toBe(160);
+		expect(rep.find((c) => c.id === 'last_note')?.minWidth).toBe(120);
+	});
+	it("keeps the manager's Company at 180 and Last note at 140, so seven columns fit at 1280 (round 7, 6.4)", () => {
+		const cols = peopleColumns(ctx({ canSeeAll: true }));
+		const min = (id: string) => cols.find((c) => c.id === id)?.minWidth ?? 0;
+		expect(min('company')).toBe(180);
+		expect(min('last_note')).toBe(140);
+		const shown = cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id);
+		expect(['company', 'last_note'].every((id) => shown.includes(id))).toBe(true);
+		// The default view's least widths (and the tick column, 44) in the 963 px the table has at
+		// 1280 with the menu open: 993 before, 30 too many.
+		const least = shown.reduce((a, id) => a + min(id), TICK_WIDTH);
+		expect(least).toBeLessThanOrEqual(963);
 	});
 });

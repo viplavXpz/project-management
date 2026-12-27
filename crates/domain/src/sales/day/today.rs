@@ -13,7 +13,8 @@ pub enum SectionKey {
     /// is the warmest lead (D1, owner 16 Dec).
     Replied,
     /// Priority: late and due follow-ups (no time, or a time on an earlier day), by status
-    /// (MS, CB, MB, FP, then the rest) and then most overdue first.
+    /// (MS, CB, MB, FP, then the rest) and then most overdue first; last, the open working leads
+    /// with no next step at all ("No next step", audit 23 Dec: such a lead was listed nowhere).
     Due,
     /// Call-backs with a time today.
     Timed,
@@ -66,6 +67,9 @@ pub enum Reason {
     Attempt { n: i32, of: u8 },
     /// A fresh lead.
     New,
+    /// An open working lead with no next action, no retry, no reply and not fresh: listed last
+    /// in Priority so it is never lost (audit 23 Dec).
+    NoNextStep,
 }
 
 impl Reason {
@@ -77,6 +81,7 @@ impl Reason {
             Reason::At(t) => time_text(t),
             Reason::Attempt { n, of } => format!("attempt {n} of {of}"),
             Reason::New => "new".into(),
+            Reason::NoNextStep => "No next step".into(),
         }
     }
 }
@@ -95,7 +100,8 @@ pub fn reason_for(
         SectionKey::Replied => Reason::Today,
         SectionKey::Due => match follow_up_on {
             Some(on) if on < today => Reason::Late((today - on).num_days()),
-            _ => Reason::Today,
+            Some(_) => Reason::Today,
+            None => Reason::NoNextStep,
         },
         SectionKey::Timed => match follow_up_time {
             Some(t) => Reason::At(t),
@@ -201,6 +207,111 @@ pub fn calls_from_text(at: DateTime<Utc>, now: DateTime<Utc>, rep_zone: Tz) -> S
     }
 }
 
+/// How many minutes before its time a timed call-back comes up (round 2, 24 Dec: Save and next
+/// offered a call-back promised for 16:00 at 10:10, and again after every save).
+pub const TIMED_EARLY_MINUTES: i64 = 10;
+
+/// When a timed call-back for `at` on `on` (the rep's clock, `rep_zone`) comes up: 10 minutes
+/// before its time ([`TIMED_EARLY_MINUTES`]).
+pub fn timed_from(on: NaiveDate, at: NaiveTime, rep_zone: Tz) -> DateTime<Utc> {
+    super::local_instant(rep_zone, on, at) - chrono::Duration::minutes(TIMED_EARLY_MINUTES)
+}
+
+/// When a call may go, when it is held back `now`: a timed call-back until it comes up
+/// (`comes_up`, [`timed_from`]); a call outside calling hours in the lead's time (`lead_zone`,
+/// when `calling_hours` are kept) until they begin there; both, the later of the two.
+pub fn held_until(
+    comes_up: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    lead_zone: Tz,
+    calling_hours: bool,
+) -> Option<DateTime<Utc>> {
+    let early = comes_up.filter(|t| *t > now);
+    let hours = calling_hours
+        .then(|| calls_from(early.unwrap_or(now), lead_zone))
+        .flatten();
+    hours.or(early)
+}
+
+/// How long after a missed call a timed call-back is offered again, when the call came in the
+/// minutes before its time (round 3, sdr #3: a call at 15:52 for 16:00 that went unanswered
+/// ticked the lead for the rest of the day).
+pub const EARLY_MISS_GAP_MINUTES: i64 = 15;
+
+/// What the rep's calls to one lead today say, for a timed call-back: the start of their last
+/// answered call, and of their last call (or try) that went unanswered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallsToday {
+    pub connected: Option<DateTime<Utc>>,
+    pub missed: Option<DateTime<Utc>>,
+}
+
+impl CallsToday {
+    /// The later of the two.
+    pub fn last(&self) -> Option<DateTime<Utc>> {
+        self.connected.max(self.missed)
+    }
+}
+
+/// When a timed call-back for `at` on `on` (promised on the clock of `zone`) comes up: 10 minutes
+/// before its time ([`timed_from`]). A miss in the minutes before its time (one that would be
+/// offered again after it came up anyway: within [`EARLY_MISS_GAP_MINUTES`] of it) offers it again
+/// at its time, or 15 minutes after the miss, whichever is later (round 3, sdr #3).
+pub fn timed_comes_up(
+    on: NaiveDate,
+    at: NaiveTime,
+    zone: Tz,
+    missed: Option<DateTime<Utc>>,
+) -> DateTime<Utc> {
+    let promised = super::local_instant(zone, on, at);
+    let from = timed_from(on, at, zone);
+    let gap = chrono::Duration::minutes(EARLY_MISS_GAP_MINUTES);
+    match missed {
+        Some(m) if m < promised && m + gap > from => promised.max(m + gap),
+        _ => from,
+    }
+}
+
+/// A timed call-back is worked for now when the rep got through after it came up, or called
+/// (answered or not) at or after the promised time. An unanswered call before the time does not
+/// tick it: it comes up again ([`timed_comes_up`], round 3, sdr #3).
+pub fn timed_worked(on: NaiveDate, at: NaiveTime, zone: Tz, calls: CallsToday) -> bool {
+    let promised = super::local_instant(zone, on, at);
+    calls
+        .connected
+        .is_some_and(|c| c >= timed_from(on, at, zone))
+        || calls.last().is_some_and(|c| c >= promised)
+}
+
+/// When a listed lead came into its section, for whether the rep has already worked it today
+/// (audit 23 Dec: a call-back promised this morning for 16:00 was taken as done all day, because
+/// the lead had been called this morning). A timed call-back comes in when it comes up
+/// ([`timed_comes_up`]: 10 minutes before its time on the clock it was promised on, `zone`, or
+/// later after a miss just before it, `missed`), a reply when it came; every other section at
+/// the start of the rep's day. Never before the start of the day.
+pub fn listed_since(
+    key: SectionKey,
+    follow_up_on: Option<NaiveDate>,
+    follow_up_time: Option<NaiveTime>,
+    replied_at: Option<DateTime<Utc>>,
+    day_start: DateTime<Utc>,
+    zone: Tz,
+    missed: Option<DateTime<Utc>>,
+) -> DateTime<Utc> {
+    let at = match (key, follow_up_on, follow_up_time) {
+        (SectionKey::Timed, Some(on), Some(t)) => Some(timed_comes_up(on, t, zone, missed)),
+        (SectionKey::Replied, _, _) => replied_at,
+        _ => None,
+    };
+    at.map_or(day_start, |a| a.max(day_start))
+}
+
+/// Worked for now: the rep's last call to the lead (or the last try recorded) came at or after it
+/// came into its section ([`listed_since`]). Save and next passes such a lead by.
+pub fn worked_since(last_touch: Option<DateTime<Utc>>, since: DateTime<Utc>) -> bool {
+    last_touch.is_some_and(|t| t >= since)
+}
+
 /// People inside working hours first; the order is otherwise kept.
 pub fn inside_first<T>(items: Vec<T>, inside: impl Fn(&T) -> bool) -> Vec<T> {
     let (mut first, rest): (Vec<T>, Vec<T>) = items.into_iter().partition(|i| inside(i));
@@ -238,6 +349,180 @@ mod tests {
                 ("retry", "Try again"),
                 ("fresh", "New leads")
             ]
+        );
+    }
+
+    #[test]
+    fn a_due_lead_with_no_date_says_no_next_step() {
+        let today = d(2026, 12, 23);
+        let r = reason_for(SectionKey::Due, None, None, 2, 5, today);
+        assert_eq!(r, Reason::NoNextStep);
+        assert_eq!(r.text(), "No next step");
+        assert_eq!(
+            reason_for(SectionKey::Due, Some(today), None, 0, 5, today),
+            Reason::Today
+        );
+    }
+
+    #[test]
+    fn a_call_back_for_later_today_is_not_worked_by_the_morning_call() {
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 23);
+        let (start, _) = day_bounds(today, ist);
+        let morning = local_instant(ist, today, t(10, 5));
+        let since = listed_since(
+            SectionKey::Timed,
+            Some(today),
+            Some(t(16, 0)),
+            None,
+            start,
+            ist,
+            Some(morning),
+        );
+        // It comes up 10 minutes early (round 2, 24 Dec); a miss this morning changes nothing.
+        assert_eq!(since, local_instant(ist, today, t(15, 50)));
+        let at = |h, m| Some(local_instant(ist, today, t(h, m)));
+        let worked = |connected, missed| {
+            timed_worked(today, t(16, 0), ist, CallsToday { connected, missed })
+        };
+        assert!(!worked(Some(morning), None), "promised for 16:00");
+        assert!(!worked(None, Some(morning)));
+        // Got through once it came up, or called at its time (answered or not): worked.
+        assert!(worked(at(15, 55), None));
+        assert!(worked(None, at(16, 2)));
+        assert!(worked(at(10, 0), at(16, 0)));
+        // Priority, retries and new leads: any call today.
+        let due = listed_since(SectionKey::Due, Some(today), None, None, start, ist, None);
+        assert_eq!(due, start);
+        assert!(worked_since(Some(morning), due));
+        assert!(!worked_since(None, due));
+        // A reply that came after the call is waiting again.
+        let reply = local_instant(ist, today, t(11, 0));
+        let r = listed_since(
+            SectionKey::Replied,
+            None,
+            None,
+            Some(reply),
+            start,
+            ist,
+            None,
+        );
+        assert!(!worked_since(Some(morning), r));
+        // A reply from yesterday: any call today answers it.
+        let old = start - chrono::Duration::hours(5);
+        let r = listed_since(SectionKey::Replied, None, None, Some(old), start, ist, None);
+        assert!(worked_since(Some(morning), r));
+    }
+
+    /// Round 3, sdr #3: Pooja asked for 16:00. She comes up at 15:50, the rep dials at 15:52 and
+    /// she is in a meeting: she is not ticked for the day, she comes up again at 16:07.
+    #[test]
+    fn a_miss_in_the_early_minutes_offers_the_call_back_again_at_its_time() {
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 8);
+        let at = |h, m| local_instant(ist, today, t(h, m));
+        let up = |missed| timed_comes_up(today, t(16, 0), ist, missed);
+        let worked = |missed| {
+            timed_worked(
+                today,
+                t(16, 0),
+                ist,
+                CallsToday {
+                    connected: None,
+                    missed,
+                },
+            )
+        };
+        // 15:52, unanswered: not worked, back at 16:07 (15 minutes after the miss).
+        assert!(!worked(Some(at(15, 52))));
+        assert_eq!(up(Some(at(15, 52))), at(16, 7));
+        // 15:45, a call while it was still held: back at its time, 16:00.
+        assert!(!worked(Some(at(15, 45))));
+        assert_eq!(up(Some(at(15, 45))), at(16, 0));
+        // A miss long before (the morning's) leaves it at 15:50.
+        assert_eq!(up(Some(at(10, 5))), at(15, 50));
+        assert_eq!(up(Some(at(15, 34))), at(15, 50));
+        // A miss at or after its time is a try at the promised time: worked.
+        assert!(worked(Some(at(16, 0))));
+        assert!(worked(Some(at(16, 3))));
+        assert_eq!(up(Some(at(16, 3))), at(15, 50));
+        // Held until it comes up again.
+        let again = up(Some(at(15, 52)));
+        assert_eq!(held_until(Some(again), at(15, 55), ist, true), Some(again));
+        assert_eq!(held_until(Some(again), at(16, 7), ist, true), None);
+        // The listed-since moment follows it.
+        let (start, _) = day_bounds(today, ist);
+        assert_eq!(
+            listed_since(
+                SectionKey::Timed,
+                Some(today),
+                Some(t(16, 0)),
+                None,
+                start,
+                ist,
+                Some(at(15, 52))
+            ),
+            at(16, 7)
+        );
+    }
+
+    /// Tc #8: the timed hold outside India's clock and the middle of the day.
+    #[test]
+    fn the_timed_hold_follows_the_clock_it_was_promised_on() {
+        let london: Tz = chrono_tz::Europe::London;
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 8);
+        // A London rep's 16:00 comes up at 15:50 London (21:20 India).
+        assert_eq!(
+            timed_comes_up(today, t(16, 0), london, None),
+            Utc.with_ymd_and_hms(2026, 12, 8, 15, 50, 0).unwrap()
+        );
+        // Early and late in the day: 09:05 comes up at 08:55, 19:05 at 18:55.
+        assert_eq!(
+            timed_comes_up(today, t(9, 5), ist, None),
+            local_instant(ist, today, t(8, 55))
+        );
+        assert_eq!(
+            timed_comes_up(today, t(19, 5), ist, None),
+            local_instant(ist, today, t(18, 55))
+        );
+        // 00:05 comes up at 23:55 the evening before (never lost across midnight).
+        assert_eq!(
+            timed_comes_up(today, t(0, 5), ist, None),
+            local_instant(ist, d(2026, 12, 7), t(23, 55))
+        );
+    }
+
+    #[test]
+    fn a_timed_call_back_is_held_until_10_minutes_before_its_time() {
+        let ist = chrono_tz::Asia::Kolkata;
+        let today = d(2026, 12, 8);
+        let up = timed_from(today, t(16, 0), ist);
+        assert_eq!(up, local_instant(ist, today, t(15, 50)));
+        let at = |h, m| local_instant(ist, today, t(h, m));
+        // At 10:10 it is held until 15:50; from 15:50 it is not.
+        assert_eq!(held_until(Some(up), at(10, 10), ist, true), Some(up));
+        assert_eq!(held_until(Some(up), at(15, 50), ist, true), None);
+        assert_eq!(held_until(Some(up), at(16, 2), ist, true), None);
+        // Held whether or not calling hours are kept (the browser tests switch those off).
+        assert_eq!(held_until(Some(up), at(10, 10), ist, false), Some(up));
+        // Not timed: only calling hours hold it.
+        assert_eq!(held_until(None, at(10, 10), ist, true), None);
+        assert_eq!(
+            held_until(None, at(7, 0), ist, true),
+            Some(local_instant(ist, today, t(9, 0)))
+        );
+        assert_eq!(held_until(None, at(7, 0), ist, false), None);
+        // A call-back for 18:00 India time with a lead in London: it comes up at 17:50 India,
+        // 12:20 London, inside their hours; one for 08:30 India is 03:00 London, so it waits for
+        // 09:00 London.
+        let london: Tz = "Europe/London".parse().unwrap();
+        let late = timed_from(today, t(18, 0), ist);
+        assert_eq!(held_until(Some(late), at(10, 0), london, true), Some(late));
+        let early = timed_from(today, t(8, 30), ist);
+        assert_eq!(
+            held_until(Some(early), at(7, 0), london, true),
+            Some(local_instant(london, today, t(9, 0)))
         );
     }
 

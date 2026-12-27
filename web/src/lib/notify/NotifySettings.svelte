@@ -256,7 +256,14 @@
 		justify-content: space-between;
 		gap: var(--space-4);
 		min-height: var(--row);
+		/* The words stand clear of the lines between the rows (UI audit 23 Dec, 58). */
+		padding: var(--space-3) 0;
 		border-bottom: 1px solid var(--border);
+	}
+	/* "Always on" ends where WhatsApp's "On"/"Off" ends, left of the switch's place: one column of
+	   states. */
+	.ways li > .always {
+		margin-inline-end: calc(48px + var(--space-4));
 	}
 	.ways li:first-child {
 		border-top: 1px solid var(--border);
@@ -336,6 +343,9 @@
 			align-items: flex-start;
 			gap: var(--space-1);
 			padding: var(--space-2) 0;
+		}
+		.ways li > .always {
+			margin-inline-end: 0;
 		}
 		.prefs,
 		.prefs tbody,

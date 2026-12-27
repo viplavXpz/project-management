@@ -6,6 +6,10 @@
 #                                   in the registry)
 #
 # Shares that still wait for their 5 minutes are ended and listed (lib/shares.sh).
+# At the end it runs the data fixes of deploy/sql again (the bulk-status retag, the meeting
+# confirmations, B20's never-reached Call backs and 0149's Meeting scheduled clean-up), as
+# release.sh does: the older api writes
+# again without them. A failure warns.
 # Over migration 0128 (pauses and moved dates) the history rows the older release cannot read are set
 # aside first, or every client on those projects would get an error; the next release forward puts
 # them back (lib/delay-history.sh; deploy/backup/README.md, section 3).
@@ -17,7 +21,10 @@
 # named by XP_IMAGE_TAG in deploy/.env, so the refusal also says when that must be set to the target
 # FIRST (otherwise the restored database is migrated again by the release being undone). It also refuses a tag that
 # was never released here. After a failed release, `rollback.sh` alone returns to the last good
-# release. On success it records the rollback and sets XP_IMAGE_TAG in deploy/.env.
+# release. On success it records the rollback and sets XP_IMAGE_TAG in deploy/.env, and
+# XP_MIGRATE_DB_AHEAD=1: the database now holds migrations the target does not know, which its
+# `migrate` then accepts (a release from before 24 Dec 2026 does not know the switch: start its
+# services with `xp up -d --no-deps <service>`; docs/operations/deploy.md, section 5).
 # compose, releases_log and the helpers come from the sourced file.
 # shellcheck disable=SC2154,SC2034
 set -euo pipefail
@@ -107,15 +114,7 @@ if [[ "$over_delays" == yes ]]; then
 		echo "          Nothing was changed. Run this again (deploy/backup/README.md, section 3)." >&2
 		exit 1
 	fi
-	rolled=false
-	on_exit() {
-		local status=$?
-		if ((status != 0)) && ! $rolled; then
-			echo "The history rows about pauses and moved dates are set aside. If you stay on ${failed:-$current}, put them back by hand:" >&2
-			echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
-		fi
-	}
-	trap on_exit EXIT
+	held=yes
 	# Again once the older api serves: somebody may have paused a project in between.
 	after_api_roll() {
 		delay_history set-aside || {
@@ -124,16 +123,64 @@ if [[ "$over_delays" == yes ]]; then
 		}
 	}
 fi
+# Round 5, 9.2: a rollback that stops in roll_services (a service that does not come up, the check
+# through Caddy) has replaced some services and recorded nothing. Say so, and what to do.
+# Round 6, 9.1: deploy/.env and the last finished line of releases.log name $current, also after a
+# failed release (release.sh writes them only on success); the failed release is named apart.
+rolled=false
+on_exit() {
+	local status=$?
+	if ((status != 0)) && ! $rolled; then
+		if [[ "${held:-}" == yes ]]; then
+			if [[ "$target" != "$current" ]]; then
+				echo "The history rows about pauses and moved dates are set aside. If you stay on $current, put them back by hand:" >&2
+				echo "deploy/backup/README.md, section 3. Running the rollback again is fine as it is." >&2
+			else
+				echo "The history rows about pauses and moved dates are set aside, as $current needs them. The next deploy/release.sh" >&2
+				echo "forward puts them back (deploy/backup/README.md, section 3). Running the rollback again is fine as it is." >&2
+			fi
+		fi
+		echo "rollback: NOT done. Some services may already run $target, but deploy/.env and deploy/releases.log still name $current." >&2
+		if [[ -n "$failed" ]]; then
+			echo "          The failed release was $failed; it never finished, so neither file names it." >&2
+		fi
+		echo "          Fix the cause, then run deploy/rollback.sh $target again until it prints \"rollback to $target done\"; run no other xp up in between." >&2
+		echo "          If the new Caddyfile is the fault, put the previous one back FIRST (docs/operations/deploy.md, section 5, \"Backing out a Caddyfile change\")." >&2
+	fi
+}
+trap on_exit EXIT
 roll_services
 rolled=true
 # The older release may not know the shares that wait. The rollback itself is done: say it loudly.
 end_waiting_shares ||
 	echo "WARNING: the shares that still wait could not be ended: look at app.pending_shares before anybody shares again" >&2
+# Round 4, 9.2: what the api wrote during the rollback (and the failed release before it) misses
+# what the newer migrations backfilled. The same files as release.sh; a failure only warns.
+run_backfill() {
+	local task="$1" file="$2" what="$3"
+	if [[ -f "$here/sql/$file" ]] &&
+		"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -v task="$task" -qtA \
+			-f - <"$here/sql/$file"; then
+		return 0
+	fi
+	echo "WARNING: $what Run by hand:" >&2
+	echo "         xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/$file" >&2
+}
+run_backfill retag-bulk retag-bulk-entries.sql "the bulk status changes made during the rollback are not tagged yet and count as calls."
+run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during the rollback are not confirmed yet: their reminders stop and Move refuses them."
+# Round 7, 7.2: the older api's "Call back on…" still makes a never-reached lead a Call back (B20).
+# This catches the ones made during the deploy; the ones it makes while it serves wait for the next
+# release, which runs the same file.
+run_backfill b20-call-backs b20-call-backs.sql "the never-reached leads the old api made Call backs are not back at No response yet: they never park."
+# B22 (owner: yes): 0149's Meeting scheduled clean-up again, as in release.sh.
+run_backfill meeting-scheduled meeting-scheduled.sql "the Meeting scheduled leads the old api changed are not cleaned up yet: an old next action can keep them at the top of Priority."
 # previous= is what ran before the target was released, so a second rollback goes further back.
 target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"
 persist_tag "$target"
+persist_db_ahead 1
 say "rollback to $target done"
+say "if $target is from before 24 Dec 2026, start single services with: xp up -d --no-deps <service> (its migrate refuses a database that is ahead)"
 if [[ "$over_delays" == yes ]]; then
 	cat <<-NOTE
 

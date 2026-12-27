@@ -19,7 +19,7 @@
  *
  * Runs against the e2e stack (fakes only, `localOnly`). From web/:  npx playwright test markets
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { pickOption } from './controls';
 import { call, catchCopies, hydrated, noDialler, person } from './sales-crawl-world';
 import { callingHoursOn, nightZone, setLeadZone } from './markets-helpers';
@@ -55,11 +55,40 @@ async function rinaInternational(page: Page) {
 	expect(r.status, r.text).toBe(200);
 }
 
+/**
+ * The signed-in SDR's fifth unanswered try on `lead`, which parks it (the retry limit, 5). The
+ * owner's rule of 23 Dec counts at most one try per lead per half-day, so the test route sets 4
+ * tries (and no last try) and this makes the fifth miss itself.
+ */
+async function lastMiss(page: Page, request: APIRequestContext, lead: { id: string; phone: string }) {
+	const set = await request.post(`${API}/api/dev/sales/tries`, { data: { person_id: lead.id, tries: 4 } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false, number_e164: lead.phone });
+	expect(r.status, r.text).toBe(200);
+}
+
 type TodayItem = { name: string; reason: string; calls_from?: string | null; person_id: string };
 async function todayItems(page: Page): Promise<TodayItem[]> {
 	const r = await call(page, 'GET', '/api/sales/today');
 	const sections = (r.json?.sections ?? []) as { items: TodayItem[] }[];
 	return sections.flatMap((s) => s.items);
+}
+
+type OwnLead = { id: string; name: string; market?: string | null };
+/** The signed-in SDR's own leads (an SDR sees only theirs), with their market. */
+async function ownLeads(page: Page): Promise<OwnLead[]> {
+	const r = await call(page, 'GET', '/api/sales/people?limit=100');
+	expect(r.status, r.text).toBe(200);
+	return (r.json?.items ?? []) as OwnLead[];
+}
+
+/**
+ * Let the page finish what the last click set off. Svelte runs its effects before the next frame,
+ * so two frames later a second question the click caused would be on screen. It waits for the
+ * page, not for a guessed time (round 6, 9.4).
+ */
+async function settled(page: Page) {
+	await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 }
 
 const coldNames = () => new Set(f.people.filter((p) => p.list_id === f.lists.cold).map((p) => p.name));
@@ -95,34 +124,65 @@ test('the hand-out stays in the market after the sales manager sets an SDR and a
 	await dialog.getByTestId('list-market-save').click();
 	await expect(page.getByText('Cold list is International now').first()).toBeVisible();
 
+	// Both SDRs work every day of the week, so the top-up below also runs on a weekend.
+	await rinaInternational(page);
+	const ravi = await call(page, 'PUT', `/api/sales/reps/${f.rep_a.id}/day`, {
+		day: { target: 50, working_days: [1, 2, 3, 4, 5, 6, 7], time_zone: 'Asia/Kolkata' },
+		takes: {},
+		away: [],
+		market: 'india'
+	});
+	expect(ravi.status, ravi.text).toBe(200);
+
 	// Each SDR asks for fresh leads (Today does it when opened): Rina gets only Cold list (now
-	// International) leads, Ravi only Hot list (India) ones.
-	for (const [who, own] of [
-		[f.rep_b.email, coldNames()],
-		[f.rep_a.email, hotNames()]
+	// International) leads, Ravi only Hot list (India) ones. Round 5 (9.10): the leads handed out
+	// are counted before and after, and each one is checked for the SDR's market, not only what
+	// Today shows. Handed out = one of the fixture's unassigned leads that the SDR now owns.
+	const unassigned = new Set(f.people.filter((p) => !p.owner_id).map((p) => p.id));
+	for (const [who, market, own] of [
+		[f.rep_b.email, 'international', coldNames()],
+		[f.rep_a.email, 'india', hotNames()]
 	] as const) {
 		await plainSignIn(page, who);
+		const handedOut = async () => (await ownLeads(page)).filter((l) => unassigned.has(l.id));
+		const before = new Set((await handedOut()).map((l) => l.id));
 		await call(page, 'POST', '/api/sales/today/top-up');
-		await expect.poll(async () => (await todayItems(page)).length, { timeout: 30_000, message: who }).toBeGreaterThan(0);
+		await expect
+			.poll(async () => (await handedOut()).length, { timeout: 30_000, message: `${who}: leads handed out after the top-up` })
+			.toBeGreaterThan(0);
+		const after = await handedOut();
+		expect(after.length, `${who} got leads`).toBeGreaterThan(0);
+		for (const id of before) expect(after.some((l) => l.id === id), `${who} kept ${id}`).toBe(true);
+		for (const l of after) expect(l.market, `${who} got ${l.name} (${l.market})`).toBe(market);
 		const names = (await todayItems(page)).map((i) => i.name);
 		for (const n of names) expect(own.has(n), `${who} got ${n}`).toBe(true);
 	}
 });
 
-test('a reshuffle never crosses to the other market: with nobody left in India the lead stays, COLD', async ({ page }) => {
+test('a reshuffle never crosses to the other market: with nobody left in India the lead stays, COLD', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await rinaInternational(page);
 	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	// Round 6, 9.4: a control lead whose reshuffle DOES move, parked after the lead above, so its
+	// job is queued after the lead's (jobs are taken in the order they fall due). An International
+	// lead nobody had, given to Ravi on purpose: its reshuffle goes to Rina, who works International.
+	// Once it has moved, the lead's own reshuffle has run too; no fixed wait.
+	const control = f.people.find((p) => p.list_id === f.lists.cold && !p.owner_id && p.id !== lead.id)!;
+	const market = await call(page, 'POST', `/api/sales/people/${control.id}/market`, { market: 'international' });
+	expect(market.status, market.text).toBe(200);
+	const given = await call(page, 'POST', '/api/sales/people/bulk', { ids: [control.id], change: { kind: 'owner', user_id: f.rep_a.id, other_market_ok: true } });
+	expect(given.status, given.text).toBe(200);
 	await plainSignIn(page, f.rep_a.email);
-	for (let i = 0; i < 5; i++) {
-		const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false });
-		expect(r.status, r.text).toBe(200);
-	}
+	await lastMiss(page, request, lead);
+	await lastMiss(page, request, control);
 	await plainSignIn(page, f.lead.email);
 	await expect.poll(async () => ((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
-	// Give the reshuffle job time to run: it must leave the lead with Ravi.
-	await page.waitForTimeout(3_000);
+	await expect
+		.poll(async () => (await person(page, control.id)).owner_id, { timeout: 30_000, message: 'the reshuffle job ran: the later International lead moved to Rina' })
+		.toBe(f.rep_b.id);
+	// The lead's reshuffle ran before it and found nobody in India: it stays with Ravi, parked.
 	expect((await person(page, lead.id)).owner_id).toBe(f.rep_a.id);
+	expect(((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
 });
 
 test('giving India leads to an International SDR in bulk asks first', async ({ page }) => {
@@ -229,10 +289,11 @@ for (const width of [1280, 390]) {
 		await expect(page).toHaveURL(new RegExp(`/sales/people/${lead.id}`));
 		await hydrated(page);
 		await notNow(page, lead.name);
-		// The page does not ask again by itself: the auto-call is over.
-		await page.waitForTimeout(1_000);
+		// The page does not ask again by itself: the auto-call is over (its ?call=1 is gone, and the
+		// page's effects have run since Not now).
+		await expect.poll(() => new URL(page.url()).searchParams.get('call')).toBeNull();
+		await settled(page);
 		await expect(page.getByTestId('call-anyway')).toHaveCount(0);
-		expect(new URL(page.url()).searchParams.get('call')).toBeNull();
 	});
 }
 
@@ -384,10 +445,16 @@ test('the Owner cell asks once for an SDR of the other market, and Cancel is qui
 	const ask = page.getByRole('dialog');
 	await expect(ask.getByTestId('other-market-question')).toContainText('Give it to Rina Rep (International)?');
 	await expect(ask.getByRole('button', { name: 'Give it', exact: true })).toBeVisible();
+	// Round 6, 9.4: what Cancel sends is watched, instead of waiting a second for an error.
+	const writes: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/sales/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+	});
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(ask).toHaveCount(0);
-	// One question only, and no error after Cancel.
-	await page.waitForTimeout(1_000);
+	// One question only, and no error after Cancel: nothing was sent, so no answer can bring one.
+	await settled(page);
+	expect(writes, 'Cancel sends nothing').toEqual([]);
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(page.getByText(/was not changed/)).toHaveCount(0);
 	await expect(owner).toContainText('Ravi Rep');
@@ -464,15 +531,12 @@ test('the Team board groups the SDRs by market', async ({ page }) => {
 
 // ---- Hand changes that cross markets ask first, and hand-overs go by market (review, 23 Dec) ----
 
-test('Parked: bringing a lead back to an SDR of the other market asks first', async ({ page }) => {
+test('Parked: bringing a lead back to an SDR of the other market asks first', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await rinaInternational(page);
 	const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 	await plainSignIn(page, f.rep_a.email);
-	for (let i = 0; i < 5; i++) {
-		const r = await call(page, 'POST', `/api/sales/people/${lead.id}/wrap-up`, { source: 'phone', connected: false });
-		expect(r.status, r.text).toBe(200);
-	}
+	await lastMiss(page, request, lead);
 	await signInAs(page, f.lead.email);
 	await expect.poll(async () => ((await call(page, 'GET', `/api/sales/people/${lead.id}`)).json?.parked as boolean) ?? false).toBe(true);
 	await open(page, '/sales/parked');

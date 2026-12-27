@@ -58,13 +58,16 @@
 		text-decoration: none;
 		white-space: nowrap;
 	}
-	/* Five tabs fit a 390 px phone (People was cut off at the edge). */
+	/* Five tabs fit a 360 px phone (the last was cut to "Tea": UI audit 23 Dec, 43); with room to
+	   spare they share it. */
 	@media (max-width: 767px) {
 		.project-tabs {
 			gap: 0;
 		}
 		.project-tabs a.ui-tabs__tab {
-			padding: 0 var(--space-2);
+			flex: 1 1 auto;
+			justify-content: center;
+			padding: 0 var(--space-1);
 			font-size: 0.9rem;
 		}
 	}

@@ -79,6 +79,20 @@ async fn ops_role_can_only_execute_ops_functions(pool: PgPool) {
     db::ops::stuck_alerts(&mut c, t0(), Duration::minutes(3))
         .await
         .unwrap();
+    // Audit of 23 Dec (A14): the sales jobs' dead letter and the queues' ages.
+    db::ops::dead_sales_jobs(&mut c, t0() - Duration::days(1))
+        .await
+        .unwrap();
+    let queues: Vec<String> = db::ops::queue_ages(&mut c, t0())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|q| q.queue)
+        .collect();
+    assert_eq!(
+        queues,
+        vec!["media_jobs", "notify_outbox", "notify_sends", "sales_jobs"]
+    );
     db::ops::sign_in_alerts_since(&mut c, t0() - Duration::minutes(15))
         .await
         .unwrap();
@@ -95,6 +109,7 @@ async fn ops_role_can_only_execute_ops_functions(pool: PgPool) {
         "archiver_failing",
         "notifier_stalled",
         "ops_test",
+        "queue_stuck",
     ]
     .iter()
     .enumerate()

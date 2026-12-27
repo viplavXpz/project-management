@@ -11,6 +11,7 @@ import {
 	queueHref,
 	queueLine,
 	queueOf,
+	savedDone,
 	type QueueRow
 } from './calling-queue';
 
@@ -135,6 +136,45 @@ describe("Today's list as one queue", () => {
 	});
 	it('works without done_today', () => {
 		expect(queueOf({ sections: [] })).toEqual([]);
+	});
+	it('a call-back promised this morning for later today is not ticked by the morning call (audit 23 Dec)', () => {
+		// Called this morning (so in Done today's calls) but the server says it is still to work.
+		const at16 = '2026-12-23T10:30:00Z';
+		const q = queueOf(
+			today(
+				[
+					{ key: 'timed', items: [{ ...item('cb'), worked: false, listed_since: at16 } as never] },
+					{ key: 'fresh', items: [item('f')] }
+				],
+				[item('cb')]
+			)
+		);
+		expect(q.map((r) => [r.id, r.done])).toEqual([
+			['cb', false],
+			['f', false]
+		]);
+		expect(q[0].since).toBe(at16);
+		expect(position(q, 'f').next?.id).toBe('cb');
+		// Worked: ticked, even when the calls the answer lists do not name it.
+		expect(queueOf(today([{ key: 'due', items: [{ ...item('d'), worked: true } as never] }]))[0].done).toBe(true);
+	});
+});
+
+describe('leads saved here (audit 23 Dec)', () => {
+	const rows = (since?: string): QueueRow[] => [{ ...row(1), ...(since ? { since } : {}) }, row(2)];
+	it('a save after the lead came into its section ticks it', () => {
+		const saved = new Map([['p1', Date.parse('2026-12-23T05:00:00Z')]]);
+		expect([...savedDone(saved, rows('2026-12-22T18:30:00Z'))]).toEqual(['p1']);
+		// No moment known (an older server): ticked, as before.
+		expect([...savedDone(saved, rows())]).toEqual(['p1']);
+	});
+	it('a save this morning does not tick a call-back for later today', () => {
+		const saved = new Map([['p1', Date.parse('2026-12-23T05:00:00Z')]]);
+		expect([...savedDone(saved, rows('2026-12-23T10:30:00Z'))]).toEqual([]);
+	});
+	it('a lead Today no longer lists stays ticked', () => {
+		const saved = new Map([['p9', 0]]);
+		expect([...savedDone(saved, rows('2026-12-23T10:30:00Z'))]).toEqual(['p9']);
 	});
 });
 

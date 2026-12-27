@@ -10,9 +10,10 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Meter from '$lib/ui/Meter.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { groupByMarket, calledPercent, checkKind, checkReason, checkText, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
+	import { groupByMarket, calledText, checkKind, checkReason, checkText, closesLine, dialsLine, expectedPercent, lastCallText, lateListHref, peopleLine, pickupHeading, repColumns, repHref, unansweredLine, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
@@ -22,6 +23,7 @@
 	} = $props();
 </script>
 
+<div class="board">
 <List
 	label="Team today"
 	count={reps.length}
@@ -38,16 +40,17 @@
 		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. -->
 		{#snippet detail()}
 			<span class="called">
-				<span><span class="what">Called </span>{n.called}</span>
-				<span class="bar" aria-hidden="true"
-					><span class="fill" style:width="{calledPercent(rep)}%"></span
-					>{#if expectedPercent(rep) !== null}<span class="expected" style:left="{expectedPercent(rep)}%" title="Expected by now"></span>{/if}</span
+				<span><span class="what">{'Called '}</span>{n.called}</span>
+				<span class="bar"
+					><Meter value={rep.dials_today} max={rep.target} label="Called today" valuetext="{calledText(rep)} calls" expected={expectedPercent(rep)} /></span
 				>
+				{#if peopleLine(rep)}<span class="last" data-testid="board-people">{peopleLine(rep)}</span>{/if}
 				{#if lastCallText(rep.last_call_at)}<span class="last">Last call {lastCallText(rep.last_call_at)}</span>{/if}
+				{#if dialsLine(rep)}<span class="last" data-testid="board-dials">{dialsLine(rep)}</span>{/if}
 			</span>
 		{/snippet}
-		{#snippet next()}<span class="ui-cell-text"><span class="what">{pickupHeading(pickupDays)} </span>{n.pickup}</span>{/snippet}
-		{#snippet date()}<span class="ui-cell-text"><span class="what">Meetings this week </span>{n.meetings}</span>{/snippet}
+		{#snippet next()}<span class="ui-cell-text"><span class="what">{`${pickupHeading(pickupDays)} `}</span>{n.pickup}</span>{/snippet}
+		{#snippet date()}<span class="ui-cell-text"><span class="what">{'Meetings this week '}</span>{n.meetings}</span>{/snippet}
 		<ListRow
 			name={rep.name}
 			href={repHref(rep)}
@@ -59,7 +62,7 @@
 			testid="board-row"
 		>
 			{#snippet status()}
-				<span class="check">
+				<span class="verdict">
 				{#if !rep.away_today && rep.flags.includes('behind_on_follow_ups')}
 					<a class="late" href={lateListHref(rep)} title="See {rep.name}'s late next actions">
 						<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
@@ -68,12 +71,15 @@
 					<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
 				{/if}
 				{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
+				{#if closesLine(rep)}<span class="why" data-testid="board-closes">{closesLine(rep)}</span>{/if}
+				{#if unansweredLine(rep)}<span class="why" data-testid="board-unanswered">{unansweredLine(rep)}</span>{/if}
 				</span>
 			{/snippet}
 		</ListRow>
 	{/each}
 	{/each}
 </List>
+</div>
 
 <style>
 	/* The flag's link is a compact target around the pill: 28, 36 on touch (review 4.4). */
@@ -108,29 +114,12 @@
 		gap: 2px;
 		min-width: 0;
 	}
-	/* A thin bar under the number: how far through the day's target. The words say the same. */
+	/* The calls meter under the number (the one Today and My numbers draw): how far through the
+	   day's target, with a tick where "expected by now" falls. The words say the same. */
 	.bar {
-		position: relative;
 		display: block;
-		height: 4px;
 		max-width: 8rem;
-		border-radius: 2px;
-		background: var(--surface-3);
-		overflow: hidden;
-	}
-	.fill {
-		display: block;
-		height: 100%;
-		background: var(--text-2);
-	}
-	/* Where "expected by now" falls: a short upright tick across the bar. */
-	.expected {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		width: 2px;
-		margin-left: -1px;
-		background: var(--text-strong);
+		padding: 2px 0;
 	}
 	.last,
 	.why {
@@ -146,13 +135,50 @@
 		color: inherit;
 		text-decoration: none;
 	}
-	/* A long check ("Behind on calls, behind on follow-ups", 7.1) wraps inside its pill, so a
-	   phone row keeps room for the rep's name beside it. */
-	.check :global(.ui-pill) {
+	/* The check: its pill, then the reason under it (UI audit, 23 Dec: side by side, the pill broke
+	   mid-word into a round blob, "Behin / d on calls"). A long check ("Behind on calls, behind on
+	   next actions", 7.1) wraps between words only, into a rounded box. */
+	.verdict {
+		display: grid;
+		justify-items: start;
+		gap: 2px;
+		min-width: 0;
+	}
+	.verdict :global(.ui-pill) {
 		white-space: normal;
+		overflow-wrap: normal;
+		word-break: normal;
 		height: auto;
 		min-height: 22px;
 		padding-block: 2px;
+		border-radius: 11px;
+	}
+	.verdict :global(.ui-pill > span) {
+		overflow: visible;
+	}
+	.why {
+		margin-top: 0;
+	}
+	/* A phone: the check on a line of its own under the rep's name, which keeps the width (the name
+	   wrapped, "Rina / Rep", beside the pill). */
+	@media (max-width: 767px) {
+		.board :global(.row.has-menu) {
+			grid-template-columns: minmax(0, 1fr) var(--hit);
+			grid-template-areas: 'name menu' 'status menu' 'detail menu' 'next menu' 'date menu' 'action action';
+		}
+		.board :global(.row.has-menu .status) {
+			justify-self: start;
+			margin-block: var(--space-1);
+		}
+		/* The "…" on the name's line, not floating in the middle of the card (round 7, 3.6): a box
+		   one name line high at the top, the button centred on it (it overflows into the padding). */
+		.board :global(.row.has-menu .menu) {
+			align-self: start;
+			display: flex;
+			align-items: center;
+			font: var(--t-strong);
+			height: 1lh;
+		}
 	}
 	.late:hover :global(.ui-pill) {
 		text-decoration: underline;

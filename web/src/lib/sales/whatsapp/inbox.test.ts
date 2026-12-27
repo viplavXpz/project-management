@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { channelsText, filtersFor, listQuery, nextAfter, ownerTag, seenAtFor, waitLevel, waitingLine, waitingText } from './inbox';
+import { emptyFor } from './InboxList.svelte';
+
+// InboxList's own script navigates; only its module-level wording is tested here.
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 import { blankTemplate, healthLine, healthWarns, languageName, languageOptions, rowDetail, templateProblem } from './settings';
 
 const item = (channels: { channel: 'whatsapp' | 'email' | 'call'; at: string; last_at: string }[]) => ({ channels });
@@ -53,6 +57,19 @@ describe('inbox rows', () => {
 		expect(nextAfter(rows, 'c')).toBe('b');
 		expect(nextAfter([{ person_id: 'a' }], 'a')).toBeNull();
 		expect(nextAfter(rows, 'zzz')).toBe('a');
+	});
+});
+
+describe('the empty inbox', () => {
+	it('a_filter_that_hides_waiting_messages_says_so', () => {
+		// Round 7 (4.7): "You are all caught up" only when nothing is filtered out.
+		expect(emptyFor('usual', null)).toEqual({ line: 'Nothing is waiting. You are all caught up.', showAll: null });
+		expect(emptyFor('all', null).showAll).toBeNull();
+		expect(emptyFor('usual', 'call')).toEqual({ line: 'Nothing waiting under Calls.', showAll: { filter: 'usual', channel: null } });
+		expect(emptyFor('mine', null)).toEqual({ line: 'Nothing waiting under Mine.', showAll: { filter: 'usual', channel: null } });
+		expect(emptyFor('unassigned', 'whatsapp').line).toBe('Nothing waiting under WhatsApp · Unassigned.');
+		// Everyone stays Everyone: Show all only drops the channel.
+		expect(emptyFor('all', 'email')).toEqual({ line: 'Nothing waiting under Email · Everyone.', showAll: { filter: 'all', channel: null } });
 	});
 });
 

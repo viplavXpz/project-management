@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -31,6 +32,7 @@
 	const mutator = useMutator();
 	let target = $state<string | null>(null);
 	let reason = $state('');
+	let reasonError = $state<string | null>(null);
 	let message = $state('');
 	let open = $state(false);
 
@@ -49,12 +51,19 @@
 	function ask(id: string) {
 		target = id;
 		reason = '';
+		reasonError = null;
 		message = '';
 		open = true;
 	}
 
 	async function markNotCounted() {
-		if (!target) return;
+		if (!target || mutator.busy) return;
+		// Pressable at once; without a reason it says so (UI audit 23 Dec, no. 76).
+		if (reason.trim() === '') {
+			reasonError = 'Write the reason.';
+			return;
+		}
+		reasonError = null;
 		const result = await mutator.run(
 			() => sendJson(fetch, 'POST', `/api/projects/${projectId}/rounds/${target}/not-counted`, { reason: reason.trim() }),
 			{ invalidate: false, done: 'The round no longer counts.' }
@@ -80,7 +89,7 @@
 						<span class="detail" data-testid="round-note">{noteDetail(row(r).on_behalf?.note)}</span>
 					{/if}
 					{#if audience === 'studio' && canMarkNotCounted && r.counted && !(r.extra && r.extra_status === 'pending')}
-						<button type="button" class="btn quiet small" onclick={() => ask(r.id)}>
+						<button type="button" class="btn quiet small not-counted" onclick={() => ask(r.id)}>
 							Mark not counted<span class="sr-only"> (round {r.number})</span>
 						</button>
 					{/if}
@@ -92,18 +101,17 @@
 
 <Dialog bind:open title="Mark this round not counted?" size="sm" dismissible={!mutator.busy}>
 	<p>It stays in the history but no longer counts against the included rounds. This cannot be undone.</p>
-	<label class="form-row">
-		<span>Reason</span>
-		<textarea class="input" bind:value={reason} maxlength="500" rows="3" required></textarea>
-	</label>
+	<Field label="Reason" error={reasonError}>
+		{#snippet children(a)}<textarea class="input" bind:value={reason} maxlength="500" rows="3" oninput={() => (reasonError = null)} {...a.input}></textarea>{/snippet}
+	</Field>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 		<button
 			type="button"
 			class="btn danger"
-			aria-disabled={mutator.busy || reason.trim() === ''}
-			onclick={() => !mutator.busy && reason.trim() !== '' && markNotCounted()}>Mark not counted</button
+			aria-disabled={mutator.busy ? 'true' : undefined}
+			onclick={markNotCounted}>Mark not counted</button
 		>
 	</div>
 </Dialog>
@@ -121,13 +129,13 @@
 	.rounds li > span {
 		display: block;
 	}
+	/* Clear of the sentence above it (UI audit 23 Dec, 69). */
+	.not-counted {
+		margin-top: var(--space-2);
+	}
 	.detail {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
-	}
-	.form-row {
-		display: grid;
-		gap: var(--space-1);
 	}
 </style>

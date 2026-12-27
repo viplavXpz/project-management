@@ -1,6 +1,6 @@
 /**
  * Giving leads to an SDR of the other market, or one with no market yet (22 Dec 2026): the server
- * answers `409 other_market` with its question ("This lead is International. Give it to Simran
+ * answers `409 other_market` with its question ("This lead is International. Give it to Asha
  * (India)?"), the screen asks it, and on "Give it" sends the same request again with
  * `other_market_ok`. Nothing moves on "no".
  */

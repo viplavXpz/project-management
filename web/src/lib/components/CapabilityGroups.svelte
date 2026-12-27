@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { capHelp } from '$lib/admin/cap-help';
+	import { LEAD_CAPS, LEAD_NOTE, capHelp } from '$lib/admin/cap-help';
 	import type { components } from '$lib/api/schema';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CHEVRON_DOWN, CHEVRON_RIGHT } from '$lib/ui/icons';
@@ -41,6 +41,7 @@
 </script>
 
 <div class="groups" class:fixed>
+	{#if groups.some((g) => g.caps.some((c) => LEAD_CAPS.includes(c.key)))}<p class="lead-note" data-testid="lead-note">{LEAD_NOTE}</p>{/if}
 	{#each groups as group (group.group)}
 		<fieldset>
 			<legend>
@@ -72,6 +73,14 @@
 </div>
 
 <style>
+	/* The whole row, above the groups. */
+	.lead-note {
+		grid-column: 1 / -1;
+		margin: 0 0 var(--space-2);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
 	/* UX 4.3: a fixed role's boxes look as they are: ticked and not changeable. */
 	.fixed .cap {
 		cursor: default;
@@ -150,5 +159,29 @@
 	.cap input {
 		flex: none;
 		margin: var(--space-1) 0 0;
+	}
+	/* On a phone a group is a row under a line, not a box: folded, an outlined box with its heading on
+	   the edge looked as if its content had failed to load (UI audit 23 Dec, 60). */
+	@media (max-width: 767px) {
+		.groups {
+			gap: 0;
+		}
+		fieldset {
+			padding: 0 0 var(--space-2);
+			border: 0;
+			border-bottom: 1px solid var(--border);
+			border-radius: 0;
+		}
+		fieldset:has(> .caps[hidden]) {
+			padding-bottom: 0;
+		}
+		legend {
+			float: left;
+			width: 100%;
+			padding: 0;
+		}
+		.caps {
+			clear: both;
+		}
 	}
 </style>

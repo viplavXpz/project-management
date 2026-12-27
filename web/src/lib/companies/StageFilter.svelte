@@ -1,5 +1,6 @@
 <script lang="ts">
-	/** Prospect / Client: three buttons over the Companies table ("All", "Prospects", "Clients"). */
+	/** Prospect / Client: three buttons over the Companies table ("All", "Prospects", "Clients"),
+	 *  the kit's one chip (`.btn.quiet.choice`) at the controls' height (UI audit, 23 Dec). */
 	import type { StageChoice } from '$lib/sales/companies/table/columns';
 
 	let { value, onchange }: { value: StageChoice; onchange: (to: StageChoice) => void } = $props();
@@ -13,13 +14,13 @@
 
 <div class="stage" role="group" aria-label="Show">
 	{#each choices as c (c.value)}
-		<button type="button" class="btn quiet small choice" aria-pressed={value === c.value} onclick={() => onchange(c.value)} data-testid="stage-{c.value}">{c.label}</button>
+		<button type="button" class="btn quiet choice" aria-pressed={value === c.value} onclick={() => onchange(c.value)} data-testid="stage-{c.value}">{c.label}</button>
 	{/each}
 </div>
 
 <style>
 	.stage {
 		display: flex;
-		gap: var(--space-1);
+		gap: var(--space-2);
 	}
 </style>

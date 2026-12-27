@@ -1059,27 +1059,37 @@ async fn write_items(
 ) -> Result<Result<(), &'static str>, sqlx::Error> {
     let before = item_list(conn, id).await?;
     // Keep the rows of unchanged items (comments hang on them, FK restrict); only the changed
-    // or removed ones are deleted, and an item that has comments is never removed or swapped
-    // (PERM-1: this used to be a 500).
+    // or removed ones are deleted, and an item that has comments is never removed (PERM-1: this
+    // used to be a 500). Items change only before the client ever had the version, so its
+    // comments are the studio's own notes (a QC "needs work"): a new file for that slot keeps the
+    // item's row and its notes, which stay on the file they were written on (`comments.file_id`).
     let existing: Vec<(Uuid, Uuid, Uuid, Option<Uuid>, bool)> = sqlx::query_as(
-        "select vi.id, vi.slot_id, vi.file_id, vi.carried_from_version_id,                 exists (select 1 from app.comments c where c.version_item_id = vi.id)          from app.version_items vi where vi.version_id = $1",
+        "select vi.id, vi.slot_id, vi.file_id, vi.carried_from_version_id, \
+                exists (select 1 from app.comments c where c.version_item_id = vi.id) \
+         from app.version_items vi where vi.version_id = $1",
     )
     .bind(id.as_uuid())
     .fetch_all(&mut *conn)
     .await?;
-    for (_, slot, file, carried, has_comments) in &existing {
-        let kept = resolved
+    let is_kept = |slot: &Uuid, file: &Uuid, carried: &Option<Uuid>| {
+        resolved
             .iter()
-            .any(|r| r.0.as_uuid() == *slot && r.1 == *file && r.2 == *carried);
-        if *has_comments && !kept {
+            .any(|r| r.0.as_uuid() == *slot && r.1 == *file && r.2 == *carried)
+    };
+    // The commented items that get a new file: (item, slot).
+    let mut swapped: Vec<(Uuid, Uuid)> = Vec::new();
+    for (item_id, slot, file, carried, has_comments) in &existing {
+        if !*has_comments || is_kept(slot, file, carried) {
+            continue;
+        }
+        if resolved.iter().any(|r| r.0.as_uuid() == *slot) {
+            swapped.push((*item_id, *slot));
+        } else {
             return Ok(Err("item_has_comments"));
         }
     }
     for (item_id, slot, file, carried, _) in &existing {
-        let kept = resolved
-            .iter()
-            .any(|r| r.0.as_uuid() == *slot && r.1 == *file && r.2 == *carried);
-        if !kept {
+        if !is_kept(slot, file, carried) && !swapped.iter().any(|s| s.0 == *item_id) {
             sqlx::query("delete from app.version_items where id = $1")
                 .bind(item_id)
                 .execute(&mut *conn)
@@ -1100,8 +1110,23 @@ async fn write_items(
             .await?;
             continue;
         }
+        if let Some((item_id, _)) = swapped.iter().find(|s| s.1 == slot.as_uuid()) {
+            sqlx::query(
+                "update app.version_items set file_id = $2, carried_from_version_id = $3, \
+                 position = $4 where id = $1",
+            )
+            .bind(item_id)
+            .bind(file)
+            .bind(carried)
+            .bind(position)
+            .execute(&mut *conn)
+            .await?;
+            continue;
+        }
         sqlx::query(
-            "insert into app.version_items              (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id)              values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7)",
+            "insert into app.version_items \
+             (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id) \
+             values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7)",
         )
         .bind(VersionItemId::new().as_uuid())
         .bind(project.as_uuid())

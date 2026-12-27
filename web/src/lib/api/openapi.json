@@ -13475,11 +13475,21 @@
         },
         "responses": {
           "200": {
-            "description": "",
+            "description": "A file, read",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An Apollo list, being read: ask GET /api/sales/imports/{token}/preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportStaging"
                 }
               }
             }
@@ -13491,7 +13501,7 @@
             "description": "apollo_not_set_up"
           },
           "422": {
-            "description": "unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read"
+            "description": "unsupported_file | file_too_large | too_many_rows | too_many_columns | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read"
           }
         },
         "security": [
@@ -13637,6 +13647,62 @@
           },
           "404": {
             "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/imports/{id}/preview": {
+      "get": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "An Apollo list's preview: `202` while the list is being read (with the contacts read so\nfar), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that\nfailed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).\nEach ask is remembered: a reading nobody asks after stops (`preview_abandoned`, round 5, 5.1).",
+        "operationId": "get_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The preview's token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Still reading the list: ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportStaging"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "apollo_not_set_up"
+          },
+          "422": {
+            "description": "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits | preview_abandoned"
           }
         },
         "security": [
@@ -14156,7 +14222,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "Import lists in priority order, with what each holds.",
+        "summary": "Import lists in priority order, with what each holds and where the Imports page shows it.\nUsed-up and archived lists come in their places in the order too: the page sends the whole\norder back when it moves a list, so their places stay.",
         "operationId": "lists",
         "responses": {
           "200": {
@@ -14265,6 +14331,39 @@
         ]
       }
     },
+    "/api/sales/lists/{id}/archive": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Archive a list: it leaves the calling order and hands out no fresh leads. Its people stay as\nthey are (those with a rep keep being worked); its place is kept for Unarchive.",
+        "operationId": "list_archive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "List id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/lists/{id}/market": {
       "post": {
         "tags": [
@@ -14308,6 +14407,39 @@
           },
           "422": {
             "description": "choose_sdr | not_in_market"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/lists/{id}/unarchive": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Bring an archived list back to its place in the calling order (or to Used up when it has no\nfresh lead left).",
+        "operationId": "list_unarchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "List id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
           }
         },
         "security": [
@@ -14473,7 +14605,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations) and the person's meeting time follow.",
+        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?, team_user_ids?, guests?, email?,\nupdate_email?}`: move the caller's own meeting, or change who is invited (Edit guests, the\nowner, 27 Dec), or both; the calendar event (and its invitations, with the agenda sent at\nbooking) and the person's meeting time follow, and Google tells every guest\n(`sendUpdates=all`); `invitation_sent` says whether it did. The client stays invited; extra\nguests stay unless `guests` is sent. `409 opted_out` when the lead asked not to be contacted\nor emailed (Google would email them); `409 not_confirmed` for a booking Google never\nconfirmed (Book again, or cancel it); `409 has_email` for an `email` other than the lead's\nown without `update_email`; 422 as for Book.",
         "operationId": "move_meeting",
         "parameters": [
           {
@@ -15330,7 +15462,7 @@
             "description": "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"
           },
           "422": {
-            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long"
+            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"
           }
         },
         "security": [
@@ -15374,7 +15506,7 @@
             "description": "not_found (a list that is not there)"
           },
           "422": {
-            "description": "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead"
+            "description": "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead, one_by_one (MS, DC and CO are set one lead at a time)"
           }
         },
         "security": [
@@ -16051,7 +16183,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales)"
+            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)"
           }
         },
         "security": [
@@ -16154,7 +16286,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": "invalid_phone, not_a_mobile (into such a number, or making one main)"
+            "description": "invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)"
           }
         },
         "security": [
@@ -16206,7 +16338,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email"
+            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB)"
           }
         },
         "security": [
@@ -18532,6 +18664,40 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Leads a person qualified (CB, MB, MS, FP, DC...) whose last `calls` calls all went\nunanswered (sdr #1, 23 Dec): their rep keeps them (they are never parked or moved on), so\nthe sales manager is told instead. `calls` is the retry rule's tries. `leads` names them\nand their reps (sdr #5), at most [`UNANSWERED_NAMED`] of the `count`.",
+            "required": [
+              "count",
+              "calls",
+              "leads",
+              "kind"
+            ],
+            "properties": {
+              "calls": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "qualified_unanswered"
+                ]
+              },
+              "leads": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UnansweredLead"
+                }
+              }
+            }
           }
         ],
         "description": "Something for the lead to act on, above the table."
@@ -19177,7 +19343,7 @@
           },
           "other_market_ok": {
             "type": "boolean",
-            "description": "Giving leads to an SDR of the other market needs this (the confirm \"This lead is\nInternational. Give it to Simran (India)?\"); without it the answer is `409 other_market`."
+            "description": "Giving leads to an SDR of the other market needs this (the confirm \"This lead is\nInternational. Give it to Asha (India)?\"); without it the answer is `409 other_market`."
           },
           "person_ids": {
             "type": "array",
@@ -19852,6 +20018,10 @@
           "called_today",
           "target",
           "dials_today",
+          "dials_via_portal_today",
+          "dials_by_hand_today",
+          "no_number_closes_week",
+          "qualified_unanswered",
           "pickup_rate_3d",
           "team_pickup_rate_3d",
           "meetings_week",
@@ -19870,12 +20040,21 @@
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people called today."
+            "description": "Different people called today (words only: \"12 people called\")."
+          },
+          "dials_by_hand_today": {
+            "type": "integer",
+            "format": "int64"
           },
           "dials_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Calls made today."
+            "description": "Calls made today (a miss logged by hand again in the same half-day is not counted, D11).\nThe target is a number of calls, so the Called meter, \"Behind on calls\" and the expected\ncount go by these, as Today and My numbers do (round 6, 2.2)."
+          },
+          "dials_via_portal_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `dials_today`: made through the portal's calling, and logged by hand (D11, the owner,\n23 Dec). `called_today` is the different people called."
           },
           "expected_called_by_now": {
             "type": [
@@ -19883,7 +20062,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "How many different people they should have called by now: the target scaled by the\nshare of their working hours gone. Null on a day off or away.",
+            "description": "How many calls they should have made by now: the target scaled by the share of their\nworking hours gone. Null on a day off or away.",
             "minimum": 0
           },
           "flags": {
@@ -19926,6 +20105,11 @@
           "name": {
             "type": "string"
           },
+          "no_number_closes_week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads they closed as \"No number found\" this week by taking away the last number to call\n(D13)."
+          },
           "open_leads": {
             "type": "integer",
             "format": "int64",
@@ -19944,6 +20128,11 @@
             "type": "number",
             "format": "double",
             "description": "Pick-up rate over the last working days, 0 to 1."
+          },
+          "qualified_unanswered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Their qualified leads whose last calls all went unanswered (the board's alert, sdr #5)."
           },
           "rep_id": {
             "type": "string",
@@ -20745,9 +20934,16 @@
           "reachable",
           "people_reached",
           "talk_s",
-          "timed"
+          "timed",
+          "people_called",
+          "via_portal",
+          "by_hand"
         ],
         "properties": {
+          "by_hand": {
+            "type": "integer",
+            "format": "int64"
+          },
           "calls": {
             "type": "integer",
             "format": "int64"
@@ -20756,6 +20952,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Calls answered, whatever the outcome."
+          },
+          "people_called": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different people called, answered or not (D11, the owner, 23 Dec)."
           },
           "people_reached": {
             "type": "integer",
@@ -20775,6 +20976,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Answered calls with a recorded talk time: what the average talk is over."
+          },
+          "via_portal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `calls`, those started with the Call button (\"With the Call button\": through the\nportal's calling, or a \"Call from my phone\" press) and those logged by hand (Log outcome\nor a status set by hand, for a call made from the rep's phone; sdr #2, round 5). The two\nalways add up to `calls` ([`CallTotals::with_portal`]). The field names stay as they were."
           }
         }
       },
@@ -24314,7 +24520,7 @@
           },
           "other_market_ok": {
             "type": "boolean",
-            "description": "Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market\nyet, needs this (the confirm \"This lead is International. Give it to Simran (India)?\");\nwithout it the answer is `409 other_market` and nothing is added."
+            "description": "Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market\nyet, needs this (the confirm \"This lead is International. Give it to Asha (India)?\");\nwithout it the answer is `409 other_market` and nothing is added."
           },
           "owner_id": {
             "type": [
@@ -25145,20 +25351,38 @@
         "required": [
           "day",
           "dials",
+          "counted",
           "connected",
+          "via_portal",
+          "by_hand",
+          "people_called",
           "unsaved",
           "statuses"
         ],
         "properties": {
+          "by_hand": {
+            "type": "integer",
+            "format": "int64"
+          },
           "connected": {
             "type": "integer",
             "format": "int64"
+          },
+          "counted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the calls that count (call records, D11), as the calls target counts them\n(round 7, 3.2: \"5 logged · 4 counted\")."
           },
           "day": {
             "type": "string",
             "format": "date"
           },
           "dials": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every call logged that day: call records, and a status changed with no call record."
+          },
+          "people_called": {
             "type": "integer",
             "format": "int64"
           },
@@ -25173,6 +25397,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Calls of the day with no outcome saved yet (in no status line)."
+          },
+          "via_portal": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of `dials`: made through the portal's calling, and logged by hand; and the different\npeople called (D11, the owner, 23 Dec)."
           }
         }
       },
@@ -25377,12 +25606,17 @@
         "required": [
           "suggestions",
           "can_move",
+          "can_keep",
           "can_pause"
         ],
         "properties": {
+          "can_keep": {
+            "type": "boolean",
+            "description": "The caller may keep the dates as they are (`milestone.edit`): the studio absorbs the\ndelay and nothing reaches the client."
+          },
           "can_move": {
             "type": "boolean",
-            "description": "The caller may confirm suggestions (`date_change.request`)."
+            "description": "The caller may move the dates or ask the client to (`date_change.request`: the project's\nLead, B19)."
           },
           "can_pause": {
             "type": "boolean",
@@ -28322,6 +28556,14 @@
           "state"
         ],
         "properties": {
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the mailbox was last checked successfully (round 2, 5.3); none yet just after\nConnect. More than an hour ago means replies are not reaching the portal."
+          },
           "email": {
             "type": [
               "string",
@@ -29145,6 +29387,26 @@
           }
         }
       },
+      "ImportStaging": {
+        "type": "object",
+        "description": "An Apollo list being read into its preview (round 4, 9.6).",
+        "required": [
+          "token",
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Contacts read so far."
+          },
+          "token": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The preview's token: ask `GET /api/sales/imports/{token}/preview` until it is ready."
+          }
+        }
+      },
       "ImportView": {
         "type": "object",
         "required": [
@@ -29374,6 +29636,16 @@
           "seen_at"
         ],
         "properties": {
+          "channels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/InboxChannelKind"
+            },
+            "description": "Only these channels (the lead page names a reply, not a missed call: round 2, 24 Dec).\nLeft out: every channel, as the Inbox's Done."
+          },
           "seen_at": {
             "type": "string",
             "format": "date-time",
@@ -30237,6 +30509,15 @@
           }
         }
       },
+      "ListSection": {
+        "type": "string",
+        "description": "Where a list shows on the Imports page (27 Dec 2026).",
+        "enum": [
+          "order",
+          "used_up",
+          "archived"
+        ]
+      },
       "ListView": {
         "type": "object",
         "required": [
@@ -30250,9 +30531,19 @@
           "meetings",
           "created_at",
           "market",
-          "other_market"
+          "other_market",
+          "fresh_left",
+          "section"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the list was archived; null while it is not."
+          },
           "called": {
             "type": "integer",
             "format": "int64"
@@ -30260,6 +30551,11 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "fresh_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads the top-up could still hand out, by the pool's own conditions (any market). Less\nthan `unassigned`, which also counts closed, do-not-contact, parked and no-number leads."
           },
           "id": {
             "type": "string",
@@ -30288,6 +30584,10 @@
           "priority": {
             "type": "integer",
             "format": "int32"
+          },
+          "section": {
+            "$ref": "#/components/schemas/ListSection",
+            "description": "Where the Imports page shows the list: in the calling order, used up (no fresh lead left,\nan empty list too) or archived. Worked out on every read."
           },
           "source": {
             "type": "string"
@@ -31189,7 +31489,14 @@
               "string",
               "null"
             ],
-            "description": "The client's email, when the lead has none (or it bounced): checked, saved to the lead\nas an edit of its email, and invited, in the same request."
+            "description": "The client's email, when the lead has none (or it bounced), or the rep's correction of the\none on file (with `update_email`): checked, saved to the lead as an edit of its email (a\nhistory entry says so), and invited, in the same request."
+          },
+          "guests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra guests by address (anyone, not only the client and the team): checked, each once,\nnever the organizer; at most 20 (`422 invalid_guest`, `422 too_many_guests`)."
           },
           "invite_person": {
             "type": [
@@ -31220,6 +31527,10 @@
               "format": "uuid"
             },
             "description": "Sales colleagues who join."
+          },
+          "update_email": {
+            "type": "boolean",
+            "description": "`email` replaces the lead's own address (the rep corrected it in the booking window).\nWithout it, an `email` that differs from the one on file is refused (`409 has_email`)."
           }
         },
         "additionalProperties": false
@@ -31243,7 +31554,7 @@
           },
           "role": {
             "type": "string",
-            "description": "`client`, `organizer` (the rep whose calendar holds it) or `team`."
+            "description": "`client`, `organizer` (the rep whose calendar holds it), `team` (a sales colleague) or\n`guest` (an extra address the rep added; its name is the address)."
           }
         }
       },
@@ -31253,7 +31564,8 @@
           "person_name",
           "person_opted_out",
           "meetings",
-          "team"
+          "team",
+          "organizer"
         ],
         "properties": {
           "meetings": {
@@ -31261,6 +31573,10 @@
             "items": {
               "$ref": "#/components/schemas/MeetingOut"
             }
+          },
+          "organizer": {
+            "$ref": "#/components/schemas/MeetingTeamMember",
+            "description": "The caller, who organizes what they book: their name, and the address the calendar is on\n(their connected Google account, else their portal address)."
           },
           "person_email": {
             "type": [
@@ -31295,6 +31611,7 @@
       },
       "MeetingMoveBody": {
         "type": "object",
+        "description": "Move a meeting, change who is invited, or both. A field left out keeps what the meeting has.",
         "properties": {
           "at": {
             "type": [
@@ -31303,12 +31620,43 @@
             ],
             "format": "date-time"
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's address, corrected: invited in place of the old one and saved to the lead\n(as Book's `email`; `update_email` when the lead has another address on file)."
+          },
+          "guests": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The extra guests' addresses, in place of those on it now (`[]` removes them all)."
+          },
           "minutes": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int32"
+          },
+          "team_user_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The sales colleagues invited, in place of those on it now."
+          },
+          "update_email": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -31322,6 +31670,7 @@
           "at",
           "minutes",
           "state",
+          "confirmed",
           "attendees",
           "guests",
           "mine",
@@ -31341,6 +31690,10 @@
             },
             "description": "The invited addresses, as sent to Google."
           },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Google confirmed the booking. A booked meeting that is not confirmed is a reservation\nwhose answer from Google never came: no reminders, no Move; Book again or cancel it\n(round 3, 5.2)."
+          },
           "copy_text": {
             "type": "string",
             "description": "Ready to paste into WhatsApp."
@@ -31355,6 +31708,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invitation_sent": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "After a move only: whether Google sent the guests the new time (`false`: the event was\ngone from the calendar, so nobody was told). Absent otherwise."
           },
           "meet_url": {
             "type": [
@@ -31473,6 +31833,13 @@
           "name"
         ],
         "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address their invitation goes to (none: they cannot be invited)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -33299,7 +33666,7 @@
           },
           "message": {
             "type": "string",
-            "description": "\"These 3 leads are International. Give them to Simran (India)?\""
+            "description": "\"These 3 leads are International. Give them to Asha (India)?\""
           },
           "rep_market": {
             "oneOf": [
@@ -33712,7 +34079,7 @@
         "properties": {
           "other_market_ok": {
             "type": "boolean",
-            "description": "Giving them to an SDR of the other market (or one with no market yet) needs this (the\nconfirm \"This lead is International. Give it to Simran (India)?\"); without it the answer\nis `409 other_market`."
+            "description": "Giving them to an SDR of the other market (or one with no market yet) needs this (the\nconfirm \"This lead is International. Give it to Anaya (India)?\"); without it the answer\nis `409 other_market`."
           },
           "person_ids": {
             "type": "array",
@@ -34739,6 +35106,26 @@
           "read_only": {
             "type": "boolean",
             "description": "The caller booked this lead and it is no longer theirs: it may be read, not changed."
+          },
+          "replied_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "replied_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A reply waiting for an answer (WhatsApp or email, as Today's Replied lists it): the\nchannel of the newest (`whatsapp` or `email`), when it came, and its first words. The lead\npage's banner says it; its Done is the Inbox's (`POST /api/sales/inbox/{id}/done` with\n`seen_at` = `replied_at`; audit 23 Dec). Null when nothing waits."
+          },
+          "reply_preview": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "sdr_id": {
             "type": [
@@ -38055,7 +38442,8 @@
           },
           "today_calls": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Calls counted today (D11), against `target`: the team board's `dials_today` and Today's\nmeter count the same (round 6, 2.2)."
           }
         }
       },
@@ -38065,9 +38453,14 @@
           "from",
           "to",
           "totals",
+          "counted",
           "results"
         ],
         "properties": {
+          "counted": {
+            "type": "integer",
+            "format": "int64"
+          },
           "from": {
             "type": "string",
             "format": "date"
@@ -38080,7 +38473,8 @@
             "format": "date"
           },
           "totals": {
-            "$ref": "#/components/schemas/CallTotals"
+            "$ref": "#/components/schemas/CallTotals",
+            "description": "`totals.calls` is every call logged; `counted` the calls that count, as in\n[`DayReport::counted`]."
           }
         }
       },
@@ -40662,7 +41056,7 @@
           },
           "next_action_cleared": {
             "type": "boolean",
-            "description": "It did the lead's Email next action that was due, which is now cleared: the page asks\n\"What next?\" (CRM feedback, 14 Dec)."
+            "description": "It did the lead's Email next action that was due, which now comes back in two working\ndays waiting for the reply (audit 23 Dec): the page asks \"What next?\" (CRM feedback, 14\nDec)."
           },
           "thread_id": {
             "type": "string",
@@ -40806,6 +41200,14 @@
               "null"
             ],
             "description": "A status that needs no follow-up, on a lead with a next action: keep it (`true`) or remove\nit (`false`). Not sent: kept, except on a closed status, which removes it (the owner's\nrule, 14 Dec)."
+          },
+          "later_today": {
+            "type": "boolean",
+            "description": "\"Later today\" on an outcome logged by hand (only `POST /api/sales/people/{id}/status`\nreads it): the code must be CB, and the server sets the call-back's day and time by the\nstudio's setting, its hours and the rep's working days (sdr #5, round 3)."
+          },
+          "log_outcome": {
+            "type": "boolean",
+            "description": "Sent by Log outcome (the outcome form; only `POST /api/sales/people/{id}/status` reads\nit): an answered outcome that keeps the status still answers the lead's waiting reply (B11,\nthe owner, 25 Dec). The table's status cell and Set next action do not send it."
           },
           "lost_reason": {
             "type": [
@@ -42290,7 +42692,8 @@
           "backups",
           "backups_expected",
           "recent_alerts",
-          "test_alerts_left"
+          "test_alerts_left",
+          "whatsapp_webhook"
         ],
         "properties": {
           "archive": {
@@ -42339,6 +42742,9 @@
           },
           "watchdog": {
             "$ref": "#/components/schemas/WatchdogView"
+          },
+          "whatsapp_webhook": {
+            "$ref": "#/components/schemas/WhatsAppWebhookView"
           }
         }
       },
@@ -42797,7 +43203,7 @@
           "called": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people the caller called in their day (Today's `called_today`)."
+            "description": "Counted calls the caller made in their day (Today's `dials_today`), the same number as the meter."
           },
           "due": {
             "type": "integer",
@@ -42827,7 +43233,9 @@
               "status_label",
               "reason",
               "local_time",
-              "inside_hours"
+              "inside_hours",
+              "listed_since",
+              "worked"
             ],
             "properties": {
               "calls_from": {
@@ -42890,6 +43298,11 @@
                 ],
                 "description": "The first line of the newest note or wrap-up remark."
               },
+              "listed_since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the lead came into this section: a timed call-back at its time, a reply when it came,\nelse the start of the rep's day (audit 23 Dec)."
+              },
               "local_time": {
                 "type": "string",
                 "description": "The person's own clock now, \"11:20\" (24-hour)."
@@ -42935,6 +43348,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "worked": {
+                "type": "boolean",
+                "description": "Worked for now: the rep called (or tried) the lead after `listed_since`. The calling queue\nticks it and Save and next passes it by; a call-back promised this morning for later today\nis not worked by the morning's call."
               }
             }
           }
@@ -43128,23 +43545,31 @@
           "rep_id",
           "rep_name",
           "called_today",
+          "dials_today",
           "target",
           "time_zone",
           "sections",
-          "done_today"
+          "no_next_step",
+          "done_today",
+          "short"
         ],
         "properties": {
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people the rep had a call with today (the rep's day; outgoing or incoming,\nthe same calls `done_today` lists), for the \"18 of 50 called\" header."
+            "description": "Different people the rep called today (the rep's day; outgoing calls only, as the team\nboard counts them, round 7, 2.5): words only, beside the meter."
+          },
+          "dials_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls counted today (outgoing; a miss logged by hand again in the same half-day is not,\nD11): the header's \"Goal: 50 calls · 18 called\" and its meter, the same number as the team\nboard's `dials_today` and My numbers' `today_calls` (round 6, 2.2)."
           },
           "done_today": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DoneTodayItem"
             },
-            "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not: the calls `called_today` counts), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
+            "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
           },
           "filtered": {
             "type": [
@@ -43164,12 +43589,17 @@
               }
             ]
           },
+          "no_next_step": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of Priority's total, the leads with no next step (listed last, \"No next step\", so they\nare never lost; audit 23 Dec). They are not the day's work: whether the rep is short of\ntheir target leaves them out."
+          },
           "none_left": {
             "type": [
               "string",
               "null"
             ],
-            "description": "\"No fresh International leads left\": the hand-out found the rep's market empty (the\nsales manager has been told). Null while there are fresh leads."
+            "description": "\"No fresh International leads left\": the hand-out found the rep's market empty (the\nsales manager has been told). Null while there are fresh leads, or while the rep is not\n`short`."
           },
           "rep_id": {
             "type": "string",
@@ -43183,6 +43613,10 @@
             "items": {
               "$ref": "#/components/schemas/TodaySection"
             }
+          },
+          "short": {
+            "type": "boolean",
+            "description": "The rep is short of people for the day (round 7, 2.4): the people still listed and not\nworked, plus the different people worked or called today, are fewer than the target. The\nsame count as the top-up's, so \"Get more leads\" shows exactly when a top-up would give\nsome. The meter (`dials_today`) counts calls."
           },
           "target": {
             "type": "integer",
@@ -43258,6 +43692,37 @@
           "studio",
           "client"
         ]
+      },
+      "UnansweredLead": {
+        "type": "object",
+        "description": "One qualified lead whose last calls all went unanswered, and whose it is.",
+        "required": [
+          "person_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "rep_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null: nobody's, or a rep no longer here."
+          }
+        }
       },
       "UnattachedFile": {
         "type": "object",
@@ -43653,6 +44118,13 @@
           "file_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "not_attached": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the upload named a version and the file could not go into it (the version\nchanged meanwhile): the refusal's code. The file stays an uploaded file that can be added\nby hand. Absent when it went in, or when no version was named."
           },
           "status": {
             "type": "string",
@@ -44379,6 +44851,7 @@
           "direction",
           "body",
           "status",
+          "may_have_gone",
           "at"
         ],
         "properties": {
@@ -44403,6 +44876,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "may_have_gone": {
+            "type": "boolean",
+            "description": "A failed send Meta did not answer for (a timeout, a 5xx): it may have gone, so Retry asks\nbefore sending a second copy (round 6, 4.8)."
           },
           "media": {
             "oneOf": [
@@ -44473,7 +44950,7 @@
           },
           "next_action_cleared": {
             "type": "boolean",
-            "description": "It did the lead's WhatsApp next action that was due, now cleared: the page asks \"What\nnext?\" (CRM feedback, 14 Dec)."
+            "description": "It did the lead's WhatsApp next action that was due, which now comes back in two working\ndays waiting for the reply (audit 23 Dec): the page asks \"What next?\" (CRM feedback, 14\nDec)."
           }
         }
       },
@@ -44777,6 +45254,31 @@
             "type": "integer",
             "format": "int64",
             "description": "People messaged in the last 24 hours."
+          }
+        }
+      },
+      "WhatsAppWebhookView": {
+        "type": "object",
+        "description": "Meta's WhatsApp webhook (round 2, 5.11): replies and STOP reach the portal only through it,\nand without the app secret every one is refused, in silence.",
+        "required": [
+          "live",
+          "secret_set"
+        ],
+        "properties": {
+          "last_received": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the latest WhatsApp reply from a lead arrived; none yet: null."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "WhatsApp sends for real (Meta), so its webhook matters."
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "`WHATSAPP_APP_SECRET` is set (without it every webhook is refused)."
           }
         }
       },

@@ -117,6 +117,50 @@ pub const FREELANCER_CAPS: &[Cap] = &[
     Cap::WorkStatusOwn,
 ];
 
+/// What someone on a project only as a guest (to QC one draft, or for a comment passed on to
+/// them) may use there (owner, D2): the freelancer's list without brief files, which the API
+/// refuses any caller held to a freelancer's limits (`routes::versions::not_freelancer_brief`;
+/// audit 23 Dec, round 6, 6.6), so `/api/me` never offers them. `app.guest_caps()` (migration
+/// 0142) is the same list; a test keeps the two the same.
+pub const GUEST_CAPS: &[Cap] = &[
+    Cap::ProjectView,
+    Cap::MilestoneViewInternalWork,
+    Cap::VersionViewInternal,
+    Cap::VersionViewShared,
+    Cap::VersionUpload,
+    Cap::CommentCreate,
+    Cap::CommentResolveOwn,
+    Cap::FilesViewInternal,
+    Cap::FinalDownload,
+    Cap::FinalUpload,
+    Cap::PeopleViewArtistNames,
+    Cap::WorkStatusOwn,
+];
+
+/// The Lead's powers on a project (owner, D1 and B16, 26 Dec 2026; B19, 27 Dec): a role that
+/// reaches a project only because the person is on it holds these there only where they created
+/// it or are its contact ([`crate::principal_loader::project_grant`]). Client-facing or hard to
+/// undo: sharing, the project's settings, archiving, sending the plan, recording the client's
+/// decisions, inviting or removing client people, extra rounds, marking a round not counted;
+/// and (B19) moving the client's agreed dates or asking the client for a date change, the
+/// client-visible studio note, and the watermark. An artist on a colleague's project keeps
+/// drafts, comments and tasks, and may still keep the dates when the studio absorbs a delay
+/// (`milestone.edit`). `app.lead_caps()` (migration 0142) is the same list; a test keeps the two
+/// the same.
+pub const LEAD_CAPS: &[Cap] = &[
+    Cap::VersionShare,
+    Cap::ProjectEdit,
+    Cap::ProjectArchive,
+    Cap::PlanSend,
+    Cap::ClientDecisionRecord,
+    Cap::ClientInvite,
+    Cap::ExtraRoundDecide,
+    Cap::RoundMarkNotCounted,
+    Cap::DateChangeRequest,
+    Cap::StudioNotePost,
+    Cap::WatermarkManage,
+];
+
 /// The six built-in roles, in seeding order.
 pub const BUILTIN_ROLES: [BuiltinRole; 6] = [
     BuiltinRole {
@@ -693,5 +737,46 @@ mod tests {
         }
         assert!(within_freelancer_limit(FREELANCER_CAPS));
         assert!(!within_freelancer_limit(ARTIST_CAPS));
+    }
+
+    /// Round 6 (6.6): a guest holds the freelancer's list less brief files, which the API refuses
+    /// anyone held to a freelancer's limits.
+    #[test]
+    fn a_guest_holds_the_freelancers_list_less_brief_files() {
+        let mut want: Vec<Cap> = FREELANCER_CAPS
+            .iter()
+            .copied()
+            .filter(|c| *c != Cap::BriefUpload)
+            .collect();
+        want.sort();
+        let mut guest = GUEST_CAPS.to_vec();
+        guest.sort();
+        assert_eq!(guest, want);
+    }
+
+    /// B19 (owner, 27 Dec 2026): the agreed dates, the client-visible note and the watermark are
+    /// the Lead's; keeping the dates (`milestone.edit`) and the day-to-day work are not. Every
+    /// Lead power is one the built-in Artist holds on the projects they run.
+    #[test]
+    fn the_leads_powers_include_b19_and_leave_the_teams_work() {
+        for cap in [
+            Cap::DateChangeRequest,
+            Cap::StudioNotePost,
+            Cap::WatermarkManage,
+        ] {
+            assert!(LEAD_CAPS.contains(&cap), "{cap:?}");
+        }
+        for cap in [
+            Cap::MilestoneEdit,
+            Cap::TaskEdit,
+            Cap::TaskAssign,
+            Cap::VersionUpload,
+            Cap::CommentCreate,
+            Cap::CommentAssign,
+        ] {
+            assert!(!LEAD_CAPS.contains(&cap), "{cap:?}");
+        }
+        assert!(LEAD_CAPS.iter().all(|c| ARTIST_CAPS.contains(c)));
+        assert!(LEAD_CAPS.iter().all(|c| !GUEST_CAPS.contains(c)));
     }
 }

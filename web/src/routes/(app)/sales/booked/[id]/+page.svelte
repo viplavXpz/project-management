@@ -4,6 +4,7 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { currentZone, dayAt } from '$lib/format';
 	import { entryLabel, entryLine, shortWhen } from '$lib/sales/people/timeline-words';
+	import { groupNumber } from '$lib/sales/people/brief';
 
 	let { data } = $props();
 	const person = $derived(data.person);
@@ -14,7 +15,8 @@
 			['Meeting notes', person.meeting_remarks],
 			['Company', person.company_name],
 			['Job title', person.job_title],
-			['Phone', person.phones.map((p) => p.e164).join(', ')],
+			// Grouped as on the lead page and the call card, "+91 98765 00001" (round 4, ui no. 14).
+			['Phone', person.phones.map((p) => groupNumber(p.e164)).join(', ')],
 			['Email', person.email],
 			['LinkedIn', person.linkedin_url],
 			['Location', person.location],

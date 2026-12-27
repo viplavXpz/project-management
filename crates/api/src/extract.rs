@@ -10,7 +10,7 @@ use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::UserId;
-use domain::principal::{Principal, Side};
+use domain::principal::{Principal, ProjectScope, Side};
 
 use crate::{AppState, cookies, error::ApiError, preview_guard::SessionCtx};
 
@@ -88,7 +88,10 @@ pub(crate) async fn principal_for_session(
         principal.preview_of = Some(session.user_id);
         // Preview as a role: the Admin's own identity, reading the app with that studio role's
         // capabilities across every project (read-only like any preview). A role that was
-        // deleted or turned stronger than the Admin ends the preview.
+        // deleted or turned stronger than the Admin ends the preview. A role that reaches only the
+        // projects its people are on is previewed as on every project, as someone who neither
+        // created it nor is its contact: with the rights such a person holds on a colleague's
+        // project (D1: no `version.share`; audit 23 Dec, round 2, 3.6).
         if let Some(role_id) = session.preview_role {
             let admin = session.user_id;
             let role = with_user(&state.db, admin, async |c| {
@@ -106,12 +109,33 @@ pub(crate) async fn principal_for_session(
             };
             let caps: domain::capability::CapSet =
                 role.caps.iter().filter_map(|k| Cap::from_key(k)).collect();
-            principal.studio_role = Some(domain::principal::RoleGrant {
+            let assigned = role.scope == Some(ProjectScope::Assigned);
+            let grant = domain::principal::RoleGrant {
                 role_id,
                 caps,
-                scope: domain::principal::ProjectScope::All,
-            });
+                scope: if assigned {
+                    ProjectScope::Assigned
+                } else {
+                    ProjectScope::All
+                },
+            };
             principal.memberships.clear();
+            if assigned {
+                let projects: Vec<uuid::Uuid> = with_user(&state.db, admin, async |c| {
+                    sqlx::query_scalar(
+                        "select id from app.projects where studio_id = app.current_studio_id()",
+                    )
+                    .fetch_all(&mut *c)
+                    .await
+                })
+                .await?;
+                let on = db::principal_loader::project_grant(&grant, false, false);
+                principal.memberships = projects
+                    .into_iter()
+                    .map(|id| (domain::ids::ProjectId(id), on.clone()))
+                    .collect();
+            }
+            principal.studio_role = Some(grant);
             // A role preview shows that studio role alone.
             principal.sales_role = None;
         }

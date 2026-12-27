@@ -30,7 +30,7 @@
 		error?: string | null;
 		/** Adds "(optional)"; required is the default and is not marked. */
 		optional?: boolean;
-		/** `text` 360 px, `date` 200 px, `full` the whole column. */
+		/** `text` 360 px (the whole width in a dialog, unless it holds a number), `date` 200 px, `full` the whole column. */
 		width?: 'text' | 'date' | 'full';
 		/** The control's id, when something else needs to know it. */
 		id?: string;
@@ -75,6 +75,11 @@
 	.full {
 		max-width: none;
 	}
+	/* In a dialog every field but a date (a date picker opens a dialog of its own) or a number takes the dialog's width, so its fields line
+	   up as one column (UI audit 23 Dec, no. 74: 360 px fields beside full ones). */
+	:global(.ui-dialog) .text:not(:has(:global(input[type='number'], input[type='date'], [aria-haspopup='dialog']))) {
+		max-width: none;
+	}
 	label,
 	p {
 		font: var(--t-label);
@@ -84,10 +89,14 @@
 	p {
 		font-weight: 400;
 	}
-	/* Under a short field (a date, a number) the sentence still gets a line's width. */
-	.date > p {
-		width: max-content;
-		max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+	/* Under a short field (a date, a number) the sentence still gets a line's width, from 768 px.
+	   On a phone it wraps under the field: a line's width ran past a sheet's edge there (UI audit
+	   24 Dec, no. 36, the Code hint of Edit status). */
+	@media (min-width: 768px) {
+		.date > p {
+			width: max-content;
+			max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+		}
 	}
 	.err {
 		color: var(--danger);

@@ -578,6 +578,13 @@ pub struct PersonDetail {
     /// Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then), as on
     /// Today. Null inside calling hours.
     pub calls_from: Option<DateTime<Utc>>,
+    /// A reply waiting for an answer (WhatsApp or email, as Today's Replied lists it): the
+    /// channel of the newest (`whatsapp` or `email`), when it came, and its first words. The lead
+    /// page's banner says it; its Done is the Inbox's (`POST /api/sales/inbox/{id}/done` with
+    /// `seen_at` = `replied_at`; audit 23 Dec). Null when nothing waits.
+    pub replied_on: Option<String>,
+    pub replied_at: Option<DateTime<Utc>>,
+    pub reply_preview: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -769,6 +776,7 @@ fn detail_of(
         .find(|p| p.is_main && p.callable())
         .map(|p| p.e164.clone());
     let hidden_phones = phones.iter().filter(|p| p.hidden()).count() as u32;
+    let reply = reply_of(row);
     let (company_name, list_name, calls, headline, added_at) = extras
         .map(|e| {
             (
@@ -851,6 +859,26 @@ fn detail_of(
         ),
         zone: String::new(),
         calls_from: None,
+        replied_on: reply.map(|(wa, _)| if wa { "whatsapp" } else { "email" }.to_string()),
+        replied_at: reply.map(|(_, at)| at),
+        reply_preview: reply.and(row.needs_preview.clone()),
+    }
+}
+
+/// The newest reply waiting on `row` (WhatsApp or email; a missed call is not a reply): whether it
+/// came on WhatsApp, and when. As Today's Replied section reads it.
+fn reply_of(row: &PersonRow) -> Option<(bool, DateTime<Utc>)> {
+    let wa = row
+        .needs_whatsapp_at
+        .map(|first| row.needs_whatsapp_last_at.unwrap_or(first));
+    let mail = row
+        .needs_email_at
+        .map(|first| row.needs_email_last_at.unwrap_or(first));
+    match (wa, mail) {
+        (Some(w), Some(m)) => Some(if w >= m { (true, w) } else { (false, m) }),
+        (Some(w), None) => Some((true, w)),
+        (None, Some(m)) => Some((false, m)),
+        (None, None) => None,
     }
 }
 
@@ -1129,7 +1157,7 @@ pub struct CreatePerson {
     #[serde(default)]
     pub check_company: bool,
     /// Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market
-    /// yet, needs this (the confirm "This lead is International. Give it to Simran (India)?");
+    /// yet, needs this (the confirm "This lead is International. Give it to Asha (India)?");
     /// without it the answer is `409 other_market` and nothing is added.
     #[serde(default)]
     pub other_market_ok: bool,
@@ -1159,8 +1187,49 @@ pub struct NextActionBody {
     pub waiting_for: Option<String>,
 }
 
-/// The default country for numbers typed without a country code.
-const DEFAULT_COUNTRY: &str = "IN";
+/// The refusal of a number typed with no `+` country code for a lead whose country cannot be
+/// assumed (an International lead with no country; sdr #41, the owner, 23 Dec).
+fn country_code_needed() -> Fail {
+    coded_msg(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "country_code_needed",
+        "Type the number with its country code, like +44 7911 123456. This lead is \
+         International and its country is not known.",
+    )
+}
+
+/// The country numbers typed for a new lead without `+` are read in (sdr #41): the lead's
+/// country as given (its new company's, or from its location), else its company's, else its
+/// market's on arrival (its list's, else its rep's: India, or none for International).
+async fn new_lead_country(
+    state: &AppState,
+    p: &Principal,
+    company: &CompanyRef,
+    known: Option<String>,
+    list: Option<Uuid>,
+    owner: Option<UserId>,
+) -> Result<(Option<String>, domain::sales::market::Market), Fail> {
+    with_user(&state.db, p.user_id, async |c| {
+        let country = match (known, company) {
+            (Some(k), _) => Some(k),
+            (None, CompanyRef::Existing(id)) => sqlx::query_scalar::<_, Option<String>>(
+                "select nullif(btrim(country), '')::text from app.companies where id = $1",
+            )
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten(),
+            (None, _) => None,
+        };
+        let market =
+            db::sales::markets::arriving_market(c, list, owner.unwrap_or(p.user_id)).await?;
+        Ok::<_, Fail>((
+            domain::sales::phone::typed_country(country.as_deref(), market),
+            market,
+        ))
+    })
+    .await
+}
 
 fn text_field(raw: &Option<String>, code: &'static str) -> Result<Option<String>, Fail> {
     match raw {
@@ -1189,7 +1258,7 @@ fn new_country(phones: &[record::ParsedPhone], location: Option<&str>) -> Option
     responses((status = 201, body = IdResponse),
               (status = 404, description = "the company or list is gone, or owner_id / list_id without sales.assign"),
               (status = 409, description = "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"),
-              (status = 422, description = "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long"))
+              (status = 422, description = "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"))
 )]
 async fn create_person(
     State(state): State<AppState>,
@@ -1223,14 +1292,6 @@ async fn create_person(
             is_main: p.is_main,
         })
         .collect();
-    let phones = record::parse_phones(&inputs, Some(DEFAULT_COUNTRY));
-    // A landline or toll-free number is no use to sales: never added by hand (the owner, 23 Dec).
-    if phones.iter().any(|p| p.hidden()) {
-        return Err(unprocessable("not_a_mobile"));
-    }
-    if b.check_phones && phones.iter().any(|p| !p.valid) {
-        return Err(unprocessable("phone_not_valid"));
-    }
     let location = text_field(&b.location, "invalid_location")?;
     // Giving the lead to a rep, or a list, is the sales lead's (as Move to… and the List cell).
     if (b.owner_id.is_some() || b.list_id.is_some()) && !can(&p, Cap::SalesAssign, None) {
@@ -1259,6 +1320,41 @@ async fn create_person(
             }
         }
     };
+    // A number typed without "+" is read in the lead's country, else its market's; never as
+    // Indian for an International lead (sdr #41, 23 Dec).
+    let known = facts.country.clone().or_else(|| {
+        location
+            .as_deref()
+            .and_then(record::country_from_location)
+            .map(str::to_string)
+    });
+    let (typed, market) = new_lead_country(
+        &state,
+        &p,
+        &company,
+        known,
+        b.list_id,
+        b.owner_id.map(UserId),
+    )
+    .await?;
+    if inputs
+        .iter()
+        .any(|i| domain::sales::phone::needs_country_code(&i.raw, typed.as_deref()))
+    {
+        return Err(country_code_needed());
+    }
+    let phones = record::parse_phones_or(
+        &inputs,
+        typed.as_deref(),
+        domain::sales::phone::typed_fallback(market),
+    );
+    // A landline or toll-free number is no use to sales: never added by hand (the owner, 23 Dec).
+    if phones.iter().any(|p| p.hidden()) {
+        return Err(unprocessable("not_a_mobile"));
+    }
+    if b.check_phones && phones.iter().any(|p| !p.valid) {
+        return Err(unprocessable("phone_not_valid"));
+    }
     let new = NewPerson {
         name,
         company,
@@ -1506,13 +1602,22 @@ async fn patch_person(
     Ok(Json(detail))
 }
 
-fn one_phone(b: &PhoneBody) -> Result<record::ParsedPhone, Fail> {
-    let mut parsed = record::parse_phones(
+/// One number typed for a lead whose numbers are read in `country` without `+`
+/// ([`db::sales::markets::typed_country_of`]).
+fn one_phone(
+    b: &PhoneBody,
+    (country, market): &(Option<String>, domain::sales::market::Market),
+) -> Result<record::ParsedPhone, Fail> {
+    if domain::sales::phone::needs_country_code(&b.raw, country.as_deref()) {
+        return Err(country_code_needed());
+    }
+    let mut parsed = record::parse_phones_or(
         &[PhoneInput {
             raw: b.raw.clone(),
             is_main: b.is_main,
         }],
-        Some(DEFAULT_COUNTRY),
+        country.as_deref(),
+        domain::sales::phone::typed_fallback(*market),
     );
     let mut one = parsed.pop().ok_or_else(|| unprocessable("invalid_phone"))?;
     if one.hidden() {
@@ -1530,7 +1635,7 @@ fn one_phone(b: &PhoneBody) -> Result<record::ParsedPhone, Fail> {
     responses(
         (status = 201, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422, description = "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales)")
+        (status = 422, description = "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)")
     )
 )]
 async fn add_phone(
@@ -1543,7 +1648,10 @@ async fn add_phone(
     let row = with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
         let b = json_body(body)?;
-        let parsed = one_phone(&b)?;
+        let country = db::sales::markets::typed_country_of(c, person)
+            .await?
+            .ok_or_else(not_found)?;
+        let parsed = one_phone(&b, &country)?;
         write::add_phone(c, p.user_id, person, &parsed, state.clock.now())
             .await
             .map_err(phone_fail)
@@ -1569,7 +1677,7 @@ pub struct PatchPhone {
     responses(
         (status = 200, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422, description = "invalid_phone, not_a_mobile (into such a number, or making one main)")
+        (status = 422, description = "invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)")
     )
 )]
 async fn update_phone(
@@ -1584,10 +1692,18 @@ async fn update_phone(
         let b = json_body(body)?;
         let new = match &b.raw {
             None => None,
-            Some(raw) => Some(one_phone(&PhoneBody {
-                raw: raw.clone(),
-                is_main: false,
-            })?),
+            Some(raw) => {
+                let country = db::sales::markets::typed_country_of(c, person)
+                    .await?
+                    .ok_or_else(not_found)?;
+                Some(one_phone(
+                    &PhoneBody {
+                        raw: raw.clone(),
+                        is_main: false,
+                    },
+                    &country,
+                )?)
+            }
         };
         write::update_phone(
             c,
@@ -1633,7 +1749,7 @@ async fn delete_phone(
     params(("id" = Uuid, Path)),
     request_body = SetStatus,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB)"))
 )]
 async fn set_status(
     State(state): State<AppState>,
@@ -2422,7 +2538,7 @@ pub struct AssignBody {
     /// A sales rep, or null to return them to the unassigned pool.
     pub to: Option<Uuid>,
     /// Giving leads to an SDR of the other market needs this (the confirm "This lead is
-    /// International. Give it to Simran (India)?"); without it the answer is `409 other_market`.
+    /// International. Give it to Asha (India)?"); without it the answer is `409 other_market`.
     #[serde(default)]
     pub other_market_ok: bool,
 }
@@ -2501,6 +2617,17 @@ async fn assign(
             sqlx::Error::RowNotFound => not_found(),
             other => Fail::from(other),
         };
+        // A parked lead given to another rep starts again with them (sdr #4, round 4).
+        let mut moving = persons.clone();
+        if !companies.is_empty() {
+            let at: Vec<Uuid> =
+                sqlx::query_scalar("select id from app.sales_people where company_id = any($1)")
+                    .bind(&companies)
+                    .fetch_all(&mut *c)
+                    .await?;
+            moving.extend(at);
+        }
+        let parked = people::parked_moving(c, &moving, to).await?;
         for co in &companies {
             people::assign_company(c, Some(p.user_id), SalesCompanyId(*co), to, now)
                 .await
@@ -2511,6 +2638,7 @@ async fn assign(
                 .await
                 .map_err(gone)?;
         }
+        people::unpark_moved(c, &parked, now).await?;
         Ok::<_, Fail>(AssignResult {
             companies: companies.len(),
             people: persons.len(),

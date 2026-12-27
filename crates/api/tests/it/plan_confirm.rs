@@ -4,7 +4,8 @@
 use crate::common::*;
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
-use db::testing::MemberStatus;
+use db::testing::{MemberStatus, NewVersion};
+use domain::clock::Clock;
 use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, UserId};
 use domain::planning::MilestoneKind;
 use serde_json::{Value, json};
@@ -1194,6 +1195,135 @@ async fn an_agreed_milestone_is_removed_only_with_the_clients_approval(pool: PgP
     }
 }
 
+/// Audit 23 Dec, round 4, 7.1: the client's approval removes the milestone in the client's
+/// session, which cannot see the studio's memberships. The project's creator (its Lead, D1) still
+/// stays on it, and an artist with an open QC check stays as a guest, the check still asked.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_clients_approved_removal_keeps_the_creator_and_open_review_work(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // Cleo, a built-in (assigned-scope) Artist, made the project.
+    let artist = builtin_artist(h).await;
+    let cleo = h
+        .studio
+        .staff("Cleo", "cleo@xperie.nz", artist)
+        .await
+        .unwrap();
+    h.studio.assign(w.p1, cleo).await.unwrap();
+    sqlx::query("update app.projects set created_by = $2 where id = $1")
+        .bind(w.p1.as_uuid())
+        .bind(cleo.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    // Cleo and Arun are the review milestone's only assignees, and nothing else keeps them.
+    for who in [cleo, w.arun] {
+        sqlx::query(
+            "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+             values ($1, $2, $3, $4)",
+        )
+        .bind(w.review.as_uuid())
+        .bind(who.as_uuid())
+        .bind(h.studio.id.as_uuid())
+        .bind(w.p1.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    // Arun was asked to check a draft on another milestone.
+    let draft = h
+        .studio
+        .version(NewVersion {
+            milestone: w.internal,
+            kind: "review",
+            number: 1,
+            shared_as: None,
+            released: false,
+            created_by: w.lena,
+            items: &[],
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
+         asked_at) select studio_id, project_id, id, $2, $3, now() from app.versions where id = $1",
+    )
+    .bind(draft)
+    .bind(w.lena.as_uuid())
+    .bind(w.arun.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    confirm_via_api(&w).await;
+    let list_uri = format!("{}/date-changes", project_uri(&w));
+    let (status, created) = call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "kind": "remove", "reason": "Layout is no longer needed" }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (status, body) = call(
+        &w,
+        Method::POST,
+        &format!(
+            "/api/date-changes/{}/decide",
+            created["id"].as_str().unwrap()
+        ),
+        &w.riya_s,
+        Some(json!({ "approve": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let member = |who: UserId| {
+        let pool = h.db.admin.clone();
+        let p1 = w.p1;
+        async move {
+            sqlx::query_as::<_, (String, bool)>(
+                "select status, guest from app.project_members where project_id = $1 and user_id = $2",
+            )
+            .bind(p1.as_uuid())
+            .bind(who.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    // The creator stays, a Lead with the project's `version.share`.
+    assert_eq!(member(cleo).await, ("active".into(), false));
+    let cleo_s = h.session_for(cleo).await;
+    let (status, me) = call(&w, Method::GET, "/api/me", &cleo_s, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        me["project_caps"][w.p1.to_string()]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|k| k == "version.share")),
+        "{me}"
+    );
+    // Arun stays as a guest, and his check is still his.
+    assert_eq!(member(w.arun).await, ("active".into(), true));
+    let state: String =
+        sqlx::query_scalar("select state from app.qc_requests where version_id = $1")
+            .bind(draft)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(state, "asked");
+    let kept: Vec<Value> = sqlx::query_scalar(
+        "select data from app.audit_events where action = 'project_member.guest_added'",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        vec![json!({ "user": w.arun, "reason": "review_work_open" })]
+    );
+    assert_eq!(
+        scalar_i64(
+            &w,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
+        0
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_move_is_refused_while_the_plan_is_sent_or_out_of_order(pool: PgPool) {
     // Review B2-2 and P-5 / B2-4.
@@ -1250,4 +1380,38 @@ async fn milestone_audit_entries_carry_before_and_after_values(pool: PgPool) {
     assert_eq!(deleted["before"]["name"], "Modelling");
     assert_eq!(deleted["before"]["kind"], "internal");
     assert_eq!(deleted["before"]["planned_start"], "2026-12-01");
+}
+
+/// Round 6 (6.5): the client confirming the plan starts the work of the people on its steps, so
+/// they hear it whatever their role holds there (since B16 an artist on a colleague's project
+/// no longer holds `plan.send`). Arun, on the Modelling step, is told; the Lead who sent it too.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_people_on_the_plan_hear_that_the_client_confirmed_it(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+         select id, $2, studio_id, project_id from app.milestones where id = $1",
+    )
+    .bind(w.internal.as_uuid())
+    .bind(w.arun.as_uuid())
+    .execute(&w.h.studio.admin)
+    .await
+    .unwrap();
+    confirm_via_api(&w).await;
+    let notifier = w.h.db.notifier_pool().await.unwrap();
+    let cfg = notify::config::NotifierConfig::for_tests("http://localhost:5173");
+    notify::fanout::fanout_once(&notifier, &cfg, w.h.clock.now(), 50)
+        .await
+        .unwrap();
+    let told: Vec<Uuid> = sqlx::query_scalar(
+        "select user_id from app.notifications where event = 'plan_confirmed' order by user_id",
+    )
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert!(
+        told.contains(&w.arun.as_uuid()),
+        "the step's artist: {told:?}"
+    );
+    assert!(told.contains(&w.lena.as_uuid()), "the Lead: {told:?}");
 }

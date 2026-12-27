@@ -86,6 +86,17 @@ pub async fn send(
 
 const MON: (i32, u32, u32) = (2026, 12, 7);
 
+/// Five misses in five half-days up to Monday 10:00 (one counted try per lead per half-day, D11).
+fn five_half_days() -> [DateTime<Utc>; 5] {
+    [
+        ist((2026, 12, 5), 10, 0),
+        ist((2026, 12, 5), 15, 0),
+        ist((2026, 12, 6), 10, 0),
+        ist((2026, 12, 6), 15, 0),
+        ist(MON, 10, 0),
+    ]
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_miss_sets_the_next_try_and_a_fifth_miss_parks(pool: PgPool) {
     let h = harness(pool).await;
@@ -159,8 +170,8 @@ async fn an_answered_call_resets_tries_and_unparks(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
-    for _ in 0..5 {
-        attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
+    for at in five_half_days() {
+        attempt(&h, &w, w.rep_a, p, false, at).await;
     }
     let (status, body) = send(&h, Method::GET, "/api/sales/parked", w.lead, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -332,8 +343,8 @@ async fn bring_back_resets_and_can_move_to_another_rep(pool: PgPool) {
     let p1 = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
     let p2 = person_of(&h, &w, w.rep_a, "Vikram Bose").await;
     for p in [p1, p2] {
-        for _ in 0..5 {
-            attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
+        for at in five_half_days() {
+            attempt(&h, &w, w.rep_a, p, false, at).await;
         }
     }
     h.clock.set(ist((2026, 12, 8), 11, 0));
@@ -404,13 +415,83 @@ async fn bring_back_resets_and_can_move_to_another_rep(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND, "only to a rep");
 }
 
+/// (owner, moved on by the rule, parked)
+async fn moved_state(h: &Harness, p: SalesPersonId) -> (Option<uuid::Uuid>, bool, bool) {
+    sqlx::query_as(
+        "select owner_id, reshuffled_at is not null, parked_at is not null \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 6, 1.4 (sdr #8): "Bring back" to another rep frees the rule's one move, as Assign does;
+/// to the lead's own rep it stays used. Round 6, 1.2 (sdr #2): a parked lead with no rep brought
+/// back to nobody stays in Parked (no Today would take it).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn bring_back_to_another_rep_frees_the_rules_move(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let to_rina = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
+    let to_ravi = person_of(&h, &w, w.rep_a, "Vikram Bose").await;
+    let nobodys = person_of(&h, &w, w.rep_a, "Isha Menon").await;
+    for p in [to_rina, to_ravi, nobodys] {
+        sqlx::query(
+            "update app.sales_people set tries = 5, parked_at = '2026-12-07 10:00+05:30', \
+               reshuffled_at = '2026-12-01 10:00+05:30' where id = $1",
+        )
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    sqlx::query("update app.sales_people set owner_id = null where id = $1")
+        .bind(nobodys.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    h.clock.set(ist((2026, 12, 8), 11, 0));
+    for (p, to, count) in [
+        (to_rina, Some(w.rep_b), 1),
+        (to_ravi, Some(w.rep_a), 1),
+        (nobodys, None, 0),
+    ] {
+        let (status, body) = send(
+            &h,
+            Method::POST,
+            "/api/sales/parked/bring-back",
+            w.lead,
+            Some(json!({ "person_ids": [p], "to": to })),
+        )
+        .await;
+        assert_eq!((status, body), (StatusCode::OK, json!({ "count": count })));
+    }
+    assert_eq!(
+        moved_state(&h, to_rina).await,
+        (Some(w.rep_b.as_uuid()), false, false),
+        "free to move on again"
+    );
+    assert_eq!(
+        moved_state(&h, to_ravi).await,
+        (Some(w.rep_a.as_uuid()), true, false),
+        "the rule's move stays used"
+    );
+    assert_eq!(
+        moved_state(&h, nobodys).await,
+        (None, true, true),
+        "still parked"
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn close_parked_sets_a_closed_status(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
-    for _ in 0..5 {
-        attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
+    for at in five_half_days() {
+        attempt(&h, &w, w.rep_a, p, false, at).await;
     }
     let (status, body) = send(
         &h,

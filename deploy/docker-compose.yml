@@ -238,6 +238,11 @@ services:
     logging: *logging
     environment:
       MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+      # Round 2, 6.4: 1 after deploy/rollback.sh or deploy/backup/restore.sh (they write it in
+      # deploy/.env), so an older release accepts a database that holds newer migrations and
+      # `xp up -d <service>` starts what waits for migrate. release.sh runs strict and writes 0.
+      # A release from before 24 Dec 2026 ignores it: start its services with `--no-deps`.
+      MIGRATE_DB_MAY_BE_AHEAD: ${XP_MIGRATE_DB_AHEAD:-0}
     healthcheck:
       disable: true
     depends_on:

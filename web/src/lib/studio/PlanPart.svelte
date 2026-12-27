@@ -80,7 +80,8 @@
 	const stands = $derived.by<{ kind: StatusKind; word: string; rest: string }>(() => {
 		const s = plan.snapshot;
 		if (plan.plan_status === 'draft') {
-			if (!plan.ever_sent) return { kind: 'not_started', word: 'Not sent', rest: `${client} sees nothing until you send it` };
+			// Someone who may not send it (a freelancer) is not told to (UI audit 23 Dec, 40).
+			if (!plan.ever_sent) return { kind: 'not_started', word: 'Not sent', rest: `${client} sees nothing until ${has('plan.send') ? 'you send' : 'the studio sends'} it` };
 			return {
 				kind: 'at_risk',
 				word: 'Changed',
@@ -115,6 +116,8 @@
 
 	const hasDelivery = $derived(milestones.some((m) => m.kind === 'delivery'));
 	const byDate = $derived(project.milestone_order === 'date');
+	/** Date order re-sorts a draft only (0111): a plan the client has keeps its order (round 3, 17). */
+	const sortsByDate = $derived(byDate && plan.plan_status === 'draft');
 	let adding = $state(false);
 	let addButton = $state<HTMLButtonElement>();
 	let list = $state<HTMLElement>();
@@ -293,7 +296,7 @@
 		{#if milestones.length > 0}
 			<p class="dim" data-testid="plan-order">
 				{#if allDone}Every milestone is done. For more work, reopen a review from its “…”, or add a milestone.
-				{:else}{byDate ? 'Milestones follow their start dates, Final delivery last.' : 'In your own order: Move up and Move down are in each “…”.'}{screen.phone ? '' : ' Each change is saved as you make it, with Undo.'}{/if}
+				{:else}{byDate ? (sortsByDate ? 'Milestones follow their start dates, Final delivery last.' : 'New milestones are added at the end.') : 'In your own order: Move up and Move down are in each “…”.'}{screen.phone ? '' : ' Each change is saved as you make it, with Undo.'}{/if}
 			</p>
 		{/if}
 		{#if !hasDelivery && milestones.length > 0}<p class="dim">The plan needs its final delivery before it can be sent.</p>{/if}
@@ -349,7 +352,9 @@
 		margin-top: calc(-1 * var(--space-2));
 	}
 	.plan {
-		--plan-columns: minmax(0, 1fr) 19rem 13rem 10.5rem var(--hit-icon);
+		/* 21rem: a range over two years ("Mon 4 Jan 2027 to Tue 12 Jan 2027") fits its field (UI audit
+		   23 Dec, 38); below 60rem the dates and people take a line of their own. */
+		--plan-columns: minmax(0, 1fr) 21rem 12rem 10.5rem var(--hit-icon);
 		min-width: 0;
 	}
 	.columns {
@@ -382,7 +387,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
-	@container plan (max-width: 56rem) {
+	@container plan (max-width: 60rem) {
 		.columns {
 			display: none;
 		}

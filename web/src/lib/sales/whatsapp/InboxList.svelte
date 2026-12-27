@@ -1,9 +1,40 @@
+<script lang="ts" module>
+	import { FILTER_LABEL } from './inbox';
+	import type { InboxChannel, InboxFilter } from './types';
+
+	export const CHANNELS: { value: InboxChannel | null; label: string }[] = [
+		{ value: null, label: 'All' },
+		{ value: 'whatsapp', label: 'WhatsApp' },
+		{ value: 'email', label: 'Email' },
+		{ value: 'call', label: 'Calls' }
+	];
+
+	/**
+	 * What an empty list says (round 7, 4.7). The plain view (and Everyone) hides nothing: "You are
+	 * all caught up". A channel, Mine or Unassigned may hide waiting messages, so it names what it
+	 * shows and offers "Show all" (which keeps Everyone, and drops the rest).
+	 */
+	export function emptyFor(
+		filter: InboxFilter,
+		channel: InboxChannel | null
+	): { line: string; showAll: { filter: InboxFilter; channel: null } | null } {
+		const narrowView = filter === 'mine' || filter === 'unassigned';
+		if (!channel && !narrowView) return { line: 'Nothing is waiting. You are all caught up.', showAll: null };
+		const parts = [channel ? CHANNELS.find((c) => c.value === channel)?.label : null, filter === 'usual' ? null : FILTER_LABEL[filter]].filter(Boolean);
+		return {
+			line: `Nothing waiting under ${parts.join(' · ')}.`,
+			showAll: { filter: filter === 'all' ? 'all' : 'usual', channel: null }
+		};
+	}
+</script>
+
 <script lang="ts">
 	/** The Inbox rows, oldest waiting first, with the view and channel filters above them. */
 	import { goto } from '$app/navigation';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Select from '$lib/ui/Select.svelte';
-	import { channelsText, FILTER_LABEL, filtersFor, ownerTag, waitingLine, waitLevel } from './inbox';
-	import type { InboxChannel, InboxFilter, InboxItem } from './types';
+	import { channelsText, filtersFor, ownerTag, waitingLine, waitLevel } from './inbox';
+	import type { InboxItem } from './types';
 
 	let {
 		items,
@@ -40,12 +71,11 @@
 		keepPlace?: boolean;
 	} = $props();
 
-	const CHANNELS: { value: InboxChannel | null; label: string }[] = [
-		{ value: null, label: 'All' },
-		{ value: 'whatsapp', label: 'WhatsApp' },
-		{ value: 'email', label: 'Email' },
-		{ value: 'call', label: 'Calls' }
-	];
+	const empty = $derived(emptyFor(filter, channel));
+	const showAll = $derived.by(() => {
+		const to = empty.showAll;
+		return to ? { label: 'Show all', onclick: () => void goto(href({ ...to, person: null })) } : undefined;
+	});
 </script>
 
 <div class="list" data-testid="inbox-list">
@@ -64,12 +94,18 @@
 	</div>
 	<nav class="filters" aria-label="Inbox channel">
 		{#each CHANNELS as c (c.label)}
-			<a class="btn quiet small choice" href={href({ channel: c.value, person: null })} aria-current={c.value === channel ? 'true' : undefined}>{c.label}</a>
+			<a class="btn quiet choice" href={href({ channel: c.value, person: null })} aria-current={c.value === channel ? 'true' : undefined}>{c.label}</a>
 		{/each}
 	</nav>
 
 	{#if items.length === 0}
-		<p class="muted empty" data-testid="inbox-empty">Nothing is waiting. You are all caught up.</p>
+		<!-- The page's one empty message (UI audit 23 Dec: the pane beside it no longer says it too). -->
+		<!-- A filter that may hide waiting messages says so, with "Show all" (round 7, 4.7). -->
+		<EmptyState
+			line={empty.line}
+			action={showAll}
+			testid="inbox-empty"
+		/>
 	{:else}
 		<p class="muted order" data-testid="inbox-order">Oldest waiting first.</p>
 		<ul>
@@ -106,10 +142,22 @@
 		gap: var(--space-2);
 		min-width: 0;
 	}
+	/* The four chips stay on one line on a phone (round 7, 4.7): a little less padding, and they
+	   scroll sideways rather than wrap if the text is enlarged. */
 	.filters {
 		display: flex;
-		flex-wrap: wrap;
+		flex-wrap: nowrap;
 		gap: var(--space-1);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.filters .choice {
+		flex: none;
+	}
+	@media (max-width: 480px) {
+		.filters .choice {
+			padding-inline: 10px;
+		}
 	}
 	.show {
 		display: flex;
@@ -193,10 +241,6 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--text-2);
-	}
-	.empty {
-		margin: 0;
-		padding: var(--space-4);
 	}
 	.more {
 		align-self: center;

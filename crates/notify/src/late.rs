@@ -5,7 +5,8 @@
 //!   the client for it;
 //! - `studio_late`: a client-facing step the studio holds is past its due day
 //!   (`domain::delays::studio_late`);
-//! - `client_late`: a review's feedback day passed and the client still holds it;
+//! - `client_late`: a review's feedback day passed and the client still holds it (passed in the
+//!   client's own day, D15: a client behind IST is not late during their due day);
 //! - `plan_late`: a sent plan was not confirmed by its day.
 //!
 //! Only in the first two working days of it (older lateness is on the pages already), and each is
@@ -57,12 +58,14 @@ impl Warning {
     }
 }
 
-/// The warnings of one project today, from its planning facts (the rules above).
+/// The warnings of one project today, from its planning facts (the rules above). `client_today`:
+/// the client's own day (`domain::notify::quiet::client_day`), on which their reviews are late.
 pub fn warnings(
     project: ProjectId,
     f: &db::projects::PlanFacts,
     plan_due: Option<NaiveDate>,
     today: NaiveDate,
+    client_today: NaiveDate,
     tomorrow: NaiveDate,
 ) -> Vec<Warning> {
     if f.on_hold.is_some() {
@@ -93,7 +96,7 @@ pub fn warnings(
         });
     }
     for r in &f.client_reviews {
-        if r.feedback_due < today {
+        if r.feedback_due < client_today {
             let (id, milestone) = name(r.position);
             out.push(Warning {
                 project,
@@ -160,6 +163,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
     .fetch_all(&mut *conn)
     .await?;
     let facts = db::projects::facts_all(&mut conn).await?;
+    let zones = db::delays::answerer_zones(&mut conn, None).await?;
     let sent = plan_sent_on(&mut conn).await?;
     // A late step somebody already decided about (moved, kept, or asked the client) is not news.
     let decided: std::collections::HashSet<(Uuid, NaiveDate)> = sqlx::query_as(
@@ -191,8 +195,28 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             let since = domain::delays::clock_from(today_ist(*at), &f.pauses);
             client_due_on(NeedKind::ConfirmPlan, since, None, &cal)
         });
-        for w in warnings(ProjectId(project), f, plan_due, today, tomorrow) {
-            let old = domain::delays::working_days_after(w.due_on, today, &cal) > NEWS_DAYS;
+        let client_today = domain::notify::quiet::client_day(
+            now,
+            zones
+                .get(&project)
+                .into_iter()
+                .flatten()
+                .map(Option::as_deref),
+        );
+        for w in warnings(
+            ProjectId(project),
+            f,
+            plan_due,
+            today,
+            client_today,
+            tomorrow,
+        ) {
+            let day = if w.kind == "client_late" {
+                client_today
+            } else {
+                today
+            };
+            let old = domain::delays::working_days_after(w.due_on, day, &cal) > NEWS_DAYS;
             if old || w.kind == "studio_late" && decided.contains(&(w.subject, w.due_on)) {
                 continue;
             }
@@ -311,7 +335,7 @@ mod tests {
         let p = ProjectId::new();
         let mut f = facts();
         // Thu 14 Jan: Look is late (the studio's), Hero film is due tomorrow.
-        let w = warnings(p, &f, None, d(1, 14), d(1, 15));
+        let w = warnings(p, &f, None, d(1, 14), d(1, 14), d(1, 15));
         let kinds: Vec<(&str, &str)> = w.iter().map(|w| (w.kind, w.milestone.as_str())).collect();
         assert_eq!(
             kinds,
@@ -326,11 +350,30 @@ mod tests {
             position: 0,
             feedback_due: d(1, 4),
         }];
-        let w = warnings(p, &f, None, d(1, 14), d(1, 15));
+        let w = warnings(p, &f, None, d(1, 14), d(1, 14), d(1, 15));
         assert_eq!(w[0].kind, "client_late");
         // On hold: nothing.
         f.on_hold = Some((d(1, 11), None));
-        assert!(warnings(p, &f, None, d(1, 14), d(1, 15)).is_empty());
+        assert!(warnings(p, &f, None, d(1, 14), d(1, 14), d(1, 15)).is_empty());
+    }
+
+    /// D15, round 2 (4.1): on the IST day after the feedback day a client behind IST may still be
+    /// on their due day: not late yet; once their own day is past, late.
+    #[test]
+    fn a_client_behind_ist_is_late_only_after_their_own_due_day() {
+        let p = ProjectId::new();
+        let mut f = facts();
+        f.client_reviews = vec![ClientReview {
+            position: 1,
+            feedback_due: d(1, 15),
+        }];
+        let late = |client_today| {
+            warnings(p, &f, None, d(1, 16), client_today, d(1, 18))
+                .iter()
+                .any(|w| w.kind == "client_late")
+        };
+        assert!(!late(d(1, 15)), "still their due day");
+        assert!(late(d(1, 16)));
     }
 
     #[test]
@@ -338,13 +381,13 @@ mod tests {
         let p = ProjectId::new();
         let mut f = facts();
         f.plan = PlanStatus::Sent;
-        let w = warnings(p, &f, Some(d(1, 6)), d(1, 7), d(1, 8));
+        let w = warnings(p, &f, Some(d(1, 6)), d(1, 7), d(1, 7), d(1, 8));
         assert!(
             w.iter()
                 .any(|w| w.kind == "plan_late" && w.due_on == d(1, 6))
         );
         assert!(
-            !warnings(p, &f, Some(d(1, 7)), d(1, 7), d(1, 8))
+            !warnings(p, &f, Some(d(1, 7)), d(1, 7), d(1, 7), d(1, 8))
                 .iter()
                 .any(|w| w.kind == "plan_late")
         );

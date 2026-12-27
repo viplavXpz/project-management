@@ -1154,6 +1154,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "client_leads",
         "client_mate_user_ids",
         "client_review_started",
+        // Round 3 of the 23 Dec audit (0145, 4.4): client time zones alone, the same for every
+        // reader (D15).
+        "client_time_zones",
         "client_unsent",
         "close_extra_on_approval",
         // 0048: busy days without project names, for whoever passes work on.
@@ -1189,6 +1192,15 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
+        // Round 6 of the 23 Dec audit (0145, 6.1): whether the caller leads the project, so may
+        // take a colleague off it (B16).
+        "current_user_leads_project",
+        // Round 5 of the 23 Dec audit (0142, 6.1): a freelancer, or a guest on the project, is
+        // held to the freelancer's own jobs and no brief files.
+        "current_user_limited_on",
+        // 0142 (audit D14): who reads every company and every client person's contacts.
+        "current_user_lists_companies",
+        "current_user_sees_client_contacts",
         // UX 12.1 (0100): a freelancer's own jobs; for a file's writes (0109).
         "current_user_works_on_file",
         "current_user_works_on_milestone",
@@ -1284,8 +1296,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "ops_check_report",
         "ops_check_since",
         "ops_dead_jobs",
+        // Audit of 23 Dec (A14, 0143): the sales jobs' dead letter and the queues' ages.
+        "ops_dead_sales_jobs",
         "ops_disk_latest",
         "ops_disk_report",
+        "ops_queue_ages",
         "ops_record_backup",
         "ops_record_bursts",
         "ops_sign_in_alerts_since",
@@ -1326,6 +1341,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "qc_project_archived",
         "qc_version_gone",
         "recording_decision",
+        // Round 4 of the 23 Dec audit (0145, 7.1): who goes and who stays as a guest when their
+        // last assignment goes, decided inside the definer (a client cannot see the memberships).
+        "release_or_keep_unassigned",
         // 0048: ends the access of guests with nothing left.
         "release_spent_guests",
         "release_unassigned",
@@ -1352,6 +1370,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "upload_release_slot",
         "upload_set_created_slot",
         "version_stop_uploads",
+        // 0142 (audit D14): the client people and companies of the projects the caller sees.
+        "visible_project_client_ids",
+        "visible_project_company_ids",
         "visible_project_ids",
         // Plan 8 H3: the render worker's checked entry points (xp_worker only).
         "worker_export_done",
@@ -1408,8 +1429,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "ops_check_report",
             "ops_check_since",
             "ops_dead_jobs",
+            "ops_dead_sales_jobs",
             "ops_disk_latest",
             "ops_disk_report",
+            "ops_queue_ages",
             "ops_sign_in_alerts_since",
             "ops_stuck_alerts",
             // Plan 6 S2: internal to the other definer functions; a client session may not ask.
@@ -1637,6 +1660,12 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             // uploads no brief files, whatever her role allows.
             || name.starts_with("freelancer_own_jobs")
             || name == "freelancer_no_brief"
+            // Audit D14 (0142): client contacts and company details for those who may see them.
+            || name == "app_client_contacts"
+            || name == "app_companies_right"
+            // Round 6 of the 23 Dec audit (0145, 6.1): only the project's Lead (or the person)
+            // ends a studio membership.
+            || name == "studio_member_removed_by_lead"
         {
             assert_eq!(
                 roles,

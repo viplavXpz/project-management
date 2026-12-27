@@ -4,12 +4,16 @@
 	import type { components } from '$lib/api/schema';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
+	import Meter from '$lib/ui/Meter.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { shortDay } from './numbers';
 	import { change, duration, reportText, share } from './report';
 
 	type RepNumbers = components['schemas']['RepNumbers'];
 	type Period = 'today' | 'week' | 'month' | 'custom';
+	/** The calls that count (round 7, 3.2), sent beside every call logged; read loosely, so an
+	 *  older server (or API types not yet regenerated) still draws the logged figure alone. */
+	type Counted = { counted?: number | null };
 
 	let {
 		numbers,
@@ -30,6 +34,14 @@
 
 	const report = $derived(numbers.report);
 	const text = $derived(reportText(report));
+	/** "5 logged · 4 counted" (round 7, 3.2: four "called today" numbers for one rep): every call
+	 *  logged (call records, and a status set by hand with no call record), and those the calls
+	 *  target counts (call records, not a miss logged again in the same half-day). */
+	function loggedLine(logged: number, counted: number | null | undefined): string {
+		return counted == null ? String(logged) : `${logged} logged · ${counted} counted`;
+	}
+	const reportCounted = $derived((numbers.report as RepNumbers['report'] & Counted).counted);
+	const periodCounted = $derived((numbers.period as RepNumbers['period'] & Counted).counted);
 	let day = $state('');
 	let range = $state({ start: '', end: '' });
 	$effect(() => {
@@ -49,11 +61,25 @@
 	const now = $derived(numbers.period.totals);
 	const results = $derived(numbers.period.results);
 	const calling = $derived([
-		{ label: 'Calls', value: String(now.calls) },
+		{
+			label: 'Calls',
+			value: loggedLine(now.calls, periodCounted),
+			help: 'Logged: every call saved, a status you set after a call from your own phone included. Counted: the calls your target counts'
+		},
+		// D11 (the owner, 23 Dec): calls logged by hand against those started with the Call button.
+		// Not "Via the portal" (round 4, ui): with the portal's calling off, "portal" read as its
+		// dialler. A press of "Call from my phone" counts as the Call button (round 5, sdr #2);
+		// Log outcome or a status set by hand is logged by hand.
+		{ label: 'Logged by hand', value: String(now.by_hand), help: 'Calls saved with Log outcome or a status, made from your own phone' },
+		{ label: 'With the Call button', value: String(now.via_portal), help: 'Calls started with the Call button on a lead or on Today' },
+		{ label: 'People called', value: String(now.people_called), help: 'Different leads called, answered or not' },
 		{ label: 'Leads reached', value: String(now.people_reached) },
 		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
-		{ label: 'Connect rate', value: share(now.reachable, now.calls), help: 'Calls not ending NC out of all calls' },
-		{ label: 'Talk time', value: duration(now.talk_s) },
+		// Not "Connect rate" (UI audit 23 Dec): beside "Connected Calls" in the report it read as the
+		// answered calls. It is the calls whose number worked at all, answered or not.
+		{ label: 'Number worked', value: share(now.reachable, now.calls), help: 'Calls to a number that worked, answered or not, out of all calls. A call marked Not contactable does not count' },
+		// One empty mark for both (round 4, ui no. 19: "0 sec" beside "–").
+		{ label: 'Talk time', value: now.talk_s ? duration(now.talk_s) : '–' },
 		{ label: 'Average talk', value: now.timed ? duration(Math.round(now.talk_s / now.timed)) : '–', help: 'Per answered call with a recorded length' }
 	]);
 	const meetings = $derived([
@@ -77,8 +103,15 @@
 
 	const mostOutcomes = $derived(Math.max(1, ...numbers.outcomes.map((o) => o.count)));
 	const mostCalls = $derived(Math.max(1, ...numbers.by_day.map((d) => d.calls)));
-	const done = $derived(Math.min(100, (numbers.today_calls / Math.max(1, numbers.target)) * 100));
 	const days = (from: string, to: string) => (from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`);
+	/** The comparison's headings on a phone, short (round 4, ui no. 19: "21 Dec / to 25 / Dec" took
+	 *  three lines): this period and the one before it, by name. */
+	const SHORT: Record<Period, [string, string]> = {
+		today: ['Today', 'Yesterday'],
+		week: ['This week', 'Last week'],
+		month: ['This month', 'Last month'],
+		custom: ['Chosen days', 'Before']
+	};
 </script>
 
 <section class="card report" aria-labelledby="report-head" data-testid="day-report">
@@ -87,6 +120,9 @@
 		<DatePicker bind:value={day} label="Report day" max={numbers.today} today={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
 	</div>
 	<pre data-testid="report-text">{text}</pre>
+	{#if reportCounted != null}
+		<p class="meta" data-testid="report-counted">Calls Dialed is every call logged: {loggedLine(report.dials, reportCounted)} towards your target.</p>
+	{/if}
 	{#if report.unsaved > 0}
 		<p class="meta">{report.unsaved === 1 ? '1 call has' : `${report.unsaved} calls have`} no outcome saved yet, so {report.unsaved === 1 ? 'it is' : 'they are'} in no status line.</p>
 	{/if}
@@ -97,20 +133,24 @@
 	{#each PERIODS as p (p.value)}
 		<button type="button" class="btn quiet small choice" aria-pressed={period === p.value} onclick={() => ondays({ period: p.value })}>{p.label}</button>
 	{/each}
-	<DateRangePicker
-		bind:value={range}
-		label="Chosen dates"
-		max={numbers.today}
-		today={numbers.today}
-		onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
-	/>
+	<div class="range">
+		<DateRangePicker
+			bind:value={range}
+			label="Chosen dates"
+			max={numbers.today}
+			today={numbers.today}
+			onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
+		/>
+	</div>
 </div>
 
 <section aria-labelledby="calling-head">
 	<h2 id="calling-head">Calling</h2>
 	<div class="target" data-testid="target">
 		<span>Today: {numbers.today_calls} of {numbers.target} calls</span>
-		<span class="track" aria-hidden="true"><i style:width="{done}%"></i></span>
+		<span class="goal"
+			><Meter value={numbers.today_calls} max={numbers.target} label="Called today" valuetext="{numbers.today_calls} of {numbers.target} calls" /></span
+		>
 	</div>
 	<dl class="stats">
 		{#each calling as s (s.label)}
@@ -191,8 +231,8 @@
 		<thead>
 			<tr>
 				<th scope="col"><span class="sr-only">What</span></th>
-				<th scope="col">{days(numbers.period.from, numbers.period.to)}</th>
-				<th scope="col">{days(numbers.previous.from, numbers.previous.to)}</th>
+				<th scope="col"><span class="long">{days(numbers.period.from, numbers.period.to)}</span><span class="short">{SHORT[period][0]}</span></th>
+				<th scope="col"><span class="long">{days(numbers.previous.from, numbers.previous.to)}</span><span class="short">{SHORT[period][1]}</span></th>
 				<th scope="col">Change</th>
 			</tr>
 		</thead>
@@ -248,12 +288,19 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
+	/* Inside the read width like the rest of the page (UI audit 23 Dec: the picker ran to the
+	   window's edge). */
 	.periods {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
+		max-width: var(--read);
 		margin-bottom: var(--space-5);
+	}
+	.range {
+		flex: 1 1 16rem;
+		min-width: 0;
 	}
 	.stats {
 		display: grid;
@@ -279,6 +326,11 @@
 		display: grid;
 		gap: var(--space-1);
 		margin-bottom: var(--space-3);
+	}
+	/* The calls meter (the one Today and the team board draw, round 5 ui M9). */
+	.goal {
+		display: block;
+		max-width: 24rem;
 	}
 	.track {
 		display: block;
@@ -372,5 +424,17 @@
 	thead th {
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	/* The dates on a laptop, the period's name on a phone; one of them is drawn (and read). */
+	.short {
+		display: none;
+	}
+	@media (max-width: 767px) {
+		.long {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
 	}
 </style>

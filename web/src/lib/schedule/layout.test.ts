@@ -3,6 +3,7 @@ import {
 	agreedSentence,
 	buildLayout,
 	freePeople,
+	orderRows,
 	takers,
 	pendingSentence,
 	stackLanes,
@@ -358,5 +359,42 @@ describe('busy elsewhere (an artist reading the studio schedule)', () => {
 		expect(rows.find((r) => r.id === 'b')!.busy).toEqual([{ start: '2026-12-08', end: '2026-12-11' }]);
 		expect(rows.find((r) => r.id === 'a')!.busy).toEqual([]);
 		expect(freePeople(view, { start: '2026-12-09', end: '2026-12-09' })).toEqual(['a']);
+	});
+});
+
+describe('orderRows (by person: who is listed first, and the idle fold)', () => {
+	type Row = Parameters<typeof orderRows>[0][number];
+	const row = (id: string, over: Partial<Row> = {}): Row =>
+		({ key: id, kind: 'person', id, label: id, bars: [], lanes: 1, height: 40, overbooked: [], busy: [], ...over }) as Row;
+	const job = (done = false, doubleBooked = false) => ({ done, doubleBooked }) as Row['bars'][number];
+	const ids = (r: { rows: Row[] }) => r.rows.map((x) => x.id);
+
+	const idle1 = row('idle1');
+	const busy1 = row('busy1', { bars: [job()] });
+	const clash = row('clash', { bars: [job(false, true)], overbooked: [{ start: '2026-12-01', end: '2026-12-02' }] });
+	const idle2 = row('idle2');
+	const elsewhere = row('elsewhere', { busy: [{ start: '2026-12-01', end: '2026-12-03' }] });
+	const pastAccess = row('past', { bars: [job()], pastAccess: 1 });
+	const rows = [idle1, busy1, clash, idle2, elsewhere, pastAccess];
+
+	it('puts double-booked (and past-access) rows before busy ones, and busy before idle, keeping the order within each', () => {
+		expect(ids(orderRows(rows, { who: 'all', showIdle: true }))).toEqual(['clash', 'past', 'busy1', 'elsewhere', 'idle1', 'idle2']);
+	});
+	it('folds the idle rows unless asked to show them, and counts them', () => {
+		const folded = orderRows(rows, { who: 'all', showIdle: false });
+		expect(ids(folded)).toEqual(['clash', 'past', 'busy1', 'elsewhere']);
+		expect(folded.idle).toBe(2);
+		expect(orderRows(rows, { who: 'all', showIdle: true }).idle).toBe(2);
+	});
+	it('shows every row, unfolded, when nobody has anything planned', () => {
+		const out = orderRows([idle1, idle2], { who: 'all', showIdle: false });
+		expect(ids(out)).toEqual(['idle1', 'idle2']);
+		expect(out.idle).toBe(0);
+	});
+	it('filters on open work for "People with work" and "Free people", folding nothing', () => {
+		const finished = row('finished', { bars: [job(true)] });
+		const all = [idle1, busy1, finished, clash];
+		expect(orderRows(all, { who: 'work', showIdle: false })).toEqual({ rows: [busy1, clash], idle: 0 });
+		expect(orderRows(all, { who: 'free', showIdle: false })).toEqual({ rows: [idle1, finished], idle: 0 });
 	});
 });

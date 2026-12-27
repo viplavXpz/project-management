@@ -32,6 +32,7 @@
 	import { createMutator, messageOf, NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import AgreedFields from './AgreedFields.svelte';
 	import Permanent from './Permanent.svelte';
+	import { projectCaps } from '$lib/project/versions';
 	import {
 		choicesOf,
 		recordLabel,
@@ -72,10 +73,8 @@
 	let round = 0;
 
 	const base = $derived(`/api/projects/${encodeURIComponent(projectId)}`);
-	const caps = $derived.by(() => {
-		const me = page.data.me as S['MeResponse'] | undefined;
-		return new Set([...(me?.studio_caps ?? []), ...((me?.project_caps as Record<string, string[]> | undefined)?.[projectId] ?? [])]);
-	});
+	// The project's own rights (D1, D2), not the whole role's.
+	const caps = $derived(projectCaps(page.data.me as { studio_caps?: string[]; project_caps?: Record<string, string[]> } | undefined, projectId));
 	const choices = $derived(
 		overview ? choicesOf(overview, { record: caps.has('client_decision.record'), sendPlan: caps.has('plan.send') }, planVersion) : []
 	);
@@ -606,13 +605,19 @@
 				min={overview.project.created_on ? addYears(overview.project.created_on, -1) : undefined}
 			/>
 			<FormMessage {message} />
-			<div class="foot">
-				<Permanent reader={client} nobody={nobodySignsIn} />
-				<div class="ui-dialog__actions">
-					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Cancel</button>
-					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
-						{mutator.busy ? 'Recording' : label}
-					</button>
+			<!-- Round 3, 13: only "Kestrel Films sees this. It can't be undone." stays in sight with the
+			     buttons, at both widths; how to correct it reads with the form. The wrapper draws no box
+			     (the foot sticks to the form) and names the whole warning for the tests. -->
+			<div class="permanent" data-testid="record-permanent">
+				<Permanent reader={client} nobody={nobodySignsIn} part="rest" />
+				<div class="foot">
+					<Permanent reader={client} nobody={nobodySignsIn} part="short" />
+					<div class="ui-dialog__actions">
+						<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Cancel</button>
+						<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
+							{mutator.busy ? 'Recording' : label}
+						</button>
+					</div>
 				</div>
 			</div>
 		</form>
@@ -646,11 +651,13 @@
 		margin: 0;
 		padding: 0;
 	}
+	/* Padding above and below: two wrapped answers ran together (UI audit 23 Dec, 69). */
 	.choice {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
 		min-height: var(--hit);
+		padding-block: var(--space-2);
 		color: var(--text-strong);
 		cursor: pointer;
 	}
@@ -737,7 +744,11 @@
 		text-decoration-color: var(--control-line);
 		text-underline-offset: 4px;
 	}
-	/* The button stays in sight however many comments there are. */
+	/* No box of its own: the rest of the warning is a row of the form and the foot sticks to it. */
+	.permanent {
+		display: contents;
+	}
+	/* The buttons and the short warning stay in sight however many comments there are. */
 	.foot {
 		position: sticky;
 		bottom: calc(-1 * var(--space-5));
@@ -748,15 +759,32 @@
 		border-top: 1px solid var(--border);
 		background: var(--surface-1);
 	}
-	@media (max-width: 767px) {
-		.foot {
-			bottom: calc(-1 * var(--space-4));
-			margin-inline: calc(-1 * var(--space-4));
-			margin-bottom: calc(-1 * var(--space-4));
-			padding-inline: var(--space-4);
-		}
-	}
 	form .ui-dialog__actions {
 		margin-top: 0;
+	}
+	/* One divider over the foot: the foot's own line, not the kit's "more below" line as well
+	   (UI audit 23 Dec, round 2, 34); and no fade from the row, which greyed the warning above it
+	   (round 3, 13). */
+	.foot .ui-dialog__actions {
+		box-shadow: none;
+	}
+	.foot .ui-dialog__actions::before {
+		content: none;
+	}
+	/* A phone's sheet has narrower sides and the safe area at its foot. */
+	@media (max-width: 767px) {
+		.foot {
+			bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+			gap: var(--space-2);
+			margin: 0 calc(-1 * var(--space-4)) calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+			padding: var(--space-3) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+		}
+		.foot .ui-dialog__actions {
+			padding-top: 0;
+		}
+		/* A field reached by Tab stops above the foot (the warning and two full-width buttons). */
+		:global(.ui-dialog.said) {
+			scroll-padding-bottom: 12rem;
+		}
 	}
 </style>

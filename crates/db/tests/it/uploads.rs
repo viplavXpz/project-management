@@ -143,7 +143,13 @@ async fn double_complete_is_idempotent(pool: PgPool) {
             uploads::finish(c, id, Some(sha), now()).await
         })
         .await;
-        assert_eq!(out, Outcome::Done(row.file_id));
+        assert_eq!(
+            out,
+            Outcome::Done(uploads::Finished {
+                file_id: row.file_id,
+                not_attached: None
+            })
+        );
     }
     // Completing again after the end answers the finished session.
     let again = run(&w, lead, async |c| {
@@ -241,7 +247,13 @@ async fn complete_vs_abort_race(pool: PgPool) {
                 uploads::finish(c, id, None, now()).await
             })
             .await;
-            assert_eq!(out, Outcome::Done(row.file_id));
+            assert_eq!(
+                out,
+                Outcome::Done(uploads::Finished {
+                    file_id: row.file_id,
+                    not_attached: None
+                })
+            );
             assert_eq!(job_count(&w, row.file_id).await, 1);
         } else {
             assert_eq!(job_count(&w, row.file_id).await, 0);
@@ -325,7 +337,13 @@ async fn client_can_upload_brief_but_not_review(pool: PgPool) {
         uploads::finish(c, id, None, now()).await
     })
     .await;
-    assert_eq!(out, Outcome::Done(row.file_id));
+    assert_eq!(
+        out,
+        Outcome::Done(uploads::Finished {
+            file_id: row.file_id,
+            not_attached: None
+        })
+    );
     let (status, flags, kind): (String, Vec<String>, String) = sqlx::query_as(
         "select f.status, f.flags, j.kind from app.files f join app.jobs j on j.payload->>'file_id' = f.id::text \
          where f.id = $1",

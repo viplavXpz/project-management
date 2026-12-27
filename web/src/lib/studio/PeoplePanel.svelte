@@ -4,13 +4,16 @@
 	inviting someone behind a button. Sections the reader may not see are not there.
 -->
 <script lang="ts">
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
+	import { projectCaps } from '$lib/project/versions';
 	import type { ContactView, PeopleStudio, StudioProjectPerson } from '$lib/project/types';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import ClientPeoplePart from './ClientPeoplePart.svelte';
+	import { leadsProject, removable } from './people';
 
 	let {
 		projectId,
@@ -46,6 +49,26 @@
 	const tags = (p: StudioProjectPerson) =>
 		[p.role_name, p.creator ? 'made this project' : '', p.contact ? 'the client’s contact' : ''].filter(Boolean).join(', ');
 	const members = $derived((studioPeople ?? []).some((p) => !p.reaches_all));
+	/** Whether the reader leads the project, the only one who may take studio people off it (B16). */
+	const leads = $derived(
+		leadsProject(
+			(studioPeople ?? []).find((p) => p.user_id === me),
+			projectCaps(page.data.me ?? null, projectId),
+			new Set(page.data.me?.studio_caps ?? [])
+		)
+	);
+
+	/** Round 6 (7.2): a reader who does not lead the project sees no client block (B16), so the list
+	 *  says who leads it and handles the client. With nobody named, B4: Admins and Lead Artists. */
+	const leadLine = $derived(
+		leads
+			? ''
+			: lead && lead.user_id !== me
+				? `${lead.name} leads this project and handles the client.`
+				: lead
+					? ''
+					: 'An Admin or a Lead Artist leads this project and handles the client.'
+	);
 
 	const mutator = useMutator();
 	let listMessage = $state('');
@@ -72,6 +95,7 @@
 {#if studioPeople}
 	<section aria-labelledby="people-studio-h">
 		<h2 id="people-studio-h">Studio people on this project</h2>
+		{#if leadLine}<p data-testid="project-lead-line">{leadLine}</p>{/if}
 		{#if studioPeople.length === 0}
 			<p class="small">Nobody is assigned work here yet.</p>
 		{:else}
@@ -79,7 +103,7 @@
 				{#each studioPeople as p (p.user_id)}
 					<li data-testid="studio-person">
 						<div class="who"><strong>{p.name}</strong><span class="small">{tags(p)}{#if p.is_freelancer && !/freelancer/i.test(p.role_name)}, freelancer{/if}</span></div>
-						{#if !p.reaches_all}
+						{#if removable(p, leads)}
 							<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
 						{/if}
 					</li>

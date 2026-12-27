@@ -34,6 +34,34 @@ pub async fn enqueue(
         .await
 }
 
+/// As [`enqueue`], but adds nothing (and answers `false`) while a job of the same `kind` and
+/// `payload` is queued or running: a recurring job that is still waiting or running is not
+/// queued a second time (the mailbox check; audit of 23 Dec, A15).
+pub async fn enqueue_unless_pending(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    kind: &str,
+    payload: &serde_json::Value,
+    idempotency_key: &str,
+    run_after: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let context: Option<uuid::Uuid> = sqlx::query_scalar("select app.sales_studio_id()")
+        .fetch_one(&mut *conn)
+        .await?;
+    if context != Some(studio.as_uuid()) {
+        return Err(sqlx::Error::Protocol(
+            "sales job enqueued outside its studio's context".into(),
+        ));
+    }
+    sqlx::query_scalar("select app.sales_job_enqueue_unless_pending($1, $2, $3, $4)")
+        .bind(kind)
+        .bind(payload)
+        .bind(idempotency_key)
+        .bind(run_after)
+        .fetch_one(conn)
+        .await
+}
+
 /// Delete finished jobs: succeeded before `succeeded_before`, dead before `dead_before`.
 pub async fn purge(
     conn: &mut PgConnection,
@@ -72,6 +100,32 @@ pub async fn claim(
     )
     .bind(now)
     .bind(lease_secs)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Which jobs a claim may take: only `kinds` (`only`), or every kind but those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lane<'a> {
+    pub kinds: &'a [&'a str],
+    pub only: bool,
+}
+
+/// [`claim`] within a lane.
+pub async fn claim_lane(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+    lease_secs: i32,
+    lane: Lane<'_>,
+) -> Result<Option<ClaimedJob>, sqlx::Error> {
+    sqlx::query_as(
+        "select id, studio_id, kind, payload, attempts, max_attempts, lease_token \
+         from app.sales_job_claim_lane($1, $2, $3, $4)",
+    )
+    .bind(now)
+    .bind(lease_secs)
+    .bind(lane.kinds)
+    .bind(lane.only)
     .fetch_optional(conn)
     .await
 }

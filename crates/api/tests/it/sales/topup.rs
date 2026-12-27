@@ -529,6 +529,69 @@ async fn a_lead_on_today_with_a_note_counts_once(pool_: PgPool) {
     assert_eq!(owned(&h, w.rep_a).await, 3, "1 due + 2 fresh");
 }
 
+/// Round-2 tc #7: leads with no next step (open, working, no next action, no retry, not fresh)
+/// do not count as the day's work. A rep with 4 of them, 1 lead due and a target of 5 still gets
+/// 4 fresh leads in the morning; if they counted, the hand-out would think the day full and give
+/// none. A covering rep's Today never holds the covered rep's leads with no next step either.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn leads_with_no_next_step_do_not_fill_the_day(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 5 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    let a = Some(w.rep_a);
+    for (name, status, set) in [
+        ("Stuck 1", "FOK", "tries = 0"),
+        ("Stuck 2", "FU", "tries = 1"),
+        ("Stuck 3", "NR", "tries = 2"),
+        ("Stuck 4", "FU", "tries = 2"),
+    ] {
+        person_with(&h, &w, a, name, status, set).await;
+    }
+    person_with(&h, &w, a, "Due", "CB", "follow_up_on = '2026-12-07'").await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(
+        owned(&h, w.rep_a).await,
+        9,
+        "4 with no next step + 1 due + 4 fresh"
+    );
+    let given: i32 = sqlx::query_scalar(
+        "select given from app.sales_topups where rep_id = $1 and day = '2026-12-08'",
+    )
+    .bind(w.rep_a.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(given, 4, "target 5 less the one lead due");
+
+    // Rep B covers rep A: the due lead is on the cover's Today, the leads with no next step
+    // are not (they stay rep A's).
+    h.clock.set(ist(TUE, 10, 0));
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        "/api/sales/cover",
+        w.lead,
+        Some(json!({ "covered_rep": w.rep_a, "covering_rep": w.rep_b,
+                     "from_on": "2026-12-08", "to_on": "2026-12-09" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(status, StatusCode::OK, "{today}");
+    let listed: Vec<String> = today["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["items"].as_array().unwrap())
+        .map(|i| i["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(listed, ["Due"], "{today}");
+    assert_eq!(today["no_next_step"], json!(0), "{today}");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_target_raised_in_the_day_gives_only_the_difference(pool_: PgPool) {
     let h = harness(pool_).await;
@@ -573,4 +636,70 @@ async fn saving_a_reps_countries_keeps_their_segments_and_lists(pool_: PgPool) {
         // What the page sends back after changing the countries only.
         takes["countries"] = json!([]);
     }
+}
+
+/// Round 7, 2.4 (sdr #5, reg #5): Today's `short` and the top-up count the same people. 20 leads
+/// listed and 32 calls to 12 people today, against 50: the calls (52) would read as a full day,
+/// but only 32 people are counted, so Today says short, and the top-up gives exactly 18. Then
+/// Today is short no more.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn top_up_and_short_agree_on_32_calls_to_12_people(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 50 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 30, "Fresh", w.list_cold).await;
+    let a = Some(w.rep_a);
+    for i in 0..20 {
+        person_with(
+            &h,
+            &w,
+            a,
+            &format!("Due {i:02}"),
+            "CB",
+            "follow_up_on = '2026-12-07'",
+        )
+        .await;
+    }
+    // Twelve people off Today (closed since), called 32 times this morning.
+    let mut called = Vec::new();
+    for i in 0..12 {
+        called.push(person_with(&h, &w, a, &format!("Called {i:02}"), "NI", "").await);
+    }
+    let mut c = h.db.admin.acquire().await.unwrap();
+    for n in 0..32 {
+        fx::call(
+            &mut c,
+            called[n % 12],
+            w.rep_a,
+            "no_answer",
+            ist(TUE, 9, 0) + chrono::Duration::minutes(i64::try_from(n).unwrap() * 5),
+        )
+        .await
+        .unwrap();
+    }
+    drop(c);
+    h.clock.set(ist(TUE, 15, 0));
+    let (status, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{today}");
+    assert_eq!(
+        (
+            &today["dials_today"],
+            &today["called_today"],
+            &today["short"]
+        ),
+        (&json!(32), &json!(12), &json!(true)),
+        "{today}"
+    );
+    let before = owned(&h, w.rep_a).await;
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(
+        owned(&h, w.rep_a).await - before,
+        18,
+        "50 less 20 listed and 12 called"
+    );
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(today["short"], json!(false), "{today}");
 }

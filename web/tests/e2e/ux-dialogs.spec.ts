@@ -557,12 +557,12 @@ export const DIALOGS: DialogRow[] = [
 			await change.getByRole('button', { name: 'Move the end 1 week later' }).click();
 			await change.getByRole('button', { name: 'Save' }).click();
 			// In the world, Lumen film's plan waits for the client: that is asked first.
-			const consent = c.page.getByRole('dialog', { name: /^Before this changes/ });
+			const consent = c.page.getByRole('dialog', { name: /^(Before this changes|Take the plan back to draft)/ });
 			const first = await Promise.race([
 				consent.waitFor().then(() => 'consent'),
 				c.page.getByRole('dialog', { name: 'Past the client date' }).waitFor().then(() => 'crossing')
 			]);
-			if (first === 'consent') await consent.getByRole('button', { name: /^Confirm/ }).click();
+			if (first === 'consent') await consent.getByRole('button', { name: /^(Confirm|Change it and reopen)/ }).click();
 			return bar;
 		},
 		dialog: dialogNamed('Past the client date'),
@@ -575,7 +575,7 @@ export const DIALOGS: DialogRow[] = [
 		who: 'Lead Artist (Lena)',
 		where: "/schedule (by person), a bar of a plan waiting for the client moved a day",
 		shell: 'sidebar',
-		mainName: 'Confirm',
+		mainName: 'Change it and reopen the plan',
 		open: async (c) => {
 			await schedule(c, 'person');
 			const bar = await changeBar(c, { bar: /^Client review,/, item: /^Client review,/ });
@@ -584,8 +584,8 @@ export const DIALOGS: DialogRow[] = [
 			await change.getByRole('button', { name: 'Save' }).click();
 			return bar;
 		},
-		dialog: dialogNamed(/^Before this changes/),
-		main: (d) => d.getByRole('button', { name: /^Confirm/ })
+		dialog: dialogNamed(/^(Before this changes|Take the plan back to draft)/),
+		main: (d) => d.getByRole('button', { name: /^(Confirm|Change it and reopen)/ })
 	},
 	{
 		family: 'planning',
@@ -1038,14 +1038,14 @@ export const DIALOGS: DialogRow[] = [
 		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
 		where: '/sales/people/{lead}, the brief\'s Edit',
 		shell: 'sidebar',
-		mainName: 'Done (edit-done)',
+		mainName: 'Save details',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
 			return press(c.page.getByTestId('person-edit'));
 		},
 		dialog: dialogNamed(/^Edit /),
-		main: (d) => d.getByTestId('edit-done')
+		main: (d) => d.getByTestId('edit-save')
 	},
 	{
 		family: 'sales',
@@ -1161,20 +1161,19 @@ export const DIALOGS: DialogRow[] = [
 		family: 'shared',
 		key: 'inline edit sheet',
 		file: 'lib/ui/InlineEdit.svelte',
-		who: "Sales manager, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
-		where: "/sales/people/{lead}, the brief's Edit, Job title",
+		who: 'Sales manager, on a sales company',
+		where: '/companies/{sales company}, Company phone',
 		shell: 'sidebar',
 		mainName: 'Save',
 		skip: { laptop: 'from 768 px a field is edited in place, not in a dialog' },
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
-			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
-			// The details are edited in the Edit dialog now; on a phone the field opens its sheet over it.
-			await c.page.getByTestId('person-edit').click();
-			await expect(c.page.getByRole('dialog', { name: /^Edit / })).toBeVisible();
-			return press(c.page.getByTestId('edit-job-title').getByRole('button').first());
+			// The lead page's Edit dialog has plain fields now (UI audit, 23 Dec): the company page's
+			// details still open their sheet on a phone.
+			await go(c.page, `/companies/${c.world.detail.sales_company}`);
+			return press(c.page.getByTestId('company-phone').getByRole('button').first());
 		},
-		dialog: dialogNamed('Job title'),
+		dialog: dialogNamed('Company phone'),
 		main: (d) => d.getByRole('button', { name: 'Save' })
 	}
 ];

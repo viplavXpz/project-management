@@ -341,13 +341,13 @@ mod tests {
             "rep_name",
         ]);
         assert_eq!(
-            fill_reminder(&params, &p, "Devyani", &m),
+            fill_reminder(&params, &p, "Imogen", &m),
             s(&[
                 "Anita",
                 "Tuesday, 29 December at 3:00 pm IST",
                 "anita@brightleaf.example",
                 "https://meet.google.com/abc",
-                "Devyani"
+                "Imogen"
             ])
         );
         assert!(is_reminder_template(&s(&["meeting_at"])));

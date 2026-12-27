@@ -74,7 +74,8 @@ export function dayText(value: string | null | undefined): string {
 }
 
 /** "1 person", "4 people". */
-export const peopleText = (n: number): string => `${n} ${n === 1 ? 'person' : 'people'}`;
+/** A company's leads in words, the same noun as its column "Leads" (UI audit, 23 Dec). */
+export const peopleText = (n: number): string => `${n} ${n === 1 ? 'lead' : 'leads'}`;
 
 /** The field a text or choice column sends to `PATCH /api/sales/companies/{id}`; null for one that is not edited that way. */
 export function patchField(columnId: string): 'name' | 'website' | 'location' | 'country' | 'segment' | null {
@@ -96,7 +97,7 @@ export function companyColumns(o: CompanyColumnOptions): ColumnDef<CompanyRow>[]
 	const countries = o.countries ?? countryChoices();
 	const name = (c: CompanyRow) => countries.find((x) => x.value === c.country)?.label ?? c.country ?? '';
 	const cols: ColumnDef<CompanyRow>[] = [
-		{ id: 'name', label: 'Name', kind: 'text', sortable: server, filterable: server, editable: may, width: 260, minWidth: 140, alwaysShown: true, defaultShown: true },
+		{ id: 'name', label: 'Name', kind: 'text', sortable: server, filterable: server, editable: may, width: 260, minWidth: 140, alwaysShown: true, defaultShown: true, grow: true },
 		{
 			id: 'stage',
 			label: 'Stage',

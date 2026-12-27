@@ -889,6 +889,8 @@ async fn milestone_done_is_not_announced(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn reminders_are_one_message_per_person_per_day(pool: PgPool) {
     let w = world(pool).await;
+    // Lou in IST: a client behind IST also has an evening message of the due day (D15).
+    set_tz(&w, w.lou, "Asia/Kolkata").await;
     // A review due Fri 4 Dec and a plan sent Tue 1 Dec (due Thu 3 Dec): on Thu 3 Dec Riya
     // has two reminders (day before, due day).
     sqlx::query(

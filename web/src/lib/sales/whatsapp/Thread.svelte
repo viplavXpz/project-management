@@ -5,6 +5,7 @@
 	 * says why and offers Retry. The list is a log, so a new message is read out.
 	 */
 	import { instantDay, istTime, rowDay } from '$lib/format';
+	import FailedMessage from './FailedMessage.svelte';
 	import { oldestFirst, ticks } from './window';
 	import type { WaMessage } from './types';
 
@@ -12,6 +13,7 @@
 		messages,
 		hasMore = false,
 		loadingMore = false,
+		sending = false,
 		onolder,
 		onretry
 	}: {
@@ -19,8 +21,10 @@
 		messages: WaMessage[];
 		hasMore?: boolean;
 		loadingMore?: boolean;
+		/** A send is on its way: Retry is grey (round 6, 4.3). */
+		sending?: boolean;
 		onolder?: () => void;
-		onretry?: (m: WaMessage) => void;
+		onretry?: (m: WaMessage) => unknown;
 	} = $props();
 
 	const rows = $derived(oldestFirst(messages));
@@ -65,10 +69,9 @@
 				</p>
 			</div>
 			{#if m.status === 'failed'}
-				<p class="problem" role="alert">
-					{m.error ?? 'WhatsApp did not accept the message.'}
-					{#if onretry}<button type="button" class="btn text small" onclick={() => onretry(m)}>Retry</button>{/if}
-				</p>
+				<div class="problem">
+					<FailedMessage message={m} busy={sending} {onretry} messageBox={() => document.getElementById('wa-text')} />
+				</div>
 			{/if}
 		</div>
 	{/each}
@@ -148,8 +151,6 @@
 	}
 	.problem {
 		margin: var(--space-1) 0 0;
-		font: var(--t-tiny);
-		color: var(--danger);
 	}
 	.sr {
 		position: absolute;

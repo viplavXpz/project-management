@@ -8,7 +8,12 @@
 #
 #   deploy/backup/backup.sh                 # dump + upload
 #   deploy/backup/backup.sh --local-only    # dump to deploy/backup/local/ only (e.g. before an update)
+#                                           # (not reported as a backup: round 2, 6.3, below)
 #   deploy/backup/backup.sh --safety        # a local dump that deletes no other dump (restore.sh)
+#   deploy/backup/backup.sh --local-only --no-prune
+#                                           # a local dump that deletes no other dump (release.sh, when
+#                                           # it runs again after a release that stopped part way: the
+#                                           # dump taken before any data moved must survive the re-runs)
 #
 # Settings come from deploy/.env (BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID,
 # BACKUP_S3_SECRET_ACCESS_KEY, optional BACKUP_S3_PREFIX). The upload runs in a throwaway rclone
@@ -17,7 +22,10 @@
 # Optional BACKUP_ALERT_URL (a dead-man's-switch check such as healthchecks.io): pinged after a
 # good backup and at `<url>/fail` after a failed one, so a backup that fails or stops running
 # altogether gets noticed. Cron: see README.md ("Schedule it").
-# Each run reports its outcome to app.ops_backup_runs (record_backup in lib/backup-common.sh).
+# Each nightly run reports its outcome to app.ops_backup_runs (record_backup in
+# lib/backup-common.sh). A --local-only or --safety dump reports nothing (round 2, 6.3): it never
+# leaves the server, so it is no off-site backup, and counting it as `dump` reset the watchdog's
+# "no good backup in 26 hours" at every release while the bucket upload was broken.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -30,20 +38,26 @@ rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6
 
 local_only=false
 prune=true
-safety=false
-case "${1:-}" in
-"") ;;
---local-only) local_only=true ;;
---safety)
-	local_only=true
-	prune=false
-	safety=true
-	;;
-*)
-	echo "usage: $0 [--local-only | --safety]" >&2
+for a in "$@"; do
+	case "$a" in
+	--local-only) local_only=true ;;
+	--safety)
+		local_only=true
+		prune=false
+		;;
+	--no-prune) prune=false ;;
+	*)
+		echo "usage: $0 [--local-only [--no-prune] | --safety]" >&2
+		exit 64
+		;;
+	esac
+done
+# Round 7, 7.3: --no-prune is for release.sh's local dump only; the nightly run always keeps the
+# three newest, so the server's disk cannot fill with dumps unseen.
+if ! $prune && ! $local_only; then
+	echo "usage: $0 [--local-only [--no-prune] | --safety]: --no-prune needs --local-only" >&2
 	exit 64
-	;;
-esac
+fi
 
 # shellcheck source=../lib/backup-common.sh
 . "$deploy/lib/backup-common.sh"
@@ -60,9 +74,12 @@ on_exit() {
 	# Exit 2 (bucket not configured, the local dump was kept) is a failure worth an alert too.
 	if [[ $status -ne 0 ]]; then
 		echo "[$(date -u +%FT%TZ)] backup FAILED (exit $status)" >&2
-		$local_only || alert /fail
-		# Plan 8 H8: tell the watchdog (a --safety dump before a restore is not a nightly backup).
-		$safety || record_backup dump false "$dump_bytes" "pg_dump failed or was not uploaded (exit $status)"
+		# Plan 8 H8: tell the monitor and the watchdog (a --local-only or --safety dump is not the
+		# nightly backup; its caller fails loudly by itself).
+		if ! $local_only; then
+			alert /fail
+			record_backup dump false "$dump_bytes" "pg_dump failed or was not uploaded (exit $status)"
+		fi
 	fi
 }
 trap on_exit EXIT
@@ -88,13 +105,13 @@ echo "dump ok ($(du -h "$out_dir/$file" | cut -f1))"
 dump_bytes="$(wc -c <"$out_dir/$file" | tr -d ' ')"
 
 # Keep the three newest local dumps only; a safety dump deletes nothing (the dump about to be
-# restored may well be an older one).
+# restored may well be an older one), nor does a --no-prune one (release.sh run again after a
+# release that stopped: the oldest of them may be the only dump from before the data moved).
 if $prune; then
 	ls -1t "$out_dir"/xperienz-*.dump 2>/dev/null | tail -n +4 | xargs -r rm -f
 fi
 
 if $local_only; then
-	$safety || record_backup dump true "$dump_bytes" "local dump $file"
 	exit 0
 fi
 

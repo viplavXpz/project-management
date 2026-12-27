@@ -8,6 +8,7 @@ import type {
 } from '$lib/project/types';
 import type { PlanQuestion, ReviewStateClient } from '$lib/client/types';
 import { loadStudioProject } from '$lib/server/studio-project';
+import { projectCaps } from '$lib/project/versions';
 import type { ClientProgress } from '$lib/home/types';
 import type { PageServerLoad } from './$types';
 
@@ -33,7 +34,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	}
 
 	const me = locals.me;
-	const caps = new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[params.id] ?? [])]);
+	// The project's own rights (D1, D2: a guest's are a freelancer's, the share is the Lead's).
+	const caps = projectCaps(me, params.id);
 	const can = [...caps];
 
 	if (me?.side === 'studio') {

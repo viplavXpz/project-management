@@ -32,10 +32,19 @@ describe('Now', () => {
 	});
 	it('what_the_server_or_the_banner_says_already_is_not_said_again', () => {
 		expect(nowThings(input({ ...late, needsYou: [thing('late_work', { milestone_id: 'm1' })] })).rows).toHaveLength(1);
-		const delays = { suggestions: [{ cause: 'studio_late', subject: 'x', milestone_id: 'm1' }, { cause: 'client_late', subject: 'v1', milestone_id: 'm2' }] };
+		const delays = { can_move: true, can_keep: true, suggestions: [{ cause: 'studio_late', subject: 'x', milestone_id: 'm1' }, { cause: 'client_late', subject: 'v1', milestone_id: 'm2' }] };
 		const said = nowThings(input({ ...late, delays, needsYou: [thing('late_work', { milestone_id: 'm1' }), thing('client_late', { version_id: 'v1' })], waiting: [thing('review', { version_id: 'v1' }), thing('review', { version_id: 'v2' })] }));
 		expect(said.rows.map((t) => t.version_id)).toEqual(['v2']);
 		expect(said.toDo).toBe(0);
+	});
+	it('a_late_row_goes_only_when_the_reader_can_act_on_the_banner', () => {
+		const suggestions = [{ cause: 'studio_late', subject: 'x', milestone_id: 'm1' }];
+		const lateRow = { ...late, needsYou: [thing('late_work', { milestone_id: 'm1' })] };
+		// A colleague may keep the dates: the banner has her button, so the row is not said twice.
+		expect(nowThings(input({ ...lateRow, delays: { can_move: false, can_keep: true, suggestions } })).rows).toEqual([]);
+		// No button on the banner (archived, a preview, or neither power): the late row stays.
+		expect(nowThings(input({ ...lateRow, delays: { can_move: true, can_keep: true, suggestions }, readOnly: true })).rows.map((t) => t.kind)).toEqual(['late_work']);
+		expect(nowThings(input({ ...lateRow, delays: { can_move: false, can_keep: false, suggestions } })).rows.map((t) => t.kind)).toEqual(['late_work']);
 	});
 	it('on_hold_nothing_is_late', () => {
 		const { rows } = nowThings(input({ ...late, onHold: true, needsYou: [thing('late_work', { milestone_id: 'm1' }), thing('unassigned_feedback', { overdue_days: 4, due_on: '2026-12-14' })], waiting: [thing('review', { overdue_days: 2, urgency: {}, due_on: '2026-12-16' })] }));

@@ -92,6 +92,11 @@
 	--z-guide: 1250; /* a walk-through: over dialogs and menus, under toasts */
 	--z-toast: 1300;
 
+	/* Icons a stylesheet draws itself (a `::before` mark), as masks filled with the text colour: the
+	   same paths as `lib/ui/icons.ts` (CHECK, PLUS), never a typed character (UI audit 24 Dec, no. 20). */
+	--icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E");
+	--icon-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+
 	color-scheme: dark;
 	/* Ticked boxes, radios and progress are light grey, never orange. */
 	accent-color: var(--text-strong);
@@ -244,8 +249,9 @@ h4 {
 	color: var(--text-strong);
 	font: var(--t-head);
 	margin: 0 0 var(--space-3);
-	/* Long (German) names break with a hyphen where the browser can, anywhere before they overflow. */
-	hyphens: auto;
+	/* A long name breaks only where it would overflow, never with a hyphen the browser adds in an
+	   ordinary word ("no-body", "con-firm": UI audit 23 Dec, no. 56). */
+	hyphens: manual;
 	overflow-wrap: anywhere;
 }
 
@@ -306,7 +312,9 @@ textarea {
 	justify-content: center;
 	gap: var(--space-2);
 	min-height: var(--hit);
-	padding: 0 14px;
+	/* The 4 px above and below only show when a long label wraps: its lines never touch the edge
+	   (UI audit 23 Dec, 63). One line stays 36 px. */
+	padding: var(--space-1) 14px;
 	border-radius: var(--radius-input);
 	border: 1px solid transparent;
 	background: var(--accent);
@@ -382,9 +390,38 @@ textarea {
 }
 .btn.choice[aria-pressed='true']::before,
 .btn.choice[aria-current='true']::before {
-	content: '✓';
-	font-weight: 700;
+	content: '';
+	flex: none;
+	width: 16px;
+	height: 16px;
 	margin-inline-end: calc(-1 * var(--space-1));
+	background: currentColor;
+	-webkit-mask: var(--icon-check) center / contain no-repeat;
+	mask: var(--icon-check) center / contain no-repeat;
+}
+/* Windows contrast themes (forced colours) drop the pressed fill and the mask's painted colour:
+   the check is painted in the theme's text colour, so the chosen one still shows (round 3, ux 1). */
+@media (forced-colors: active) {
+	.btn.choice[aria-pressed='true']::before,
+	.btn.choice[aria-current='true']::before {
+		background: CanvasText;
+		forced-color-adjust: none;
+	}
+	/* Every other chosen control (a verdict, the Note/WhatsApp/Email switch, a filter chip, the
+	   person picker, "Before") says "selected" by fill or colour only, which these themes drop: a
+	   system-coloured ring inside it says it instead (round 4, ux 4). */
+	[aria-pressed='true'],
+	[aria-selected='true'] {
+		outline: 2px solid Highlight;
+		outline-offset: -4px;
+	}
+	/* That ring must not take the place of the keyboard's focus ring, which the same weight and a
+	   later place would do (round 5, ux 2): a chosen control that has the focus gets the focus ring
+	   outside it, in the text colour. */
+	:is([aria-pressed='true'], [aria-selected='true']):focus-visible {
+		outline: 2px solid CanvasText;
+		outline-offset: 2px;
+	}
 }
 .btn.choice[aria-pressed='true'] kbd {
 	color: var(--bg);
@@ -397,12 +434,12 @@ textarea {
 	color: var(--on-accent);
 }
 
-.btn.danger:hover:not(:disabled) {
+.btn.danger:hover:not(:disabled, [aria-disabled='true']) {
 	background: #f59a9c;
 	color: var(--on-accent);
 }
 
-/* Inactive. The quiet, text, icon and danger looks stay as they are at half strength. */
+/* Inactive. The quiet, text and icon looks stay as they are at half strength. */
 .btn:disabled,
 .btn[aria-disabled='true'] {
 	opacity: 0.5;
@@ -410,8 +447,9 @@ textarea {
 /* The main button greyed (UI review finding 24, A11Y-5): a grey fill and grey words, not dim
    orange (orange at half strength read about 2.3:1). --text-2 on --surface-3 is above 4.5:1. It
    never says why by itself: put the reason beside it as visible text and link it with
-   `aria-describedby` (`.reason`; ActionButton does it for `action.reason`). Never a `title`. */
-.btn:is(:disabled, [aria-disabled='true']):not(.quiet, .text, .icon, .danger) {
+   `aria-describedby` (`.reason`; ActionButton does it for `action.reason`). Never a `title`.
+   A danger button greys the same way: a muted red read as live (UI audit 23 Dec, no. 76). */
+.btn:is(:disabled, [aria-disabled='true']):not(.quiet, .text, .icon) {
 	opacity: 1;
 	background: var(--surface-3);
 	color: var(--text-2);

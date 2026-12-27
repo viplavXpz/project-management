@@ -14,7 +14,7 @@
 //! **Cost.** A fixed number of statements, however many projects (test
 //! `tests/statement_count.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::can::{can, sees_artist_names};
@@ -87,6 +87,10 @@ struct Ready {
     ready_at: DateTime<Utc>,
     qc_required: bool,
     by_artist: bool,
+    /// A review version where the artists share that none of them can share
+    /// (`app.not_for_artists`): it is the Lead's row (finals and "the Lead shares" always are).
+    #[sqlx(skip)]
+    for_lead: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -141,6 +145,13 @@ struct Loaded {
     needs: HashMap<Uuid, NeedsFacts>,
     unassigned: Vec<Unassigned>,
     ready: Vec<Ready>,
+    /// Of `ready`, the review versions the person made or uploaded to (`app.version_makers`) and
+    /// may share as an artist, on a project where the artists share (`app.artist_may_share`):
+    /// their own row (3.5). A draft only freelancers made is the Lead's row (round 3, 4.1).
+    mine: HashSet<Uuid>,
+    /// The stored time zones of each project's client people who may answer
+    /// (`delays::answerer_zones`): the client's own day (D15).
+    zones: HashMap<Uuid, Vec<Option<String>>>,
     /// Who passed QC on the review versions in `ready`.
     qc_passed: HashMap<Uuid, String>,
     extra: Vec<Extra>,
@@ -210,6 +221,22 @@ struct Day<'a> {
     cal: Calendar<'a>,
 }
 
+impl Day<'_> {
+    /// The client's own day on project `x` (D15; round 3, 4.2): a New York client is not late
+    /// during their own due day, though it is already the next day in IST.
+    fn client_today(&self, loaded: &Loaded, x: Uuid) -> NaiveDate {
+        domain::notify::quiet::client_day(
+            self.now,
+            loaded
+                .zones
+                .get(&x)
+                .into_iter()
+                .flatten()
+                .map(Option::as_deref),
+        )
+    }
+}
+
 /// The lists of `p` on the IST day of `now`. With `only`, one project's rows (a double-booking
 /// counts when one of its things is in the project); an archived project then has its facts and
 /// no rows. Anyone who is not studio gets nothing.
@@ -259,10 +286,32 @@ pub async fn load(
     let needs =
         crate::client_progress::needs_facts_loaded(conn, &typed, Some(reviews.clone())).await?;
     let mut loaded = rows(conn, &ids, needs, now).await?;
+    let own: Vec<Uuid> = loaded
+        .ready
+        .iter()
+        .filter(|r| !r.is_final && r.by_artist)
+        .map(|r| r.version)
+        .collect();
+    // Always the one statement, however many there are (`tests/statement_count.rs`): whether the
+    // person is a freelancer, and their own drafts. Only what they made or uploaded to (4.1): the
+    // help says artists share the versions they made.
+    let (freelancer, mine): (bool, Vec<Uuid>) = sqlx::query_as(
+        "select exists (select 1 from app.studio_memberships \
+                        where user_id = $2 and is_freelancer), \
+                array(select x from unnest($1::uuid[]) x \
+                      where $2 = any(app.version_makers(x)) and app.artist_may_share(x, $2))",
+    )
+    .bind(&own)
+    .bind(p.user_id.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
     // A freelancer hands nothing to a client (D12), whatever their role holds.
-    if crate::versions::is_freelancer(conn, p.user_id).await? {
+    if freelancer {
         loaded.ready.clear();
+    } else {
+        loaded.mine = mine.into_iter().collect();
     }
+    loaded.zones = crate::delays::answerer_zones(conn, Some(&ids)).await?;
 
     let mut out = StudioHome::default();
     for x in projects.iter().filter(|x| !x.archived) {
@@ -445,8 +494,19 @@ fn one_project(
                 .push(row.due(milestone_due(u.milestone), day.today));
         }
     }
-    if may(Cap::VersionShare) {
-        for v in loaded.ready.iter().filter(|v| v.project_id == x.id) {
+    {
+        // The Lead's rows; and (3.5) for an artist (no share of the Lead's here), the drafts they
+        // may share themselves where the artists share.
+        let lead = may(Cap::VersionShare);
+        let rows = loaded.ready.iter().filter(|v| {
+            v.project_id == x.id
+                && if lead {
+                    v.for_lead
+                } else {
+                    !v.is_final && loaded.mine.contains(&v.version)
+                }
+        });
+        for v in rows {
             // Finals go out only once the final review is approved and a plan was confirmed.
             if v.is_final && !(f.ever_confirmed && final_review_approved(reviews)) {
                 continue;
@@ -498,7 +558,10 @@ fn one_project(
             out.needs_you.push(row);
         }
     }
-    if may(Cap::DateChangeRequest) && !delivered && f.on_hold.is_none() {
+    // B19 (round 7, 5.2): keeping the dates is the team's (`milestone.edit`, nothing reaches the
+    // client); moving them or asking the client for a new date is the Lead's.
+    let (asks, keeps) = (may(Cap::DateChangeRequest), may(Cap::MilestoneEdit));
+    if (asks || keeps) && !delivered && f.on_hold.is_none() {
         for d in loaded.delays.iter().filter(|d| d.project_id == x.id) {
             // 0127: the project page suggests the move for a review version; the row goes with
             // the suggestion (nothing left to decide: the days were moved while it was awaited).
@@ -516,10 +579,11 @@ fn one_project(
             let days = (d.arrived_on - d.expected_on).num_days();
             let new_date = new_date(d.milestone, days).filter(|_| d.version.is_none());
             let ask = if d.version.is_some() {
-                Some(HomeAction::MoveDates)
+                asks.then_some(HomeAction::MoveDates)
             } else {
                 new_date.is_some().then_some(HomeAction::AskNewDate)
             };
+            let keep = keeps.then_some(HomeAction::SettleDelay);
             out.needs_you.push(StudioItem {
                 milestone_id: d.milestone,
                 milestone_name: d.milestone_name.clone(),
@@ -530,7 +594,7 @@ fn one_project(
                 arrived_on: Some(d.arrived_on),
                 overdue_days: Some(days),
                 new_date,
-                actions: ask.into_iter().chain([HomeAction::SettleDelay]).collect(),
+                actions: ask.into_iter().chain(keep).collect(),
                 ..item(
                     StudioItemKind::ClientLate,
                     format!("client_late:{}", d.flag),
@@ -620,6 +684,8 @@ fn one_project(
         });
     }
 
+    // Whether the client is late is counted on their own day, as the delay suggestions do.
+    let client_today = day.client_today(loaded, x.id);
     // The date the client agreed for the delivery (a planned one promises nothing).
     let agreed_delivery = plan
         .milestones
@@ -648,9 +714,9 @@ fn one_project(
             blocked_by_plan: w.blocked_by_plan.then_some(true),
             ..item(w.kind.into(), w.key)
         }
-        .due(w.due_on, day.today);
+        .due(w.due_on, client_today);
         row.urgency = w.due_on.map(|due| {
-            domain::urgency::urgency(w.since_on, due, day.today, agreed_delivery, &day.cal)
+            domain::urgency::urgency(w.since_on, due, client_today, agreed_delivery, &day.cal)
         });
         match w.detail {
             NeedDetail::Plan { version, update } => {
@@ -696,7 +762,7 @@ fn one_project(
                 .find(|r| r.current_version.map(|v| v.as_uuid()) == row.version_id)
                 .and_then(|r| Some((r.feedback_due_on?, r.decided_days)))
                 .is_some_and(|(due, decided)| {
-                    domain::delays::late_days(due, day.today, &f.pauses, decided, &day.cal) > 0
+                    domain::delays::late_days(due, client_today, &f.pauses, decided, &day.cal) > 0
                 });
         if undecided && may(Cap::DateChangeRequest) {
             row.actions.push(HomeAction::MoveDates);
@@ -806,11 +872,11 @@ async fn rows(
             .is_some_and(|q| matches!(q.state, QcState::Asked | QcState::NeedsWork))
     };
     ready.retain(|r| {
-        !review(r)
-            || ((!r.by_artist || leads.contains(&r.version))
-                && !in_qc(&r.version)
-                && (!r.qc_required || passed.contains_key(&r.version)))
+        !review(r) || (!in_qc(&r.version) && (!r.qc_required || passed.contains_key(&r.version)))
     });
+    for r in &mut ready {
+        r.for_lead = !review(r) || !r.by_artist || leads.contains(&r.version);
+    }
 
     let extra: Vec<Extra> = sqlx::query_as(
         "select q.project_id, q.id as request, r.number as round, (select count(*) from app.comments c where c.round_id = r.id and c.deleted_at is null)::int as comments, \
@@ -893,6 +959,8 @@ async fn rows(
             .collect(),
         unassigned,
         ready,
+        mine: HashSet::new(),
+        zones: HashMap::new(),
         qc_passed: passed,
         extra,
         delays,

@@ -252,6 +252,71 @@ insert into inv select 'P3 project contact not eligible', p.id::text
 from app.projects p where p.contact_user_id is not null and not app.contact_eligible_raw(p.contact_user_id, p.studio_id);
 insert into inv select 'P4 session of a deactivated user', s.id::text
 from app.sessions s join app.users u on u.id = s.user_id where u.status = 'deactivated' and s.expires_at > now();
+-- A client member always has a client role (current_user_has_project_cap joins it), a studio
+-- member never has one (round 2, data).
+insert into inv select 'P5 client member with no client role', pm.project_id::text || ' ' || pm.user_id::text
+from app.project_members pm join app.users u on u.id = pm.user_id
+where pm.role_id is null and u.side = 'client' and pm.status <> 'removed';
+insert into inv select 'P6 studio member holding a client role', pm.project_id::text || ' ' || pm.user_id::text
+from app.project_members pm join app.users u on u.id = pm.user_id
+where pm.role_id is not null and u.side = 'studio' and pm.status <> 'removed';
+
+-- ===== Sales ==================================================================================
+-- Only an untouched lead (UNKNOWN, FU, NR, NC) counts tries, parks and has a retry; a closed lead
+-- has neither (round 3, data #9).
+insert into inv select 'SA1 parked lead at a status that counts no tries', p.id::text || ' ' || p.status
+from app.sales_people p
+where p.parked_at is not null and p.lane <> 'closed' and p.status <> all (array['UNKNOWN','FU','NR','NC']);
+insert into inv select 'SA2 qualified lead with a retry date', p.id::text || ' ' || p.status
+from app.sales_people p
+where p.next_try_at is not null and p.lane <> 'closed' and p.status <> all (array['UNKNOWN','FU','NR','NC']);
+insert into inv select 'SA3 closed lead still parked or with a retry', p.id::text || ' ' || p.status
+from app.sales_people p
+where p.lane = 'closed' and (p.parked_at is not null or p.next_try_at is not null);
+-- A booking Google confirmed writes "Meeting booked" (an entry of kind meeting on the meeting). A
+-- reservation Google never confirmed (`confirmed_at` empty) is kept on purpose and has none.
+insert into inv select 'SA4 booked meeting ahead with no Meeting booked entry after 15 minutes', m.id::text
+from app.sales_meetings m
+where m.state = 'booked' and m.at > now() and m.created_at < now() - interval '15 minutes'
+  and m.confirmed_at is not null
+  and not exists (select 1 from app.sales_timeline t
+                  where t.ref_id = m.id and t.kind = 'meeting' and t.data ->> 'reminder' is null
+                    and t.summary like 'Meeting booked%');
+insert into inv select 'SA5 answered call not counted', c.id::text
+from app.sales_calls c where c.result = 'answered' and not c.counted;
+insert into inv select 'SA6 more than one booked meeting ahead for one person and rep', m.person_id::text || ' ' || m.rep_id::text
+from app.sales_meetings m where m.state = 'booked' and m.at > now()
+group by m.person_id, m.rep_id having count(*) > 1;
+-- Only a confirmed booking saves a Meet link (0146): one with a link and no confirmation is drift.
+insert into inv select 'SA7 meeting with a Meet link that was never confirmed', m.id::text
+from app.sales_meetings m where m.confirmed_at is null and m.meet_url is not null;
+-- Only a call logged by hand can repeat a miss uncounted (D11); a portal call always counts.
+insert into inv select 'SA8 portal call not counted', c.id::text
+from app.sales_calls c where c.source <> 'phone' and not c.counted;
+-- A closed lead has no tries: every way into the closed lane zeroes them (a status change, a
+-- relane, an Undo, 0144 part 6), so a lead reopened later starts again (round 6, 1.3).
+insert into inv select 'SA11 closed lead with tries', p.id::text || ' ' || p.status || ' ' || p.tries
+from app.sales_people p
+where p.lane = 'closed' and p.tries <> 0;
+-- An open untouched lead with no day set whose tries reached the studio's retry limit is parked:
+-- the miss that reaches it parks the lead (round 7, 2.8: data #8); a day the rep sets takes it
+-- out of Parked with its count (B1, B9), so a dated one is fine. B20's recount stops one short of
+-- the limit, so 0144 leaves none. Allowed only on the day a manager lowers the limit (such leads
+-- park at their next miss).
+insert into inv select 'SA13 open untouched lead at the retry limit not parked', p.id::text || ' ' || p.status || ' ' || p.tries
+from app.sales_people p
+where p.lane <> 'closed' and p.status = any (array['UNKNOWN','FU','NR']) and p.parked_at is null
+  and p.follow_up_on is null
+  and p.tries >= coalesce((select (s.value ->> 'max_tries')::int from app.sales_settings s
+                           where s.studio_id = p.studio_id and s.key = 'day.retry'), 5);
+-- (SA9, a do-not-contact lead with a follow-up ahead, was information only and always allowed:
+-- dropped in round 5, 9.7. The lead is on no Today; its date stays for a rep who undoes it.)
+-- A lead's lane is its status's lane: every status write copies it, and a relane moves every
+-- lead at the status. A lead in another lane is counted, parked or shown by the wrong rules
+-- (round 5, data #2: an Undo wrote back an old snapshot's lane).
+insert into inv select 'SA10 lead lane differs from its status''s lane', p.id::text || ' ' || p.status || ' ' || p.lane || '<>' || s.lane
+from app.sales_people p join app.sales_statuses s on s.studio_id = p.studio_id and s.code = p.status
+where p.lane <> s.lane;
 
 -- ===== Row-level security, as each active person ==============================================
 do $rls$
@@ -320,7 +385,6 @@ begin
       -- DATA-5 (0032): a client reads the company links of their own companies, no others.
       execute 'select count(*) from app.client_users cu where cu.client_company_id not in (select app.my_company_ids())' into n;
       if n > 0 then insert into inv values ('S9 client sees company links of companies that are not theirs (client_users)', u.id::text || ' n=' || n); end if;
-      if n > 0 then insert into inv values ('S9 client sees company links of clients outside their projects (client_users)', u.id::text || ' n=' || n); end if;
       execute 'select count(*) from app.project_members where role_id is null' into n;
       if n > 0 then insert into inv values ('S10 client sees studio assignees (project_members)', u.id::text || ' n=' || n); end if;
       execute 'select count(*) from app.notify_profiles where user_id <> current_setting(''app.user_id'')::uuid' into n;

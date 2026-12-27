@@ -367,6 +367,13 @@
 	.search input {
 		width: 100%;
 	}
+	/* A phone: the search has its own row, then the stage chips, then View, Filters and Sort. */
+	@media (max-width: 767px) {
+		.search {
+			flex-basis: 100%;
+			max-width: none;
+		}
+	}
 	.phone-row {
 		display: flex;
 		flex-direction: column;

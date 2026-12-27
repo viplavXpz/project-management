@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { sendJson } from '$lib/api/client';
@@ -28,8 +29,21 @@
 	const mutator = useMutator();
 	let declining = $state(false);
 	let note = $state('');
+	let noteError = $state<string | null>(null);
 	let message = $state('');
 	const uri = $derived(`/api/projects/${projectId}/requests/${requestId}/decide`);
+
+	/** Decline: pressable at once; with no reason it says so under the field (ui-components.md:
+	 *  "press and say what is missing", UI audit 23 Dec, no. 76). */
+	function decline() {
+		if (mutator.busy) return;
+		if (note.trim() === '') {
+			noteError = 'Write the reason: the client reads it.';
+			return;
+		}
+		noteError = null;
+		void decide('decline');
+	}
 
 	async function decide(decision: 'approve' | 'decline') {
 		message = '';
@@ -65,18 +79,17 @@
 </article>
 
 <Dialog bind:open={declining} title="Decline the extra round?" size="sm" dismissible={!mutator.busy}>
-	<label class="form-row">
-		<span>Reason (the client reads it)</span>
-		<textarea class="input" bind:value={note} maxlength="500" rows="3" required></textarea>
-	</label>
+	<Field label="Reason (the client reads it)" error={noteError}>
+		{#snippet children(a)}<textarea class="input" bind:value={note} maxlength="500" rows="3" oninput={() => (noteError = null)} {...a.input}></textarea>{/snippet}
+	</Field>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (declining = false)}>Cancel</button>
 		<button
 			type="button"
 			class="btn danger"
-			aria-disabled={mutator.busy || note.trim() === ''}
-			onclick={() => !mutator.busy && note.trim() !== '' && decide('decline')}>Decline</button
+			aria-disabled={mutator.busy ? 'true' : undefined}
+			onclick={decline}>Decline</button
 		>
 	</div>
 </Dialog>
@@ -97,9 +110,5 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
-	}
-	.form-row {
-		display: grid;
-		gap: 0.25rem;
 	}
 </style>

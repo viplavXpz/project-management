@@ -70,7 +70,8 @@ test('lead_sees_people_rows_and_double_booking_text @ci', async ({ page }) => {
 	await expect(meera.getByRole('button', { name: /Animation, milestone of Orbit spot, .*Meera, double-booked/ })).toBeVisible();
 	// Dates are IST, and say so.
 	await expect(page.getByText('Dates are IST').first()).toBeVisible();
-	// The unassigned task waits in the tray.
+	// The unassigned task waits in the tray, folded to one line until shown (round 4, ui 9).
+	await page.getByTestId('tray-toggle').click();
 	await expect(page.getByRole('region', { name: /Unassigned/ })).toContainText('Comp');
 	// Clicking a bar opens its details, in words.
 	await meera.getByRole('button', { name: /^Animation,/ }).click();

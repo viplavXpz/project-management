@@ -146,26 +146,44 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("listening on {addr}");
     // Waiting shares and guest access; a run cut off by a stop leaves everything as it was.
     let runner = tokio::spawn(api::share_runner::run(state.clone()));
-    // Sales CRM: the sales job pool (its own table; a stop leaves running jobs to their lease).
-    let sales_jobs = tokio::spawn(api::sales_jobs::run(state.clone()));
+    // Sales CRM: the sales job pool (its own table). A stop ends its claiming at once; the jobs
+    // running then get the grace period (alongside the requests in flight) and the rest are
+    // given back, not left leased for 6 minutes (round 5, 9.6).
+    let (stop_jobs, jobs_stop) = tokio::sync::watch::channel(false);
+    let sales_jobs = tokio::spawn(api::sales_jobs::run(state.clone(), jobs_stop, grace));
     let shutdown = async move {
         ops::shutdown_signal().await;
         live.stop();
+        let _ = stop_jobs.send(true);
     };
     ops::serve(listener, build_app(state), shutdown).await?;
     runner.abort();
-    sales_jobs.abort();
-
-    let pending = ops::background().running();
-    if pending > 0 {
-        tracing::info!(pending, "waiting for background sends");
-        if !ops::background().drain(grace).await {
-            tracing::warn!(
-                pending = ops::background().running(),
-                "background sends still running at shutdown; abandoning them"
-            );
+    // The sales jobs' wait is bounded by `grace` from the signal (the margin covers giving back
+    // their leases); it runs alongside the background sends' drain, so a stop still fits in
+    // REQUEST_TIMEOUT_SECS + SHUTDOWN_GRACE_SECS.
+    let jobs_abort = sales_jobs.abort_handle();
+    let jobs = async {
+        if tokio::time::timeout(grace + Duration::from_secs(2), sales_jobs)
+            .await
+            .is_err()
+        {
+            tracing::warn!("sales jobs did not stop in time; abandoning them");
+            jobs_abort.abort();
         }
-    }
+    };
+    let sends = async {
+        let pending = ops::background().running();
+        if pending > 0 {
+            tracing::info!(pending, "waiting for background sends");
+            if !ops::background().drain(grace).await {
+                tracing::warn!(
+                    pending = ops::background().running(),
+                    "background sends still running at shutdown; abandoning them"
+                );
+            }
+        }
+    };
+    tokio::join!(jobs, sends);
     db.close().await;
     tracing::info!("stopped");
     Ok(())

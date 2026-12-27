@@ -133,6 +133,11 @@ export interface PersonDetail extends PersonItem {
 	/** Outside 9:00 to 19:00 in `zone`: when a call may go (Call asks first until then). Null
 	 *  inside calling hours, or with calling hours switched off. */
 	calls_from?: string | null;
+	/** A reply waiting for an answer (audit 23 Dec): `whatsapp` or `email` (the newest), when it
+	 *  came, and its first words. The lead page's banner says it; its Done clears it. */
+	replied_on?: string | null;
+	replied_at?: string | null;
+	reply_preview?: string | null;
 	/** Booked by the caller and no longer theirs: read only. */
 	read_only?: boolean;
 	email: string | null;

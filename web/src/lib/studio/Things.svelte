@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
-	import type { components } from '$lib/api/schema';
+	import { projectCaps } from '$lib/project/versions';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
 	import ActionButton from '$lib/ui/ActionButton.svelte';
@@ -24,7 +24,8 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import { messageFor } from './message';
 	import { sendPlan } from './send-plan';
-	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, withHeadings, groupByKind, type HomeAction, type Thing } from './things';
+	import { loadTwinStarts, twinName } from './twins';
+	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, thingWhere, withHeadings, groupByKind, type HomeAction, type Thing } from './things';
 
 	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, headings = false, onassign, ondates, testid }: {
 		/** Names the list. */
@@ -60,6 +61,13 @@
 	const shown = $derived(limit && !all ? ordered.slice(0, limit) : ordered);
 	const laid = $derived(withHeadings(shown, headings ? 4 : Infinity));
 	const waitingKeys = $derived(new Set(waiting.map((w) => w.key)));
+	// Two projects with one name: each row says when its project was started (UI audit, round 2, 26).
+	let starts = $state<Record<string, string>>({});
+	$effect(() => {
+		if (showProject && rows.some((t) => t.project_id)) void loadTwinStarts().then((s) => (starts = s));
+	});
+	const named = (t: Thing): Thing =>
+		t.project_id && t.project_name && starts[t.project_id] ? { ...t, project_name: twinName(t.project_name, starts[t.project_id], today) } : t;
 
 	let assigning = $state<Thing | null>(null);
 	let extra = $state<Thing | null>(null);
@@ -69,10 +77,9 @@
 	let saidAbout = $state<{ projectId: string; subject: Subject | null }>({ projectId: '', subject: null });
 	let problems = $state<Record<string, string>>({});
 
-	const has = (project: string | null | undefined, cap: string) => {
-		const me = page.data.me as components['schemas']['MeResponse'];
-		return me.studio_caps.includes(cap) || !!(me.project_caps as Record<string, string[]>)[project ?? '']?.includes(cap);
-	};
+	// The project's own rights (D1, D2), as the server decides them; a row with no project: the role's.
+	const has = (project: string | null | undefined, cap: string) =>
+		projectCaps(page.data.me as { studio_caps?: string[]; project_caps?: Record<string, string[]> } | undefined, project).has(cap);
 
 	/** Where a row's sentence leads: the thing itself. */
 	function hrefOf(t: Thing): string {
@@ -215,7 +222,8 @@
 			{@const facts = thingFacts(t, today)}
 			{@const late = lateText(t)}
 			{@const sentence = thingSentence(t, today)}
-			{@const title = thingTitle(t, today, showProject)}
+			{@const title = thingTitle(named(t), today, showProject)}
+			{@const where = thingWhere(named(t), showProject)}
 			{@const split0 = rowActions(readOnly ? [] : t.actions)}
 			{@const primary = waitingPrimary(t, split0)}
 			{@const split = primary?.action ? { shown: null, more: split0.more.filter((x) => x !== primary.action) } : split0}
@@ -226,6 +234,7 @@
 					<a class="what" href={hrefOf(t)}>{title}</a>
 				</div>
 				<div class="detail">
+					{#if where}<p class="where" data-testid="thing-where">{where}</p>{/if}
 					<p class="facts">
 						<span>{capital(facts.join(', '))}</span>
 						{#if late}<Status kind="late" text={late} />{/if}
@@ -330,7 +339,7 @@
 		align-items: baseline;
 		gap: var(--space-2);
 		min-width: 0;
-		hyphens: auto;
+		hyphens: manual;
 		overflow-wrap: anywhere;
 	}
 	.dot {
@@ -369,7 +378,7 @@
 	}
 	.detail {
 		min-width: 0;
-		hyphens: auto;
+		hyphens: manual;
 		overflow-wrap: anywhere;
 	}
 	.facts {
@@ -380,6 +389,13 @@
 	}
 	.bar {
 		margin: var(--space-1) 0 0;
+	}
+	/* The project and the client of a client's step, above its facts. */
+	.where {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text);
 	}
 	.action,
 	.menu {

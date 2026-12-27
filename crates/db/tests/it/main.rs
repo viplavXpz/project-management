@@ -2,6 +2,8 @@
 //! would be linked on its own, and linking dominates the build time.
 
 mod assignments;
+mod audit_23dec;
+mod audit_r2_sales;
 mod audit_read;
 mod auth_data;
 mod client_aware_rls;

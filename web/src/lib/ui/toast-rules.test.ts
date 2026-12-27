@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findRepeat, placeToast, staleOkIds, toastCorner, toastLift, toastMs, toastText } from './toast-rules';
+import { closeOnLink, findRepeat, placeToast, REMINDER_SLOT, staleOkIds, staleReminders, toastCorner, toastLift, toastMs, toastText, toastShift } from './toast-rules';
 
 describe('toast_rules', () => {
 	const list = [
@@ -76,5 +76,59 @@ describe('toasts_never_cover_a_form', () => {
 	});
 	it('go_to_the_top_where_the_page_stacks_phone_and_tablet', () => {
 		expect(toastCorner({ form: true, stacked: true })).toBe('top');
+	});
+});
+
+describe('toastShift (UI round 2, no. 10)', () => {
+	const column = { left: 603, right: 1003, top: 680, bottom: 744 };
+	it('steps the stack right of a card at the foot beside it', () => {
+		const card = { left: 256, right: 640, top: 560, bottom: 752 };
+		expect(toastShift(column, [card], 1366)).toBe(640 + 8 - 603);
+	});
+	it('does nothing when the card is not in the way', () => {
+		expect(toastShift(column, [{ left: 256, right: 590, top: 560, bottom: 752 }], 1366)).toBe(0);
+		// Above the stack, not beside it.
+		expect(toastShift(column, [{ left: 256, right: 640, top: 100, bottom: 300 }], 1366)).toBe(0);
+		expect(toastShift(column, [], 1366)).toBe(0);
+	});
+	it('never runs past the window\'s right edge', () => {
+		expect(toastShift(column, [{ left: 256, right: 900, top: 560, bottom: 752 }], 1100)).toBe(1100 - 8 - 1003);
+	});
+});
+
+describe('call-back reminders (round 3, sdr #6)', () => {
+	const reminder = (id: number, slot: number, lead: string) => ({ id, slot, sticky: true, keep: true, text: `Call-back in 5 minutes: ${lead}`, tone: 'warning' as const, link: { href: `/sales/people/${lead}` } });
+	const saved = (id: number, slot: number) => ({ id, slot, text: 'Call saved', tone: 'ok' as const });
+	it('a save toast never pushes a reminder out', () => {
+		const r = REMINDER_SLOT;
+		// A reminder and a save toast: the next save takes the other free place; nothing goes.
+		expect(placeToast([reminder(1, r, 'a'), saved(2, 1)])).toEqual({ slot: 0, drop: null });
+		// Both places taken: a save pushes out the older save, never the reminder.
+		expect(placeToast([reminder(1, r, 'a'), saved(2, 1), saved(4, 0)])).toEqual({ slot: 1, drop: 2 });
+		// A new reminder takes the reminder's place, and the older reminder goes.
+		expect(placeToast([saved(2, 0)], true)).toEqual({ slot: r, drop: null });
+		expect(placeToast([reminder(1, r, 'a'), saved(2, 0)], true)).toEqual({ slot: r, drop: 1 });
+	});
+	it('with a reminder up, a save and an error never push each other out through it (round 4, ux #6)', () => {
+		const r = REMINDER_SLOT;
+		const error = { id: 3, slot: 0, sticky: true, text: 'Failed', tone: 'error' as const };
+		// The reminder holds its own place: an unread error and a new save both show.
+		expect(placeToast([reminder(1, r, 'a'), error])).toEqual({ slot: 1, drop: null });
+		// A third toast pushes out the save that would go by itself, not the unread error.
+		expect(placeToast([reminder(1, r, 'a'), error, saved(2, 1)])).toEqual({ slot: 1, drop: 2 });
+		// A reminder coming in leaves the error and the save where they are.
+		expect(placeToast([error, saved(2, 1)], true)).toEqual({ slot: r, drop: null });
+	});
+	it("a reminder's Open takes it down only once the page has moved (ux #4)", () => {
+		expect(closeOnLink(reminder(1, 0, 'a'), 'https://studio.test/sales/today')).toEqual({ now: false, path: '/sales/people/a' });
+		expect(closeOnLink({ link: { href: '/companies/c1' } }, 'https://studio.test/')).toEqual({ now: true });
+		expect(closeOnLink({ keep: true }, 'https://studio.test/')).toEqual({ now: true });
+	});
+	it('a reminder goes once its lead was called or left the timed call-backs, and a newer one replaces it', () => {
+		const list = [reminder(1, 0, 'a'), saved(2, 1), reminder(3, 1, 'b')];
+		expect(staleReminders(list, new Set(['a', 'b']))).toEqual([]);
+		expect(staleReminders(list, new Set(['b']))).toEqual([1]);
+		expect(staleReminders(list, new Set())).toEqual([1, 3]);
+		expect(staleReminders(list, new Set(['a', 'b']), true)).toEqual([1, 3]);
 	});
 });

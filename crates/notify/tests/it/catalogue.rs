@@ -982,9 +982,10 @@ async fn plan_confirmed_client_and_recorded_wording(pool: PgPool) {
     .await;
     fanout(&w, t0()).await;
     let all = notices(&w).await;
+    // Round 6 (6.5): the artist on the plan's step hears it too.
     assert_eq!(
         ids(&all, "plan_confirmed"),
-        set(&[w.admin, w.lead, planner])
+        set(&[w.admin, w.lead, planner, w.artist])
     );
     assert_eq!(
         of_event(&all, w.lead, "plan_confirmed")[0].3,
@@ -1062,8 +1063,12 @@ async fn date_change_answered_skips_client_approval_source(pool: PgPool) {
     .await;
     fanout(&w, mins(1)).await;
     let all = notices(&w).await;
-    // The requester (the Lead) and everyone who can request date changes (Admin).
-    assert_eq!(ids(&all, "date_change_answered"), set(&[w.admin, w.lead]));
+    // The requester (the Lead), everyone who can request date changes (Admin) and, round 6
+    // (6.5), the artist on the step.
+    assert_eq!(
+        ids(&all, "date_change_answered"),
+        set(&[w.admin, w.lead, w.artist])
+    );
     assert_eq!(
         of_event(&all, w.lead, "date_change_answered")[0].3,
         "Kestrel film: the client approved moving Lighting to Mon 14 Dec"
@@ -1380,6 +1385,9 @@ async fn client_texts_carry_no_studio_data(pool: PgPool) {
         // UX review 11.1, 11.6: a client email is signed by the studio person the client sees
         // (here "Ada Admin": no contact is named), so that one name is allowed; nothing else.
         let t = &t.replace("Ada Admin", "");
+        // Links carry random tokens (unsubscribe, portal): "Ada" or "SECRET" can turn up in
+        // one by chance, so only the words around them are checked.
+        let t = &without_links(t);
         for bad in [
             "Ada",
             "Lena",
@@ -1551,4 +1559,20 @@ async fn rows_without_a_subject_are_finished_not_stuck(pool: PgPool) {
         vec![("round.not_counted".into(), "done".into())]
     );
     let _ = Recorded::call(d(11, 30), w.lead);
+}
+
+/// The text with every link (from `http` to the next space, quote or angle bracket) taken out.
+fn without_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("http") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }

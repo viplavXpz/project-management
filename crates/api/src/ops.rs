@@ -140,9 +140,21 @@ pub async fn serve(
 /// The polled health check, logged at DEBUG only (it runs every few seconds).
 const HEALTH_PATH: &str = "/api/health";
 
+/// The path as it may be logged: a secret carried in the path itself (Apollo's numbers
+/// webhook token, `/api/sales/apollo/numbers/{token}`) is replaced by its placeholder.
+/// Audit of 23 Dec (A12, SEC-4).
+pub fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
+    use crate::routes::sales::apollo_fetch::NUMBERS_PATH;
+    match path.strip_prefix(NUMBERS_PATH) {
+        Some(rest) if !rest.is_empty() => format!("{NUMBERS_PATH}{{token}}").into(),
+        _ => path.into(),
+    }
+}
+
 fn request_span(req: &Request<Body>) -> Span {
-    // The path only: query strings may carry values that do not belong in a log.
-    let path = req.uri().path();
+    // The path only: query strings may carry values that do not belong in a log, and a path
+    // that is itself a secret is masked.
+    let path = loggable_path(req.uri().path());
     if path == HEALTH_PATH {
         tracing::debug_span!("health", method = %req.method(), path = %path)
     } else {
@@ -222,4 +234,30 @@ pub async fn healthcheck(addr: &str) -> Result<(), String> {
     tokio::time::timeout(Duration::from_secs(5), check)
         .await
         .map_err(|_| "timed out".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A12: Apollo's webhook token never reaches the API's request log; other paths do as they are.
+    #[test]
+    fn the_apollo_token_is_masked_in_the_request_log() {
+        assert_eq!(
+            loggable_path("/api/sales/apollo/numbers/s3cr3t-T0ken_value"),
+            "/api/sales/apollo/numbers/{token}"
+        );
+        assert_eq!(
+            loggable_path("/api/sales/apollo/numbers/a/b"),
+            "/api/sales/apollo/numbers/{token}"
+        );
+        for kept in [
+            "/api/sales/apollo/numbers/",
+            "/api/sales/people/0193",
+            "/api/hooks/calls/exotel",
+            "/api/health",
+        ] {
+            assert_eq!(loggable_path(kept), kept);
+        }
+    }
 }

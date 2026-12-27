@@ -46,6 +46,9 @@ export interface ColumnDef<Row = Record<string, unknown>> {
 	minWidth: number;
 	/** Cannot be hidden (Name). The table keeps it first. */
 	alwaysShown?: boolean;
+	/** What a person reads first (Name, Company): it takes the table's spare width and is the last
+	 *  to give width up (`fitWidths`). */
+	grow?: boolean;
 	/** Only a filter can use it (Has email): listed in the filter editor, never a column of the table
 	 *  nor in the Columns panel, and dropped from a view's columns. */
 	filterOnly?: boolean;

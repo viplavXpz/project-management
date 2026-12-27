@@ -121,7 +121,7 @@
 			{#each DAYS as [n, label] (n)}
 				<label class="check day">
 					<input type="checkbox" checked={weekdays.includes(n)} onchange={(e) => toggle(n, e.currentTarget.checked)} />
-					<span class="long">{label}</span><span class="short" aria-hidden="true">{label[0]}</span>
+					<span class="long">{label}</span><span class="short" aria-hidden="true">{label.slice(0, 3)}</span>
 				</label>
 			{/each}
 		</div>
@@ -197,20 +197,26 @@
 		display: none;
 	}
 	@media (max-width: 767px) {
-		/* Seven small pills in a row (M T W T F S S). */
+		/* Seven equal boxes in one row, "Mon" under its tick: single letters (T, T; S, S) could not be
+		   told apart and the boxes stacked unevenly (UI audit 23 Dec, 59). */
 		.days {
-			display: flex;
-			gap: var(--space-2);
+			display: grid;
+			grid-template-columns: repeat(7, minmax(0, 1fr));
+			gap: var(--space-1);
 		}
 		.day {
-			display: inline-flex;
+			display: flex;
+			flex-direction: column;
 			align-items: center;
 			justify-content: center;
 			gap: var(--space-1);
-			min-width: var(--hit);
+			min-width: 0;
 			min-height: var(--hit);
+			margin: 0;
+			padding: var(--space-2) 0;
 			border: 1px solid var(--border);
 			border-radius: var(--radius-input);
+			font: var(--t-label);
 		}
 		.long {
 			position: absolute;

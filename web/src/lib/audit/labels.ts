@@ -152,6 +152,7 @@ export const LABELS: Record<string, string> = {
 
 	// Sales CRM
 	'sales.owner_changed': 'Moved sales leads to another rep',
+	'sales.contact_flag_changed': "Turned a lead's Do not contact or an opt-out on or off",
 	'sales.bulk_changed': 'Changed several sales leads at once',
 	'sales.bulk_undone': 'Undid a change to several sales leads',
 	'sales.settings_changed': 'Changed a sales setting',
@@ -163,6 +164,8 @@ export const LABELS: Record<string, string> = {
 	'sales.rep_market_changed': "Changed an SDR's market",
 	'sales.market_changed': "Changed a lead's market",
 	'sales.list_market_changed': "Changed a list's market",
+	'sales.list_archived': 'Archived a list of sales leads',
+	'sales.list_unarchived': 'Brought back an archived list of sales leads',
 	'sales.recording.played': 'Played a call recording',
 	'sales.calling_user_provisioned': 'Set a rep up for calling',
 	'sales.calling_user_changed': "Changed a rep's calling setup",
@@ -197,6 +200,11 @@ export const RAW_KEYS: readonly string[] = [
 export function actionLabel(action: string, data?: Record<string, unknown> | null): string {
 	if (action === 'studio_note.posted' && data?.send_to_client === true) {
 		return 'Posted a studio note and sent it to the client';
+	}
+	// Audit 23 Dec, round 4 (7.3): the same entry is written when someone's last work goes while
+	// a check or passed-on comments are still theirs.
+	if (action === 'project_member.guest_added' && data?.reason === 'review_work_open') {
+		return 'Kept on as a guest until their review work is done';
 	}
 	return LABELS[action] ?? action;
 }

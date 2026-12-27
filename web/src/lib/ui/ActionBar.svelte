@@ -3,8 +3,8 @@
 	 * ActionBar: the foot of a view where something is decided (the review's comment column, a plan
 	 * table). One line of state, one main button chosen by that state, at most one quiet button,
 	 * the rest in "...". On a desktop it sticks to the bottom of its own column; on a phone it is
-	 * fixed to the screen's foot, right on the bottom bar when there is one, at most 72 px plus the
-	 * safe area.
+	 * fixed to the screen's foot, right on the bottom bar when there is one: the note on a line of
+	 * its own, the buttons under it.
 	 *
 	 * ```svelte
 	 * <ActionBar label="Review" note="Uses round 1 of 3"
@@ -14,7 +14,9 @@
 	 *
 	 * It reserves its height at the end of the page and for the browser's scrolling, so the
 	 * focused control is never under it (WCAG 2.4.11), lifts the toasts (`data-bottom-bar`), and
-	 * hides while a phone's keyboard is up.
+	 * hides while a phone's keyboard is up. On a phone what stands right on it in the page (a state
+	 * too long for its note, the lines over its buttons) is read with it: the toasts go above that
+	 * too (`data-bar-space` marks the reserved space; the Toaster looks just before it).
 	 */
 	import ActionButton from './ActionButton.svelte';
 	import OverflowMenu from './OverflowMenu.svelte';
@@ -47,12 +49,16 @@
 	});
 </script>
 
-<div class="space" aria-hidden="true" style:height="{height}px"></div>
+<div class="space" aria-hidden="true" data-bar-space style:height="{height}px"></div>
 <div class="bar" class:hidden={keyboard} role="group" aria-label={label} data-bottom-bar data-testid={testid} bind:offsetHeight={height}>
 	{#if note}<p>{note}</p>{/if}
 	<div class="buttons">
-		{#if main}<ActionButton action={main} />{/if}
-		{#if second}<ActionButton action={second} look="quiet" />{/if}
+		<!-- The buttons may take two rows in a narrow column; "..." stays beside them, never alone on a
+		     row of its own (round 5, 7.7: it fell under "Send for QC" and "Share with client" at 1366). -->
+		{#if main || second}<div class="group">
+			{#if main}<ActionButton action={main} />{/if}
+			{#if second}<ActionButton action={second} look="quiet" />{/if}
+		</div>{/if}
 		{#if menu?.length}<OverflowMenu label="More for {label}" items={menu} />{/if}
 	</div>
 </div>
@@ -84,6 +90,13 @@
 	}
 	.buttons {
 		display: flex;
+		align-items: flex-end;
+		gap: var(--space-2);
+	}
+	.group {
+		display: flex;
+		flex: 1 1 auto;
+		min-width: 0;
 		/* Two long labels (D7's "Send for changes (uses a round)" beside "Approve with these notes
 		   (no new round)") take two lines in a narrow column rather than run out of it. */
 		flex-wrap: wrap;
@@ -93,11 +106,14 @@
 	/* The column is narrow: its buttons share the width. A label stays on one line while it fits
 	   on a line of its own; one longer than the column (D7's "Approve with these notes (no new
 	   round)" at 768) breaks inside its button rather than run off the column. */
-	.buttons > :global(.btn:not(.icon)) {
+	.group > :global(.btn:not(.icon)) {
 		flex: 1 1 auto;
 		min-width: 0;
 		text-align: center;
 	}
+	/* On a phone the note has a line of its own and the buttons the width under it, a long label
+	   on a row by itself with "..." beside the last: beside the note they were squeezed to a word a
+	   line and rode over the bar's edge (UI audit 23 Dec, 36). The bar grows to fit them. */
 	@media (max-width: 767px) {
 		.space {
 			display: block;
@@ -105,38 +121,22 @@
 		.bar {
 			position: fixed;
 			inset: auto 0 var(--page-bottom);
-			display: flex;
-			align-items: center;
 			min-height: 60px;
-			max-height: calc(72px + env(safe-area-inset-bottom));
 			padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom));
 		}
 		p {
-			flex: 1 1 0;
-			min-width: 0;
 			display: -webkit-box;
-			/* Three lines of it are 54 px: the bar stays within 72. */
 			font-size: 13px;
 			line-height: 18px;
-			-webkit-line-clamp: 3;
-			line-clamp: 3;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
 			-webkit-box-orient: vertical;
 			overflow: hidden;
 		}
-		.buttons {
-			flex: none;
-			max-width: 78%;
-		}
-		.buttons > :global(.btn:not(.icon)) {
+		/* 12rem each: two never share a row at 390, so neither label breaks; "..." sits beside the last. */
+		.group > :global(.btn:not(.icon)) {
+			flex: 1 1 12rem;
 			padding: 0 var(--space-3);
-		}
-		/* Without a note the main button takes the width. */
-		.buttons:first-child {
-			flex: 1;
-			max-width: none;
-		}
-		.buttons:first-child > :global(.btn:not(.icon)) {
-			flex: 1;
 		}
 		.hidden {
 			display: none;

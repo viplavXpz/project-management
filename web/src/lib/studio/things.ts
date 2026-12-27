@@ -169,10 +169,23 @@ export function lateText(t: Thing): string {
 	return `${n(t.overdue_days, 'day')} late`;
 }
 
+/** What waits on a client: the title is the client's step alone ("Kestrel Films: answer the new
+ *  date for Final delivery"), and the project goes to `thingWhere`'s line, not in front of it
+ *  ("Alpha (started Tue 24 Nov): Kestrel Films: answer the new date for Final delivery": two
+ *  colons over four lines, round 3, ui 12). */
+const CLIENT_STEP = new Set<Thing['kind']>(['confirm_plan', 'decide_date_change', 'review']);
+
+/** The project of a client's step in a list of many projects (the title then says only the
+ *  step); empty for every other row, whose title starts with its project. */
+export function thingWhere(t: Pick<Thing, 'kind' | 'project_name'>, withProject: boolean): string {
+	return withProject && t.project_name && CLIENT_STEP.has(t.kind) ? t.project_name : '';
+}
+
 /** A row's sentence with its project in front ("Alpha: the plan was not sent yet") for lists of many projects. */
 export function thingTitle(t: Thing, today: string, withProject: boolean): string {
 	const sentence = thingSentence(t, today);
 	if (!withProject || !t.project_name || t.kind === 'double_booking') return sentence;
+	if (CLIENT_STEP.has(t.kind)) return sentence;
 	// Only the app's own opening words lose their capital; a client's, person's or milestone's name keeps it.
 	const rest = /^(The|Feedback|Draft|Delivered|Version) /.test(sentence) ? sentence.charAt(0).toLowerCase() + sentence.slice(1) : sentence;
 	return `${t.project_name}: ${rest}`;

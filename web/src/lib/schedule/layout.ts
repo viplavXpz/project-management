@@ -289,7 +289,8 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 		const row = bars.get(p.id) ?? [];
 		const mine = mergePeriods(overbookedOf.get(p.id) ?? []);
 		const lanes = stackLanes(row);
-		// A freelancer's access ends on a day; a job that runs past it cannot be finished by them.
+		// A freelancer's access ends on a day; a job that runs past it cannot be finished by them. The
+		// row says so on two lines of its name column (UI audit 23 Dec, 46: one line cut it).
 		const ends = p.is_freelancer ? (p.access_ends_on ?? undefined) : undefined;
 		let past = 0;
 		if (ends) {
@@ -307,7 +308,7 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 			label: view.names_visible && p.name ? p.name : `Person ${i + 1}`,
 			bars: row,
 			lanes,
-			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0) + (past ? 1 : 0))),
+			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0) + (past ? 2 : 0))),
 			overbooked: mine.map((o) => ({ start: o.start, end: o.end })),
 			busy: mergePeriods(busyOf.get(p.id) ?? []),
 			isFreelancer: p.is_freelancer,
@@ -530,4 +531,31 @@ export function takers(view: ScheduleView, span: { start: string; end: string })
 		.filter((p) => p.busy === 0 || (!p.manages && p.busy < days))
 		.sort((a, b) => Number(a.manages) - Number(b.manages) || a.busy - b.busy)
 		.map(({ id, busy }) => ({ id, busy, days }));
+}
+
+/** By person: everyone, only people with open work, or only people with none (who can take a job). */
+export type Who = 'all' | 'work' | 'free';
+
+/** 0: a double-booking or work past their access (look first); 1: has work; 2: nothing planned. */
+function rowRank(r: RowModel): 0 | 1 | 2 {
+	if (r.overbooked.length > 0 || (r.pastAccess ?? 0) > 0 || r.bars.some((b) => b.doubleBooked)) return 0;
+	return r.bars.length > 0 || (r.busy?.length ?? 0) > 0 ? 1 : 2;
+}
+
+/**
+ * The by-person rows in the order they are shown (round 3, ui 10: the first screen was empty rows).
+ * Everyone: people to look at first, then people with work, then the people with nothing planned,
+ * each group in its own order; those last are folded (left out, and counted in `idle`) unless
+ * `showIdle`. When nobody has anything planned they all stay: they are who can take a job.
+ * "People with work" and "Free people" filter on open work, and fold nothing.
+ */
+export function orderRows(rows: RowModel[], { who, showIdle }: { who: Who; showIdle: boolean }): { rows: RowModel[]; idle: number } {
+	if (who !== 'all') {
+		const busy = (r: RowModel) => r.bars.some((b) => !b.done);
+		return { rows: rows.filter((r) => (who === 'work' ? busy(r) : !busy(r))), idle: 0 };
+	}
+	const ranked = rows.map((r, i) => ({ r, i, rank: rowRank(r) })).sort((a, b) => a.rank - b.rank || a.i - b.i);
+	const idle = ranked.filter((x) => x.rank === 2).length;
+	if (idle === ranked.length) return { rows: ranked.map((x) => x.r), idle: 0 };
+	return { rows: ranked.filter((x) => showIdle || x.rank < 2).map((x) => x.r), idle };
 }

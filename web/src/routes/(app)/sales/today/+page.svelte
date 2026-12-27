@@ -7,12 +7,11 @@
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
 	import { earliest, nextCrossing, watchClock } from '$lib/sales/day/clock';
-	import { atNow, firstPerson, heldLine, isShort, newlyListed, nextWake, shouldTopUp } from '$lib/sales/day/today';
+	import { atNow, callsMade, firstPerson, heldLine, isShort, newlyListed, nextWake, readyCount, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
-	import { WRAP_UP_FIRST, waitingElsewhere } from '$lib/sales/calls/menu';
 
 	let { data } = $props();
 
@@ -44,8 +43,9 @@
 	// Every row left is held: the header says until when, in place of "Open first lead".
 	const allHeld = $derived(!first && wake ? heldLine(wake, repZone.zone, new Date(at.now), true) : '');
 	const pending = $derived(wrapUp.pending);
-	// Still listed to call: every section's total (the people already called are not in them).
-	const waitingCount = $derived(today.sections.reduce((n, s) => n + s.total, 0));
+	// "N leads ready": the people listed who can be called now, not those worked for now or held
+	// back (round 7, 2.6: one rule with "Open first lead").
+	const waitingCount = $derived(readyCount(today, at));
 
 	const zone = $derived(repZone.zone);
 
@@ -84,10 +84,12 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 <PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
+	{#snippet meta()}<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
-			<a class="btn" href="/sales/people/{pending.personId}" data-testid="open-outcome">Open the outcome</a>
+			<!-- In the calling queue, as "Open first lead" (round 4, ux #2: Save and next then went
+			     nowhere). -->
+			<a class="btn" href={queueHref(pending.personId)} data-testid="open-outcome">Open the outcome</a>
 		{:else if !data.viewing && first}
 			<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
 			<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>
@@ -98,10 +100,10 @@
 </PageHeader>
 
 {#if !data.viewing && pending}
-	{@const go = waitingElsewhere({ id: '' } as never)}
+	<!-- One sentence; the way to the call is the header's one button, "Open the outcome" (round 3,
+	     ui #23: a second link said the same). -->
 	<p class="waiting" id="outcome-waiting" role="status" data-testid="outcome-waiting">
-		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} {WRAP_UP_FIRST}: save it before the next call.
-		{#if go}<a href="{go.href}?queue=today" data-testid="waiting-open">{go.label}</a>{/if}
+		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} Save it before the next call.
 	</p>
 {/if}
 

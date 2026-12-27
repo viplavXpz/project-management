@@ -18,19 +18,19 @@ command still matches.
 - [ ] **VPS bought:** Ubuntu 24.04 LTS, 2 vCPU, 8 GB RAM, 80 GB SSD (one disk; the budget is in
   `docs/operations/deploy.md` section 1), IPv4, in or near Mumbai; the Builder has SSH with a key.
   Provider/plan: ____________
-- [ ] **GitHub repo** `viplavXpz/project-management` (private): Actions permissions and minutes
+- [ ] **GitHub repo** `viplavXpz/project-management` (public, D10): Actions permissions and minutes
   confirmed; repository variable `REGISTRY=ghcr.io/viplavxpz`; package write permission; a
   read-only `read:packages` token created for the VPS (GHCR pull). Verify: `docker pull` works
   on the server.
-- [ ] **GitHub plan** checked: branch protection on a **private** repository needs GitHub **Pro**
-  (personal account) or **Team** (organisation); the Free plan cannot require the `ci` check.
-  Plan: ____________
+- [ ] **GitHub plan** checked: the repository is public (D10), so the Free plan can require the
+  `ci` check on `main`. (Should it ever become private again, branch protection needs GitHub
+  **Pro** for a personal account or **Team** for an organisation.) Plan: ____________
 - [ ] **Branch protection** on `main` requires the `ci` check (after the plan branches merge to `main`).
 - [ ] **GHCR storage:** each `xperienz-*` package grants this repository the **Admin** role
   (package settings > Manage Actions access); the `ghcr-cleanup` workflow run once by hand with
   `dry_run` shows sensible deletions; storage use checked under Settings > Billing after a month.
-- [ ] **Server's repository access:** a read-only deploy key (or read-only fine-grained token) for
-  the server, never a personal key with write access (`deploy.md` section 3).
+- [ ] **Server's repository access:** the repository is public (D10), so none; never put a
+  personal key with write access on the server (`deploy.md` section 3).
 - [ ] **Backup bucket** (private B2): lifecycle set (every file hidden after 35 days, hidden
   versions deleted after 30) and the **server's key created without `deleteFiles`** with the B2
   command-line tool (`deploy/backup/README.md` section 1, steps 1 to 3). Verify: section 4.
@@ -61,6 +61,10 @@ command still matches.
   does not start with `NOTIFY_WHATSAPP=on` while one is missing. The sign-in code template is
   separate. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 21 notification names and
   `WHATSAPP_PROJECT_INVITE_TEMPLATE=xp_project_invitation`. (verify after merge)
+  **Webhook fields** (Meta App Dashboard > WhatsApp > Configuration): `messages` and
+  `user_preferences` both subscribed; Meta's Test event for `user_preferences` is answered 200 by
+  `POST /api/hooks/whatsapp` (`deploy.md`, "Release of 25 Dec", step 7). If Meta does not offer
+  `user_preferences` to the app yet (it is "gradually being rolled out"), tell the owner.
 - [ ] **WhatsApp INR billing** switched on **before 31 Dec 2026** (spec §16; messages stop
   delivering from Jan 2027 otherwise). Also check the messaging-limit tier (starts at 250 unique
   users per 24 h). Done on: ____________

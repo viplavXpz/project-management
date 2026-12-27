@@ -79,8 +79,8 @@ describe('the columns', () => {
 
 describe('words and bodies', () => {
 	it('counts people', () => {
-		expect(peopleText(1)).toBe('1 person');
-		expect(peopleText(4)).toBe('4 people');
+		expect(peopleText(1)).toBe('1 lead');
+		expect(peopleText(4)).toBe('4 leads');
 	});
 
 	it('reads the stage filter, and sets it without losing the others', () => {

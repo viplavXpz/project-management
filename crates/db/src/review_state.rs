@@ -272,22 +272,28 @@ pub async fn for_projects(
     }
 
     if !approved_versions.is_empty() {
-        // The approval that completed each: the latest of the version's items.
-        let last: Vec<(Uuid, DateTime<Utc>, Option<Uuid>)> = sqlx::query_as(
-            "select distinct on (vi.version_id) vi.version_id, a.approved_at, a.on_behalf_id \
-             from app.approvals a \
-             join app.version_items vi on vi.slot_id = a.slot_id and vi.file_id = a.file_id \
-             join app.versions v on v.id = vi.version_id and v.milestone_id = a.milestone_id \
-             where vi.version_id = any($1) \
-             order by vi.version_id, a.approved_at desc, a.id desc",
+        // The approval that completed each: the latest of the version's items, with the zone of
+        // whoever approved. Read through `app.client_time_zones` (round 3, 4.4): the date is the
+        // same for the studio, the approver and a client colleague.
+        let last: Vec<Approval> = sqlx::query_as(
+            "with l as ( \
+                 select distinct on (vi.version_id) vi.version_id, a.approved_at, a.on_behalf_id, \
+                        a.approved_by \
+                 from app.approvals a \
+                 join app.version_items vi on vi.slot_id = a.slot_id and vi.file_id = a.file_id \
+                 join app.versions v on v.id = vi.version_id and v.milestone_id = a.milestone_id \
+                 where vi.version_id = any($1) \
+                 order by vi.version_id, a.approved_at desc, a.id desc) \
+             select l.version_id, l.approved_at, l.on_behalf_id, z.time_zone from l \
+             left join app.client_time_zones(array(select distinct approved_by from l)) z \
+               on z.user_id = l.approved_by",
         )
         .bind(&approved_versions)
         .fetch_all(&mut *conn)
         .await?;
-        let record_ids: Vec<Uuid> = last.iter().filter_map(|(_, _, r)| *r).collect();
+        let record_ids: Vec<Uuid> = last.iter().filter_map(|a| a.record).collect();
         let records = on_behalf::get_many(conn, &record_ids).await?;
-        let last: HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)> =
-            last.into_iter().map(|(v, at, r)| (v, (at, r))).collect();
+        let last: HashMap<Uuid, Approval> = last.into_iter().map(|a| (a.version, a)).collect();
         for r in out.values_mut().flatten() {
             let Some(version) = r
                 .current_version
@@ -295,14 +301,29 @@ pub async fn for_projects(
             else {
                 continue;
             };
-            if let Some((at, record)) = last.get(&version.as_uuid()) {
-                let record = record.and_then(|id| records.get(&id).cloned());
-                r.approved_on = Some(record.as_ref().map_or(today_ist(*at), |o| o.agreed_on));
+            if let Some(a) = last.get(&version.as_uuid()) {
+                let record = a.record.and_then(|id| records.get(&id).cloned());
+                // D15: a client behind IST approved on their own calendar day, the day their
+                // approval counts as arriving on (`db::rounds`), not the IST one.
+                let day = domain::notify::quiet::arrival_day(a.at, a.time_zone.as_deref());
+                r.approved_on = Some(record.as_ref().map_or(day, |o| o.agreed_on));
                 r.approved_on_behalf = record;
             }
         }
     }
     Ok(out)
+}
+
+/// The approval that completed a version: when, its record, and the approver's stored zone.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct Approval {
+    #[sqlx(rename = "version_id")]
+    version: Uuid,
+    #[sqlx(rename = "approved_at")]
+    at: DateTime<Utc>,
+    #[sqlx(rename = "on_behalf_id")]
+    record: Option<Uuid>,
+    time_zone: Option<String>,
 }
 
 /// The reviews the client currently holds, per project (D21): exactly the ones Needs-you lists

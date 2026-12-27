@@ -40,7 +40,8 @@ test('reviewer_and_lead_share_the_draft_batch', async ({ page, browser, request 
 });
 
 test('a_client_is_told_how_to_comment_until_the_first_comment_and_the_chips_are_24px', async ({ page, request }) => {
-	const words = 'Tap the picture where you want a change, or write a general comment.';
+	// A mouse clicks (UI audit 23 Dec, 37).
+	const words = 'Click the picture where you want a change, or write a general comment.';
 	const none = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, none.client_lead!.email);
 	await openReview(page, none);

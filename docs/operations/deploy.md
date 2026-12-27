@@ -200,7 +200,8 @@ Kernel updates need a reboot: check `/var/run/reboot-required` monthly, or pick 
 2. Put `APP_HOST=<host>` and `ACME_EMAIL=<a mailbox someone reads>` in `deploy/.env`.
    `ACME_EMAIL` may stay empty only when `APP_HOST` is `localhost`; for any other host Caddy
    refuses to start without it. `powershell -File scripts/check-caddy.ps1` proves both, and that the
-   access log holds no cookie, code, state or unsubscribe token.
+   access log holds no cookie, no query string (code, state, unsubscribe token, Exotel key,
+   searches) and no Apollo webhook token.
 3. Caddy obtains the certificate from Let's Encrypt by itself on the first request to that host
    and renews it (the `caddy_data` volume keeps it: do not delete that volume). Ports 80 and 443
    must be reachable for that.
@@ -222,23 +223,23 @@ The server needs the repository checkout (for `deploy/`) and the images.
 ```sh
 sudo -u xp -i                      # or ssh in as xp
 cd /opt/xperienz
-git clone <the private repo url> .     # needs the server's read-only deploy key (below)
-cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+git clone https://github.com/viplavXpz/project-management.git .   # the repository is public (D10)
+git checkout <the sha this server is to run>                     # a new server: the :live release
+cp deploy/.env.example deploy/.env && chmod 600 deploy/.env      # or the copy from the password manager
 ```
 
-**(owner)** The repository is private, so the server needs its own read access: on the server
-run `ssh-keygen -t ed25519 -f ~/.ssh/xperienz_repo -N "" -C "xperienz server (read-only)"`, then
-in GitHub, the repository > Settings > Deploy keys > Add deploy key, paste
-`~/.ssh/xperienz_repo.pub`, **leave "Allow write access" off**. Clone with
-`GIT_SSH_COMMAND='ssh -i ~/.ssh/xperienz_repo' git clone git@github.com:viplavXpz/project-management.git .`
-and keep it for pulls: `git config core.sshCommand 'ssh -i ~/.ssh/xperienz_repo'`. (A
-fine-grained token limited to this repository with read-only Contents works too.)
+The repository is public (owner decision D10, 23 Dec 2026), so the clone and every later
+`git fetch` need no key. (Until then it was private and the server read it with a read-only deploy
+key; a server set up that way keeps working, and `git remote set-url origin
+https://github.com/viplavXpz/project-management.git` drops the key.)
 
 **Images from GHCR.** CI (the `publish` job on `main`) pushes
 `ghcr.io/viplavxpz/xperienz-{api,web,worker,render,postgres}:<commit sha>` and `:main`, once the
-repository variable `REGISTRY` is set to `ghcr.io/viplavxpz` (owner task). The repository is
-private, so the packages are too: **(owner)** create a **read-only token** (a GitHub fine-grained
-or classic personal access token with only `read:packages`) and log the server in once:
+repository variable `REGISTRY` is set to `ghcr.io/viplavxpz` (owner task). A package keeps the
+visibility it was created with (GitHub > the package > Package settings shows it), and the
+`xperienz-*` packages were created while the repository was private: while they are private,
+**(owner)** create a **read-only token** (a GitHub fine-grained or classic personal access token
+with only `read:packages`) and log the server in once:
 
 ```sh
 echo "<token>" | docker login ghcr.io -u viplavxpz --password-stdin
@@ -284,7 +285,7 @@ on). Then set up the backups
 Each release is a commit that passed CI on `main`, identified by its SHA (the image tag).
 
 ```sh
-cd /opt/xperienz && git pull --ff-only           # the scripts and compose file of that release
+cd /opt/xperienz && git fetch origin && git checkout <sha>   # the scripts and compose file of that release
 deploy/release.sh <sha>                           # about 2 to 5 minutes
 deploy/rollback.sh                                # if it misbehaves: back to the previous tag
 ```
@@ -292,29 +293,111 @@ deploy/rollback.sh                                # if it misbehaves: back to th
 What `release.sh` does, and what it will not do:
 
 1. Refuses a `deploy/.env` that compose rejects or that holds weak secrets (names the keys, never
-   the values).
-2. Takes a local database dump (`backup.sh --local-only`).
+   the values), and a `deploy/Caddyfile` that the pinned Caddy image refuses (`caddy validate` in a
+   throwaway container with the caddy service's settings; an empty `ACME_EMAIL` for a real host is
+   refused here too). Nothing running has been touched yet.
+2. Takes a local database dump (`backup.sh --local-only`). It stays on the server and is not
+   reported as a backup: the watchdog's "No good backup in 26 hours" counts the nightly upload only.
+   Local dumps are pruned to the three newest, **except** when the last line of
+   `deploy/releases.log` is `action=release-started` (a release that stopped part way, run
+   again): then it says `the last release did not finish: this dump keeps every older one` and
+   prunes nothing (`--no-prune`), so the dump taken before any data moved survives every re-run.
+   The next nightly dump prunes back to the three newest.
 3. Pulls the images for the tag (it never builds them: `--build` is refused, section 1).
-4. Runs the migrations. **If this fails, nothing running has been touched** and the old release
-   keeps serving.
-5. Replaces `api` and waits until it is healthy (at most 90 seconds), then `web`, then the workers,
-   `render` and the watchdog, each after the previous is healthy. Postgres and Caddy are not
-   restarted (Caddy reloads its configuration).
-6. Checks `https://<APP_HOST>/api/health/ready` through Caddy.
-7. Appends `action=release` to `deploy/releases.log` (an `action=release-started` line was
-   written just before the migration) and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
-8. Removes the images of every older release: only this one and the previous one stay on disk
+4. Runs the migrations, strict (the release must know every migration already applied). Each
+   migration waits at most 3 seconds for a lock (`lock_timeout`), so a migration stuck behind a
+   long query fails at once instead of stalling the site; one that did not get its lock, or that
+   Postgres cancelled to break a deadlock with a live query (`40P01`), is rolled back whole and run
+   again, up to 3 times, 10 seconds apart. **If this fails, nothing running has
+   been touched** and the old release keeps serving. Each migration is its own transaction, so the
+   ones before the failed one stay applied: `release.sh` writes `XP_MIGRATE_DB_AHEAD=1`. Start
+   single services with `--no-deps` (below), fix the cause and run the release again.
+5. Replaces `api` and waits until it is healthy (at most 90 seconds). Right then, before anything
+   else can fail, it runs the data fixes again for what the old `api` wrote during the deploy:
+   `deploy/sql/retag-bulk-entries.sql` (migration 0144's `UPDATE` once more: its bulk status
+   changes), `deploy/sql/confirm-meetings.sql` (0146's backfill once more: its bookings) and
+   `deploy/sql/b20-call-backs.sql` (0144's B20 move once more: the never-reached leads its
+   "Call back on…" made Call backs) and `deploy/sql/meeting-scheduled.sql` (0149's Meeting
+   scheduled clean-up once more: the leads it moved to Meeting scheduled or booked). A failure
+   only warns, with the command to run by hand. Then `web`, the workers, `render` and the
+   watchdog, each after the previous is healthy. Postgres is not restarted.
+6. **Caddy:** its Caddyfile is a single-file mount, so after the new code is checked out a running
+   Caddy still has
+   the old file (and `caddy reload` inside it reloads the old one). `release.sh` compares the file
+   Caddy runs (`xp exec -T caddy cat /etc/caddy/Caddyfile`) with `deploy/Caddyfile`; when they
+   differ it recreates Caddy (`up -d --no-deps --force-recreate caddy`: the site is away for a
+   second or two), and fails if Caddy still runs the old file afterwards. An unchanged Caddyfile
+   leaves Caddy alone.
+7. Checks `https://<APP_HOST>/api/health/ready` through Caddy.
+8. Appends `action=release` to `deploy/releases.log` (an `action=release-started` line was
+   written just before the migration) and sets `XP_IMAGE_TAG=<tag>` and `XP_MIGRATE_DB_AHEAD=0` in
+   `deploy/.env`.
+9. Removes the images of every older release: only this one and the previous one stay on disk
    (the database image is never touched; a rollback to an older tag pulls it again).
+10. Prints the two owner steps of every release: save `deploy/.env` again in the team password
+    manager, and run `ghcr-cleanup` with `live_tag=<tag>` (`deploy/backup/README.md`, "Server
+    lost").
 
-If anything fails after the migration, it prints the rollback command. `rollback.sh [<tag>]` goes
+If anything fails once the migration has started, it writes `XP_MIGRATE_DB_AHEAD=1`; after the
+migration it also prints the rollback command (the database is then ahead of the release
+`deploy/.env` names). `rollback.sh [<tag>]` goes
 back to the previous tag (or the one you name) the same way, without migrating: the old images
 run on the new schema because migrations follow expand then contract
 (`deploy/backup/README.md` section 5). The exception, a release with a *contract* migration, is
 marked by `release.sh <tag> --contract`; `rollback.sh` refuses to go back past it (even when that
 release failed after migrating) and points to a point-in-time restore
-(`restore.sh --pitr "<time before the release>"`). Format and rules of `deploy/releases.log`:
+(`restore.sh --pitr "<time before the release>"`). At its end `rollback.sh` runs the data
+fixes of step 5 again (the older `api` writes without them); a failure only warns. The older `api`
+keeps writing without them while it serves: the next release runs them again. Format and rules of `deploy/releases.log`:
 `deploy/backup/README.md` section 3. Release notes say when a release is a
 contract release; it should be rare and always follows a release that stopped using the old shape.
+
+**After a rollback: the database is ahead of the release.** `rollback.sh` and `restore.sh` write
+`XP_MIGRATE_DB_AHEAD=1` in `deploy/.env`; compose hands it to the one-shot `migrate`, whose
+release then accepts migrations it does not know (it still applies any it knows and the database
+lacks). That matters because `xp up -d <service>` (and `restore.sh`) runs `migrate` first for every
+service that waits for it (`api`, `notifier`, the workers): with a strict `migrate` the old release
+refuses the newer database ("migration ... was previously applied but is missing") and the
+service does not start. **A release from before 24 Dec 2026 does not know the switch.** After a
+rollback to one, start single services with `--no-deps`, which skips `migrate`:
+
+```sh
+xp up -d --no-deps api            # never a plain `xp up -d api` while an older release runs
+```
+
+The next `release.sh` runs strict again and writes `XP_MIGRATE_DB_AHEAD=0`.
+
+**Backing out a Caddyfile change: the Caddyfile FIRST, then `rollback.sh`.** `rollback.sh` puts
+the old images back, but the Caddyfile comes from the checkout, which is still the new release's:
+a rollback keeps (or recreates Caddy with) the new file, and its own check through Caddy then
+fails with the old images already running, so it stops half-way (nothing recorded, `deploy/.env`
+still names the new release). When the new Caddyfile is the fault (it passed `caddy validate`,
+but the site misbehaves through Caddy, or Caddy does not stay up), in this order:
+
+```sh
+git checkout <previous sha> -- deploy/Caddyfile
+xp up -d --no-deps --force-recreate caddy        # a second or two away
+xp exec -T caddy cat /etc/caddy/Caddyfile | diff - deploy/Caddyfile && echo same
+deploy/rollback.sh <previous sha>                 # only now, if the images go back too
+```
+
+**Backing out the Caddyfile brings back the logging of query strings** when the previous file is
+one from before the 23 Dec fix (or round 2's filter of Caddy's own log): lead searches, callers'
+numbers and webhook keys are written to Caddy's log again from that moment. Roll forward soon,
+recreate Caddy with the fixed file (`xp up -d --no-deps --force-recreate caddy`), then repeat
+step 6 of "Release of the audit rounds" below to clear the lines written meanwhile.
+
+**A rollback is done only when it prints `rollback to <tag> done`.** One that stops before that
+(a check through Caddy, a service that does not come up) has replaced some services and recorded
+nothing: fix the cause, then run the same `deploy/rollback.sh <tag>` again until it prints that
+line. Run no other `xp up` in between (`deploy/.env` still names the release you left; after a
+failed release that is the last good release, never the failed one, which the message names apart).
+
+Before the next release, restore the checkout's own file (`git checkout HEAD -- deploy/Caddyfile`;
+`git status` shows nothing changed), or that release's `git checkout <sha>` stops on the edit.
+
+**Migrations already on `main`.** 0137, 0138 and 0139 are on `origin/main`, so they may be
+applied on a server: they are never edited. A fix to them is a new migration.
 
 **The one-company clean-up (migration 0113, a contract release).** 0097 (released 17 Dec 2026,
 df97f8d) moved `app.client_companies` and `app.sales_companies` into `app.companies` and
@@ -480,7 +563,7 @@ None of these block the build; all block launch.
   command-line tool (`deploy/backup/README.md` section 1, steps 1 to 3).
 - **Offline copy:** monthly, download the newest dump to an encrypted disk kept offline
   (`deploy/backup/README.md` section 1, step 8).
-- **Server's repository access:** a read-only deploy key for the server (section 3).
+- **Server's repository access:** none needed since the repository is public (D10, section 3).
 - **GitHub plan:** branch protection (requiring the `ci` check before merging to `main`) on a
   **private** repository needs GitHub Pro (personal account) or Team (organisation); on the Free
   plan the setting is not available. GHCR storage for private packages counts against the plan's
@@ -515,6 +598,319 @@ you did not expect it, someone may be guessing codes for that person.
 
 The correction guide for decisions recorded by mistake is in the portal at
 `/help/correcting-recorded-decisions` (Admins, and people who record decisions for clients).
+
+## Access logs: after the 23 Dec fix
+
+**For the server operator, once, after the first release that carries the audit fix A12.** Until
+then Caddy's access log kept most query strings and both logs kept Apollo's webhook path, so the
+Docker log files on the server may still hold the Exotel webhook key (`EXOTEL_VOIP_WEBHOOK_KEY`),
+callers' numbers, lead searches, Meta's verify token and Apollo webhook tokens. The release
+replaces `api` (its old container, and the old API log with it, is removed). Until 24 Dec
+Caddy was not replaced by a release, and it reads the Caddyfile only when it starts; since the
+release of the audit rounds (2 to 7) `release.sh` recreates it whenever its Caddyfile changed, so
+step 1 is done by the release itself (check it as step 1 says).
+
+1. **Load the new Caddyfile.** The file is mounted on its own, so a running Caddy still sees the
+   old one: recreate the container (the site is away for a second or two; do it in a quiet
+   minute). This also removes the old Caddy container and its log files.
+
+   ```bash
+   cd /opt/xperienz && git log -1 --format=%h -- deploy/Caddyfile   # the checkout has the fix
+   xp up -d --force-recreate caddy
+   xp ps caddy                                                       # running
+   curl -fsS https://<APP_HOST>/api/health/ready
+   ```
+
+2. **Check that no query string is logged any more** (open a lead search in the portal first):
+
+   ```bash
+   xp logs --since 5m caddy | grep -o '"uri":"[^"]*"' | grep -F '?'                 # nothing
+   xp logs --since 5m caddy | grep -o '"Referer":\["[^"]*"' | grep -F '?'           # nothing
+   ```
+
+3. **Rotate the Exotel webhook key**, if one was ever set (calling is not in use since 23 Dec;
+   do it before calling is switched on in any case, because older log copies held the key):
+   - make a new one: `openssl rand -hex 32`;
+   - put it in `deploy/.env` as `EXOTEL_VOIP_WEBHOOK_KEY`, then `xp up -d api` (the API reads it
+     at start);
+   - in Exotel's dashboard, change `key=` in both callback addresses,
+     `https://<APP_HOST>/api/hooks/calls/exotel?key=<new>` and
+     `https://<APP_HOST>/api/hooks/calls/exotel/route?key=<new>`. Calls between the two steps are
+     refused (the old key no longer matches).
+
+   `WHATSAPP_WEBHOOK_VERIFY_TOKEN` (Meta's `hub.verify_token`) only proves the webhook when it is
+   subscribed; change it only if you want to (then verify the webhook again in Meta). Apollo's
+   tokens are one per fetch and expire with it: nothing to rotate.
+
+4. **Clear what is left of the old logs.** Steps 1 and the release removed the old containers'
+   log files. Make sure no older copy is left on the server:
+
+   As the deploy user (the `docker` group is enough; `xp` has no `sudo`):
+
+   ```bash
+   for c in $(docker ps -aq); do docker logs "$c" 2>&1 | grep -qE '"uri":"[^"]*[?]|"Referer":\["[^"]*[?]|[?&]key=|CallFrom=|apollo/numbers/[A-Za-z0-9]' && docker inspect -f '{{.Name}}' "$c"; done
+   ```
+
+   It should print nothing (an error it prints is a check that did not run). A name it prints is a
+   container whose log still holds such a line: recreate that service
+   (`xp up -d --no-deps --force-recreate <service>`), which removes its log files. Delete any copy
+   of `docker compose logs` output someone saved (a support ticket, a file in a home directory).
+   Database dumps never held these logs.
+
+Record the date in the launch checklist's notes when done.
+
+## Release of the audit rounds (2 to 7, migrations 0140 to 0151): the operator's steps
+
+(Planned for 25 Dec and first written then; other pages still call it "Release of 25 Dec".
+Round 7 of the audit changed the same migrations in place before any release and added 0149.)
+
+**Test or staging databases first.** Migrations 0140 to 0149 were edited in place during the
+review rounds (they were never released). Production never ran any of them, so it is safe. A test
+or staging database that ran an earlier build of the audit-rounds branch is not: sqlx refuses it
+(`migration ... was previously applied but has been modified`), and 0148 renamed a column since.
+Rebuild such a database from scratch (or from a fresh copy of production) before trying this
+release on it, and check the test server before using it for that.
+
+For the server operator, once, for the first release that carries rounds 2 to 7 of the 23 Dec
+audit (migrations 0140 to 0149; Caddy's own log filtered, the Caddyfile check and reload, the
+migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag, the data fixes run
+right after the new api). In this order.
+
+**What the migrations lock or rewrite** (each waits at most 3 seconds for a lock, step 3):
+- 0141 and 0144 rewrite rows of `app.sales_timeline` and `app.sales_people` (0144 also
+  `app.sales_statuses`); 0141 adds a column to `app.sales_calls`. Two of 0144's moves change what
+  the sales team sees:
+  - **B20:** never-reached leads that the old "Call back on…" made Call backs go back to **No
+    response**, keeping their day, with their tries recounted and one history entry each (marked
+    `rule` `b9_backfill`). A lead with no day gets a retry at once, so it is on its rep's Today.
+  - **Closed leads' tries go back to 0** (a lead an earlier status change closed with its tries).
+    Nobody sees tries on a closed lead; reopened later, it starts again from 0.
+- 0142 locks `app.users`, `app.companies`, `app.versions`, `app.version_items`, `app.files` and
+  `app.notifications` (row rules and a new column with its check).
+- 0145 locks `app.projects` (a new trigger) and `app.project_members` (a new row rule); it
+  rewrites no rows.
+- 0146 adds a column to `app.sales_meetings` and fills it.
+- 0147 locks `app.sales_google_connections` and `app.sales_email_messages` (a new column, an index).
+- 0148 locks `app.sales_people` (a new column).
+- 0151 locks `app.sales_lists` (a new column, `archived_at`); it rewrites no rows.
+- 0140 and 0143 only add or replace functions.
+- 0149 changes data only: it rewrites `meeting_at` and the next action (`follow_up_on` and its
+  time) of open Meeting scheduled leads in `app.sales_people` and adds one `app.sales_timeline`
+  entry for each change. It never writes `app.sales_meetings` and never calls Google.
+
+A long query or an idle transaction on one of these tables (a report, a `psql` left open) is what
+makes a migration wait.
+
+1. **Before:** CI is green on the merge sha on `main`, **the `publish` job included** (without
+   it there are no images to pull), and the lint job's step "Caddy, for real
+   (scripts/check-caddy.ps1)". Pick a quiet minute: Caddy is recreated once (a second or two
+   away). Ask the sales team to make **no bulk status changes** until the release says done, and
+   tell them: **some Call backs become No response** at the release (B20: the leads nobody ever
+   reached that the old "Call back on…" made Call backs). They keep their day; one with no day is
+   on Today at once.
+
+   **Check the point-in-time backup is healthy.** It is the only way to undo 0144's data moves
+   (B20, the closed leads' tries, the reshuffled leads given back): a rollback does not undo them
+   (step 3). As the deploy user:
+
+   ```bash
+   deploy/backup/basebackup.sh --list | tail -n 2     # the newest base backup is from last night
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select last_archived_time, last_failed_time, failed_count from pg_stat_archiver"
+   ```
+
+   The last archived time is minutes old, and newer than the last failed time. If either check
+   fails, fix the backups first (`deploy/backup/README.md`, "Watching the archive") and release
+   another day.
+2. **Get the code of the release**, then list, before anything migrates, the reshuffled leads
+   the new rep has worked since the move (read-only; ids only, never names), and keep the list:
+
+   ```bash
+   cd /opt/xperienz && git fetch origin && git checkout <sha>
+   grep -c 'format filter' deploy/Caddyfile        # 2: Caddy's own log and the access log
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql >~/worked-before.txt
+   tail -n 1 ~/worked-before.txt                   # "N worked reshuffled leads; 0 moved back though worked (must be 0)"
+   ```
+
+   0144 must leave these leads with the same rep (step 3 lists them again).
+
+   Then the status Not contactable (read-only):
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select lane from app.sales_statuses where code = 'NC'"
+   ```
+
+   Write it down. `closed` is the owner's rule. `working` (or any open lane) means NC leads are
+   still on Today, counting tries and parking; 0144 closes the status and its leads, so after the
+   release the same query must print `closed`.
+
+   Then the leads B20 will move back to No response, and the closed leads that still have tries
+   (read-only; ids only, never names), and keep both:
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - >~/b20-before.txt <<'SQL'
+   select p.id
+   from app.sales_people p
+   cross join lateral (
+       select x.kind, x.at, x.data from app.sales_timeline x
+       where x.person_id = p.id and x.kind in ('status', 'call')
+         and x.data ->> 'from' is distinct from x.data ->> 'to'
+       order by x.at desc, x.id desc limit 1) t
+   where p.status = 'CB' and p.lane <> 'closed'
+     and t.kind = 'call' and t.data ->> 'connected' = 'false'
+     and t.data ->> 'from' in ('UNKNOWN', 'FU', 'NR', 'NC', 'NNF') and t.data ->> 'to' = 'CB'
+     and not exists (select 1 from app.sales_calls a
+                     where a.person_id = p.id and a.result = 'answered' and a.started_at > t.at)
+     and not exists (select 1 from app.sales_timeline x
+                     where x.person_id = p.id and x.kind = 'call' and x.at > t.at
+                       and x.data ->> 'connected' = 'true')
+     and p.needs_whatsapp_at is null and p.needs_email_at is null
+     and not exists (select 1 from app.sales_wa_messages w
+                     where w.person_id = p.id and w.direction = 'in' and w.at > t.at)
+     and not exists (select 1 from app.sales_timeline x
+                     where x.person_id = p.id and x.kind = 'email' and x.at > t.at
+                       and x.data ->> 'direction' = 'in'
+                       and coalesce(x.data ->> 'auto_reply', 'false') <> 'true')
+   order by p.id;
+   SQL
+   wc -l <~/b20-before.txt                         # B20's leads: write the number down
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people where lane = 'closed' and tries <> 0"
+   # B22 (0149): Meeting scheduled leads whose time differs from their booked meeting; write it down
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p join lateral (select m.at from app.sales_meetings m where m.person_id = p.id and m.state = 'booked' and m.confirmed_at is not null and m.at > now() order by m.at, m.id limit 1) b on true where p.lane = 'meeting' and p.meeting_at is distinct from b.at"
+   # B22 (0149), for information: Meeting scheduled leads whose next action is due before the meeting
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p where p.lane = 'meeting' and p.meeting_at > now() and p.follow_up_on <= (now() at time zone coalesce((select z.name from pg_timezone_names z where z.name = p.time_zone), 'Asia/Kolkata'))::date"
+   ```
+3. **Release:** `deploy/release.sh <sha>` (no `--contract`: these migrations only add).
+   Expect, in its output: `checking deploy/Caddyfile with the pinned Caddy image` before the dump,
+   and `deploy/Caddyfile changed: recreating Caddy so it reads the new file` near the end. A line
+   `a migration waited too long for a lock ... trying again` is fine: each migration waits at
+   most 3 seconds (0145 needs a lock on `app.projects`, so a long open query or an idle
+   transaction can cost it a try; the list above says which tables each one locks). Three lock
+   failures in one release (on the same migration or on different ones) stop it before anything was replaced,
+   with the earlier migrations applied (start single services with `--no-deps` until a release
+   succeeds): find the long query
+   (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
+   and run the release again. Postgres breaking a deadlock with a live query counts as one of
+   these tries too. Right after the api line it prints `N bulk status entries tagged`, the
+   meetings line of `confirm-meetings.sql`, the line of `b20-call-backs.sql` and the line of
+   `meeting-scheduled.sql`; if it prints a `WARNING:` line for any of them instead, run the
+   command it shows.
+
+   **If you run it again after it stopped** (any failure once the migration started), its dump
+   step says `the last release did not finish: this dump keeps every older one`: no local dump is
+   pruned, so the one taken before the first try (before any data moved) stays in
+   `deploy/backup/local/`. Do not delete it by hand before the next morning's check (step 10).
+
+   **If it prints `FAILED` after the migration** (the api is not healthy, a service does not come
+   up, a check through Caddy fails): run the `deploy/rollback.sh <previous>` command it prints, or
+   fix the cause and run the release again. **Run no other `xp up` command in between:**
+   `deploy/.env` still names the previous release until one succeeds, so `xp up` would start the
+   old image for that service. What stays after a rollback: 0144's data moves (the reshuffled
+   leads it gave back, the leads it closed, **B20's leads moved back to No response, and the
+   closed leads' tries set to 0**) and every other migration. **A rollback undoes none of them;
+   only a point-in-time restore to before the release does** (`restore.sh --pitr`, losing
+   everything written since). The data fixes ran as soon as the new api was healthy, and
+   `rollback.sh` runs them again (a data fix whose migration never ran says `skipped` and
+   changes nothing). If the fault is the new Caddyfile, back the
+   Caddyfile out **first**, then run `rollback.sh` (section 5, "Backing out a Caddyfile change").
+   A rollback is done only when it prints `rollback to <previous> done`; one that stops before
+   that must be run again until it does.
+
+   **Once it says done, list the leads of step 2 again, right away:**
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA -f - <deploy/sql/reshuffled-and-worked.sql >~/worked-after.txt
+   grep '^PROBLEM' ~/worked-after.txt; tail -n 1 ~/worked-after.txt
+   diff ~/worked-before.txt ~/worked-after.txt     # for information only
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select lane from app.sales_statuses where code = 'NC'"
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select person_id from app.sales_timeline where data ->> 'rule' = 'b9_backfill' order by person_id" >~/b20-after.txt
+   wc -l <~/b20-after.txt                          # about the number of step 2
+   diff ~/b20-before.txt ~/b20-after.txt           # see below
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people where lane = 'closed' and tries <> 0"   # 0
+   ```
+
+   **B20:** each lead of `b20-before.txt` now has one `b9_backfill` entry and is at No response.
+   A line `< <id>` (listed before, not moved) is a lead a rep reached, moved on or closed in the
+   minutes between: no fault. A line `> <id>` (moved, not listed before) is a lead the old api
+   made a Call back during the release, which the data fix then moved: no fault while there are
+   a few. Dozens of `>` lines, or a count far above step 2's, are a fault: stop and tell the
+   owner, with the ids. The closed leads' count is 0.
+
+   **B22 (0149, the Meeting scheduled clean-up):** run step 2's first B22 count again: it is now 0.
+   The release's line from `deploy/sql/meeting-scheduled.sql` (it runs the same body after the
+   api roll, for what the old api wrote meanwhile) ends with `0 meeting times…, 0 next actions…,
+   N night-time…`: nothing was left to fix. The N night-time leads are Meeting scheduled leads with
+   no booked meeting and a meeting time before 07:00 on the lead's clock (probably an AM/PM slip);
+   nothing changed for them. List them (ids only) with the query in 0149's header and send each
+   rep their ids to check by hand. What 0149 changed:
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select data ->> 'rule', count(*) from app.sales_timeline where data ->> 'rule' in ('meeting_time_from_booking', 'ms_next_action') group by 1"
+   ```
+
+   0149 changes data only, so the old release keeps working on it. **A rollback does not undo it**
+   (only a point-in-time restore does); each history entry keeps the old value (`from`,
+   `was_follow_up_on`). After a rollback the SQL file skips itself if 0149 never ran.
+
+   0144 gives back only the reshuffled leads the new rep has not worked, and clears their mark;
+   the worked ones keep it. **Only a `PROBLEM moved back though worked: <lead id> from <rep id>`
+   line is a fault** (0144 moved back, with a `moved_back` owner change, a lead that rep had
+   worked): stop and tell the owner, with the ids. The last line's second number is then not 0.
+   A lead that is only missing from the second list is no fault: a rep closed it or moved it on,
+   or the manager reassigned it, in the minutes between. The NC query prints `closed`.
+4. **Check Caddy runs the new file and sends the right headers:**
+
+   ```bash
+   xp exec -T caddy cat /etc/caddy/Caddyfile | diff - deploy/Caddyfile && echo same     # same
+   curl -sI https://<APP_HOST>/sign-in | grep -iE '^(server|via):'                       # nothing
+   curl -sI https://<APP_HOST>/sign-in | grep -i '^strict-transport-security'            # one line
+   ```
+
+5. **Check `deploy/.env`:** `grep -E '^XP_(IMAGE_TAG|MIGRATE_DB_AHEAD)=' deploy/.env` shows the
+   sha and `XP_MIGRATE_DB_AHEAD=0`.
+6. **Check the old logs hold no query string or Apollo token.** The recreated Caddy and api
+   started new logs; the old containers' files went with them. As the deploy user (the `docker`
+   group is enough; `xp` has no `sudo`):
+
+   ```bash
+   for c in $(docker ps -aq); do docker logs "$c" 2>&1 | grep -qE '"uri":"[^"]*[?]|"Referer":\["[^"]*[?]|[?&]key=|CallFrom=|apollo/numbers/[A-Za-z0-9]' && docker inspect -f '{{.Name}}' "$c"; done
+   ```
+
+   It should print nothing (an error it prints is a check that did not run). For a name it prints,
+   recreate that service (`xp up -d --no-deps --force-recreate <service>`). Then the 24-hour
+   check: `xp logs --since 24h caddy | grep -c '"uri":"[^"]*?'` stays 0 (also after a release,
+   when Caddy answers 502 for a moment).
+7. **Subscribe the Meta app to `user_preferences`** (B14: a person who stops marketing messages
+   in WhatsApp's own settings is opted out of WhatsApp; the portal handles the field from this
+   release on, but Meta sends it only to an app subscribed to it). Meta App Dashboard > the app >
+   WhatsApp > Configuration > Webhook fields: subscribe **`user_preferences`**, and keep
+   **`messages`** subscribed. Then press **Test** next to `user_preferences`: Meta sends a sample
+   event, and the request must be answered 200 (a 403 means `WHATSAPP_APP_SECRET` is not this
+   app's secret):
+
+   ```bash
+   xp logs --since 5m caddy | grep -F '"uri":"/api/hooks/whatsapp"' | grep -o '"status":[0-9]*'   # "status":200
+   ```
+
+   Meta says this field is "gradually being rolled out": if the app does not list
+   `user_preferences` yet, tell the owner, and look again later. Until it is there, error 131050
+   on a send still opts a lead out (B18).
+8. **Rotate the Exotel webhook key** if one was ever set (step 3 of the section above); with
+   calling off since 23 Dec this can wait until calling is switched on, but not past it.
+9. **(owner) Save `deploy/.env` again** in the team password manager (it now holds
+   `XP_IMAGE_TAG=<sha>` and `XP_MIGRATE_DB_AHEAD`), and **(owner) mark the release `:live`:**
+   GitHub > Actions > ghcr-cleanup > Run workflow, `live_tag=<sha>` (`dry_run` may stay on: the tag
+   moves anyway, nothing is deleted). Check its log says `:live is now :<sha>` for
+   `xperienz-api`, `-web`, `-worker` and `-render`. The tag needs the same package access the
+   clean-up has (each package grants this repository Admin, section 7). From now on: both after
+   every release (`release.sh` prints them).
+10. **Next morning:** check that the nightly dump ran. The System page's newest dump is the
+   nightly upload (02:45 IST), not the
+   pre-release dump: since this release a `--local-only` dump is no longer counted as a backup,
+   so a broken bucket upload can no longer hide behind releases. If "No good backup in 26 hours"
+   fires, the nightly upload is what is broken (`docs/operations/alerts.md`, "Backups").
+
+After a rollback from now on: `xp up -d --no-deps <service>` for single services while a release
+from before this one runs (section 5, "After a rollback").
 
 ## Rehearsal (what was run locally, and what was not)
 

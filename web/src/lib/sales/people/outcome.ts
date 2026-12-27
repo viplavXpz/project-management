@@ -46,6 +46,24 @@ export function escapeAction(s: { pending: boolean; dirty: boolean }): 'ignore' 
 	return s.pending || s.dirty ? 'ignore' : 'close';
 }
 
+/** Close (the X, the phone sheet's Close) never throws away an outcome either (audit 23 Dec): where
+ *  Escape would be ignored, it asks "Close without saving?" first; an empty form just closes. */
+export function closeAction(s: { pending: boolean; dirty: boolean }): 'ask' | 'close' {
+	return escapeAction(s) === 'ignore' ? 'ask' : 'close';
+}
+
+/** Where the focus is when Enter is pressed in the form: on the chosen status's button, on
+ *  another status's button, on any other control, or elsewhere in the form (its heading, a gap). */
+export type EnterFocus = 'chosen' | 'status' | 'control' | 'form';
+
+/** Does a plain Enter save (`ready`: a status is chosen, or "Later today")? Only on the chosen
+ *  status or the form itself. On a status that is not chosen Enter presses that button, choosing
+ *  it, and never saves the one chosen before (audit 23 Dec: with "Call back" chosen, Tab to "Not
+ *  interested" and Enter saved "Call back"). Ctrl+Enter saves anywhere ([`outcomeKey`]). */
+export function enterSaves(focus: EnterFocus, ready: boolean): boolean {
+	return ready && (focus === 'chosen' || focus === 'form');
+}
+
 /** The key shown as a small hint beside each of `count` quick statuses. */
 export function statusKeys(count: number): string[] {
 	return Array.from({ length: Math.min(count, NUMBERED) }, (_, i) => String(i + 1));
@@ -69,12 +87,20 @@ export function followChips(today: string): FollowChip[] {
 	];
 }
 
+/** A status logged by hand (`POST /api/sales/people/{id}/status`), as the outcome form sends it:
+ *  `later_today` asks the server for the call-back's day and time (the studio's gap and hours and
+ *  the rep's working days: round 3, sdr #5; the browser's clock and zone play no part), and
+ *  `log_outcome` says it is Log outcome, the rep's call from their phone (B11, the owner, 25 Dec:
+ *  an answered status kept answers the lead's waiting reply). */
+export type ManualStatus = SetStatusBody & { later_today?: boolean; log_outcome?: boolean };
+
 export type SavePlan =
 	| { kind: 'wrapup'; body: Record<string, unknown> }
-	| { kind: 'manual'; status: SetStatusBody | null; note: string };
+	| { kind: 'manual'; status: ManualStatus | null; note: string };
 
 /** What Save and next sends. After a call it is the wrap-up of that call. Logged by hand (no call)
- *  it sets the status and adds the remark as a note; "Later today" is then a call-back today. */
+ *  it sets the status and adds the remark as a note; "Later today" is then a call-back whose time
+ *  the server sets ([`ManualStatus`]). */
 export function savePlan(i: {
 	pending: Pick<PendingWrapUp, 'callId' | 'source' | 'key'> | null;
 	form: 'no_answer' | 'connected';
@@ -87,8 +113,9 @@ export function savePlan(i: {
 		if (i.later) return { kind: 'wrapup', body: laterTodayBody(i.pending, i.remark) };
 		return { kind: 'wrapup', body: bodyFor(i.pending, i.form, { status: i.status, remark: i.remark }, null) };
 	}
-	const status = i.later ? { code: 'CB', follow_up_on: i.today } : i.status;
-	return { kind: 'manual', status, note: i.remark.trim() };
+	const note = i.remark.trim();
+	if (i.later) return { kind: 'manual', status: { code: 'CB', later_today: true, log_outcome: true }, note };
+	return { kind: 'manual', status: i.status ? { ...i.status, log_outcome: true } : null, note };
 }
 
 /** Save and next is off while a save runs, and until something is chosen (except for an
@@ -158,6 +185,25 @@ export function saveLabel(i: { editing: boolean; queued: boolean }): string {
 export function bookedPick(bookedAt: string | null, def: { lane: string }): string | null {
 	if (!bookedAt || def.lane === 'meeting') return null;
 	return 'A meeting is booked on the calendar, so the status stays a meeting status. To change it, cancel the meeting on the lead page first.';
+}
+
+/** "Tue 12 Jan": the day of `at` on `zone`'s clock. */
+function meetingDay(at: string, zone: string): string {
+	try {
+		return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone }).format(new Date(at)).replace(',', '');
+	} catch {
+		return '';
+	}
+}
+
+/** A meeting already booked on the calendar (the lead's `meeting_id`, at `meetingAt`) keeps the
+ *  lead at a meeting status too: a non-meeting status would leave the client's invitation live
+ *  (round 7, 1.6). The rep cancels it on the meeting line first, which tells the client. Null when
+ *  the pick is fine. */
+export function meetingBookedPick(meetingId: string | null | undefined, meetingAt: string | null | undefined, def: { lane: string }, zone = 'Asia/Kolkata'): string | null {
+	if (!meetingId || def.lane === 'meeting') return null;
+	const day = meetingAt ? meetingDay(meetingAt, zone) : '';
+	return `A meeting is booked${day ? ` for ${day}` : ''}. Cancel it on the meeting line first (the client is told).`;
 }
 
 /** The "Also" row's Book meeting: not while a meeting status waits for its own Book meeting,

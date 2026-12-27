@@ -634,3 +634,55 @@ async fn csv_refuses_cross_site(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(audit_rows(&w).await.len(), 1);
 }
+
+/// Round 4, 9.5: the three sales CSV exports audit every download, so a link on another site
+/// must not start one with the manager's cookie. The same guard as the history CSV.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sales_csv_refuses_cross_site(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = db::sales::testing::world_in(&h.studio, &mut c, h.roles)
+        .await
+        .unwrap();
+    drop(c);
+    let lead = h.session_for(w.lead).await;
+    let exported = async || -> i64 {
+        sqlx::query_scalar(
+            "select count(*) from app.audit_events where action = 'sales.exported' and actor_user_id = $1",
+        )
+        .bind(w.lead.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    let get = |uri: &str, site: &str| {
+        axum::http::Request::get(uri)
+            .header(header::COOKIE, format!("xp_session={lead}"))
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let uris = [
+        "/api/sales/people/export",
+        "/api/sales/companies/export",
+        "/api/sales/numbers.csv?by=rep&from=2026-11-01&to=2026-12-31",
+    ];
+    for uri in uris {
+        for site in ["cross-site", "same-site"] {
+            let res = h.send(get(uri, site)).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{uri} {site}");
+            assert_eq!(
+                body_json(res).await,
+                json!({"error": "cross_site"}),
+                "{uri}"
+            );
+        }
+    }
+    assert_eq!(exported().await, 0);
+    // Same origin (the web's own download) still works, and is audited.
+    for uri in uris {
+        let res = h.send(get(uri, "same-origin")).await;
+        assert_eq!(res.status(), StatusCode::OK, "{uri}");
+    }
+    assert_eq!(exported().await, 3);
+}

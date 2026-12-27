@@ -1,8 +1,8 @@
 name: ghcr-cleanup
 # Plan 8 fix round (P-5): keeps the container registry inside the GitHub plan's package storage.
 # For each image xperienz-{api,web,worker,render,postgres} it keeps the newest KEEP versions that
-# carry a tag (each published commit is one version tagged :<sha>) plus the version tagged :main,
-# and deletes the older tagged versions. Untagged versions (the per-platform manifest and the
+# carry a tag (each published commit is one version tagged :<sha>) plus the versions tagged :main
+# and :live, and deletes the older tagged versions. Untagged versions (the per-platform manifest and the
 # build attestation that belong to a tagged image) are deleted only when they are more than an
 # hour older than the oldest version kept, so a kept image never loses a part.
 #
@@ -10,6 +10,12 @@ name: ghcr-cleanup
 # rolling back to a deleted tag is not possible (images are never built on the server), so keep
 # KEEP above the number of releases you might roll back across. The server itself keeps only the
 # running release and the last different one on disk (`release.sh`); an older tag is pulled again.
+#
+# :live (audit of 23 Dec, round 2, 6.6) is the release the server runs, so a lost server can always
+# pull it again, however many releases later: after each release, run this by hand with
+# live_tag=<the sha released> (release.sh prints the reminder). That run moves :live to that sha's
+# images (xperienz-api, -web, -worker, -render) before it prunes; dry_run does not stop the move,
+# which deletes nothing.
 #
 # Runs weekly; run it by hand with dry_run=true first (prints what it would delete). The
 # GITHUB_TOKEN can delete only if each package grants this repository the Admin role
@@ -28,6 +34,10 @@ on:
         description: "Only print what would be deleted"
         type: boolean
         default: true
+      live_tag:
+        description: "The release the server runs now (the sha given to release.sh): tagged :live and always kept"
+        required: false
+        default: ""
 
 concurrency:
   group: ghcr-cleanup
@@ -47,7 +57,25 @@ jobs:
       OWNER: ${{ github.repository_owner }}
       KEEP: ${{ inputs.keep || '15' }}
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+      LIVE_TAG: ${{ inputs.live_tag || '' }}
+      REGISTRY: ${{ vars.REGISTRY }}
+      ACTOR: ${{ github.actor }}
     steps:
+      - name: Tag the release that runs as :live
+        if: ${{ inputs.live_tag != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$LIVE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ || "$LIVE_TAG" == live || "$LIVE_TAG" == main ]]; then
+            echo "live_tag must be the image tag given to release.sh (a commit sha)" >&2
+            exit 1
+          fi
+          printf '%s' "$GH_TOKEN" | docker login "${REGISTRY%%/*}" -u "$ACTOR" --password-stdin
+          for pkg in xperienz-api xperienz-web xperienz-worker xperienz-render; do
+            # The same manifest gets a second tag: no new version, nothing is copied.
+            docker buildx imagetools create -t "$REGISTRY/$pkg:live" "$REGISTRY/$pkg:$LIVE_TAG"
+            echo "$pkg: :live is now :$LIVE_TAG"
+          done
       - name: Prune old image versions
         shell: bash
         run: |
@@ -66,13 +94,14 @@ jobs:
               echo "$pkg: not found or not readable (skipped)"
               continue
             fi
-            # Ids to delete: tagged versions beyond the newest $KEEP (never :main), then untagged
-            # versions created more than an hour before the oldest kept version.
+            # Ids to delete: tagged versions beyond the newest $KEEP (never :main or :live), then
+            # untagged versions created more than an hour before the oldest kept version.
             jq -rs --argjson keep "$KEEP" '
+              def pinned: (.metadata.container.tags | index("main") or index("live"));
               (map(select((.metadata.container.tags | length) > 0)) | sort_by(.created_at) | reverse) as $tagged
-              | ($tagged[:$keep] + map(select(.metadata.container.tags | index("main")))) as $kept
+              | ($tagged[:$keep] + map(select(pinned))) as $kept
               | ($kept | map(.created_at | fromdateiso8601) | min) as $oldest
-              | ($tagged[$keep:] | map(select((.metadata.container.tags | index("main")) | not)))
+              | ($tagged[$keep:] | map(select(pinned | not)))
                 + map(select((.metadata.container.tags | length) == 0
                              and $oldest != null
                              and (.created_at | fromdateiso8601) < ($oldest - 3600)))

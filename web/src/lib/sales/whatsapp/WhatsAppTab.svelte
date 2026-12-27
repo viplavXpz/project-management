@@ -101,7 +101,15 @@
 		}
 	}
 
-	const retry = (m: WaMessage) => void (m.template ? post({ template: m.template }) : post({ text: m.body }));
+	// Retry waits for its send, so its row stays grey meanwhile and a double press sends once
+	// (round 7, 4.5). A refusal is said under the row retried, as on the lead page (4.6).
+	async function retry(m: WaMessage): Promise<string> {
+		const ok = await (m.template ? post({ template: m.template }) : post({ text: m.body }));
+		if (ok) return '';
+		const why = problem || 'WhatsApp did not take it. Try again later.';
+		problem = '';
+		return why;
+	}
 
 	onMount(() => {
 		void load();
@@ -129,9 +137,9 @@
 	{:else if phase === 'failed' || !thread}
 		<p class="muted pad" role="alert">We could not load the messages. <button type="button" class="btn text small" onclick={load}>Try again</button></p>
 	{:else}
-		<Thread messages={thread.messages} hasMore={more} {loadingMore} onolder={older} onretry={retry} />
+		<Thread messages={thread.messages} hasMore={more} {loadingMore} {sending} onolder={older} onretry={retry} />
 		{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-		<Composer {thread} {sending} {sendingTemplate} {autofocus} onsend={(text) => post({ text })} ontemplate={(name) => void post({ template: name })} />
+		<Composer {thread} {sending} {sendingTemplate} {autofocus} onsend={(text) => post({ text })} ontemplate={(name) => post({ template: name })} />
 	{/if}
 </section>
 

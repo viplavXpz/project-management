@@ -67,6 +67,7 @@
 	import { leadBar } from '$lib/shell/lead-bar.svelte';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
+	import { shownMe } from '$lib/shell/shown-me.svelte';
 	import { settingsLabel } from '$lib/shell/words';
 	// The setup checklist's block (Part 3, Task F2): the sidebar's foot, More on a phone (R42).
 	import SetupBlock from '$lib/shell/SetupBlock.svelte';
@@ -77,6 +78,8 @@
 
 	// The page before this one, for the "← Back" link of detail pages.
 	trackBack();
+	// Who is shown, for the root error page: a failed move inside the app keeps this menu (UI audit 24 Dec, no. 25).
+	$effect.pre(() => shownMe.note(data.me));
 
 	const preview = $derived(!!data.me.preview_of);
 	// A client's person, and the review room for everyone: today's top bar (spec "Who keeps
@@ -582,15 +585,17 @@
 		}
 	}
 
-	/* The call card's room at the foot of the page (`--call-space`, written by the card), and the
-	   needs-email card's (`--needs-email-space`), so the last row's buttons can scroll clear of
-	   them. */
+	/* The call card's room at the foot of the page (`--call-space`, written by the card), the
+	   needs-email card's or pill's (`--needs-email-space`) and the "call not logged yet" banner's
+	   (`--wrapup-space`, round 4, ui no. 2: a phone page's last 90 px sat under it), so the last
+	   row's buttons and fields can scroll clear of them. Each is written on <html> only while its
+	   card shows. */
 	.content {
-		padding-bottom: calc(var(--space-8) + var(--call-space) + var(--needs-email-space, 0px));
+		padding-bottom: calc(var(--space-8) + var(--call-space) + var(--needs-email-space, 0px) + var(--wrapup-space, 0px));
 	}
 	@media (max-width: 767px) {
 		.content {
-			padding-bottom: calc(var(--space-7) + var(--call-space) + var(--needs-email-space, 0px));
+			padding-bottom: calc(var(--space-7) + var(--call-space) + var(--needs-email-space, 0px) + var(--wrapup-space, 0px));
 		}
 	}
 

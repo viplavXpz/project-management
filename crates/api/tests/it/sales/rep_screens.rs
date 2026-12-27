@@ -107,11 +107,11 @@ async fn the_lead_page_has_the_last_note_the_try_limit_the_status_by_name_and_th
     .unwrap();
     assert_eq!(get_person(&h, w.rep_a, p).await["tries_max"], 3);
 
-    // A booked meeting gives its id (to move or cancel it).
+    // A booked meeting (Google confirmed it) gives its id (to move or cancel it).
     let at = ist((2026, 12, 10), 15, 0);
     let m: uuid::Uuid = sqlx::query_scalar(
-        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, created_at) \
-         values ($1, $2, $3, $4, 30, now()) returning id",
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, created_at, \
+           confirmed_at) values ($1, $2, $3, $4, 30, now(), now()) returning id",
     )
     .bind(w.studio.as_uuid())
     .bind(p.as_uuid())

@@ -54,6 +54,15 @@ describe('audit labels', () => {
 		}
 	});
 
+	it('tells a guest let in from someone kept on as a guest (round 4, 7.3)', () => {
+		expect(actionLabel('project_member.guest_added', { user: 'u' })).toBe(
+			'Let a colleague in to work on passed on comments'
+		);
+		expect(actionLabel('project_member.guest_added', { user: 'u', reason: 'review_work_open' })).toBe(
+			'Kept on as a guest until their review work is done'
+		);
+	});
+
 	it('shows an unknown action as its raw key', () => {
 		expect(actionLabel('brand_new.thing')).toBe('brand_new.thing');
 		expect(hasLabel('brand_new.thing')).toBe(false);

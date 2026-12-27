@@ -609,11 +609,9 @@ fn step_result(line: Option<&CardLine>) -> Value {
     }
 }
 
+/// The role's rights as on the person's projects (`version.share` only where they lead one).
 fn caps_of(p: &Principal) -> CapSet {
-    p.studio_role
-        .as_ref()
-        .map(|r| r.caps.clone())
-        .unwrap_or_default()
+    domain::assistant::tools::offered_caps(p)
 }
 
 /// The person as the model is told: first name, role, rights.

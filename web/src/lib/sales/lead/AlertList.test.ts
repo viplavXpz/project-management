@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertHref, alertLabel, alertText, alertTone, alertKey } from './alerts';
+import { alertHref, alertLabel, alertLeads, alertMore, alertText, alertTone, alertKey } from './alerts';
 
 describe('the alert sentences', () => {
 	it('says how long fresh leads last', () => {
@@ -48,5 +48,33 @@ describe('the alert keys', () => {
 		const abroad = alertKey({ kind: 'fresh_leads_low', days_left: 0, left: 0, market: 'international' });
 		expect(india).not.toBe(abroad);
 		expect(alertKey({ kind: 'parked_waiting', count: 2 })).toBe('parked_waiting');
+	});
+});
+
+describe('qualified leads whose calls go unanswered (sdr #1, 23 Dec)', () => {
+	const anita = { person_id: 'p-1', name: 'Anita Rao', rep_id: 'r-1', rep_name: 'Ravi Rep' };
+	const rohan = { person_id: 'p-2', name: 'Rohan Shah', rep_id: null, rep_name: null };
+
+	it('tells the manager, and that the rep keeps them', () => {
+		expect(alertText({ kind: 'qualified_unanswered', count: 2, calls: 5, leads: [anita, rohan] })).toBe('2 qualified leads have had their last 5 calls unanswered. Their reps keep them.');
+		expect(alertText({ kind: 'qualified_unanswered', count: 1, calls: 5, leads: [anita] })).toBe('1 qualified lead has had its last 5 calls unanswered. Its rep keeps it.');
+		expect(alertHref({ kind: 'qualified_unanswered', count: 1, calls: 5, leads: [anita] })).toBeNull();
+		expect(alertTone({ kind: 'qualified_unanswered', count: 1, calls: 5, leads: [anita] })).toBe('quiet');
+	});
+
+	it('names each lead and whose it is, with a link to it (sdr #5)', () => {
+		const a = { kind: 'qualified_unanswered' as const, count: 2, calls: 5, leads: [anita, rohan] };
+		expect(alertLeads(a)).toEqual([
+			{ href: '/sales/people/p-1', text: 'Anita Rao (Ravi Rep)' },
+			{ href: '/sales/people/p-2', text: "Rohan Shah (nobody's)" }
+		]);
+		expect(alertMore(a)).toBe('');
+		// An owner who is no longer a rep (round 3, ux #8): not "nobody's".
+		const gone = { person_id: 'p-3', name: 'Mira Das', rep_id: 'r-9', rep_name: null };
+		expect(alertLeads({ ...a, leads: [gone] })).toEqual([{ href: '/sales/people/p-3', text: 'Mira Das (former rep)' }]);
+		// More than it names: the rest are counted.
+		expect(alertMore({ ...a, count: 7 })).toBe('and 5 more');
+		expect(alertLeads({ kind: 'parked_waiting', count: 2 })).toEqual([]);
+		expect(alertMore({ kind: 'parked_waiting', count: 2 })).toBe('');
 	});
 });

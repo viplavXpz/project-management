@@ -38,10 +38,13 @@ pub enum AlertKind {
     OpsTest,
     /// AI helper (migration 0081, appended): the studio passed 80% of the month's allowance.
     AssistantBudget,
+    /// Audit of 23 Dec, A14 (migration 0143, appended): a queue's oldest due item (a media or
+    /// sales job, a notification) has waited too long.
+    QueueStuck,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 17] = [
+    pub const ALL: [AlertKind; 18] = [
         AlertKind::SiteDown,
         AlertKind::DiskFull,
         AlertKind::BackupFailed,
@@ -59,6 +62,7 @@ impl AlertKind {
         AlertKind::NotifierStalled,
         AlertKind::OpsTest,
         AlertKind::AssistantBudget,
+        AlertKind::QueueStuck,
     ];
 
     /// The stored name (`app.notify_alert_kinds()`), also the CLI's `--kind`.
@@ -81,6 +85,7 @@ impl AlertKind {
             AlertKind::NotifierStalled => "notifier_stalled",
             AlertKind::OpsTest => "ops_test",
             AlertKind::AssistantBudget => "assistant.budget",
+            AlertKind::QueueStuck => "queue_stuck",
         }
     }
 

@@ -18,7 +18,10 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEvent {
     pub summary: String,
-    pub description: String,
+    /// The agenda. `None` leaves it out of the request: a change (PATCH) then keeps the one
+    /// Google has, the agenda sent at booking (round 3, 5.4: a move mailed the lead's current
+    /// internal remarks to the client).
+    pub description: Option<String>,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     /// The rep's IANA zone (how the event shows on their calendar).
@@ -26,13 +29,42 @@ pub struct NewEvent {
     pub attendees: Vec<String>,
     /// Ties a retried create to one Meet link.
     pub request_id: String,
+    /// Our own id for the event (create only; lower-case hex fits Google's alphabet): a create
+    /// tried again after an answer was lost gets `409` from Google, never a second event and
+    /// invitation (round 2, 5.9).
+    pub id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CreatedEvent {
     pub id: String,
     pub meet_url: Option<String>,
+    /// The event's time and guests as Google has them (read by [`Calendar::get`]; `None` and empty
+    /// when the answer did not carry them).
+    pub start: Option<DateTime<Utc>>,
+    pub end: Option<DateTime<Utc>>,
+    pub attendees: Vec<String>,
 }
+
+impl CreatedEvent {
+    /// Google's event already has `ev`'s time, length and guests (the addresses in any order and
+    /// case): a change to it need not tell anyone (round 4, 5.3: a repeat press of Book sent the
+    /// client an "Updated invitation" for nothing). Anything unknown counts as different.
+    pub fn same_booking(&self, ev: &NewEvent) -> bool {
+        let norm = |list: &[String]| {
+            let mut v: Vec<String> = list.iter().map(|a| a.trim().to_lowercase()).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        self.start == Some(ev.start)
+            && self.end == Some(ev.end)
+            && norm(&self.attendees) == norm(&ev.attendees)
+    }
+}
+
+/// The status Google answers a create whose own id already has an event.
+pub const DUPLICATE_ID: u16 = 409;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CalError {
@@ -46,6 +78,16 @@ pub enum CalError {
     /// message ([`google_reason`]), for the log.
     #[error("calendar rejected the request: status {status}: {reason}")]
     Rejected { status: u16, reason: String },
+}
+
+impl CalError {
+    /// Google surely did nothing: the connection never opened, or "too many requests". Any other
+    /// failure to answer may come after Google made the event.
+    pub fn surely_not_done(&self) -> bool {
+        matches!(self, CalError::Unavailable(r)
+            if r == "connect" || r.starts_with("status 429") || r.starts_with(QUOTA)
+                || r.starts_with(USER_LIMIT))
+    }
 }
 
 /// Google's short reason and message from an error body, for the log: "accessNotConfigured:
@@ -83,7 +125,17 @@ pub fn google_reason(body: &[u8]) -> String {
 pub trait Calendar: Send + Sync {
     /// Create with a Meet link (`conferenceDataVersion=1`), inviting everyone (`sendUpdates=all`).
     async fn create(&self, token: &str, ev: &NewEvent) -> Result<CreatedEvent, CalError>;
-    async fn update(&self, token: &str, id: &str, ev: &NewEvent) -> Result<(), CalError>;
+    /// Change the event. `notify`: Google mails everyone invited (`sendUpdates=all`); else it
+    /// changes quietly (`sendUpdates=none`).
+    async fn update(
+        &self,
+        token: &str,
+        id: &str,
+        ev: &NewEvent,
+        notify: bool,
+    ) -> Result<(), CalError>;
+    /// The event as it is (its Meet link, time and guests). Sends nothing.
+    async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError>;
     /// Cancelling an event that is already gone is Ok.
     async fn cancel(&self, token: &str, id: &str) -> Result<(), CalError>;
 }
@@ -96,12 +148,17 @@ fn rfc3339(t: DateTime<Utc>) -> String {
 pub fn event_body(ev: &NewEvent, with_meet: bool) -> Value {
     let mut v = json!({
         "summary": ev.summary,
-        "description": ev.description,
         "start": { "dateTime": rfc3339(ev.start), "timeZone": ev.time_zone },
         "end": { "dateTime": rfc3339(ev.end), "timeZone": ev.time_zone },
         "attendees": ev.attendees.iter().map(|a| json!({ "email": a })).collect::<Vec<_>>(),
     });
+    if let Some(d) = &ev.description {
+        v["description"] = json!(d);
+    }
     if with_meet {
+        if let Some(id) = &ev.id {
+            v["id"] = json!(id);
+        }
         v["conferenceData"] = json!({
             "createRequest": {
                 "requestId": ev.request_id,
@@ -142,10 +199,10 @@ impl HttpCalendar {
     }
 
     async fn call(&self, req: reqwest::RequestBuilder) -> Result<Value, CalError> {
-        let res = req
-            .send()
-            .await
-            .map_err(|_| CalError::Unavailable("network".into()))?;
+        // A connection that never opened reached nothing; anything else may have.
+        let res = req.send().await.map_err(|e| {
+            CalError::Unavailable(if e.is_connect() { "connect" } else { "network" }.into())
+        })?;
         let status = res.status().as_u16();
         let body = res
             .bytes()
@@ -153,17 +210,88 @@ impl HttpCalendar {
             .map_err(|_| CalError::Unavailable("network".into()))?;
         match status {
             200..=299 => Ok(serde_json::from_slice(&body).unwrap_or(Value::Null)),
-            401 => Err(CalError::Unauthorized),
-            404 | 410 => Err(CalError::NotFound),
-            429 | 500.. => Err(CalError::Unavailable(format!(
-                "status {status}: {}",
-                google_reason(&body)
-            ))),
-            _ => Err(CalError::Rejected {
-                status,
-                reason: google_reason(&body),
-            }),
+            _ => Err(error_for(status, &body)),
         }
+    }
+}
+
+/// How [`CalError::Unavailable`] starts for the project's daily limit.
+const QUOTA: &str = "quota";
+/// How [`CalError::Unavailable`] starts for one account's own usage limits (round 6, 3.4).
+const USER_LIMIT: &str = "user limit";
+
+/// The error for one of Google's non-2xx answers. A `403` whose reason is a rate limit
+/// (`rateLimitExceeded`, `userRateLimitExceeded`: [`crate::gmail::rate_limited`]) is "too many
+/// requests", as a `429` is: Google did nothing, so try again in a few minutes (round 4, 5.5: it
+/// read as "the Calendar API is off"). The project's daily limit (`dailyLimitExceeded`) is its
+/// own: nothing was made, and a few minutes will not help (round 5, 3.8). So is one account's
+/// usage limits (`quotaExceeded`, Google's "Calendar usage limits exceeded": often too many
+/// invitations to outside guests), which lift by themselves and hold up no other rep (round 6,
+/// 3.4).
+pub fn error_for(status: u16, body: &[u8]) -> CalError {
+    match status {
+        401 => CalError::Unauthorized,
+        404 | 410 => CalError::NotFound,
+        403 | 429 if crate::gmail::quota_reached(body) => {
+            CalError::Unavailable(format!("{QUOTA}: {}", google_reason(body)))
+        }
+        403 | 429 if crate::gmail::user_limit_reached(body) => {
+            CalError::Unavailable(format!("{USER_LIMIT}: {}", google_reason(body)))
+        }
+        403 if crate::gmail::rate_limited(body) => {
+            CalError::Unavailable(format!("status 429: {}", google_reason(body)))
+        }
+        429 | 500.. => CalError::Unavailable(format!("status {status}: {}", google_reason(body))),
+        _ => CalError::Rejected {
+            status,
+            reason: google_reason(body),
+        },
+    }
+}
+
+impl CalError {
+    /// Google said "too many requests" (a 429, or a 403 for a rate limit): nothing was made.
+    pub fn rate_limited(&self) -> bool {
+        matches!(self, CalError::Unavailable(r) if r.starts_with("status 429"))
+    }
+
+    /// Google said the project's daily or usage limit is reached: nothing was made, and trying
+    /// again in a few minutes will not help (round 5, 3.8).
+    pub fn quota_reached(&self) -> bool {
+        matches!(self, CalError::Unavailable(r) if r.starts_with(QUOTA))
+    }
+
+    /// Google said this account's own Calendar usage limits are reached: nothing was made; they
+    /// lift by themselves within a day, and other accounts can still book (round 6, 3.4).
+    pub fn user_limit_reached(&self) -> bool {
+        matches!(self, CalError::Unavailable(r) if r.starts_with(USER_LIMIT))
+    }
+}
+
+fn created_of(v: &Value) -> CreatedEvent {
+    let when = |key: &str| {
+        v.pointer(&format!("/{key}/dateTime"))
+            .and_then(Value::as_str)
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.with_timezone(&Utc))
+    };
+    CreatedEvent {
+        id: v
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        meet_url: meet_url_of(v),
+        start: when("start"),
+        end: when("end"),
+        attendees: v
+            .get("attendees")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.get("email").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect(),
     }
 }
 
@@ -183,22 +311,33 @@ impl Calendar for HttpCalendar {
                     .json(&event_body(ev, true)),
             )
             .await?;
-        Ok(CreatedEvent {
-            id: v
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            meet_url: meet_url_of(&v),
-        })
+        Ok(created_of(&v))
     }
 
-    async fn update(&self, token: &str, id: &str, ev: &NewEvent) -> Result<(), CalError> {
+    async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError> {
+        let v = self
+            .call(
+                self.http
+                    .get(format!("{EVENTS}/{}", safe_id(id)))
+                    .bearer_auth(token),
+            )
+            .await?;
+        Ok(created_of(&v))
+    }
+
+    async fn update(
+        &self,
+        token: &str,
+        id: &str,
+        ev: &NewEvent,
+        notify: bool,
+    ) -> Result<(), CalError> {
+        let send = if notify { "all" } else { "none" };
         self.call(
             self.http
                 .patch(format!("{EVENTS}/{}", safe_id(id)))
                 .bearer_auth(token)
-                .query(&[("sendUpdates", "all")])
+                .query(&[("sendUpdates", send)])
                 .json(&event_body(ev, false)),
         )
         .await?;
@@ -230,8 +369,11 @@ pub struct FakeEvent {
     pub event: NewEvent,
     pub meet_url: String,
     pub cancelled: bool,
-    /// Invitations went out (`sendUpdates=all`) on create and on every change.
+    /// Invitations went out (`sendUpdates=all`): on create, on a cancel and on every change that
+    /// told the guests.
     pub updates_sent: u32,
+    /// Changes made without telling anyone (`sendUpdates=none`).
+    pub quiet_changes: u32,
 }
 
 #[derive(Default)]
@@ -241,6 +383,12 @@ struct FakeCalState {
     unauthorized: Vec<String>,
     /// The next create is refused with this status and reason (`refuse_next`).
     refuse: Option<(u16, String)>,
+    /// The next create makes the event but its answer is lost (`lose_next_answer`).
+    lose_answer: bool,
+    /// Each create takes the first gate and waits for it before anything else (`hold_creates`).
+    gates: std::collections::VecDeque<std::sync::Arc<tokio::sync::Notify>>,
+    /// Creates waiting at their gate, or past it.
+    held: u32,
 }
 
 /// In-memory calendars keyed by the token's account ([`fake_token_email`]).
@@ -267,9 +415,27 @@ impl FakeCalendar {
             .push(account.to_lowercase());
     }
 
-    /// Google refuses the next create with `status` (403: Rejected; 429 or 5xx: Unavailable).
+    /// Google refuses the next create with `status` and this error reason, as Google answers it
+    /// ([`error_for`]: 403 is Rejected, or Unavailable for a rate limit; 429 or 5xx Unavailable).
     pub fn refuse_next(&self, status: u16, reason: &str) {
         self.state.lock().unwrap().refuse = Some((status, reason.to_string()));
+    }
+
+    /// The next creates wait, one gate each in order, until the test opens it (`notify_one`):
+    /// two presses held mid-call, so a test sets which answers first.
+    pub fn hold_creates(&self, gates: Vec<std::sync::Arc<tokio::sync::Notify>>) {
+        self.state.lock().unwrap().gates = gates.into();
+    }
+
+    /// How many creates have reached their gate.
+    pub fn held_creates(&self) -> u32 {
+        self.state.lock().unwrap().held
+    }
+
+    /// The next create makes the event (and sends its invitations), but Google's answer never
+    /// arrives: a timeout after Google did it.
+    pub fn lose_next_answer(&self) {
+        self.state.lock().unwrap().lose_answer = true;
     }
 
     fn account(s: &FakeCalState, token: &str) -> Result<String, CalError> {
@@ -286,17 +452,36 @@ impl FakeCalendar {
 #[async_trait]
 impl Calendar for FakeCalendar {
     async fn create(&self, token: &str, ev: &NewEvent) -> Result<CreatedEvent, CalError> {
+        let gate = {
+            let mut s = self.state.lock().unwrap();
+            let g = s.gates.pop_front();
+            if g.is_some() {
+                s.held += 1;
+            }
+            g
+        };
+        if let Some(g) = gate {
+            g.notified().await;
+        }
         let mut s = self.state.lock().unwrap();
         let calendar = Self::account(&s, token)?;
         if let Some((status, reason)) = s.refuse.take() {
-            return Err(if status == 429 || status >= 500 {
-                CalError::Unavailable(format!("status {status}: {reason}"))
-            } else {
-                CalError::Rejected { status, reason }
+            let body = json!({ "error": { "code": status, "errors": [{ "reason": reason }] } });
+            return Err(error_for(status, body.to_string().as_bytes()));
+        }
+        // Our own id, taken already (also by a cancelled event): Google's 409.
+        if let Some(own) = &ev.id
+            && s.events
+                .iter()
+                .any(|e| &e.id == own && e.calendar == calendar)
+        {
+            return Err(CalError::Rejected {
+                status: DUPLICATE_ID,
+                reason: "duplicate: The requested identifier already exists.".into(),
             });
         }
         s.next += 1;
-        let id = format!("ev{}", s.next);
+        let id = ev.id.clone().unwrap_or_else(|| format!("ev{}", s.next));
         let meet_url = format!("https://meet.google.com/fak-{:04}-xyz", s.next);
         s.events.push(FakeEvent {
             calendar,
@@ -305,14 +490,43 @@ impl Calendar for FakeCalendar {
             meet_url: meet_url.clone(),
             cancelled: false,
             updates_sent: 1,
+            quiet_changes: 0,
         });
+        if std::mem::take(&mut s.lose_answer) {
+            return Err(CalError::Unavailable("network".into()));
+        }
         Ok(CreatedEvent {
             id,
             meet_url: Some(meet_url),
+            start: Some(ev.start),
+            end: Some(ev.end),
+            attendees: ev.attendees.clone(),
         })
     }
 
-    async fn update(&self, token: &str, id: &str, ev: &NewEvent) -> Result<(), CalError> {
+    async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError> {
+        let s = self.state.lock().unwrap();
+        let calendar = Self::account(&s, token)?;
+        s.events
+            .iter()
+            .find(|e| e.id == id && e.calendar == calendar && !e.cancelled)
+            .map(|e| CreatedEvent {
+                id: e.id.clone(),
+                meet_url: Some(e.meet_url.clone()),
+                start: Some(e.event.start),
+                end: Some(e.event.end),
+                attendees: e.event.attendees.clone(),
+            })
+            .ok_or(CalError::NotFound)
+    }
+
+    async fn update(
+        &self,
+        token: &str,
+        id: &str,
+        ev: &NewEvent,
+        notify: bool,
+    ) -> Result<(), CalError> {
         let mut s = self.state.lock().unwrap();
         let calendar = Self::account(&s, token)?;
         let e = s
@@ -320,8 +534,20 @@ impl Calendar for FakeCalendar {
             .iter_mut()
             .find(|e| e.id == id && e.calendar == calendar && !e.cancelled)
             .ok_or(CalError::NotFound)?;
-        e.event = ev.clone();
-        e.updates_sent += 1;
+        // A PATCH: a field left out keeps what Google has.
+        let description = ev
+            .description
+            .clone()
+            .or_else(|| e.event.description.take());
+        e.event = NewEvent {
+            description,
+            ..ev.clone()
+        };
+        if notify {
+            e.updates_sent += 1;
+        } else {
+            e.quiet_changes += 1;
+        }
         Ok(())
     }
 
@@ -361,12 +587,13 @@ mod tests {
         let start = Utc.with_ymd_and_hms(2026, 12, 11, 10, 0, 0).unwrap();
         NewEvent {
             summary: "Xperienz and Brightleaf".into(),
-            description: "Call".into(),
+            description: Some("Call".into()),
             start,
             end: start + chrono::Duration::minutes(30),
             time_zone: "Asia/Kolkata".into(),
             attendees: vec!["anita@brightleaf.example".into(), "ravi@xperie.nz".into()],
             request_id: "req-1".into(),
+            id: None,
         }
     }
 
@@ -382,6 +609,153 @@ mod tests {
             "hangoutsMeet"
         );
         assert!(event_body(&ev(), false).get("conferenceData").is_none());
+        assert!(event_body(&ev(), true).get("id").is_none());
+        assert_eq!(event_body(&ev(), false)["description"], "Call");
+    }
+
+    /// Round 3 (5.4): a change without an agenda leaves it out of the PATCH, so Google keeps the
+    /// one sent at booking (the fake does as Google does).
+    #[tokio::test]
+    async fn a_change_without_an_agenda_keeps_googles() {
+        let moved = NewEvent {
+            description: None,
+            ..ev()
+        };
+        assert!(event_body(&moved, false).get("description").is_none());
+        let c = FakeCalendar::new();
+        let t = "fake-access.asha@xperie.nz.3";
+        let made = c.create(t, &ev()).await.unwrap();
+        c.update(t, &made.id, &moved, true).await.unwrap();
+        assert_eq!(c.events()[0].event.description.as_deref(), Some("Call"));
+    }
+
+    /// Round 2 (5.9): our own id goes with a create (never a change), and a create tried again
+    /// after its answer was lost gets Google's 409, not a second event.
+    #[tokio::test]
+    async fn our_own_id_makes_a_retried_create_a_conflict() {
+        let mut e = ev();
+        e.id = Some("0190abcdef0123456789abcdef012345".into());
+        assert_eq!(
+            event_body(&e, true)["id"],
+            "0190abcdef0123456789abcdef012345"
+        );
+        assert!(event_body(&e, false).get("id").is_none());
+        let c = FakeCalendar::new();
+        let t = "fake-access.asha@xperie.nz.3";
+        c.lose_next_answer();
+        let lost = c.create(t, &e).await.unwrap_err();
+        assert!(!lost.surely_not_done());
+        assert_eq!(c.events().len(), 1);
+        assert_eq!(
+            c.create(t, &e).await.map(|_| ()),
+            Err(CalError::Rejected {
+                status: DUPLICATE_ID,
+                reason: "duplicate: The requested identifier already exists.".into()
+            })
+        );
+        assert_eq!(c.events().len(), 1);
+        let got = c.get(t, "0190abcdef0123456789abcdef012345").await.unwrap();
+        assert_eq!(
+            got.meet_url.as_deref(),
+            Some(c.events()[0].meet_url.as_str())
+        );
+        assert!(CalError::Unavailable("connect".into()).surely_not_done());
+        assert!(CalError::Unavailable("status 429: rateLimitExceeded".into()).surely_not_done());
+        assert!(!CalError::Unavailable("status 503: backendError".into()).surely_not_done());
+    }
+
+    /// Round 4 (5.5): a 403 for a rate limit is "too many requests" (Google made nothing, try
+    /// again in a few minutes), never "the Calendar API is off"; any other 403 still says no.
+    #[test]
+    fn a_rate_limited_403_is_too_many_requests() {
+        let limited = br#"{"error":{"code":403,"message":"Rate Limit Exceeded","errors":[{"reason":"rateLimitExceeded"}]}}"#;
+        let e = error_for(403, limited);
+        assert_eq!(
+            e,
+            CalError::Unavailable("status 429: rateLimitExceeded: Rate Limit Exceeded".into())
+        );
+        assert!(e.surely_not_done() && e.rate_limited());
+        let user = br#"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#;
+        assert!(error_for(403, user).rate_limited());
+        let off = br#"{"error":{"code":403,"errors":[{"reason":"accessNotConfigured"}]}}"#;
+        assert_eq!(
+            error_for(403, off),
+            CalError::Rejected {
+                status: 403,
+                reason: "accessNotConfigured".into()
+            }
+        );
+        assert!(error_for(429, b"").rate_limited());
+        assert!(!error_for(503, b"").rate_limited());
+        assert!(!e.quota_reached() && !error_for(403, user).quota_reached());
+        assert_eq!(error_for(401, b""), CalError::Unauthorized);
+        assert_eq!(error_for(410, b""), CalError::NotFound);
+    }
+
+    /// Round 4 (5.3): the event as Google has it, read back, tells whether a change would be news
+    /// to the guests; the fake's quiet change sends nothing.
+    #[tokio::test]
+    async fn an_event_read_back_knows_whether_a_change_is_news() {
+        let v = json!({
+            "id": "abc",
+            "hangoutLink": "https://meet.google.com/a",
+            "start": { "dateTime": "2026-12-11T15:30:00+05:30", "timeZone": "Asia/Kolkata" },
+            "end": { "dateTime": "2026-12-11T16:00:00+05:30" },
+            "attendees": [{ "email": "Ravi@xperie.nz" }, { "email": "anita@brightleaf.example" }]
+        });
+        let got = created_of(&v);
+        assert!(got.same_booking(&ev()), "{got:?}");
+        let mut later = ev();
+        later.start += chrono::Duration::hours(1);
+        later.end += chrono::Duration::hours(1);
+        assert!(!got.same_booking(&later));
+        let mut longer = ev();
+        longer.end += chrono::Duration::minutes(15);
+        assert!(!got.same_booking(&longer));
+        let mut more = ev();
+        more.attendees.push("rina@xperie.nz".into());
+        assert!(!got.same_booking(&more));
+        assert!(!created_of(&json!({ "id": "abc" })).same_booking(&ev()));
+        let c = FakeCalendar::new();
+        let t = "fake-access.asha@xperie.nz.3";
+        let made = c.create(t, &ev()).await.unwrap();
+        assert!(c.get(t, &made.id).await.unwrap().same_booking(&ev()));
+        c.update(t, &made.id, &ev(), false).await.unwrap();
+        assert_eq!(
+            (c.events()[0].updates_sent, c.events()[0].quiet_changes),
+            (1, 1)
+        );
+        c.refuse_next(403, "rateLimitExceeded");
+        assert!(c.create(t, &ev()).await.unwrap_err().rate_limited());
+    }
+
+    /// Round 5 (3.8): the project's daily or usage limit is not "busy": its own error, which
+    /// Google made nothing for, and not a rate limit to try again in a few minutes.
+    #[test]
+    fn a_daily_limit_is_not_busy() {
+        // Round 6 (3.4): the project's daily limit and one account's usage limits are apart.
+        for (reason, project) in [("dailyLimitExceeded", true), ("quotaExceeded", false)] {
+            for status in [403, 429] {
+                let body = format!(
+                    r#"{{"error":{{"code":{status},"errors":[{{"reason":"{reason}"}}]}}}}"#
+                );
+                let e = error_for(status, body.as_bytes());
+                assert_eq!(e.quota_reached(), project, "{status} {reason}: {e:?}");
+                assert_eq!(e.user_limit_reached(), !project, "{status} {reason}: {e:?}");
+                assert!(!e.rate_limited(), "{status} {reason}");
+                assert!(e.surely_not_done());
+            }
+        }
+        let c = FakeCalendar::new();
+        c.refuse_next(403, "dailyLimitExceeded");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let e = rt
+            .block_on(c.create("fake-access.asha@xperie.nz.3", &ev()))
+            .unwrap_err();
+        assert!(e.quota_reached());
+        assert!(c.events().is_empty());
     }
 
     #[test]
@@ -407,7 +781,7 @@ mod tests {
         assert!(made.meet_url.is_some());
         let mut moved = ev();
         moved.start += chrono::Duration::hours(1);
-        c.update(t, &made.id, &moved).await.unwrap();
+        c.update(t, &made.id, &moved, true).await.unwrap();
         c.cancel(t, &made.id).await.unwrap();
         let e = &c.events()[0];
         assert!(e.cancelled);

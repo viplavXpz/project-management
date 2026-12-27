@@ -101,6 +101,8 @@ test('Team: Cover for leave is started, listed, and ended', async ({ page }) => 
 	const row = page.getByTestId('cover-row');
 	await expect(row).toHaveCount(1);
 	await row.getByRole('button', { name: 'End cover' }).click();
+	// It asks first (UX round 2, no. 13).
+	await page.getByRole('dialog').getByRole('button', { name: 'End cover' }).click();
 	await expect(page.getByText('Cover for Ravi Rep ended').first()).toBeVisible();
 	await expect(page.getByTestId('cover-row')).toHaveCount(0);
 });

@@ -124,6 +124,11 @@
 	let approveOpen = $state(false);
 	let shareOpen = $state(false);
 	let giveOpen = $state(false);
+	/** "Give the comments to": who is picked (null: the person themselves). Picking gives nothing yet. */
+	let giveTo = $state<{ user_id: string; name: string } | null>(null);
+	$effect.pre(() => {
+		if (!giveOpen) giveTo = null;
+	});
 	let qcOpen = $state(false);
 	let message = $state('');
 	let due = $state('');
@@ -557,16 +562,22 @@
 		onasked={() => void changed()}
 	/>
 	<Dialog bind:open={giveOpen} title="Give the comments to" size="sm">
-		<div class="give">
-			<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => giveAll({ user_id: me, name: 'me' })}>Give them to me</button>
-			{#if people?.length}
-				<AssigneePicker {people} label="Give them to" id="give-all" onpick={(id) => {
-					const p = people?.find((x) => x.user_id === id);
-					if (p) void giveAll(p);
+		<!-- One picker, then the footer as in every dialog: Cancel and the main button last (UI audit
+		     23 Dec, 65). -->
+		{#if people?.length}
+			<div class="give">
+				<!-- Picking only chooses; the main button names the result and gives (UI audit 24 Dec, ux 7). -->
+				<AssigneePicker {people} label="Give them to someone else" id="give-all" nobody={false} onpick={(id) => {
+					giveTo = people?.find((x) => x.user_id === id) ?? null;
 				}} />
-			{/if}
+			</div>
+		{/if}
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (giveOpen = false)}>Cancel</button>
+			<button type="button" class="btn" data-testid="give-confirm" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => giveAll(giveTo ?? { user_id: me, name: 'me' })}
+				>{giveTo && giveTo.user_id !== me ? `Give to ${firstName(giveTo.name)}` : 'Give them to me'}</button
+			>
 		</div>
-		<div class="ui-dialog__actions"><button type="button" class="btn quiet small" onclick={() => (giveOpen = false)}>Cancel</button></div>
 	</Dialog>
 {/if}
 

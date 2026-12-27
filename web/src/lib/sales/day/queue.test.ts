@@ -8,6 +8,9 @@ import {
 	progressLine,
 	progressPercent,
 	queueSections,
+	ready,
+	readyCount,
+	firstPerson,
 	rowDate,
 	rowDetail,
 	shouldAutoCall,
@@ -152,6 +155,28 @@ describe('the next lead after a hand-logged outcome', () => {
 	});
 });
 
+describe('one rule for "Next up", "Open first lead" and "N leads ready" (round 7, 2.6)', () => {
+	const at = { day: '2026-12-27', now: Date.parse('2026-12-27T06:00:00Z') };
+	// Held back until 09:00 on the lead's clock (an hour from now).
+	const held = { person_id: 'h', worked: false, calls_from: '2026-12-27T07:00:00Z' };
+	const worked = { person_id: 'w', worked: true };
+	const open = { person_id: 'o', worked: false };
+	it('passes over a row worked for now, held back or done here', () => {
+		expect(ready(open, at)).toBe(true);
+		expect(ready(worked, at)).toBe(false);
+		expect(ready(held, at)).toBe(false);
+		expect(ready({ ...open, done: true }, at)).toBe(false);
+	});
+	it('counts as ready only the rows "Open first lead" would open, and the ones beyond the list', () => {
+		const today = { target: 50, sections: [{ total: 3, items: [worked, held, open] }, { total: 120, items: [{ person_id: 'f0' }] }] };
+		// 3 listed less the worked and the held one, plus all 120 new leads.
+		expect(readyCount(today, at)).toBe(121);
+		expect(firstPerson(today, at)).toBe('o');
+		expect(readyCount({ target: 50, sections: [{ total: 2, items: [worked, held] }] }, at)).toBe(0);
+		expect(firstPerson({ target: 50, sections: [{ total: 2, items: [worked, held] }] }, at)).toBeNull();
+	});
+});
+
 describe('asking for fresh leads (FIND-2)', () => {
 	const ok = { takesLeads: true, viewing: false, preview: false, short: true };
 	it('asks when the rep takes leads and the day is short', () => {
@@ -195,8 +220,8 @@ describe('a Today row (UI review finding 2)', () => {
 		expect(rowDetail(row({ reason: 'new', company_name: null }), 'Asia/Kolkata', now)).toBe('');
 		expect(rowDetail(row({ reason: 'new', company_name: null, job_title: 'CEO' }), 'Asia/Kolkata', now)).toBe('CEO');
 	});
-	it('says when their time is outside working hours', () => {
-		expect(rowDetail(row({ local_time: '2:40 am', inside_hours: false }), 'Asia/Kolkata', now)).toBe('Lumen Audio · 2:40 am their time, outside working hours');
+	it('says when their time is outside working hours, short enough for a phone line', () => {
+		expect(rowDetail(row({ local_time: '06:17', inside_hours: false }), 'Asia/Kolkata', now)).toBe('Outside their hours · 06:17 · Lumen Audio');
 	});
 	it('ends with the colleague the rep covers for', () => {
 		expect(rowDetail(row({ reason: 'attempt 3 of 4 · covering for Asha' }), 'Asia/Kolkata', now)).toBe('Lumen Audio · try 3 of 4 · covering for Asha');

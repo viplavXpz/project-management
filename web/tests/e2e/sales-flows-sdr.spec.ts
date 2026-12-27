@@ -166,6 +166,12 @@ test('after a call, every status of the More list saves', async ({ page }) => {
 	}
 });
 
+// The browser runs on UTC with its clock pinned: "Later today" logged by hand is the server's own
+// rule (round 3, 2.6: the studio's gap, its hours and the rep's days; the browser no longer works
+// the time out, on its own zone before Today arrives).
+test.describe('a browser on UTC', () => {
+	test.use({ timezoneId: 'UTC' });
+
 test('Log outcome by hand with Later today, then set the next action and change it', async ({ page }) => {
 	const p = mine()[0];
 	await signInAs(page, f.rep_a.email);
@@ -178,13 +184,28 @@ test('Log outcome by hand with Later today, then set the next action and change 
 	await form(page).getByTestId('status-CB').click();
 	await form(page).getByTestId('chip-Later today').click();
 	await expect(form(page).getByTestId('chip-Later today')).toHaveAttribute('aria-pressed', 'true');
+	await page.clock.setFixedTime(new Date());
+	const status = (url: string) => /\/api\/sales\/people\/[^/]+\/status$/.test(new URL(url).pathname);
+	const sent = page.waitForRequest((r) => r.method() === 'POST' && status(r.url()));
+	const answered = page.waitForResponse((r) => r.request().method() === 'POST' && status(r.url()));
 	await (await expectReady(page)).click();
+	// The browser asks for Later today and says no time of its own.
+	const body = (await sent).postDataJSON() as Record<string, unknown>;
+	expect(body).toMatchObject({ code: 'CB', later_today: true });
+	expect(body.follow_up_on ?? null).toBeNull();
+	expect(body.follow_up_time ?? null).toBeNull();
+	// The server chose the day and time; its rule is tested with a fake clock in the API's own
+	// tests (round 4, tc #10: a time window here passed whatever the hour). The save's answer, the
+	// toast and the lead as read back say the same.
+	const saved = (await (await answered).json()) as { follow_up_on: string | null; follow_up_time: string | null };
+	expect(saved.follow_up_time, 'a time is set').not.toBeNull();
+	await expect(page.getByTestId('toast').filter({ hasText: `at ${saved.follow_up_time!.slice(0, 5)}` })).toBeVisible();
 	await expect(form(page)).toHaveCount(0);
 	await expect.poll(async () => (await person(page, p.id)).status).toBe('CB');
-	// By hand (no call) Later today is a call back today; the server sets an hour only after a
-	// connected call (`later_today_needs_a_connected_call`; outcome.ts savePlan).
 	const later = await person(page, p.id);
-	expect(later.follow_up_on, 'Later today is today').toBe(istDay(0));
+	expect(later.follow_up_on, 'a day is set').not.toBeNull();
+	expect(later.follow_up_on! >= istDay(0), 'today or later').toBe(true);
+	expect([saved.follow_up_on, saved.follow_up_time?.slice(0, 5)]).toEqual([later.follow_up_on, later.follow_up_time?.slice(0, 5)]);
 
 	// Set the next action: a WhatsApp in three days at 15:00.
 	await page.reload();
@@ -213,6 +234,7 @@ test('Log outcome by hand with Later today, then set the next action and change 
 	await expect.poll(async () => (await person(page, p.id)).follow_up_on).toBe(istDay(5));
 	now = await person(page, p.id);
 	expect(now.follow_up_action).toBe('call');
+});
 });
 
 test('Change an outcome from Activity: the form opens with it and saves the new status', async ({ page }) => {
@@ -345,10 +367,12 @@ test('the keys: Alt+O, 1 to 6, Escape, and Alt+C then "Didn\'t call" logs nothin
 		await expect(form(page).getByTestId(`status-${code}`)).toHaveAttribute('aria-pressed', 'true');
 		await expect(form(page).locator('[data-status][aria-pressed="true"]')).toHaveCount(1);
 	}
-	// Something chosen: Escape is ignored.
+	// Something chosen: Escape is ignored, and Close asks first (audit 23 Dec).
 	await page.keyboard.press('Escape');
 	await expect(form(page)).toBeVisible();
 	await form(page).getByTestId('outcome-close').first().click();
+	const ask = page.getByRole('dialog', { name: 'Close without saving?' });
+	await ask.getByRole('button', { name: 'Close without saving' }).click();
 	await expect(form(page)).toHaveCount(0);
 
 	// Opened and left empty: Escape closes it.

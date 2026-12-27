@@ -8,9 +8,8 @@
  */
 import { api } from '$lib/api/client';
 import { onLive } from '$lib/live/connection.svelte';
-import { SvelteSet } from 'svelte/reactivity';
 import { repZone } from '../rep-zone';
-import { mergeQueue, position, queueOf, type QueueRow } from './calling-queue';
+import { mergeQueue, position, queueOf, savedDone, type QueueRow } from './calling-queue';
 import { atNow, nextWake } from './today';
 
 type Listed = Parameters<typeof queueOf>[0];
@@ -45,8 +44,12 @@ export class QueueFeed {
 	ready = $state(false);
 	/** The last read failed (what is shown is kept). */
 	failed = $state(false);
-	/** Leads whose outcome was saved here: ticked at once, kept when Today no longer lists them. */
-	#saved = new SvelteSet<string>();
+	/** Leads whose outcome was saved here, and when (ms): ticked at once, kept when Today no
+	 *  longer lists them; untick again when Today lists them in a section they came into after
+	 *  the save (a call-back for later today: audit 23 Dec). */
+	#saved = new Map<string, number>();
+	/** Today's last answer, as rows (for when each lead came into its section). */
+	#fresh: QueueRow[] = [];
 	/** Every lead seen, in its place, those Today no longer lists included (a lead saved just
 	 *  after a read dropped it comes back where it was). */
 	#all: QueueRow[] = [];
@@ -84,7 +87,8 @@ export class QueueFeed {
 		const at = atNow(this.#deps.day?.());
 		const fresh = queueOf(today, at);
 		this.#wakeAt(nextWake(today.sections.flatMap((s) => s.items), at), at.now);
-		this.#all = mergeQueue(this.#all, fresh, this.#saved, new Set(this.#all.map((r) => r.id)));
+		this.#fresh = fresh;
+		this.#all = mergeQueue(this.#all, fresh, savedDone(this.#saved, fresh), new Set(this.#all.map((r) => r.id)));
 		this.#listed = new Set(fresh.map((r) => r.id));
 		this.#show();
 		this.failed = false;
@@ -93,9 +97,10 @@ export class QueueFeed {
 
 	/** What the column shows: the leads Today lists, and those saved here. */
 	#show() {
+		const done = savedDone(this.#saved, this.#fresh);
 		this.rows = this.#all
 			.filter((r) => this.#listed.has(r.id) || this.#saved.has(r.id))
-			.map((r) => (this.#saved.has(r.id) && !r.done ? { ...r, done: true } : r));
+			.map((r) => (done.has(r.id) && !r.done ? { ...r, done: true } : r));
 	}
 
 	/** A held lead wakes up when its calling hours begin: Today is read again then, so it is
@@ -126,7 +131,7 @@ export class QueueFeed {
 
 	/** The outcome of `id` was saved here: tick it now. */
 	saved(id: string) {
-		this.#saved.add(id);
+		this.#saved.set(id, Date.now());
 		this.#show();
 	}
 

@@ -36,12 +36,22 @@ pub fn router() -> Router<AppState> {
 
 /// A channel an Inbox row can wait on. (Its own type: the shared `Channel` shares a schema name
 /// with the notification channels.)
-#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InboxChannelKind {
     Whatsapp,
     Email,
     Call,
+}
+
+impl From<InboxChannelKind> for Channel {
+    fn from(c: InboxChannelKind) -> Self {
+        match c {
+            InboxChannelKind::Whatsapp => Channel::WhatsApp,
+            InboxChannelKind::Email => Channel::Email,
+            InboxChannelKind::Call => Channel::Call,
+        }
+    }
 }
 
 impl From<Channel> for InboxChannelKind {
@@ -246,6 +256,10 @@ pub struct InboxDoneBody {
     /// The newest wait the rep had seen (the `last_at` of the channels on screen). A reply
     /// that came after it keeps the row.
     pub seen_at: DateTime<Utc>,
+    /// Only these channels (the lead page names a reply, not a missed call: round 2, 24 Dec).
+    /// Left out: every channel, as the Inbox's Done.
+    #[serde(default)]
+    pub channels: Option<Vec<InboxChannelKind>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -276,6 +290,9 @@ async fn done(
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let person = SalesPersonId(id);
     let now = state.clock.now();
+    let only: Option<Vec<Channel>> = body
+        .channels
+        .map(|c| c.into_iter().map(Into::into).collect());
     let out = with_user(&state.db, p.user_id, async |c| {
         match store::done(
             c,
@@ -283,6 +300,7 @@ async fn done(
             p.user_id,
             person,
             body.seen_at.min(now),
+            only.as_deref(),
             now,
         )
         .await?

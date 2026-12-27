@@ -5,7 +5,10 @@
 	 * by itself with focus in it; a rep can also open it by hand ("Log an outcome", no call).
 	 *
 	 * - Not connected: one press, "No answer" (NR, counts the try, sets the retry), with Call
-	 *   again, WhatsApp instead and Call back on…
+	 *   again, WhatsApp and Call back on… (the server keeps a lead nobody has reached at No
+	 *   response with that day: the try counts and it still parks, B9; a qualified lead keeps its
+	 *   status and gets only the day, round 4, 1.2). Closing Call back on… drops the day picked in
+	 *   it, so Save does what the line says (round 4, 3.1).
 	 * - Connected (or by hand): a status, the follow-up (Later today, Tomorrow, 3 days, Next week,
 	 *   Pick; a time), the meeting, the reason, a remark, Email the brochure, Book meeting.
 	 * - The meeting's day and time are asked once (17 Dec): with a meeting status chosen, Book meeting
@@ -29,7 +32,7 @@
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
-	import { sendJson } from '$lib/api/client';
+	import { api, sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
@@ -37,7 +40,8 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
-	import { useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { askToClose, useUnsaved } from '$lib/ui/unsaved.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { askCallingHours } from '../calls/calling-hours.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
@@ -48,12 +52,16 @@
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
+	import { backOnListText } from '../day/today';
+	import { groupNumber } from './brief';
 	import { repZone } from '../rep-zone';
 	import { whatsappItem } from '../whatsapp/menu';
 	import { wrapUp, type PendingWrapUp } from '../wrapup.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
 	import {
 		afterRefusal,
+		closeAction,
+		enterSaves as enterSavesAt,
 		escapeAction,
 		followChips,
 		outcomeKey,
@@ -65,7 +73,8 @@
 		statusKeys,
 		statusNote,
 		bookedPick,
-		extrasBook
+		extrasBook,
+		meetingBookedPick
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
@@ -73,15 +82,41 @@
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
+		bookedLine,
 		bookedMeeting,
 		buildStatusBody,
+		meetingPrefill,
 		moreStatuses,
 		quickStatuses,
+		saveCheck,
 		wallClock,
 		type StatusInput
 	} from './status-picker';
-	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
+	import type { LastCall, PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { closedNoMobileText, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+
+	/** The statuses whose misses count tries (the server's `COUNTS_TRIES`, domain/sales/status.rs). */
+	const COUNTS_TRIES: readonly string[] = ['UNKNOWN', 'FU', 'NR', 'NC'];
+	/** Closed statuses of a lead nobody reached (round 6, area 1's 1.1). */
+	const NEVER_REACHED: readonly string[] = ['NC', 'NNF'];
+	/** The day and the half of it (before or after 13:00, the retry rule's line) `at` falls in on
+	 *  `zone`'s clock; null for a zone the browser does not know. */
+	function halfDay(at: Date, zone: string): string | null {
+		try {
+			const p = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(at);
+			const v = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+			return `${v('year')}-${v('month')}-${v('day')} ${Number(v('hour')) < 13 ? 'am' : 'pm'}`;
+		} catch {
+			return null;
+		}
+	}
+	/** The lead's last logged call was a miss in this same morning or afternoon of the lead's clock
+	 *  (`zone`, the server's, by Today's rule): D11, a second miss there is not counted again. */
+	function missedThisHalfDay(last: LastCall | null | undefined, zone: string): boolean {
+		if (!last || last.connected !== false) return false;
+		const then = halfDay(new Date(last.at), zone);
+		return then !== null && then === halfDay(new Date(), zone);
+	}
 
 	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, onemailbrochure, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
 		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
@@ -123,11 +158,11 @@
 	const mutator = useMutator();
 	const brochure = $derived(emailBrochure(person, (page.data.me?.sales_caps ?? []).includes('sales.settings')));
 	const kind = $derived(editing ? (editing.kind === 'call' ? 'either' : 'connected') : formFor(pending?.connected));
-	/** "Call from my phone" on a laptop (review 8.1): nothing is picked until the rep says how the
-	 *  call went, so Ctrl+Enter can never log a no-answer before the phone has rung. A phone's
-	 *  sheet (`bare`) keeps No answer as the fast default: its dialler showed the number. */
+	/** "Call from my phone" (review 8.1, and on a phone's sheet too since B10, owner 25 Dec):
+	 *  nothing is picked until the rep says how the call went, so a Save pressed at once can never
+	 *  log a miss for a call that was answered (a wrong miss counts a try and can park the lead). */
 	const firstPick = (): 'no_answer' | 'connected' | null =>
-		editing ? (editing.connected ? 'connected' : 'no_answer') : pending?.source === 'phone' && !bare ? null : 'no_answer';
+		editing ? (editing.connected ? 'connected' : 'no_answer') : pending?.source === 'phone' ? null : 'no_answer';
 	let picked = $state<'no_answer' | 'connected' | null>(untrack(firstPick));
 	$effect(() => {
 		if (editing) picked = editing.connected ? 'connected' : 'no_answer';
@@ -233,7 +268,9 @@
 				...EMPTY_INPUT,
 				followUpOn: e.followUpOn ?? '',
 				followUpTime: e.followUpTime?.slice(0, 5) ?? '',
-				reason: e.reason ?? ''
+				reason: e.reason ?? '',
+				// Change outcome on a meeting status starts from the lead's meeting (round 7, 1.2).
+				...(def.lane === 'meeting' ? meetingPrefill(person.meeting_at, zone) : {})
 			};
 		});
 	});
@@ -249,7 +286,44 @@
 		// Runs after the fill above (effects run in order): note what it set.
 		filledAs = untrack(snapshotNow);
 	});
-	// The "Call back on…" choice of the no-answer form.
+	/** Nobody has reached the lead yet and it is still worked: a miss is a try. The server's own
+	 *  test (round 6, 8.4): a status whose misses count tries (`COUNTS_TRIES`) in an open lane. */
+	const untouched = $derived(COUNTS_TRIES.includes(person.status) && person.lane !== 'closed');
+	/** A closed lead nobody ever reached (Not contactable, No number found): "Call back on…" opens
+	 *  it again at No response with that day, as B9 does for No response (round 6, area 1's 1.1). */
+	const neverReached = $derived(person.lane === 'closed' && NEVER_REACHED.includes(person.status));
+	/** This miss counts a try: an untouched lead, unless a miss this morning or afternoon (the lead's
+	 *  own clock) already counted (D11). Only then does the heading say "attempt N". */
+	const countsTry = $derived(untouched && !(person.tries > 0 && missedThisHalfDay(person.last_call, person.zone || repZone.zone)));
+	/** The try a miss saved now counts as, for the heading's "attempt N" ('' when it counts none). */
+	const attempt = $derived(!editing && pending && form === 'no_answer' && countsTry ? String(person.tries + 1) : '');
+	/** A miss leaves a lead at No response, or sets a New or Fresh one to it (round 5, 8.2). */
+	const nrWord = $derived(person.status === 'NR' ? 'Stays at' : 'Set to');
+	/** The lead's status by its name ("Discovery call done"), for the no-answer line. */
+	const statusName = $derived(person.status_label || defs.find((d) => d.code === person.status)?.label || person.status);
+	/** What a miss saved now does, in words, and which of the lines it is (`data-line`). */
+	// Round 7, 1.8: while "Call back on…" is open the line speaks of the day being picked, not of
+	// the next try the server would set without one.
+	const noAnswer = $derived.by((): { line: string; text: string } => {
+		const day = callBackOpen;
+		if (person.lane === 'closed') {
+			if (!day) return { line: 'closed-stays', text: 'The status stays as it is. No try is counted.' };
+			if (neverReached) return { line: 'closed-to-nr', text: 'Reopens at No response; you call back on the day you pick, as try 1.' };
+			return { line: 'closed-to-cb', text: 'Reopens as Call back; you call back on the day you pick. No try is counted.' };
+		}
+		if (!untouched) {
+			return day
+				? { line: 'qualified-day', text: `Stays at ${statusName}; you call back on the day you pick. No try is counted.` }
+				: { line: 'qualified-stays', text: 'The status stays as it is. No try is counted.' };
+		}
+		return day
+			? { line: 'untouched-day', text: `${nrWord} No response; you call back on the day you pick. The try counts once per morning or afternoon. On the last try the lead is parked, or moved to another rep the first time.` }
+			: { line: 'untouched-retry', text: `${nrWord} No response, and the next try is set for you. A second miss this morning or afternoon is not counted again.` };
+	});
+	// The "Call back on…" choice of the no-answer form: a call-back on that day. The server keeps a
+	// lead nobody has reached at No response with that day (B9, owner 25 Dec: the try counts, no
+	// retry is planned, it still parks); a qualified lead keeps its status and gets only the day
+	// (round 4, 1.2: a miss never changes a qualified lead's status).
 	$effect(() => {
 		if (form === 'no_answer' && callBackOpen) {
 			chosen = callBackDay ? (defs.find((d) => d.code === 'CB') ?? null) : null;
@@ -286,6 +360,35 @@
 			? 'Say how the call went first.'
 			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : null })
 	);
+	// One main action (round 3, ui #5: Save and Book meeting were two strong buttons, and on a phone
+	// Book meeting was cut by the foot): with a meeting status ready, no meeting booked yet and the
+	// rep's Google calendar connected, Save reads "Save and book" and opens the booking; once booked
+	// (and its window closed) the outcome saves. "Save without booking" sets the status alone. With
+	// no calendar connected Save saves, as before (the booking window would only ask to connect).
+	let calendar = $state<boolean | null>(null);
+	$effect(() => {
+		if (chosen?.lane !== 'meeting' || calendar !== null) return;
+		void api(fetch, '/api/sales/google')
+			.then((r) => (r.ok ? (r.json() as Promise<{ state?: string }>) : null))
+			.then((g) => (calendar = g?.state === 'connected'))
+			.catch(() => (calendar = false));
+	});
+	/** A booking still follows from this form: the remarks go on the client's invitation. */
+	const invites = $derived(!bookedAt && !person.meeting_id);
+	const bookFirst = $derived(why === '' && ready && !editing && calendar === true && chosen?.lane === 'meeting' && !bookedAt && !person.meeting_id);
+	let bookOpen = $state(false);
+	/** Save and book was pressed: the outcome saves once the meeting is booked and its window shut. */
+	let saveAfterBook = $state(false);
+	$effect(() => {
+		if (saveAfterBook && bookedAt && !bookOpen) {
+			saveAfterBook = false;
+			void save();
+		}
+	});
+	$effect(() => {
+		// The window was closed without booking: nothing is saved.
+		if (saveAfterBook && !bookOpen && !bookedAt) saveAfterBook = false;
+	});
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
 		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later
@@ -317,9 +420,10 @@
 	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
 
 	function pick(def: StatusDef) {
-		// Booked from this form: only a meeting status keeps the lead and the calendar in step
-		// (the keys 1 to 6 come here too).
-		const refused = bookedPick(bookedAt, def);
+		// Booked from this form, or booked already on the meeting line: only a meeting status keeps
+		// the lead and the calendar in step (the keys 1 to 6 come here too). Round 7, 1.6: another
+		// status left the client's invitation live; the meeting is cancelled there first.
+		const refused = bookedPick(bookedAt, def) ?? meetingBookedPick(person.meeting_id, person.meeting_at, def, zone);
 		if (refused) {
 			error = refused;
 			return;
@@ -344,14 +448,21 @@
 					waitingFor: person.waiting_for ?? ''
 				}
 			: { ...EMPTY_INPUT };
-		// A meeting already booked from this form keeps its day and time.
+		// A meeting already booked from this form keeps its day and time; else the lead's own
+		// meeting time is the start (round 7, 1.2: the pickers started empty and a retyped time
+		// overwrote it). A booked meeting's row is read-only (it moves on the meeting line).
 		if (def.lane === 'meeting' && bookedAt) {
 			const w = wallClock(bookedAt, zone);
 			input.meetingDay = w.day;
 			input.meetingTime = w.time;
+		} else if (def.lane === 'meeting') {
+			Object.assign(input, meetingPrefill(person.meeting_at, zone));
 		}
 		later = false;
 		error = '';
+		// The meeting's day, time and Book meeting come into view under the choices (UI audit, 23 Dec:
+		// on a phone they were in a tiny scroll area under Save).
+		if (def.lane === 'meeting') void tick().then(() => root?.querySelector<HTMLElement>('[data-testid="status-detail"]')?.scrollIntoView({ block: 'nearest' }));
 	}
 
 	/** Booked from this form: the meeting status with the booking's day and time (the chosen
@@ -398,9 +509,15 @@
 		later = false;
 	}
 
-	/** Save and next. `after` runs once saved instead of moving to the next lead. */
-	async function save(after?: () => void) {
+	/** Save and next. `after` runs once saved instead of moving to the next lead. A meeting still to
+	 *  book is booked first (Save and book), unless `unbooked` (Save without booking). */
+	async function save(after?: () => void, unbooked = false) {
 		if (saving) return;
+		if (bookFirst && !after && !unbooked) {
+			saveAfterBook = true;
+			bookOpen = true;
+			return;
+		}
 		if (undecided) {
 			if (!after) error = 'Say how the call went first: Answered or No answer.';
 			return;
@@ -419,6 +536,16 @@
 		if (!email.ok) {
 			toEmailBox();
 			return;
+		}
+		// A meeting time already past is refused; an odd hour, or a next action outside working
+		// hours, is asked about once (round 7, 1.3).
+		if (form === 'connected' && chosen && !laterNow) {
+			const check = saveCheck(chosen, $state.snapshot(input), zone, new Date(), person.zone, !!bookedAt || !!person.meeting_id);
+			if (check.refuse) {
+				error = check.refuse;
+				return;
+			}
+			if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
 		}
 		saving = true;
 		if (editing) {
@@ -460,7 +587,7 @@
 						(laterNow && d
 							? laterTodayText({ follow_up_on: d.follow_up_on ?? null, follow_up_time: d.follow_up_time ?? null }, new Date(), zone)
 							: form === 'no_answer' && d
-								? comesBackText(d, zone) || 'Call saved'
+								? comesBackText(d, zone) || (d.follow_up_on ? backOnListText(d, today) : 'Call saved')
 								: 'Call saved'),
 					messages: PEOPLE_MESSAGES,
 					onOk: (d) => {
@@ -476,13 +603,14 @@
 			ok = true;
 			if (plan.status) {
 				const r = await mutator.run<PersonDetail>(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/status`, plan.status), {
-					done: (d) => closedNoMobileText(d) ?? 'Outcome saved',
+					// When the lead is back on the list (round 3, sdr #5), from the saved lead.
+					done: (d) => closedNoMobileText(d) ?? backOnListText(d ?? {}, today),
 					messages: PEOPLE_MESSAGES
 				});
 				ok = r.status === 'ok';
 				if (r.status === 'error') failed(r.code ?? '', r.message);
 			}
-			if (ok && plan.note) {
+if (ok && plan.note) {
 				// One "Outcome saved" is enough: the note has no toast of its own.
 				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/notes`, { text: plan.note }), {
 					messages: PEOPLE_MESSAGES
@@ -538,8 +666,25 @@
 		wrapUp.close();
 		onclose?.();
 	}
+	/** "Call back on…" opened or closed. Closed, the day picked in it goes too (round 4, ux #1): Save,
+	 *  Call again and WhatsApp then save the plain miss the line describes. */
+	function toggleCallBack() {
+		callBackOpen = !callBackOpen;
+		if (callBackOpen) return;
+		callBackDay = '';
+		chosen = null;
+		input = { ...EMPTY_INPUT };
+	}
+	/** Why WhatsApp can't be used for this lead (opted out, do not contact, no usable number). */
+	const waWhy = $derived(!wa ? "Can't use WhatsApp here. No mobile number." : wa.disabled && wa.reason ? `Can't use WhatsApp here. ${wa.reason}.` : '');
 	function whatsappInstead() {
-		void save(() => (onwhatsapp ? onwhatsapp() : wa?.run()));
+		// Greyed: nothing is saved and the reason is said (round 4, ux #3: the miss was saved and
+		// counted before the WhatsApp tab said it was not possible).
+		if (!wa || wa.disabled) {
+			error = waWhy;
+			return;
+		}
+		void save(() => (onwhatsapp ? onwhatsapp() : wa.run()));
 	}
 
 	const isText = (t: EventTarget | null) =>
@@ -558,11 +703,18 @@
 			else onclose?.();
 			return;
 		}
-		// Enter saves when a status is chosen and the focus is on a status button or the form itself:
-		// on any other button Enter presses that button.
+		// Enter saves when a status is chosen and the focus is on the chosen status or the form
+		// itself: on any other button, another status's included, Enter presses that button.
 		const t = e.target as HTMLElement;
-		const onOther = t.closest('button, a, [role="combobox"], [role="option"], [role="menuitem"], select, summary') !== null && t.closest('[data-status]') === null;
-		const enterSaves = form === 'connected' && (chosen !== null || laterNow) && !onOther;
+		const status = t.closest('[data-status]');
+		const focus = status
+			? status.getAttribute('aria-pressed') === 'true'
+				? 'chosen'
+				: 'status'
+			: t.closest('button, a, [role="combobox"], [role="option"], [role="menuitem"], select, summary') !== null
+				? 'control'
+				: 'form';
+		const enterSaves = enterSavesAt(focus, form === 'connected' && (chosen !== null || laterNow));
 		const a = outcomeKey(e, isText(e.target), enterSaves);
 		if (!a) return;
 		// Nothing is saved or chosen by a key until the rep has said how the call went.
@@ -577,7 +729,31 @@
 		else chip(chips[0]);
 	}
 
+	/** Close (the X, the phone sheet's Close): asks first when something was typed, as Escape
+	 *  never closes then (audit 23 Dec). */
+	async function closeAsked() {
+		if (closeAction({ pending: pending !== null, dirty }) === 'ask' && !(await askToClose('The outcome you started is not saved yet.'))) return;
+		onclose?.();
+	}
+
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
+
+	/** In a phone's sheet the foot sticks to the sheet's bottom: a field or button scrolled to stops
+	 *  above it (the sheet's scroll padding is the foot's height), never under it. */
+	function footRoom(node: HTMLElement) {
+		const sheet = bare ? node.closest<HTMLElement>('.ui-dialog') : null;
+		if (!sheet) return;
+		const sizes = new ResizeObserver(() => {
+			sheet.style.scrollPaddingBottom = `${Math.ceil(node.getBoundingClientRect().height) + 8}px`;
+		});
+		sizes.observe(node);
+		return {
+			destroy() {
+				sizes.disconnect();
+				sheet.style.removeProperty('scroll-padding-bottom');
+			}
+		};
+	}
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -586,13 +762,16 @@
 
 <section class="form" class:bare bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
-		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
+		<!-- `data-attempt`: the try this miss counts as ("" when none), for the tests (round 7, 1.9). -->
+		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare} data-attempt={attempt}>
 			{#if editing}
 				Change this outcome
 			{:else if undecided}
 				Calling {person.name}…
 			{:else if pending && form === 'no_answer'}
-				{noAnswerHeading(person.name, person.tries + 1)}
+				<!-- "attempt N" only when this miss is a try (round 6, 8.4: a closed or qualified lead, or a
+				     second miss this half-day, showed an attempt that was never counted). -->
+				{noAnswerHeading(person.name, attempt ? Number(attempt) : null)}
 			{:else if pending}
 				Call ended · {person.name}
 			{:else}
@@ -600,18 +779,21 @@
 			{/if}
 		</h2>
 		{#if !pending && onclose && !bare}
-			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={onclose} data-testid="outcome-close"><Icon path={CLOSE} /></button>
+			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={closeAsked} data-testid="outcome-close"><Icon path={CLOSE} /></button>
 		{/if}
 	</div>
 
 	<div class="middle">
 		{#if dialled && !editing}
 			<div class="dialled" data-testid="dialled">
-				<span class="number" data-testid="dialled-number">{dialled}</span>
+				<!-- Grouped to read (round 3, ui #72); Copy copies the number as dialled. -->
+				<span class="number" data-testid="dialled-number">{groupNumber(dialled)}</span>
 				<button type="button" class="btn quiet small" onclick={copyNumber} data-testid="dialled-copy">Copy</button>
 			</div>
 			{#if undecided}<p class="line" role="status">Dial it on your phone. When the call ends, say how it went.</p>{/if}
-		{/if}
+			{:else if undecided && !editing}
+			<p class="line" role="status">When the call ends, say how it went.</p>
+			{/if}
 		{#if (pending || editing) && kind === 'either'}
 			<div class="toggle" role="group" aria-label="How did the call end?">
 				<button type="button" class="btn quiet choice" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
@@ -622,17 +804,24 @@
 		{#if undecided}
 			<!-- Nothing else until Answered or No answer is chosen. -->
 		{:else if form === 'no_answer'}
-			<p class="line">
-				{person.status !== 'UNKNOWN' && person.status !== 'NR' && person.status !== 'FU'
-					? 'The status stays as it is. The try is counted.'
-					: 'Set to No response. The try is counted and the next try is set for you.'}
-			</p>
+			<!-- What the save does (round 3, sdr #7: a qualified lead's miss is not a try). Round 4, 3.4: a
+			     qualified lead keeps its status (1.2); a lead nobody has reached still moves on at its last
+			     try, a day picked or not (B9). Round 5, 8.2: a closed lead counts no try and reopens as Call
+			     back only with a day (the server's rule); a new lead is set to No response. Round 6, 8.4:
+			     a closed lead nobody reached reopens at No response with the day (area 1's 1.1); which
+			     line shows is in `data-line`, for the tests. -->
+			<p class="line" data-testid="no-answer-line" data-line={noAnswer.line}>{noAnswer.text}</p>
 			{#if callBackOpen}
-				<div class="chips" data-testid="callback">
-					{#each chips.filter((c) => !c.later) as c (c.id)}
-						<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
-					{/each}
-					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
+				<!-- Named, and the date box at the kit's date width (round 7, 1.8: unlabelled chips and a
+				     930 px box at 1280). -->
+				<div class="row" role="group" aria-labelledby="callback-label-{person.id}" data-testid="callback">
+					<span class="label" id="callback-label-{person.id}">Call back on</span>
+					<div class="chips">
+						{#each chips.filter((c) => !c.later) as c (c.id)}
+							<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)} data-testid="chip-{c.label}">{c.label}</button>
+						{/each}
+						<div class="date"><DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" testid="callback-date" /></div>
+					</div>
 				</div>
 			{/if}
 			<!-- The note goes with a no-answer too: one card for the call (CRM feedback, 14 Dec). -->
@@ -673,9 +862,18 @@
 				</div>
 			{/if}
 			{#if chosen && !chosen.needs_follow_up}
-				<KeepNextAction {person} closed={chosen.lane === 'closed'} bind:keep={input.keepNext} />
+				<!-- Into the meeting lane: the call after the meeting, unless a next action before it is kept
+				     (round 7, 1.1). -->
+				<KeepNextAction
+					{person}
+					closed={chosen.lane === 'closed'}
+					meeting={chosen.lane === 'meeting' && person.lane !== 'meeting' ? { day: input.meetingDay, today } : null}
+					bind:keep={input.keepNext}
+				/>
 			{/if}
-			{#if chosen && statusNote(chosen)}
+			<!-- A meeting status says what it still needs once, beside Save (UI round 2, no. 7: "Pick the
+			     meeting day below." and "Pick the day and time of the meeting." both showed). -->
+			{#if chosen && chosen.lane !== 'meeting' && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
@@ -689,9 +887,10 @@
 							<span class="label">Next action</span>
 							<div class="chips">
 								{#each chips as c, i (c.id)}
+									<!-- Compact, as the statuses and the buttons under Save (round 5, 8.6: three heights). -->
 									<button
 										type="button"
-										class="btn quiet choice"
+										class="btn quiet small choice"
 										aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
 										data-testid="chip-{c.label}"
 										onclick={() => chip(c)}
@@ -708,7 +907,9 @@
 								{/if}
 							</div>
 						</div>
-						<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+						<!-- Each label on top, as Next action and Note (round 5, 8.6: Do and Waiting for had theirs at
+						     the side, and WhatsApp wrapped alone). -->
+						<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
 					{/if}
 					{#if chosen.lane === 'meeting'}
 						<div class="row">
@@ -716,19 +917,28 @@
 							<div class="chips">
 								{#if bookedAt}
 									<span class="booked" data-testid="meeting-booked">Booked: {whenText(input.meetingDay, input.meetingTime)}, with a Meet link</span>
+								{:else if person.meeting_id && person.meeting_at}
+									<!-- Booked already: read-only, moved on the meeting line (round 7, 1.2). -->
+									<span class="booked" data-testid="meeting-booked-line">{bookedLine(person.meeting_at, zone)}</span>
 								{:else}
 									<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
 									<div class="time">
 										<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
 									</div>
 								{/if}
-								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
 								<!-- Mounted while the meeting status is chosen, so its "Meeting booked" window stays
-								     open after booking; its button goes once booked. -->
-								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} email={emailTyped} onbooked={booked} />
-							</div>
-						</div>
-					{/if}
+								     open after booking; its button goes once booked. Save and book opens it too. -->
+								<BookMeeting personId={person.id} button={!bookedAt && !person.meeting_id} bind:open={bookOpen} day={input.meetingDay} time={input.meetingTime} remarks={input.meetingRemarks} email={emailTyped} onbooked={booked} />
+								</div>
+								</div>
+								<!-- The client reads it while a booking follows (round 3, priv #1): a real label says so.
+								     Booked already, the words stay with the studio (round 5, 8.3); the invitation takes
+								     1,000 characters, so the box does too. -->
+								<label class="remark"
+								>{invites ? "Remarks · goes on the client's invitation" : 'Meeting notes (studio only)'}
+								<input class="input" bind:value={input.meetingRemarks} maxlength="1000" data-testid="meeting-remarks" />
+								</label>
+								{/if}
 				</div>
 			{/if}
 
@@ -763,22 +973,31 @@
 		{#if error}<FormMessage message={error} />{/if}
 	</div>
 
-	<div class="foot">
-		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
+	<div class="foot" use:footRoom>
+		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
 		<div class="actions">
-			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">{saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
-			{#if form === 'no_answer' && !editing && !undecided}
-				<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
-				<button type="button" class="btn quiet small" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
-				<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
+			{#if bookFirst}
+				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
 			{#if pending?.source === 'phone'}
 				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
-				     says it: nothing is logged (CRM feedback, 14 Dec). -->
-				<button type="button" class="btn quiet small" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
+				     says it: nothing is logged (CRM feedback, 14 Dec). Beside Save, not alone on a row
+				     under the three other ways on (round 6, 8.5). -->
+				<button type="button" class="btn quiet small didnt" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
+			{/if}
+			{#if form === 'no_answer' && !editing && !undecided}
+				<!-- The three other ways on, in one row (round 3, ui #74: five full-width buttons on a phone). -->
+				<div class="others" role="group" aria-label="Or">
+					<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
+					<!-- "WhatsApp", not "WhatsApp instead": the three fit one row in the desktop card (round 4, ui #10). -->
+					<button type="button" class="btn quiet small" aria-disabled={saving || !!waWhy} aria-describedby={waWhy ? `wa-why-${person.id}` : undefined} title={waWhy || undefined} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp</button>
+					<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={toggleCallBack} data-testid="call-back-on"><span>Call back<span class="on">{' '}on</span>…</span></button>
+					{#if waWhy}<span class="sr-only" id="wa-why-{person.id}">{waWhy}</span>{/if}
+				</div>
 			{/if}
 			{#if bare && !pending && onclose}
-				<button type="button" class="btn quiet small" onclick={onclose} data-testid="outcome-close">Close</button>
+				<button type="button" class="btn quiet" onclick={closeAsked} data-testid="outcome-close">Cancel</button>
 			{/if}
 		</div>
 	</div>
@@ -807,8 +1026,41 @@
 	.form.bare .foot {
 		padding-inline: 0;
 	}
+	/* The whole sheet scrolls (UI audit, 23 Dec: the middle was a tiny scroll area under the hint,
+	   Save and Close); Save stays at the sheet's foot, as a dialog's buttons do. */
+	.form.bare {
+		max-height: none;
+	}
+	.form.bare .middle {
+		overflow: visible;
+	}
 	.form.bare .foot {
-		background: transparent;
+		position: sticky;
+		bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+		z-index: 1;
+		padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+		border-radius: 0;
+	}
+	/* More below the foot (the sheet sets \`data-more-below\` while it is scrolled short of its end):
+	   the dialogs' line and fade, so a sentence the foot cuts reads as more, not as missing (UI
+	   round 2, no. 6: the brochure reason was sliced under it). */
+	:global(.ui-dialog[data-more-below]) .form.bare .foot {
+		box-shadow: inset 0 1px 0 var(--control-line);
+	}
+	:global(.ui-dialog[data-more-below]) .form.bare .foot::before {
+		content: '';
+		position: absolute;
+		inset: auto 0 100% 0;
+		height: var(--space-6);
+		background: linear-gradient(to bottom, transparent, var(--surface-1));
+		pointer-events: none;
+	}
+	/* 400% zoom or a phone on its side: a stuck foot would leave a thin strip (UX round 2, no. 5;
+	   as ActionBar and SaveBar). */
+	@media (max-height: 479px) {
+		.form.bare .foot {
+			position: static;
+		}
 	}
 	.top {
 		flex: none;
@@ -947,8 +1199,11 @@
 			gap: 5px;
 		}
 		.status {
-			min-height: 32px;
-			padding-inline: 9px;
+			/* The compact height of the card's other choices (round 5, 8.6). */
+			min-height: var(--hit-s);
+			/* Tight enough that "Meeting scheduled" stays on one line at 1366 (round 3, ui #5). */
+			gap: var(--space-1);
+			padding-inline: 6px;
 			font: var(--t-label);
 			font-weight: 600;
 		}
@@ -957,20 +1212,20 @@
 			margin-left: auto;
 		}
 	}
-	@media (hover: none) {
+	/* No keys on a touch screen or a phone's width (UI audit, 23 Dec). */
+	@media (hover: none), (max-width: 767px) {
 		kbd.hint,
 		.save kbd,
-		.press {
+		.press,
+		.status kbd.num {
 			display: none;
 		}
 	}
+	/* The status's day, time and meeting fields sit in the form itself, never a box in the box
+	   (UI round 2, no. 7). */
 	.detail {
 		display: grid;
 		gap: var(--space-3);
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		background: var(--surface-2);
 	}
 	.row {
 		display: grid;
@@ -983,18 +1238,26 @@
 	.time {
 		min-width: 9rem;
 	}
+	/* The kit's date width (`Field width="date"`). */
+	.date {
+		width: 200px;
+		max-width: 100%;
+	}
 	.why {
 		align-self: center;
 		font: var(--t-label);
 		color: var(--text-2);
 	}
+	/* The reason is a link for whoever can add the PDF: it reads as one (UI round 2, no. 6). */
+	a.why {
+		color: var(--text-strong);
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
 	.booked {
 		align-self: center;
 		color: var(--text-strong);
-	}
-	.remarks {
-		flex: 1 1 10rem;
-		min-width: 0;
 	}
 	.remark {
 		display: grid;
@@ -1008,16 +1271,52 @@
 	.save {
 		flex: 1 1 auto;
 	}
+	.others {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	/* The desktop card: the three other ways on stay on one row under Save (round 4, ui #10: they
+	   wrapped onto two more rows). */
+	.others .btn {
+		padding-inline: var(--space-2);
+	}
+	/* The client's email is a field like Note and Remarks (round 3, ui #26): the same label. */
+	.form :global(.email-needed label) {
+		color: inherit;
+	}
 	/* A phone's sheet: one status a row, full width, never cut (design D). */
 	@media (max-width: 767px) {
 		.statuses {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		/* Full width with room inside: the narrow card's tight padding is not a phone's (round 5,
+		   8.4: the text sat 6 px from the border, and the tick touched the name). */
 		.status {
 			min-height: var(--hit);
+			gap: var(--space-2);
+			padding-inline: var(--space-3);
+			font: var(--t-body);
 		}
-		.actions .btn {
+		.actions > .btn {
 			flex: 1 1 100%;
+		}
+		/* The three other ways on share one row, each as wide as its words and the last taking the
+		   rest (round 5, 8.5: "Call back on…" broke onto three lines in a third). */
+		.others {
+			flex: 1 1 100%;
+			display: grid;
+			grid-template-columns: auto auto minmax(0, 1fr);
+		}
+		/* "Call back…" on a phone: with its tick, "Call back on…" still took two lines. */
+		.others .on {
+			display: none;
+		}
+		.others .btn {
+			height: auto;
+			min-height: var(--hit);
+			white-space: normal;
+			line-height: 1.2;
 		}
 	}
 </style>

@@ -484,7 +484,13 @@ impl MetaCloudWhatsApp {
             .send()
             .await
             .map_err(|e| {
-                ProviderError::Unavailable(format!("whatsapp request failed: {}", e.without_url()))
+                // A connection that never opened sent nothing ([`surely_not_sent`]).
+                let what = if e.is_connect() {
+                    CONNECT_FAILED
+                } else {
+                    "whatsapp request failed"
+                };
+                ProviderError::Unavailable(format!("{what}: {}", e.without_url()))
             })?;
         let status = res.status();
         // Error bodies are reduced to the numeric error codes: the message text may echo
@@ -500,13 +506,25 @@ impl MetaCloudWhatsApp {
                 ProviderError::Rejected(detail)
             });
         }
+        // Meta said yes (a 2xx) but the answer can't be read, or has no id: it may well have gone,
+        // so it is never reported as a refusal that invites a second copy (round 5, 4.2).
         match body["messages"][0]["id"].as_str() {
             Some(id) => Ok(ProviderMessageId(id.to_string())),
-            None => Err(ProviderError::Rejected(
-                "whatsapp response without message id".into(),
-            )),
+            None => Err(ProviderError::Unavailable(ACCEPTED_UNREADABLE.into())),
         }
     }
+}
+
+/// A send Meta answered with a 2xx whose body is unreadable or has no message id: it may have
+/// gone ([`surely_not_sent`] is false for it).
+pub const ACCEPTED_UNREADABLE: &str =
+    "whatsapp accepted the send but its answer had no message id: may have gone";
+
+/// Meta said yes to the send (a 2xx) but gave no message id ([`ACCEPTED_UNREADABLE`]): it most
+/// likely went, so the studio notifier records it as sent, unconfirmed, and never sends it again
+/// (round 6, 4.1).
+pub fn accepted_unreadable(e: &ProviderError) -> bool {
+    matches!(e, ProviderError::Unavailable(m) if m == ACCEPTED_UNREADABLE)
 }
 
 fn envelope(to_e164: &str, template: &str, language: &str, components: Vec<Value>) -> Value {
@@ -528,13 +546,36 @@ fn envelope(to_e164: &str, template: &str, language: &str, components: Vec<Value
 /// 130429 (throughput reached), 131056 (too many messages to this number), 131048 (spam rate
 /// limit), 4 / 80007 (app or account rate limit), 1 / 2 / 131000 / 131016 (unknown or temporary
 /// service error). Everything else (an invalid number, a template problem) is final.
+/// How a send that never reached Meta (the connection did not open) begins.
+pub const CONNECT_FAILED: &str = "whatsapp connect failed";
+
+/// Meta surely sent nothing: the connection never opened, or Meta said "too many requests"
+/// (HTTP 429, or its rate-limit codes). Any other `Unavailable` (a timeout, a dropped
+/// connection, a 5xx) may come after Meta took the message, so it is not sent again (round 2,
+/// 5.8). A refusal sent nothing either.
+pub fn surely_not_sent(e: &ProviderError) -> bool {
+    match e {
+        ProviderError::Rejected(_) => true,
+        ProviderError::Unavailable(m) => {
+            m.starts_with(CONNECT_FAILED)
+                || m.starts_with("whatsapp http 429")
+                || RATE_LIMIT_CODES
+                    .iter()
+                    .any(|c| m.contains(&format!("meta error {c}/")))
+        }
+    }
+}
+
+/// Meta's "too many" codes: nothing was sent, try again later. The one list both
+/// [`surely_not_sent`] and [`meta_error_is_transient`] read (round 3, 5.6: 131048, the spam
+/// rate limit, was retried by one and "may have gone" to the other, so never sent).
+pub const RATE_LIMIT_CODES: [i64; 5] = [4, 80007, 130429, 131048, 131056];
+
 pub fn meta_error_is_transient(http_status: u16, code: i64) -> bool {
     http_status == 429
         || http_status >= 500
-        || matches!(
-            code,
-            1 | 2 | 4 | 80007 | 130429 | 131000 | 131016 | 131048 | 131056
-        )
+        || RATE_LIMIT_CODES.contains(&code)
+        || matches!(code, 1 | 2 | 131000 | 131016)
 }
 
 #[async_trait]
@@ -651,6 +692,91 @@ mod tests {
             invite_language: "en".into(),
         })
         .unwrap()
+    }
+
+    /// Round 2 (5.8): only a send that surely reached nobody is worth sending again.
+    #[tokio::test]
+    async fn only_a_send_that_never_reached_meta_is_surely_not_sent() {
+        // Nothing listens on port 1: the connection never opens.
+        let e = meta()
+            .send_named_template("+919800000001", "meeting_reminder", "en", &[])
+            .await
+            .unwrap_err();
+        assert!(surely_not_sent(&e), "{e}");
+        for (detail, sure) in [
+            ("whatsapp http 429, meta error 130429/0", true),
+            ("whatsapp http 400, meta error 131056/0", true),
+            ("whatsapp http 400, meta error 131048/0", true),
+            ("whatsapp http 400, meta error 4/0", true),
+            ("whatsapp http 400, meta error 14/0", false),
+            ("whatsapp request failed: operation timed out", false),
+            ("whatsapp http 503, meta error 0/0", false),
+            ("whatsapp http 500, meta error 131000/0", false),
+        ] {
+            assert_eq!(
+                surely_not_sent(&ProviderError::Unavailable(detail.into())),
+                sure,
+                "{detail}"
+            );
+        }
+        assert!(surely_not_sent(&ProviderError::Rejected("x".into())));
+    }
+
+    /// Meta at `base` answers every send with HTTP `status` and the raw `body`.
+    async fn meta_answering(status: u16, body: &'static str) -> MetaCloudWhatsApp {
+        use axum::http::StatusCode;
+        let app = axum::Router::new().fallback(axum::routing::any(move || async move {
+            (StatusCode::from_u16(status).unwrap(), body)
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        MetaCloudWhatsApp::new(MetaConfig {
+            base_url: format!("http://{addr}"),
+            api_version: "v23.0".into(),
+            phone_number_id: "111".into(),
+            token: "t".into(),
+            otp_template: "otp".into(),
+            language: "en".into(),
+            invite_language: "en".into(),
+        })
+        .unwrap()
+    }
+
+    /// Round 5 (4.2): a 2xx Meta answered with an unreadable body, or one without an id, may
+    /// have gone: never a refusal, never "surely not sent".
+    #[tokio::test]
+    async fn a_yes_with_an_unreadable_answer_may_have_gone() {
+        for body in ["not json at all", "{}", r#"{"messages":[]}"#] {
+            let e = meta_answering(200, body)
+                .await
+                .send_text("+919800000001", "Hi")
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&e, ProviderError::Unavailable(m) if m == ACCEPTED_UNREADABLE),
+                "{body}: {e:?}"
+            );
+            assert!(!surely_not_sent(&e), "{body}");
+            assert!(accepted_unreadable(&e), "{body}");
+        }
+        // A readable yes still gives the id; a 400 is still a refusal.
+        let id = meta_answering(200, r#"{"messages":[{"id":"wamid.ok"}]}"#)
+            .await
+            .send_text("+919800000001", "Hi")
+            .await
+            .unwrap();
+        assert_eq!(id.0, "wamid.ok");
+        let e = meta_answering(400, r#"{"error":{"code":131026}}"#)
+            .await
+            .send_text("+919800000001", "Hi")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, ProviderError::Rejected(_)), "{e:?}");
+        assert!(!accepted_unreadable(&e));
+        assert!(!accepted_unreadable(&ProviderError::Unavailable(
+            "whatsapp request failed: operation timed out".into()
+        )));
     }
 
     #[test]

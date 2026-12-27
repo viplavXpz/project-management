@@ -15,7 +15,9 @@
 //! Refusals are `422 {"error": <code>}`: `date_locked`,
 //! `beyond_agreed_date`, `bad_dates`, `delivery_required`, `delivery_exists`, `bad_order`,
 //! `has_tasks`, `invalid_assignee`, `tasks_outside_milestone` (a date edit would leave a task
-//! outside the milestone), `invalid_date` (any date outside 2000..=2100).
+//! outside the milestone), `invalid_date` (any date outside 2000..=2100), `plan_sent_lead_only`
+//! (owner B23, round 7: an edit that takes back a sent plan or reopens a confirmed one is the
+//! project's Lead's; the team keeps every other edit, and every edit of a draft plan).
 
 use axum::{
     Json, Router,

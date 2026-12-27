@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+	addedByLine,
 	approvedLines,
 	approveLabel,
 	atTime,
+	cardHeading,
 	changesOf,
 	clientBar,
 	commentHint,
 	declinedOf,
 	madeLine,
 	nameList,
+	qcBoxShown,
 	roundCostSentence,
 	SAID_LABEL,
 	shownNumbers,
@@ -131,7 +134,7 @@ describe('client bar by state', () => {
 		// D7 (owner, 16 Dec): "Send for changes" says what it costs (its name keeps the count), and
 		// Approve stays beside it, approving with the comments as notes.
 		expect(b.main).toEqual({ key: 'send', label: 'Send for changes (uses a round)', name: 'Send 3 comments: send for changes (uses a round)' });
-		expect(b.second).toEqual({ key: 'approve', label: 'Approve with these notes (no new round)' });
+		expect(b.second).toEqual({ key: 'approve', label: 'Approve with these notes' });
 		expect(b.note).toEqual(['2 by Dev, 1 by you. Dev is done']);
 		// The cost stands over the button in full words, from the real numbers (ruling 6).
 		expect(b.lead).toEqual([
@@ -140,6 +143,12 @@ describe('client bar by state', () => {
 			// The answer-by date (ruling 5).
 			'Feedback due Fri 4 Dec'
 		]);
+	});
+	it('a phone says the note a desktop says, one text (round 6, ui 14)', () => {
+		const lead = bar({ panel: panel({ drafts: ['a', 'b'], unsent: [mine] }), ticked: 2 });
+		expect(lead.short).toBe(lead.note.join('\n'));
+		const own = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: reviewer, ready: toRiya }), ticked: 1 });
+		expect(own.short).toBe(own.note.join('\n'));
 	});
 	it('counts only what starts ticked (M4)', () => {
 		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, dev] }), ticked: 1 });
@@ -384,6 +393,11 @@ describe('the hint over a client\'s comments', () => {
 		expect(commentHint('client', true, 1)).toBe('Tap the picture to add another comment.');
 		expect(commentHint('client', false, 0)).toBe('');
 		expect(commentHint('studio', true, 0)).toBe('');
+		// UI audit 23 Dec, 37: a mouse clicks, and with no picture only a general comment is possible.
+		expect(commentHint('client', true, 0, null, 'Click')).toBe('Click the picture where you want a change, or write a general comment.');
+		expect(commentHint('client', true, 0, null, 'Click', false)).toBe('Write a general comment with the changes you want.');
+		// Round 4 (7.7): nothing under the "Add a general comment" button that would only repeat it.
+		expect(commentHint('client', true, 2, null, 'Tap', false)).toBe('');
 	});
 });
 
@@ -402,5 +416,32 @@ describe("the studio's line over the comment list", () => {
 	});
 	it('leaves out the round of an extra round and counts one comment in the singular', () => {
 		expect(studioStateLine({ panel: panel({ round_next: { number: 4, limit: 3, extra: true } }), comments: [row({})] })).toBe('1 comment: 0 assigned, 0 fixed.');
+	});
+});
+
+describe('a comment card says its number and author once (round 4, 7.7)', () => {
+	it('names the number as the comment\'s, not a count', () => {
+		expect(cardHeading(4, 'Lena')).toBe('Comment 4 · Lena');
+		expect(cardHeading(null, 'Lena')).toBe('Lena');
+	});
+	it('drops "Added by" when it only repeats the author', () => {
+		expect(addedByLine('Lena', 'Lena')).toBe('');
+		expect(addedByLine('Riya', 'Lena')).toBe('Added by Lena');
+		expect(addedByLine('Riya', null)).toBe('');
+	});
+});
+
+describe("the checker's comment box on a phone (round 4, 7.5)", () => {
+	const at = (o: Partial<{ phone: boolean; open: boolean; writing: boolean; text: string }>) =>
+		qcBoxShown({ phone: true, open: true, writing: false, text: '', ...o });
+	it('waits behind "Add comment" on a phone until pressed', () => {
+		expect(at({})).toBe(false);
+		expect(at({ writing: true })).toBe(true);
+		expect(at({ phone: false })).toBe(true);
+	});
+	it('always shows words already typed', () => {
+		expect(at({ text: 'The logo' })).toBe(true);
+		expect(at({ open: false, text: 'The logo' })).toBe(true);
+		expect(at({ open: false, phone: false })).toBe(false);
 	});
 });

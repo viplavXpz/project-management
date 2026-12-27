@@ -33,7 +33,7 @@
 		const n = data.next[id];
 		return n ? `${n.name}, ${rowDay(n.due_on, data.today)}` : 'None planned';
 	};
-	const stateOf = (p: StudioProjects['projects'][number]) => (p.archived ? 'Archived' : p.stage === 'delivered' ? 'Delivered' : p.health !== 'on_track' ? 'trouble' : '');
+	const stateOf = (p: StudioProjects['projects'][number]) => (p.archived ? 'Archived' : p.stage === 'delivered' ? 'Delivered' : p.on_hold ? 'On hold' : p.health !== 'on_track' ? 'trouble' : '');
 	// The State column is not drawn when no row has anything to say (a freelancer's two quiet projects).
 	const anyState = $derived(shown.some((p) => stateOf(p) !== ''));
 	const freelancer = $derived(!!page.data.me && page.data.me.side === 'studio' && !page.data.me.studio_caps.includes('project.view'));
@@ -68,23 +68,25 @@
 		<EmptyState line={query.trim() ? `No project matches “${query.trim()}”.` : only === 'trouble' ? 'Nothing is late or at risk.' : 'No projects yet.'} />
 	{/snippet}
 	{#each shown as p (p.id)}
-		{#snippet nextCell()}{@const n = nextOf(p.id)}<span class:none={!data.next[p.id]}>{n}</span>{/snippet}
-		{#snippet dateCell()}<span class="phone-label">Delivery </span><span class:none={!p.delivery_date}>{p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}</span>{/snippet}
+		<!-- On a phone the next date says what it is ("Next: "), and is left out when it is the delivery
+		     itself, which the line under it already gives (round 3, 19). -->
+		{#snippet nextCell()}{@const n = nextOf(p.id)}<span class="next" class:same={!!p.delivery_date && data.next[p.id]?.due_on === p.delivery_date}><span class="phone-label">{'Next: '}</span><span class:none={!data.next[p.id]}>{n}</span></span>{/snippet}
+		{#snippet stateCell()}
+			{#if p.archived}<Status kind="neutral" text="Archived" />
+			{:else if p.stage === 'delivered'}<Status kind="done" text="Delivered" />
+			{:else if p.on_hold}<Status kind="on_hold" text="On hold" />
+			{:else if p.health !== 'on_track'}<Status kind={p.health} text={p.health === 'late' ? 'Late' : 'At risk'} />{/if}
+		{/snippet}
+		{#snippet dateCell()}<span class="phone-label">{'Delivery '}</span><span class:none={!p.delivery_date}>{p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}</span>{/snippet}
 		<ListRow
 			name={nameOf(p)}
 			href="/projects/{p.id}"
 			detail={p.client_company_name}
 			next={nextCell}
 			date={dateCell}
+			status={anyState ? stateCell : undefined}
 			testid="project-row"
-		>
-			{#snippet status()}
-				{#if p.archived}<Status kind="neutral" text="Archived" />
-				{:else if p.stage === 'delivered'}<Status kind="done" text="Delivered" />
-				{:else if p.on_hold}<Status kind="on_hold" text="On hold" />
-				{:else if p.health !== 'on_track'}<Status kind={p.health} text={p.health === 'late' ? 'Late' : 'At risk'} />{/if}
-			{/snippet}
-		</ListRow>
+		/>
 	{/each}
 </List>
 <p><a class="switch" href={data.archived ? base : `${base}?archived=1`}>{data.archived ? 'Hide archived projects' : 'Show archived projects too'}</a></p>
@@ -130,6 +132,9 @@
 		/* On a phone the date has no column heading: it says what it is. */
 		.phone-label {
 			display: inline;
+		}
+		.next.same {
+			display: none;
 		}
 	}
 </style>

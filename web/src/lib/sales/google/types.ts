@@ -1,9 +1,31 @@
 /** Lane E's API shapes (the generated contract has them too; these keep the folder standalone). */
+import { shortWhen } from '$lib/format';
 import type { EmptyField, TemplateChoice } from './composer';
 
 export type GoogleState = 'not_set_up' | 'not_connected' | 'connected' | 'needs_reconnect';
 
-export type GoogleStatus = { state: GoogleState | string; email?: string | null };
+export type GoogleStatus = {
+	state: GoogleState | string;
+	email?: string | null;
+	/** When the mailbox was last checked successfully; none yet just after Connect. */
+	checked_at?: string | null;
+};
+
+/** A mailbox not checked for this long is late: replies are not reaching the portal. */
+export const MAIL_CHECK_LATE_MS = 60 * 60 * 1000;
+
+/** "Mail last checked Thu 24 Dec, 10:30." for a connected account, and whether it is late
+ *  (round 2, 5.3: one bad message stopped a rep's mail check and nobody was told). */
+export function mailCheckLine(status: GoogleStatus, now: Date = new Date(), zone?: string): { text: string; late: boolean } | null {
+	if (status.state !== 'connected') return null;
+	if (!status.checked_at) return { text: 'Your mail has not been checked yet. It is checked every few minutes.', late: false };
+	const at = new Date(status.checked_at);
+	const when = shortWhen(at, zone, now);
+	const late = now.getTime() - at.getTime() > MAIL_CHECK_LATE_MS;
+	return late
+		? { text: `Your mail was last checked ${when}. Replies from your leads may be missing; an Admin has been told.`, late: true }
+		: { text: `Mail last checked ${when}.`, late: false };
+}
 
 export type EmailMessage = {
 	id: string;
@@ -38,8 +60,14 @@ export type Meeting = {
 	minutes: number;
 	meet_url?: string | null;
 	state: 'booked' | 'cancelled' | string;
+	/** Google confirmed the booking. A booked meeting that is not is a reservation whose answer
+	 *  never came: Book again or cancel it (round 3, 5.2). */
+	confirmed?: boolean;
+	/** After a move only: whether Google sent the guests the new time. */
+	invitation_sent?: boolean | null;
 	attendees: string[];
-	/** Who was invited, named: the client, the organizer (the rep) and the colleagues. */
+	/** Who was invited, named: the client, the organizer (the rep), the colleagues and any extra
+	 *  guests (`guest`, named by their address). */
 	guests?: MeetingGuest[];
 	mine: boolean;
 	rep_time_zone: string;
@@ -50,9 +78,10 @@ export type Meeting = {
 
 export type MeetingReminder = { id: string; at: string; channel: 'whatsapp' | 'email' | string; label: string };
 
-export type TeamMember = { id: string; name: string };
+/** A sales colleague who can be invited, with the address the invitation goes to. */
+export type TeamMember = { id: string; name: string; email?: string | null };
 
-export type MeetingGuest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | string };
+export type MeetingGuest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | 'guest' | string };
 
 export type MeetingList = {
 	person_time_zone?: string | null;
@@ -63,6 +92,8 @@ export type MeetingList = {
 	person_opted_out?: boolean;
 	meetings: Meeting[];
 	team: TeamMember[];
+	/** The caller, who organizes what they book, on their Google account's calendar. */
+	organizer?: TeamMember;
 };
 
 /** One file of an email template (17 Dec: the brochure is the "Brochure" template's PDF). */

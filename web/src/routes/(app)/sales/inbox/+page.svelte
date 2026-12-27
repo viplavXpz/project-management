@@ -105,10 +105,12 @@
 	{/snippet}
 </PageHeader>
 
-<div class="inbox" data-view={selected ? 'pane' : 'list'}>
+<div class="inbox" class:none={items.length === 0} data-view={selected ? 'pane' : 'list'}>
 	<div class="left">
 		<InboxList {items} selected={selected?.person_id ?? null} filter={data.filter} channel={data.channel} canSeeAll={data.canSeeAll} {meId} onclaim={claim} hasMore={cursor !== null} {loadingMore} {href} onmore={more} keepPlace={wide} />
 	</div>
+	<!-- Nothing waiting: the list says so once, and there is no empty pane beside it (UI audit 23 Dec). -->
+	{#if items.length > 0}
 	<div class="right">
 		{#if selected}
 			<div class="back"><BackLink exact parent={{ label: 'the list', href: href({ person: null }) }} /></div>
@@ -116,9 +118,10 @@
 				<InboxPane item={selected} onresolved={resolved} />
 			{/key}
 		{:else}
-			<EmptyState line={items.length === 0 ? 'Nothing is waiting, so there is nothing to answer.' : 'Choose a message on the left to read it and reply.'} testid="inbox-pick" />
+			<EmptyState line="Choose a message on the left to read it and reply." testid="inbox-pick" />
 		{/if}
 	</div>
+	{/if}
 </div>
 
 <style>
@@ -127,6 +130,9 @@
 		grid-template-columns: minmax(16rem, 24rem) minmax(0, 1fr);
 		gap: var(--space-5);
 		align-items: start;
+	}
+	.inbox.none {
+		grid-template-columns: minmax(0, 32rem);
 	}
 	.back {
 		display: none;

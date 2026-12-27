@@ -157,6 +157,40 @@ pub fn later_today(
     (today.succ_opt().unwrap_or(today), hours.start)
 }
 
+/// How many working days after an Email or WhatsApp next action is sent the lead comes back
+/// (audit 23 Dec: sending cleared the date and the lead fell off Today for good).
+pub const REPLY_WAIT_WORKING_DAYS: u32 = 2;
+
+/// The day `n` working days after `from` (`from` itself never counts; at least one day on).
+pub fn working_days_on(
+    from: NaiveDate,
+    n: u32,
+    is_working_day: impl Fn(NaiveDate) -> bool,
+) -> NaiveDate {
+    let mut day = from;
+    let mut left = n.max(1);
+    // At most a year ahead: a calendar with no working day at all still gets an answer.
+    for _ in 0..366 {
+        day = day.succ_opt().unwrap_or(day);
+        if is_working_day(day) {
+            left -= 1;
+            if left == 0 {
+                return day;
+            }
+        }
+    }
+    day
+}
+
+/// What a lead waits for once the Email or WhatsApp its next action asked for has gone: the
+/// studio's own "A reply to my email", or its WhatsApp twin.
+pub fn reply_waiting(sent: super::status::FollowUpAction) -> &'static str {
+    match sent {
+        super::status::FollowUpAction::WhatsApp => "A reply to my WhatsApp",
+        _ => "A reply to my email",
+    }
+}
+
 /// A rep who might take a person whose tries ran out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -201,9 +235,16 @@ pub fn reshuffle_text(tries: i32, from: &str, to: &str) -> String {
     format!("No answer {times}; moved from {from} to {to}")
 }
 
-/// The timeline line of a move to the closer: "Moved to Devyani for closure after the meeting".
-pub fn closer_text(closer: &str) -> String {
-    format!("Moved to {closer} for closure after the meeting")
+/// The timeline line of a move to the closer: "Moved to Imogen for closure after the meeting",
+/// or "... after the discovery call" when the lead never had a meeting (round 3, ui no. 22: it
+/// said "after the meeting" beside "Meeting: None booked").
+pub fn closer_text(closer: &str, had_meeting: bool) -> String {
+    let after = if had_meeting {
+        "the meeting"
+    } else {
+        "the discovery call"
+    };
+    format!("Moved to {closer} for closure after {after}")
 }
 
 #[cfg(test)]
@@ -217,6 +258,35 @@ mod tests {
 
     fn t(h: u32, m: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn a_sent_email_comes_back_two_working_days_on() {
+        let weekdays = |d: NaiveDate| d.weekday().number_from_monday() <= 5;
+        // Wed 23 Dec 2026: Fri 25.
+        assert_eq!(
+            working_days_on(d(2026, 12, 23), REPLY_WAIT_WORKING_DAYS, weekdays),
+            d(2026, 12, 25)
+        );
+        // Thu 24: past the weekend, Mon 28.
+        assert_eq!(
+            working_days_on(d(2026, 12, 24), REPLY_WAIT_WORKING_DAYS, weekdays),
+            d(2026, 12, 28)
+        );
+        // A holiday on Fri 25 counts as no day: Mon 28.
+        let no_xmas = |x: NaiveDate| weekdays(x) && x != d(2026, 12, 25);
+        assert_eq!(
+            working_days_on(d(2026, 12, 23), 2, no_xmas),
+            d(2026, 12, 28)
+        );
+        assert_eq!(
+            reply_waiting(crate::sales::status::FollowUpAction::Email),
+            "A reply to my email"
+        );
+        assert_eq!(
+            reply_waiting(crate::sales::status::FollowUpAction::WhatsApp),
+            "A reply to my WhatsApp"
+        );
     }
 
     fn at(zone: Tz, day: NaiveDate, h: u32, m: u32, s: u32) -> DateTime<Utc> {
@@ -401,8 +471,12 @@ mod tests {
             "No answer once; moved from Asha to Meera"
         );
         assert_eq!(
-            closer_text("Devyani"),
-            "Moved to Devyani for closure after the meeting"
+            closer_text("Imogen", true),
+            "Moved to Imogen for closure after the meeting"
+        );
+        assert_eq!(
+            closer_text("Imogen", false),
+            "Moved to Imogen for closure after the discovery call"
         );
     }
 

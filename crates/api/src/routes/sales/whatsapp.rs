@@ -24,7 +24,7 @@ use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::UserId;
-use domain::sales::chat::refusal::{UNREACHABLE, refusal_message};
+use domain::sales::chat::refusal::{MAY_HAVE_GONE, UNREACHABLE, refusal_message};
 use domain::sales::chat::templates::is_reminder_template;
 use domain::sales::chat::{
     FillPerson, SendBlock, Window, check_send, fill, normalize_codes, render_preview,
@@ -39,7 +39,6 @@ use domain::sales::timeline::{EntryKind, NewEntry};
 use providers::{ProviderError, whatsapp::TemplateParam};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use storage::Disposition;
 use uuid::Uuid;
 
 use super::SalesUser;
@@ -82,6 +81,9 @@ pub struct WaMessage {
     pub status: String,
     /// Why it failed, in plain words.
     pub error: Option<String>,
+    /// A failed send Meta did not answer for (a timeout, a 5xx): it may have gone, so Retry asks
+    /// before sending a second copy (round 6, 4.8).
+    pub may_have_gone: bool,
     pub sent_by: Option<Uuid>,
     pub at: DateTime<Utc>,
     pub media: Option<WaMedia>,
@@ -161,8 +163,9 @@ pub struct WaSendBody {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct WaSendResult {
     pub message: WaMessage,
-    /// It did the lead's WhatsApp next action that was due, now cleared: the page asks "What
-    /// next?" (CRM feedback, 14 Dec).
+    /// It did the lead's WhatsApp next action that was due, which now comes back in two working
+    /// days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+    /// Dec).
     pub next_action_cleared: bool,
 }
 
@@ -200,6 +203,12 @@ pub struct WaTemplatesIn {
     pub templates: Vec<WaTemplateIn>,
 }
 
+/// Whether a stored failure says the send may have gone: the rep's words, or the meeting reminder
+/// job's.
+fn may_have_gone(error: Option<&str>) -> bool {
+    matches!(error, Some(e) if e == MAY_HAVE_GONE || e == crate::sales_jobs::reminders::MAY_HAVE_GONE)
+}
+
 fn message_out(m: &MessageRow, media: Option<WaMedia>) -> WaMessage {
     WaMessage {
         id: m.id,
@@ -208,6 +217,7 @@ fn message_out(m: &MessageRow, media: Option<WaMedia>) -> WaMessage {
         template: m.template.clone(),
         status: m.status.clone(),
         error: m.error.clone(),
+        may_have_gone: m.status == "failed" && may_have_gone(m.error.as_deref()),
         sent_by: m.sent_by,
         at: m.at,
         media,
@@ -654,7 +664,8 @@ async fn deliver(
                 }
                 // Replying handles the WhatsApp flag, up to what the rep had seen.
                 flags::clear(c, person, Channel::WhatsApp, seen_at).await?;
-                // A due WhatsApp next action is done (CRM feedback, 14 Dec).
+                // A due WhatsApp next action is done (CRM feedback, 14 Dec): it comes back in two
+                // working days, waiting for the reply (audit 23 Dec).
                 let today = now
                     .with_timezone(
                         &go.zone
@@ -662,11 +673,14 @@ async fn deliver(
                             .unwrap_or(chrono_tz::Asia::Kolkata),
                     )
                     .date_naive();
-                let cleared = db::sales::people::clear_due_action(
+                let cleared = db::sales::people::move_due_action(
                     c,
+                    p.studio_id,
+                    p.user_id,
                     person,
                     domain::sales::status::FollowUpAction::WhatsApp,
                     today,
+                    now,
                 )
                 .await?;
                 if let Some(owner) = go.owner {
@@ -683,6 +697,23 @@ async fn deliver(
             })
             .await?;
             let (message, cleared) = message;
+            // A 131050 that came before the send was saved opted out only what the rep may change:
+            // everyone else with the number is opted out here (B18; round 6, 4.2).
+            if message.status == "failed"
+                && domain::sales::chat::refusal::says_stopped_marketing(message.error.as_deref())
+            {
+                db::sales::with_system(&state.db, p.studio_id, async |c| {
+                    db::sales::chat::inbound::opt_out_stopped_marketing(
+                        c,
+                        p.studio_id,
+                        person,
+                        message.id,
+                        now,
+                    )
+                    .await
+                })
+                .await?;
+            }
             Ok((
                 StatusCode::CREATED,
                 Json(WaSendResult {
@@ -698,17 +729,38 @@ async fn deliver(
                 ProviderError::Unavailable(d) => (d.as_str(), true),
             };
             let code = providers::whatsapp::refusal_code(detail);
-            let words = if code.is_none() && transient {
-                UNREACHABLE
+            // No answer after Meta may have taken it (a timeout, a 5xx): it may have gone. The
+            // rep is told to look in the conversation before sending again (round 4, 6.4), and
+            // the thread keeps the same rep-facing words, never the reminder job's (round 5, 4.3).
+            let may_have_gone = !providers::whatsapp::surely_not_sent(&e);
+            let (words, stored) = if may_have_gone {
+                (MAY_HAVE_GONE, MAY_HAVE_GONE)
+            } else if code.is_none() && transient {
+                (UNREACHABLE, UNREACHABLE)
             } else {
-                refusal_message(code)
+                (refusal_message(code), refusal_message(code))
             };
-            tracing::warn!(meta_error = ?code, transient, "sales whatsapp send refused");
+            tracing::warn!(meta_error = ?code, transient, may_have_gone, "sales whatsapp send refused");
             with_user(&state.db, p.user_id, async |c| {
-                messages::fail_send(c, go.message.id, words).await?;
+                messages::fail_send(c, go.message.id, stored).await?;
                 Ok::<_, ApiError>(())
             })
             .await?;
+            // Meta's 131050: they stopped marketing messages from us, so everyone with the
+            // number is opted out, as B14's signal does (B18, the owner, 26 Dec).
+            if domain::sales::chat::refusal::stopped_marketing(code) {
+                db::sales::with_system(&state.db, p.studio_id, async |c| {
+                    db::sales::chat::inbound::opt_out_stopped_marketing(
+                        c,
+                        p.studio_id,
+                        person,
+                        go.message.id,
+                        now,
+                    )
+                    .await
+                })
+                .await?;
+            }
             Ok(refusal(
                 StatusCode::BAD_GATEWAY,
                 "provider_refused",
@@ -777,14 +829,18 @@ async fn media(
     let Some(a) = row.filter(|a| a.kind == "whatsapp_media") else {
         return Err(ApiError::NotFound);
     };
+    // Only common pictures, PDF, sound and mp4 open in the browser, with their own type; anything
+    // else a lead sends (HTML, SVG, ...) is a download, never a page of the CRM (round 2, 5.12).
+    let (content_type, disposition) =
+        crate::sales_jobs::whatsapp::served_as(&a.content_type, &a.file_name);
     let signed = state
         .storage
         .presign_get(
             &a.object_key,
             std::time::Duration::from_secs(300),
             state.clock.now(),
-            &a.content_type,
-            Disposition::Inline,
+            &content_type,
+            disposition,
         )
         .await?;
     Ok(Redirect::temporary(&signed.url).into_response())

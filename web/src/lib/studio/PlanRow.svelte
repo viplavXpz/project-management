@@ -540,11 +540,14 @@
 			display: inline;
 			color: var(--text-2);
 		}
+		/* Each button keeps its label on one line: side by side while both fit, else one under the
+		   other at the full width ("Open the / comments" broke in two: UI audit 24 Dec, no. 21). */
 		.work > :global(.btn),
 		.work :global(.add-files:not(.busy)),
 		.work :global(.add-files:not(.busy) > .btn) {
-			flex: 1;
+			flex: 1 1 auto;
 			justify-self: stretch;
+			white-space: nowrap;
 		}
 		.work p {
 			flex-basis: 100%;
@@ -559,7 +562,7 @@
 		}
 	}
 	/* Less room (a tablet): the name and the status first, the dates and the people under them. */
-	@container plan (max-width: 56rem) {
+	@container plan (max-width: 60rem) {
 		@media (min-width: 768px) {
 			.fields {
 				grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10.5rem var(--hit-icon);

@@ -21,10 +21,11 @@
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
+	import { sendJson } from '$lib/api/client';
 	import { clearToasts, toast } from '$lib/ui/toast.svelte';
 	import { flagKeyboard } from '$lib/ui/keyboard';
 	import type { MenuEntry } from '$lib/ui/types';
-	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
+	import { WRAP_UP_FIRST, callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import PhoneOffline from '$lib/sales/calls/PhoneOffline.svelte';
 	import { callBeside, callHead } from '$lib/sales/calls/space';
@@ -44,7 +45,8 @@
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import { sdrText } from '$lib/sales/followups';
-	import { callTone, lastNote, marketTag, nextStep, placeText, summaryNext } from '$lib/sales/people/lead';
+	import { callTone, lastNote, marketTag, nextStep, placeText, replyBanner, summaryNext } from '$lib/sales/people/lead';
+	import { REPLY_DONE_LABEL, replyDoneBody } from '$lib/sales/people/reply-done';
 	import Activity from '$lib/sales/people/Activity.svelte';
 	import type { ComposeMode } from '$lib/sales/people/activity';
 	import LeadBrief from '$lib/sales/people/LeadBrief.svelte';
@@ -64,7 +66,7 @@
 	import { leadBar } from '$lib/shell/lead-bar.svelte';
 
 	let { data } = $props();
-	provideMutator();
+	const mutator = provideMutator();
 
 	const person = $derived(data.person);
 	// Keyed on the id, not the object: a live hint reloads the same person, and that must not close
@@ -77,6 +79,32 @@
 	// What a live hint about this person refetches is the page's own key (`depends` in the load).
 	$effect(() => onLive(['sales_person'], () => void invalidate(`app:sales_person:${person.id}`)));
 	const reload = () => void invalidate(`app:sales_person:${person.id}`);
+
+	// A reply waiting for an answer (audit 23 Dec): said at the top, with Done to clear it once
+	// answered some other way (the Inbox's Done, up to the newest reply shown).
+	// Done clears only the reply the banner names (round 2, 24 Dec: it also cleared the missed
+	// call), offers Undo, and puts the focus on the lead's name, as the button goes.
+	const reply = $derived(replyBanner(person, Date.now()));
+	async function replyDone() {
+		const body = replyDoneBody(person);
+		if (mutator.busy || !body) return;
+		const r = await mutator.run<{ undo_token: string | null }>(() => sendJson(fetch, 'POST', `/api/sales/inbox/${person.id}/done`, body), { invalidate: false });
+		if (r.status === 'error') toast(r.message, 'error');
+		if (r.status !== 'ok') return;
+		const token = r.data?.undo_token ?? null;
+		toast(token ? 'Reply marked done' : 'A newer reply came in, so it stays.', token ? { undo: () => void undoReplyDone(token) } : 'warning');
+		reload();
+		void invalidate('app:sales_inbox');
+		void tick().then(() => document.querySelector<HTMLElement>('.lead h1')?.focus());
+	}
+	// Never skipped because another save runs (as the toast's own Undo).
+	async function undoReplyDone(token: string) {
+		const res = await sendJson(fetch, 'POST', '/api/sales/inbox/undo', { undo_token: token }).catch(() => null);
+		if (res?.ok) toast('Undone');
+		else toast('It is too late to undo that.', 'warning');
+		reload();
+		void invalidate('app:sales_inbox');
+	}
 
 	// The next lead opens with a clean page: the last one's toasts are not about this one.
 	let shownId = untrack(() => person.id);
@@ -96,6 +124,8 @@
 	let booked = $state(0);
 	let editOpen = $state(false);
 	let editAt = $state<'contact' | 'company' | null>(null);
+	// Typed details or a contact switch not saved yet: Escape, Back and Cancel ask first (round 2).
+	let editDirty = $state(false);
 	let keysOpen = $state(false);
 	let addingLead = $state(false);
 	// "Find number and email" (Apollo) for this one lead (17 Dec): the sales lead and Admins, who
@@ -362,6 +392,34 @@
 		}
 		formWasOpen = open;
 	});
+	// The one-column layout (`.cols` under the container query, the lead at 1000 px or less: 1280 x
+	// 720 with the menu open). There the outcome card stands above the brief while it is open, so its
+	// choices and Save are on the first screen (round 7, 6.1: it opened under the brief, below the
+	// fold); beside the brief it stays at the top of Activity.
+	let leadWidth = $state(0);
+	const above = $derived(formOpen && !narrow && leadWidth > 0 && leadWidth <= 1000);
+	// Opened with the page scrolled away from it: brought into view, its top first.
+	$effect(() => {
+		if (!above) return;
+		void tick().then(() => {
+			const card = document.querySelector<HTMLElement>('[data-testid="lead-page"] .outcome');
+			if (!card) return;
+			const r = card.getBoundingClientRect();
+			const clear = parseFloat(getComputedStyle(card).scrollMarginTop) || 0;
+			if (r.top < clear - 1 || r.bottom > window.innerHeight + 1) card.scrollIntoView({ block: 'start' });
+		});
+	});
+
+	// The app's "call not logged yet" banner keeps quiet here while this page says it itself ("Wrap up
+	// the last call first · Open Vikram") or the outcome card is open (round 7, 6.2: it said the same
+	// thing twice, over the card's foot).
+	$effect(() => {
+		if (callReason !== WRAP_UP_FIRST && !(formOpen && !narrow)) return;
+		const root = document.documentElement;
+		root.setAttribute('data-wrapup-quiet', '');
+		return () => root.removeAttribute('data-wrapup-quiet');
+	});
+
 	/** The outcome card fits the window from where it stands at rest (1366 x 768 with Save in view):
 	 *  its middle scrolls if it must. Its size never follows the page's scroll (23 Dec): sized from
 	 *  its own on-screen top, a resize changed the page's height, the browser clamped the scroll,
@@ -459,7 +517,17 @@
 	// name, never joined to the place ("Lahore · India" read as if Lahore were in India, 23 Dec).
 	const place = $derived(placeText(person.location));
 	const market = $derived(marketTag(person.market));
-	const metaTail = $derived([place, canSeeAll ? `SDR: ${ownerText(person)}` : '', sdrText(person)].filter(Boolean));
+	// A person's name at the end of a part is never broken across lines (round 7, 6.10: "Handed over
+	// by Ravi" / "Rep" on a phone); `name` is that end.
+	const metaTail = $derived.by(() => {
+		const sdr = sdrText(person);
+		const by = person.sdr_name ?? '';
+		return [
+			{ text: place, name: '' },
+			canSeeAll ? { text: 'SDR: ', name: ownerText(person) } : { text: '', name: '' },
+			sdr && by && sdr.endsWith(by) ? { text: sdr.slice(0, sdr.length - by.length), name: by } : { text: sdr, name: '' }
+		].filter((m) => m.text || m.name);
+	});
 
 	function edit(at?: 'contact' | 'company') {
 		editAt = at ?? null;
@@ -505,6 +573,9 @@
 	/>
 {/snippet}
 
+<!-- Activity with the card drawn above the brief: nothing at its top, its note box folded as with the card. -->
+{#snippet cardAbove()}{/snippet}
+
 {#snippet outcomeCard()}
 	<!-- One card for the call (CRM feedback, 14 Dec): the result, the outcome, the next action and
 	     the note. R44: a floating call card stands beside it, never over its choices or Save. -->
@@ -523,11 +594,11 @@
 	<div class="crumb"><BackLink parent={{ label: 'Leads', href: '/sales/people' }} /></div>
 {/if}
 
-<div class="lead" class:queued data-testid="lead-page">
+<div class="lead" class:queued bind:clientWidth={leadWidth} data-testid="lead-page">
 	<header class="hd">
 		<div class="who">
 			<div class="title">
-				<h1 tabindex="-1">{person.name}</h1>
+				<h1 tabindex="-1" title={person.name}>{person.name}</h1>
 				{#if label}<Status kind="neutral" text={label} />{/if}
 				{#if market}<span class="mkt" data-testid="lead-market">{market}</span>{/if}
 			</div>
@@ -538,34 +609,48 @@
 				{:else if person.company_name}
 					<span>{person.company_name}</span>
 				{/if}
-				{#each metaTail as m (m)}<span data-testid={m === place ? 'lead-place' : undefined}>{m}</span>{/each}
+				{#each metaTail as m (m.text + m.name)}<span data-testid={m.text === place && !m.name ? 'lead-place' : undefined}
+						>{m.text}{#if m.name}<span class="nm">{m.name}</span>{/if}</span
+					>{/each}
 			</p>
 		</div>
-		<PersonHeader {person} part="main" />
-		{#if !narrow}
-			<div class="acts">
-				<!-- The call controls live together here (screen review 07, ruling 2): the call card (state,
-				     Mute, Keypad, Hang up) stands in this slot while a call is in hand. -->
-				<div class="call-head" use:callHead></div>
-				<button
-					type="button"
-					class="btn call"
-					class:quiet={callTone(formOpen) === 'quiet' || writes}
-					aria-disabled={callReason ? 'true' : undefined}
-					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
-					aria-keyshortcuts="Alt+C"
-					onclick={pressCall}
-					data-testid="call-main"
-				>
-					<Icon path={PHONE} size={18} />{callWords} <kbd>{CALL_KEY_TEXT.call}</kbd>
-				</button>
-				{#if !formOpen}
-					<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
-						Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
+		<!-- The number and the buttons go together: beside the name while it has room, else on a row
+		     of their own under it. -->
+		<div class="side">
+			{#if !narrow && formOpen}
+				<!-- Log outcome's room while the form is open (round 6, 8.6): the row stays as wide as
+				     with the button, so the header never jumps a line when the form opens or closes. -->
+				<span class="btn quiet keep-room" aria-hidden="true">Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd></span>
+			{/if}
+			<PersonHeader {person} part="main" />
+			{#if !narrow}
+				<div class="acts">
+					<button
+						type="button"
+						class="btn call"
+						class:quiet={callTone(formOpen) === 'quiet' || writes}
+						aria-disabled={callReason ? 'true' : undefined}
+						aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+						aria-keyshortcuts="Alt+C"
+						onclick={pressCall}
+						data-testid="call-main"
+					>
+						<Icon path={PHONE} size={18} />{callWords} <kbd>{CALL_KEY_TEXT.call}</kbd>
 					</button>
-				{/if}
-				<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
-			</div>
+					{#if !formOpen}
+						<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
+							Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
+						</button>
+					{/if}
+					<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
+				</div>
+			{/if}
+		</div>
+		{#if !narrow}
+			<!-- The call controls (screen review 07, ruling 2): the call card (state, Mute, Keypad, Hang
+			     up) stands in this slot while a call is in hand, a row of its own under the name, the
+			     number and Call, so it never covers them (UI audit, 23 Dec). -->
+			<div class="call-head" use:callHead></div>
 		{/if}
 	</header>
 
@@ -578,6 +663,16 @@
 		<div class="offline-place">{@render offlineAsk()}</div>
 	{/if}
 	{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
+	{#if reply}
+		<div class="replied" role="status" data-testid="reply-banner">
+			<p class="replied-text">
+				<strong>{reply.text}</strong>{#if reply.preview}<span class="replied-words">“{reply.preview}”</span>{/if}
+			</p>
+			{#if !person.read_only && !data.me.preview_of}
+				<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={replyDone} data-testid="reply-done">{REPLY_DONE_LABEL}</button>
+			{/if}
+		</div>
+	{/if}
 	{#if person.market && person.market_fit === false}
 		<p class="misfit" data-testid="market-misfit">Number or country outside {marketLabel(person.market)}</p>
 	{/if}
@@ -615,6 +710,7 @@
 	{/if}
 
 	<div class="cols">
+		{#if above}{@render outcomeCard()}{/if}
 		{#if !narrow || phoneTab === 'brief'}
 			<LeadBrief
 				{person}
@@ -643,7 +739,7 @@
 				{waOff}
 				{emailOff}
 				calls={filterCalls}
-				outcome={formOpen && !narrow ? outcomeCard : undefined}
+				outcome={formOpen && !narrow ? (above ? cardAbove : outcomeCard) : undefined}
 				onchanged={reload}
 				onchange={(i) => (changing = i)}
 				onactiondone={() => setNext('What next?')}
@@ -656,7 +752,9 @@
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} market={person.market ?? null} />
 	<MarketDialog bind:open={changingMarket} personId={person.id} name={person.name} market={person.market ?? null} />
 {/if}
-<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} remarks={person.meeting_remarks ?? ''} onbooked={() => booked++} />
+<!-- No remarks: the lead's meeting remarks are the studio's own notes and never go on the client's
+     invitation (round 4, 5.1); the window has its own box for that. -->
+<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} onbooked={() => booked++} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
 {#if canFind}
 	<ApolloFetchButton bind:this={finder} target={{ person_ids: [person.id] }} button={false} title="Find number and email" onstarted={reload} />
@@ -675,11 +773,12 @@
 	/>
 {/if}
 
-<!-- The person's details, edited in place (the Details tab's fields, 16 Dec). -->
+<!-- The person's details (the Details tab's fields, 16 Dec), saved together by Save (UI audit, 23 Dec). -->
 <Dialog
 	bind:open={editOpen}
 	title="Edit {person.name}"
 	size="lg"
+	dirty={editOpen && editDirty}
 	initialFocus={() =>
 		editAt === 'contact'
 			? document.querySelector<HTMLElement>('[data-testid="opt-dnc"]')
@@ -687,10 +786,7 @@
 				? document.querySelector<HTMLElement>('[data-testid="edit-company-input"]')
 				: null}
 >
-	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} />
-	<div class="ui-dialog__actions">
-		<button type="button" class="btn quiet" onclick={() => (editOpen = false)} data-testid="edit-done">Done</button>
-	</div>
+	<PersonHeader {person} part="fields" companyOpen={editAt === 'company'} bind:dirty={editDirty} onclose={() => (editOpen = false)} />
 </Dialog>
 
 <Dialog bind:open={keysOpen} title="Keyboard keys" size="sm">
@@ -752,16 +848,28 @@
 		container: lead / inline-size;
 	}
 	/* Header: who, the number, the call. */
+	/* The name comes first (UI audit, 23 Dec: "Vikra…", "Ne…"): it keeps room for about 14
+	   characters, and the number and the buttons go to a second row before it is cut. */
 	.hd {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-4);
+		gap: var(--space-2) var(--space-4);
 		padding-bottom: var(--space-3);
 		border-bottom: 1px solid var(--border);
 	}
 	.who {
-		flex: 1;
-		min-width: 0;
+		flex: 1 1 auto;
+		min-width: min(26rem, 100%);
+	}
+	.side {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-2) var(--space-4);
+		margin-left: auto;
+		max-width: 100%;
 	}
 	.title {
 		display: flex;
@@ -769,12 +877,20 @@
 		gap: 10px;
 		min-width: 0;
 	}
+	/* The status and the market are never cut; only a very long name is, after two lines (round 5,
+	   8.9: it was cut on one line with no way to read the rest; the whole name is its title). */
+	.title > :global(:not(h1)) {
+		flex: none;
+	}
 	h1 {
 		margin: 0;
 		min-width: 0;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 	h1:focus {
 		outline: none;
@@ -799,10 +915,21 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* A phone wraps the line instead of cutting it (round 3, ui no. 3: "Handed over by Rav…" could
+	   not be read whole). */
+	@media (max-width: 767px) {
+		.meta {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+	}
 	.meta > :global(* + *)::before {
 		content: ' · ';
 		color: var(--text-2);
 		font-weight: 400;
+	}
+	.nm {
+		white-space: nowrap;
 	}
 	.meta a {
 		font-weight: 600;
@@ -810,6 +937,20 @@
 	}
 	.meta a:hover {
 		text-decoration: underline;
+	}
+	/* Not seen, not pressed: only its width counts. It stands first, where the room is anyway (left
+	   of the number), and gives back the side's wider gap so it takes exactly the button's room. */
+	.keep-room {
+		visibility: hidden;
+		pointer-events: none;
+		white-space: nowrap;
+		margin-inline-end: calc(var(--space-2) - var(--space-4));
+	}
+	/* Not while the call card stands in the header: its own row comes with the form then, so the
+	   header moves anyway, and at 1280x720 the kept room put the number on a second row and the
+	   first outcome choice under the fold (R44). */
+	:global(html[data-call-card][data-call-head]) .keep-room {
+		display: none;
 	}
 	.acts {
 		display: flex;
@@ -841,8 +982,7 @@
 	@media (min-width: 768px) {
 		:global(html[data-call-card][data-call-head]) .call-head {
 			display: block;
-			width: 34rem;
-			max-width: 40vw;
+			flex: 1 1 100%;
 			height: var(--call-card-h, 0px);
 		}
 	}
@@ -880,6 +1020,29 @@
 		margin: var(--space-2) 0 0;
 		color: var(--warning);
 		font: var(--t-strong);
+	}
+	.replied {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-3);
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.replied-text {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-2);
+		margin: 0;
+		min-width: 0;
+		color: var(--text-strong);
+	}
+	.replied-words {
+		color: var(--text-2);
+		overflow-wrap: anywhere;
 	}
 	.own-phone {
 		display: flex;
@@ -929,6 +1092,8 @@
 		z-index: 1;
 		min-width: 0;
 		margin-bottom: var(--space-2);
+		/* Brought into view clear of the top bar (above the brief, round 7). */
+		scroll-margin-top: calc(var(--top, 0px) + var(--space-3));
 		/* Its height (OutcomeForm's `.form`): the window below where it is sized from
 		   (`--outcome-top`, fitToWindow), above what stands at the window's foot. */
 		--outcome-max: max(320px, calc(100dvh - var(--outcome-top, 0px) - 16px - var(--page-bottom, 0px)));
@@ -945,10 +1110,6 @@
 		display: grid;
 		gap: var(--space-1);
 	}
-	/* In the phone's sheet the panel is as tall as the sheet allows: Save and next stays at its foot. */
-	.sheet-form {
-		--outcome-max: calc(100dvh - 9rem);
-	}
 
 	/* ---- Phone ---- */
 	@media (max-width: 767px) {
@@ -964,10 +1125,22 @@
 		.who {
 			flex-basis: 100%;
 		}
+		.side {
+			flex-basis: 100%;
+			justify-content: flex-start;
+			margin-left: 0;
+		}
+		/* The number's first digit under the name's first letter: its button's own 4 px padding
+		   set it in (round 6, 8.8). */
+		.side :global(.num-btn) {
+			margin-inline-start: calc(-1 * var(--space-1));
+		}
 		.title {
 			flex-wrap: wrap;
 		}
+		/* A phone shows the whole name, however many lines. */
 		h1 {
+			display: block;
 			white-space: normal;
 		}
 		.ptabs {
@@ -1009,7 +1182,8 @@
 			inset: auto 0 0;
 			z-index: var(--z-sticky);
 			display: grid;
-			grid-template-columns: 1.3fr 1fr var(--hit);
+			/* Call and Log outcome share the width, each on one line (UI audit, 23 Dec). */
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--hit);
 			gap: var(--space-2);
 			align-items: center;
 			/* Exactly the bottom menu's height, whatever the font: the call strip, the toasts and the
@@ -1024,6 +1198,7 @@
 		.pbar > :global(.btn) {
 			min-height: var(--hit);
 			padding: 0 var(--space-2);
+			white-space: nowrap;
 		}
 		.pbar :global(.btn.icon) {
 			border: 1px solid var(--control-line);

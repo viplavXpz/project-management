@@ -472,9 +472,11 @@ async fn a_disconnected_google_fails_onto_the_activity(pool: PgPool) {
 async fn whatsapp_not_answering_is_tried_again_and_a_refusal_is_not(pool: PgPool) {
     let r = booked(pool).await;
     approve(&r.g).await;
-    r.g.h
-        .wa
-        .refuse_next(FakeRefusal::Unavailable("timeout".into()));
+    // Meta could not be reached at all: surely nothing went, so it is tried again.
+    r.g.h.wa.refuse_next(FakeRefusal::Unavailable(format!(
+        "{}: connection refused",
+        providers::whatsapp::CONNECT_FAILED
+    )));
     run_at(&r.g, three_days_before()).await;
     assert!(r.g.h.wa.named_templates().is_empty());
     run_at(&r.g, three_days_before() + Duration::minutes(1)).await;
@@ -491,6 +493,69 @@ async fn whatsapp_not_answering_is_tried_again_and_a_refusal_is_not(pool: PgPool
     assert_eq!(r.g.h.wa.named_templates().len(), 1);
     assert_eq!(reasons(&r.g, "failed").await.len(), 1);
     assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+/// Round 2 (5.8): Meta took the reminder but its answer never came (a timeout). It may have gone,
+/// so it is never sent again: the client got it once at most, not up to four times.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn whatsapp_silence_after_sending_is_never_sent_again(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'email'",
+    )
+    .await;
+    r.g.h.wa.refuse_next(FakeRefusal::Unavailable(
+        "whatsapp request failed: operation timed out".into(),
+    ));
+    let mut t = three_days_before();
+    for wait in [0, 1, 3, 10] {
+        t += Duration::minutes(wait);
+        run_at(&r.g, t).await;
+    }
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [api::sales_jobs::reminders::MAY_HAVE_GONE]
+    );
+    assert_eq!(activity(&r.g, r.anita).await.len(), 1);
+    let (status, error): (String, Option<String>) =
+        sqlx::query_as("select status, error from app.sales_wa_messages")
+            .fetch_one(&r.g.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(status, "failed");
+    // Round 6 (3.7): the thread says what any WhatsApp send says then, not the job's sentence.
+    assert_eq!(
+        error.as_deref(),
+        Some(domain::sales::chat::refusal::MAY_HAVE_GONE)
+    );
+    assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+/// Round 2 (5.8): Gmail sent the reminder but its answer was lost: marked "may have gone", and
+/// the client gets it once.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gmail_silence_after_sending_is_never_sent_again(pool: PgPool) {
+    let r = booked(pool).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'whatsapp'",
+    )
+    .await;
+    r.g.mail.lose_send_answers(true);
+    let mut t = three_days_before();
+    for wait in [0, 1, 3, 10] {
+        t += Duration::minutes(wait);
+        run_at(&r.g, t).await;
+    }
+    assert_eq!(mails(&r.g).len(), 1, "sent once, never again");
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [api::sales_jobs::reminders::MAY_HAVE_GONE]
+    );
+    assert_eq!(activity(&r.g, r.anita).await.len(), 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1375,4 +1440,170 @@ async fn a_reminder_template_counts_as_in_use_only_while_its_channel_is_on(pool:
     let (status, body) = put_schedule(&r.g, &lead, usual).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "template_must_be_both", "{body}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 6, area 3: 131050 at once opts the lead out (B18); Gmail's daily sending limit.
+// ---------------------------------------------------------------------------------------------
+
+/// Round 6 (3.7, B18): Meta refusing a WhatsApp reminder at once with 131050 ("this person
+/// stopped marketing messages from you") opts the lead out of WhatsApp, with one history line;
+/// the next WhatsApp reminder is not sent.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_refused_with_131050_opts_the_lead_out(pool: PgPool) {
+    use domain::sales::chat::refusal::{STOPPED_MARKETING, refusal_message};
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'email'",
+    )
+    .await;
+    r.g.h.wa.refuse_next(FakeRefusal::Rejected(
+        "whatsapp http 400, meta error 131050/0".into(),
+    ));
+    run_at(&r.g, three_days_before()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [refusal_message(Some(131050))]
+    );
+    let opted: bool =
+        sqlx::query_scalar("select whatsapp_opt_out from app.sales_people where id = $1")
+            .bind(r.anita.as_uuid())
+            .fetch_one(&r.g.h.db.admin)
+            .await
+            .unwrap();
+    assert!(opted, "opted out of WhatsApp");
+    let lines: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_timeline where person_id = $1 and summary = $2",
+    )
+    .bind(r.anita.as_uuid())
+    .bind(STOPPED_MARKETING)
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(lines, 1);
+    // The next one is not sent: the lead opted out.
+    run_at(&r.g, on_the_day()).await;
+    assert!(r.g.h.wa.named_templates().is_empty());
+    assert!(
+        reasons(&r.g, "skipped")
+            .await
+            .contains(&"the lead has opted out of WhatsApp".to_string())
+    );
+    assert_eq!(replied_flags(&r.g).await, 0);
+}
+
+/// Round 7 (4.10, tc #12): Meta's 131050 "failed" status for a WhatsApp reminder that reaches us
+/// before the reminder job has saved the send's id is parked; saving it fails the reminder and
+/// opts out everyone with the number (another rep's lead too), one history line each.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_131050_that_arrives_before_the_reminder_is_saved_opts_out(pool: PgPool) {
+    use axum::body::Body;
+    use axum::http::{Request, header};
+    use domain::sales::chat::refusal::STOPPED_MARKETING;
+    use hmac::{Hmac, Mac};
+    const SECRET: &str = "meta-app-secret";
+    let g = super::google_connect::g_harness_with(pool, |c| {
+        c.whatsapp_app_secret = SECRET.into();
+    })
+    .await;
+    g.h.clock.set(booked_on());
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    // Another rep's lead with the same number.
+    let other = g.person(g.w.rep_b, "Anita R", None).await;
+    let rep = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    book(&g, &rep, anita, meeting_at()).await;
+    approve(&g).await;
+    sql(
+        &g,
+        "delete from app.sales_meeting_reminders where channel = 'email'",
+    )
+    .await;
+    // Meta is quicker than we are: the reminder's send will be "fake-wa-1".
+    let failed = json!({"entry": [{"changes": [{"value": {"statuses": [
+        {"id": "fake-wa-1", "status": "failed", "errors": [{"code": 131050}]}]}}]}]});
+    let bytes = failed.to_string().into_bytes();
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+    mac.update(&bytes);
+    let hex: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let req = Request::post("/api/hooks/whatsapp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-hub-signature-256", format!("sha256={hex}"))
+        .body(Body::from(bytes))
+        .unwrap();
+    assert_eq!(g.h.send(req).await.status(), StatusCode::OK);
+    run_at(&g, three_days_before()).await;
+    assert_eq!(g.h.wa.named_templates().len(), 1, "sent once");
+    assert_eq!(rows(&g).await.iter().filter(|r| r.3 == "failed").count(), 1);
+    for p in [anita, other] {
+        let opted: bool =
+            sqlx::query_scalar("select whatsapp_opt_out from app.sales_people where id = $1")
+                .bind(p.as_uuid())
+                .fetch_one(&g.h.db.admin)
+                .await
+                .unwrap();
+        assert!(opted, "{p} opted out of WhatsApp");
+        let lines: i64 = sqlx::query_scalar(
+            "select count(*) from app.sales_timeline where person_id = $1 and summary = $2",
+        )
+        .bind(p.as_uuid())
+        .bind(STOPPED_MARKETING)
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(lines, 1, "{p}");
+    }
+    // The next WhatsApp reminder is not sent.
+    run_at(&g, on_the_day()).await;
+    assert_eq!(g.h.wa.named_templates().len(), 1);
+}
+
+/// Round 6 (3.7): another refusal at once opts nobody out.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reminder_refused_otherwise_opts_nobody_out(pool: PgPool) {
+    let r = booked(pool).await;
+    approve(&r.g).await;
+    r.g.h.wa.refuse_next(FakeRefusal::Rejected(
+        "whatsapp http 400, meta error 131026/0".into(),
+    ));
+    run_at(&r.g, three_days_before()).await;
+    let opted: bool =
+        sqlx::query_scalar("select whatsapp_opt_out from app.sales_people where id = $1")
+            .bind(r.anita.as_uuid())
+            .fetch_one(&r.g.h.db.admin)
+            .await
+            .unwrap();
+    assert!(!opted);
+}
+
+/// Round 6 (3.5): Gmail's daily sending limit for the rep's account fails the email reminder in
+/// those words at once: no retries, which could not help within the hour.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gmails_sending_limit_fails_the_reminder_at_once_and_says_so(pool: PgPool) {
+    let r = booked(pool).await;
+    sql(
+        &r.g,
+        "delete from app.sales_meeting_reminders where channel = 'whatsapp'",
+    )
+    .await;
+    r.g.mail
+        .refuse_next_send(providers::gmail::MailError::Unavailable(
+            providers::gmail::MAIL_LIMIT.into(),
+        ));
+    run_at(&r.g, three_days_before()).await;
+    assert!(mails(&r.g).is_empty());
+    assert_eq!(
+        reasons(&r.g, "failed").await,
+        [api::sales_jobs::reminders::mail_limit_reason("Ravi Rep")]
+    );
+    let lines = activity(&r.g, r.anita).await;
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("daily sending limit"), "{lines:?}");
 }

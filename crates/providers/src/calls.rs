@@ -984,8 +984,11 @@ mod tests {
     fn exotel_name_never_sends_a_short_last_name() {
         assert_eq!(exotel_name("Riya Rep", "riya@x.nz"), "Riya Rep");
         assert_eq!(exotel_name("Eisha s", "eisha@x.nz"), "Eisha Eisha");
-        assert_eq!(exotel_name("Devyani P.", "devyani@x.nz"), "Devyani Devyani");
-        assert_eq!(exotel_name("Simran", "simran@x.nz"), "Simran Simran");
+        assert_eq!(
+            exotel_name("Imogen P.", "imogen@x.example"),
+            "Imogen Imogen"
+        );
+        assert_eq!(exotel_name("Mira", "mira@x.nz"), "Mira Mira");
         assert_eq!(exotel_name("  ", "asha+calls@x.nz"), "asha asha");
         assert_eq!(exotel_name("S", "r.kumar@x.nz"), "kumar kumar");
         assert_eq!(exotel_name("S", "s@x.nz"), "Rep Rep");
@@ -1366,10 +1369,10 @@ mod tests {
         })
         .await;
         let user = client(&base)
-            .provision_user("viplav+calls@xperie.nz", "Ravi Rep")
+            .provision_user("rep+calls@studio.example", "Ravi Rep")
             .await
             .unwrap();
-        assert_eq!(user.provider_user, "viplav+calls@xperie.nz");
+        assert_eq!(user.provider_user, "rep+calls@studio.example");
         assert_eq!(user.browser_only, Some(true));
         let seen = seen.lock().unwrap().clone();
         let devices = seen
@@ -1378,7 +1381,7 @@ mod tests {
             .expect("devices switched");
         assert_eq!(
             devices.path_and_query,
-            "/v2/integrations/cust/apps/app/users/viplav%2Bcalls%40xperie.nz/devices"
+            "/v2/integrations/cust/apps/app/users/rep%2Bcalls%40studio.example/devices"
         );
         assert_eq!(devices.body, json!({ "phone": false, "sip": true }));
     }

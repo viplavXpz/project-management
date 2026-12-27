@@ -5,7 +5,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { marketOptions } from '../market';
 	import { istToday } from '$lib/format';
-	import { CUTS, PRESETS, presetOf, presetRange, query, rangeOk, type By, type Preset } from './numbers';
+	import { CUTS, PRESETS, daysLabel, presetOf, presetRange, query, rangeOk, type By, type Preset } from './numbers';
 
 	let {
 		from = $bindable(''),
@@ -45,6 +45,21 @@
 		onchange();
 	}
 
+	// On a phone the controls fold behind one "Filters" button, so the numbers come first (UI
+	// audit 23 Dec: they filled the whole first screen). From 768 px they are always open.
+	let open = $state(false);
+	const uid = $props.id();
+	// What the folded filters hold, beside their button (round 3, ui no. 6: the phone showed only
+	// "Filters", so nobody could tell the period or the market): "25 Nov to 24 Dec · All markets".
+	const summary = $derived(
+		[
+			from && to ? daysLabel(from, to) : '',
+			canCut ? (market ? (marketOptions().find((o) => o.value === market)?.label ?? market) : 'All markets') : ''
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
+
 	function picked(r: { start: string; end: string }) {
 		if (!r.start || !r.end) return;
 		from = r.start;
@@ -53,7 +68,13 @@
 	}
 </script>
 
-<div class="filters">
+<div class="fold">
+	<button type="button" class="btn quiet" aria-expanded={open} aria-controls="numbers-filters-{uid}" onclick={() => (open = !open)} data-testid="numbers-filters-toggle"
+		>{open ? 'Hide filters' : 'Filters'}</button
+	>
+	{#if summary}<span class="summary" data-testid="numbers-filters-summary">{summary}</span>{/if}
+</div>
+<div class="filters" class:open id="numbers-filters-{uid}">
 	<!-- Each field in its own cell: wide enough for "Wed, 11 Nov 2026 to Thu, 10 Dec 2026", so Days
 	     never runs under Cut by, and all three stay on one row from tablet up. -->
 	<div class="cell days">
@@ -146,7 +167,26 @@
 	.cell {
 		min-width: 0;
 	}
+	.fold {
+		display: none;
+	}
+	.summary {
+		min-width: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text);
+	}
 	@media (max-width: 767px) {
+		.fold {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: var(--space-1) var(--space-3);
+			margin-bottom: var(--space-4);
+		}
+		.filters:not(.open) {
+			display: none;
+		}
 		.days,
 		.market,
 		.cut {

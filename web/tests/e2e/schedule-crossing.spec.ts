@@ -87,8 +87,12 @@ test('drag_past_client_date_offers_two_choices', async ({ page }) => {
 	await pastTheReview(page);
 	const dialog = crossing(page);
 	await expect(dialog).toContainText(/Layout review's client date is .*This would move Layout review's end to/);
+	// One choice, one main button named by it (UI audit 23 Dec, 64).
+	await expect(dialog.getByRole('radio', { name: 'Ask the client' })).toBeChecked();
+	await expect(dialog.getByRole('radio', { name: 'They already agreed' })).toBeVisible();
 	await expect(dialog.getByRole('button', { name: 'Ask the client' })).toBeVisible();
-	await expect(dialog.getByRole('button', { name: 'They already agreed: record it' })).toBeVisible();
+	await dialog.getByRole('radio', { name: 'They already agreed' }).check();
+	await expect(dialog.getByRole('button', { name: 'Record their agreement' })).toBeVisible();
 	await expect(dialog.getByRole('link', { name: /Split it into tasks/ })).toHaveAttribute(
 		'href',
 		new RegExp(`#milestone-${fx.milestones.a_review}$`)
@@ -119,7 +123,8 @@ test('record_moves_bar_and_diamond_and_tooltip_says_recorded', async ({ page }) 
 	await signIn(page);
 	await open(page, fx.today);
 	await pastTheReview(page);
-	await crossing(page).getByRole('button', { name: 'They already agreed: record it' }).click();
+	await crossing(page).getByRole('radio', { name: 'They already agreed' }).check();
+	await crossing(page).getByRole('button', { name: 'Record their agreement' }).click();
 	const record = page.getByRole('dialog', { name: "Record the client's agreement" });
 	await expect(record).toContainText(/The client agreed to move Layout review from .* to /);
 	await record.getByLabel('Call').check();
@@ -154,7 +159,7 @@ test('artist_lead_without_record_sees_only_ask', async ({ page }) => {
 	await pastTheReview(page);
 	const dialog = crossing(page);
 	await expect(dialog.getByRole('button', { name: 'Ask the client' })).toBeVisible();
-	await expect(dialog.getByRole('button', { name: /record it/ })).toHaveCount(0);
+	await expect(dialog.getByRole('radio', { name: 'They already agreed' })).toHaveCount(0);
 });
 
 test('keyboard_crossing_from_change_dialog', async ({ page }) => {
@@ -192,6 +197,6 @@ test('blocked_crossing_is_explained_with_sentence', async ({ page }) => {
 	await expect(dialog).toBeVisible();
 	await expect(dialog).toContainText('A change to this date is already waiting for the client.');
 	await expect(dialog.getByRole('button', { name: 'Ask the client' })).toHaveCount(0);
-	await expect(dialog.getByRole('button', { name: /record it/ })).toHaveCount(0);
+	await expect(dialog.getByRole('radio', { name: 'They already agreed' })).toHaveCount(0);
 	await expect(dialog.getByRole('link', { name: /Open Final delivery on the project page/ })).toBeVisible();
 });

@@ -178,7 +178,7 @@
 							onpeople={(v) => editor.change(setPeople(editor.draft, i, v, preview))}
 						>
 							{#snippet kindNote()}
-								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null}<span data-testid="row-rounds"> · {@render rounds()}</span>{/if}</span>
+								<span class="quiet">{kindOf(r.kind)}: every plan ends with it{#if stepRounds !== null}<span data-testid="row-rounds">{' · '}{@render rounds()}</span>{/if}</span>
 							{/snippet}
 							{#snippet underName()}
 								{#if r.kind !== 'delivery' && stepRounds !== null && r.kind !== 'internal'}<span class="quiet" data-testid="row-rounds">{@render rounds()}</span>{/if}
@@ -199,7 +199,7 @@
 						<!-- A focusable stop so a refused Create can land on this row (DraftForm focuses the first aria-invalid). -->
 						<div class="name" role="group" aria-label={r.name} tabindex="-1" aria-invalid={bad ? 'true' : undefined}>
 							<strong>{r.name}</strong>{@render marks(i)}
-							<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds"> · {@render rounds()}</span>{/if}</span>
+							<span class="quiet">{kindOf(r.kind)}{#if r.added}{' · added: every plan ends with it'}{/if}{#if stepRounds !== null && r.kind !== 'internal'}<span data-testid="row-rounds">{' · '}{@render rounds()}</span>{/if}</span>
 						</div>
 						<div class="dates">{@render datesNote()}</div>
 						<div class="who">

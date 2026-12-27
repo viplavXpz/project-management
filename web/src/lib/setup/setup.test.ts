@@ -5,6 +5,7 @@ import {
 	TITLES,
 	block,
 	copyFor,
+	doneLabel,
 	effectOf,
 	groupItems,
 	levelOf,
@@ -174,6 +175,16 @@ describe('titles, lines and the owner sentence', () => {
 		expect(g.you.map((i) => i.id)).toEqual(['google']);
 		expect(g.server.map((i) => i.id)).toEqual(['apollo', 'email_notices']);
 		expect(g.done.map((i) => i.id)).toEqual(['calling_reps', 'invite_team']);
+	});
+	it('"Done (n)" counts what "1 of 3 done" counts; the server\'s done items stand apart', () => {
+		const items = [GOOGLE(true), CALLING_REPS(false), INVITE(false), SERVER('email_notices', true), SERVER('ai_helper', true)];
+		const g = groupItems(items);
+		expect(g.done.map((i) => i.id)).toEqual(['google']);
+		expect(g.serverDone.map((i) => i.id)).toEqual(['email_notices', 'ai_helper']);
+		expect(g.done.length).toBe(progress(items).done);
+		expect(doneLabel(1, 2)).toBe('Done (1), and 2 on the server');
+		expect(doneLabel(1, 0)).toBe('Done (1)');
+		expect(doneLabel(0, 2)).toBe('Done on the server (2)');
 	});
 	it('every item says how serious it is and who fixes it, and the page text never carries a setting name', () => {
 		const detail = 'WhatsApp runs on the stand-in, so no message reaches anyone. Set on the server: WHATSAPP_PROVIDER';

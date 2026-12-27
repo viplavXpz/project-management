@@ -28,11 +28,13 @@
 	import {
 		type CompanyValue,
 		type FollowUpValue,
+		isLate,
 		nextActionPatch,
 		type PersonRow,
 		type StatusValue,
 		patchField,
-		peopleColumns
+		peopleColumns,
+		statusFitWidth
 	} from '$lib/sales/people/table/columns';
 	import {
 		addressKeeper,
@@ -49,9 +51,11 @@
 	} from '$lib/sales/people/table/query';
 	import { ViewFail, createView, deleteView, patchView, putLast, saveView } from '$lib/sales/people/table/views-api';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { usePhone } from '$lib/ui/width.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import BulkBar, { type BulkField, type BulkResult, type ConfirmWords } from '$lib/ui/table/BulkBar.svelte';
 	import type { CellContext, ColumnDef, EditorContext } from '$lib/ui/table/columns';
@@ -82,6 +86,11 @@
 	// "Booked by me": the leads this rep booked, now with the sales manager. Read only.
 	let booked = $state(false);
 	const NO_BOOKED_MATCH = 'No booked lead matches these filters.';
+	function toggleBooked() {
+		booked = !booked;
+		selected = [];
+		allMatching = false;
+	}
 	let triesMax = $state<number | null>(null);
 	let unsupported = $state<ReturnType<typeof toLegacyQuery>['unsupported']>([]);
 
@@ -116,6 +125,12 @@
 		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}) }))
 	);
 	const base = $derived(builtIn('Standard', columns));
+	const statusLabelOf = (r: PersonRow) => data.statuses.find((s) => s.code === r.status)?.label ?? r.status_label ?? r.status;
+	/** Status as wide as the longest status on screen, not the longest the studio has (round 4, ui
+	 *  no. 1: about 190 px for "New lead" while names were cut at 1366). */
+	const contentMin = (id: string, items: PersonRow[], measure?: (text: string) => number) =>
+		id === 'status' ? statusFitWidth(items.map(statusLabelOf), items.some((r) => isLate(r, today())), measure) : undefined;
+	const viewport = usePhone();
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
@@ -311,6 +326,15 @@
 	function typing() {
 		clearTimeout(timer);
 		timer = setTimeout(() => (q = qText.trim()), 250);
+	}
+
+	/** "Clear search" of the empty state (round 5, 8.12: "Nobody matches that search." had no way
+	 *  out): the box empties and keeps the focus. */
+	let searchBox: HTMLInputElement | undefined = $state();
+	function clearSearch() {
+		clearTimeout(timer);
+		q = qText = '';
+		searchBox?.focus();
 	}
 
 	// A live hint (someone changed a person): read the pages on screen again, once things settle.
@@ -536,6 +560,7 @@
 	{view}
 	onviewchange={(v) => (view = v)}
 	{rows}
+	{contentMin}
 	label="Leads"
 	noun="leads"
 	singular="lead"
@@ -548,20 +573,34 @@
 	{phoneRow}
 	{menu}
 	{toolbar}
+	phoneFilters={!seeAll && !legacy ? bookedFilter : undefined}
+	phoneFiltersOn={booked ? 1 : 0}
 	viewbar={changed ? viewbar : undefined}
-	emptyLine={booked ? (q.trim() ? NO_BOOKED_MATCH : 'No lead you booked yet.') : q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
+	empty={emptyState}
 	filteredLine={booked ? NO_BOOKED_MATCH : undefined}
 >
 </DataTable>
 
-{#snippet toolbar()}
-	{#if !seeAll && !legacy}
-		<button type="button" class="btn quiet choice" aria-pressed={booked} onclick={() => ((booked = !booked), (selected = []), (allMatching = false))} data-testid="booked-by-me">Booked by me</button>
+{#snippet emptyState()}
+	{#if q.trim()}
+		<EmptyState line={booked ? NO_BOOKED_MATCH : 'Nobody matches that search.'} action={{ label: 'Clear search', onclick: clearSearch, testid: 'clear-search' }} />
+	{:else}
+		<EmptyState line={booked ? 'No lead you booked yet.' : 'No leads yet.'} />
 	{/if}
-	<label class="search">
+{/snippet}
+
+{#snippet toolbar()}
+	<!-- The search first, as on Companies (UI round 2, small no. 48). While nothing matches, the
+	     empty state's "Clear search" is the one way to empty it: the box's own × goes (round 6, 8.8:
+	     the two did the same thing side by side). -->
+	<label class="search" class:nomatch={rows.ready && rows.items.length === 0 && !!q.trim() && view.filters.length === 0}>
 		<span class="sr-only">Search leads</span>
-		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
+		<!-- Short on a phone, where the box shares its row with the menu (round 5, 8.12: "…numbe"). -->
+		<input type="search" class="input" placeholder={viewport.phone ? 'Search leads' : 'Name, company, email, number'} maxlength="100" bind:value={qText} bind:this={searchBox} oninput={typing} data-testid="people-search" />
 	</label>
+	{#if !seeAll && !legacy}
+		<button type="button" class="btn quiet choice booked-by-me" aria-pressed={booked} onclick={toggleBooked} data-testid="booked-by-me">Booked by me</button>
+	{/if}
 	{#if !legacy}
 		<ViewSwitcher
 			views={items}
@@ -584,6 +623,10 @@
 		/>
 	{/if}
 {/snippet}
+<!-- A phone: "Booked by me" is in the Filters panel, not on a toolbar row of its own (round 3, ui no. 1). -->
+{#snippet bookedFilter(f: { close: () => void })}
+	<button type="button" class="btn quiet choice" aria-pressed={booked} onclick={() => (toggleBooked(), f.close())} data-testid="booked-by-me-phone">Booked by me</button>
+{/snippet}
 {#snippet viewbar()}
 	<ViewChanged current={items.find((v) => v.id === currentId)} canShare={canSettings && !preview} {busy} {onsave} ondiscard={() => (view = copy(saved))} {onsaveas} />
 {/snippet}
@@ -592,6 +635,10 @@
 {/snippet}
 
 {#if note}<p class="note" role="status" data-testid="legacy-note">{note}</p>{/if}
+
+<!-- On a phone a greyed "Find numbers and emails" and its two lines on Apollo made the bar four
+     rows tall (round 4, ui no. 3): it is left out there while Apollo is not set up; Settings ›
+     Setup says how. -->
 
 <BulkBar
 	count={bulkCount}
@@ -603,7 +650,7 @@
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}
 	onundo={undoBulk}
-	extra={canImport && !preview && !legacy && !allMatching ? apolloFetch : undefined}
+	extra={canImport && !preview && !legacy && !allMatching && !(viewport.phone && data.apolloSetUp === false) ? apolloFetch : undefined}
 />
 {#snippet apolloFetch()}
 	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />
@@ -619,6 +666,19 @@
 	}
 	.search input {
 		width: 100%;
+	}
+	.nomatch input::-webkit-search-cancel-button {
+		display: none;
+	}
+	/* A phone (UI round 2, no. 12): the search has the first row (the table puts it there), View,
+	   Filters, Sort and Select the next; "Booked by me" is in the Filters panel (round 3, ui no. 1). */
+	@media (max-width: 767px) {
+		.search {
+			min-width: 0;
+		}
+		.booked-by-me {
+			display: none;
+		}
 	}
 	.note {
 		margin: 0;

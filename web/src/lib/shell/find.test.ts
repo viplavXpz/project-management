@@ -9,6 +9,8 @@ import {
 	flat,
 	hrefOf,
 	places,
+	twinProjects,
+	withStarted,
 	type FindAnswer,
 	type FindResults,
 	type FindRow
@@ -245,5 +247,24 @@ describe('finder: asks after a pause, and an older answer never replaces a newer
 		await vi.advanceTimersByTimeAsync(FIND_DELAY);
 		expect(asked).toEqual([]);
 		expect(answers).toEqual([]);
+	});
+});
+
+describe('projects that read alike (UI audit 23 Dec, no. 53)', () => {
+	const r: FindResults = {
+		...NO_RESULTS,
+		projects: [
+			{ id: 'a1', name: 'Alpha', company: 'Kestrel Films', code: 'A1' },
+			{ id: 'a2', name: 'alpha ', company: 'Kestrel Films', code: 'A2' },
+			{ id: 'a3', name: 'Alpha', company: 'Lumen Studios', code: 'A3' }
+		]
+	};
+	it('finds the same name at the same company only', () => {
+		expect(twinProjects(r)).toEqual(['a1', 'a2']);
+		expect(twinProjects({ ...NO_RESULTS, projects: [r.projects[0], r.projects[2]] })).toEqual([]);
+	});
+	it('names them by the day each was started, as the Projects list does', () => {
+		const out = withStarted(r, { a1: '2026-11-23', a2: '2026-12-23' }, '2026-12-24');
+		expect(out.projects.map((p) => p.name)).toEqual(['Alpha (started Mon 23 Nov)', 'alpha (started Wed 23 Dec)', 'Alpha']);
 	});
 });

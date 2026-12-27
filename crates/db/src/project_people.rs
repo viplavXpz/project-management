@@ -262,9 +262,16 @@ pub(crate) const REACHES_ALL: &str = "exists (select 1 from app.studio_membershi
      join app.roles r on r.id = sm.role_id \
      where sm.user_id = pm.user_id and r.project_scope = 'all')";
 
-/// The studio people whose access to the project comes from their assignments on it. The caller
-/// holds the project lock ([`lock`]): comparing the list before and after a write tells whose
-/// access the write ended (STUDIO-2).
+/// SQL: the member `pm` is the project's creator or its contact, so its Lead (D1): no assignment
+/// gives or ends their access, and moving their last work never takes them off the project (audit
+/// 23 Dec, round 3, 3.1). Inside `exists`, so a project with no contact counts as no match.
+pub(crate) const LEADS_IT: &str = "exists (select 1 from app.projects lp \
+     where lp.id = pm.project_id and pm.user_id in (lp.created_by, lp.contact_user_id))";
+
+/// The studio people whose access to the project comes from their assignments on it: not a role
+/// reaching every project, not its creator or contact (they lead it). The caller holds the
+/// project lock ([`lock`]): comparing the list before and after a write tells whose access the
+/// write ended (STUDIO-2).
 pub async fn assigned_members(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -272,7 +279,7 @@ pub async fn assigned_members(
     sqlx::query_scalar(&format!(
         "select pm.user_id from app.project_members pm \
          where pm.project_id = $1 and pm.role_id is null and pm.status = 'active' \
-         and not {REACHES_ALL} order by pm.user_id",
+         and not {REACHES_ALL} and not {LEADS_IT} order by pm.user_id",
     ))
     .bind(project.as_uuid())
     .fetch_all(conn)
@@ -658,9 +665,45 @@ pub async fn led_by(
     Ok(rows.into_iter().map(|(id, n)| (ProjectId(id), n)).collect())
 }
 
+/// Whether `user` leads `project`: they created it or are its client contact (D1, the narrowed
+/// `version.share`, `db::principal_loader::MEMBERSHIPS`). Locks the project row (as a change of
+/// contact does, `crate::contact::set`), so it cannot change until the caller's transaction ends.
+pub async fn leads_project(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    let leads: Option<bool> = sqlx::query_scalar(
+        "select coalesce(created_by = $2 or contact_user_id = $2, false) from app.projects \
+         where id = $1 for update",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(leads.unwrap_or(false))
+}
+
+/// Whether the caller (the session's user) may take colleagues off `project` (owner, B16, 26 Dec
+/// 2026): its Lead, as for the Lead's capabilities (`db::roles::LEAD_CAPS`): a role reaching every
+/// project, or the project's creator or contact on it as a full member (not a guest); or whoever
+/// manages people. An artist on a colleague's project, who may assign its tasks, may not. The
+/// database asks the same (`app.current_user_leads_project`, migration 0145), for a removal by
+/// direct write and inside `app.release_or_keep_unassigned` (audit 23 Dec, round 6, 6.1).
+pub(crate) async fn caller_leads(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.current_user_leads_project($1)")
+        .bind(project.as_uuid())
+        .fetch_one(conn)
+        .await
+}
+
 /// Take a studio person off the project by hand: their membership ends (and with it the access
 /// of an assigned-scope role) and their milestone and task assignments on the project go.
-/// `false` when they had no studio membership of the project.
+/// `false` when they had no studio membership of the project, or when the caller is not the
+/// project's Lead (`caller_leads`).
 pub async fn remove_studio_member(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -670,6 +713,9 @@ pub async fn remove_studio_member(
 ) -> Result<bool, sqlx::Error> {
     // Assignments are planning rows: changed under the project lock (review S3-5).
     if lock_project(conn, project).await?.is_none() {
+        return Ok(false);
+    }
+    if !caller_leads(conn, project).await? {
         return Ok(false);
     }
     let now = crate::history::after_lock(conn, project, now).await?;
@@ -728,9 +774,21 @@ pub async fn remove_studio_member(
 /// left on `project`, their studio membership of it ends, so an assigned-scope person loses
 /// access with their last assignment. Call it after any write that may remove an assignment
 /// (milestone assignees replaced, a task unassigned, reassigned or deleted, a milestone split or
-/// deleted). Does nothing while an assignment remains, and never touches a client membership. A
-/// guest ([`crate::hand_over`]) also stays while comments passed on to them are open.
-/// Audited as `project_member.released`. Returns whether a membership ended.
+/// deleted). Does nothing while an assignment remains, and never touches a client membership.
+///
+/// Two people stay (audit 23 Dec, round 3):
+/// - The project's creator or contact (its Lead, D1) is never taken off it this way (3.1).
+/// - Someone with review work still open on the project (comments passed on to them, a QC check
+///   they were asked for: `app.keeps_as_guest`; not a share they asked for, round 4, 7.2) stays as
+///   a guest, with a freelancer's rights again (D2), until `app.release_spent_guests` ends it once
+///   that work is done (3.2). Audited as `project_member.guest_added` (reason `review_work_open`).
+///
+/// Only the project's Lead (`caller_leads`) takes a colleague off it this way (owner, B16; audit
+/// 23 Dec, round 6, 6.1): when an artist on a colleague's project reassigns or deletes someone
+/// else's last task, that person stays on the project as they are (no guest change either). Their
+/// own last assignment ends their own membership as before.
+///
+/// An ended membership is audited as `project_member.released`. Returns whether one ended.
 pub async fn release_if_unassigned(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -738,15 +796,47 @@ pub async fn release_if_unassigned(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let changed = sqlx::query(
+    if user != by && !caller_leads(conn, project).await? {
+        return Ok(false);
+    }
+    let unassigned = format!(
+        "pm.project_id = $1 and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' \
+         and not exists (select 1 from app.milestone_assignees a \
+                         where a.project_id = $1 and a.user_id = $2) \
+         and not exists (select 1 from app.tasks t \
+                         where t.project_id = $1 and t.assignee_user_id = $2) \
+         and not {LEADS_IT}"
+    );
+    let kept = sqlx::query(&format!(
+        "update app.project_members pm set guest = true \
+         where {unassigned} and not pm.guest and not {REACHES_ALL} \
+           and app.keeps_as_guest($1, pm.user_id)"
+    ))
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if kept > 0 {
+        record(
+            conn,
+            AuditEntry {
+                actor: Some(by),
+                preview_of: None,
+                action: "project_member.guest_added",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: serde_json::json!({ "user": user, "reason": "review_work_open" }),
+                at: now,
+            },
+        )
+        .await?;
+        return Ok(false);
+    }
+    let changed = sqlx::query(&format!(
         "update app.project_members pm set status = 'removed' \
-         where pm.project_id = $1 and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' \
-           and not exists (select 1 from app.milestone_assignees a \
-                           where a.project_id = $1 and a.user_id = $2) \
-           and not exists (select 1 from app.tasks t \
-                           where t.project_id = $1 and t.assignee_user_id = $2) \
-           and not (pm.guest and app.guest_has_review_work($1, pm.user_id))",
-    )
+         where {unassigned} and not app.keeps_as_guest($1, pm.user_id)"
+    ))
     .bind(project.as_uuid())
     .bind(user.as_uuid())
     .execute(&mut *conn)

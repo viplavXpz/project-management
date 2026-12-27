@@ -120,14 +120,23 @@ export function copyFor(item: SetupItem, admin: boolean, from?: string): string 
 	return admin ? msg : msg.replace('A change is needed on the Xperienz server.', 'The Xperienz server needs a change that only you can ask for.');
 }
 
-/** The three groups the Setup page draws: what the person can do now, what is the server's (the owner's
- *  for a sales lead), and what is done. */
-export function groupItems(items: SetupItem[]): { you: SetupItem[]; server: SetupItem[]; done: SetupItem[] } {
+/** The groups the Setup page draws: what the person can do now, what is the server's (the owner's
+ *  for a sales lead), what is done of the person's own, and what is done on the server. `done` is the
+ *  set the page's "1 of 3 done" counts (`progress`), so "Done (n)" never disagrees with it (UI audit
+ *  24 Dec, no. 16); the server's done items are told apart, as its open ones are. */
+export function groupItems(items: SetupItem[]): { you: SetupItem[]; server: SetupItem[]; done: SetupItem[]; serverDone: SetupItem[] } {
 	return {
 		you: items.filter((i) => !i.done && !i.owner_only),
 		server: items.filter((i) => !i.done && i.owner_only),
-		done: items.filter((i) => i.done)
+		done: items.filter((i) => i.done && !i.owner_only),
+		serverDone: items.filter((i) => i.done && i.owner_only)
 	};
+}
+
+/** The fold's words: "Done (1)", and the server's done items beside it ("Done (1), and 2 on the server"). */
+export function doneLabel(done: number, serverDone: number): string {
+	if (serverDone === 0) return `Done (${done})`;
+	return done === 0 ? `Done on the server (${serverDone})` : `Done (${done}), and ${serverDone} on the server`;
 }
 
 /** Done items whose detail adds a fact to the title ("14 people are active in the studio.",
@@ -194,7 +203,7 @@ const ITEM_ICON: Record<string, string> = { google: 'mail', calling_reps: 'phone
 
 /**
  * The block, or null when it is not drawn (`visible`). With the Setup page: "Setup: 1 of 3"
- * (every item counted, as the page does), opening it. Without it (a rep, whose only item is
+ * (what the person can fix, `progress`: the page says the same count), opening it. Without it (a rep, whose only item is
  * Google): the first open item they can fix, by its title ("Connect your Google account"),
  * opening its page.
  */

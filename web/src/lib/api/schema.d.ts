@@ -3986,6 +3986,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/imports/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An Apollo list's preview: `202` while the list is being read (with the contacts read so
+         *     far), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that
+         *     failed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).
+         *     Each ask is remembered: a reading nobody asks after stops (`preview_abandoned`, round 5, 5.1).
+         */
+        get: operations["get_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/imports/{id}/recount": {
         parameters: {
             query?: never;
@@ -4171,7 +4193,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Import lists in priority order, with what each holds. */
+        /**
+         * Import lists in priority order, with what each holds and where the Imports page shows it.
+         *     Used-up and archived lists come in their places in the order too: the page sends the whole
+         *     order back when it moves a list, so their places stay.
+         */
         get: operations["lists"];
         put?: never;
         post?: never;
@@ -4215,6 +4241,26 @@ export interface paths {
         patch: operations["list_rename"];
         trace?: never;
     };
+    "/api/sales/lists/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a list: it leaves the calling order and hands out no fresh leads. Its people stay as
+         *     they are (those with a rep keep being worked); its place is kept for Unarchive.
+         */
+        post: operations["list_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/lists/{id}/market": {
         parameters: {
             query?: never;
@@ -4225,6 +4271,26 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["list_market"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/lists/{id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring an archived list back to its place in the calling order (or to Used up when it has no
+         *     fresh lead left).
+         */
+        post: operations["list_unarchive"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4295,8 +4361,15 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
-         *     calendar event (and its invitations) and the person's meeting time follow.
+         * `PATCH /api/sales/meetings/{id} {at?, minutes?, team_user_ids?, guests?, email?,
+         *     update_email?}`: move the caller's own meeting, or change who is invited (Edit guests, the
+         *     owner, 27 Dec), or both; the calendar event (and its invitations, with the agenda sent at
+         *     booking) and the person's meeting time follow, and Google tells every guest
+         *     (`sendUpdates=all`); `invitation_sent` says whether it did. The client stays invited; extra
+         *     guests stay unless `guests` is sent. `409 opted_out` when the lead asked not to be contacted
+         *     or emailed (Google would email them); `409 not_confirmed` for a booking Google never
+         *     confirmed (Book again, or cancel it); `409 has_email` for an `email` other than the lead's
+         *     own without `update_email`; 422 as for Book.
          */
         patch: operations["move_meeting"];
         trace?: never;
@@ -5374,6 +5447,14 @@ export interface components {
             /** @enum {string} */
             kind: "number_rating_dropped";
             rating: string;
+        } | {
+            /** Format: int32 */
+            calls: number;
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "qualified_unanswered";
+            leads: components["schemas"]["UnansweredLead"][];
         };
         /** @description Which people: the same `f` and `q` as the list (the old parameters are not accepted). */
         AllMatching: {
@@ -5579,7 +5660,7 @@ export interface components {
             company_ids?: string[];
             /**
              * @description Giving leads to an SDR of the other market needs this (the confirm "This lead is
-             *     International. Give it to Simran (India)?"); without it the answer is `409 other_market`.
+             *     International. Give it to Asha (India)?"); without it the answer is `409 other_market`.
              */
             other_market_ok?: boolean;
             person_ids?: string[];
@@ -5799,18 +5880,28 @@ export interface components {
             away_today: boolean;
             /**
              * Format: int64
-             * @description Different people called today.
+             * @description Different people called today (words only: "12 people called").
              */
             called_today: number;
+            /** Format: int64 */
+            dials_by_hand_today: number;
             /**
              * Format: int64
-             * @description Calls made today.
+             * @description Calls made today (a miss logged by hand again in the same half-day is not counted, D11).
+             *     The target is a number of calls, so the Called meter, "Behind on calls" and the expected
+             *     count go by these, as Today and My numbers do (round 6, 2.2).
              */
             dials_today: number;
             /**
+             * Format: int64
+             * @description Of `dials_today`: made through the portal's calling, and logged by hand (D11, the owner,
+             *     23 Dec). `called_today` is the different people called.
+             */
+            dials_via_portal_today: number;
+            /**
              * Format: int32
-             * @description How many different people they should have called by now: the target scaled by the
-             *     share of their working hours gone. Null on a day off or away.
+             * @description How many calls they should have made by now: the target scaled by the share of their
+             *     working hours gone. Null on a day off or away.
              */
             expected_called_by_now?: number | null;
             flags: components["schemas"]["RepFlag"][];
@@ -5829,6 +5920,12 @@ export interface components {
             name: string;
             /**
              * Format: int64
+             * @description Leads they closed as "No number found" this week by taking away the last number to call
+             *     (D13).
+             */
+            no_number_closes_week: number;
+            /**
+             * Format: int64
              * @description People they own who are not closed.
              */
             open_leads: number;
@@ -5845,6 +5942,11 @@ export interface components {
              * @description Pick-up rate over the last working days, 0 to 1.
              */
             pickup_rate_3d: number;
+            /**
+             * Format: int64
+             * @description Their qualified leads whose last calls all went unanswered (the board's alert, sdr #5).
+             */
+            qualified_unanswered: number;
             /** Format: uuid */
             rep_id: string;
             /** Format: int32 */
@@ -6133,12 +6235,19 @@ export interface components {
         /** @description What a set of calls adds up to. */
         CallTotals: {
             /** Format: int64 */
+            by_hand: number;
+            /** Format: int64 */
             calls: number;
             /**
              * Format: int64
              * @description Calls answered, whatever the outcome.
              */
             connected: number;
+            /**
+             * Format: int64
+             * @description Different people called, answered or not (D11, the owner, 23 Dec).
+             */
+            people_called: number;
             /**
              * Format: int64
              * @description Different people who answered at least once.
@@ -6156,6 +6265,14 @@ export interface components {
              * @description Answered calls with a recorded talk time: what the average talk is over.
              */
             timed: number;
+            /**
+             * Format: int64
+             * @description Of `calls`, those started with the Call button ("With the Call button": through the
+             *     portal's calling, or a "Call from my phone" press) and those logged by hand (Log outcome
+             *     or a status set by hand, for a call made from the rep's phone; sdr #2, round 5). The two
+             *     always add up to `calls` ([`CallTotals::with_portal`]). The field names stay as they were.
+             */
+            via_portal: number;
         };
         /** @description A call as the rep's browser follows it. */
         CallView: {
@@ -7325,7 +7442,7 @@ export interface components {
             note?: string | null;
             /**
              * @description Giving the new lead (`owner_id`) to an SDR of the other market, or one with no market
-             *     yet, needs this (the confirm "This lead is International. Give it to Simran (India)?");
+             *     yet, needs this (the confirm "This lead is International. Give it to Asha (India)?");
              *     without it the answer is `409 other_market` and nothing is added.
              */
             other_market_ok?: boolean;
@@ -7618,11 +7735,24 @@ export interface components {
         /** @description The end-of-day report: the day's calls and how many ended in each status. */
         DayReport: {
             /** Format: int64 */
+            by_hand: number;
+            /** Format: int64 */
             connected: number;
+            /**
+             * Format: int64
+             * @description Of those, the calls that count (call records, D11), as the calls target counts them
+             *     (round 7, 3.2: "5 logged · 4 counted").
+             */
+            counted: number;
             /** Format: date */
             day: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Every call logged that day: call records, and a status changed with no call record.
+             */
             dials: number;
+            /** Format: int64 */
+            people_called: number;
             /** @description Every status that is not hidden, in the studio's order. */
             statuses: components["schemas"]["StatusCount"][];
             /**
@@ -7630,6 +7760,12 @@ export interface components {
              * @description Calls of the day with no outcome saved yet (in no status line).
              */
             unsaved: number;
+            /**
+             * Format: int64
+             * @description Of `dials`: made through the portal's calling, and logged by hand; and the different
+             *     people called (D11, the owner, 23 Dec).
+             */
+            via_portal: number;
         };
         /** @description The studio's day settings: the retry rule and working hours (in each person's zone). */
         DaySettingsBody: {
@@ -7695,7 +7831,15 @@ export interface components {
             to: string;
         };
         DelaysView: {
-            /** @description The caller may confirm suggestions (`date_change.request`). */
+            /**
+             * @description The caller may keep the dates as they are (`milestone.edit`): the studio absorbs the
+             *     delay and nothing reaches the client.
+             */
+            can_keep: boolean;
+            /**
+             * @description The caller may move the dates or ask the client to (`date_change.request`: the project's
+             *     Lead, B19).
+             */
             can_move: boolean;
             /** @description The caller may pause and resume (`project.edit`). */
             can_pause: boolean;
@@ -8755,6 +8899,12 @@ export interface components {
         };
         /** @description The connection as the rep sees it. Never a token. */
         GoogleStatus: {
+            /**
+             * Format: date-time
+             * @description When the mailbox was last checked successfully (round 2, 5.3); none yet just after
+             *     Connect. More than an hour ago means replies are not reaching the portal.
+             */
+            checked_at?: string | null;
             /** @description The connected Google address. */
             email?: string | null;
             /**
@@ -9027,6 +9177,19 @@ export interface components {
             /** @description As the preview's. */
             summary: string[];
         };
+        /** @description An Apollo list being read into its preview (round 4, 9.6). */
+        ImportStaging: {
+            /**
+             * Format: int64
+             * @description Contacts read so far.
+             */
+            rows: number;
+            /**
+             * Format: uuid
+             * @description The preview's token: ask `GET /api/sales/imports/{token}/preview` until it is ready.
+             */
+            token: string;
+        };
         ImportView: {
             /** Format: int32 */
             created: number;
@@ -9120,6 +9283,11 @@ export interface components {
             undo_token?: string | null;
         };
         InboxDoneBody: {
+            /**
+             * @description Only these channels (the lead page names a reply, not a missed call: round 2, 24 Dec).
+             *     Left out: every channel, as the Inbox's Done.
+             */
+            channels?: components["schemas"]["InboxChannelKind"][] | null;
             /**
              * Format: date-time
              * @description The newest wait the rep had seen (the `last_at` of the channels on screen). A reply
@@ -9417,11 +9585,27 @@ export interface components {
             /** @description Never called: back to the new market's fresh pool. */
             to_pool: number;
         };
+        /**
+         * @description Where a list shows on the Imports page (27 Dec 2026).
+         * @enum {string}
+         */
+        ListSection: "order" | "used_up" | "archived";
         ListView: {
+            /**
+             * Format: date-time
+             * @description When the list was archived; null while it is not.
+             */
+            archived_at?: string | null;
             /** Format: int64 */
             called: number;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description Leads the top-up could still hand out, by the pool's own conditions (any market). Less
+             *     than `unassigned`, which also counts closed, do-not-contact, parked and no-number leads.
+             */
+            fresh_left: number;
             /** Format: uuid */
             id: string;
             /** @description The list's market (22 Dec 2026): its new leads arrive in it. */
@@ -9438,6 +9622,11 @@ export interface components {
             people: number;
             /** Format: int32 */
             priority: number;
+            /**
+             * @description Where the Imports page shows the list: in the calling order, used up (no fresh lead left,
+             *     an empty list too) or archived. Worked out on every read.
+             */
+            section: components["schemas"]["ListSection"];
             source: string;
             /** Format: int64 */
             unassigned: number;
@@ -9698,10 +9887,16 @@ export interface components {
              */
             at: string;
             /**
-             * @description The client's email, when the lead has none (or it bounced): checked, saved to the lead
-             *     as an edit of its email, and invited, in the same request.
+             * @description The client's email, when the lead has none (or it bounced), or the rep's correction of the
+             *     one on file (with `update_email`): checked, saved to the lead as an edit of its email (a
+             *     history entry says so), and invited, in the same request.
              */
             email?: string | null;
+            /**
+             * @description Extra guests by address (anyone, not only the client and the team): checked, each once,
+             *     never the organizer; at most 20 (`422 invalid_guest`, `422 too_many_guests`).
+             */
+            guests?: string[];
             /**
              * @description Kept for older screens: the person is always invited (23 Dec), so only `true` is
              *     accepted; `false` is refused (422 `client_must_be_invited`).
@@ -9717,16 +9912,29 @@ export interface components {
             remarks?: string | null;
             /** @description Sales colleagues who join. */
             team_user_ids?: string[];
+            /**
+             * @description `email` replaces the lead's own address (the rep corrected it in the booking window).
+             *     Without it, an `email` that differs from the one on file is refused (`409 has_email`).
+             */
+            update_email?: boolean;
         };
         /** @description One guest of a meeting. */
         MeetingGuest: {
             email?: string | null;
             name: string;
-            /** @description `client`, `organizer` (the rep whose calendar holds it) or `team`. */
+            /**
+             * @description `client`, `organizer` (the rep whose calendar holds it), `team` (a sales colleague) or
+             *     `guest` (an extra address the rep added; its name is the address).
+             */
             role: string;
         };
         MeetingList: {
             meetings: components["schemas"]["MeetingOut"][];
+            /**
+             * @description The caller, who organizes what they book: their name, and the address the calendar is on
+             *     (their connected Google account, else their portal address).
+             */
+            organizer: components["schemas"]["MeetingTeamMember"];
             /**
              * @description The lead's address the invitation goes to; none when it is missing or bounced (the
              *     booking window then asks for it).
@@ -9747,23 +9955,45 @@ export interface components {
             /** @description Colleagues who can be invited (the sales team, without the caller). */
             team: components["schemas"]["MeetingTeamMember"][];
         };
+        /** @description Move a meeting, change who is invited, or both. A field left out keeps what the meeting has. */
         MeetingMoveBody: {
             /** Format: date-time */
             at?: string | null;
+            /**
+             * @description The client's address, corrected: invited in place of the old one and saved to the lead
+             *     (as Book's `email`; `update_email` when the lead has another address on file).
+             */
+            email?: string | null;
+            /** @description The extra guests' addresses, in place of those on it now (`[]` removes them all). */
+            guests?: string[] | null;
             /** Format: int32 */
             minutes?: number | null;
+            /** @description The sales colleagues invited, in place of those on it now. */
+            team_user_ids?: string[] | null;
+            update_email?: boolean;
         };
         MeetingOut: {
             /** Format: date-time */
             at: string;
             /** @description The invited addresses, as sent to Google. */
             attendees: string[];
+            /**
+             * @description Google confirmed the booking. A booked meeting that is not confirmed is a reservation
+             *     whose answer from Google never came: no reminders, no Move; Book again or cancel it
+             *     (round 3, 5.2).
+             */
+            confirmed: boolean;
             /** @description Ready to paste into WhatsApp. */
             copy_text: string;
             /** @description Who the invitation went to, named: the client, the rep (organizer) and the colleagues. */
             guests: components["schemas"]["MeetingGuest"][];
             /** Format: uuid */
             id: string;
+            /**
+             * @description After a move only: whether Google sent the guests the new time (`false`: the event was
+             *     gone from the calendar, so nobody was told). Absent otherwise.
+             */
+            invitation_sent?: boolean | null;
             meet_url?: string | null;
             /** @description On the caller's own calendar (they can move or cancel it). */
             mine: boolean;
@@ -9806,6 +10036,8 @@ export interface components {
         };
         /** @description A sales colleague who can join a meeting. */
         MeetingTeamMember: {
+            /** @description The address their invitation goes to (none: they cannot be invited). */
+            email?: string | null;
             /** Format: uuid */
             id: string;
             name: string;
@@ -10488,7 +10720,7 @@ export interface components {
         OtherMarketView: {
             count: number;
             lead_market: components["schemas"]["Market"];
-            /** @description "These 3 leads are International. Give them to Simran (India)?" */
+            /** @description "These 3 leads are International. Give them to Asha (India)?" */
             message: string;
             rep_market?: null | components["schemas"]["Market"];
         };
@@ -10638,7 +10870,7 @@ export interface components {
         ParkedBringBackBody: {
             /**
              * @description Giving them to an SDR of the other market (or one with no market yet) needs this (the
-             *     confirm "This lead is International. Give it to Simran (India)?"); without it the answer
+             *     confirm "This lead is International. Give it to Anaya (India)?"); without it the answer
              *     is `409 other_market`.
              */
             other_market_ok?: boolean;
@@ -10966,6 +11198,16 @@ export interface components {
             phones: components["schemas"]["PhoneView"][];
             /** @description The caller booked this lead and it is no longer theirs: it may be read, not changed. */
             read_only: boolean;
+            /** Format: date-time */
+            replied_at?: string | null;
+            /**
+             * @description A reply waiting for an answer (WhatsApp or email, as Today's Replied lists it): the
+             *     channel of the newest (`whatsapp` or `email`), when it came, and its first words. The lead
+             *     page's banner says it; its Done is the Inbox's (`POST /api/sales/inbox/{id}/done` with
+             *     `seen_at` = `replied_at`; audit 23 Dec). Null when nothing waits.
+             */
+            replied_on?: string | null;
+            reply_preview?: string | null;
             /**
              * Format: uuid
              * @description The rep who booked the meeting, when the lead went to the closer (shown to everyone who
@@ -12098,15 +12340,25 @@ export interface components {
              * @description Today in the rep's zone.
              */
             today: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Calls counted today (D11), against `target`: the team board's `dials_today` and Today's
+             *     meter count the same (round 6, 2.2).
+             */
             today_calls: number;
         };
         RepPeriod: {
+            /** Format: int64 */
+            counted: number;
             /** Format: date */
             from: string;
             results: components["schemas"]["RepResults"];
             /** Format: date */
             to: string;
+            /**
+             * @description `totals.calls` is every call logged; `counted` the calls that count, as in
+             *     [`DayReport::counted`].
+             */
             totals: components["schemas"]["CallTotals"];
         };
         RepResults: {
@@ -12989,8 +13241,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
-             * @description It did the lead's Email next action that was due, which is now cleared: the page asks
-             *     "What next?" (CRM feedback, 14 Dec).
+             * @description It did the lead's Email next action that was due, which now comes back in two working
+             *     days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+             *     Dec).
              */
             next_action_cleared: boolean;
             /** Format: uuid */
@@ -13051,6 +13304,18 @@ export interface components {
              *     rule, 14 Dec).
              */
             keep_next_action?: boolean | null;
+            /**
+             * @description "Later today" on an outcome logged by hand (only `POST /api/sales/people/{id}/status`
+             *     reads it): the code must be CB, and the server sets the call-back's day and time by the
+             *     studio's setting, its hours and the rep's working days (sdr #5, round 3).
+             */
+            later_today?: boolean;
+            /**
+             * @description Sent by Log outcome (the outcome form; only `POST /api/sales/people/{id}/status` reads
+             *     it): an answered outcome that keeps the status still answers the lead's waiting reply (B11,
+             *     the owner, 25 Dec). The table's status cell and Set next action do not send it.
+             */
+            log_outcome?: boolean;
             lost_reason?: string | null;
             /** Format: date-time */
             meeting_at?: string | null;
@@ -13613,6 +13878,7 @@ export interface components {
              */
             test_alerts_left: number;
             watchdog: components["schemas"]["WatchdogView"];
+            whatsapp_webhook: components["schemas"]["WhatsAppWebhookView"];
         };
         /** @description Which fresh leads a rep takes. Empty = no limit. */
         Takes: {
@@ -13775,7 +14041,7 @@ export interface components {
         TodayCount: {
             /**
              * Format: int64
-             * @description Different people the caller called in their day (Today's `called_today`).
+             * @description Counted calls the caller made in their day (Today's `dials_today`), the same number as the meter.
              */
             called: number;
             /**
@@ -13819,6 +14085,12 @@ export interface components {
             job_title?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
+            /**
+             * Format: date-time
+             * @description When the lead came into this section: a timed call-back at its time, a reply when it came,
+             *     else the start of the rep's day (audit 23 Dec).
+             */
+            listed_since: string;
             /** @description The person's own clock now, "11:20" (24-hour). */
             local_time: string;
             main_phone?: string | null;
@@ -13839,6 +14111,12 @@ export interface components {
             /** @description The status's name. */
             status_label: string;
             waiting_for?: string | null;
+            /**
+             * @description Worked for now: the rep called (or tried) the lead after `listed_since`. The calling queue
+             *     ticks it and Save and next passes it by; a call-back promised this morning for later today
+             *     is not worked by the morning's call.
+             */
+            worked: boolean;
         };
         /** @description What the table's columns add to a person on Today (all optional). */
         TodayMore: {
@@ -13890,13 +14168,20 @@ export interface components {
         TodayResponse: {
             /**
              * Format: int64
-             * @description Different people the rep had a call with today (the rep's day; outgoing or incoming,
-             *     the same calls `done_today` lists), for the "18 of 50 called" header.
+             * @description Different people the rep called today (the rep's day; outgoing calls only, as the team
+             *     board counts them, round 7, 2.5): words only, beside the meter.
              */
             called_today: number;
             /**
+             * Format: int64
+             * @description Calls counted today (outgoing; a miss logged by hand again in the same half-day is not,
+             *     D11): the header's "Goal: 50 calls · 18 called" and its meter, the same number as the team
+             *     board's `dials_today` and My numbers' `today_calls` (round 6, 2.2).
+             */
+            dials_today: number;
+            /**
              * @description The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
-             *     up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+             *     up or not), newest first, at most 100, as they are now.
              *     People moved to another rep since are left out, so the list can be shorter than the count.
              */
             done_today: components["schemas"]["DoneTodayItem"][];
@@ -13904,14 +14189,29 @@ export interface components {
             filtered?: boolean | null;
             market?: null | components["schemas"]["Market"];
             /**
+             * Format: int64
+             * @description Of Priority's total, the leads with no next step (listed last, "No next step", so they
+             *     are never lost; audit 23 Dec). They are not the day's work: whether the rep is short of
+             *     their target leaves them out.
+             */
+            no_next_step: number;
+            /**
              * @description "No fresh International leads left": the hand-out found the rep's market empty (the
-             *     sales manager has been told). Null while there are fresh leads.
+             *     sales manager has been told). Null while there are fresh leads, or while the rep is not
+             *     `short`.
              */
             none_left?: string | null;
             /** Format: uuid */
             rep_id: string;
             rep_name: string;
             sections: components["schemas"]["TodaySection"][];
+            /**
+             * @description The rep is short of people for the day (round 7, 2.4): the people still listed and not
+             *     worked, plus the different people worked or called today, are fewer than the target. The
+             *     same count as the top-up's, so "Get more leads" shows exactly when a top-up would give
+             *     some. The meter (`dials_today`) counts calls.
+             */
+            short: boolean;
             /** Format: int32 */
             target: number;
             /**
@@ -13950,6 +14250,16 @@ export interface components {
         };
         /** @enum {string} */
         Turn: "studio" | "client";
+        /** @description One qualified lead whose last calls all went unanswered, and whose it is. */
+        UnansweredLead: {
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            rep_id?: string | null;
+            /** @description Null: nobody's, or a rep no longer here. */
+            rep_name?: string | null;
+        };
         /**
          * @description One of the caller's uploads no live version holds. No original name: like every list a
          *     client could ever be shown, it is picked by kind, size and time (the studio item shows the
@@ -14090,6 +14400,12 @@ export interface components {
         UploadCompleted: {
             /** Format: uuid */
             file_id: string;
+            /**
+             * @description Set when the upload named a version and the file could not go into it (the version
+             *     changed meanwhile): the refusal's code. The file stays an uploaded file that can be added
+             *     by hand. Absent when it went in, or when no version was named.
+             */
+            not_attached?: string | null;
             /** @description Always `uploaded`: the upload is done; processing status is on the file. */
             status: string;
         };
@@ -14355,6 +14671,11 @@ export interface components {
             error?: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description A failed send Meta did not answer for (a timeout, a 5xx): it may have gone, so Retry asks
+             *     before sending a second copy (round 6, 4.8).
+             */
+            may_have_gone: boolean;
             media?: null | components["schemas"]["WaMedia"];
             /** Format: uuid */
             sent_by?: string | null;
@@ -14378,8 +14699,9 @@ export interface components {
         WaSendResult: {
             message: components["schemas"]["WaMessage"];
             /**
-             * @description It did the lead's WhatsApp next action that was due, now cleared: the page asks "What
-             *     next?" (CRM feedback, 14 Dec).
+             * @description It did the lead's WhatsApp next action that was due, which now comes back in two working
+             *     days waiting for the reply (audit 23 Dec): the page asks "What next?" (CRM feedback, 14
+             *     Dec).
              */
             next_action_cleared: boolean;
         };
@@ -14487,6 +14809,18 @@ export interface components {
              * @description People messaged in the last 24 hours.
              */
             unique_24h: number;
+        };
+        /**
+         * @description Meta's WhatsApp webhook (round 2, 5.11): replies and STOP reach the portal only through it,
+         *     and without the app secret every one is refused, in silence.
+         */
+        WhatsAppWebhookView: {
+            /** @description When the latest WhatsApp reply from a lead arrived; none yet: null. */
+            last_received?: string | null;
+            /** @description WhatsApp sends for real (Meta), so its webhook matters. */
+            live: boolean;
+            /** @description `WHATSAPP_APP_SECRET` is set (without it every webhook is refused). */
+            secret_set: boolean;
         };
         /** @description When a reminder goes. */
         When: {
@@ -25049,12 +25383,22 @@ export interface operations {
             };
         };
         responses: {
+            /** @description A file, read */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description An Apollo list, being read: ask GET /api/sales/imports/{token}/preview */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStaging"];
                 };
             };
             /** @description not_found */
@@ -25071,7 +25415,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read */
+            /** @description unsupported_file | file_too_large | too_many_rows | too_many_columns | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25163,6 +25507,58 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The preview's token */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description Still reading the list: ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportStaging"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits | preview_abandoned */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25609,6 +26005,33 @@ export interface operations {
             };
         };
     };
+    list_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description List id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_market: {
         parameters: {
             query?: never;
@@ -25641,6 +26064,33 @@ export interface operations {
             };
             /** @description choose_sdr | not_in_market */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_unarchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description List id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26288,7 +26738,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), not_a_rep, waiting_for_too_long */
+            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26332,7 +26782,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead */
+            /** @description too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead, one_by_one (MS, DC and CO are set one lead at a time) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26771,7 +27221,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales) */
+            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26844,7 +27294,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (into such a number, or making one main) */
+            /** @description invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26882,7 +27332,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change) or invalid_email */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB) */
             422: {
                 headers: {
                     [name: string]: unknown;

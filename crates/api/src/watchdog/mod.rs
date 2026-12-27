@@ -301,11 +301,30 @@ impl Watchdog {
                 verdicts.push(("archive", checks::archive(&a, now, &self.origin)));
             }
         }
+        // One "jobs" line: the media jobs' and the sales jobs' dead letters, and every queue's
+        // oldest waiting item (A14).
+        let day_ago = now - chrono::Duration::hours(24);
+        let mut jobs: Option<Verdict> = None;
+        let mut add = |v: Verdict| {
+            jobs = Some(match jobs.take() {
+                Some(j) => j.and(v),
+                None => v,
+            });
+        };
+        if let Some((n, _)) = db_try!(db::ops::dead_jobs(&mut conn, day_ago).await, "jobs") {
+            add(checks::dead_jobs(n, now, &self.origin));
+        }
         if let Some((n, _)) = db_try!(
-            db::ops::dead_jobs(&mut conn, now - chrono::Duration::hours(24)).await,
-            "jobs"
+            db::ops::dead_sales_jobs(&mut conn, day_ago).await,
+            "sales jobs"
         ) {
-            verdicts.push(("jobs", checks::dead_jobs(n, now, &self.origin)));
+            add(checks::dead_sales_jobs(n, now, &self.origin));
+        }
+        if let Some(ages) = db_try!(db::ops::queue_ages(&mut conn, now).await, "queues") {
+            add(checks::queues(&ages, now, &self.origin));
+        }
+        if let Some(v) = jobs {
+            verdicts.push(("jobs", v));
         }
         let stuck = db_try!(
             db::ops::stuck_alerts(

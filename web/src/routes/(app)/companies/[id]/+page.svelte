@@ -156,7 +156,7 @@
 		</div>
 		<div>
 			<dt>Country</dt>
-			<dd>
+			<dd class:plain={company.can.edit_details}>
 				{#if company.can.edit_details}
 					{#key countryDraw}
 						<Select label="Country" value={company.country ?? ''} options={countries} placeholder="Add country" onValueChange={setCountry} testid="company-country" />
@@ -185,14 +185,14 @@
 {#each shown as section (section)}
 	{#if section === 'people'}
 		<CompanyPeople
-			people={(data.people?.people ?? []).map((p) => ({ id: p.id, name: p.name, job_title: p.job_title ?? null, status: '', status_label: p.status_label, main_phone: p.main_phone ?? null, follow_up_on: p.follow_up_on ?? null, owner_name: (p as { owner_name?: string | null }).owner_name ?? null, lane: (p as { lane?: string }).lane, parked: (p as { parked?: boolean }).parked }))}
+			people={(data.people?.people ?? []).map((p) => ({ id: p.id, name: p.name, job_title: p.job_title || '–', status: '', status_label: p.status_label, main_phone: p.main_phone ?? null, follow_up_on: p.follow_up_on ?? null, owner_name: (p as { owner_name?: string | null }).owner_name ?? null, lane: (p as { lane?: string }).lane, parked: (p as { parked?: boolean }).parked }))}
 			alsoHere={data.people?.also_here ?? []}
 			companyId={company.id}
 			companyName={company.name}
 		/>
 	{:else if section === 'sales' && company.sales}
 		<section class="sales" aria-labelledby="sales-h" data-testid="company-sales">
-			<h2 id="sales-h" class="label">{SECTION_TITLE.sales}</h2>
+			<h2 id="sales-h" class="section-h">{SECTION_TITLE.sales}</h2>
 			<dl class="fields">
 				<div>
 					<dt>Industry (segment)</dt>
@@ -217,13 +217,17 @@
 {/each}
 
 <style>
+	/* A section of its own: the room between sections, not flush on the Leads list above it (UI
+	   audit 23 Dec, no. 31). */
 	.sales {
-		margin: 0 0 var(--space-6);
+		margin: var(--space-7) 0 var(--space-6);
 	}
-	.label {
-		margin: 0 0 var(--space-2);
-		font: var(--t-label);
-		color: var(--text-2);
+	/* A section's heading, as Leads and Projects have (round 4, ui no. 21: "Sales" looked like a
+	   field label). */
+	.section-h {
+		margin: 0 0 var(--space-3);
+		font: var(--t-head);
+		color: var(--text-strong);
 	}
 	.fields {
 		display: grid;
@@ -255,11 +259,33 @@
 	dd:focus-within {
 		border-color: var(--control-line);
 	}
+	/* A select brings its own box: no second one round it. */
+	dd.plain {
+		padding: 0;
+		border: 0;
+	}
 	dd :global(.rest.none > span) {
 		text-decoration: none;
 	}
+	/* "Add website": the kit's plus, drawn as a mask (not a typed "+": UI audit 24 Dec, no. 20). */
 	dd :global(.rest.none > span::before) {
-		content: '+ ';
+		content: '';
+		display: inline-block;
+		width: 14px;
+		height: 14px;
+		margin-inline-end: var(--space-1);
+		vertical-align: -2px;
+		background: currentColor;
+		-webkit-mask: var(--icon-plus) center / contain no-repeat;
+		mask: var(--icon-plus) center / contain no-repeat;
+	}
+	/* Windows contrast themes drop background colours, so the masked plus vanished (round 3, ux
+	   no. 1): paint it in the theme's own text colour. */
+	@media (forced-colors: active) {
+		dd :global(.rest.none > span::before) {
+			background: CanvasText;
+			forced-color-adjust: none;
+		}
 	}
 	@media (max-width: 767px) {
 		.fields {

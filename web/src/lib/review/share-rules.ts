@@ -21,12 +21,14 @@ export function shareDialogLines(i: {
 	dueOn: string;
 	/** The number the client will read, from the server. */
 	nextNumber: number | null;
+	/** Nobody at the client can sign in: no deadline beside that warning, and no message goes out. */
+	nobodyIn?: boolean;
 }) {
 	const qc = i.passed && i.checker ? `QC passed by ${checkerWord(i.checker)}.` : 'Nobody has passed QC on it.';
 	const minutes = Math.ceil(i.holdSeconds / 60);
 	return {
 		what: `${i.name} becomes ${i.nextNumber ? `Version ${i.nextNumber}` : 'a version'} for ${i.company}. ${qc}`,
-		deadline: i.dueOn ? `${i.company} has until ${rowDay(i.dueOn)}, ${IST_DEADLINE} to answer.` : '',
+		deadline: i.dueOn && !i.nobodyIn ? `${i.company} has until ${rowDay(i.dueOn)}, ${IST_DEADLINE} to answer.` : '',
 		wait:
 			minutes > 0
 				? `The message goes out in ${minutes === 1 ? '1 minute' : `${minutes} minutes`}. Until then you can undo this, and ${i.company} sees nothing.`

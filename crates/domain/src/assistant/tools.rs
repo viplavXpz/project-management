@@ -4,7 +4,9 @@
 
 use serde_json::json;
 
+use crate::can::can;
 use crate::capability::{Cap, CapSet};
+use crate::principal::{Principal, ProjectScope};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -285,7 +287,7 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     if sees_projects && has(Cap::VersionShare) {
         out.push(change(
             SET_SHARING,
-            "Propose who shares review versions with the client (artists their own, or only those who share for the studio) and whether a colleague's QC comes first. What is left out stays as it is.",
+            "Propose who shares review versions with the client (artists their own, or only those who share for the studio) and whether a colleague's QC comes first. Only on a project the person leads (they created it or are its client contact), unless their role reaches every project. What is left out stays as it is.",
             json!({
                 "type": "object",
                 "properties": {
@@ -483,6 +485,24 @@ pub fn catalogue(caps: &CapSet) -> Vec<ToolSpec> {
     out
 }
 
+/// The capabilities the helper offers tools by: the person's studio role, narrowed as on their
+/// projects (audit 23 Dec, round 2, 3.6). `version.share` (who shares, and the project's sharing
+/// switches) is the Lead's on a project a role reaches only by being on it (D1, D2): the helper
+/// offers "Who shares" only to someone who holds it on at least one project, and the route checks
+/// the project when the card runs.
+pub fn offered_caps(p: &Principal) -> CapSet {
+    let Some(role) = &p.studio_role else {
+        return CapSet::default();
+    };
+    if role.scope == ProjectScope::All {
+        return role.caps.clone();
+    }
+    role.caps
+        .iter()
+        .filter(|c| *c != Cap::VersionShare || p.memberships.keys().any(|id| can(p, *c, Some(*id))))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,6 +512,49 @@ mod tests {
     fn names(caps: &[Cap]) -> Vec<&'static str> {
         let set: CapSet = caps.iter().copied().collect();
         catalogue(&set).into_iter().map(|t| t.name).collect()
+    }
+
+    /// 3.6: "Who shares" is offered by the rights on the person's projects, not by their role.
+    #[test]
+    fn sharing_is_offered_only_to_someone_who_leads_a_project() {
+        use crate::ids::{ProjectId, RoleId, StudioId, UserId};
+        use crate::principal::{RoleGrant, Side};
+        let caps: CapSet = [Cap::ProjectView, Cap::VersionShare, Cap::VersionUpload]
+            .into_iter()
+            .collect();
+        let grant = |caps: CapSet, scope| RoleGrant {
+            role_id: RoleId::new(),
+            caps,
+            scope,
+        };
+        let person = |scope, on: Vec<CapSet>| Principal {
+            user_id: UserId::new(),
+            studio_id: StudioId::new(),
+            side: Side::Studio,
+            studio_role: Some(grant(caps.clone(), scope)),
+            memberships: on
+                .into_iter()
+                .map(|c| (ProjectId(uuid::Uuid::now_v7()), grant(c, scope)))
+                .collect(),
+            preview_of: None,
+            sales_role: None,
+        };
+        let without: CapSet = caps.iter().filter(|c| *c != Cap::VersionShare).collect();
+        let offered = |p: &Principal| -> Vec<&'static str> {
+            catalogue(&offered_caps(p))
+                .into_iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        // On a colleague's project only: not offered.
+        let colleague = person(ProjectScope::Assigned, vec![without.clone()]);
+        assert!(!offered(&colleague).contains(&SET_SHARING));
+        assert!(offered_caps(&colleague).contains(Cap::VersionUpload));
+        // On a project they lead: offered.
+        let lead = person(ProjectScope::Assigned, vec![without, caps.clone()]);
+        assert!(offered(&lead).contains(&SET_SHARING));
+        // A role reaching every project is never narrowed.
+        assert!(offered(&person(ProjectScope::All, vec![])).contains(&SET_SHARING));
     }
 
     #[test]

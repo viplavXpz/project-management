@@ -87,6 +87,20 @@ async fn system_page_needs_settings_manage(pool: PgPool) {
     assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// Round 2 (5.11): the page says whether Meta's WhatsApp webhook can work (its app secret set)
+/// and when the latest reply arrived through it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn system_page_shows_the_whatsapp_webhook_line(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, v) = w.get(&w.admin_s).await;
+    assert_eq!(status, StatusCode::OK);
+    let line = &v["whatsapp_webhook"];
+    // The test server sends WhatsApp through the fake, with no app secret, and has had no reply.
+    assert_eq!(line["live"], false, "{v}");
+    assert_eq!(line["secret_set"], false, "{v}");
+    assert!(line["last_received"].is_null(), "{v}");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn system_page_shows_what_the_watchdog_saw(pool: PgPool) {
     let w = world(pool).await;

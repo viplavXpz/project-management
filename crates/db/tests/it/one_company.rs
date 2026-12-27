@@ -162,7 +162,8 @@ async fn who_reads_a_company_and_its_sales_part(pool: PgPool) {
         ("rep_b", t.w.rep_b, false, true, false, true),
         ("lead_artist", t.lead_artist, false, true, false, false),
         ("artist", t.w.artist, false, true, false, false),
-        ("freelancer", t.freelancer, false, true, false, false),
+        // D14 (23 Dec 2026): a freelancer reads only the companies of projects they are on.
+        ("freelancer", t.freelancer, false, false, false, false),
         ("client_of_c", t.client_of_c, false, true, false, false),
         ("client_of_d", t.client_of_d, false, false, false, false),
     ];

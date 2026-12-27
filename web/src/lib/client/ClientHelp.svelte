@@ -38,14 +38,14 @@
 					{@const link = mailTo(p.contact, `About ${p.name}`)}
 					<li>
 						{#if p.contact}
-							<span class="who">{#if several}<strong>{p.name}</strong>: {/if}{p.contact.name}</span>
+							<span class="who">{#if several}<strong>{p.name}</strong>{': '}{/if}{p.contact.name}</span>
 							{#if link}
 								<a class="btn quiet" href={link} aria-label="Write to {firstName(p.contact.name)} about {p.name}">Write to {firstName(p.contact.name)}</a>
 							{:else}
 								<span class="note">No email address is kept for this contact. Use the studio's usual way of reaching you.</span>
 							{/if}
 						{:else}
-							<span class="who">{#if several}<strong>{p.name}</strong>: {/if}Reply to any email from the studio about this project: it reaches the team.</span>
+							<span class="who">{#if several}<strong>{p.name}</strong>{': '}{/if}Reply to any email from the studio about this project: it reaches the team.</span>
 						{/if}
 					</li>
 				{/each}

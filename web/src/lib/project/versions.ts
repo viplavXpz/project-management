@@ -285,9 +285,13 @@ export function isExr(f: Pick<FileStudio, 'original_name'>): boolean {
 	return /\.exr$/i.test(f.original_name);
 }
 
-/** The capability set for one project, as the project page builds it. */
-export function projectCaps(me: { studio_caps?: string[]; project_caps?: Record<string, string[]> } | null, project: string): Set<string> {
-	return new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[project] ?? [])]);
+/** The capability set for one project, as the server decides it (`domain::can`): on a project the
+ *  person is on, that membership's own rights (a guest holds a freelancer's, and only the project's
+ *  Lead holds `version.share`, D1 and D2); else their role's, which is what a role reaching every
+ *  project holds on each (audit 23 Dec, round 2, 3.3). `project` null or empty: the role's. */
+export function projectCaps(me: { studio_caps?: string[]; project_caps?: Record<string, string[]> } | null | undefined, project: string | null | undefined): Set<string> {
+	const own = project ? me?.project_caps?.[project] : undefined;
+	return new Set<string>(own ?? me?.studio_caps ?? []);
 }
 
 /** "Draft 2" until the version is shared; then the number the client reads, "Version 1". */

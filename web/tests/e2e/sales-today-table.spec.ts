@@ -44,11 +44,17 @@ async function toTodayInTheApp(page: Page, waitingId: string) {
 	await hydrated(page);
 }
 
+/** The rep's today (their day is India's): after 18:30 UTC the UTC date is yesterday there, and
+ *  "today" then read "1 day late". */
+function repToday(): string {
+	return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
 /** Rep A's leads, and the first one set to come back today (so Today has two sections). */
 async function twoSections(page: Page) {
 	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id);
 	const due = mine[0];
-	const today = new Date().toISOString().slice(0, 10);
+	const today = repToday();
 	const set = await page.request.post(`/api/sales/people/${due.id}/status`, { data: { code: 'CB', follow_up_on: today } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	return { mine, due };
@@ -206,8 +212,10 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	await page.getByTestId('call-main').click().catch(() => {});
 	await toTodayInTheApp(page, a.id);
 	const banner = page.getByTestId('outcome-waiting');
-	await expect(banner).toContainText('Wrap up the last call first');
-	await expect(banner.getByTestId('waiting-open')).toHaveAttribute('href', new RegExp(`/sales/people/${a.id}\\?queue=today$`));
+	// One sentence, and the header's one way to the call (round 3, ui #23).
+	await expect(banner).toHaveText(/has no outcome yet\. Save it before the next call\.$/);
+	await expect(banner.getByRole('link')).toHaveCount(0);
+	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}?queue=today`);
 	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${b.id}"]`) });
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-disabled', 'true');
 	await expect(row.getByTestId('row-call')).toHaveAttribute('aria-describedby', 'outcome-waiting');
@@ -218,7 +226,7 @@ test('while another call awaits its outcome, Call is greyed on every other row a
 	expect(btn.x + btn.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
 });
 
-test('on a phone, while an outcome waits, its line with "Open <name>" shows once above the list, in view', async ({ page }) => {
+test('on a phone, while an outcome waits, its line shows once above the list, in view, with Open the outcome', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signInAs(page, f.rep_a.email);
 	await page.route('tel:*', (r) => r.abort());
@@ -230,7 +238,8 @@ test('on a phone, while an outcome waits, its line with "Open <name>" shows once
 	const line = page.getByTestId('outcome-waiting');
 	await expect(line).toHaveCount(1);
 	await expect(line).toBeInViewport();
-	await expect(line.getByTestId('waiting-open')).toHaveAttribute('href', new RegExp(`/sales/people/${a.id}\\?queue=today$`));
+	await expect(page.getByTestId('open-outcome')).toHaveAttribute('href', `/sales/people/${a.id}?queue=today`);
+	await expect(page.getByTestId('open-outcome')).toBeInViewport();
 	// The round Call is hidden on the other rows (the line above says why); the waiting lead keeps its own.
 	const other = f.people.filter((p) => p.owner_id === f.rep_a.id).find((p) => p.id !== a.id)!;
 	await expect(page.locator('[data-testid^="today-row"]', { has: page.locator(`a[href*="${other.id}"]`) }).getByTestId('row-call')).toHaveCount(0);
@@ -286,7 +295,7 @@ test('a live reload keeps the filter the rep chose', async ({ page, browser }) =
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
 	await signInAs(other, f.rep_a.email);
-	const set = await other.request.post(`/api/sales/people/${mine[mine.length - 1].id}/status`, { data: { code: 'CB', follow_up_on: new Date().toISOString().slice(0, 10) } });
+	const set = await other.request.post(`/api/sales/people/${mine[mine.length - 1].id}/status`, { data: { code: 'CB', follow_up_on: repToday() } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await ctx.close();
 	await page.waitForTimeout(2500);

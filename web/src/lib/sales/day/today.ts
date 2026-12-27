@@ -1,5 +1,5 @@
 /** Words of the Today page (design §7.1). */
-import { dayAndClock } from '$lib/format';
+import { clock, dayAndClock, rowDay, weekdayName } from '$lib/format';
 import { localTime } from '../people/local-time';
 import { zonedToday } from '../rep-zone';
 
@@ -20,8 +20,11 @@ export interface RowAction {
 	follow_up_on?: string | null;
 	follow_up_action?: string | null;
 	replied_on?: string | null;
-	/** Outside the lead's calling hours: when they may next be called (an instant). */
+	/** Held back: when the lead may next be called (an instant). Outside the lead's calling hours,
+	 *  and a timed call-back until 10 minutes before its time (round 2, 24 Dec). */
 	calls_from?: string | null;
+	/** A follow-up's time: with today's date, a timed call-back (or timed Email or WhatsApp). */
+	follow_up_time?: string | null;
 }
 
 /** When a row is looked at: the rep's calendar day (for "is the next action due") and the instant. */
@@ -46,13 +49,19 @@ export function actionLabel(row: RowAction, day: string): 'Call' | 'Email' | 'Wh
 	return 'Call';
 }
 
-/** Held back for the lead's calling hours: only a row whose action is a Call, and only until its
- *  `calls_from` passes. A reply, an Email or a WhatsApp is never held. */
+/** A timed next action of today: its date is today and it has a time (not a reply). */
+export function isTimedToday(row: RowAction, day: string): boolean {
+	return !row.replied_on && row.follow_up_on === day && !!row.follow_up_time;
+}
+
+/** Held back until its `calls_from` passes: a Call outside the lead's calling hours, and a timed
+ *  next action of any kind until it comes up (round 3, sdr #9: a timed Email or WhatsApp was
+ *  offered from the morning). A reply, and an Email or a WhatsApp with no time, are never held. */
 export function isHeld(row: RowAction, at: At): boolean {
 	if (!row.calls_from) return false;
 	const from = Date.parse(row.calls_from);
 	if (!Number.isFinite(from) || from <= at.now) return false;
-	return actionLabel(row, at.day) === 'Call';
+	return actionLabel(row, at.day) === 'Call' || isTimedToday(row, at.day);
 }
 
 /** The first moment a held row wakes up (its `calls_from`), or null when none is held. */
@@ -82,33 +91,65 @@ export function heldLine(callsFrom: string, zone: string, now: Date = new Date()
 }
 
 type Listed = {
-	sections: { total: number; items: ({ person_id: string } & RowAction)[] }[];
+	sections: { total: number; items: ({ person_id: string; worked?: boolean | null } & RowAction)[] }[];
 	target: number;
 	called_today?: number;
+	/** Calls counted today; the server sends it from round 6 (2.2). */
+	dials_today?: number;
+	/** Of Priority's total, the leads with no next step: listed, not the day's work. */
+	no_next_step?: number;
+	/** The rep is short of people for the day (the server's count, round 7, 2.4). */
+	short?: boolean | null;
 };
 
+/** The calls made today, counted against the target (D11): the header's number and meter, the
+ *  team board's and My numbers' (round 6, 2.2). The people called, from an older server. */
+export function callsMade(today: { dials_today?: number; called_today?: number }): number {
+	return today.dials_today ?? today.called_today ?? 0;
+}
+
 /** The first person to call ("Start calling"), or null when the day is empty. A row held back
- *  for the lead's calling hours is skipped. */
+ *  (calling hours, a call-back not yet come up) is skipped, and so is one the server says is
+ *  worked for now (round 2, 24 Dec: "Open first lead" opened a lead already called). */
 export function firstPerson(today: Listed, at: At = atNow()): string | null {
 	for (const s of today.sections) {
-		const open = s.items.find((i) => !isHeld(i, at));
+		const open = s.items.find((i) => ready(i, at));
 		if (open) return open.person_id;
 	}
 	return null;
 }
 
-/** A reason without the "calls from 14:30 your time" a held row ends with, and that part. */
+/** A reason without the "calls from 14:30 your time" a held row ends with, and that part. A timed
+ *  call-back (its reason is its time, "16:00") says when it comes up instead: "comes up at 15:50"
+ *  (round 3, ux #8: "calls from" read as the lead's calling hours). */
 export function splitCalls(reason: string): { rest: string; calls: string } {
-	const calls = /calls from [^·]*?your time/.exec(reason)?.[0] ?? '';
-	const rest = calls ? reason.replace(/\s*·?\s*calls from [^·]*?your time/, '').replace(/^\s*·\s*/, '').trim() : reason;
+	const said = /calls from [^·]*?your time/.exec(reason)?.[0] ?? '';
+	const rest = said ? reason.replace(/\s*·?\s*calls from [^·]*?your time/, '').replace(/^\s*·\s*/, '').trim() : reason;
+	const calls = said && /^\d{2}:\d{2}$/.test(rest) ? said.replace(/^calls from (.*?) your time$/, 'comes up at $1') : said;
 	return { rest, calls };
 }
 
-/** Fewer people listed (not yet called) plus already called today than the target: time to ask
- *  for fresh leads. The server counts the same way (review C2). */
-export function isShort(today: Listed): boolean {
-	const listed = today.sections.reduce((n, s) => n + s.total, 0);
-	return listed + (today.called_today ?? 0) < today.target;
+/** Time to ask for fresh leads: the server says so (`short`, round 7, 2.4). It counts people, as
+ *  the top-up does (everyone listed and not worked yet, plus the different people worked or
+ *  called today), so Today asks exactly when a top-up would give some; the meter counts calls.
+ *  An answer without `short` never asks. */
+export function isShort(today: { short?: boolean | null; target: number }): boolean {
+	return today.short === true;
+}
+
+/** "N leads ready": the people listed who can be called now (round 7, 2.6), one rule with "Next
+ *  up" and "Open first lead": a row worked for now or held back (calling hours, a call-back not yet
+ *  come up) is not ready. Rows beyond the ones listed (a section's `total`) count as ready. */
+export function readyCount(today: Listed, at: At = atNow()): number {
+	let n = 0;
+	for (const s of today.sections) n += s.total - s.items.filter((i) => !ready(i, at)).length;
+	return Math.max(0, n);
+}
+
+/** A row "Start calling", "Next up" and "N leads ready" count: not done here, not worked for now
+ *  (the server's word), not held back. */
+export function ready(row: RowAction & { worked?: boolean | null; done?: boolean }, at: At): boolean {
+	return !row.done && !row.worked && !isHeld(row, at);
 }
 
 // ---- Today as one queue (sales redesign, Part 3) ----
@@ -159,6 +200,13 @@ export function readyLine(waiting: number): string {
 /** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */
 export function goalLine(called: number, target: number): string {
 	return `Goal: ${target} ${target === 1 ? 'call' : 'calls'} · ${called} called`;
+}
+
+/** "12 people called", beside "Goal: 50 calls · 30 called" when the calls went to fewer people
+ *  than their number (words only, round 6, 2.2); '' when they are the same or not known. */
+export function peopleCalledLine(calls: number, people: number | null | undefined): string {
+	if (people == null || people <= 0 || people === calls) return '';
+	return `${people} ${people === 1 ? 'person' : 'people'} called`;
 }
 
 /** "+6 new leads added" when Today is read again with people it did not list before. */
@@ -277,9 +325,12 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(reason);
 	const fresh = reason === 'new';
 	const mine = localTime(repZone, now);
-	const theirs = showTheirTime(row.local_time, mine)
-		? `${row.local_time} their time${row.inside_hours ? '' : ', outside working hours'}`
-		: '';
+	// Outside working hours is said first, before anything a narrow line could cut (UI audit, 23 Dec:
+	// "22:59 their time, outside …" hid the warning on a phone).
+	const shown = showTheirTime(row.local_time, mine);
+	// Short, so a phone line keeps the time (round 2, 24 Dec: "Outside working hours, 06:17 their tim…").
+	const outside = shown && !row.inside_hours ? `Outside their hours · ${row.local_time}` : '';
+	const theirs = shown && row.inside_hours ? `${row.local_time} their time` : '';
 	const note = lastNoteLine(row.last_note, 90);
 	const covering = splitCalls(COVERING.exec(row.reason)?.[1] ?? '').rest;
 	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
@@ -289,7 +340,7 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
-	return [calls, ...parts].filter(Boolean).join(' · ');
+	return [outside, calls, ...parts].filter(Boolean).join(' · ');
 }
 
 /** Whether Today asks for fresh leads when it opens: a rep who takes leads and whose day is short,
@@ -297,4 +348,18 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
  *  with 403, so the page must not make the call). */
 export function shouldTopUp(c: { takesLeads: boolean; viewing: boolean; preview: boolean; short: boolean }): boolean {
 	return c.takesLeads && !c.viewing && !c.preview && c.short;
+}
+
+/** The toast after an outcome logged by hand (round 3, sdr #5: it said only "Outcome saved"):
+ *  when the lead is back on the rep's list, from the saved lead's next action. "Back on your list
+ *  at 15:00" today, "Back on your list Thursday at 09:00" this week, "Back on your list Tue 5 Jan"
+ *  later or with no time; "Outcome saved" when it has no next action still to come. */
+export function backOnListText(p: { follow_up_on?: string | null; follow_up_time?: string | null }, today: string): string {
+	const on = p.follow_up_on;
+	if (!on || on < today) return 'Outcome saved';
+	const at = p.follow_up_time ? ` at ${clock(p.follow_up_time)}` : '';
+	if (on === today) return at ? `Back on your list${at}` : 'Back on your list today';
+	const days = Math.round((Date.parse(`${on}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
+	const day = days < 7 ? weekdayName(on) : rowDay(on, today);
+	return `Back on your list ${day}${at}`;
 }

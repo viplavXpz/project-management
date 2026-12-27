@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	afterRefusal,
+	closeAction,
+	enterSaves,
 	escapeAction,
 	followChips,
 	outcomeKey,
@@ -12,7 +14,8 @@ import {
 	statusKeys,
 	statusNote,
 	bookedPick,
-	extrasBook
+	extrasBook,
+	meetingBookedPick
 } from './outcome';
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
@@ -63,6 +66,21 @@ describe('the keys of the outcome form', () => {
 		expect(escapeAction({ pending: false, dirty: true })).toBe('ignore');
 		expect(escapeAction({ pending: false, dirty: false })).toBe('close');
 	});
+	it('Enter on a status that is not chosen chooses it and never saves the one chosen before (audit 23 Dec)', () => {
+		// "Call back" chosen, Tab to "Not interested", Enter: no save, the button is pressed instead.
+		expect(enterSaves('status', true)).toBe(false);
+		expect(outcomeKey(key('Enter'), false, enterSaves('status', true))).toBeNull();
+		// Enter on the chosen status, or the form itself, saves; Ctrl+Enter saves from anywhere.
+		expect(enterSaves('chosen', true)).toBe(true);
+		expect(enterSaves('form', true)).toBe(true);
+		expect(enterSaves('control', true)).toBe(false);
+		expect(enterSaves('chosen', false)).toBe(false);
+		expect(outcomeKey(key('Enter', { ctrlKey: true }), false, enterSaves('status', true))).toEqual({ type: 'save' });
+	});
+	it('Close asks before it throws away what was typed, as Escape never closes then (audit 23 Dec)', () => {
+		expect(closeAction({ pending: false, dirty: true })).toBe('ask');
+		expect(closeAction({ pending: false, dirty: false })).toBe('close');
+	});
 	it('names the key beside each quick status, up to six', () => {
 		expect(statusKeys(3)).toEqual(['1', '2', '3']);
 		expect(statusKeys(9)).toEqual(['1', '2', '3', '4', '5', '6']);
@@ -97,13 +115,20 @@ describe('what is sent on Save and next', () => {
 		const p = savePlan({ pending: { callId: 'c1', source: 'browser' }, form: 'connected', status: null, later: true, remark: 'busy now', today: '2026-12-10' });
 		expect(p).toEqual({ kind: 'wrapup', body: { source: 'browser', connected: true, call_id: 'c1', later_today: true, remark: 'busy now' } });
 	});
-	it('with no call (logged by hand) it sets the status and adds the remark as a note', () => {
+	it('with no call (logged by hand) it sets the status, says it is Log outcome, and adds the remark as a note', () => {
 		const p = savePlan({ pending: null, form: 'connected', status: { code: 'RE' }, later: false, remark: 'wrote back', today: '2026-12-10' });
-		expect(p).toEqual({ kind: 'manual', status: { code: 'RE' }, note: 'wrote back' });
+		// Log outcome is the rep's call from their phone: an answered status kept answers a waiting reply (B11).
+		expect(p).toEqual({ kind: 'manual', status: { code: 'RE', log_outcome: true }, note: 'wrote back' });
 	});
-	it('Later today with no call is a call-back today', () => {
-		const p = savePlan({ pending: null, form: 'connected', status: null, later: true, remark: '', today: '2026-12-10' });
-		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', follow_up_on: '2026-12-10' }, note: '' });
+	it('Later today with no call asks the server for the time, never works it out in the browser (round 3, sdr #5)', () => {
+		// The browser's clock and zone play no part: the studio's own gap, hours and the rep's days off do.
+		const p = savePlan({ pending: null, form: 'connected', status: null, later: true, remark: ' later ', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', later_today: true, log_outcome: true }, note: 'later' });
+		expect(JSON.stringify(p)).not.toContain('follow_up');
+	});
+	it('nothing chosen by hand sends no status', () => {
+		const p = savePlan({ pending: null, form: 'connected', status: null, later: false, remark: 'note only', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'manual', status: null, note: 'note only' });
 	});
 });
 
@@ -251,5 +276,23 @@ describe('after a meeting is booked from the form (review, 17 Dec)', () => {
 		expect(extrasBook({ lane: 'meeting' }, null, null)).toBe(false);
 		expect(extrasBook({ lane: 'meeting' }, '2026-12-18T09:30:00Z', null)).toBe(false);
 		expect(extrasBook({ lane: 'working' }, null, 'm1')).toBe(false);
+	});
+});
+
+describe('a lead with a meeting booked on the calendar (round 7, 1.6)', () => {
+	it('refuses a status that is not a meeting, naming the day, until the meeting is cancelled', () => {
+		// 09:30 UTC on Tue 12 Jan 2027 is 3:00 pm in India.
+		const at = '2027-01-12T09:30:00Z';
+		expect(meetingBookedPick('m1', at, { lane: 'working' }, 'Asia/Kolkata')).toBe(
+			'A meeting is booked for Tue 12 Jan. Cancel it on the meeting line first (the client is told).'
+		);
+		expect(meetingBookedPick('m1', at, { lane: 'closed' }, 'Asia/Kolkata')).toMatch(/^A meeting is booked for Tue 12 Jan\./);
+		// The day is the rep's: 20:00 UTC on the 11th is already the 12th in India.
+		expect(meetingBookedPick('m1', '2027-01-11T20:00:00Z', { lane: 'working' }, 'Asia/Kolkata')).toMatch(/for Tue 12 Jan\./);
+		expect(meetingBookedPick('m1', at, { lane: 'meeting' }, 'Asia/Kolkata')).toBeNull();
+		expect(meetingBookedPick(null, at, { lane: 'working' })).toBeNull();
+		expect(meetingBookedPick(undefined, null, { lane: 'closed' })).toBeNull();
+		// No time known: still refused, without a day.
+		expect(meetingBookedPick('m1', null, { lane: 'working' })).toBe('A meeting is booked. Cancel it on the meeting line first (the client is told).');
 	});
 });

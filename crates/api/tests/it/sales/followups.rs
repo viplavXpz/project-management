@@ -287,19 +287,21 @@ async fn the_second_reps_fifth_no_answer_parks_and_the_move_happens_once(pool: P
         "asked once"
     );
 
-    // Brought back to Ravi by the lead, his tries run out again: parked, never moved again.
+    // Brought back to Rina, her own rep, by the lead, her tries run out again: parked, never moved
+    // again. (Brought back to another rep it would be free to move on, as after Assign: round 6,
+    // 1.4, `retry::bring_back_to_another_rep_frees_the_rules_move`.)
     let (st, _) = send(
         &h,
         Method::POST,
         "/api/sales/parked/bring-back",
         w.lead,
-        Some(json!({ "person_ids": [sana], "to": w.rep_a })),
+        Some(json!({ "person_ids": [sana] })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
     let r = five_misses(
         &h,
-        w.rep_a,
+        w.rep_b,
         sana,
         [
             (2027, 1, 4),
@@ -312,7 +314,7 @@ async fn the_second_reps_fifth_no_answer_parks_and_the_move_happens_once(pool: P
     .await;
     assert_eq!(r["moving_on"], false, "{r}");
     run_jobs(&h).await;
-    assert_eq!(row(&h, sana).await.0, Some(w.rep_a.as_uuid()));
+    assert_eq!(row(&h, sana).await.0, Some(w.rep_b.as_uuid()));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -447,8 +449,8 @@ async fn later_today_inside_working_hours_comes_back_three_hours_on(pool: PgPool
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(names(&today, "timed"), ["Anita Rao"], "{today}");
     let i = item(&today, "Anita Rao");
-    // The app's one 24-hour clock (UX review 2.2).
-    assert_eq!(i["reason"], "14:07");
+    // The app's one 24-hour clock (UX review 2.2); held until 10 minutes before (round 2).
+    assert_eq!(i["reason"], "14:07 · calls from 13:57 your time");
     assert_eq!(i["due_at"], json!(ist((2026, 12, 9), 14, 7)));
     // The remark is on the timeline with the call.
     assert_eq!(
@@ -709,8 +711,8 @@ async fn status(h: &Harness, who: UserId, p: SalesPersonId, body: Value) {
 async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
-    let devyani = rep(&h, "Devyani Closer", "devyani@xperie.nz").await;
-    set_closer(&h, &w, Some(devyani)).await;
+    let meera = rep(&h, "Meera Closer", "closer@xperienz.example").await;
+    set_closer(&h, &w, Some(meera)).await;
     let anita = person_at(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "CB").await;
     h.clock.set(ist((2026, 12, 9), 10, 0));
     status(
@@ -725,20 +727,20 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
     status(&h, w.rep_a, anita, json!({ "code": "DC" })).await;
     run_jobs(&h).await;
 
-    assert_eq!(row(&h, anita).await.0, Some(devyani.as_uuid()));
+    assert_eq!(row(&h, anita).await.0, Some(meera.as_uuid()));
     // The closer sees her, with who booked the meeting, and has her on Today.
     let (st, p) = send(
         &h,
         Method::GET,
         &format!("/api/sales/people/{anita}"),
-        devyani,
+        meera,
         None,
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{p}");
     assert_eq!(p["sdr_name"], "Ravi Rep");
     assert_eq!(p["sdr_id"], json!(w.rep_a));
-    let (_, today) = send(&h, Method::GET, "/api/sales/today", devyani, None).await;
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", meera, None).await;
     assert_eq!(names(&today, "due"), ["Anita Rao"], "{today}");
     // She is in neither Ravi's list nor a third rep's. Ravi booked her, so he may still open
     // her, read only (0133); the third rep may not.
@@ -761,12 +763,12 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
     }
     // The lead's People list shows both the closer and the SDR.
     let (_, list) = send(&h, Method::GET, "/api/sales/people?q=Anita", w.lead, None).await;
-    assert_eq!(list["items"][0]["owner_name"], "Devyani Closer", "{list}");
+    assert_eq!(list["items"][0]["owner_name"], "Meera Closer", "{list}");
     assert_eq!(list["items"][0]["sdr_name"], "Ravi Rep");
     // The timeline names the move; the system made it.
     assert_eq!(
         timeline(&h, anita).await.last().unwrap().1,
-        "Moved to Devyani Closer for closure after the meeting"
+        "Moved to Meera Closer for closure after the meeting"
     );
     let actor: Option<uuid::Uuid> = sqlx::query_scalar(
         "select actor_user_id from app.audit_events \
@@ -801,7 +803,7 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
             .as_array()
             .unwrap()
             .iter()
-            .all(|r| r["label"] != "Devyani Closer" || r["meetings"] == 0),
+            .all(|r| r["label"] != "Meera Closer" || r["meetings"] == 0),
         "{n}"
     );
 }
@@ -810,8 +812,8 @@ async fn dc_goes_to_the_closer_who_sees_it_and_the_sdr_keeps_the_credit(pool: Pg
 async fn dc_on_the_wrap_up_card_goes_to_the_closer_too(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
-    let devyani = rep(&h, "Devyani Closer", "devyani@xperie.nz").await;
-    set_closer(&h, &w, Some(devyani)).await;
+    let meera = rep(&h, "Meera Closer", "closer@xperienz.example").await;
+    set_closer(&h, &w, Some(meera)).await;
     let anita = person_at(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "MS").await;
     h.clock.set(ist((2026, 12, 10), 16, 0));
     let (st, r) = send(
@@ -824,17 +826,149 @@ async fn dc_on_the_wrap_up_card_goes_to_the_closer_too(pool: PgPool) {
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
     run_jobs(&h).await;
-    assert_eq!(row(&h, anita).await.0, Some(devyani.as_uuid()));
+    assert_eq!(row(&h, anita).await.0, Some(meera.as_uuid()));
     // The SDR is the rep who had her (no MS on record here).
     let (_, p) = send(
         &h,
         Method::GET,
         &format!("/api/sales/people/{anita}"),
-        devyani,
+        meera,
         None,
     )
     .await;
     assert_eq!(p["sdr_name"], "Ravi Rep");
+}
+
+/// The lead's next action: (day, time, action, waiting for).
+async fn next_action(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    sqlx::query_as(
+        "select follow_up_on::text, follow_up_time::text, follow_up_action, waiting_for \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Round 4 (sdr #3): the SDR's own next action (an email, waiting for the brochure reply, on a
+/// later day) is not the closer's: the hand-over makes the lead due today on her Today, as a call.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn dc_hands_over_due_today_as_a_call_whatever_next_action_the_sdr_had(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let meera = rep(&h, "Meera Closer", "closer@xperienz.example").await;
+    set_closer(&h, &w, Some(meera)).await;
+    let anita = person_at(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "MB").await;
+    sqlx::query(
+        "update app.sales_people set follow_up_on = '2026-12-14', follow_up_time = '11:00', \
+           follow_up_action = 'email', waiting_for = 'A reply to my email' where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    h.clock.set(ist((2026, 12, 10), 16, 0));
+    status(&h, w.rep_a, anita, json!({ "code": "DC" })).await;
+    run_jobs(&h).await;
+
+    assert_eq!(row(&h, anita).await.0, Some(meera.as_uuid()));
+    assert_eq!(
+        next_action(&h, anita).await,
+        (Some("2026-12-10".into()), None, Some("call".into()), None)
+    );
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", meera, None).await;
+    assert_eq!(names(&today, "due"), ["Anita Rao"], "{today}");
+    let it = item(&today, "Anita Rao");
+    assert_eq!(
+        (&it["follow_up_action"], &it["waiting_for"]),
+        (&json!("call"), &Value::Null),
+        "{it}"
+    );
+    // No meeting on record: the move says so.
+    assert_eq!(
+        timeline(&h, anita).await.last().unwrap().1,
+        "Moved to Meera Closer for closure after the discovery call"
+    );
+}
+
+/// Round 4 (sdr #8, int #9, tc #15): a booking Google never confirmed is no meeting, so the
+/// hand-over's line says "after the discovery call".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unconfirmed_reservation_is_no_meeting_for_the_hand_over(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let meera = rep(&h, "Meera Closer", "closer@xperienz.example").await;
+    set_closer(&h, &w, Some(meera)).await;
+    let anita = person_at(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "CB").await;
+    h.clock.set(ist((2026, 12, 10), 16, 0));
+    sqlx::query(
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, state, \
+           created_at, calendar_event_id) \
+         values ($1, $2, $3, $4, 30, 'booked', $5, 'reserved-event')",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(anita.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(ist((2026, 12, 11), 15, 0))
+    .bind(ist((2026, 12, 9), 10, 0))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    status(&h, w.rep_a, anita, json!({ "code": "DC" })).await;
+    run_jobs(&h).await;
+    assert_eq!(row(&h, anita).await.0, Some(meera.as_uuid()));
+    assert_eq!(
+        timeline(&h, anita).await.last().unwrap().1,
+        "Moved to Meera Closer for closure after the discovery call"
+    );
+}
+
+/// Round 5 (9.10, tc #15): the other half. A CB lead with no meeting time on it, but a booking
+/// Google confirmed, had its meeting: the hand-over's line says "after the meeting".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_confirmed_booking_is_after_the_meeting(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let meera = rep(&h, "Meera Closer", "closer@xperienz.example").await;
+    set_closer(&h, &w, Some(meera)).await;
+    let anita = person_at(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "CB").await;
+    h.clock.set(ist((2026, 12, 10), 16, 0));
+    sqlx::query(
+        "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, state, \
+           created_at, confirmed_at, calendar_event_id) \
+         values ($1, $2, $3, $4, 30, 'booked', $5, $5, 'confirmed-event')",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(anita.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(ist((2026, 12, 10), 11, 0))
+    .bind(ist((2026, 12, 9), 10, 0))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let meeting_at: Option<DateTime<Utc>> =
+        sqlx::query_scalar("select meeting_at from app.sales_people where id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(meeting_at, None, "no meeting time on the lead itself");
+    status(&h, w.rep_a, anita, json!({ "code": "DC" })).await;
+    run_jobs(&h).await;
+    assert_eq!(row(&h, anita).await.0, Some(meera.as_uuid()));
+    assert_eq!(
+        timeline(&h, anita).await.last().unwrap().1,
+        "Moved to Meera Closer for closure after the meeting"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

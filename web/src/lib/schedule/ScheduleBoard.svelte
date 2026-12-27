@@ -22,9 +22,10 @@
 	import Timeline from '$lib/schedule/Timeline.svelte';
 	import UnassignedTray from '$lib/schedule/UnassignedTray.svelte';
 	import { addDays, dayNumber, formatRange } from '$lib/schedule/dates';
-	import { buildLayout, clashesOf, freePeople, takers, type BarModel, type Clash } from '$lib/schedule/layout';
+	import { buildLayout, clashesOf, freePeople, orderRows, takers, type BarModel, type Clash, type Who } from '$lib/schedule/layout';
 	import { DAY_WIDTH, ZOOMS, ZOOM_LABEL, type ProjectInfo, type ScheduleView, type ViewMode, type Zoom } from '$lib/schedule/types';
 	import { ScheduleWindow } from '$lib/schedule/window.svelte';
+	import { loadProjectStarts, scheduleTwinNames } from '$lib/studio/twins';
 
 	/**
 	 * The schedule page's body, drawn once the first window has arrived (the route streams it, so
@@ -49,7 +50,26 @@
 	const store = new ScheduleWindow(data.schedule);
 	$effect(() => store.keepFresh());
 
-	const schedule = $derived(store.data ?? data.schedule);
+	// Two projects with one name are told apart on every bar, card and row of this page (round 3,
+	// ui 11), worked out from the projects on the schedule itself, so a twin the viewer is not on
+	// counts too (round 4, stu 5). By the day it was started (from the viewer's project list, as the
+	// Projects list says it) or its code, so the names stay put as the board scrolls (round 5, stu 3).
+	let starts = $state<Record<string, string>>({});
+	$effect(() => {
+		let gone = false;
+		void loadProjectStarts().then((s) => {
+			if (!gone) starts = s;
+		});
+		return () => {
+			gone = true;
+		};
+	});
+	function withTwins(view: ScheduleView): ScheduleView {
+		const named = scheduleTwinNames(view.projects, starts, view.today);
+		if (Object.keys(named).length === 0) return view;
+		return { ...view, projects: view.projects.map((p) => (named[p.id] ? { ...p, name: named[p.id] } : p)) };
+	}
+	const schedule = $derived(withTwins(store.data ?? data.schedule));
 	const namesVisible = $derived(schedule.names_visible);
 
 	// svelte-ignore state_referenced_locally
@@ -130,14 +150,18 @@
 		openClash(c);
 	}
 	// By person: everyone, only people with work, or only people with nothing to do (who can take a job).
-	type Who = 'all' | 'work' | 'free';
 	let who = $state<Who>('all');
 	const WHO_LABEL: Record<Who, string> = { all: 'Everyone', work: 'People with work', free: 'Free people' };
-	const shownRows = $derived.by(() => {
-		if (effectiveMode !== 'person' || who === 'all') return layout.rows;
-		const busy = (r: (typeof layout.rows)[number]) => r.bars.some((b) => !b.done);
-		return layout.rows.filter((r) => (who === 'work' ? busy(r) : !busy(r)));
-	});
+	/** Round 3, ui 10: people to look at first, then people with work, the idle ones folded under
+	 *  one line ("4 with nothing planned: show"); the order lives in `orderRows`. */
+	let showIdle = $state(false);
+	const ordered = $derived(effectiveMode === 'person' ? orderRows(layout.rows, { who, showIdle }) : { rows: layout.rows, idle: 0 });
+	const shownRows = $derived(ordered.rows);
+	const idleCount = $derived(ordered.idle);
+	/** Round 4, ui 9: the Unassigned jobs wait behind one line ("Unassigned: 14 · Show"), as on the
+	 *  phone, so the timeline starts higher; the line still takes a bar dragged onto it. */
+	let trayOpen = $state(false);
+	const trayCount = $derived(layout.tray.reduce((n, g) => n + g.items.length, 0));
 	let clashOpen = $state(false);
 	let clashShown = $state<Clash | null>(null);
 	function openClash(c: Clash) {
@@ -154,6 +178,8 @@
 	});
 	let showAllClashes = $state(false);
 	let legendOpen = $state(false);
+	/** On a phone, Show, Hide finished and Legend wait behind one "Filters" button (round 3, ui 9). */
+	let filtersOpen = $state(false);
 	/** Days one press of back or forward moves: about half of what the zoom shows. */
 	const STEP: Record<Zoom, number> = { week: 7, '2w': 7, month: 14, quarter: 45, year: 180 };
 	function go(dir: -1 | 1) {
@@ -287,6 +313,27 @@
 			/>
 		</div>
 	</div>
+	<!-- The view switches come first, then the filters: at 1366 px the moving and viewing controls
+	     fill the first row and the filters the second (round 4, ui 9). On a phone the view switch
+	     and "Filters" share a line, in this order for the keyboard too (round 4, ux 8). -->
+	{#if tabs.length > 1}
+		<div class="seg rows-seg" role="group" aria-label="Rows">
+			{#each tabs as t (t.value)}
+				<button type="button" class="btn quiet choice" aria-pressed={effectiveMode === t.value} onclick={() => (mode = t.value as ViewMode)} data-testid="mode-{t.value}">{t.label}</button>
+			{/each}
+		</div>
+	{/if}
+	<!-- Phone: one button for the three filters, beside the view switch (round 3, ui 9). From
+	     768 px the button is not drawn and the filters stand in the row as before. -->
+	<button type="button" class="btn quiet filters-toggle" aria-expanded={filtersOpen} aria-controls="schedule-filters" onclick={() => (filtersOpen = !filtersOpen)} data-testid="filters-toggle"
+			>Filters{#if hideFinished || who !== 'all'}<span class="on-dot" aria-hidden="true"></span><span class="sr-only">, some on</span>{/if}</button
+	>
+	<div class="seg list-toggle" role="group" aria-label="Show the schedule as">
+		<button type="button" class="btn quiet choice" aria-pressed={!listForced} onclick={() => (listForced = false)}>Timeline</button>
+		<button type="button" class="btn quiet choice" aria-pressed={listForced} onclick={() => (listForced = true)}><Icon path={LIST} size={18} /> List</button>
+	</div>
+	<button type="button" class="btn quiet legend-wide" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /> Legend</button>
+	<div class="filters" class:open={filtersOpen} id="schedule-filters">
 	{#if effectiveMode === 'person'}
 		<div class="zoom">
 			<span aria-hidden="true">Show</span>
@@ -305,19 +352,8 @@
 		<input type="checkbox" checked={hideFinished} onchange={(e) => setHideFinished(e.currentTarget.checked)} />
 		Hide finished
 	</label>
-	<!-- Both view switches sit together in the toolbar, in the one switch style (review 4.2). -->
-	{#if tabs.length > 1}
-		<div class="seg" role="group" aria-label="Rows">
-			{#each tabs as t (t.value)}
-				<button type="button" class="btn quiet choice" aria-pressed={effectiveMode === t.value} onclick={() => (mode = t.value as ViewMode)} data-testid="mode-{t.value}">{t.label}</button>
-			{/each}
-		</div>
-	{/if}
-	<div class="seg list-toggle" role="group" aria-label="Show the schedule as">
-		<button type="button" class="btn quiet choice" aria-pressed={!listForced} onclick={() => (listForced = false)}>Timeline</button>
-		<button type="button" class="btn quiet choice" aria-pressed={listForced} onclick={() => (listForced = true)}><Icon path={LIST} size={18} /> List</button>
+	<button type="button" class="btn quiet legend-phone" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)}><Icon path={INFO} /> Legend</button>
 	</div>
-	<button type="button" class="btn quiet" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /> Legend</button>
 	{#if store.loading}<span class="muted small" role="status">Loading…</span>{/if}
 </div>
 {#if store.error}<p class="error" role="alert">{store.error}</p>{/if}
@@ -335,14 +371,14 @@
 	<ul class="clashes" aria-label="Double-bookings" data-testid="clash-list">
 		{#each showAllClashes ? clashPeople : clashPeople.slice(0, 3) as g (g.person)}
 			<li class="clash" data-testid="clash-row">
-				<span class="who">{g.person}</span>
+				<span class="who">{g.person}<span class="brief">{' '}is double-booked</span></span>
 				<span class="what"
 					>{g.clashes.map((c) => `${c.jobs.length} at once, ${formatRange(c.start, c.end)}`).join('; ')}<span class="jobs">{g.clashes.map(jobNames).join('; ')}</span></span
 				>
 				<span class="fixes">
 					{#each g.clashes as c (c.key)}
 						<button type="button" class="btn quiet small" aria-label="Reassign {formatRange(c.start, c.end)}: {c.person}, {c.jobs.length} at once" onclick={() => resolveClash(c)}
-							>{g.clashes.length > 1 ? `Reassign ${formatRange(c.start, c.end)}` : 'Reassign'}</button
+							>Reassign{#if g.clashes.length > 1}<span class="range">{formatRange(c.start, c.end)}</span>{/if}</button
 						>
 					{/each}
 				</span>
@@ -357,12 +393,25 @@
 <div class="views">
 		{#if !listForced}
 			<div class="timeline-only">
-				<UnassignedTray
-					groups={layout.tray}
-					onopen={openBar}
-					drag={canDrag && fine ? drag : undefined}
-					personView={effectiveMode === 'person'}
-				/>
+				{#if trayCount > 0}
+					<p class="fold-line tray-line" class:drop={drag.target?.kind === 'tray' && !trayOpen} data-tray-drop={trayOpen ? undefined : ''} data-testid="tray-line">
+						<span class="fold-name">Unassigned: {trayCount}</span>
+						<span aria-hidden="true">·</span>
+						<button type="button" class="btn text" aria-expanded={trayOpen} aria-controls="schedule-tray" aria-label="{trayOpen ? 'Hide' : 'Show'} the {trayCount} unassigned {trayCount === 1 ? 'job' : 'jobs'}" onclick={() => (trayOpen = !trayOpen)} data-testid="tray-toggle"
+							>{trayOpen ? 'Hide' : 'Show'}</button
+						>
+					</p>
+				{/if}
+				{#if trayOpen}
+					<div id="schedule-tray" class="tray-open">
+						<UnassignedTray
+							groups={layout.tray}
+							onopen={openBar}
+							drag={canDrag && fine ? drag : undefined}
+							personView={effectiveMode === 'person'}
+						/>
+					</div>
+				{/if}
 				<Timeline
 					bind:this={timeline}
 					data={schedule}
@@ -383,7 +432,17 @@
 					drag={canDrag && fine ? drag : undefined}
 					saving={flow.saving}
 				/>
-							</div>
+				{#if idleCount > 0 && idleCount < layout.rows.length}
+					<!-- Drawn as the Unassigned fold is: "<what> · Show", in label size (round 5, ui S3). -->
+					<p class="fold-line idle" data-testid="idle-line">
+						<span class="fold-name">{idleCount} with nothing planned</span>
+						<span aria-hidden="true">·</span>
+						<button type="button" class="btn text" aria-expanded={showIdle} aria-label="{showIdle ? 'Hide' : 'Show'} the {idleCount} with nothing planned" onclick={() => (showIdle = !showIdle)} data-testid="idle-toggle"
+							>{showIdle ? 'Hide' : 'Show'}</button
+						>
+					</p>
+				{/if}
+			</div>
 		{/if}
 		{#if listForced || narrow}
 			<div class="list-only" class:forced={listForced}>
@@ -396,6 +455,8 @@
 					loading={store.loading}
 					onpage={pageList}
 					onopen={openBar}
+					mode={effectiveMode}
+					{names}
 				/>
 			</div>
 		{/if}
@@ -454,6 +515,62 @@
 	.nav {
 		display: inline-flex;
 		gap: var(--space-2);
+	}
+	/* From 768 px the filters stand in the toolbar row as they always did. */
+	.filters {
+		display: contents;
+	}
+	.filters-toggle,
+	.legend-phone,
+	.clash .brief {
+		display: none;
+	}
+	.fold-line.idle {
+		margin: var(--space-2) 0 0;
+	}
+	/* A filter is on: a dot on the phone's "Filters". In a Windows contrast theme the dot keeps a
+	   system colour (a background is dropped there, round 4, ux 4). */
+	.on-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--text-strong);
+	}
+	@media (forced-colors: active) {
+		.on-dot {
+			background: CanvasText;
+			forced-color-adjust: none;
+		}
+	}
+	/* The two folds: the Unassigned tray, one line above the timeline (round 4, ui 9), and the people
+	   with nothing planned, under it. Each reads "<what> · Show" in label size (round 5, ui S3). */
+	.fold-line {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin: 0 0 var(--space-3);
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.fold-line .fold-name {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.fold-line .btn.text {
+		font: var(--t-label);
+	}
+	.tray-line.drop {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+	/* Open, the line above already names the tray: its own heading stays for screen readers. */
+	.tray-open :global(#tray-heading) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
 	}
 	.clashes {
 		list-style: none;
@@ -536,8 +653,59 @@
 	}
 	/* D13: phones get the list. The timeline is not drawn there (it measures zero width). */
 	@media (max-width: 767px) {
+		/* Round 3, ui 9: about 770 px of controls stood before the first item. Now: the view switch
+		   and "Filters" on one line (Show, Hide finished and Legend open under it), and each
+		   double-booked person on one line, "Meera is double-booked · Reassign" (the first period;
+		   the next one comes up once it is fixed, and the list's items say "Double-booked"). */
+		.filters-toggle {
+			display: inline-flex;
+		}
+		/* The view switch and "Filters" share one line at 360 px and up. */
+		.rows-seg .btn,
+		.filters-toggle {
+			padding-inline: var(--space-2);
+		}
+		.controls {
+			column-gap: var(--space-2);
+		}
+		.filters {
+			display: none;
+			flex: 1 1 100%;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: var(--space-2) var(--space-4);
+		}
+		.filters.open {
+			display: flex;
+		}
+		.legend-phone {
+			display: inline-flex;
+		}
+		.legend-wide {
+			display: none;
+		}
+		.controls {
+			margin-bottom: var(--space-2);
+		}
+		.clashes {
+			margin-bottom: var(--space-2);
+		}
 		.clash {
-			grid-template-columns: auto minmax(0, 1fr) auto;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: var(--space-3);
+			padding: var(--space-1) 0;
+		}
+		.clash .what,
+		.clash .range,
+		.fixes .btn:not(:first-child) {
+			display: none;
+		}
+		.clash .brief {
+			display: inline;
+			font-weight: 400;
+		}
+		.fixes {
+			flex-wrap: nowrap;
 		}
 		.timeline-only {
 			display: none !important;

@@ -15,18 +15,18 @@ export const CAP_HELP: Readonly<Record<string, string>> = {
 	'task.assign': 'Choose who does a task.',
 	'plan.send': 'Send the plan to the client for them to confirm.',
 	'plan.confirm': 'Confirm the dates the studio proposes.',
-	'date_change.request': 'Ask the client to agree to a new date.',
+	'date_change.request': 'Move the dates the client agreed, or ask the client to agree to new ones.',
 	'date_change.decide': 'Agree to or turn down a new date.',
 	'client_decision.record': 'Write down a decision the client gave by phone or email.',
 	'delay_flag.view': 'See which work is running late.',
-	'studio_note.post': 'Leave a note that only the studio sees.',
+	'studio_note.post': 'Write the short note the client reads on their project page.',
 	'work.status_own': 'Mark their own work as started or done.',
 	'schedule.view_all': 'See everyone\u2019s work on the Schedule, not just their own.',
 	'schedule.edit': 'Move work around on the Schedule.',
 	'version.view_internal': 'See versions that have not been shared with the client.',
 	'version.view_shared': 'See the versions that have been shared.',
 	'version.upload': 'Add a new version of the work.',
-	'version.share': 'Make a version visible to the client for their feedback.',
+	'version.share': 'Show a version to the client.',
 	'version.approve': 'Approve a version as final.',
 	'comment.create': 'Write comments on a version.',
 	'comment.assign': 'Hand a comment to someone to deal with.',
@@ -43,7 +43,7 @@ export const CAP_HELP: Readonly<Record<string, string>> = {
 	'final.download': 'Download the final files.',
 	'people.view_artist_names': 'See which artists work on a project.',
 	'people.view_client_contacts': 'See the client\u2019s people and their contact details.',
-	'client.invite': 'Invite colleagues of the client to a project.',
+	'client.invite': 'Invite the client\u2019s colleagues to a project, or take them off it.',
 	'users.manage': 'Invite people, change their roles and switch them off. Gives control of who can sign in.',
 	'roles.manage': 'Create and change roles, including this one. Gives control of everyone\u2019s access.',
 	'settings.manage': 'Change the studio\u2019s settings, health checks and the AI helper.',
@@ -62,6 +62,28 @@ export const CAP_HELP: Readonly<Record<string, string>> = {
 	'sales.calling_admin': 'Set up calling for reps.',
 	'assistant.use': 'Ask the AI helper questions.'
 };
+
+/**
+ * The Lead's powers (owner, D1, B16 and B19; the server's `db::roles::LEAD_CAPS`): a role that
+ * reaches a project only because the person is on it holds these there only where they created it
+ * or are its contact.
+ */
+export const LEAD_CAPS: readonly string[] = [
+	'version.share',
+	'project.edit',
+	'project.archive',
+	'plan.send',
+	'client_decision.record',
+	'client.invite',
+	'extra_round.decide',
+	'round.mark_not_counted',
+	'date_change.request',
+	'studio_note.post',
+	'watermark.manage'
+];
+
+/** Said once above the list when it has any of the Lead's powers. */
+export const LEAD_NOTE = 'Lead powers work only on projects the person created or is the contact for, unless the role sees all projects.';
 
 /** The help line for a right, or an empty string when there is none. */
 export function capHelp(key: string): string {

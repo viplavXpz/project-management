@@ -1,11 +1,18 @@
 <script lang="ts">
 	/** The line under Today's title (review 8.5): "14 leads ready", then the day's goal apart from
-	 *  it, "Goal: 50 calls · 18 called", with a thin progress bar; "+6 new leads added" when Today
-	 *  was topped up; and the banner when the sales lead is looking at a rep's day. */
-	import { addedLine, goalLine, progressPercent, readyLine, viewingLine } from './today';
+	 *  it, "Goal: 50 calls · 18 called", with the calls meter (the one My numbers and the team
+	 *  board draw, round 5 ui M9); "+6 new leads added" when Today was topped up; and the banner
+	 *  when the sales lead is looking at a rep's day. `called` is the calls made, the number the
+	 *  board and My numbers count against the same target; the different people called are said
+	 *  apart, in words only, when they differ (round 6, 2.2). */
+	import Meter from '$lib/ui/Meter.svelte';
+	import { addedLine, goalLine, peopleCalledLine, readyLine, viewingLine } from './today';
 
-	let { called, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
+	let { called, people = null, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
+		/** Calls made today (counted, D11). */
 		called: number;
+		/** Different people called today. */
+		people?: number | null;
 		target: number;
 		waiting?: number | null;
 		viewing?: string | null;
@@ -20,16 +27,11 @@
 	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{readyLine(waiting)}</span>{/if}
 	<span class="goal">
 		<span class="words" data-testid="today-progress">{goalLine(called, target)}</span>
-		<span
-			class="bar"
-			role="progressbar"
-			aria-label="Called today"
-			aria-valuemin="0"
-			aria-valuemax={target}
-			aria-valuenow={Math.min(called, target)}
-			data-testid="today-bar"
-		><span class="fill" style:width="{progressPercent(called, target)}%"></span></span>
+		<span class="bar"
+			><Meter value={called} max={target} label="Called today" valuetext="{called} of {target} calls" testid="today-bar" /></span
+		>
 	</span>
+	{#if peopleCalledLine(called, people)}<span class="words people" data-testid="today-people">{peopleCalledLine(called, people)}</span>{/if}
 </span>
 <span class="added" role="status" data-testid="today-added">{addedLine(added)}</span>
 {#if noneLeft}
@@ -40,37 +42,32 @@
 {/if}
 
 <style>
-	/* Its own row under the title (PageHeader's meta): the words never wrap, the bar takes what is
-	   left, up to 8 rem. */
+	/* Its own row under the title (PageHeader's meta): no phrase breaks inside, and a phrase that
+	   doesn't fit goes to the next row whole, so "12 people called" never runs over the meter at
+	   768-1000 px (round 7, 2.5: the goal shrank below its words and the bar). */
 	.line {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-1) var(--space-3);
 	}
 	.goal {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
-		min-width: 0;
 	}
 	.words {
 		flex: none;
 		white-space: nowrap;
 	}
+	/* The meter is 8 rem: it has no content of its own, so a shrinkable box stayed at its minimum
+	   (round 6, ui #4); the header has the room at both sizes. */
 	.bar {
 		display: block;
-		flex: 0 1 8rem;
-		min-width: 3rem;
-		height: 8px;
-		border-radius: var(--radius-round);
-		background: var(--surface-3);
-		overflow: hidden;
+		flex: 0 0 8rem;
 	}
-	.fill {
-		display: block;
-		height: 100%;
-		/* Not the accent: orange is only the page's main button (Start calling). */
-		background: var(--text-strong);
+	.people {
+		color: var(--text-2);
 	}
 	.added:empty {
 		margin: 0;

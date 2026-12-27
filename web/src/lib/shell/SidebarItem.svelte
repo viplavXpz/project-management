@@ -63,19 +63,29 @@
 </Tooltip>
 
 <style>
-	/* The folded rail's count: the number on the icon's corner (review 5.7). */
+	/* The folded rail's count: the number on the button's top-right corner (review 5.7), clear of
+	   the glyph but for its very corner (round 3, ui 8: one step in, it covered the Home and Parked
+	   icons). Anchored from the right edge, so a two-digit count grows inward, never past the rail
+	   where it was cut (UI audit 24 Dec, no. 18); the menu clips anything beyond the button. */
 	.rail-count {
-		top: 1px;
-		left: calc(50% + 2px);
+		top: 0;
+		right: 0;
+		left: auto;
 		width: auto;
-		min-width: 16px;
-		height: 16px;
-		padding: 0 4px;
+		min-width: 14px;
+		height: 14px;
+		padding: 0 3px;
+		/* A thin ring, not the dot's 2 px border: the pill stays small, off the glyph but its corner. */
+		border: 0;
+		box-shadow: 0 0 0 1px var(--surface-1);
 		border-radius: var(--radius-round);
 		/* Dark on the light dot and on the orange one alike; 12 px, the smallest text (system 3.6). */
 		color: var(--bg);
 		font: var(--t-tiny);
+		line-height: 14px;
 		text-align: center;
+		/* "15" stays one number on the icon's corner, never "1" over "5" (UI audit 23 Dec, no. 70). */
+		white-space: nowrap;
 	}
 	.rail-count::after {
 		content: attr(data-chip);

@@ -733,7 +733,9 @@ async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!((&b["due_today"], &b["overdue"]), (&json!(1), &json!(1)));
 
-    // A meeting set, taken back and set again is one meeting booked.
+    // A meeting set, moved to Call back and set again is two bookings, as the board and team
+    // numbers count them (round 6, 2.3: every booking counts). An Undo (its entry carries
+    // `undo_of`) adds nothing.
     let meeting = "2026-12-30T09:30:00Z";
     for body in [
         json!({ "code": "MS", "email": "client@example.test", "meeting_at": meeting }),
@@ -751,6 +753,267 @@ async fn results_and_due_work_count_each_lead_once(pool: PgPool) {
         assert!(st.is_success(), "{r}");
     }
     let (_, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
-    assert_eq!(b["period"]["results"]["meetings_booked"], 1, "{b}");
+    assert_eq!(b["period"]["results"]["meetings_booked"], 2, "{b}");
     assert_eq!(b["previous"]["results"]["meetings_booked"], 0);
+}
+
+/// sdr #2 (round 5): a press of the Call button ("Call from my phone", which saves its press key)
+/// is "With the Call button"; Log outcome, with no press, is "Logged by hand". In My numbers and
+/// on the board alike; the field names stay `via_portal` / `dials_via_portal_today`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_call_button_press_is_with_the_call_button_and_log_outcome_is_by_hand(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let pressed = person_of(&h, &w, w.rep_a, "Alpha", "Anu", "FU", "+919876501251").await;
+    let logged = person_of(&h, &w, w.rep_a, "Beta", "Bela", "FU", "+919876501252").await;
+    wrap(
+        &h,
+        w.rep_a,
+        pressed,
+        json!({ "source": "phone", "connected": true,
+                "client_key": "6f1c2a3e-0000-4000-8000-000000000001",
+                "status": { "code": "CB", "follow_up_on": "2026-12-31" } }),
+    )
+    .await;
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{logged}/status"),
+        Some(json!({ "code": "CB", "follow_up_on": "2026-12-31", "log_outcome": true })),
+    )
+    .await;
+    assert!(st.is_success(), "{r}");
+    // Log outcome saved a call, with no press key.
+    let keys: Vec<Option<uuid::Uuid>> =
+        sqlx::query_scalar("select client_key from app.sales_calls where person_id = $1")
+            .bind(logged.as_uuid())
+            .fetch_all(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(keys, vec![None]);
+
+    let (st, m) = get(&h, w.rep_a, "/api/sales/numbers/rep?period=today").await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    let t = &m["period"]["totals"];
+    assert_eq!(
+        (&t["calls"], &t["via_portal"], &t["by_hand"]),
+        (&json!(2), &json!(1), &json!(1)),
+        "{t}"
+    );
+    assert_eq!(
+        (&m["report"]["via_portal"], &m["report"]["by_hand"]),
+        (&json!(1), &json!(1)),
+        "{m}"
+    );
+    let (st, b) = get(&h, w.lead, "/api/sales/board").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let r = b["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{b}"));
+    assert_eq!(
+        (
+            &r["dials_today"],
+            &r["dials_via_portal_today"],
+            &r["dials_by_hand_today"]
+        ),
+        (&json!(2), &json!(1), &json!(1)),
+        "{r}"
+    );
+}
+
+/// Round 6, 2.2 (sdr #3): My numbers' "Today: N of 50 calls" counts the same calls as the board's
+/// `dials_today` and Today's meter (counted, outgoing, today on the rep's clock), not one row per
+/// call of the day's report: 30 of 50 is 30 everywhere. A repeated miss logged by hand (not
+/// counted, D11) and yesterday's calls add nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn todays_calls_are_the_boards_and_todays_counted_calls(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p1 = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    let p2 = fx::person(&mut c, co, "Bela", "UNKNOWN", Some("+919800000002"))
+        .await
+        .unwrap();
+    // The harness clock is 1 Dec 09:00 UTC (14:30 in Kolkata).
+    for hour in [4, 5, 6] {
+        fx::call(&mut c, p1, w.rep_a, "no_answer", at(1, hour))
+            .await
+            .unwrap();
+    }
+    fx::call(&mut c, p2, w.rep_a, "answered", at(1, 7))
+        .await
+        .unwrap();
+    let repeat = fx::call(&mut c, p1, w.rep_a, "no_answer", at(1, 8))
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_calls set counted = false where id = $1")
+        .bind(repeat.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    fx::call(
+        &mut c,
+        p2,
+        w.rep_a,
+        "no_answer",
+        at(1, 0) - chrono::Duration::hours(12),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    let (st, b) = get(&h, w.rep_a, "/api/sales/numbers/rep").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["today_calls"], 4, "{b}");
+    assert_eq!(b["report"]["people_called"], 2, "{b}");
+    // The board and Today say the same.
+    let (_, board) = get(&h, w.lead, "/api/sales/board").await;
+    let ravi = board["reps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+        .unwrap_or_else(|| panic!("{board}"));
+    assert_eq!(ravi["dials_today"], b["today_calls"], "{board}");
+    let (_, today) = get(&h, w.rep_a, "/api/sales/today").await;
+    assert_eq!(today["dials_today"], b["today_calls"], "{today}");
+    // The sales manager reads the same number in the rep's numbers.
+    let (st, m) = get(
+        &h,
+        w.lead,
+        &format!("/api/sales/numbers/rep?rep_id={}", w.rep_a),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert_eq!(m["today_calls"], 4, "{m}");
+}
+
+/// Round 7, 3.2 (ui #2): the report and the Calls tile say every call logged beside the calls
+/// that count ("2 logged · 1 counted"). A status set with no call record is a call logged (from
+/// the rep's own phone, 22 Dec) but not a counted one: the calls target, the board and Today
+/// count call records only.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_report_and_the_calls_tile_say_logged_and_counted(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let called = fx::person(&mut c, co, "Anu", "FU", Some("+919800000001"))
+        .await
+        .unwrap();
+    let set = fx::person(&mut c, co, "Bela", "FU", Some("+919800000002"))
+        .await
+        .unwrap();
+    // The harness clock is 1 Dec 09:00 UTC (14:30 in Kolkata).
+    fx::call(&mut c, called, w.rep_a, "answered", at(1, 5))
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data) \
+         values ($1, $2, $3, $4, 'status', 'FU → CB', '{\"from\": \"FU\", \"to\": \"CB\"}')",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(set.as_uuid())
+    .bind(at(1, 6))
+    .bind(w.rep_a.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    drop(c);
+    let (st, b) = get(
+        &h,
+        w.rep_a,
+        "/api/sales/numbers/rep?from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (&b["report"]["dials"], &b["report"]["counted"]),
+        (&json!(2), &json!(1)),
+        "{b}"
+    );
+    assert_eq!(
+        (&b["period"]["totals"]["calls"], &b["period"]["counted"]),
+        (&json!(2), &json!(1)),
+        "{b}"
+    );
+    assert_eq!(b["today_calls"], 1, "{b}");
+    assert_eq!(b["previous"]["counted"], 0, "{b}");
+}
+
+/// Round 7, 3.2 (ui #2): Today's meter, the board and My numbers count the same calls at any hour
+/// of the rep's day, in the rep's own zone (`day.rep`), not India's or UTC's: at 00:30 and at
+/// 23:30 on the rep's clock (New York here, where both fall on another date in India).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn today_and_my_numbers_count_the_same_calls_near_the_reps_midnight(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.sales_rep_settings (studio_id, user_id, key, value) \
+         values ($1, $2, 'day.rep', '{\"time_zone\": \"America/New_York\"}') \
+         on conflict (user_id, key) do update set value = excluded.value",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    // New York is UTC-5 in December. 9 Dec 23:50 there, then 10 Dec 00:10 and 00:20.
+    let ny = |d: u32, hh: u32, mm: u32| {
+        Utc.with_ymd_and_hms(2026, 12, d, hh, mm, 0).unwrap() + chrono::Duration::hours(5)
+    };
+    for when in [ny(9, 23, 50), ny(10, 0, 10), ny(10, 0, 20)] {
+        fx::call(&mut c, p, w.rep_a, "no_answer", when)
+            .await
+            .unwrap();
+    }
+    drop(c);
+    let three = async |h: &Harness| {
+        let (st, m) = get(h, w.rep_a, "/api/sales/numbers/rep").await;
+        assert_eq!(st, StatusCode::OK, "{m}");
+        let (st, today) = get(h, w.rep_a, "/api/sales/today").await;
+        assert_eq!(st, StatusCode::OK, "{today}");
+        let (st, board) = get(h, w.lead, "/api/sales/board").await;
+        assert_eq!(st, StatusCode::OK, "{board}");
+        let row = board["reps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["rep_id"] == json!(w.rep_a.to_string()))
+            .cloned()
+            .unwrap_or_else(|| panic!("{board}"));
+        (
+            m["today_calls"].clone(),
+            today["dials_today"].clone(),
+            row["dials_today"].clone(),
+        )
+    };
+    // 00:30 on 10 Dec in New York (11:00 in India, where the 23:50 call is today too).
+    h.clock.set(ny(10, 0, 30));
+    assert_eq!(three(&h).await, (json!(2), json!(2), json!(2)));
+    // 23:30 on 10 Dec in New York (10:00 on 11 Dec in India and 04:30 on 11 Dec in UTC), after a
+    // call at 23:00.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(&mut c, p, w.rep_a, "no_answer", ny(10, 23, 0))
+        .await
+        .unwrap();
+    drop(c);
+    h.clock.set(ny(10, 23, 30));
+    assert_eq!(three(&h).await, (json!(3), json!(3), json!(3)));
 }

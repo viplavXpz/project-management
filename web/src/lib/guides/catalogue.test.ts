@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GUIDES } from './catalogue';
-import { guideAllowed } from './visible';
+import { guideAllowed, offered } from './visible';
 
 describe('the catalogue', () => {
 	it('has the ten walk-throughs with the ids, titles and rights of the plan', () => {
@@ -45,5 +45,17 @@ describe('guideAllowed', () => {
 		expect(guideAllowed({}, lead)).toBe(false);
 		expect(guideAllowed({}, null)).toBe(false);
 		expect(guideAllowed({}, {})).toBe(false);
+	});
+});
+
+describe('offered (UI audit 23 Dec, no. 54)', () => {
+	it('offers a walk-through on a project only to someone with a project to show it on', () => {
+		const rep = { side: 'studio', studio_caps: [], project_caps: {} };
+		expect(offered(GUIDES, rep, 0).map((g) => g.id)).toEqual([]);
+		expect(offered(GUIDES, rep, 1).map((g) => g.id)).toEqual(['final-files']);
+	});
+	it('keeps a walk-through that starts on My work without a project', () => {
+		const artist = { side: 'studio', studio_caps: ['work.status_own'] };
+		expect(offered(GUIDES, artist, 0).map((g) => g.id)).toEqual(['mark-fix-done']);
 	});
 });

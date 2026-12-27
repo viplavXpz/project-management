@@ -389,10 +389,16 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 		status: string;
 		meeting_at: string | null;
 		follow_up_on: string | null;
+		follow_up_action: string | null;
 	};
 	expect(after.status).toBe('MS');
 	expect(after.meeting_at).not.toBeNull();
-	expect(after.follow_up_on).toBeNull();
+	// Round 7, 1.1 (B22): the next action is the call on the lead's day after the meeting (India
+	// here), to log how it went; Tomorrow's call-back went with the CB.
+	const meetingDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(after.meeting_at!));
+	const [y, m, d] = meetingDay.split('-').map(Number);
+	expect(after.follow_up_on).toBe(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10));
+	expect(after.follow_up_action).toBe('call');
 });
 
 test('book a meeting and copy the text @integration', async ({ page, request, context }) => {
@@ -477,10 +483,14 @@ test('no email: Book asks for the client’s email, lists the guests, and saves 
 	await expect(guests).toContainText(`${p.name}, kiran@shah.example`);
 	// A colleague ticked joins the guests, by name.
 	const colleague = dialog.locator('fieldset.team label').first();
-	const colleagueName = (await colleague.textContent())?.trim() ?? '';
+	const colleagueName = (await colleague.locator('.name').textContent())?.trim() ?? '';
 	expect(colleagueName).not.toBe('');
 	await colleague.getByRole('checkbox').check();
 	await expect(guests).toContainText(colleagueName);
+	// Anyone else by address (the owner, 27 Dec): added, shown as a guest, and invited.
+	await dialog.getByTestId('meeting-guest-input').fill('CFO@Shah.example');
+	await dialog.getByTestId('meeting-guest-add').click();
+	await expect(guests).toContainText('cfo@shah.example');
 	await expect(bookButton).not.toHaveAttribute('aria-disabled', 'true');
 	await bookButton.click();
 	const done = page.getByRole('dialog', { name: 'Meeting booked' });
@@ -488,6 +498,7 @@ test('no email: Book asks for the client’s email, lists the guests, and saves 
 	await expect(invited).toContainText(`${p.name}, kiran@shah.example`);
 	await expect(invited).toContainText('you, organizer');
 	await expect(invited).toContainText(colleagueName);
+	await expect(invited).toContainText('cfo@shah.example');
 	await done.getByRole('button', { name: 'Close' }).click();
 	// The meeting line on the lead page shows who was invited; the lead keeps the address.
 	await expect(page.getByTestId('meeting-line').getByTestId('meeting-guests-line')).toContainText(`${p.name}, kiran@shah.example`);

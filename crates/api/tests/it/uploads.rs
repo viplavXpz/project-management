@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Response, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
-use db::testing::MemberStatus;
+use db::testing::{MemberStatus, NewComment};
 use domain::ids::{MilestoneId, ProjectId, UserId};
 use domain::planning::MilestoneKind;
 use http_body_util::BodyExt;
@@ -793,6 +793,75 @@ async fn a_half_arrived_draft_is_not_shared(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+/// A10: a QC note on a file never locks it in the draft. The artist's new file for the same item
+/// goes in at the end of its upload (no second call), the item keeps its row, and the note stays
+/// on the file it was written on. When the version no longer takes the file, the answer says so.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_qc_note_never_locks_a_file_in_the_draft(pool: PgPool) {
+    let w = world(pool).await;
+    let vid = draft(&w).await;
+    let (first, old_file) = begin_into(&w, &w.lena_s, &vid, "Hero", 1000).await;
+    let (status, _) = complete_one(&w, &w.lena_s, &first, 1000).await;
+    assert_eq!(status, StatusCode::OK);
+    let item: Uuid =
+        sqlx::query_scalar("select id from app.version_items where version_id = $1::uuid")
+            .bind(&vid)
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    // "Needs work": the checker's note on the file.
+    let note =
+        w.h.studio
+            .comment(NewComment::studio(item, w.lena))
+            .await
+            .unwrap();
+    // The fix, into the same item: accepted at the start, attached at the end.
+    let (second, new_file) = begin_into(&w, &w.omar_s, &vid, "Hero", 2000).await;
+    let (status, done) = complete_one(&w, &w.omar_s, &second, 2000).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.get("not_attached").is_none(), "{done}");
+    let v = version(&w, &vid).await;
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{v}");
+    assert_eq!(items[0]["file"]["id"], json!(new_file));
+    let (kept, on_file): (Uuid, Uuid) =
+        sqlx::query_as("select c.version_item_id, c.file_id from app.comments c where c.id = $1")
+            .bind(note)
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(kept, item, "the item keeps its row and its note");
+    assert_eq!(
+        on_file.to_string(),
+        old_file,
+        "the note stays on the file it was written on"
+    );
+
+    // A version that stopped taking files while one was on its way: the end says so.
+    let (third, _) = begin_into(&w, &w.omar_s, &vid, "Still", 1000).await;
+    sqlx::query(
+        "update app.versions set ever_shared = true, visibility = 'shared', client_number = 1, \
+         shared_at = now() where id = $1::uuid",
+    )
+    .bind(&vid)
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let (status, done) = complete_one(&w, &w.omar_s, &third, 1000).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["not_attached"], json!("version_frozen"), "{done}");
+    // Asking again gives the same answer.
+    let (_, again) = call(
+        &w,
+        Method::POST,
+        &format!("/api/uploads/{third}/complete"),
+        &w.omar_s,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(again["not_attached"], json!("not_attached"), "{again}");
 }
 
 /// A cancelled or expired upload holds nothing up, and a Lead may stop waiting for one.

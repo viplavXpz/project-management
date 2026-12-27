@@ -10,6 +10,14 @@ use notify::reminders;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// The common world with Lou in IST: these tests follow the steps; the evening-before due-day
+/// reminder of a client behind IST (D15) has its own test, at the end.
+async fn world(pool: PgPool) -> World {
+    let w = crate::common::world(pool).await;
+    set_tz(&w, w.lou, "Asia/Kolkata").await;
+    w
+}
+
 /// `day` December 2026 at `h:m` IST.
 fn ist(day: u32, h: u32, m: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, day, h, m, 0).unwrap() - Duration::minutes(330)
@@ -552,6 +560,7 @@ fn reminder_template_reads_well_for_one_or_many() {
             ORIGIN,
             d(12, 3),
             d(12, 3),
+            false,
             &mon_sat()
         )),
         "Hi Riya, a friendly reminder about Kestrel film: your feedback on Lighting V3, due \
@@ -580,6 +589,7 @@ fn reminder_template_reads_well_for_one_or_many() {
         ORIGIN,
         d(12, 3),
         d(12, 3),
+        false,
         &mon_sat(),
     ));
     assert_eq!(
@@ -737,21 +747,21 @@ fn reminder_items_are_worded_on_the_day_of_sending() {
         json!("2026-12-22"),
         json!("Lena"),
     )];
-    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 9), d(12, 9), &mon_sat());
+    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 9), d(12, 9), false, &mon_sat());
     assert_eq!(c.title, "2 days late: review Hero film");
     assert!(c.body.contains("may move by 2 working days"), "{}", c.body);
     assert!(c.body.contains("Lena can help"), "{}", c.body);
     let wa = c.whatsapp.unwrap();
     assert_eq!(wa.params[3], "2 working days late, your delivery may move");
     // The same message read on its day: the last day.
-    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 7), d(12, 7), &mon_sat());
+    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 7), d(12, 7), false, &mon_sat());
     assert_eq!(c.title, "Last day: review Hero film by 18:00 IST");
     // Several items: one email, one line each, with the project.
     let many = [
         one[0].clone(),
         item("confirm the plan", "2026-12-09", json!(null), json!(null)),
     ];
-    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 8), d(12, 8), &mon_sat());
+    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 8), d(12, 8), false, &mon_sat());
     assert_eq!(c.title, "2 things are waiting for you");
     assert!(
         c.email_text
@@ -771,7 +781,7 @@ fn reminder_items_are_worded_on_the_day_of_sending() {
         c.whatsapp.unwrap().params[3],
         "the most urgent is 1 working day late, your delivery may move"
     );
-    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 9), d(12, 9), &mon_sat());
+    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 9), d(12, 9), false, &mon_sat());
     assert_eq!(
         c.whatsapp.unwrap().params[3],
         "the most urgent is 2 working days late, your delivery may move"
@@ -785,9 +795,234 @@ fn reminder_items_are_worded_on_the_day_of_sending() {
             json!(null),
         ),
     ];
-    let c = reminders::compose_batch(&other, "Riya", ORIGIN, d(12, 9), d(12, 9), &mon_sat());
+    let c = reminders::compose_batch(
+        &other,
+        "Riya",
+        ORIGIN,
+        d(12, 9),
+        d(12, 9),
+        false,
+        &mon_sat(),
+    );
     assert_eq!(
         c.whatsapp.unwrap().params[3],
         "the most urgent is 2 working days late"
+    );
+}
+
+/// D15 (owner, 23 Dec 2026): a client behind IST would read the due-day reminder after the day's
+/// 18:00 IST deadline, so theirs goes the evening before at 18:00 their time, as its own message;
+/// on the due day only the others hear it. B5 (owner, 24 Dec 2026): that evening's is their only
+/// reminder of the day, not the morning's "due tomorrow" as well: one message a day. Round 2
+/// (4.2): it names their own last day, never "18:00 IST" (07:30 in New York).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_behind_ist_hears_of_the_due_day_the_evening_before(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "America/New_York").await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
+    let thu = ist(3, 9, 31);
+    scan(&w, thu).await;
+    fanout(&w, thu).await;
+    let rows: Vec<(String, Option<bool>, serde_json::Value)> = sqlx::query_as(
+        "select data ->> 'step', (data ->> 'early')::boolean, data -> 'to' from app.notify_outbox \
+         where source = 'scan' and action = 'reminder' order by at, id",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    let early: Vec<_> = rows.iter().filter(|r| r.1 == Some(true)).collect();
+    assert_eq!(early.len(), 1, "{rows:?}");
+    assert_eq!(early[0].0, "due_day");
+    assert_eq!(early[0].2, serde_json::json!([w.riya]));
+    // The morning's "due tomorrow" is Lou's only.
+    let morning: Vec<_> = rows.iter().filter(|r| r.0 == "day_before").collect();
+    assert_eq!(morning.len(), 1, "{rows:?}");
+    assert_eq!(morning[0].2, serde_json::json!([w.lou]));
+    // Thu 3 Dec, 18:00 in New York: Riya's one message that day, one per channel.
+    let evening = Utc.with_ymd_and_hms(2026, 12, 3, 23, 0, 0).unwrap();
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == evening), "{riya:?}");
+    assert_eq!(
+        riya.iter().filter(|s| s.channel == "email").count(),
+        1,
+        "{riya:?}"
+    );
+    let words = "Last day tomorrow, Fri 4 Dec (your time): review Lighting";
+    assert_eq!(titles(&w, w.riya).await, vec![words]);
+    // Scanning again changes nothing.
+    assert_eq!(scan(&w, ist(3, 10, 0)).await, 0);
+    deliver(&w, evening).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].subject, words);
+    assert!(!mail[0].text.contains("18:00"), "{}", mail[0].text);
+
+    // Fri 4 Dec, the due day: only Lou is told now.
+    scan(&w, ist(4, 9, 31)).await;
+    let due: Vec<serde_json::Value> = sqlx::query_scalar(
+        "select data -> 'to' from app.notify_outbox where source = 'scan' and action = 'reminder' \
+         and data ->> 'step' = 'due_day' and data ->> 'early' is null",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(due, vec![serde_json::json!([w.lou])]);
+}
+
+/// The titles of `user`'s reminder notices, oldest first.
+async fn titles(w: &World, user: UserId) -> Vec<String> {
+    notices_of(&notices(w).await, user)
+        .into_iter()
+        .filter(|n| n.2 == "reminder")
+        .map(|n| n.3)
+        .collect()
+}
+
+/// D15 and B5 when the eve is not a working day: due Mon 7 Dec (the studio works Saturdays, not
+/// Sundays), the reminder is written on Sat 5 and reaches the New York client on Sunday at 18:00
+/// their time, the evening before their last day; nothing on Saturday morning.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_evening_before_a_monday_is_sunday_evening(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "America/New_York").await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 7)).await;
+    for day in 3..=5 {
+        scan(&w, ist(day, 9, 31)).await;
+        fanout(&w, ist(day, 9, 31)).await;
+    }
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    // Sun 6 Dec, 18:00 in New York.
+    let sunday = Utc.with_ymd_and_hms(2026, 12, 6, 23, 0, 0).unwrap();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == sunday), "{riya:?}");
+    let lou: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.lou && s.event == "reminder")
+        .collect();
+    assert!(
+        lou.iter().all(|s| s.send_after < ist(5, 12, 0)),
+        "Lou hears on Saturday morning: {lou:?}"
+    );
+    deliver(&w, sunday).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1);
+    assert_eq!(
+        mail[0].subject,
+        "Last day tomorrow, Mon 7 Dec (your time): review Lighting"
+    );
+}
+
+/// IST at `h:m` on `day` of `month`, 2026.
+fn ist_on(month: u32, day: u32, h: u32, m: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, month, day, h, m, 0).unwrap() - Duration::minutes(330)
+}
+
+/// D15 and B5 far west (round 3, 9.8): in Honolulu the evening before is already the due day in
+/// IST (18:00 HST on Thu 3 Dec is 09:30 IST on Fri 4 Dec). The client still gets that evening's
+/// message, and only that one: not Thursday morning's "due tomorrow", and not the due day's
+/// reminder written by Friday's scan at that same moment.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn far_west_the_evening_before_falls_on_the_ist_due_day(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "Pacific/Honolulu").await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
+    let thu = ist(3, 9, 31);
+    scan(&w, thu).await;
+    fanout(&w, thu).await;
+    let morning: Vec<serde_json::Value> = sqlx::query_scalar(
+        "select data -> 'to' from app.notify_outbox where source = 'scan' and action = 'reminder' \
+         and data ->> 'step' = 'day_before'",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(morning, vec![serde_json::json!([w.lou])]);
+    // Thu 3 Dec, 18:00 in Honolulu (UTC-10) = Fri 4 Dec, 04:00 UTC = 09:30 IST.
+    let evening = Utc.with_ymd_and_hms(2026, 12, 4, 4, 0, 0).unwrap();
+    assert_eq!(evening, ist(4, 9, 30));
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == evening), "{riya:?}");
+
+    // Friday's scan runs at that very moment: the due day's reminder is Lou's only.
+    scan(&w, evening).await;
+    fanout(&w, evening).await;
+    let due: Vec<serde_json::Value> = sqlx::query_scalar(
+        "select data -> 'to' from app.notify_outbox where source = 'scan' and action = 'reminder' \
+         and data ->> 'step' = 'due_day' and data ->> 'early' is null",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(due, vec![serde_json::json!([w.lou])]);
+    deliver(&w, evening).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(
+        mail[0].subject,
+        "Last day tomorrow, Fri 4 Dec (your time): review Lighting"
+    );
+}
+
+/// D15 across a US clock change (round 3, 9.8): due Mon 2 Nov 2026, the evening before is Sun 1
+/// Nov, the day New York goes back from EDT (UTC-4) to EST (UTC-5). The scan on Saturday is
+/// still in EDT; the message goes at 18:00 EST, 23:00 UTC, not 22:00.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_evening_before_follows_the_clients_clock_change(pool: PgPool) {
+    let w = world(pool).await;
+    set_tz(&w, w.riya, "America/New_York").await;
+    open_review_at(&w, ist_on(10, 27, 9, 0), d(11, 2)).await;
+    for (month, day) in [(10, 29), (10, 30), (10, 31)] {
+        scan(&w, ist_on(month, day, 9, 31)).await;
+        fanout(&w, ist_on(month, day, 9, 31)).await;
+    }
+    let riya: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.user == w.riya && s.event == "reminder")
+        .collect();
+    let sunday = Utc.with_ymd_and_hms(2026, 11, 1, 23, 0, 0).unwrap();
+    assert!(!riya.is_empty());
+    assert!(riya.iter().all(|s| s.send_after == sunday), "{riya:?}");
+    deliver(&w, sunday).await;
+    let mail: Vec<_> = w
+        .email
+        .sent()
+        .into_iter()
+        .filter(|m| m.to == "riya@kestrel.com")
+        .collect();
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(
+        mail[0].subject,
+        "Last day tomorrow, Mon 2 Nov (your time): review Lighting"
     );
 }

@@ -18,6 +18,7 @@ use domain::sales::followups::{
 use domain::sales::ids::SalesPersonId;
 use domain::sales::market::Market;
 use domain::sales::settings::RepDayKey;
+use domain::sales::status::counts_tries;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -114,7 +115,8 @@ pub enum Reshuffle {
     NotDue,
 }
 
-/// (owner, company, parked at, lane, reshuffled at, tries, country, segment, list, market)
+/// (owner, company, parked at, lane, reshuffled at, tries, country, segment, list, market,
+/// status)
 type ReshuffleRow = (
     Option<Uuid>,
     Option<Uuid>,
@@ -126,12 +128,14 @@ type ReshuffleRow = (
     Option<String>,
     Option<Uuid>,
     String,
+    String,
 );
 
 /// Move a parked person whose tries ran out to another rep (once only), the person alone (15
 /// Dec: people, not companies): a rep with nobody at their company first. Only an SDR of the
-/// lead's market (22 Dec 2026); with nobody left there the lead stays parked, COLD. Call it in
-/// the system context.
+/// lead's market (22 Dec 2026); with nobody left there the lead stays parked, COLD. Only an
+/// untouched lead moves (sdr #1, 23 Dec: [`counts_tries`]); a lead someone qualified stays with
+/// its rep. Call it in the system context.
 pub async fn reshuffle(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -140,7 +144,7 @@ pub async fn reshuffle(
 ) -> Result<Reshuffle, sqlx::Error> {
     let row: Option<ReshuffleRow> = sqlx::query_as(
         "select p.owner_id, p.company_id, p.parked_at, p.lane, p.reshuffled_at, p.tries, \
-                coalesce(p.country, c.country)::text, s.segment, p.list_id, p.market \
+                coalesce(p.country, c.country)::text, s.segment, p.list_id, p.market, p.status \
          from app.sales_people p left join app.companies c on c.id = p.company_id \
          left join app.company_sales s on s.company_id = p.company_id \
          where p.id = $1 and p.studio_id = $2 for update of p",
@@ -160,6 +164,7 @@ pub async fn reshuffle(
         segment,
         list,
         market,
+        status,
     )) = row
     else {
         return Ok(Reshuffle::NotDue);
@@ -168,7 +173,8 @@ pub async fn reshuffle(
     let Some(from) = owner else {
         return Ok(Reshuffle::NotDue);
     };
-    if parked_at.is_none() || lane == "closed" || reshuffled_at.is_some() {
+    if parked_at.is_none() || lane == "closed" || reshuffled_at.is_some() || !counts_tries(&status)
+    {
         return Ok(Reshuffle::NotDue);
     }
     let all_reps = access::sales_reps(conn, studio).await?;
@@ -372,15 +378,22 @@ pub async fn to_closer(
     else {
         return Ok(None);
     };
-    let row: Option<(String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "select status, owner_id, company_id from app.sales_people \
-         where id = $1 and studio_id = $2 for update",
+    // Had a meeting: a meeting time on the lead, or a meeting booked through the portal that
+    // Google confirmed (the timeline line says "after the meeting" only then; a reservation
+    // Google never confirmed is no meeting: sdr #8, round 4).
+    let row: Option<(String, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
+        "select p.status, p.owner_id, p.company_id, \
+           (p.meeting_at is not null or exists (select 1 from app.sales_meetings m \
+              where m.person_id = p.id and m.state = 'booked' \
+                and m.confirmed_at is not null)) \
+         from app.sales_people p \
+         where p.id = $1 and p.studio_id = $2 for update of p",
     )
     .bind(person.as_uuid())
     .bind(studio.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, owner, company)) = row else {
+    let Some((status, owner, company, had_meeting)) = row else {
         return Ok(None);
     };
     if status != domain::sales::followups::DISCOVERY_DONE || owner == Some(closer) {
@@ -398,9 +411,12 @@ pub async fn to_closer(
     let sdr = booked_by.or(owner);
     people::assign_person(conn, None, person, Some(rep.user_id), now).await?;
     let zone = zone_or_default(Some(&rep.time_zone), None);
+    // Due today on the closer's Today, as a call: the SDR's own next action (an email, a reply
+    // waited for, a later day) is not the closer's (sdr #3, round 4).
     sqlx::query(
         "update app.sales_people set sdr_id = coalesce($2, sdr_id), \
-           follow_up_on = coalesce(follow_up_on, $3), updated_at = $4 where id = $1",
+           follow_up_on = $3, follow_up_time = null, follow_up_action = 'call', \
+           waiting_for = null, updated_at = $4 where id = $1",
     )
     .bind(person.as_uuid())
     .bind(sdr)
@@ -417,7 +433,14 @@ pub async fn to_closer(
         }
         None => vec![person.as_uuid()],
     };
-    owner_entry_text(conn, studio, &moved, now, &closer_text(&rep.name)).await?;
+    owner_entry_text(
+        conn,
+        studio,
+        &moved,
+        now,
+        &closer_text(&rep.name, had_meeting),
+    )
+    .await?;
     system_audit(
         conn,
         "sales.owner_changed",

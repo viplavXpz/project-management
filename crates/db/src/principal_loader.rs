@@ -47,6 +47,46 @@ pub async fn load_principal(
     }
 }
 
+/// The active project memberships of the users `$1`: (user, project, is a guest, leads the
+/// project). "Leads" is the project's creator or its contact.
+pub(crate) const MEMBERSHIPS: &str = "select pm.user_id, pm.project_id, pm.guest, \
+         coalesce(p.created_by = pm.user_id or p.contact_user_id = pm.user_id, false) \
+     from app.project_members pm join app.projects p on p.id = pm.project_id \
+     where pm.user_id = any($1) and pm.status = 'active'";
+
+/// What a studio role gives on one project it is on (owner, 23 Dec 2026: audit D1, D2; 26 Dec: B16;
+/// 27 Dec: B19).
+///
+/// - A guest (someone on the project only to QC a draft or for work passed on to them) gets no
+///   more than a freelancer would, less brief files ([`crate::roles::GUEST_CAPS`]), and never
+///   shares, not even a draft they made themselves (owner, B3; `app.artist_may_share`): the
+///   project's Lead shares it.
+/// - The Lead's powers ([`crate::roles::LEAD_CAPS`]: sharing, settings, archiving, the plan, the
+///   client's decisions and people, extra rounds, rounds not counted, and since B19 the agreed
+///   dates, the client-visible note and the watermark) are the Lead's: on a project
+///   it reaches only because they are on it, a role holds them only where the person created the
+///   project or is its contact. Artists keep full control of their own projects (9 Dec 2026), and
+///   keep drafts, comments and tasks on everyone else's. A role that reaches every project (Admin,
+///   Lead Artist) is never narrowed.
+///
+/// `app.current_user_has_project_cap` (migration 0142) decides the same in the database.
+pub fn project_grant(role: &RoleGrant, guest: bool, leads: bool) -> RoleGrant {
+    if role.scope == ProjectScope::All {
+        return role.clone();
+    }
+    let caps = role
+        .caps
+        .iter()
+        .filter(|c| !guest || crate::roles::GUEST_CAPS.contains(c))
+        .filter(|c| !crate::roles::LEAD_CAPS.contains(c) || (leads && !guest))
+        .collect();
+    RoleGrant {
+        role_id: role.role_id,
+        caps,
+        scope: role.scope,
+    }
+}
+
 fn caps_from_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> CapSet {
     // Keys not in the catalogue (none should exist) grant nothing.
     keys.into_iter().filter_map(Cap::from_key).collect()
@@ -103,15 +143,13 @@ async fn load_studio(
         caps: caps_from_keys(keys.iter().map(String::as_str)),
         scope,
     };
-    let projects: Vec<Uuid> = sqlx::query_scalar(
-        "select project_id from app.project_members where user_id = $1 and status = 'active'",
-    )
-    .bind(user_id.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
+    let projects: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(MEMBERSHIPS)
+        .bind(vec![user_id.as_uuid()])
+        .fetch_all(&mut *conn)
+        .await?;
     let memberships = projects
         .into_iter()
-        .map(|p| (ProjectId(p), role.clone()))
+        .map(|(_, p, guest, leads)| (ProjectId(p), project_grant(&role, guest, leads)))
         .collect();
     Ok(Some(Principal {
         user_id,
@@ -187,4 +225,78 @@ async fn load_client(
         preview_of: None,
         sales_role: None,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roles::BUILTIN_ROLES;
+
+    fn artist() -> RoleGrant {
+        let role = BUILTIN_ROLES.iter().find(|r| r.key == "artist").unwrap();
+        RoleGrant {
+            role_id: RoleId::new(),
+            caps: role.caps().into_iter().collect(),
+            scope: ProjectScope::Assigned,
+        }
+    }
+
+    /// D1 and B16: an artist holds the Lead's powers on the projects they lead (created, or are
+    /// the contact of) only; drafts, comments and tasks everywhere they are.
+    #[test]
+    fn only_the_projects_lead_holds_the_leads_powers() {
+        let role = artist();
+        let own = project_grant(&role, false, true);
+        assert_eq!(own, role, "their own project: everything");
+        let other = project_grant(&role, false, false);
+        for cap in crate::roles::LEAD_CAPS {
+            assert!(
+                role.caps.contains(*cap),
+                "the built-in Artist holds {cap:?}"
+            );
+            assert!(!other.caps.contains(*cap), "a colleague's project: {cap:?}");
+        }
+        for cap in [
+            Cap::VersionUpload,
+            Cap::CommentCreate,
+            Cap::CommentAssign,
+            Cap::TaskEdit,
+            Cap::TaskAssign,
+            Cap::MilestoneEdit,
+        ] {
+            assert!(other.caps.contains(cap), "nothing else changes: {cap:?}");
+        }
+        // B19: the agreed dates, the client-visible note and the watermark are the Lead's.
+        for cap in [
+            Cap::DateChangeRequest,
+            Cap::StudioNotePost,
+            Cap::WatermarkManage,
+        ] {
+            assert!(own.caps.contains(cap), "their own project: {cap:?}");
+            assert!(!other.caps.contains(cap), "a colleague's project: {cap:?}");
+        }
+        assert_eq!(
+            other.caps.len() + crate::roles::LEAD_CAPS.len(),
+            role.caps.len()
+        );
+        // A role that reaches every project is never narrowed.
+        let all = RoleGrant {
+            scope: ProjectScope::All,
+            ..role.clone()
+        };
+        assert_eq!(project_grant(&all, true, false), all);
+    }
+
+    /// D2: a guest holds what a freelancer would, whatever their role, less brief files, which
+    /// the API refuses them (round 6, 6.6).
+    #[test]
+    fn a_guest_holds_a_freelancers_rights() {
+        let guest = project_grant(&artist(), true, true);
+        let mut caps: Vec<Cap> = guest.caps.iter().collect();
+        caps.sort();
+        let mut free = crate::roles::GUEST_CAPS.to_vec();
+        free.sort();
+        assert_eq!(caps, free);
+        assert!(!guest.caps.contains(Cap::BriefUpload));
+    }
 }

@@ -103,6 +103,10 @@
 		border-radius: var(--radius-card);
 		overflow: clip;
 	}
+	/* Its EmptyState stands where the first row would: at the rows' inset. */
+	.group > :global(.empty) {
+		padding-inline: var(--space-4);
+	}
 	.head {
 		display: flex;
 		align-items: center;

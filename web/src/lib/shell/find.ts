@@ -8,6 +8,7 @@
  * strip's magnifier call `openFind()`; Find listens for `FIND_EVENT` on `window`.
  */
 import type { components } from '$lib/api/schema';
+import { rowDay } from '$lib/format';
 import type { NavGroup, NavItem } from './items';
 
 export const FIND_EVENT = 'xp:find';
@@ -109,6 +110,21 @@ export function flat(result: FindResults, found: NavItem[]): FindRow[] {
 		...result.staff.map((s): FindRow => ({ kind: 'staff', id: s.id, group: 'Staff', name: s.name, detail: join('Staff', s.role), icon: 'users-group' })),
 		...found.filter(inSettings).map(page)
 	];
+}
+
+/** The projects of an answer that read alike (the same name at the same company), by id: they get
+ *  the day each was started, as the Projects list writes it (UI audit 23 Dec, no. 53). */
+export function twinProjects(r: FindResults): string[] {
+	const key = (p: FindResults['projects'][number]) => `${p.name.trim().toLowerCase()}\u0000${p.company.trim().toLowerCase()}`;
+	const seen = new Map<string, number>();
+	for (const p of r.projects) seen.set(key(p), (seen.get(key(p)) ?? 0) + 1);
+	return r.projects.filter((p) => (seen.get(key(p)) ?? 0) > 1).map((p) => p.id);
+}
+
+/** The answer with those projects named as the Projects list names them: "Alpha (started Mon 23 Nov)".
+ *  `started`: each one's first day, by id (one it lacks keeps its name). */
+export function withStarted(r: FindResults, started: Record<string, string>, today?: string): FindResults {
+	return { ...r, projects: r.projects.map((p) => (started[p.id] ? { ...p, name: `${p.name.trim()} (started ${rowDay(started[p.id], today)})` } : p)) };
 }
 
 /** Where a row opens. A company, prospect or client, opens on its own page; a studio person

@@ -101,9 +101,16 @@ test('the company page has no Name field, renames from its menu, and "Add websit
 	const add = page.getByRole('button', { name: /Add website|change Website/ }).first();
 	await expect(add).toBeVisible();
 	if ((await add.innerText()).trim() === 'Add website') {
-		// An empty detail is a quiet field with a "+" in front of its prompt (the underline was dropped
-		// with the redesign), and the box shows it can be written in.
-		expect(await add.locator('span').evaluate((e) => getComputedStyle(e, '::before').content)).toContain('+');
+		// An empty detail is a quiet field with a plus in front of its prompt (the underline was dropped
+		// with the redesign), and the box shows it can be written in. The plus is the kit's icon drawn
+		// as a mask, not a typed "+" (UI audit 24 Dec, no. 20; round 3, 9.2).
+		const plus = await add.locator('span').evaluate((e) => {
+			const s = getComputedStyle(e, '::before');
+			return { content: s.content, mask: s.maskImage || s.webkitMaskImage, width: s.width };
+		});
+		expect(plus.content, 'a drawn plus, no typed character').toBe('""');
+		expect(plus.mask).toMatch(/^url\(/);
+		expect(plus.width).not.toBe('0px');
 	}
 	await page.getByRole('button', { name: `More for ${title}`, exact: true }).click();
 	await page.getByRole('menuitem', { name: 'Rename company…' }).click();
@@ -165,14 +172,12 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	// The details are edited in place in the Edit dialog (the brief's "Edit").
+	// The details are plain fields in the Edit dialog (the brief's "Edit"), saved together.
 	await page.getByTestId('person-edit').click();
 	const edit = page.getByRole('dialog', { name: /^Edit / });
-	await edit.getByTestId('edit-job-title').click();
-	await page.getByLabel('Job title').fill('Head of Marketing');
-	await page.getByLabel('Job title').press('Enter');
-	await expect(edit.getByText('Head of Marketing').first()).toBeVisible();
-	await edit.getByTestId('edit-done').click();
+	await edit.getByTestId('edit-job-title').fill('Head of Marketing');
+	await edit.getByTestId('edit-job-title').press('Enter');
+	await expect(page.getByText('Details saved')).toBeVisible();
 	await expect(edit).toHaveCount(0);
 	// The page's line under the name says it.
 	await expect(page.getByTestId('page-meta')).toContainText('Head of Marketing');
@@ -299,10 +304,13 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 		await page.getByRole('button', { name: 'Remove' }).click();
 		await expect(page.getByText('Number removed')).toBeVisible();
 	}
-	// The time zone is corrected in place (in the Edit dialog).
+	// The time zone is corrected in the Edit dialog, saved with Save details.
 	await page.getByTestId('person-edit').click();
 	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
-	await expect(page.getByText('Time zone set to Europe/London')).toBeVisible();
+	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
+	await page.getByTestId('edit-save').click();
+	await expect(page.getByText('Details saved')).toBeVisible();
+	await page.getByTestId('person-edit').click();
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
 });
 

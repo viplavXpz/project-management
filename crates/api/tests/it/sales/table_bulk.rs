@@ -170,16 +170,6 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
             "follow_up_date_required",
         ),
         (
-            json!({ "kind": "status", "code": "MS" }),
-            json!({ "code": "MS" }),
-            "meeting_time_required",
-        ),
-        (
-            json!({ "kind": "status", "code": "CO" }),
-            json!({ "code": "CO" }),
-            "onboard_instead",
-        ),
-        (
             json!({ "kind": "status", "code": "GONE" }),
             json!({ "code": "GONE" }),
             "status_gone",
@@ -201,6 +191,36 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
         assert_eq!(st1, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(b1["code"], code);
     }
+    // MS, DC and CO are set one lead at a time, never in bulk (sdr #36, 23 Dec); the single change
+    // keeps its own rules.
+    for (code, single) in [
+        ("MS", "meeting_time_required"),
+        ("DC", ""),
+        ("CO", "onboard_instead"),
+    ] {
+        let (st, b) = bulk(
+            &h,
+            w.rep_a,
+            json!({ "ids": [a1, a2], "change": { "kind": "status", "code": code } }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{code}: {b}");
+        assert_eq!(b["code"], "one_by_one", "{b}");
+        assert!(b["message"].is_string(), "{b}");
+        if !single.is_empty() {
+            let (st1, b1) = send(
+                &h,
+                w.rep_a,
+                Method::POST,
+                &format!("/api/sales/people/{a1}/status"),
+                Some(json!({ "code": code })),
+            )
+            .await;
+            assert_eq!(st1, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(b1["code"], single);
+        }
+    }
+    assert_eq!(snap(&h, a1).await.status, "UNKNOWN");
     // D3 (owner, 15 Dec): leaving a meeting for a closed status needs no reason any more: the
     // closed status is the reason, recorded for the one at the meeting. A reason that is given
     // is kept.
@@ -244,12 +264,12 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn discovery_call_done_still_hands_the_company_over(pool: PgPool) {
+async fn discovery_call_done_is_never_set_in_bulk_so_nothing_floods_the_closer(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let closer = fx::sales_user(
         &h.studio,
-        "Devyani Closer",
-        "devyani@xperie.nz",
+        "Meera Closer",
+        "closer@xperienz.example",
         h.roles.sales_rep,
     )
     .await
@@ -278,16 +298,24 @@ async fn discovery_call_done_still_hands_the_company_over(pool: PgPool) {
         json!({ "ids": [p], "change": { "kind": "status", "code": "DC" } }),
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["code"], "one_by_one", "{b}");
     let jobs: i64 =
         sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'lead.to_closer'")
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(
-        jobs, 1,
-        "the hand-over is asked for, as by the single change"
-    );
+    assert_eq!(jobs, 0, "nothing goes to the closer (sdr #36)");
+    // One lead at a time it still goes to the closer.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "DC" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
     run_jobs(&h).await;
     assert_eq!(snap(&h, p).await.owner_id, Some(closer.as_uuid()));
 }
@@ -743,8 +771,8 @@ async fn undo_is_refused_once_the_closer_job_has_moved_the_lead_and_after_an_own
     let (h, w) = setup(pool).await;
     let closer = fx::sales_user(
         &h.studio,
-        "Devyani Closer",
-        "devyani@xperie.nz",
+        "Meera Closer",
+        "closer@xperienz.example",
         h.roles.sales_rep,
     )
     .await
@@ -764,11 +792,21 @@ async fn undo_is_refused_once_the_closer_job_has_moved_the_lead_and_after_an_own
     let (_, b) = bulk(
         &h,
         w.rep_a,
-        json!({ "ids": [p], "change": { "kind": "status", "code": "DC" } }),
+        json!({ "ids": [p], "change": { "kind": "status", "code": "NI" } }),
     )
     .await;
     let id = b["undo_id"].as_str().unwrap().to_string();
     h.clock.set(h.clock.now() + Duration::minutes(1));
+    // DC is set one lead at a time (sdr #36): the closer then takes the lead.
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "DC" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
     run_jobs(&h).await;
     assert_eq!(snap(&h, p).await.owner_id, Some(closer.as_uuid()));
     // The person is now the closer's: the rep cannot undo (not theirs to see), nothing restored.
@@ -812,4 +850,376 @@ async fn undo_is_refused_once_the_closer_job_has_moved_the_lead_and_after_an_own
         "{r}"
     );
     assert_eq!(snap(&h, q).await.owner_id, None, "nothing was put back");
+}
+
+/// (tries, next try, follow-up date)
+async fn retry_and_date(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (
+    i32,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::NaiveDate>,
+) {
+    sqlx::query_as("select tries, next_try_at, follow_up_on from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 2, 2.10 (tc #4): Undo of a bulk next action puts back the retry the new date cancelled;
+/// an Undo saved before 0141 (no retry kept) leaves the retry as it is.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_bulk_next_action_puts_the_retry_back(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let retrying = "tries = 2, next_try_at = '2026-12-03 10:30+05:30', \
+                    last_try_at = '2026-12-01 10:30+05:30', follow_up_on = '2026-12-02'";
+    let at: chrono::DateTime<chrono::Utc> = "2026-12-03T05:00:00Z".parse().unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 2);
+    let one = person_with(&h, &w, Some(w.rep_a), "Retry One", "NR", retrying).await;
+    let two = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Retry Two",
+        "NR",
+        "tries = 2, next_try_at = '2026-12-03 10:30+05:30', last_try_at = '2026-12-01 10:30+05:30'",
+    )
+    .await;
+    let change = |p: SalesPersonId| json!({ "ids": [p], "change": { "kind": "follow_up", "follow_up_on": "2026-12-20" } });
+
+    // The new date cancels the retry and keeps the count (B1); Undo puts all three back.
+    let (st, b) = bulk(&h, w.rep_a, change(one)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        retry_and_date(&h, one).await,
+        (2, None, chrono::NaiveDate::from_ymd_opt(2026, 12, 20))
+    );
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(retry_and_date(&h, one).await, (2, Some(at), day));
+
+    // Saved before 0141: no retry in what Undo keeps. The empty date comes back; the retry the
+    // lead has now (a new one since) is left as it is.
+    let (st, b) = bulk(&h, w.rep_a, change(two)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "update app.sales_bulk_edits set rows = jsonb_set(rows, '{people}', \
+           (select jsonb_agg(e #- '{follow_up,retry}') from jsonb_array_elements(rows -> 'people') e)) \
+         where id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let later: chrono::DateTime<chrono::Utc> = "2026-12-04T05:00:00Z".parse().unwrap();
+    sqlx::query("update app.sales_people set tries = 3, next_try_at = $2 where id = $1")
+        .bind(two.as_uuid())
+        .bind(later)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(retry_and_date(&h, two).await, (3, Some(later), None));
+}
+
+/// (owner, tries, parked, moved on by the rule, next try, follow-up date)
+type Retry = (
+    Option<Uuid>,
+    i32,
+    bool,
+    bool,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::NaiveDate>,
+);
+
+async fn retry_of(h: &Harness, p: SalesPersonId) -> Retry {
+    sqlx::query_as(
+        "select owner_id, tries, parked_at is not null, reshuffled_at is not null, next_try_at, \
+           follow_up_on from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+const PARKED: &str = "tries = 5, parked_at = '2026-11-30 10:00+05:30', \
+                      reshuffled_at = '2026-11-25 10:00+05:30', \
+                      last_try_at = '2026-11-30 10:00+05:30'";
+
+/// Round 4 (data #4): a bulk next action unparks a parked lead; its Undo parks it again, as it
+/// was, instead of leaving it on no list at all.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_bulk_next_action_parks_a_parked_lead_again(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Parked One", "NR", PARKED).await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p], "change": { "kind": "follow_up", "follow_up_on": "2026-12-20" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let r = retry_of(&h, p).await;
+    assert_eq!(
+        (r.2, r.5),
+        (false, chrono::NaiveDate::from_ymd_opt(2026, 12, 20))
+    );
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        retry_of(&h, p).await,
+        (Some(w.rep_a.as_uuid()), 5, true, true, None, None)
+    );
+}
+
+/// Round 4 (sdr #4): the bulk Rep change starts a parked lead again with its new rep (no tries,
+/// not parked, due from her next working morning); Undo puts it back parked with its old rep.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_rep_change_brings_a_parked_lead_back_and_undo_parks_it_again(pool: PgPool) {
+    use super::retry::ist;
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Parked One", "NR", PARKED).await;
+    // Tuesday 1 Dec (the harness clock): Rina's next working day is Wednesday.
+    let (st, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        retry_of(&h, p).await,
+        (
+            Some(w.rep_b.as_uuid()),
+            0,
+            false,
+            false,
+            Some(ist((2026, 12, 2), 0, 0)),
+            None
+        )
+    );
+    h.clock.set(h.clock.now() + Duration::minutes(1));
+    let (st, r) = undo(&h, w.lead, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        retry_of(&h, p).await,
+        (Some(w.rep_a.as_uuid()), 5, true, true, None, None)
+    );
+}
+
+/// Round 6, 1.2 (sdr #2): the bulk Rep change to Unassigned leaves a parked lead in Parked, as it
+/// was: no rep's Today and no top-up would take it, so it must stay where the manager sees it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_change_to_unassigned_keeps_a_parked_lead_parked(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(&h, &w, Some(w.rep_a), "Parked One", "NR", PARKED).await;
+    let (st, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p], "change": { "kind": "owner", "user_id": null } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(retry_of(&h, p).await, (None, 5, true, true, None, None));
+}
+
+/// Round 4 (data #6): a bulk status Undo never parks a qualified lead again, even when the lead
+/// was parked before the change (as the old rule left it before 0144).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_bulk_status_never_parks_a_qualified_lead(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Old Call Back",
+        "CB",
+        "follow_up_on = '2026-12-04', tries = 5, parked_at = '2026-11-30 10:00+05:30', \
+         next_try_at = '2026-12-02 10:00+05:30'",
+    )
+    .await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p], "change": { "kind": "status", "code": "FOK" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(snap(&h, p).await.status, "CB");
+    let r = retry_of(&h, p).await;
+    assert_eq!((r.2, r.4), (false, None), "{r:?}");
+}
+
+/// Round 5, 1.2 (data #2): a bulk status Undo puts the lead back at the lane its status has now,
+/// not the saved one. A lead saved at Not contactable while it was open (before 0144) comes back
+/// closed, with no retry and no next action; and with no tries (round 6, 1.3).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_bulk_status_puts_an_old_open_not_contactable_back_closed(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Old Not Contactable",
+        "NC",
+        "lane = 'working', tries = 2, next_try_at = '2026-12-03 10:30+05:30', \
+         last_try_at = '2026-12-01 10:30+05:30', follow_up_on = '2026-12-04', \
+         follow_up_action = 'call'",
+    )
+    .await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p], "change": { "kind": "status", "code": "FOK" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let s = snap(&h, p).await;
+    assert_eq!(
+        (s.status.as_str(), s.lane.as_str(), s.follow_up_on),
+        ("NC", "closed", None)
+    );
+    let r = retry_of(&h, p).await;
+    assert_eq!((r.1, r.2, r.4), (0, false, None), "{r:?}");
+    let action: Option<String> =
+        sqlx::query_scalar("select follow_up_action from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(action, None);
+}
+
+/// Round 5, 1.7 (sdr #7): Undo of a bulk "Set next action" that cleared the date brings back the
+/// action and what was waited for with it; an Undo saved before round 5 leaves them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_of_a_cleared_next_action_brings_back_the_action_and_what_was_waited_for(
+    pool: PgPool,
+) {
+    let (h, w) = setup(pool).await;
+    let set = "follow_up_on = '2026-12-04', follow_up_time = '15:30', \
+               follow_up_action = 'whatsapp', waiting_for = 'A reply to my email'";
+    let one = person_with(&h, &w, Some(w.rep_a), "Kdm One", "FOK", set).await;
+    let two = person_with(&h, &w, Some(w.rep_a), "Kdm Two", "FOK", set).await;
+    let clear = |p: SalesPersonId| {
+        json!({ "ids": [p], "change": { "kind": "follow_up", "follow_up_on": null,
+                                        "follow_up_time": null } })
+    };
+    let next =
+        async |p: SalesPersonId| -> (Option<chrono::NaiveDate>, Option<String>, Option<String>) {
+            sqlx::query_as(
+                "select follow_up_on, follow_up_action, waiting_for from app.sales_people \
+             where id = $1",
+            )
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+        };
+    let (st, b) = bulk(&h, w.rep_a, clear(one)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(next(one).await, (None, None, None), "cleared with the date");
+    let (st, r) = undo(&h, w.rep_a, b["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        next(one).await,
+        (
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 4),
+            Some("whatsapp".into()),
+            Some("A reply to my email".into())
+        )
+    );
+
+    // Saved before round 5: no action in what Undo keeps. The date comes back alone.
+    let (st, b) = bulk(&h, w.rep_a, clear(two)).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    sqlx::query(
+        "update app.sales_bulk_edits set rows = jsonb_set(rows, '{people}', \
+           (select jsonb_agg(e #- '{follow_up,action}' #- '{follow_up,waiting_for}') \
+            from jsonb_array_elements(rows -> 'people') e)) \
+         where id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        next(two).await,
+        (chrono::NaiveDate::from_ymd_opt(2026, 12, 4), None, None)
+    );
+}
+
+/// Round 7, 2.7 (reg suspicion 2): Undo of a bulk Rep change and of a bulk next action never puts
+/// tries back on, nor parks, a lead closed since by a change that left it otherwise as it was (as
+/// 0144's close of Not contactable did: nobody changed the lead, so Undo is not refused). SA11
+/// stays clean.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_puts_no_tries_back_on_a_lead_closed_since(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let moved = person_with(&h, &w, Some(w.rep_a), "Parked Then Closed", "NR", PARKED).await;
+    let dated = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Retry Then Closed",
+        "NR",
+        "tries = 2, next_try_at = '2026-12-03 10:30+05:30', \
+         last_try_at = '2026-12-01 10:30+05:30', follow_up_on = '2026-12-02'",
+    )
+    .await;
+    let (st, own) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [moved], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{own}");
+    let (st, next) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [dated], "change": { "kind": "follow_up", "follow_up_on": "2026-12-20" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{next}");
+    sqlx::query(
+        "update app.sales_people set status = 'NI', lane = 'closed', tries = 0, \
+           next_try_at = null, parked_at = null where id = any($1)",
+    )
+    .bind(vec![moved.as_uuid(), dated.as_uuid()])
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    h.clock.set(h.clock.now() + Duration::minutes(1));
+    let (st, r) = undo(&h, w.lead, own["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = undo(&h, w.rep_a, next["undo_id"].as_str().unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let r = retry_of(&h, moved).await;
+    assert_eq!(
+        (r.0, r.1, r.2, r.4),
+        (Some(w.rep_a.as_uuid()), 0, false, None),
+        "back with its rep, closed: no tries, not parked"
+    );
+    let r = retry_of(&h, dated).await;
+    assert_eq!((r.1, r.2, r.4), (0, false, None), "{r:?}");
+    let left: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_people where lane = 'closed' \
+           and (tries <> 0 or parked_at is not null)",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "SA11");
 }

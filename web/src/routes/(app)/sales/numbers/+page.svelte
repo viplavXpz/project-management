@@ -56,9 +56,10 @@
 	}
 </script>
 
-<svelte:head><title>Numbers · Sales</title></svelte:head>
+<!-- A rep's sidebar says "My numbers": the title says the same (UI audit 23 Dec). -->
+<svelte:head><title>{team ? 'Numbers' : 'My numbers'} · Sales</title></svelte:head>
 
-<PageHeader title="Numbers" meta={team ? 'Calls, pick-ups and meetings for the days you choose.' : 'Your calls, pick-ups and meetings.'} />
+<PageHeader title={team ? 'Numbers' : 'My numbers'} meta={team ? 'Calls, pick-ups and meetings for the days you choose.' : 'Your calls, pick-ups and meetings.'} />
 
 {#if team}
 	<div class="who">

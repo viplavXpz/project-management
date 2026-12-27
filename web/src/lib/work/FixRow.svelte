@@ -91,9 +91,9 @@
 		outline: 2px solid var(--focus);
 		scroll-margin-top: 5rem;
 	}
-	/* A readable frame: the snapshot at 16:9 over the whole column, not a 80 px chip. */
-	.thumb :global(.thumb),
-	.thumb :global([data-testid='board-thumb']) {
+	/* A readable frame: the snapshot at 16:9 over the whole column, not a 80 px chip. Without one the
+	   small "No preview" tile stays small (UI audit 23 Dec, 33). */
+	.thumb :global([data-testid='board-thumb']:not([data-empty])) {
 		display: block;
 		width: 100%;
 		height: auto;

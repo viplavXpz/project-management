@@ -232,3 +232,127 @@ async fn s1_allows_a_studio_users_own_audit_entries_but_still_catches_others(poo
         "{v:?}"
     );
 }
+
+/// Round 4 (tc #5, data #8): every project-member and sales check catches what it is for. A
+/// clean studio with a sales team, a client project and leads has no violation; then one of
+/// each of P5, P6 and SA1–SA8 is planted, and each code is reported. An unconfirmed reservation
+/// is no SA4 (the design keeps it on purpose).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn each_member_and_sales_check_catches_its_own_violation(pool: PgPool) {
+    use db::sales::testing as fx;
+    use domain::sales::ids::SalesPersonId;
+
+    let db = TestDb::new(pool).await.unwrap();
+    let (s, roles) = studio_with_roles(&db).await;
+    let mut c = db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&s, &mut c, roles).await.unwrap();
+    let company = s.client_company("Lumen").await.unwrap();
+    let project = s.project(company, "LUM-1", "Lobby").await.unwrap();
+    let ana = s.client(company, "Ana", "ana@lumen.test").await.unwrap();
+    s.member(
+        project,
+        ana,
+        Some(roles.client_lead),
+        db::testing::MemberStatus::Active,
+    )
+    .await
+    .unwrap();
+    let lead = async |c: &mut sqlx::PgConnection, name: &str, status: &str, phone: &str| {
+        fx::person_alone(c, w.studio, Some(w.rep_a), name, status, Some(phone))
+            .await
+            .unwrap()
+    };
+    let parked = lead(&mut c, "Parked Call Back", "CB", "+919800000001").await;
+    let retrying = lead(&mut c, "Call Back With Retry", "CB", "+919800000002").await;
+    let closed = lead(&mut c, "Closed Parked", "NI", "+919800000003").await;
+    let met = lead(&mut c, "Meeting Lead", "MS", "+919800000004").await;
+    let twice = lead(&mut c, "Two Meetings", "MS", "+919800000005").await;
+    let drift = lead(&mut c, "Link No Confirm", "MS", "+919800000006").await;
+    let reserved = lead(&mut c, "Only Reserved", "MS", "+919800000007").await;
+    let called = lead(&mut c, "Called", "NR", "+919800000008").await;
+    let now = chrono::Utc::now();
+    let answered = fx::call(&mut c, called, w.rep_a, "answered", now)
+        .await
+        .unwrap();
+    let missed = fx::call(&mut c, called, w.rep_a, "no_answer", now)
+        .await
+        .unwrap();
+    drop(c);
+    // A reservation Google never confirmed, made an hour ago: kept on purpose, no violation.
+    let meeting = async |p: SalesPersonId, confirmed: bool, link: Option<&str>| {
+        sqlx::query(
+            "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, \
+               meet_url, state, created_at, confirmed_at) \
+             values ($1, $2, $3, now() + interval '1 day', 30, $4, 'booked', \
+                     now() - interval '1 hour', case when $5 then now() - interval '1 hour' end)",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(p.as_uuid())
+        .bind(w.rep_a.as_uuid())
+        .bind(link)
+        .bind(confirmed)
+        .execute(&db.admin)
+        .await
+        .unwrap();
+    };
+    meeting(reserved, false, None).await;
+    assert_eq!(
+        db.invariant_violations().await.unwrap(),
+        Vec::<String>::new()
+    );
+
+    // P5: a client member with no client role; P6: a studio member with one.
+    let bo = s.client(company, "Bo", "bo@lumen.test").await.unwrap();
+    s.member(project, bo, None, db::testing::MemberStatus::Active)
+        .await
+        .unwrap();
+    s.member(
+        project,
+        w.artist,
+        Some(roles.client_lead),
+        db::testing::MemberStatus::Active,
+    )
+    .await
+    .unwrap();
+    let set = async |p: SalesPersonId, sql: &str| {
+        sqlx::query(&format!("update app.sales_people set {sql} where id = $1"))
+            .bind(p.as_uuid())
+            .execute(&db.admin)
+            .await
+            .unwrap();
+    };
+    // SA1–SA3.
+    set(parked, "tries = 5, parked_at = now()").await;
+    set(retrying, "next_try_at = now() + interval '1 day'").await;
+    set(closed, "parked_at = now()").await;
+    // SA4: a confirmed booking with no "Meeting booked" entry; SA6: two booked ahead; SA7: a
+    // Meet link on a booking never confirmed.
+    meeting(met, true, Some("https://meet.example/abc")).await;
+    for _ in 0..2 {
+        meeting(twice, false, None).await;
+    }
+    meeting(drift, false, Some("https://meet.example/def")).await;
+    // SA5: an answered call not counted; SA8: a portal call not counted.
+    for call in [answered, missed] {
+        sqlx::query("update app.sales_calls set counted = false where id = $1")
+            .bind(call.as_uuid())
+            .execute(&db.admin)
+            .await
+            .unwrap();
+    }
+    let v = db.invariant_violations().await.unwrap();
+    for code in [
+        "P5 client member with no client role",
+        "P6 studio member holding a client role",
+        "SA1 parked lead at a status that counts no tries",
+        "SA2 qualified lead with a retry date",
+        "SA3 closed lead still parked or with a retry",
+        "SA4 booked meeting ahead with no Meeting booked entry",
+        "SA5 answered call not counted",
+        "SA6 more than one booked meeting ahead",
+        "SA7 meeting with a Meet link that was never confirmed",
+        "SA8 portal call not counted",
+    ] {
+        assert!(v.iter().any(|l| l.starts_with(code)), "{code}: {v:?}");
+    }
+}

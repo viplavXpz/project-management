@@ -196,12 +196,13 @@
 						<button
 							type="button"
 							class="btn"
-							aria-disabled={mutator.busy ? 'true' : undefined}
+							aria-disabled={mutator.busy || !to || picked.length === 0 ? 'true' : undefined}
 							onclick={() => (picked.length === 0 ? (message = 'Tick the comments, or give all of one item above.') : void give(picked, to))}
 							>Give {picked.length || ''} to {to ? nameOf(to) : '…'}</button
 						>
 					{:else if free.length > 0}
-						<button type="button" class="btn" data-testid="give-all" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => give(free.map((c) => c.id), to)}
+						<!-- Looks inactive until someone is chosen (UI audit 23 Dec, 65); pressed, it says what is missing. -->
+						<button type="button" class="btn" data-testid="give-all" aria-disabled={mutator.busy || !to ? 'true' : undefined} onclick={() => give(free.map((c) => c.id), to)}
 							>{giveAllLabel}</button
 						>
 					{/if}

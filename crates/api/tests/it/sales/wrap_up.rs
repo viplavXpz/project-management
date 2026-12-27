@@ -132,10 +132,11 @@ async fn no_answer_on_a_person_at_cb_keeps_cb(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert_eq!(r["tries"], 1);
+    // A lead someone qualified counts no tries (sdr #1, 23 Dec): the call is on record.
+    assert_eq!(r["tries"], 0);
     assert_eq!(
         state(&h, p).await,
-        ("CB".into(), 1, Some("2026-12-04".into()), 1, 1)
+        ("CB".into(), 0, Some("2026-12-04".into()), 1, 1)
     );
     let summary: String =
         sqlx::query_scalar("select summary from app.sales_timeline where person_id = $1")
@@ -143,7 +144,7 @@ async fn no_answer_on_a_person_at_cb_keeps_cb(pool: PgPool) {
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(summary, "Call back. No answer, attempt 1.");
+    assert_eq!(summary, "Call back. No answer.");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -550,11 +551,20 @@ async fn two_phone_calls_with_new_keys_are_both_saved(pool: PgPool) {
         .await;
         assert_eq!(st, StatusCode::OK);
     }
-    assert_eq!(state(&h, p).await, ("NR".into(), 2, None, 2, 2));
+    // Both calls are saved; the second miss in the same half-day is not a second try (D11).
+    assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 2, 2));
+    let counted: Vec<bool> = sqlx::query_scalar(
+        "select counted from app.sales_calls where person_id = $1 order by started_at, id",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(counted.iter().filter(|c| **c).count(), 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn call_back_on_a_date_from_the_no_answer_form_sets_cb(pool: PgPool) {
+async fn call_back_on_a_date_from_the_no_answer_form_keeps_an_untouched_lead_at_nr(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_of(
         &h,
@@ -574,10 +584,37 @@ async fn call_back_on_a_date_from_the_no_answer_form_sets_cb(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    let (status, _, follow, entries, _) = state(&h, p).await;
+    // Nobody has reached the lead: it stays at No response with the day, and the try counts (B9,
+    // the owner, 25 Dec).
+    let (status, tries, follow, entries, _) = state(&h, p).await;
     assert_eq!(
-        (status.as_str(), follow.as_deref(), entries),
-        ("CB", Some("2026-12-03"), 1)
+        (status.as_str(), tries, follow.as_deref(), entries),
+        ("NR", 1, Some("2026-12-03"), 1)
+    );
+    // A lead someone has reached keeps its status and gets only the day to call again (round 4,
+    // 1.2: a miss never changes a qualified lead's status).
+    let reached = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Kestrel",
+        "Meera Pillai",
+        "DC",
+        "+919876501288",
+    )
+    .await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        reached,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (status, tries, follow, _, _) = state(&h, reached).await;
+    assert_eq!(
+        (status.as_str(), tries, follow.as_deref()),
+        ("DC", 0, Some("2026-12-03"))
     );
     // Without the date nothing is saved.
     let q = person_of(
@@ -861,11 +898,11 @@ async fn a_no_answer_status_set_by_hand_is_a_call_and_a_try(pool: PgPool) {
         "the next try moved on: {next_after_two:?}"
     );
 
-    // The tries go on across NR and NC, and the fifth parks and asks for a move.
-    for (n, code) in [(3, "NC"), (4, "NC"), (5, "NR")] {
+    // The tries go on, and the fifth parks and asks for a move.
+    for n in 3..=5 {
         h.clock.set(h.clock.now() + chrono::Duration::days(2));
-        by_hand(&h, w.rep_a, p, json!({ "code": code })).await;
-        assert_eq!(retry(&h, p).await, (n, n < 5, n == 5), "{code}");
+        by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+        assert_eq!(retry(&h, p).await, (n, n < 5, n == 5), "try {n}");
     }
     assert_eq!(call_rows(&h, p).await.len(), 5);
     let (jobs, handed_on): (i64, bool) = sqlx::query_as(
@@ -918,7 +955,7 @@ async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
     .await;
     assert_eq!(st, StatusCode::OK);
     h.clock.set(h.clock.now() + chrono::Duration::minutes(10));
-    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
     assert_eq!(retry(&h, p).await, (1, true, false));
     assert_eq!(call_rows(&h, p).await.len(), 1);
     // Said to be unanswered after an answered one: no second call, but it still comes back.
@@ -930,14 +967,97 @@ async fn a_status_set_after_a_portal_call_adds_no_second_call(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    // Said to be unanswered after an answered one, on the lead now qualified: no second call, and
+    // the status stays (sdr #1, round 3).
     by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
-    assert_eq!(retry(&h, p).await, (1, true, false));
+    assert_eq!(retry(&h, p).await, (0, false, false));
     assert_eq!(call_rows(&h, p).await.len(), 2);
-    // Half an hour on it is another call.
+    assert_eq!(state(&h, p).await.0, "DC");
+    // Half an hour on it is another call, unanswered, and still no try on a qualified lead.
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(call_rows(&h, p).await.len(), 3);
+    assert_eq!(state(&h, p).await.0, "DC");
+    // Not contactable is closed (the owner's rule): set by hand on the qualified lead an hour on,
+    // it is that call, and it closes the lead with no try and no retry (round 5, 1.4).
     h.clock.set(h.clock.now() + chrono::Duration::minutes(31));
     by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
-    assert_eq!(retry(&h, p).await, (2, true, false));
-    assert_eq!(call_rows(&h, p).await.len(), 3);
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(call_rows(&h, p).await.len(), 4);
+    assert_eq!(state(&h, p).await.0, "NC");
+    assert_eq!(lane_of(&h, p).await, "closed");
+}
+
+async fn lane_of(h: &Harness, p: SalesPersonId) -> String {
+    sqlx::query_scalar("select lane from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Round 5, 1.1 and 1.4 (tc #1, tc S1, data #1): Not contactable is closed. Set by hand on a lead
+/// with a retry it closes the lead, with no retry left; a later plain miss on it, or one through
+/// the wrap-up, counts no try and plans no retry or park; the form's own "No answer" on it keeps
+/// it closed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn not_contactable_by_hand_closes_the_lead_with_no_retry(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "UNKNOWN").await;
+    // A miss: NR with a retry by the rule.
+    by_hand(&h, w.rep_a, p, json!({ "code": "NR" })).await;
+    assert_eq!(retry(&h, p).await, (1, true, false));
+    // The next day the rep rings again and picks Not contactable: closed, no retry.
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    by_hand(&h, w.rep_a, p, json!({ "code": "NC" })).await;
+    assert_eq!(state(&h, p).await.0, "NC");
+    assert_eq!(lane_of(&h, p).await, "closed");
+    assert_eq!(
+        retry(&h, p).await,
+        (0, false, false),
+        "closed: nothing to try"
+    );
+    assert_eq!(call_rows(&h, p).await.len(), 2);
+    // A plain miss on the closed lead a day later: on record, no try, no retry, not parked.
+    for _ in 0..5 {
+        h.clock.set(h.clock.now() + chrono::Duration::days(1));
+        let (st, b) = wrap(
+            &h,
+            w.rep_a,
+            p,
+            json!({ "source": "phone", "connected": false }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        assert_eq!(
+            (
+                b["tries"].clone(),
+                b["parked"].clone(),
+                b["moving_on"].clone()
+            ),
+            (json!(0), json!(false), json!(false)),
+            "{b}"
+        );
+    }
+    assert_eq!(retry(&h, p).await, (0, false, false));
+    assert_eq!(state(&h, p).await.0, "NC");
+    assert_eq!(lane_of(&h, p).await, "closed");
+    assert_eq!(call_rows(&h, p).await.len(), 7);
+    let jobs: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'day.reshuffle'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(jobs, 0, "no move asked for a closed lead");
+    // Through the portal's own record (Exotel): the same.
+    let (studio, now) = (w.studio, h.clock.now());
+    let out = db::tx::with_user(&h.db.app, w.rep_a, async |c| {
+        db::sales::day::record_attempt(c, studio, p, false, now).await
+    })
+    .await
+    .unwrap();
+    assert_eq!((out.tries, out.next_try_at, out.parked), (0, None, false));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1035,4 +1155,386 @@ async fn a_refused_outcome_by_hand_leaves_no_call_behind(pool: PgPool) {
     }
     assert_eq!(call_rows(&h, p).await.len(), 0);
     assert_eq!(retry(&h, p).await, (0, false, false));
+}
+
+// ---- Audit 23 Dec: a lead who replied and was then called stayed stuck under Replied ----
+
+/// Raise `p`'s WhatsApp and email flags, `wa` and `mail` minutes before now.
+async fn replied(h: &Harness, p: SalesPersonId, wa: i64, mail: i64) {
+    let now = h.clock.now();
+    sqlx::query(
+        "update app.sales_people set needs_whatsapp_at = $2, needs_whatsapp_last_at = $2, \
+           needs_email_at = $3, needs_email_last_at = $3, needs_preview = 'Call me' where id = $1",
+    )
+    .bind(p.as_uuid())
+    .bind(now - chrono::Duration::minutes(wa))
+    .bind(now - chrono::Duration::minutes(mail))
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
+/// (WhatsApp flag set, email flag set)
+async fn flags(h: &Harness, p: SalesPersonId) -> (bool, bool) {
+    sqlx::query_as(
+        "select needs_whatsapp_at is not null, needs_email_at is not null \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_connected_call_answers_the_reply_and_a_missed_one_does_not(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    replied(&h, p, 60, 30).await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(flags(&h, p).await, (true, true), "no answer: still waiting");
+    h.clock.set(h.clock.now() + chrono::Duration::minutes(40));
+    let tomorrow = (h.clock.now() + chrono::Duration::days(1))
+        .date_naive()
+        .to_string();
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": true,
+                "status": { "code": "CB", "follow_up_on": tomorrow } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(flags(&h, p).await, (false, false));
+    let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+    let replied = today["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "replied")
+        .unwrap();
+    assert_eq!(replied["total"], 0, "{today}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_that_came_during_the_call_still_waits(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    // The portal call began 5 minutes ago; the email came before it, the WhatsApp during it.
+    let started = h.clock.now() - chrono::Duration::minutes(5);
+    let call = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(&mut c, p, w.rep_a, "answered", started)
+            .await
+            .unwrap()
+    };
+    replied(&h, p, 2, 30).await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "call_id": call, "source": "browser", "connected": true,
+                "status": { "code": "FP", "follow_up_on": "2027-03-01" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(flags(&h, p).await, (true, false));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_answered_status_set_by_hand_answers_the_reply(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // Through the call it makes up ("Call from my phone").
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    replied(&h, p, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "FP", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(flags(&h, p).await, (false, false));
+    // Just after a call already on record: a plain status change, which answers it too.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Second Co")
+        .await
+        .unwrap();
+    let q = fx::person(&mut c, co, "Bina Shah", "CB", Some("+919876501299"))
+        .await
+        .unwrap();
+    fx::call(
+        &mut c,
+        q,
+        w.rep_a,
+        "answered",
+        h.clock.now() - chrono::Duration::minutes(3),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    replied(&h, q, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "code": "FP", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(flags(&h, q).await, (false, false));
+    // A no-answer status leaves the reply waiting.
+    let r = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Third Co")
+            .await
+            .unwrap();
+        fx::person(&mut c, co, "Chitra Iyer", "CB", Some("+919876501288"))
+            .await
+            .unwrap()
+    };
+    replied(&h, r, 60, 30).await;
+    by_hand(&h, w.rep_a, r, json!({ "code": "NR" })).await;
+    assert_eq!(flags(&h, r).await, (true, true));
+}
+
+/// Round 2, 2.3 (tc #6, sdr #10): a status set by hand clears only the replies that came before a
+/// call on record; with no call (a new date), nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_by_hand_leaves_a_reply_that_came_after_the_call_or_with_no_call(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // A call 3 minutes ago, a WhatsApp 1 minute ago, an email before the call.
+    let p = lead_of_rep_a(&h, &w, "CB").await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(
+        &mut c,
+        p,
+        w.rep_a,
+        "answered",
+        h.clock.now() - chrono::Duration::minutes(3),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    replied(&h, p, 1, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "code": "FP", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(
+        flags(&h, p).await,
+        (true, false),
+        "the WhatsApp still waits"
+    );
+    // CB again with a new day and no call at all: the reply waits.
+    let q = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Second Co",
+        "Bina Shah",
+        "CB",
+        "+919876501299",
+    )
+    .await;
+    sqlx::query("update app.sales_people set follow_up_on = '2027-02-01' where id = $1")
+        .bind(q.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    replied(&h, q, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "code": "CB", "follow_up_on": "2027-03-01" }),
+    )
+    .await;
+    assert_eq!(flags(&h, q).await, (true, true));
+    let calls: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_calls where person_id = $1")
+            .bind(q.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(calls, 0, "a new date is no call");
+}
+
+/// Round 4, 1.3 (sdr #5, data #9, tc #1, reg #5): an answered outcome that keeps the status, saved
+/// with Log outcome, is the rep's call from their phone: it counts as a call and answers the reply
+/// (B11, B12, D11). The table's cell (no `log_outcome`) is neither.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn log_outcome_keeping_the_status_is_a_call_and_answers_the_reply(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let lead = async |n: u32| -> SalesPersonId {
+        person_of(
+            &h,
+            &w,
+            w.rep_a,
+            &format!("Test Co {n}"),
+            &format!("Test Lead {n}"),
+            "MB",
+            &format!("+91987650130{n}"),
+        )
+        .await
+    };
+    let again = |log: bool| {
+        json!({ "code": "MB", "follow_up_on": "2027-01-15", "email": "lead@example.test",
+                "log_outcome": log })
+    };
+    let counted_calls = async |p: SalesPersonId| -> Vec<(String, bool)> {
+        sqlx::query_as(
+            "select result, counted from app.sales_calls where person_id = $1 order by started_at",
+        )
+        .bind(p.as_uuid())
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    // Log outcome, same status: the reply is answered and one counted call is on record.
+    let logged = lead(1).await;
+    replied(&h, logged, 60, 30).await;
+    by_hand(&h, w.rep_a, logged, again(true)).await;
+    assert_eq!(flags(&h, logged).await, (false, false));
+    assert_eq!(
+        counted_calls(logged).await,
+        vec![("answered".to_string(), true)]
+    );
+    assert_eq!(call_rows(&h, logged).await, vec![row("answered")]);
+    // The same body from the table's cell: the reply waits and no call is written.
+    let cell = lead(2).await;
+    replied(&h, cell, 60, 30).await;
+    by_hand(&h, w.rep_a, cell, again(false)).await;
+    assert_eq!(flags(&h, cell).await, (true, true));
+    assert_eq!(counted_calls(cell).await, Vec::<(String, bool)>::new());
+    // An answered call 5 minutes ago: no second call, and replies up to now are answered.
+    let on_record = lead(3).await;
+    {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(
+            &mut c,
+            on_record,
+            w.rep_a,
+            "answered",
+            h.clock.now() - chrono::Duration::minutes(5),
+        )
+        .await
+        .unwrap();
+    }
+    replied(&h, on_record, 2, 2).await;
+    by_hand(&h, w.rep_a, on_record, again(true)).await;
+    assert_eq!(flags(&h, on_record).await, (false, false));
+    assert_eq!(counted_calls(on_record).await.len(), 1, "no second call");
+    // No response with Log outcome: a miss never answers a reply.
+    let missed = lead(4).await;
+    replied(&h, missed, 60, 30).await;
+    by_hand(
+        &h,
+        w.rep_a,
+        missed,
+        json!({ "code": "NR", "log_outcome": true }),
+    )
+    .await;
+    assert_eq!(flags(&h, missed).await, (true, true));
+    assert_eq!(state(&h, missed).await.0, "MB", "a qualified lead keeps MB");
+}
+
+/// Round 6, 1.1 (sdr #1, sdr #4, reg #4, sdr #11): a miss that reopens a closed lead is judged on
+/// the lead before the call. Set to No response by hand with no call on record, a Not interested
+/// lead starts again: try 1 and the rule's retry, on its rep's Today (the tries it may still carry
+/// are not counted on). "Call back on…" after a miss on Not contactable (nobody reached it) keeps
+/// it at No response with the day and try 1, as B9 does; on Not interested it reopens as a Call
+/// back with no try counted.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_miss_that_reopens_a_closed_lead_starts_it_again(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let ni = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NI",
+        "+919876501234",
+    )
+    .await;
+    // Closed with old tries (as a relane before round 6 left them).
+    sqlx::query("update app.sales_people set tries = 3 where id = $1")
+        .bind(ni.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    by_hand(&h, w.rep_a, ni, json!({ "code": "NR" })).await;
+    assert_eq!(state(&h, ni).await.0, "NR");
+    assert_eq!(lane_of(&h, ni).await, "working");
+    assert_eq!(
+        retry(&h, ni).await,
+        (1, true, false),
+        "a fresh start: try 1 and a retry"
+    );
+    assert_eq!(call_rows(&h, ni).await, vec![row("no_answer")]);
+
+    let nc = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Kestrel",
+        "Meera Pillai",
+        "NC",
+        "+919876501288",
+    )
+    .await;
+    assert_eq!(lane_of(&h, nc).await, "closed");
+    let (st, b) = wrap(
+        &h,
+        w.rep_a,
+        nc,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (status, tries, follow, _, _) = state(&h, nc).await;
+    assert_eq!(
+        (status.as_str(), tries, follow.as_deref()),
+        ("NR", 1, Some("2026-12-03")),
+        "never reached: No response with the day"
+    );
+    assert_eq!(lane_of(&h, nc).await, "working");
+    assert_eq!(retry(&h, nc).await, (1, false, false), "the day, no retry");
+
+    let lost = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "NI",
+        "+919876501299",
+    )
+    .await;
+    let (st, b) = wrap(
+        &h,
+        w.rep_a,
+        lost,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["tries"], json!(0), "{b}");
+    let (status, tries, follow, _, _) = state(&h, lost).await;
+    assert_eq!(
+        (status.as_str(), tries, follow.as_deref()),
+        ("CB", 0, Some("2026-12-03")),
+        "reached once: a call-back, no try"
+    );
 }

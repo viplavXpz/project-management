@@ -57,10 +57,98 @@ pub fn release_at(created: DateTime<Utc>, tz: chrono_tz::Tz) -> DateTime<Utc> {
     at.with_timezone(&Utc).max(created)
 }
 
+/// Whether someone in `tz` is behind IST at `at` (the Americas, Europe, Africa): their calendar
+/// day ends after the studio's.
+pub fn behind_ist(at: DateTime<Utc>, tz: chrono_tz::Tz) -> bool {
+    use chrono::Offset;
+    let offset = |z: &chrono_tz::Tz| at.with_timezone(z).offset().fix().local_minus_utc();
+    offset(&tz) < offset(&studio_tz())
+}
+
+/// The day a client's answer counts as arriving on (owner, 23 Dec 2026: audit D15): the studio's
+/// IST day, or the client's own calendar day when they are behind IST. Feedback sent on the due
+/// day in the client's own time is never late.
+pub fn arrival_day(at: DateTime<Utc>, stored: Option<&str>) -> chrono::NaiveDate {
+    let ist = at.with_timezone(&studio_tz()).date_naive();
+    let local = at.with_timezone(&time_zone(stored)).date_naive();
+    ist.min(local)
+}
+
+/// The client's own day at `at` (owner, 23 Dec 2026: audit D15; round 2, 4.1): the day of the
+/// latest-placed of the people at the client who may answer (send feedback or approve), whose
+/// answer would still arrive on it ([`arrival_day`]). IST when there is nobody. The client is late
+/// only once a due day is over on this day.
+pub fn client_day<'a>(
+    at: DateTime<Utc>,
+    zones: impl IntoIterator<Item = Option<&'a str>>,
+) -> chrono::NaiveDate {
+    zones
+        .into_iter()
+        .map(|z| arrival_day(at, z))
+        .min()
+        .unwrap_or_else(|| at.with_timezone(&studio_tz()).date_naive())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    /// D15: a New York client answering in their afternoon of the due day is on time, though it is
+    /// already the next day in IST; a client ahead of IST is never given an extra day.
+    #[test]
+    fn a_client_behind_ist_answers_on_their_own_day() {
+        let ny: chrono_tz::Tz = "America/New_York".parse().unwrap();
+        let tokyo: chrono_tz::Tz = "Asia/Tokyo".parse().unwrap();
+        let afternoon = at(ny, 2026, 12, 23, 15, 0);
+        assert_eq!(
+            afternoon.with_timezone(&studio_tz()).date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 24).unwrap()
+        );
+        assert_eq!(
+            arrival_day(afternoon, Some("America/New_York")),
+            NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()
+        );
+        assert!(behind_ist(afternoon, ny));
+        let morning = at(tokyo, 2026, 12, 24, 2, 0);
+        assert_eq!(
+            arrival_day(morning, Some("Asia/Tokyo")),
+            NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()
+        );
+        assert!(!behind_ist(morning, tokyo));
+        assert!(!behind_ist(morning, studio_tz()));
+        assert_eq!(
+            arrival_day(afternoon, None),
+            NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
+            "no zone: IST"
+        );
+    }
+
+    /// 4.1: at 09:20 IST on Thu 24 Dec a New York client is still on Wed 23 Dec, so a review due
+    /// on the 23rd is not late yet; with nobody behind IST it is the IST day.
+    #[test]
+    fn the_client_day_is_the_one_of_the_latest_placed_answerer() {
+        let ist = studio_tz();
+        let morning = at(ist, 2026, 12, 24, 9, 20);
+        let (wed, thu) = (
+            NaiveDate::from_ymd_opt(2026, 12, 23).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 24).unwrap(),
+        );
+        assert_eq!(
+            client_day(
+                morning,
+                [Some("Asia/Tokyo"), Some("America/New_York"), None]
+            ),
+            wed
+        );
+        assert_eq!(client_day(morning, [Some("Asia/Tokyo"), None]), thu);
+        assert_eq!(client_day(morning, std::iter::empty()), thu);
+        // Their day is over at midnight New York time: 10:30 IST.
+        assert_eq!(
+            client_day(at(ist, 2026, 12, 24, 10, 31), [Some("America/New_York")]),
+            thu
+        );
+    }
 
     fn at(tz: chrono_tz::Tz, y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
         tz.from_local_datetime(

@@ -30,9 +30,15 @@ pub fn can(p: &Principal, cap: Cap, project: Option<ProjectId>) -> bool {
             }
             match project {
                 None => meta.studio_global,
+                // On a project it reaches only by being on it, the membership's own rights
+                // count: a guest's are a freelancer's, and only the project's lead shares
+                // (`db::principal_loader::project_grant`).
                 Some(id) => match role.scope {
                     ProjectScope::All => true,
-                    ProjectScope::Assigned => p.memberships.contains_key(&id),
+                    ProjectScope::Assigned => p
+                        .memberships
+                        .get(&id)
+                        .is_some_and(|grant| grant.caps.contains(cap)),
                 },
             }
         }
@@ -185,6 +191,27 @@ mod tests {
         );
         assert!(can(&p, Cap::ProjectView, Some(a)));
         assert!(!can(&p, Cap::ProjectView, Some(b)));
+    }
+
+    /// D1, D2: on a project an Assigned-scope role reaches only by being on it, the membership's
+    /// own rights decide (a guest's, or an artist who does not lead that project).
+    #[test]
+    fn a_narrowed_membership_decides_on_its_project() {
+        let (a, b) = (ProjectId::new(), ProjectId::new());
+        let role = grant(
+            [Cap::ProjectView, Cap::VersionShare],
+            ProjectScope::Assigned,
+        );
+        let p = studio_principal(
+            role.clone(),
+            HashMap::from([
+                (a, role.clone()),
+                (b, grant([Cap::ProjectView], ProjectScope::Assigned)),
+            ]),
+        );
+        assert!(can(&p, Cap::VersionShare, Some(a)));
+        assert!(can(&p, Cap::ProjectView, Some(b)));
+        assert!(!can(&p, Cap::VersionShare, Some(b)));
     }
 
     #[test]

@@ -3,7 +3,8 @@
  * feedback without moving focus. `toast('Hero film moved to Arjun', { undo })` adds Undo for 8 s:
  * `undo` sends the opposite change. The same reversal must also be possible from the page itself
  * (WCAG 2.2.1). The same message shown again while it is still up does not stack: it keeps one
- * toast and counts it ("Saved (×2)"). At most two show; an error stays until it is closed.
+ * toast and counts it ("Saved (×2)"). At most two show, plus a call-back reminder in a place of
+ * its own; an error stays until it is closed.
  */
 import { findRepeat, placeToast, staleOkIds, toastMs, type ToastLike } from './toast-rules';
 
@@ -17,6 +18,8 @@ export interface Toast extends ToastLike {
 	sticky: boolean;
 	undo?: () => void;
 	link?: ToastLink;
+	/** Not about the page in view (a call-back reminder): `clearToasts` leaves it. */
+	keep?: boolean;
 }
 
 export interface ToastOptions {
@@ -26,6 +29,9 @@ export interface ToastOptions {
 	undo?: () => void;
 	/** A link after the words ("Open"), for what was made somewhere else than the page in view. */
 	link?: ToastLink;
+	/** Not about the page in view (a call-back reminder): the next lead's `clearToasts` leaves it
+	 *  up (UX round 2, no. 10). */
+	keep?: boolean;
 }
 
 let next = 1;
@@ -42,7 +48,7 @@ function start(id: number, ms: number) {
 
 /** Show a message. `toast(text, 'error')` and `toast(text, 'warning', 8000)` are short forms. */
 export function toast(text: string, how: Toast['tone'] | ToastOptions = 'ok', time?: number) {
-	const { tone = 'ok', ms = time, undo, link } = typeof how === 'string' ? { tone: how } as ToastOptions : how;
+	const { tone = 'ok', ms = time, undo, link, keep } = typeof how === 'string' ? { tone: how } as ToastOptions : how;
 	const stay = ms ?? toastMs(tone, !!undo || !!link);
 	const again = findRepeat(toasts, text, tone);
 	let id: number;
@@ -53,10 +59,10 @@ export function toast(text: string, how: Toast['tone'] | ToastOptions = 'ok', ti
 		toasts[again].link = link;
 		if (stay === 0) toasts[again].sticky = true;
 	} else {
-		const place = placeToast(toasts);
+		const place = placeToast(toasts, !!keep);
 		if (place.drop !== null) dismiss(place.drop);
 		id = next++;
-		toasts.push({ id, text, tone, sticky: stay === 0, undo, link, slot: place.slot });
+		toasts.push({ id, text, tone, sticky: stay === 0, undo, link, keep, slot: place.slot });
 	}
 	// An action often removes the very button that was clicked (a row, a dialog): if focus fell
 	// back to the page body, put it on the main content so keyboard users keep their place.
@@ -101,9 +107,9 @@ export function dismissUndo() {
 }
 
 /** Take every toast down: the next lead opens with a clean page (the last one's "Saved" is not
- *  about this one). */
+ *  about this one). A toast kept on purpose (a call-back reminder) stays. */
 export function clearToasts() {
-	for (const t of [...toasts]) dismiss(t.id);
+	for (const t of [...toasts]) if (!t.keep) dismiss(t.id);
 }
 
 export function dismiss(id: number) {

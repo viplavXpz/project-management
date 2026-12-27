@@ -252,7 +252,8 @@ impl<'a> SalesSide<'a> {
                         .and_then(|d| d.timestamp)
                         .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
                 };
-                let stop = is_text && meta::is_stop(text);
+                let payload = detail.and_then(|d| d.button_payload.as_deref());
+                let stop = (is_text && meta::is_stop(text)) || is_stop_button(kind, text, payload);
                 let handled = db::sales::with_system(&self.state.db, studio, async |c| {
                     inbound::sales_inbound(c, studio, &msg, stop, now).await
                 })
@@ -286,9 +287,168 @@ impl<'a> SalesSide<'a> {
                 .await?;
                 Ok(false)
             }
+            meta::MetaEvent::Preference { .. } => {
+                db::sales::with_system(&self.state.db, studio, async |c| {
+                    marketing_preference(c, studio, e, now).await
+                })
+                .await?;
+                Ok(false)
+            }
         }
     }
 }
+
+/// What the lead's history says when they stop marketing messages in WhatsApp itself (B14), or
+/// a send fails with Meta's 131050 (B18).
+pub use domain::sales::chat::refusal::STOPPED_MARKETING;
+/// ... and when they turn them back on: logged only; a rep may turn WhatsApp back on (B6).
+pub const RESUMED_MARKETING: &str =
+    "Turned marketing messages back on in WhatsApp. WhatsApp stays off until a rep turns it on.";
+
+/// The part of a preference query that keeps each event to one line per person (round 5, 4.1),
+/// with `$3` Meta's timestamp (null when Meta gave none) and `$4` the value: an event with a
+/// timestamp is new unless that person already has a line with the same value and timestamp; one
+/// without is new unless it says what that person's latest preference line already says. A stop
+/// without a timestamp is also new when a rep turned WhatsApp back on (B6) after that latest line:
+/// the person stopped again, and is not opted out now (round 6, 4.7).
+const NEW_PREFERENCE: &str = "\
+    and case when $3::bigint is null then \
+      coalesce((select t.data ->> 'wa_preference' from app.sales_timeline t \
+        where t.person_id = p.id and t.kind = 'whatsapp' and t.data ? 'wa_preference' \
+        order by t.at desc, t.id desc limit 1), '') <> $4::text \
+      or ($4::text = 'stop' and not p.whatsapp_opt_out and exists ( \
+        select 1 from app.sales_timeline c \
+        where c.person_id = p.id and c.kind = 'change' \
+          and c.data ->> 'field' = 'whatsapp_opt_out' and c.data -> 'to' = 'false'::jsonb \
+          and c.at > (select t.at from app.sales_timeline t \
+            where t.person_id = p.id and t.kind = 'whatsapp' and t.data ? 'wa_preference' \
+            order by t.at desc, t.id desc limit 1))) \
+    else not exists (select 1 from app.sales_timeline t \
+        where t.person_id = p.id and t.kind = 'whatsapp' \
+          and t.data ->> 'wa_preference' = $4::text and t.data -> 'wa_at' = to_jsonb($3::bigint)) \
+    end";
+
+/// Meta's `user_preferences` signal for a sales person's number (B14, the owner, 26 Dec): a
+/// "stop" of marketing messages opts everyone in the book with that number out of WhatsApp, with
+/// a line on their history, as B13's button tap does. A "resume" is only logged, for a lead who
+/// is opted out: it never opts them back in. Meta sending the same event again writes nothing
+/// more, and a stop sent again after a rep turned WhatsApp back on (B6) does not undo the rep's
+/// choice: a stop older than the rep's change is skipped (round 5, 4.1).
+async fn marketing_preference(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+    e: &meta::MetaEvent,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), sqlx::Error> {
+    use domain::sales::ids::SalesPersonId;
+    use domain::sales::timeline::{EntryKind, NewEntry};
+    let meta::MetaEvent::Preference {
+        from_e164,
+        category,
+        value,
+        at,
+    } = e
+    else {
+        return Ok(());
+    };
+    if category != "marketing_messages" || !matches!(value.as_str(), "stop" | "resume") {
+        return Ok(());
+    }
+    let stop = e.stops_marketing();
+    let stamp = *at;
+    let at = stamp
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        .map_or(now, |t| t.min(now));
+    let value = if stop { "stop" } else { "resume" };
+    // Opted out at once (a stop), or the opted-out people a resume concerns; each once per
+    // event (Meta retries). The number is matched within the studio, as its index is (4.4).
+    let ids: Vec<Uuid> = if stop {
+        sqlx::query_scalar(&format!(
+            "update app.sales_people p set whatsapp_opt_out = true, updated_at = $5 \
+             where p.studio_id = $1 and not p.whatsapp_opt_out and exists ( \
+               select 1 from app.sales_phones ph \
+               where ph.studio_id = $1 and ph.person_id = p.id and ph.e164 = $2) \
+             {NEW_PREFERENCE} \
+             and not exists (select 1 from app.sales_timeline t \
+               where t.person_id = p.id and t.kind = 'change' \
+                 and t.data ->> 'field' = 'whatsapp_opt_out' and t.data -> 'to' = 'false'::jsonb \
+                 and t.at > $6) \
+             returning p.id"
+        ))
+        .bind(studio.as_uuid())
+        .bind(from_e164)
+        .bind(stamp)
+        .bind(value)
+        .bind(now)
+        .bind(at)
+        .fetch_all(&mut *c)
+        .await?
+    } else {
+        sqlx::query_scalar(&format!(
+            "select p.id from app.sales_people p \
+             where p.studio_id = $1 and p.whatsapp_opt_out and exists ( \
+               select 1 from app.sales_phones ph \
+               where ph.studio_id = $1 and ph.person_id = p.id and ph.e164 = $2) \
+             {NEW_PREFERENCE}"
+        ))
+        .bind(studio.as_uuid())
+        .bind(from_e164)
+        .bind(stamp)
+        .bind(value)
+        .fetch_all(&mut *c)
+        .await?
+    };
+    for id in ids {
+        let person = SalesPersonId(id);
+        db::sales::timeline::add(
+            c,
+            studio,
+            &NewEntry {
+                person,
+                at,
+                actor: None,
+                kind: EntryKind::WhatsApp,
+                summary: if stop {
+                    STOPPED_MARKETING
+                } else {
+                    RESUMED_MARKETING
+                }
+                .into(),
+                data: if stop {
+                    serde_json::json!({ "opt_out": true, "wa_preference": value, "wa_at": stamp })
+                } else {
+                    serde_json::json!({ "wa_preference": value, "wa_at": stamp })
+                },
+                ref_id: None,
+            },
+        )
+        .await?;
+        let owner = db::sales::people::person(c, person)
+            .await?
+            .and_then(|p| p.owner());
+        db::sales::people::hint_person(c, studio, owner, person).await?;
+    }
+    Ok(())
+}
+
+/// Meta's own opt-out button on marketing messages, "Stop promotions" (B13, the owner, 25 Dec):
+/// a tap on it opts the lead out. Only as a tapped button (`button`, a template's quick reply),
+/// matched whole; the same words typed as a message stay an ordinary reply a person reads (B7).
+/// Round 4 (6.5): told apart by its payload too, which stays the same whatever language the
+/// template's label is in. Case is ignored.
+pub fn is_stop_button(kind: &str, text: &str, payload: Option<&str>) -> bool {
+    if kind != "button" {
+        return false;
+    }
+    let is = |s: &str, words: &[&str]| words.iter().any(|w| s.trim().eq_ignore_ascii_case(w));
+    is(text, &STOP_BUTTON_LABELS) || payload.is_some_and(|p| is(p, &STOP_BUTTON_PAYLOADS))
+}
+
+/// The opt-out button's label as Meta shows it.
+pub const STOP_BUTTON_LABELS: [&str; 1] = ["stop promotions"];
+/// Its payload: the marketing opt-out button's own, or its label as a payload.
+pub const STOP_BUTTON_PAYLOADS: [&str; 3] =
+    ["marketing_opt_out", "stop_promotions", "stop promotions"];
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 pub struct UnsubscribeQuery {
@@ -391,3 +551,40 @@ async fn unsubscribe_link(
     unsubscribe_link
 ))]
 pub struct Doc;
+
+#[cfg(test)]
+mod tests {
+    use super::is_stop_button;
+
+    /// B13: only Meta's button, tapped, and only its own words.
+    #[test]
+    fn only_a_tapped_stop_promotions_button_stops() {
+        assert!(is_stop_button("button", "Stop promotions", None));
+        assert!(is_stop_button("button", " STOP PROMOTIONS ", None));
+        assert!(!is_stop_button("text", "Stop promotions", None));
+        assert!(!is_stop_button("button", "Stop promotions please", None));
+        assert!(!is_stop_button("button", "Yes, interested", None));
+    }
+
+    /// Round 4 (6.5): the button in another language is known by its payload; a typed message
+    /// never is, and another button's payload is not.
+    #[test]
+    fn the_opt_out_button_is_known_by_its_payload_in_any_language() {
+        assert!(is_stop_button(
+            "button",
+            "प्रचार बंद करें",
+            Some("MARKETING_OPT_OUT")
+        ));
+        assert!(is_stop_button(
+            "button",
+            "Werbung stoppen",
+            Some("Stop_Promotions")
+        ));
+        assert!(!is_stop_button(
+            "text",
+            "Werbung stoppen",
+            Some("MARKETING_OPT_OUT")
+        ));
+        assert!(!is_stop_button("button", "Yes, interested", Some("YES")));
+    }
+}

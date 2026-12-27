@@ -140,6 +140,76 @@ test('Done clears the row and Undo brings it back', async ({ page, request }) =>
 	await expect(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
 });
 
+test('a channel that hides waiting messages says so, and Show all brings them back', async ({ page, request }) => {
+	// Round 7 (4.7): not "You are all caught up" while a WhatsApp message waits under All.
+	const p = repAPerson();
+	await incoming(request, p.phone, 'Any news on the quote?');
+	await signInAs(page, world.rep_a.email);
+	await openInbox(page, '?channel=call');
+	await expect(page.getByTestId('inbox-empty')).toContainText('Nothing waiting under Calls.');
+	await expect(page.getByTestId('inbox-empty')).not.toContainText('caught up');
+	await page.getByTestId('inbox-empty').getByRole('button', { name: 'Show all' }).click();
+	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name })).toBeVisible();
+});
+
+test('in the Inbox a double press on Retry sends once, says why it was refused, and each Retry is described by its error', async ({ page, request }) => {
+	// Round 7 (4.5, 4.8): two messages that did not go, shown as the server would; the send a
+	// Retry makes is slow.
+	const p = repAPerson();
+	await incoming(request, p.phone, 'Please resend the reel');
+	const refused = 'WhatsApp did not accept the message.';
+	const maybe = "WhatsApp didn't answer, so it may have gone. Check the conversation before sending again.";
+	const failedMessage = (n: number, body: string, error: string, mayHaveGone: boolean) => ({
+		id: `00000000-0000-7000-8000-00000000f4b${n}`,
+		direction: 'out',
+		body,
+		template: null,
+		status: 'failed',
+		error,
+		may_have_gone: mayHaveGone,
+		sent_by: world.rep_a.id,
+		at: new Date(Date.now() - n * 60_000).toISOString(),
+		media: null
+	});
+	await page.route((url) => url.pathname === `/api/sales/whatsapp/${p.id}`, async (route) => {
+		const res = await route.fetch();
+		const thread = await res.json();
+		const failed = [failedMessage(1, 'Our studio reel.', refused, false), failedMessage(2, 'The price list.', maybe, true)];
+		await route.fulfill({ response: res, json: { ...thread, messages: [...failed, ...thread.messages] } });
+	});
+	let sends = 0;
+	await page.route((url) => url.pathname === `/api/sales/whatsapp/${p.id}/send`, async (route) => {
+		sends += 1;
+		await new Promise((r) => setTimeout(r, 1500));
+		await route.fulfill({ status: 502, json: { error: 'provider_refused', code: 'provider_refused', message: 'This number is not on WhatsApp.' } });
+	});
+	await signInAs(page, world.rep_a.email);
+	await openInbox(page);
+	await page.getByTestId('inbox-row').filter({ hasText: p.name }).click();
+	const thread = page.getByTestId('wa-thread');
+	await expect(thread).toContainText('Please resend the reel');
+	const first = thread.getByTestId('wa-failed').filter({ hasText: refused });
+	const second = thread.getByTestId('wa-failed').filter({ hasText: 'may have gone' });
+	await expect(first.getByTestId('wa-retry')).toHaveAccessibleDescription(refused);
+	await expect(second.getByTestId('wa-retry')).toHaveAccessibleDescription(maybe);
+
+	// The question is read with Send again and Cancel.
+	await second.getByTestId('wa-retry').click();
+	await expect(second.getByTestId('wa-send-again')).toHaveAccessibleDescription('It may have gone already. Send again?');
+	await expect(second.getByTestId('wa-retry-cancel')).toHaveAccessibleDescription('It may have gone already. Send again?');
+	await second.getByTestId('wa-retry-cancel').click();
+
+	// A double press on Retry: one send.
+	const retry = first.getByTestId('wa-retry');
+	await retry.dblclick();
+	await expect(retry).toHaveAttribute('aria-disabled', 'true');
+	await expect(retry).not.toHaveAttribute('aria-disabled', 'true', { timeout: 10_000 });
+	expect(sends).toBe(1);
+	// The refusal is said under the row retried, in its alert (4.6), not twice.
+	await expect(first.getByTestId('wa-retry-refused')).toHaveText('This number is not on WhatsApp.');
+	await expect(page.getByText('This number is not on WhatsApp.')).toHaveCount(1);
+});
+
 test('an unknown caller needs a Claim, and the second rep is told someone else has it', async ({ page, browser, request }) => {
 	// A rep's Inbox shows an unassigned person only when they are an unknown caller (fix round
 	// S3): the lead a missed call from an unknown number made, who then writes on WhatsApp.

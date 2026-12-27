@@ -920,9 +920,10 @@ async fn a_settings_holder_removes_a_file_someone_else_added(pool: PgPool) {
     assert!(by_rep.is_none());
 }
 
-/// Picking the same status again does not reset the attempt count (only a change does).
+/// Picking the same status again with a new day cancels the retry the lead was waiting on (the
+/// new date is what happens next) and keeps the count of tries.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {
+async fn re_picking_the_same_status_with_a_new_day_cancels_the_old_retry(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
@@ -932,11 +933,14 @@ async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {
     let p = fx::person(&mut c, co, "Anita Rao", "CB", None)
         .await
         .unwrap();
-    sqlx::query("update app.sales_people set tries = 2, follow_up_on = '2026-12-09' where id = $1")
-        .bind(p.as_uuid())
-        .execute(&mut *c)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.sales_people set tries = 2, follow_up_on = '2026-12-09', \
+           next_try_at = '2026-12-10 10:30+05:30' where id = $1",
+    )
+    .bind(p.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
     drop(c);
     let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
     with_user(&db.app, w.rep_a, async |c| {
@@ -959,7 +963,12 @@ async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((row.tries, row.follow_up_on), (2, Some(day)));
+    // A new next action is what happens next: the old retry is cancelled (sdr #11, 23 Dec), and
+    // the count of tries stays (B1, the owner, 24 Dec).
+    assert_eq!(
+        (row.tries, row.next_try_at, row.follow_up_on),
+        (2, None, Some(day))
+    );
 }
 
 /// I6: a sales grant can be written only by someone who holds every capability of the role.

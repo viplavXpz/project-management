@@ -77,12 +77,12 @@ describe('follow-up settings', () => {
 	it('offers nobody first, then every sales user', () => {
 		expect(
 			closerOptions([
-				{ user_id: 'u1', name: 'Devyani' },
+				{ user_id: 'u1', name: 'Imogen' },
 				{ user_id: 'u2', name: 'Lata', is_lead: true }
 			])
 		).toEqual([
 			{ value: NOBODY, label: 'Nobody (leads stay with their rep)' },
-			{ value: 'u1', label: 'Devyani' },
+			{ value: 'u1', label: 'Imogen' },
 			{ value: 'u2', label: 'Lata' }
 		]);
 	});
@@ -113,7 +113,10 @@ describe('follow-up settings', () => {
 
 describe('who booked the meeting', () => {
 	it('names the SDR once the lead went to the closer', () => {
-		expect(sdrText({ sdr_name: 'Ravi Rep' })).toBe('Meeting booked by Ravi Rep');
+		expect(sdrText({ sdr_name: 'Ravi Rep' })).toBe('Handed over by Ravi Rep');
+		expect(sdrText({ sdr_name: 'Ravi Rep', meeting_at: null, meeting_id: null })).toBe('Handed over by Ravi Rep');
+		expect(sdrText({ sdr_name: 'Ravi Rep', meeting_at: '2027-01-05T09:30:00Z' })).toBe('Meeting booked by Ravi Rep');
+		expect(sdrText({ sdr_name: 'Ravi Rep', meeting_id: 'm1' })).toBe('Meeting booked by Ravi Rep');
 		expect(sdrText({ sdr_name: null })).toBe('');
 		expect(sdrText({})).toBe('');
 	});

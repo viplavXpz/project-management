@@ -10,7 +10,14 @@
 //!   (booked before this feature, or through the release before).
 //!
 //! A reminder is marked `sending` before anything leaves, so a run that died in the middle is
-//! never repeated.
+//! never repeated. A provider that did not answer is tried again only when it surely sent
+//! nothing (the connection never opened, or "too many requests"); any other silence may come
+//! after the message went, so the reminder is marked "may have gone" and not sent again (round 2,
+//! 5.8: one reminder could reach the client up to 4 times).
+//!
+//! Round 6: Meta refusing a WhatsApp reminder at once with 131050 opts the lead out of WhatsApp
+//! (B18, 3.7); the thread then says what any WhatsApp send says, not the job's own sentence.
+//! Gmail's daily sending limit fails the email reminder in those words, not retried (3.5).
 
 use chrono::{DateTime, Utc};
 use db::sales::chat::{messages, templates as wa_templates};
@@ -40,8 +47,8 @@ use uuid::Uuid;
 
 use super::{BoxFuture, Handler, JobError, Periodic};
 use crate::AppState;
-use crate::routes::sales::google::{Sender, long_day, vars_for};
-use crate::sales_deps::google::{Ctx, GoogleAuthError, access_token, mark_needs_reconnect};
+use crate::routes::sales::google::{Sender, long_day, sent_message_id, vars_for};
+use crate::sales_deps::google::{Ctx, GoogleAuthError, access_token, refreshed_token};
 
 pub const SWEEP: &str = "meeting.reminder_sweep";
 
@@ -50,6 +57,9 @@ const LAST_ATTEMPT: i32 = 4;
 
 /// Why a WhatsApp reminder is not sent to a lead with only office lines (kept on the reminder).
 pub const NO_MOBILE_FOR_WHATSAPP: &str = "the lead has no mobile number, only office lines";
+
+/// Why a reminder is not tried again after the provider took it but did not answer.
+pub const MAY_HAVE_GONE: &str = "it may or may not have gone out, so it was not sent again";
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![(SEND_JOB, send as Handler), (SWEEP, sweep as Handler)]
@@ -230,6 +240,12 @@ async fn prepare(
         reminders::cancel_meeting(c, meeting.id, ctx.now).await?;
         return Ok(Go::Nothing);
     }
+    // A booking Google never confirmed is no meeting to remind the client of (round 3, 5.2).
+    // The reminder is dropped, not marked: a booking confirmed later gets its own.
+    if meeting.confirmed_at.is_none() {
+        reminders::delete(c, row.id).await?;
+        return Ok(Go::Nothing);
+    }
     if meeting.at != row.meeting_at {
         reminders::sync(c, ctx.studio, &meeting, ctx.now).await?;
         return Ok(Go::Nothing);
@@ -245,12 +261,7 @@ async fn prepare(
         row,
     };
     if job.row.state == "sending" {
-        job.fail(
-            c,
-            ctx,
-            "it may or may not have gone out, so it was not sent again",
-        )
-        .await?;
+        job.fail(c, ctx, MAY_HAVE_GONE).await?;
         return Ok(Go::Nothing);
     }
     if meeting.at <= ctx.now {
@@ -585,17 +596,24 @@ async fn send_whatsapp(
         .await
         .map_err(retry),
         Err(ProviderError::Rejected(detail)) => {
-            let why = domain::sales::chat::refusal::refusal_message(
-                providers::whatsapp::refusal_code(&detail),
-            );
+            let code = providers::whatsapp::refusal_code(&detail);
+            let why = domain::sales::chat::refusal::refusal_message(code);
             with_system(&state.db, ctx.studio, async |c| {
                 messages::fail_send(c, go.message, why).await?;
+                // Meta's 131050 at once: they stopped marketing messages from us, so they are
+                // opted out of WhatsApp as B14's signal does (B18; round 6, 3.7).
+                if domain::sales::chat::refusal::stopped_marketing(code) {
+                    db::sales::chat::inbound::opt_out_stopped_marketing(
+                        c, ctx.studio, job.person, go.message, ctx.now,
+                    )
+                    .await?;
+                }
                 job.fail(c, ctx, why).await
             })
             .await
             .map_err(retry)
         }
-        Err(ProviderError::Unavailable(_)) => {
+        Err(e @ ProviderError::Unavailable(_)) if providers::whatsapp::surely_not_sent(&e) => {
             not_answered(
                 state,
                 ctx,
@@ -605,12 +623,25 @@ async fn send_whatsapp(
             )
             .await
         }
+        // Meta may have taken it: never sent again.
+        Err(ProviderError::Unavailable(detail)) => {
+            tracing::warn!(reason = %detail, "meeting reminder on WhatsApp got no answer");
+            // The thread says what every WhatsApp send says then (round 6, 3.7); the reminder's
+            // own reason stays on the reminder and the Activity.
+            with_system(&state.db, ctx.studio, async |c| {
+                messages::fail_send(c, go.message, domain::sales::chat::refusal::MAY_HAVE_GONE)
+                    .await?;
+                job.fail(c, ctx, MAY_HAVE_GONE).await
+            })
+            .await
+            .map_err(retry)
+        }
     }
 }
 
 async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Result<(), JobError> {
     let not_connected = format!("{}'s Google account is not connected", go.rep_name);
-    let token = match access_token(state, Ctx::System(ctx.studio), go.rep).await {
+    let mut token = match access_token(state, Ctx::System(ctx.studio), go.rep).await {
         Ok(t) => t,
         Err(GoogleAuthError::Unavailable(_) | GoogleAuthError::Db(_)) => {
             return not_answered(state, ctx, job, None, "Google did not answer").await;
@@ -649,22 +680,54 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
         in_reply_to: None,
         attachments,
     };
-    let sent = match state.sales.google.mail.send(&token, &mail).await {
+    let mut sending = state.sales.google.mail.send(&token, &mail).await;
+    // A 401: Gmail sent nothing. The token is refreshed once and the reminder sent with the new
+    // one; only Google refusing the refresh (`invalid_grant`) marks the connection (round 5,
+    // 3.7).
+    if matches!(sending, Err(MailError::Unauthorized)) {
+        match refreshed_token(state, Ctx::System(ctx.studio), go.rep).await {
+            Ok(t) => {
+                token = t;
+                sending = state.sales.google.mail.send(&token, &mail).await;
+            }
+            Err(GoogleAuthError::Unavailable(_) | GoogleAuthError::Db(_)) => {
+                return not_answered(state, ctx, job, None, "Google did not answer").await;
+            }
+            Err(_) => return failed(state, ctx, job, &not_connected).await,
+        }
+    }
+    let sent = match sending {
         Ok(s) => s,
+        // Refused even with a token just refreshed: nothing went; the connection is left as it
+        // is (Google still refreshes it).
         Err(MailError::Unauthorized) => {
-            mark_needs_reconnect(state, Ctx::System(ctx.studio), go.rep, "revoked")
-                .await
-                .map_err(retry)?;
             return failed(state, ctx, job, &not_connected).await;
         }
         Err(MailError::TooLarge) => {
             return failed(state, ctx, job, "Gmail refused it as too large").await;
         }
-        Err(e) => {
+        // The rep's daily sending limit: trying again within the hour will not help (round 6,
+        // 3.5). Nothing went.
+        Err(e) if e.limit_reached() => {
+            tracing::warn!(reason = %e, "meeting reminder email hit gmail's sending limit");
+            return failed(state, ctx, job, &mail_limit_reason(&go.rep_name)).await;
+        }
+        Err(e) if e.surely_not_done() => {
             tracing::warn!(reason = %e, "meeting reminder email failed");
             return not_answered(state, ctx, job, None, "Gmail did not answer").await;
         }
+        // Gmail may have sent it: never sent again.
+        Err(e @ MailError::Unavailable(_)) => {
+            tracing::warn!(reason = %e, "meeting reminder email got no answer");
+            return failed(state, ctx, job, MAY_HAVE_GONE).await;
+        }
+        Err(e) => {
+            tracing::warn!(reason = %e, "meeting reminder email failed");
+            return failed(state, ctx, job, "Gmail refused it").await;
+        }
     };
+    // Gmail's own Message-ID for it, so a bounce quoting it counts (round 5, 3.6).
+    let rfc_id = sent_message_id(state, &token, &sent.id).await;
     let now: DateTime<Utc> = ctx.now;
     with_system(&state.db, ctx.studio, async |c| {
         let thread = threads::upsert_thread(
@@ -685,7 +748,7 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
             &threads::NewMessage {
                 direction: "out",
                 gmail_message_id: &sent.id,
-                rfc_message_id: None,
+                rfc_message_id: rfc_id.as_deref(),
                 from_addr: &go.from,
                 to_addrs: std::slice::from_ref(&go.to),
                 at: now,
@@ -709,6 +772,17 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
     })
     .await
     .map_err(retry)
+}
+
+/// Why a reminder email did not go when Gmail's daily sending limit for the booking rep's
+/// account is reached (round 6, 3.5).
+pub fn mail_limit_reason(rep_name: &str) -> String {
+    let whose = if rep_name.trim().is_empty() {
+        "the rep's".to_string()
+    } else {
+        format!("{}'s", rep_name.trim())
+    };
+    format!("Gmail's daily sending limit for {whose} account is reached; it resets within 24 hours")
 }
 
 /// Why a template is not for the lead: "the email template Meeting reminder is for India leads

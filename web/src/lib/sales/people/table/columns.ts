@@ -145,6 +145,26 @@ export function statusOptions(defs: StatusDef[], current?: string): Option[] {
 		.map((d) => ({ value: d.code, label: d.label, hint: d.short_code ?? undefined }));
 }
 
+/** The Status column's least width: its longest status name whole in its pill (UI round 2, no.
+ *  11: "Discovery call …", "Fresh Unqualifi…"), at 7.2 px a letter plus 52 for the pill's and the
+ *  cell's padding (round 3, ui no. 4: 6.6 + 40 was about 15 px short, "Fresh Unqualified Le…");
+ *  never under 150. */
+export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): number {
+	const longest = defs.filter((d) => !d.hidden).reduce((n, d) => Math.max(n, d.label.trim().length), 0);
+	return Math.max(150, Math.ceil(longest * 7.2 + 52));
+}
+
+/** The Status column's least width for the rows on screen (round 4, ui no. 1: it held about 190 px
+ *  for "New lead" while names were cut): the longest status name among them whole in its pill,
+ *  measured in the pill's own font (the table's heading font, `measure`; without it 7.2 px a
+ *  letter), plus 48 for the pill's and the cell's padding; and room for a "Late" pill beside it
+ *  when a row shows one (its square, its gap, its padding and the gap between the two pills). */
+export function statusFitWidth(labels: string[], late: boolean, measure?: (text: string) => number): number {
+	const width = (t: string) => (measure ? measure(t) : t.length * 7.2);
+	const longest = labels.reduce((n, l) => Math.max(n, l.trim() ? width(l.trim()) : 0), 0);
+	return Math.ceil(longest + 48 + (late ? width('Late') + 38 : 0));
+}
+
 export const noteText = (row: PersonRow): string => {
 	const n = row.last_note;
 	const t = typeof n === 'string' ? n : (n?.text ?? '');
@@ -158,19 +178,29 @@ export function followUpText(
 	row: Pick<PersonRow, 'follow_up_on' | 'follow_up_time'> & { follow_up_action?: string | null; waiting_for?: string | null },
 	today: string
 ): string {
-	if (!row.follow_up_on) return '';
+	return followUpParts(row, today).join(' · ');
+}
+
+/** The parts of `followUpText`: the day (and time), then the action and what we wait for, if any. */
+function followUpParts(row: Parameters<typeof followUpText>[0], today: string): string[] {
+	if (!row.follow_up_on) return [];
 	const day = rowDay(row.follow_up_on, today);
 	const when = row.follow_up_time ? `${day}, ${row.follow_up_time.slice(0, 5)}` : day;
 	const action = row.follow_up_action === 'email' ? 'Email' : row.follow_up_action === 'whatsapp' ? 'WhatsApp' : '';
 	const waiting = row.waiting_for?.trim() ? `waiting for ${waitingWords(row.waiting_for.trim())}` : '';
-	return [when, action, waiting].filter(Boolean).join(' · ');
+	return [when, action, waiting].filter(Boolean);
 }
 
-/** The phone row's second line: company and job, "Next action Mon 14 Dec", the rep (when it is someone else). One string, joined with " · " (a space typed after a template block is lost). */
+/** The phone row's second line: the next action's day first, named ("Next Sat 26 Dec", "Due Mon
+ *  14 Dec" when it is late: round 4, ux no. 10, a bare date read as the day added), the one fact a
+ *  rep scans for, so the line's end can be cut without losing it (round 3, ui no. 2); then company
+ *  and job, the Email or WhatsApp action and what we wait for, and the rep (when it is someone
+ *  else). One string, joined with " · " (a space typed after a template block is lost). */
 export function phoneSecondLine(row: PersonRow, today: string, owner = ''): string {
 	const where = [row.company_name, row.job_title].filter(Boolean).join(' · ') || 'No company';
-	const next = followUpText(row, today);
-	return [where, next ? `Next action ${next}` : '', owner].filter(Boolean).join(' · ');
+	const [day = '', ...rest] = followUpParts(row, today);
+	const when = day ? `${isLate(row, today) ? 'Due' : 'Next'} ${day}` : '';
+	return [when, where, ...rest, owner].filter(Boolean).join(' · ');
 }
 
 const dayOfInstant = (at: string | null | undefined, today: string): string => (at ? rowDay(instantDay(at), today) : '');
@@ -191,14 +221,21 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 	const edit = (s: Spec): Def => base({ ...s, editable: ctx.editable });
 
 	const list: Def[] = [
-		edit({ id: 'name', label: 'Name', kind: 'text', width: 220, minWidth: 140, alwaysShown: true, defaultShown: true }),
+		// A company's name runs longer than a person's: Company starts the wider of the two, so it
+		// gives up less when the table is tight (UI round 2, no. 11: "Brightleaf Appli…"). Neither
+		// goes under 160, a two-word name whole: every other column gives way, or the table scrolls,
+		// first (round 4, ui no. 1: "Ishaan G…" at 1366 while empty columns kept their width).
+		edit({ id: 'name', label: 'Name', kind: 'text', width: 200, minWidth: 160, alwaysShown: true, defaultShown: true, grow: true }),
 		edit({
 			id: 'company',
 			label: 'Company',
 			kind: 'text',
-			width: 230,
-			minWidth: 140,
+			width: 260,
+			// The manager's table: 180, cut with "…" below it (round 7, 6.4: at 1280 the seven columns
+			// were 30 px too wide and the Rep column was cut; B21 had given it 210).
+			minWidth: ctx.canSeeAll ? 180 : 160,
 			defaultShown: true,
+			grow: true,
 			value: (r): CompanyValue => (r.company_name ? { id: r.company_id ?? null, name: r.company_name } as CompanyValue : null),
 			text: (r) => r.company_name ?? '',
 			toPatch: (v) => {
@@ -207,14 +244,17 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			},
 			describe: (v) => (v as CompanyValue)?.name ?? 'no company'
 		}),
-		edit({ id: 'job_title', label: 'Job title', kind: 'text', width: 150, minWidth: 110, defaultShown: true }),
+		// Not in the default view of someone who sees the whole team (B21, owner 27 Dec): at 1366 its
+		// 110 px go to Last note and Company. It stays on the lead page, the phone row and in Columns.
+		edit({ id: 'job_title', label: 'Job title', kind: 'text', width: 150, minWidth: 110, defaultShown: !ctx.canSeeAll }),
 		edit({
 			id: 'status',
 			label: 'Status',
 			kind: 'choice',
-			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5).
-			width: 230,
-			minWidth: 150,
+			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5); never
+			// narrower than the longest name.
+			width: Math.max(230, statusMinWidth(ctx.statuses)),
+			minWidth: statusMinWidth(ctx.statuses),
 			defaultShown: true,
 			options: statusOptions(ctx.statuses),
 			value: (r): StatusValue => ({ code: r.status, follow_up_on: r.follow_up_on, follow_up_time: r.follow_up_time }),
@@ -256,7 +296,8 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			label: 'Last note',
 			kind: 'text',
 			width: 260,
-			minWidth: 120,
+			// The manager's table: 140, cut with "…" (round 7, 6.4: 180 made it scroll sideways at 1280).
+			minWidth: ctx.canSeeAll ? 140 : 120,
 			defaultShown: true,
 			value: (r) => noteText(r),
 			text: (r) => noteText(r)
@@ -284,7 +325,10 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 				label: 'Rep',
 				kind: 'choice',
 				width: 160,
-				minWidth: 110,
+				// "Unassigned" whole (UI round 2, no. 11: "Unassign…"; round 5, 8.7: 110 cut it again at
+				// 1366), and no wider (round 4, ui no. 1). The 10 px come from Name and Company, which give
+				// way last: Job title and Last note are already at their heading's width when empty.
+				minWidth: 120,
 				defaultShown: true,
 				editable: ctx.editable && ctx.canMove,
 				options: ctx.choices.owner,
@@ -391,6 +435,15 @@ export const DRAWN_COLUMNS = ['status', 'owner', 'company', 'main_number', 'foll
 /** The statuses a picker offers: as `statusOptions`, without "Company onboarded" (it is set by onboarding the company) unless it is the current one. */
 export function pickableStatuses(defs: StatusDef[], current?: string): Option[] {
 	return statusOptions(defs.filter((d) => d.code !== 'CO' || d.code === current), current);
+}
+
+/** Statuses set one lead at a time, never in bulk (sdr #36, 23 Dec; the server refuses them):
+ *  Meeting scheduled, Discovery call done and Company onboarded. */
+export const SET_ONE_BY_ONE = ['MS', 'DC', 'CO'];
+
+/** The bulk bar's statuses: those of the Status cell, less the ones set one lead at a time. */
+export function bulkStatuses(defs: StatusDef[]): Option[] {
+	return pickableStatuses(defs.filter((d) => !SET_ONE_BY_ONE.includes(d.code)));
 }
 
 /** Does choosing this status ask for more (a follow-up day, a meeting time)? The same rules as

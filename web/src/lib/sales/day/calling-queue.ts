@@ -4,8 +4,9 @@
  * reads Today and keeps the rows, `QueueColumn.svelte` draws them.
  *
  * The queue is Today's sections in Today's order (`queueSections`), then the people called today
- * that no section lists any more ("Done today", last, as Today shows them). A lead called today is
- * ticked. Read again on Today's live hints, the column keeps its order under the rep: a lead
+ * that no section lists any more ("Done today", last, as Today shows them). A lead worked for now
+ * is ticked: called (or saved here) after it came into its section, so a call-back promised this
+ * morning for 16:00 is still to call (audit 23 Dec; the server's `worked`). Read again on Today's live hints, the column keeps its order under the rep: a lead
  * called now stays where it was, ticked; a lead that left the list (moved to another rep, parked,
  * called by a colleague covering) leaves the column.
  */
@@ -21,8 +22,12 @@ export interface QueueRow {
 	/** The lead's status as Today shows it beside the name ("Call Back"; "New lead" for FU), for
 	 *  a lead still to call (23 Dec 2026). */
 	status?: string;
-	/** Called today (or its outcome saved here). */
+	/** Worked for now: called after it came into its section (or its outcome saved here since). */
 	done: boolean;
+	/** When it came into its section (the server's `listed_since`): a timed call-back at its time,
+	 *  a reply when it came, else the start of the day. An outcome saved here before it does not
+	 *  tick it. */
+	since?: string;
 	/** Outside the lead's calling hours (a Call only): shown muted, never offered as the next one. */
 	held?: boolean;
 	/** A held lead: when it may be called (an instant), for "Next calls from 14:30 your time". */
@@ -65,7 +70,17 @@ export const QUEUE_TODAY = 'today';
 export const QUEUE_FOLD_KEY = 'xp.queue.folded';
 export const DONE_HEADING = 'Done today';
 
-type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null; status?: string | null; status_label?: string | null } & RowAction;
+type Item = {
+	person_id: string;
+	name: string;
+	company_name?: string | null;
+	reason?: string | null;
+	status?: string | null;
+	status_label?: string | null;
+	/** The server's word on whether the rep has worked the lead for now (audit 23 Dec). */
+	worked?: boolean | null;
+	listed_since?: string | null;
+} & RowAction;
 type Listed = {
 	sections: { key: string; label: string; total: number; items: Item[] }[];
 	done_today?: Item[];
@@ -81,10 +96,11 @@ export function queueOf(today: Listed, at: At = atNow()): QueueRow[] {
 		for (const i of s.items) {
 			if (listed.has(i.person_id)) continue;
 			listed.add(i.person_id);
-			const done = called.has(i.person_id);
+			// The server says whether the lead is worked for now; an older answer only had the calls.
+			const done = i.worked ?? called.has(i.person_id);
 			const why = done ? '' : queueReason(i.reason);
 			const status = done || !i.status ? '' : todayStatus(i.status, i.status_label || i.status);
-			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done, ...(status ? { status } : {}), ...(why ? { reason: why } : {}), ...(!done && isHeld(i, at) ? { held: true, calls_from: i.calls_from! } : {}) });
+			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done, ...(status ? { status } : {}), ...(why ? { reason: why } : {}), ...(!done && isHeld(i, at) ? { held: true, calls_from: i.calls_from! } : {}), ...(i.listed_since ? { since: i.listed_since } : {}) });
 		}
 	}
 	for (const d of today.done_today ?? []) {
@@ -151,7 +167,7 @@ export function mergeQueue(
 	const out: QueueRow[] = [];
 	for (const p of prev) {
 		const f = byId.get(p.id);
-		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, held: f.held, calls_from: f.calls_from, done: f.done || saved.has(p.id) });
+		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, held: f.held, calls_from: f.calls_from, since: f.since, done: f.done || saved.has(p.id) });
 		else if (saved.has(p.id)) out.push({ ...p, done: true });
 		else if (keep.has(p.id)) out.push(p);
 	}
@@ -164,6 +180,23 @@ export function mergeQueue(
 			kept.add(f.id);
 		}
 		after = f.id;
+	}
+	return out;
+}
+
+/**
+ * The leads saved here (`saved`: when each was saved, in ms) that count as done now, by Today's
+ * last answer (`fresh`): one Today no longer lists, and one saved after it came into its section.
+ * A call-back saved this morning for 16:00 is in Timed call-backs since 16:00, so the morning's
+ * save does not tick it and Save and next comes back to it (audit 23 Dec).
+ */
+export function savedDone(saved: ReadonlyMap<string, number>, fresh: readonly QueueRow[]): Set<string> {
+	const byId = new Map(fresh.map((r) => [r.id, r]));
+	const out = new Set<string>();
+	for (const [id, at] of saved) {
+		const since = byId.get(id)?.since;
+		const from = since ? Date.parse(since) : NaN;
+		if (Number.isNaN(from) || at >= from) out.add(id);
 	}
 	return out;
 }

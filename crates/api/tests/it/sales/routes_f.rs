@@ -14,6 +14,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/apollo/numbers/{token}", &["post"]),
     ("/api/sales/imports/{id}", &["get"]),
     ("/api/sales/imports/{id}/recount", &["post"]),
+    // Round 4, 9.6: an Apollo list is read in the background; its preview is asked for here.
+    ("/api/sales/imports/{id}/preview", &["get"]),
     ("/api/sales/imports/{id}/people", &["get"]),
     ("/api/sales/imports/{id}/undo", &["post"]),
     ("/api/sales/imports/{id}/review", &["get"]),
@@ -22,6 +24,9 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/lists", &["get"]),
     ("/api/sales/lists/order", &["put"]),
     ("/api/sales/lists/{id}", &["patch"]),
+    // The Imports page (27 Dec 2026): archive a list, and bring it back.
+    ("/api/sales/lists/{id}/archive", &["post"]),
+    ("/api/sales/lists/{id}/unarchive", &["post"]),
     // Markets (22 Dec 2026): a list's market, and its leads with it.
     ("/api/sales/lists/{id}/market", &["post"]),
 ];

@@ -2,7 +2,9 @@
 //!
 //! An import has three steps. `POST /api/sales/imports/preview` reads a file (sent as the raw
 //! request body, with `?file_name=`) or an Apollo list (a JSON body) and *stages* its rows:
-//! nothing is written to people. `POST /api/sales/imports` starts the job, which writes the rows
+//! nothing is written to people. A file is read in the request; an Apollo list in the background
+//! (`202` with the token; round 4, 9.6: a long list took longer than a request may), and
+//! `GET /api/sales/imports/{id}/preview` answers its preview once it is read. `POST /api/sales/imports` starts the job, which writes the rows
 //! in batches of 200 in the background (`crate::sales_jobs::imports`). Doubtful rows wait in the
 //! review queue; an import can be undone.
 //!
@@ -16,6 +18,7 @@ use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{get, patch, post, put},
 };
 use db::sales::imports::{
@@ -26,8 +29,7 @@ use db::sales::imports::{
 };
 use db::tx::{with_user, with_user_read_only};
 use domain::capability::Cap;
-use domain::ids::{StudioId, UserId};
-use domain::sales::imports::apollo::{ApolloContact, from_contact};
+use domain::ids::UserId;
 use domain::sales::imports::{
     Decision, Mapping, PreviewCounts, Target, clean_list_name, import_list_name, suggest_mapping,
 };
@@ -39,16 +41,22 @@ use tokio_stream::StreamExt;
 use uuid::Uuid;
 
 use super::SalesUser;
+use crate::sales_jobs::imports::{
+    ABANDONED, ABANDONED_AFTER, APOLLO_STAGE, ApolloStage, MAX_APOLLO_PAGES, StageAt,
+    fail_if_orphaned,
+};
 use crate::{AppState, error::ApiError};
 
 /// The largest file taken, in bytes.
 const MAX_FILE_BYTES: usize = 60 * 1024 * 1024;
 /// The most rows a file may hold.
 const MAX_ROWS: usize = 100_000;
-/// The most pages read from an Apollo list (100 contacts a page).
-const MAX_APOLLO_PAGES: u32 = 500;
 /// Rows staged per transaction.
 const CHUNK: usize = db::sales::imports::STAGE_CHUNK;
+/// The widest header row taken (round 6, 5.6): a wider one is refused (`too_many_columns`), and
+/// a cell further right than this is not read, so one stray cell in column XFD of a sheet never
+/// makes every row 16,384 cells long.
+const MAX_COLUMNS: usize = 200;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -59,6 +67,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/imports/apollo/lists", get(apollo_lists))
         .route("/api/sales/imports", get(list_imports).post(start))
         .route("/api/sales/imports/{id}", get(get_import))
+        .route("/api/sales/imports/{id}/preview", get(get_preview))
         .route("/api/sales/imports/{id}/recount", post(recount))
         .route("/api/sales/imports/{id}/people", get(import_people))
         .route("/api/sales/imports/{id}/undo", post(undo))
@@ -71,6 +80,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/lists", get(lists))
         .route("/api/sales/lists/order", put(lists_order))
         .route("/api/sales/lists/{id}", patch(list_rename))
+        .route("/api/sales/lists/{id}/archive", post(list_archive))
+        .route("/api/sales/lists/{id}/unarchive", post(list_unarchive))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -115,6 +126,15 @@ pub struct ImportPreview {
     /// country known is India, else International); null for a sheet, whose market must be
     /// chosen (22 Dec 2026).
     pub suggested_market: Option<domain::sales::market::Market>,
+}
+
+/// An Apollo list being read into its preview (round 4, 9.6).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportStaging {
+    /// The preview's token: ask `GET /api/sales/imports/{token}/preview` until it is ready.
+    pub token: Uuid,
+    /// Contacts read so far.
+    pub rows: i64,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -333,6 +353,26 @@ pub struct ListView {
     pub market: domain::sales::market::Market,
     /// Leads in the list of the other market.
     pub other_market: i64,
+    /// Leads the top-up could still hand out, by the pool's own conditions (any market). Less
+    /// than `unassigned`, which also counts closed, do-not-contact, parked and no-number leads.
+    pub fresh_left: i64,
+    /// Where the Imports page shows the list: in the calling order, used up (no fresh lead left,
+    /// an empty list too) or archived. Worked out on every read.
+    pub section: ListSection,
+    /// When the list was archived; null while it is not.
+    pub archived_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Where a list shows on the Imports page (27 Dec 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ListSection {
+    /// In the calling order: fresh leads are left to hand out.
+    Order,
+    /// No fresh lead left to hand out. Back in the order by itself once it has one.
+    UsedUp,
+    /// Archived: out of the order, hands out no leads.
+    Archived,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -379,6 +419,21 @@ fn view(job: &ImportJob, review_open: i64) -> ImportView {
         summary: vec![],
         market: None,
         market_misfits: None,
+    }
+}
+
+/// "3 leads already belong to the India market and kept it." (D17, the owner, 23 Dec).
+pub fn kept_market_line(m: domain::sales::market::Market, n: i64) -> String {
+    if n == 1 {
+        format!(
+            "1 lead already belongs to the {} market and kept it.",
+            m.label()
+        )
+    } else {
+        format!(
+            "{n} leads already belong to the {} market and kept it.",
+            m.label()
+        )
     }
 }
 
@@ -502,6 +557,18 @@ mod files {
         })
     }
 
+    /// The header row as kept: empty cells at its end go (a formatted but empty column is no
+    /// column), and one wider than [`MAX_COLUMNS`] is refused (round 6, 5.6).
+    pub fn header_row(mut h: Vec<String>) -> Result<Vec<String>, &'static str> {
+        while h.last().is_some_and(String::is_empty) {
+            h.pop();
+        }
+        if h.len() > MAX_COLUMNS {
+            return Err("too_many_columns");
+        }
+        Ok(h)
+    }
+
     fn send(tx: &Sender, p: Parsed) -> Result<(), &'static str> {
         tx.blocking_send(Ok(p)).map_err(|_| "unreadable_file")
     }
@@ -563,7 +630,14 @@ mod files {
             .map_err(|_| "unreadable_file")?
         {
             line += 1;
-            let cells: Vec<String> = record.iter().map(decode).collect();
+            // Never more than the columns a header may have (round 6, 5.6): the header row's
+            // own cells past them are looked at only to refuse it.
+            let take = if headers_sent {
+                MAX_COLUMNS
+            } else {
+                usize::MAX
+            };
+            let cells: Vec<String> = record.iter().take(take).map(decode).collect();
             if cells.iter().all(String::is_empty) {
                 continue;
             }
@@ -572,7 +646,7 @@ mod files {
                     .into_iter()
                     .map(|c| c.trim_start_matches('\u{feff}').trim().to_string())
                     .collect();
-                send(tx, Parsed::Headers(h))?;
+                send(tx, Parsed::Headers(header_row(h)?))?;
                 headers_sent = true;
                 continue;
             }
@@ -627,10 +701,19 @@ mod files {
                 current = Some(r);
             }
             let c = c as usize;
+            let text = cell_text(cell.get_value());
+            // A cell past the widest header taken (round 6, 5.6) is not read: on the header row
+            // a filled one refuses the file, on a later row it is left out.
+            if c >= MAX_COLUMNS {
+                if !state.headers_sent && !text.is_empty() {
+                    return Err("too_many_columns");
+                }
+                continue;
+            }
             if row_cells.len() <= c {
                 row_cells.resize(c + 1, String::new());
             }
-            row_cells[c] = cell_text(cell.get_value());
+            row_cells[c] = text;
         }
         if let Some(prev) = current {
             state.flush(prev, row_cells, tx)?;
@@ -657,10 +740,8 @@ mod files {
                 return Ok(());
             }
             if !self.headers_sent {
-                send(
-                    tx,
-                    Parsed::Headers(cells.into_iter().map(|c| c.trim().to_string()).collect()),
-                )?;
+                let h = cells.into_iter().map(|c| c.trim().to_string()).collect();
+                send(tx, Parsed::Headers(header_row(h)?))?;
                 self.headers_sent = true;
                 return Ok(());
             }
@@ -673,6 +754,74 @@ mod files {
                 send(tx, Parsed::Rows(std::mem::take(&mut self.chunk)))?;
             }
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn fixture(name: &str) -> PathBuf {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/sales")
+                .join(name)
+        }
+
+        /// What a reader sent: the header row and every row's cells, or its refusal.
+        fn read(
+            path: &FsPath,
+            kind: Kind,
+        ) -> Result<(Vec<String>, Vec<Vec<String>>), &'static str> {
+            let (tx, mut rx) = mpsc::channel(64);
+            let result = match kind {
+                Kind::Csv => read_csv(path, &tx),
+                Kind::Xlsx => read_xlsx(path, &tx),
+            };
+            drop(tx);
+            result?;
+            let (mut headers, mut rows) = (Vec::new(), Vec::new());
+            while let Ok(Ok(p)) = rx.try_recv() {
+                match p {
+                    Parsed::Headers(h) => headers = h,
+                    Parsed::Rows(r) => rows.extend(r.into_iter().map(|(_, c)| c)),
+                }
+            }
+            Ok((headers, rows))
+        }
+
+        /// A temporary CSV file.
+        fn csv(text: &str) -> TempFile {
+            let path = std::env::temp_dir().join(format!("xp-import-test-{}.csv", Uuid::now_v7()));
+            std::fs::write(&path, text).unwrap();
+            TempFile(path)
+        }
+
+        /// Round 6, 5.6: a stray cell in column XFD of a sheet is not read (the row stays a few
+        /// cells long), and a header row wider than 200 columns is refused.
+        #[test]
+        fn far_right_cells_are_not_read_and_wide_headers_refused() {
+            let (headers, rows) = read(&fixture("far_cell.xlsx"), Kind::Xlsx).unwrap();
+            assert_eq!(headers, ["KDM Name", "Contact No", "Email Id"]);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0][..3],
+                ["Far Cell", "+91 98765 00701", "far.cell@excel.example"]
+            );
+            assert!(rows[0].len() <= MAX_COLUMNS, "{} cells", rows[0].len());
+            assert_eq!(
+                read(&fixture("wide_header.xlsx"), Kind::Xlsx).err(),
+                Some("too_many_columns")
+            );
+
+            let names: Vec<String> = (0..=MAX_COLUMNS).map(|i| format!("Column {i}")).collect();
+            let wide = csv(&format!("{}\nAsha,1\n", names.join(",")));
+            assert_eq!(read(&wide.0, Kind::Csv).err(), Some("too_many_columns"));
+            // A long data row is cut at the widest header taken; empty header cells at the end
+            // are no columns.
+            let long = csv(&format!("Name,Phone,,,\nAsha,1{}\n", ",x".repeat(300)));
+            let (headers, rows) = read(&long.0, Kind::Csv).unwrap();
+            assert_eq!(headers, ["Name", "Phone"]);
+            assert_eq!(rows[0].len(), MAX_COLUMNS);
         }
     }
 }
@@ -699,10 +848,11 @@ fn file_stem(name: &str) -> String {
         ("application/octet-stream")
     )),
     responses(
-        (status = 200, body = ImportPreview),
+        (status = 200, body = ImportPreview, description = "A file, read"),
+        (status = 202, body = ImportStaging, description = "An Apollo list, being read: ask GET /api/sales/imports/{token}/preview"),
         (status = 404, description = "not_found"),
         (status = 409, description = "apollo_not_set_up"),
-        (status = 422, description = "unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read")
+        (status = 422, description = "unsupported_file | file_too_large | too_many_rows | too_many_columns | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read")
     )
 )]
 async fn preview(
@@ -710,7 +860,7 @@ async fn preview(
     user: SalesUser,
     Query(q): Query<PreviewQuery>,
     req: Request,
-) -> Result<Json<ImportPreview>, ApiError> {
+) -> Result<Response, ApiError> {
     user.require(Cap::SalesImport)?;
     let (parts, body) = req.into_parts();
     let is_json = parts
@@ -724,9 +874,8 @@ async fn preview(
             .map_err(|_| ApiError::InvalidRequest)?;
         let b: ApolloPreviewBody =
             serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidRequest)?;
-        return preview_apollo(&state, &user, b.apollo_list_id)
-            .await
-            .map(Json);
+        let staging = preview_apollo(&state, &user, b.apollo_list_id).await?;
+        return Ok((StatusCode::ACCEPTED, Json(staging)).into_response());
     }
     let file_name = q
         .file_name
@@ -738,7 +887,7 @@ async fn preview(
     let kind = files::kind_of(&file_name).ok_or(ApiError::Unprocessable("unsupported_file"))?;
     preview_file(&state, &user, file_name, kind, body)
         .await
-        .map(Json)
+        .map(|p| Json(p).into_response())
 }
 
 async fn preview_file(
@@ -844,112 +993,195 @@ async fn preview_file(
     })
 }
 
+/// Start reading an Apollo list into a preview: the list must be one of the account's (one quick
+/// read), then a job reads it page by page (`sales_jobs::imports`, `imports.apollo_stage`).
+///
+/// Round 5, 5.1: a person's preview of the same list that is still being read (and asked after)
+/// is answered again instead of a second reading of the whole list.
 async fn preview_apollo(
     state: &AppState,
     user: &SalesUser,
     list_id: String,
-) -> Result<ImportPreview, ApiError> {
+) -> Result<ImportStaging, ApiError> {
     let uid = user.0.user_id;
     let studio = user.0.studio_id;
     let list_id = list_id.trim().to_string();
     if list_id.is_empty() || list_id.len() > 100 {
         return Err(ApiError::BadBody(Some("apollo_list_id".into())));
     }
-    let deps = state.sales.apollo.clone();
-    let client = deps
+    let client = state
+        .sales
+        .apollo
         .client
         .clone()
         .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
-    // The list's name, from the account's own lists (a read).
-    let lists = client.lists().await.map_err(apollo_error)?;
+    let now = state.clock.now();
+    let since = now - ABANDONED_AFTER;
+    // Pressed again while the list is read: the same preview, and Apollo is not asked again.
+    let running = with_user(&state.db, uid, async |c| {
+        let Some(id) = jobs::live_apollo_preview(c, &list_id, uid, since).await? else {
+            return Ok::<_, sqlx::Error>(None);
+        };
+        jobs::touch_polled(c, id, now).await?;
+        Ok(Some((id, stage::count(c, id).await?)))
+    })
+    .await?;
+    if let Some((token, rows)) = running {
+        return Ok(ImportStaging { token, rows });
+    }
+    // The list's name, from the account's own lists (a read, waiting little on "busy": 5.3).
+    let lists = client.lists_now().await.map_err(apollo_error)?;
     let name = lists
         .iter()
         .find(|l| l.id == list_id)
         .map(|l| l.name.clone())
         .ok_or(ApiError::NotFound)?;
-    let now = state.clock.now();
-    let job_id = with_user(&state.db, uid, async |c| {
-        jobs::create_staged(c, studio, "apollo", None, Some(&list_id), &[], uid, now).await
-    })
-    .await?;
-    let staged = stage_apollo(state, uid, studio, job_id, &list_id).await;
-    let (total, suggested_market) = match staged {
-        Ok(t) => t,
-        Err(e) => {
-            with_user(&state.db, uid, async |c| {
-                jobs::delete_staged(c, job_id).await
-            })
-            .await?;
-            return Err(e);
+    let stage = json!(ApolloStage {
+        staging: true,
+        list_name: name,
+        ..ApolloStage::default()
+    });
+    let (token, rows) = with_user(&state.db, uid, async |c| {
+        // Two presses at once: the second finds the first's preview.
+        jobs::lock_apollo_preview(c, &list_id, uid).await?;
+        if let Some(id) = jobs::live_apollo_preview(c, &list_id, uid, since).await? {
+            jobs::touch_polled(c, id, now).await?;
+            return Ok::<_, sqlx::Error>((id, stage::count(c, id).await?));
         }
-    };
-    with_user(&state.db, uid, async |c| {
-        jobs::set_total(c, job_id, total as i32).await
+        let id =
+            jobs::create_staged(c, studio, "apollo", None, Some(&list_id), &[], uid, now).await?;
+        db_write::set_apollo_stage(c, id, &stage).await?;
+        let mut payload = json!(StageAt::start());
+        payload["job_id"] = json!(id);
+        payload["list_id"] = json!(list_id);
+        db::sales::jobs::enqueue(
+            c,
+            studio,
+            APOLLO_STAGE,
+            &payload,
+            &format!("{APOLLO_STAGE}:{id}:1"),
+            now,
+        )
+        .await?;
+        Ok((id, 0))
     })
     .await?;
+    Ok(ImportStaging { token, rows })
+}
+
+/// The preview's error for a code the reading stopped on ([`ApolloStage::error`]).
+fn stage_error(code: &str) -> ApiError {
+    match code {
+        "not_found" => ApiError::NotFound,
+        "apollo_not_set_up" => ApiError::Conflict("apollo_not_set_up"),
+        "apollo_busy" => ApiError::Unprocessable("apollo_busy"),
+        "apollo_key_cannot_read" => ApiError::Unprocessable("apollo_key_cannot_read"),
+        "apollo_rejected" => ApiError::Unprocessable("apollo_rejected"),
+        "apollo_out_of_credits" => ApiError::Unprocessable("apollo_out_of_credits"),
+        ABANDONED => ApiError::Unprocessable("preview_abandoned"),
+        _ => ApiError::Unprocessable("apollo_unavailable"),
+    }
+}
+
+/// The preview's line for a list cut at [`MAX_APOLLO_PAGES`] pages (round 5, 5.1).
+const TRUNCATED_LINE: &str = "Apollo's list is longer than 50,000 contacts: only the first 50,000 \
+     were read. Split the list in Apollo to bring in the rest.";
+const _: () = assert!(MAX_APOLLO_PAGES * providers::apollo::PAGE_SIZE == 50_000);
+
+/// An Apollo list's preview: `202` while the list is being read (with the contacts read so
+/// far), then the preview as `POST /api/sales/imports/preview` answers a file's. A reading that
+/// failed answers its error (as the request did before: `apollo_unavailable`, `apollo_busy`...).
+/// Each ask is remembered: a reading nobody asks after stops (`preview_abandoned`, round 5, 5.1).
+#[utoipa::path(
+    get, path = "/api/sales/imports/{id}/preview", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "The preview's token")),
+    responses(
+        (status = 200, body = ImportPreview),
+        (status = 202, body = ImportStaging, description = "Still reading the list: ask again"),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "apollo_not_set_up"),
+        (status = 422, description = "apollo_busy | apollo_key_cannot_read | apollo_rejected | apollo_unavailable | apollo_out_of_credits | preview_abandoned")
+    )
+)]
+async fn get_preview(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let now = state.clock.now();
+    let (job, read, looked) = with_user(&state.db, uid, async |c| {
+        let Some(job) = jobs::get(c, id).await? else {
+            return Ok::<_, sqlx::Error>((None, 0, false));
+        };
+        // Someone is still waiting for it: the reading goes on (written at most every 15 s,
+        // not on every ask).
+        let looked = ApolloStage::of(&job).is_some_and(|s| s.staging)
+            && job.polled_at() < now - chrono::Duration::seconds(15);
+        if looked {
+            jobs::touch_polled(c, id, now).await?;
+        }
+        let read = stage::count(c, id).await?;
+        Ok((Some(job), read, looked))
+    })
+    .await?;
+    let mut job = job.ok_or(ApiError::NotFound)?;
+    // As often as the ask is remembered: a reading whose job died (round 6, 5.3) says so instead
+    // of "still reading" for good.
+    if looked && fail_if_orphaned(&state, user.0.studio_id, id).await? {
+        job = with_user(&state.db, uid, async |c| jobs::get(c, id).await)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    }
+    let stage = ApolloStage::of(&job).ok_or(ApiError::NotFound)?;
+    if let Some(code) = stage.error.as_deref() {
+        return Err(stage_error(code));
+    }
+    if stage.staging {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(ImportStaging {
+                token: id,
+                rows: read,
+            }),
+        )
+            .into_response());
+    }
     let mapping = Mapping::default();
-    let (counts, summary, problems) = count_all(state, uid, job_id, &mapping).await?;
-    Ok(ImportPreview {
-        token: job_id,
+    let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping).await?;
+    if stage.truncated {
+        problems.insert(0, TRUNCATED_LINE.to_string());
+    }
+    Ok(Json(ImportPreview {
+        token: id,
         columns: vec![],
-        rows: total,
+        rows: i64::from(job.total),
         counts,
         summary,
         problems,
-        suggested_list_name: import_list_name(true, Some(&name), Some(&list_id), None),
+        suggested_list_name: import_list_name(
+            true,
+            Some(&stage.list_name),
+            job.apollo_list_id.as_deref(),
+            None,
+        ),
         file_name: None,
-        suggested_market,
+        suggested_market: stage.market,
     })
+    .into_response())
 }
 
-/// Read the list page by page (100 a page, a pause between pages) and stage each contact. The
-/// count, and the market the contacts' countries suggest.
-async fn stage_apollo(
-    state: &AppState,
-    uid: UserId,
-    studio: StudioId,
-    job_id: Uuid,
-    list_id: &str,
-) -> Result<(i64, Option<domain::sales::market::Market>), ApiError> {
-    let deps = state.sales.apollo.clone();
-    let client = deps
-        .client
-        .clone()
-        .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
-    let mut n = 0i32;
-    let mut page = 1u32;
-    let mut countries: Vec<String> = Vec::new();
-    loop {
-        let got = client.contacts(list_id, page).await.map_err(apollo_error)?;
-        let rows: Vec<(i32, Staged)> = got
-            .contacts
-            .into_iter()
-            .map(|v| {
-                n += 1;
-                let contact: ApolloContact = serde_json::from_value(v).unwrap_or_default();
-                let row = from_contact(&contact);
-                if let Some(c) = row.country() {
-                    countries.push(c);
-                }
-                (n, Staged::Mapped(Box::new(row)))
-            })
-            .collect();
-        with_user(&state.db, uid, async |c| {
-            stage::insert_rows(c, studio, job_id, &rows).await
-        })
-        .await?;
-        if !got.has_more || page >= MAX_APOLLO_PAGES {
-            break;
-        }
-        page += 1;
-        if !deps.page_pause.is_zero() {
-            tokio::time::sleep(deps.page_pause).await;
-        }
+/// Refuse to recount or start a preview that is still being read, or whose reading failed.
+fn preview_ready(job: &ImportJob) -> Result<(), ApiError> {
+    match ApolloStage::of(job) {
+        Some(s) if s.staging => Err(ApiError::Unprocessable("not_finished")),
+        Some(ApolloStage {
+            error: Some(code), ..
+        }) => Err(stage_error(&code)),
+        _ => Ok(()),
     }
-    Ok((
-        i64::from(n),
-        domain::sales::market::suggest(countries.iter().map(String::as_str)),
-    ))
 }
 
 /// Count every staged row as an import would treat it (in chunks, writing nothing).
@@ -1075,19 +1307,29 @@ async fn recount(
         .await?
         .filter(|j| j.state == "staged")
         .ok_or(ApiError::NotFound)?;
+    preview_ready(&job)?;
     let mapping = mapping_for(&job, body.mapping)?;
     let options = Options {
         keep_without_number: body
             .keep_without_number
             .unwrap_or(job.options().keep_without_number),
     };
+    // The options are written afresh: an Apollo preview keeps where its reading stands.
+    let stage = ApolloStage::of(&job).map(|s| json!(s));
     with_user(&state.db, uid, async |c| {
-        jobs::set_choice(c, id, Some(&mapping), &options).await
+        jobs::set_choice(c, id, Some(&mapping), &options).await?;
+        if let Some(stage) = &stage {
+            db_write::set_apollo_stage(c, id, stage).await?;
+        }
+        Ok::<_, sqlx::Error>(())
     })
     .await?;
     let (counts, summary, mut problems) = count_all(&state, uid, id, &mapping).await?;
     if !job.is_apollo() {
         problems.splice(0..0, mapping.problems());
+    }
+    if ApolloStage::of(&job).is_some_and(|s| s.truncated) {
+        problems.insert(0, TRUNCATED_LINE.to_string());
     }
     Ok(Json(ImportRecount {
         counts,
@@ -1127,6 +1369,7 @@ async fn start(
     if job.state != "staged" {
         return Err(ApiError::Conflict("already_started"));
     }
+    preview_ready(&job)?;
     // Every list belongs to one market, chosen when it is made (22 Dec 2026).
     let market = body
         .market
@@ -1248,6 +1491,12 @@ async fn get_import(
         if let Some(list) = job.list_id {
             v.market = db::sales::markets::list_market(c, list).await?;
             v.market_misfits = Some(db::sales::markets::import_misfits(c, id).await?);
+            // Found again in a list of the other market, a lead keeps its own (D17, 23 Dec).
+            if job.state != "staged" {
+                for (m, n) in db::sales::markets::kept_other_market(c, id).await? {
+                    v.summary.push(kept_market_line(m, n));
+                }
+            }
         }
         Ok(Some(v))
     })
@@ -1584,7 +1833,8 @@ async fn apollo_lists(
         .client
         .clone()
         .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
-    let lists = client.lists().await.map_err(apollo_error)?;
+    // Inside the request: "busy" at once rather than a long wait (round 5, 5.3).
+    let lists = client.lists_now().await.map_err(apollo_error)?;
     Ok(Json(ApolloLists {
         lists: lists
             .into_iter()
@@ -1597,7 +1847,9 @@ async fn apollo_lists(
     }))
 }
 
-/// Import lists in priority order, with what each holds.
+/// Import lists in priority order, with what each holds and where the Imports page shows it.
+/// Used-up and archived lists come in their places in the order too: the page sends the whole
+/// order back when it moves a list, so their places stay.
 #[utoipa::path(
     get, path = "/api/sales/lists", tag = "sales_imports", security(("session" = [])),
     responses((status = 200, body = ListsView), (status = 404, description = "not_found"))
@@ -1617,6 +1869,11 @@ async fn lists(
 }
 
 fn list_view(l: db_lists::ListWithCounts) -> ListView {
+    let section = match l.section() {
+        db_lists::ListSection::Order => ListSection::Order,
+        db_lists::ListSection::UsedUp => ListSection::UsedUp,
+        db_lists::ListSection::Archived => ListSection::Archived,
+    };
     ListView {
         id: l.id,
         name: l.name,
@@ -1630,6 +1887,9 @@ fn list_view(l: db_lists::ListWithCounts) -> ListView {
         market: domain::sales::market::Market::parse(&l.market)
             .unwrap_or(domain::sales::market::Market::India),
         other_market: l.other_market,
+        fresh_left: l.fresh_left,
+        section,
+        archived_at: l.archived_at,
     }
 }
 
@@ -1688,6 +1948,73 @@ async fn list_rename(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Archive a list: it leaves the calling order and hands out no fresh leads. Its people stay as
+/// they are (those with a rep keep being worked); its place is kept for Unarchive.
+#[utoipa::path(
+    post, path = "/api/sales/lists/{id}/archive", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "List id")),
+    responses((status = 204), (status = 404, description = "not_found"))
+)]
+async fn list_archive(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    set_list_archived(state, user, id, true).await
+}
+
+/// Bring an archived list back to its place in the calling order (or to Used up when it has no
+/// fresh lead left).
+#[utoipa::path(
+    post, path = "/api/sales/lists/{id}/unarchive", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "List id")),
+    responses((status = 204), (status = 404, description = "not_found"))
+)]
+async fn list_unarchive(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    set_list_archived(state, user, id, false).await
+}
+
+async fn set_list_archived(
+    state: AppState,
+    user: SalesUser,
+    id: String,
+    archived: bool,
+) -> Result<StatusCode, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let now = state.clock.now();
+    with_user(&state.db, uid, async |c| {
+        if !db_lists::set_archived(c, id, archived, now).await? {
+            return Err(ApiError::NotFound);
+        }
+        db::audit::record(
+            c,
+            db::audit::AuditEntry {
+                actor: Some(uid),
+                preview_of: user.0.preview_of,
+                action: if archived {
+                    "sales.list_archived"
+                } else {
+                    "sales.list_unarchived"
+                },
+                target_type: "sales_list",
+                target_id: Some(id),
+                data: json!({}),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -1697,6 +2024,7 @@ async fn list_rename(
         start,
         list_imports,
         get_import,
+        get_preview,
         import_people,
         undo,
         review_page,
@@ -1705,12 +2033,15 @@ async fn list_rename(
         apollo_lists,
         lists,
         lists_order,
-        list_rename
+        list_rename,
+        list_archive,
+        list_unarchive
     ),
     components(schemas(
         ApolloPreviewBody,
         ImportColumn,
         ImportPreview,
+        ImportStaging,
         RecountBody,
         ImportRecount,
         StartBody,
@@ -1730,6 +2061,7 @@ async fn list_rename(
         ApolloListView,
         ApolloLists,
         ListView,
+        ListSection,
         ListsView,
         OrderBody,
         RenameBody,

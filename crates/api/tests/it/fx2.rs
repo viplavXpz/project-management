@@ -128,12 +128,13 @@ async fn items_with_comments_are_kept_or_refused_never_a_500(pool: PgPool) {
     .unwrap();
     assert_eq!(kept, item1, "the commented item keeps its row");
 
-    // Swapping or removing the commented item is refused with a code, not a 500.
+    // Removing the commented item is refused with a code, not a 500 (A10: a new file for it is
+    // fine, see `uploads::a_qc_note_never_locks_a_file_in_the_draft`).
     let (s, b) = call(
         &w,
         Method::PUT,
         &items_uri,
-        Some(json!({ "items": [{ "slot_id": slot1, "file_id": f3 }] })),
+        Some(json!({ "items": [{ "slot_id": slot2, "file_id": f3 }] })),
     )
     .await;
     assert_eq!(
