@@ -7,7 +7,8 @@
 -- On a database 0149 never reached (a release that stopped at an earlier migration, then rolled
 -- back) it says so and changes nothing. Run as xp_migrator, as the migration was (forced row
 -- security, owner policy). Prints what it did. Plain SQL, no psql meta-commands: the api tests
--- run this file as it is.
+-- run this file as it is. Its last line prints what it did: on a second run, "0 meeting times
+-- ... 0 next actions ..." with only the night-time count left (those are never changed).
 -- Whether 0149 ran, read as the caller (postgres) before the role changes: the migrations table
 -- belongs to whoever migrated. A database without the table (or not readable) is taken as
 -- migrated: the block uses nothing newer than 0149.
