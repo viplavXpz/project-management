@@ -317,7 +317,9 @@ What `release.sh` does, and what it will not do:
    `deploy/sql/retag-bulk-entries.sql` (migration 0144's `UPDATE` once more: its bulk status
    changes), `deploy/sql/confirm-meetings.sql` (0146's backfill once more: its bookings) and
    `deploy/sql/b20-call-backs.sql` (0144's B20 move once more: the never-reached leads its
-   "Call back on…" made Call backs). A failure only warns, with the command to run by hand. Then `web`, the workers, `render` and the
+   "Call back on…" made Call backs) and `deploy/sql/meeting-scheduled.sql` (0149's Meeting
+   scheduled clean-up once more: the leads it moved to Meeting scheduled or booked). A failure
+   only warns, with the command to run by hand. Then `web`, the workers, `render` and the
    watchdog, each after the previous is healthy. Postgres is not restarted.
 6. **Caddy:** its Caddyfile is a single-file mount, so after the new code is checked out a running
    Caddy still has
@@ -691,8 +693,8 @@ right after the new api). In this order.
 - 0147 locks `app.sales_google_connections` and `app.sales_email_messages` (a new column, an index).
 - 0148 locks `app.sales_people` (a new column).
 - 0140 and 0143 only add or replace functions.
-- **[MERGE placeholder, B22: migration 0149, the Meeting scheduled clean-up. On a yes, say here
-  which rows it rewrites; on a no, delete this line.]**
+- **[MERGE placeholder, B22 (owner: yes): migration 0149, the Meeting scheduled clean-up. Area 1's
+  text goes here at merge: which rows of which tables it rewrites.]**
 
 A long query or an idle transaction on one of these tables (a report, a `psql` left open) is what
 makes a migration wait.
@@ -779,8 +781,9 @@ makes a migration wait.
    (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
    and run the release again. Postgres breaking a deadlock with a live query counts as one of
    these tries too. Right after the api line it prints `N bulk status entries tagged`, the
-   meetings line of `confirm-meetings.sql` and the line of `b20-call-backs.sql`; if it prints a
-   `WARNING:` line for any of them instead, run the command it shows.
+   meetings line of `confirm-meetings.sql`, the line of `b20-call-backs.sql` and the line of
+   `meeting-scheduled.sql`; if it prints a `WARNING:` line for any of them instead, run the
+   command it shows.
 
    **If you run it again after it stopped** (any failure once the migration started), its dump
    step says `the last release did not finish: this dump keeps every older one`: no local dump is
@@ -822,9 +825,10 @@ makes a migration wait.
    a few. Dozens of `>` lines, or a count far above step 2's, are a fault: stop and tell the
    owner, with the ids. The closed leads' count is 0.
 
-   **[MERGE placeholder, B22: migration 0149, the Meeting scheduled clean-up. On a yes: the
-   count before (step 2), the check after, the line of `deploy/sql/meeting-scheduled.sql` in the
-   release's output, and that a rollback does not undo it. On a no, delete this paragraph.]**
+   **[MERGE placeholder, B22 (owner: yes): migration 0149, the Meeting scheduled clean-up. Area
+   1's operator steps go here at merge: the count before (step 2), the check after, what the line
+   of `deploy/sql/meeting-scheduled.sql` in the release's output says, and that a rollback does
+   not undo it (only a point-in-time restore does).]**
 
    0144 gives back only the reshuffled leads the new rep has not worked, and clears their mark;
    the worked ones keep it. **Only a `PROBLEM moved back though worked: <lead id> from <rep id>`

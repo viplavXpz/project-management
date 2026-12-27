@@ -27,7 +27,8 @@
 #      aside (lib/delay-history.sh), if there are any; then, still right after the new api, run the
 #      data fixes again for what the old api wrote during the deploy (sql/retag-bulk-entries.sql:
 #      tag its bulk status changes; sql/confirm-meetings.sql: confirm its bookings;
-#      sql/b20-call-backs.sql: move its never-reached Call backs back to No response). A failure
+#      sql/b20-call-backs.sql: move its never-reached Call backs back to No response;
+#      sql/meeting-scheduled.sql: 0149's Meeting scheduled clean-up for its leads). A failure
 #      there warns and the release goes on. Then the notifier, web, the workers, render and watchdog;
 #   7. recreate Caddy when the Caddyfile it runs is not deploy/Caddyfile (a single-file mount
 #      keeps the old file after `git pull`), then check https://$APP_HOST/api/health/ready through it;
@@ -202,8 +203,8 @@ run_backfills() {
 	run_backfill retag-bulk retag-bulk-entries.sql "the bulk status changes made during the release are not tagged yet and count as calls."
 	run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during the release are not confirmed yet: their reminders stop and Move refuses them."
 	run_backfill b20-call-backs b20-call-backs.sql "the never-reached leads the old api made Call backs during the release are not back at No response yet: they never park."
-	# MERGE (B22, area 1): on a yes, add the meeting-scheduled.sql helper here and in rollback.sh,
-	# task meeting-scheduled; on a no, delete this comment.
+	# B22 (owner: yes): 0149's clean-up again, for the Meeting scheduled leads the old api wrote.
+	run_backfill meeting-scheduled meeting-scheduled.sql "the Meeting scheduled leads the old api changed during the release are not cleaned up yet: an old next action can keep them at the top of Priority."
 }
 
 after_api_roll() {

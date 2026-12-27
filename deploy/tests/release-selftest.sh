@@ -1112,9 +1112,10 @@ case_backfill_files_and_guards() {
 	local name=data_fixes_exist_and_skip_an_unmigrated_database f files script guard update
 	files="$(grep -ho 'run_backfill [a-z-]* [a-z-]*\.sql' "$deploy_src/release.sh" "$deploy_src/rollback.sh" | awk '{print $3}' | sort -u)"
 	[[ -n "$files" ]] || { fail $name "no run_backfill lines found"; return; }
-	# MERGE (round 7): another area's branch adds b20-call-backs.sql (item 2.3); the scripts warn
-	# while it is missing. Empty this list once that branch is in.
-	local pending=" b20-call-backs.sql "
+	# MERGE (round 7): other areas' branches add b20-call-backs.sql (item 2.3) and
+	# meeting-scheduled.sql (item 1.4); the scripts warn while one is missing. Empty this list once
+	# both branches are in.
+	local pending=" b20-call-backs.sql meeting-scheduled.sql "
 	for f in $files; do
 		if [[ ! -f "$deploy_src/sql/$f" && "$pending" == *" $f "* ]]; then continue; fi
 		[[ -f "$deploy_src/sql/$f" ]] || { fail $name "deploy/sql/$f is run by the release but missing"; return; }
@@ -1274,6 +1275,37 @@ case_b20_call_backs() {
 	pass $name
 }
 
+# --- round 7, 7.2 (B22 yes): 0149's Meeting scheduled clean-up runs again after the api roll -----
+case_meeting_scheduled() {
+	local d name=release_and_rollback_run_the_meeting_scheduled_fix_again api ms f
+	d="$(new_dir)"
+	# The files are other areas' (items 1.4, 2.3); stand-ins where they are not on this branch yet.
+	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	ms="$(line_of 'task=meeting-scheduled')"
+	((api > 0 && ms > api)) || { fail $name "release: api $api, meeting-scheduled $ms"; return; }
+	d="$(new_dir)"
+	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
+	FAKE_FAIL="task=meeting-scheduled" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed clean-up failed the release: $out"; return; }
+	grep -qF "WARNING: the Meeting scheduled leads the old api changed" <<<"$out" || { fail $name "no warning: $out"; return; }
+	grep -qF "deploy/sql/meeting-scheduled.sql" <<<"$out" || { fail $name "no command to run by hand: $out"; return; }
+	d="$(new_dir)"
+	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	ms="$(line_of 'task=meeting-scheduled')"
+	((api > 0 && ms > api)) || { fail $name "rollback: api $api, meeting-scheduled $ms"; return; }
+	pass $name
+}
+
 # --- round 7, 7.3: a release run again after one that stopped keeps every pre-release dump --------
 case_rerun_keeps_dumps() {
 	local d name=rerun_of_a_stopped_release_prunes_no_dump
@@ -1365,6 +1397,7 @@ case_rollback_not_done_after_failed_release
 case_rollback_not_done_held_after_failed_release
 case_server_lost_log
 case_b20_call_backs
+case_meeting_scheduled
 case_rerun_keeps_dumps
 
 echo "release-selftest: $passes passed, $fails failed"
