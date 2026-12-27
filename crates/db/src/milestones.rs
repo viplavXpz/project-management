@@ -357,6 +357,26 @@ pub(crate) async fn lock_projects(
     Ok(())
 }
 
+/// B23 (owner, 27 Dec 2026; round 7, 5.4): an edit that takes back the plan the client has
+/// (`WithdrawsSentPlan`) or reopens one they confirmed (`ReopensPlan`) is the project's Lead's,
+/// as sending the plan is (B16): anyone else is refused `plan_sent_lead_only`, before anything is
+/// written. Every edit that leaves the client's plan alone, and every edit of a draft plan, stays
+/// the team's. The Lead set is the database's own (`app.current_user_leads_project`).
+pub(crate) async fn lead_only(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    effect: EditEffect,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    if matches!(
+        effect,
+        EditEffect::WithdrawsSentPlan | EditEffect::ReopensPlan
+    ) && !crate::project_people::caller_leads(conn, project).await?
+    {
+        return Ok(Some("plan_sent_lead_only"));
+    }
+    Ok(None)
+}
+
 /// Carry out what an edit does to the plan and return the plan state afterwards.
 pub(crate) async fn apply_effect(
     conn: &mut PgConnection,
@@ -439,6 +459,10 @@ pub async fn create(
             return Ok(EditOutcome::Refused("delivery_exists"));
         }
     }
+    let effect = structure_edit_effect(plan, input.kind);
+    if let Some(code) = lead_only(conn, project, effect).await? {
+        return Ok(EditOutcome::Refused(code));
+    }
     let last: Option<i32> =
         sqlx::query_scalar("select max(position) from app.milestones where project_id = $1")
             .bind(project.as_uuid())
@@ -495,7 +519,6 @@ pub async fn create(
         .execute(&mut *conn)
         .await?;
     }
-    let effect = structure_edit_effect(plan, input.kind);
     sqlx::query(
         "insert into app.milestones (id, studio_id, project_id, position, name, kind, planned_start, planned_end) \
          values ($6, app.current_studio_id(), $1, $7, $2, $3, $4, $5)",
@@ -645,6 +668,9 @@ pub async fn update_expecting(
     {
         effect = EditEffect::WithdrawsSentPlan;
     }
+    if let Some(code) = lead_only(conn, before.project_id, effect).await? {
+        return Ok((EditOutcome::Refused(code), None));
+    }
     // A milestone with an agreed date never stops being client-facing through an edit (the rules
     // refuse it: that takes a client-approved change request), so the agreed date is never
     // written here. Becoming client-facing starts without an agreed date; confirmation sets it.
@@ -758,6 +784,9 @@ pub async fn delete_returning(
         return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let effect = structure_edit_effect(plan, found.kind);
+    if let Some(code) = lead_only(conn, found.project_id, effect).await? {
+        return Ok((EditOutcome::Refused(code), None));
+    }
     // Its assignees (whole-milestone and on its tasks) go with it; whoever has no assignment
     // left on the project loses access (review S3-1).
     let people = people_of(conn, id).await?;
@@ -931,6 +960,9 @@ pub async fn reorder(
             EditEffect::Free => {}
             other => effect = other,
         }
+    }
+    if let Some(code) = lead_only(conn, project, effect).await? {
+        return Ok(EditOutcome::Refused(code));
     }
     // Once the client has a plan, its client-facing milestones stay in order of their due dates
     // (review P3-5): a reorder that breaks it is refused, as a send would be.

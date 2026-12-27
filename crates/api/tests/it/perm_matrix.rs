@@ -618,6 +618,42 @@ async fn an_assigned_artist_is_refused_every_lead_power(pool: PgPool) {
             ));
         }
     }
+    // B23 (round 7, 5.4): renaming a client-facing step of a sent plan takes the plan back from
+    // the client, so it is the Lead's: `422 plan_sent_lead_only` for Omar (he keeps the route
+    // itself, B16), applied for Ari.
+    let review = h
+        .studio
+        .milestone(
+            project,
+            1,
+            "Look review",
+            MilestoneKind::Review,
+            NaiveDate::from_ymd_opt(2026, 12, 11).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap(),
+        )
+        .await
+        .unwrap();
+    sqlx::query("update app.projects set plan_status = 'sent' where id = $1")
+        .bind(project.as_uuid())
+        .execute(&h.studio.admin)
+        .await
+        .unwrap();
+    let rename = find("PATCH", "/api/projects/{id}/milestones/{mid}");
+    let uri = fill(
+        &"/api/projects/{id}/milestones/{mid}".replace("{mid}", &review.as_uuid().to_string()),
+        &real.project,
+    );
+    let body = r#"{"name":"Look"}"#;
+    let (status, _, text) = call(&h, rename, &uri, Some(&omar_s), Some(body)).await;
+    if status != StatusCode::UNPROCESSABLE_ENTITY || !text.contains("plan_sent_lead_only") {
+        failures.push(format!(
+            "assigned artist renaming on a sent plan: {status} {text}"
+        ));
+    }
+    let (status, _, text) = call(&h, rename, &uri, Some(&ari_s), Some(body)).await;
+    if status != StatusCode::OK {
+        failures.push(format!("creator renaming on a sent plan: {status} {text}"));
+    }
     // The Lead's side (round 7, 5.7): every row with only real ids answers the project's creator,
     // so its 404 for Omar is the refusal and not a missing row. Archiving is skipped (each later
     // write would answer `project_archived`).

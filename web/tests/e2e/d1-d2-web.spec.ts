@@ -8,7 +8,7 @@
 import { expect, test } from '@playwright/test';
 import { signInAs } from './review-helpers';
 import { WEB } from './stack';
-import { openPeople } from './studio-helpers';
+import { addMilestone, openPeople, rowOf } from './studio-helpers';
 import { uxWorld, type UxWorld } from './ux-world';
 
 test.use({ baseURL: WEB });
@@ -141,4 +141,28 @@ test('an_assigned_artist_keeps_the_dates_and_the_banner_goes', async ({ page }) 
 	await banner.getByRole('button', { name: 'Keep dates' }).click();
 	await expect(page.getByText('The dates stay as they are.').first()).toBeVisible();
 	await expect(banner).toHaveCount(0);
+});
+
+// Round 7 (5.4, owner B23): taking back the plan the client has is the Lead's. On SCH-A's sent
+// plan Sameer adding a review step is told whom to ask, with no "withdraw plan" question, and
+// nothing is added; the server refuses it too.
+test('an_assigned_artist_is_told_to_ask_the_lead_before_changing_a_sent_plan', async ({ page }) => {
+	const project = world.detail.project;
+	await signInAs(page, world.people.admin.email);
+	const sent = await page.request.post(`/api/projects/${project}/plan/send`);
+	expect(sent.status(), await sent.text()).toBe(200);
+
+	await signInAs(page, world.people.artist.email);
+	expect(await capsOn(page, project)).not.toContain('plan.send');
+	await page.goto(`/projects/${project}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	await addMilestone(page, { name: 'Colour review', kind: 'review', start: '2030-03-10', end: '2030-03-12' });
+	await expect(page.getByText(/^Ask .+: this changes the plan the client has, so only they can save it\.$/).first()).toBeVisible();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(rowOf(page, 'Colour review')).toHaveCount(0);
+	const made = await page.request.post(`/api/projects/${project}/milestones`, {
+		data: { name: 'Colour review', kind: 'review', planned_start: '2030-03-10', planned_end: '2030-03-12' }
+	});
+	expect(made.status()).toBe(422);
+	expect(((await made.json()) as { error: string }).error).toBe('plan_sent_lead_only');
 });

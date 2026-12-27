@@ -712,6 +712,12 @@ async fn change_milestone(
             }
         }
     }
+    // B23 (round 7, 5.4): a move that takes back or reopens the client's plan is the Lead's.
+    if let Some(p) = &date_plan
+        && let Some(code) = crate::milestones::lead_only(conn, project, p.effect).await?
+    {
+        return Ok(ChangeOutcome::Refused(code));
+    }
     let needs = with_removal(
         date_plan
             .as_ref()
@@ -1004,6 +1010,12 @@ async fn change_task(
         .is_some_and(|p| p.milestone_span.is_some() && !input.may_extend_milestone)
     {
         return Ok(ChangeOutcome::Refused("needs_milestone_edit"));
+    }
+    // B23 (round 7, 5.4): a move that takes back or reopens the client's plan is the Lead's.
+    if let Some(p) = &date_plan
+        && let Some(code) = crate::milestones::lead_only(conn, project, p.effect).await?
+    {
+        return Ok(ChangeOutcome::Refused(code));
     }
     let needs = with_removal(
         date_plan
