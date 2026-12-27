@@ -1,5 +1,6 @@
 <script lang="ts">
-	/** The imports so far, newest first. */
+	/** The imports so far, newest first: folded until opened (the owner, 27 Dec 2026), under the
+	 *  calling order of the lists. */
 	import { dayAt } from '$lib/format';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
@@ -9,6 +10,7 @@
 	import type { ImportView } from './types';
 
 	let { imports }: { imports: ImportView[] } = $props();
+	let folded = $state(true);
 
 	const day = (iso: string) => dayAt(iso);
 
@@ -22,7 +24,7 @@
 	}
 </script>
 
-<List label="Past imports" count={imports.length} testid="imports-list">
+<List label="Past imports" count={imports.length} foldable bind:folded testid="imports-list">
 	{#each imports as i (i.id)}
 		<ListRow name={i.list_name ?? 'Import'} statusWidth="13rem" href={`/sales/imports/${i.id}`} detail={detail(i)} action={{ label: 'Open', name: `Open ${i.list_name ?? 'import'}`, href: `/sales/imports/${i.id}` }} testid="import-row">
 			{#snippet status()}

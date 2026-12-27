@@ -164,6 +164,8 @@ export const LABELS: Record<string, string> = {
 	'sales.rep_market_changed': "Changed an SDR's market",
 	'sales.market_changed': "Changed a lead's market",
 	'sales.list_market_changed': "Changed a list's market",
+	'sales.list_archived': 'Archived a list of sales leads',
+	'sales.list_unarchived': 'Brought back an archived list of sales leads',
 	'sales.recording.played': 'Played a call recording',
 	'sales.calling_user_provisioned': 'Set a rep up for calling',
 	'sales.calling_user_changed': "Changed a rep's calling setup",

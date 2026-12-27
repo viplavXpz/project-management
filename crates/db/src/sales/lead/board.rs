@@ -166,14 +166,16 @@ pub async fn rep_dials(
 }
 
 /// Fresh leads left: unassigned people in the working lane at UNKNOWN or FU with a valid main
-/// phone.
+/// phone, on no archived list (an archived list hands out nothing).
 pub async fn fresh_pool(conn: &mut PgConnection, studio: StudioId) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "select count(*) from app.sales_people p \
          where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
            and p.status in ('UNKNOWN', 'FU') \
            and exists (select 1 from app.sales_phones ph \
-                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable)",
+                       where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
+           and not exists (select 1 from app.sales_lists l \
+                           where l.id = p.list_id and l.archived_at is not null)",
     )
     .bind(studio.as_uuid())
     .fetch_one(conn)
@@ -191,6 +193,8 @@ pub async fn fresh_pools(
            and p.status in ('UNKNOWN', 'FU') \
            and exists (select 1 from app.sales_phones ph \
                        where ph.person_id = p.id and ph.is_main and ph.valid and ph.usable) \
+           and not exists (select 1 from app.sales_lists l \
+                           where l.id = p.list_id and l.archived_at is not null) \
          group by p.market",
     )
     .bind(studio.as_uuid())

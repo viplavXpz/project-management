@@ -1,6 +1,50 @@
-/** Moving a list up or down (from the row menu). */
+/** Moving a list up or down (from the row menu), and the groups of the lists page. */
 import { marketLabel, repsForMarket, type Market, type MarketRep } from '../market';
 import { n } from './counts';
+
+/** Where the page shows a list: the calling order, "Used up" or "Archived" (the API's `section`). */
+export type ListSection = 'order' | 'used_up' | 'archived';
+
+/** The lists by group, each in the server's order (priority, then name). A list the API sent
+ *  without a section (an older server) is in the order. */
+export function groups<T extends { section?: ListSection | null }>(lists: T[]): { order: T[]; usedUp: T[]; archived: T[] } {
+	return {
+		order: lists.filter((l) => !l.section || l.section === 'order'),
+		usedUp: lists.filter((l) => l.section === 'used_up'),
+		archived: lists.filter((l) => l.section === 'archived')
+	};
+}
+
+/** The whole order (every list, used-up and archived ones too) with lists `a` and `b` swapped:
+ *  the arrows swap two lists of the calling order and leave every other list in its slot, so a
+ *  used-up list comes back where it was. Unchanged when either is missing. */
+export function swapIn<T>(all: T[], a: T, b: T): T[] {
+	const i = all.indexOf(a);
+	const j = all.indexOf(b);
+	if (i < 0 || j < 0 || i === j) return all;
+	const out = all.slice();
+	out[i] = b;
+	out[j] = a;
+	return out;
+}
+
+/** The whole order with `id` first, above every list (used-up and archived ones too, so none of
+ *  them comes back above it). Unchanged when it is first already or missing. */
+export function toTop<T>(all: T[], id: T): T[] {
+	const i = all.indexOf(id);
+	if (i <= 0) return all;
+	return [id, ...all.slice(0, i), ...all.slice(i + 1)];
+}
+
+/** People, filtered to one list (the people page's own filter, so the address can be shared). */
+export function listPeopleHref(id: string): string {
+	return `/sales/people?f=${encodeURIComponent(`list:any_of:${id}`)}`;
+}
+
+/** "34 of 120 fresh left": the leads the top-up can still hand out, of the list's people. */
+export function freshLine(fresh: number, people: number): string {
+	return `${n(fresh)} of ${n(people)} fresh left`;
+}
 
 /** `ids` with the one at `index` moved by `delta` places (-1 up, +1 down); unchanged at an end. */
 export function move<T>(ids: T[], index: number, delta: -1 | 1): T[] {
@@ -19,11 +63,12 @@ export function listDetail(l: {
 	market?: Market | null;
 	other_market?: number;
 	people: number;
-	unassigned: number;
 	called: number;
 	meetings: number;
 }): string {
-	const counts = `${n(l.people)} ${l.people === 1 ? 'person' : 'people'}, ${n(l.unassigned)} waiting for an SDR, ${n(l.called)} called, ${n(l.meetings)} in meetings`;
+	// "Waiting for an SDR" counted closed, do-not-contact, parked and numberless leads too: the
+	// fresh count beside it says what is really left (27 Dec 2026).
+	const counts = `${n(l.people)} ${l.people === 1 ? 'person' : 'people'}, ${n(l.called)} called, ${n(l.meetings)} in meetings`;
 	const other = l.other_market ? `, ${n(l.other_market)} of another market` : '';
 	return `${l.market ? `${marketLabel(l.market)} · ` : ''}${counts}${other}`;
 }

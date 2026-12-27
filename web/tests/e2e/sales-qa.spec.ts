@@ -636,9 +636,9 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		rec.note(`lists before: ${names.join(' > ')}`);
 		const autumn = rows.filter({ hasText: 'Autumn sheet' });
 		await expect(autumn).toHaveCount(1);
-		// UX 9.9: each list has its own up and down arrows.
-		await autumn.getByRole('button', { name: 'Move Autumn sheet up' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'moved up' })).toBeAttached();
+		// UX 9.9: each list has its own up and down arrows. A new list is on top (27 Dec 2026).
+		await autumn.getByRole('button', { name: 'Move Autumn sheet down' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'moved down' })).toBeAttached();
 		rec.note(`lists after: ${(await rows.locator('.name').allInnerTexts()).join(' > ')}`);
 		await rec.shot(page, 'list-priority');
 	});

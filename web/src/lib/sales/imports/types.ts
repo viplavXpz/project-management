@@ -168,6 +168,11 @@ export interface ListView {
 	market?: Market | null;
 	/** Leads of the list that are in the other market. */
 	other_market?: number;
+	/** Leads the top-up can still hand out (the pool's own conditions). */
+	fresh_left?: number;
+	/** Where the page shows it: in the calling order, used up or archived. */
+	section?: 'order' | 'used_up' | 'archived';
+	archived_at?: string | null;
 }
 
 export interface ApolloListView {

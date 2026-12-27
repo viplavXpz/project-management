@@ -147,6 +147,73 @@ test('the lists are ordered with the keyboard', async ({ page }) => {
 	await expect(page.getByRole('status').filter({ hasText: 'moved down' })).toBeVisible();
 });
 
+test('the lists page: a new list goes on top, lists move to the top, archive and come back, and a name opens People', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await check(page);
+	await page.getByTestId('import-list-name').fill('Autumn sheet');
+	await page.getByTestId('import-start').click();
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+
+	await open(page);
+	// The calling order stands above the past imports, which are folded.
+	const order = page.getByTestId('list-order');
+	const past = page.getByTestId('imports-list');
+	expect((await order.boundingBox())!.y).toBeLessThan((await past.boundingBox())!.y);
+	await expect(page.getByTestId('import-row')).toHaveCount(0);
+	await page.getByRole('button', { name: /^Past imports/ }).click();
+	await expect(page.getByTestId('import-row').filter({ hasText: 'Autumn sheet' })).toHaveCount(1);
+
+	// The new list is first, with what is left to hand out.
+	const rows = page.getByTestId('list-row');
+	await expect(rows).toHaveCount(3);
+	await expect(rows.nth(0).locator('.name')).toHaveText('Autumn sheet');
+	await expect(rows.nth(0).getByTestId('list-fresh')).toContainText(/\d+ of \d+ fresh left/);
+	await expect(rows.nth(0).getByRole('meter')).toBeVisible();
+
+	// Move to top from the menu.
+	await page.getByRole('button', { name: 'More for Cold list' }).click();
+	await page.getByRole('menuitem', { name: 'Move to top' }).click();
+	await expect(rows.nth(0).locator('.name')).toHaveText('Cold list');
+	await expect(page.getByRole('status').filter({ hasText: 'moved to the top' })).toBeAttached();
+
+	// Archived: out of the order, in the folded Archived group, and back with Unarchive.
+	await page.getByRole('button', { name: 'More for Cold list' }).click();
+	await page.getByRole('menuitem', { name: 'Archive' }).click();
+	await expect(rows).toHaveCount(2);
+	const archived = page.getByTestId('lists-archived');
+	await expect(archived).toContainText('Archived');
+	await expect(page.getByTestId('list-archived-row')).toHaveCount(0);
+	await archived.getByRole('button', { name: /^Archived/ }).click();
+	await expect(page.getByTestId('list-archived-row')).toHaveText(/Cold list/);
+	await page.getByRole('button', { name: 'More for Cold list' }).click();
+	await page.getByRole('menuitem', { name: 'Unarchive' }).click();
+	await expect(rows).toHaveCount(3);
+	await expect(rows.nth(0).locator('.name')).toHaveText('Cold list');
+	await expect(page.getByTestId('lists-archived')).toHaveCount(0);
+
+	// Renamed from the menu.
+	await page.getByRole('button', { name: 'More for Cold list' }).click();
+	await page.getByRole('menuitem', { name: 'Rename…' }).click();
+	await page.getByTestId('list-rename-name').fill('Chilly list');
+	await page.getByTestId('list-rename-save').click();
+	await expect(rows.nth(0).locator('.name')).toHaveText('Chilly list');
+
+	let results = await new AxeBuilder({ page }).analyze();
+	expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+
+	// On a phone the rows still fit.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(rows.nth(0).getByTestId('list-fresh')).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	results = await new AxeBuilder({ page }).analyze();
+	expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+
+	// A list's name opens People filtered to that list.
+	await rows.filter({ hasText: 'Autumn sheet' }).locator('.name a').click();
+	await expect(page).toHaveURL(/\/sales\/people\?f=list%3Aany_of%3A[0-9a-f-]{36}$/);
+});
+
 test('a rep cannot open the imports page', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	const res = await page.goto('/sales/imports');
@@ -206,6 +273,8 @@ test('round 7 (6.6, 6.5): an import with only a row to decide has one main butto
 	// to), and the name stays on one line.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await open(page);
+	// Past imports are folded under the calling order (the owner, 27 Dec 2026).
+	await page.getByRole('button', { name: /^Past imports/ }).click();
 	const row = page.getByTestId('import-row').filter({ hasText: 'Kiwi' });
 	await expect(row).toHaveCount(1);
 	const rowBox = (await row.boundingBox())!;
