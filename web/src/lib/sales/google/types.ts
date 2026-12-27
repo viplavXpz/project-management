@@ -66,7 +66,8 @@ export type Meeting = {
 	/** After a move only: whether Google sent the guests the new time. */
 	invitation_sent?: boolean | null;
 	attendees: string[];
-	/** Who was invited, named: the client, the organizer (the rep) and the colleagues. */
+	/** Who was invited, named: the client, the organizer (the rep), the colleagues and any extra
+	 *  guests (`guest`, named by their address). */
 	guests?: MeetingGuest[];
 	mine: boolean;
 	rep_time_zone: string;
@@ -77,9 +78,10 @@ export type Meeting = {
 
 export type MeetingReminder = { id: string; at: string; channel: 'whatsapp' | 'email' | string; label: string };
 
-export type TeamMember = { id: string; name: string };
+/** A sales colleague who can be invited, with the address the invitation goes to. */
+export type TeamMember = { id: string; name: string; email?: string | null };
 
-export type MeetingGuest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | string };
+export type MeetingGuest = { name: string; email?: string | null; role: 'client' | 'organizer' | 'team' | 'guest' | string };
 
 export type MeetingList = {
 	person_time_zone?: string | null;
@@ -90,6 +92,8 @@ export type MeetingList = {
 	person_opted_out?: boolean;
 	meetings: Meeting[];
 	team: TeamMember[];
+	/** The caller, who organizes what they book, on their Google account's calendar. */
+	organizer?: TeamMember;
 };
 
 /** One file of an email template (17 Dec: the brochure is the "Brochure" template's PDF). */
