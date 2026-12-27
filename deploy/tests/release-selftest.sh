@@ -1112,10 +1112,8 @@ case_backfill_files_and_guards() {
 	local name=data_fixes_exist_and_skip_an_unmigrated_database f files script guard update
 	files="$(grep -ho 'run_backfill [a-z-]* [a-z-]*\.sql' "$deploy_src/release.sh" "$deploy_src/rollback.sh" | awk '{print $3}' | sort -u)"
 	[[ -n "$files" ]] || { fail $name "no run_backfill lines found"; return; }
-	# MERGE (round 7): other areas' branches add b20-call-backs.sql (item 2.3) and
-	# meeting-scheduled.sql (item 1.4); the scripts warn while one is missing. Empty this list once
-	# both branches are in.
-	local pending=" b20-call-backs.sql meeting-scheduled.sql "
+	# Files a branch still has to add (the scripts warn while one is missing); none now.
+	local pending=" "
 	for f in $files; do
 		if [[ ! -f "$deploy_src/sql/$f" && "$pending" == *" $f "* ]]; then continue; fi
 		[[ -f "$deploy_src/sql/$f" ]] || { fail $name "deploy/sql/$f is run by the release but missing"; return; }

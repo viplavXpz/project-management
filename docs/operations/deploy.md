@@ -607,7 +607,7 @@ Docker log files on the server may still hold the Exotel webhook key (`EXOTEL_VO
 callers' numbers, lead searches, Meta's verify token and Apollo webhook tokens. The release
 replaces `api` (its old container, and the old API log with it, is removed). Until 24 Dec
 Caddy was not replaced by a release, and it reads the Caddyfile only when it starts; since the
-release of the audit rounds (2 to 6) `release.sh` recreates it whenever its Caddyfile changed, so
+release of the audit rounds (2 to 7) `release.sh` recreates it whenever its Caddyfile changed, so
 step 1 is done by the release itself (check it as step 1 says).
 
 1. **Load the new Caddyfile.** The file is mounted on its own, so a running Caddy still sees the
@@ -659,20 +659,20 @@ step 1 is done by the release itself (check it as step 1 says).
 
 Record the date in the launch checklist's notes when done.
 
-## Release of the audit rounds (2 to 6, migrations 0140 to 0148): the operator's steps
+## Release of the audit rounds (2 to 7, migrations 0140 to 0149): the operator's steps
 
 (Planned for 25 Dec and first written then; other pages still call it "Release of 25 Dec".
-Rounds 7 and later of the audit changed the same migrations in place before any release.)
+Round 7 of the audit changed the same migrations in place before any release and added 0149.)
 
-**Test or staging databases first.** Migrations 0140 to 0148 were edited in place during the
+**Test or staging databases first.** Migrations 0140 to 0149 were edited in place during the
 review rounds (they were never released). Production never ran any of them, so it is safe. A test
 or staging database that ran an earlier build of the audit-rounds branch is not: sqlx refuses it
 (`migration ... was previously applied but has been modified`), and 0148 renamed a column since.
 Rebuild such a database from scratch (or from a fresh copy of production) before trying this
 release on it, and check the test server before using it for that.
 
-For the server operator, once, for the first release that carries rounds 2 to 6 of the 23 Dec
-audit (migrations 0140 to 0148; Caddy's own log filtered, the Caddyfile check and reload, the
+For the server operator, once, for the first release that carries rounds 2 to 7 of the 23 Dec
+audit (migrations 0140 to 0149; Caddy's own log filtered, the Caddyfile check and reload, the
 migration lock limit and retry, `XP_MIGRATE_DB_AHEAD`, the `:live` image tag, the data fixes run
 right after the new api). In this order.
 
@@ -693,8 +693,9 @@ right after the new api). In this order.
 - 0147 locks `app.sales_google_connections` and `app.sales_email_messages` (a new column, an index).
 - 0148 locks `app.sales_people` (a new column).
 - 0140 and 0143 only add or replace functions.
-- **[MERGE placeholder, B22 (owner: yes): migration 0149, the Meeting scheduled clean-up. Area 1's
-  text goes here at merge: which rows of which tables it rewrites.]**
+- 0149 changes data only: it rewrites `meeting_at` and the next action (`follow_up_on` and its
+  time) of open Meeting scheduled leads in `app.sales_people` and adds one `app.sales_timeline`
+  entry for each change. It never writes `app.sales_meetings` and never calls Google.
 
 A long query or an idle transaction on one of these tables (a report, a `psql` left open) is what
 makes a migration wait.
@@ -772,6 +773,10 @@ makes a migration wait.
    SQL
    wc -l <~/b20-before.txt                         # B20's leads: write the number down
    xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people where lane = 'closed' and tries <> 0"
+   # B22 (0149): Meeting scheduled leads whose time differs from their booked meeting; write it down
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p join lateral (select m.at from app.sales_meetings m where m.person_id = p.id and m.state = 'booked' and m.confirmed_at is not null and m.at > now() order by m.at, m.id limit 1) b on true where p.lane = 'meeting' and p.meeting_at is distinct from b.at"
+   # B22 (0149), for information: Meeting scheduled leads whose next action is due before the meeting
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p where p.lane = 'meeting' and p.meeting_at > now() and p.follow_up_on <= (now() at time zone coalesce((select z.name from pg_timezone_names z where z.name = p.time_zone), 'Asia/Kolkata'))::date"
    ```
 3. **Release:** `deploy/release.sh <sha>` (no `--contract`: these migrations only add).
    Expect, in its output: `checking deploy/Caddyfile with the pinned Caddy image` before the dump,
@@ -829,10 +834,21 @@ makes a migration wait.
    a few. Dozens of `>` lines, or a count far above step 2's, are a fault: stop and tell the
    owner, with the ids. The closed leads' count is 0.
 
-   **[MERGE placeholder, B22 (owner: yes): migration 0149, the Meeting scheduled clean-up. Area
-   1's operator steps go here at merge: the count before (step 2), the check after, what the line
-   of `deploy/sql/meeting-scheduled.sql` in the release's output says, and that a rollback does
-   not undo it (only a point-in-time restore does).]**
+   **B22 (0149, the Meeting scheduled clean-up):** run step 2's first B22 count again: it is now 0.
+   The release's line from `deploy/sql/meeting-scheduled.sql` (it runs the same body after the
+   api roll, for what the old api wrote meanwhile) ends with `0 meeting times…, 0 next actions…,
+   N night-time…`: nothing was left to fix. The N night-time leads are Meeting scheduled leads with
+   no booked meeting and a meeting time before 07:00 on the lead's clock (probably an AM/PM slip);
+   nothing changed for them. List them (ids only) with the query in 0149's header and send each
+   rep their ids to check by hand. What 0149 changed:
+
+   ```bash
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select data ->> 'rule', count(*) from app.sales_timeline where data ->> 'rule' in ('meeting_time_from_booking', 'ms_next_action') group by 1"
+   ```
+
+   0149 changes data only, so the old release keeps working on it. **A rollback does not undo it**
+   (only a point-in-time restore does); each history entry keeps the old value (`from`,
+   `was_follow_up_on`). After a rollback the SQL file skips itself if 0149 never ran.
 
    0144 gives back only the reshuffled leads the new rep has not worked, and clears their mark;
    the worked ones keep it. **Only a `PROBLEM moved back though worked: <lead id> from <rep id>`
