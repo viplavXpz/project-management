@@ -48,11 +48,15 @@ test('Settings: the old addresses scroll to Settings and open it', async ({ page
 	}
 });
 
-test('Settings: not there for someone who may change none of them; the rounds stay in "…"', async ({ page }) => {
+test('Settings: read-only for someone who may change none of them; the rounds stay in "…"', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByTestId('project-brief')).toBeVisible();
-	await expect(page.getByTestId('project-settings')).toHaveCount(0);
+	// Everyone on the project reads the rules, with nothing to change (round 7, 5.5).
+	const settings = page.getByTestId('project-settings');
+	await expect(settings).toBeVisible();
+	await expect(settings.getByRole('button', { name: /^Change/ })).toHaveCount(0);
+	await expect(settings.locator('input, select, textarea')).toHaveCount(0);
 	await page.locator('header.ph').getByRole('button', { name: /^More for / }).click();
 	await page.getByRole('menuitem', { name: 'Review rounds' }).click();
 	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'Review rounds' })).toBeVisible();

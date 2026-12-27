@@ -179,11 +179,13 @@ test('delete your latest outcome and the lead goes back', async ({ page, request
 	await expect.poll(facts).toEqual(before);
 });
 
-test('the call card stands at the top of Activity, above the list; the note box folds away under it', async ({ page, request }) => {
+test('the call card stands above the list (at the top of Activity, or above the brief in one column); the note box folds away', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await onLead(page, f);
 	await page.getByTestId('call-main').click();
-	const card = page.getByTestId('activity').getByTestId('outcome-form');
+	// At 1280 x 720 the lead is one column, so the card stands above the brief (round 7, 6.1);
+	// beside the brief it is at the top of Activity. Either way it is above the list.
+	const card = page.getByTestId('lead-page').getByTestId('outcome-form');
 	await expect(card).toBeVisible();
 	for (const id of ['toggle-connected', 'toggle-no-answer', 'didnt-call']) await expect(card.getByTestId(id)).toBeVisible();
 	await card.getByTestId('toggle-no-answer').click();
