@@ -1495,6 +1495,76 @@ async fn a_reminder_refused_with_131050_opts_the_lead_out(pool: PgPool) {
     assert_eq!(replied_flags(&r.g).await, 0);
 }
 
+/// Round 7 (4.10, tc #12): Meta's 131050 "failed" status for a WhatsApp reminder that reaches us
+/// before the reminder job has saved the send's id is parked; saving it fails the reminder and
+/// opts out everyone with the number (another rep's lead too), one history line each.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_131050_that_arrives_before_the_reminder_is_saved_opts_out(pool: PgPool) {
+    use axum::body::Body;
+    use axum::http::{Request, header};
+    use domain::sales::chat::refusal::STOPPED_MARKETING;
+    use hmac::{Hmac, Mac};
+    const SECRET: &str = "meta-app-secret";
+    let g = super::google_connect::g_harness_with(pool, |c| {
+        c.whatsapp_app_secret = SECRET.into();
+    })
+    .await;
+    g.h.clock.set(booked_on());
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    // Another rep's lead with the same number.
+    let other = g.person(g.w.rep_b, "Anita R", None).await;
+    let rep = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    book(&g, &rep, anita, meeting_at()).await;
+    approve(&g).await;
+    sql(
+        &g,
+        "delete from app.sales_meeting_reminders where channel = 'email'",
+    )
+    .await;
+    // Meta is quicker than we are: the reminder's send will be "fake-wa-1".
+    let failed = json!({"entry": [{"changes": [{"value": {"statuses": [
+        {"id": "fake-wa-1", "status": "failed", "errors": [{"code": 131050}]}]}}]}]});
+    let bytes = failed.to_string().into_bytes();
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+    mac.update(&bytes);
+    let hex: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let req = Request::post("/api/hooks/whatsapp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-hub-signature-256", format!("sha256={hex}"))
+        .body(Body::from(bytes))
+        .unwrap();
+    assert_eq!(g.h.send(req).await.status(), StatusCode::OK);
+    run_at(&g, three_days_before()).await;
+    assert_eq!(g.h.wa.named_templates().len(), 1, "sent once");
+    assert_eq!(rows(&g).await.iter().filter(|r| r.3 == "failed").count(), 1);
+    for p in [anita, other] {
+        let opted: bool =
+            sqlx::query_scalar("select whatsapp_opt_out from app.sales_people where id = $1")
+                .bind(p.as_uuid())
+                .fetch_one(&g.h.db.admin)
+                .await
+                .unwrap();
+        assert!(opted, "{p} opted out of WhatsApp");
+        let lines: i64 = sqlx::query_scalar(
+            "select count(*) from app.sales_timeline where person_id = $1 and summary = $2",
+        )
+        .bind(p.as_uuid())
+        .bind(STOPPED_MARKETING)
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(lines, 1, "{p}");
+    }
+    // The next WhatsApp reminder is not sent.
+    run_at(&g, on_the_day()).await;
+    assert_eq!(g.h.wa.named_templates().len(), 1);
+}
+
 /// Round 6 (3.7): another refusal at once opts nobody out.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_reminder_refused_otherwise_opts_nobody_out(pool: PgPool) {

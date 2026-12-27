@@ -329,8 +329,10 @@ async fn a_whatsapp_meta_accepted_without_an_id_is_never_sent_again(pool: PgPool
     let r = deliver(&w, t0()).await;
     assert_eq!((r.retried, r.failed, r.fell_back), (0, 0, 0));
     let wa_sends = meta.calls();
-    assert!(wa_sends >= 1);
     let s = sends(&w).await;
+    // One call per WhatsApp send, no more (round 7, tc #7).
+    let wa_rows = s.iter().filter(|x| x.channel == "whatsapp").count();
+    assert_eq!(usize::try_from(wa_sends).unwrap(), wa_rows);
     let wa = &of(&s, w.riya, "whatsapp")[0];
     assert_eq!(wa.status, "sent");
     assert_eq!(wa.attempts, 1);
@@ -357,6 +359,86 @@ async fn a_whatsapp_meta_accepted_without_an_id_is_never_sent_again(pool: PgPool
         deliver(&w, t0() + Duration::hours(h)).await;
     }
     assert_eq!(meta.calls(), wa_sends);
+}
+
+/// Round 7 (4.1): a WhatsApp send that timed out (or met a 5xx, or a dropped connection) may have
+/// reached Meta. It ends as sent, unconfirmed, after one call: no retry that sends the client a
+/// second copy, and no email in its place. Admin health counts it as sent, never as failed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_whatsapp_timeout_is_sent_unconfirmed_after_one_call(pool: PgPool) {
+    let mut w = world(pool).await;
+    let timeout = || {
+        Err(ProviderError::Unavailable(
+            "whatsapp request failed: operation timed out".into(),
+        ))
+    };
+    let meta = Scripted::with(vec![
+        timeout(),
+        Err(ProviderError::Unavailable(
+            "whatsapp http 503, meta error 0/0".into(),
+        )),
+    ]);
+    w.senders.whatsapp = Arc::new(meta.clone());
+    share(&w, t0()).await;
+    fanout(&w, t0()).await;
+    let r = deliver(&w, t0()).await;
+    assert_eq!((r.retried, r.failed, r.fell_back), (0, 0, 0));
+    let s = sends(&w).await;
+    let wa: Vec<_> = s.iter().filter(|x| x.channel == "whatsapp").collect();
+    assert_eq!(wa.len(), 2);
+    assert_eq!(meta.calls(), 2);
+    for x in &wa {
+        assert_eq!((x.status.as_str(), x.attempts), ("sent", 1));
+        assert!(x.last_error.is_some());
+        assert!(!x.has_payload);
+    }
+    assert!(s.iter().all(|x| x.fallback_of.is_none()));
+    for h in [1, 7, 24] {
+        deliver(&w, t0() + Duration::hours(h)).await;
+    }
+    assert_eq!(meta.calls(), 2);
+
+    // Admin health's counts: sent WhatsApp (the daily unique limit) and failed sends.
+    let (sent, failed): (i64, i64) = sqlx::query_as(
+        "select count(distinct user_id) filter (where status in ('sent', 'delivered')), \
+                count(*) filter (where status = 'failed') \
+         from app.notify_sends where channel = 'whatsapp'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((sent, failed), (2, 0));
+}
+
+/// Round 7 (4.1): "too many requests" (a 429, or Meta's rate-limit codes) and a connection that
+/// never opened sent nothing, so those are tried again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_whatsapp_429_or_a_failed_connect_is_retried(pool: PgPool) {
+    let mut w = world(pool).await;
+    let meta = Scripted::with(vec![
+        Err(ProviderError::Unavailable(
+            "whatsapp http 429, meta error 130429/0".into(),
+        )),
+        Err(ProviderError::Unavailable(format!(
+            "{}: connection refused",
+            providers::whatsapp::CONNECT_FAILED
+        ))),
+    ]);
+    w.senders.whatsapp = Arc::new(meta.clone());
+    share(&w, t0()).await;
+    fanout(&w, t0()).await;
+    let r = deliver(&w, t0()).await;
+    assert_eq!(r.retried, 2);
+    assert_eq!(meta.calls(), 2);
+    let wa: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|x| x.channel == "whatsapp")
+        .collect();
+    assert!(wa.iter().all(|x| x.status == "queued" && x.has_payload));
+    let later = t0() + Duration::from_std(retry_delay(1).unwrap()).unwrap();
+    assert_eq!(deliver(&w, later).await.sent, 2);
+    assert_eq!(meta.calls(), 4);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

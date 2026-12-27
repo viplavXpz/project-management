@@ -23,6 +23,10 @@
 	 * Focus (round 6, 4.4): asking moves it to Cancel; Cancel brings it back to Retry; Send again
 	 * takes it to the message box when there is one (else back to Retry). The question sits outside
 	 * the alert, so the error is read once and the question when it appears.
+	 *
+	 * Round 7: a retry WhatsApp or the server refuses says why under the row, in its alert, whatever
+	 * the composer shows (4.6: `onretry` gives the refusal sentence); each Retry is described by
+	 * its own message's error, and Send again and Cancel by the question (4.8).
 	 */
 	import { tick } from 'svelte';
 
@@ -35,12 +39,18 @@
 		message: FailedWa;
 		/** A send is on its way: Retry is grey and does nothing. */
 		busy?: boolean;
+		/** Sends it again; a string it gives back is why the send was refused (shown here). */
 		onretry?: (m: FailedWa) => unknown;
 		/** Where focus goes after Send again (the message box), when there is one. */
 		messageBox?: () => HTMLElement | null | undefined;
 	} = $props();
 
+	const uid = $props.id();
+	const errorId = `${uid}-error`;
+	const askId = `${uid}-ask`;
 	let asking = $state(false);
+	/** Why the last retry was refused, when the parent says. */
+	let refused = $state('');
 	/** Our own press, until its send settles (a parent that does not pass `busy`). */
 	let pressed = $state(false);
 	let retryButton = $state<HTMLButtonElement | null>(null);
@@ -50,8 +60,10 @@
 	async function send() {
 		if (grey || !onretry) return;
 		pressed = true;
+		refused = '';
 		try {
-			await onretry(message);
+			const r = await onretry(message);
+			refused = typeof r === 'string' ? r : '';
 		} finally {
 			pressed = false;
 		}
@@ -85,16 +97,19 @@
 </script>
 
 <div class="failed" data-testid="wa-failed">
-	<p class="problem" role="alert">{message.error ?? 'WhatsApp did not accept the message.'}</p>
+	<p class="problem" role="alert" id={errorId}>
+		{message.error ?? 'WhatsApp did not accept the message.'}
+		{#if refused}<span class="refused" data-testid="wa-retry-refused">{refused}</span>{/if}
+	</p>
 	{#if onretry}
 		{#if asking}
 			<p class="ask" data-testid="wa-retry-ask">
-				<span>It may have gone already. Send again?</span>
-				<button type="button" class="btn text small" aria-disabled={grey ? 'true' : undefined} onclick={sendAgain} data-testid="wa-send-again">Send again</button>
-				<button type="button" class="btn text small" bind:this={cancelButton} onclick={cancel} data-testid="wa-retry-cancel">Cancel</button>
+				<span id={askId}>It may have gone already. Send again?</span>
+				<button type="button" class="btn text small" aria-describedby={askId} aria-disabled={grey ? 'true' : undefined} onclick={sendAgain} data-testid="wa-send-again">Send again</button>
+				<button type="button" class="btn text small" aria-describedby={askId} bind:this={cancelButton} onclick={cancel} data-testid="wa-retry-cancel">Cancel</button>
 			</p>
 		{:else}
-			<button type="button" class="btn text small" bind:this={retryButton} aria-disabled={grey ? 'true' : undefined} onclick={retry} data-testid="wa-retry">Retry</button>
+			<button type="button" class="btn text small" bind:this={retryButton} aria-describedby={errorId} aria-disabled={grey ? 'true' : undefined} onclick={retry} data-testid="wa-retry">Retry</button>
 		{/if}
 	{/if}
 </div>
@@ -111,6 +126,11 @@
 	.problem {
 		margin: 0;
 		color: var(--danger);
+	}
+	/* The refusal of a retry, on its own line under the error. */
+	.refused {
+		display: block;
+		color: var(--text-strong);
 	}
 	.ask {
 		display: flex;

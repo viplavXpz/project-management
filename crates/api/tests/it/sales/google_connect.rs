@@ -733,19 +733,67 @@ async fn stuck_of(g: &G) -> (Option<String>, i32) {
 #[test]
 fn the_mail_alerts_link_to_the_persons_page() {
     use api::sales_jobs::google::{
-        late_check_alert, needs_reconnect_alert, refused_mail_alert, skipped_unread_alert,
+        held_mail_alert, late_check_alert, needs_reconnect_alert, refused_mail_alert,
+        skipped_unread_alert,
     };
+    use chrono::TimeZone;
     let rep = UserId(uuid::Uuid::nil());
     let origin = "https://studio.example/";
     let want = format!("https://studio.example/settings/people/{rep}/data");
+    let since = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 27, 8, 35, 0)
+        .unwrap();
     for a in [
         late_check_alert(rep, origin),
         refused_mail_alert(rep, 2, origin),
-        skipped_unread_alert(rep, "Ravi Rep", 1, origin),
+        skipped_unread_alert(rep, "Ravi Rep", 1, None, origin),
+        skipped_unread_alert(rep, "Ravi Rep", 1, Some(since), origin),
+        held_mail_alert(rep, "Ravi Rep", "m-1", since, origin),
         needs_reconnect_alert(rep, origin),
     ] {
         assert!(a.detail.ends_with(&want), "{}: {}", a.dedupe_key, a.detail);
     }
+}
+
+/// Round 7 (4.4): a held message raises an alert that says since when to look in Gmail (IST),
+/// deduped per message; the skipped-unread alert names the same time instead of "the last few
+/// hours" when the mail skipped was held.
+#[test]
+fn the_held_and_skipped_mail_alerts_say_since_when() {
+    use api::sales_jobs::google::{held_mail_alert, skipped_unread_alert};
+    use chrono::TimeZone;
+    let rep = UserId(uuid::Uuid::nil());
+    let origin = "https://studio.example";
+    let since = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 27, 8, 35, 0)
+        .unwrap();
+    let held = held_mail_alert(rep, "Ravi Rep", "m-1", since, origin);
+    assert_eq!(held.dedupe_key, format!("mail_held:{rep}:m-1"));
+    assert!(
+        held.detail.starts_with(
+            "One message in Ravi Rep's Gmail can't be read by the portal yet; it keeps trying. \
+             Ravi Rep should check Gmail for leads' replies since Sun 27 Dec, 14:05 IST."
+        ),
+        "{}",
+        held.detail
+    );
+    let other = held_mail_alert(rep, "Ravi Rep", "m-2", since, origin);
+    assert_ne!(held.dedupe_key, other.dedupe_key);
+    let skipped = skipped_unread_alert(rep, "Ravi Rep", 1, Some(since), origin);
+    assert!(
+        skipped
+            .detail
+            .contains("leads' replies since Sun 27 Dec, 14:05 IST."),
+        "{}",
+        skipped.detail
+    );
+    assert!(!skipped.detail.contains("last few hours"));
+    let came = skipped_unread_alert(rep, "Ravi Rep", 1, None, origin);
+    assert!(
+        came.detail.contains("from the last few hours"),
+        "{}",
+        came.detail
+    );
 }
 
 async fn bounced(g: &G, person: SalesPersonId) -> bool {
