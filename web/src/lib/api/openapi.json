@@ -38740,6 +38740,11 @@
             "description": "A morning try is followed by an afternoon one, and the other way round.",
             "default": true
           },
+          "enabled": {
+            "type": "boolean",
+            "description": "Retries on (the default). Off (hotfix, 28 Dec 2026): a miss plans no next try and never\nparks or hands the lead on, and Today has no Try again (those leads stay with their rep,\nhidden, and do not count toward the target), so fresh leads fill the day. Nothing is\ncleared: turned back on, Try again is as it was.",
+            "default": true
+          },
           "gap_working_days": {
             "type": "integer",
             "format": "int32",

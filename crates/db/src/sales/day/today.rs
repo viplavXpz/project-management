@@ -234,7 +234,14 @@ sectioned as (
              when b.follow_up_on <= $3 and (b.follow_up_time is null or b.follow_up_on < $3)
                then 'due'
              when b.follow_up_on = $3 and b.follow_up_time is not null then 'timed'
-             when b.next_try_at < $4 then 'retry'
+             -- Try again only while retries are on (`day.retry`'s `enabled`, hotfix 28 Dec):
+             -- off, these leads stay their rep's but are on no section, so they are neither
+             -- listed nor counted toward the target, and fresh leads fill the day.
+             when b.next_try_at < $4
+                  and not exists (select 1 from app.sales_settings st
+                                  where st.studio_id = $1 and st.key = 'day.retry'
+                                    and st.value -> 'enabled' = 'false'::jsonb)
+               then 'retry'
              when not b.covered and b.lane = 'working' and b.status in ('UNKNOWN', 'FU')
                   and b.tries = 0 and b.last_call_at is null and b.last_try_at is null
                   and b.follow_up_on is null and b.next_try_at is null

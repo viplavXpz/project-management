@@ -11,6 +11,11 @@ use crate::sales::settings::{RepDay, SettingKey};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct RetryRule {
+    /// Retries on (the default). Off (hotfix, 28 Dec 2026): a miss plans no next try and never
+    /// parks or hands the lead on, and Today has no Try again (those leads stay with their rep,
+    /// hidden, and do not count toward the target), so fresh leads fill the day. Nothing is
+    /// cleared: turned back on, Try again is as it was.
+    pub enabled: bool,
     /// Tries before the lead is parked.
     pub max_tries: u8,
     /// Working days between two tries.
@@ -22,6 +27,7 @@ pub struct RetryRule {
 impl Default for RetryRule {
     fn default() -> Self {
         RetryRule {
+            enabled: true,
             max_tries: 5,
             gap_working_days: 2,
             alternate_half_day: true,
@@ -206,6 +212,21 @@ mod tests {
         assert_eq!(h.start.to_string(), "09:00:00");
         assert_eq!(h.end.to_string(), "18:00:00");
         assert!(Takes::default().allows(None, None, None));
+    }
+
+    /// A `day.retry` row saved before the switch existed keeps retries on.
+    #[test]
+    fn a_saved_rule_without_the_switch_keeps_retries_on() {
+        let r: RetryRule = serde_json::from_value(serde_json::json!({
+            "max_tries": 3, "gap_working_days": 1, "alternate_half_day": false
+        }))
+        .unwrap();
+        assert!(r.enabled);
+        assert_eq!(r.max_tries, 3);
+        let off: RetryRule =
+            serde_json::from_value(serde_json::json!({ "enabled": false })).unwrap();
+        assert!(!off.enabled);
+        assert_eq!(off.max_tries, 5);
     }
 
     #[test]

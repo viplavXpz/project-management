@@ -3,8 +3,9 @@
 //!
 //! Safe to run twice, and twice at once: each rep's `sales_topups` row for their day is locked
 //! first (reps in id order, so two runs never wait on each other in a circle), their need is
-//! worked out from Today and the day's calls after the lock, and the pool is read `for update
-//! skip locked`. People, not companies, are handed out (15 Dec): one company's leads go to
+//! worked out from Today and the day's calls after the lock, and then each market's pool is held
+//! (an advisory lock on studio and market, so two runs wait rather than skip each other: hotfix
+//! 28 Dec) and read `for update skip locked`. People, not companies, are handed out (15 Dec): one company's leads go to
 //! different reps as much as possible.
 //!
 //! Markets (22 Dec 2026): an SDR is only given fresh leads of their own market; an SDR with no
@@ -137,6 +138,12 @@ pub async fn top_up(
             continue;
         }
         asked.push(m);
+        // Two hand-outs of one market wait for each other (hotfix 28 Dec): the pool read below
+        // holds up to `wanted * 4 + 50` rows while the run chooses, so a second run at the same
+        // moment found them all held and `skip locked` gave its rep nothing. Taken after every
+        // rep's lock (reps in id order) and markets in one order, so no two runs wait in a circle;
+        // `skip locked` stays as a safety net.
+        lock_pool(conn, studio, m).await?;
         pool_all.extend(pool(conn, studio, m, (wanted * 4 + 50).min(5000)).await?);
     }
     let pool = pool_all;
@@ -258,6 +265,22 @@ macro_rules! fresh_lead {
     };
 }
 pub(crate) use fresh_lead;
+
+/// Hold `market`'s pool of `studio` for this hand-out until the transaction ends.
+async fn lock_pool(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    market: Market,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('sales_pool:' || $1::text || ':' || $2, 0))",
+    )
+    .bind(studio.as_uuid())
+    .bind(market.as_str())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
 
 /// The unassigned pool of `market`, in sharing order: list priority, then lead date, then id.
 /// People with no rep, in the working lane, still UNKNOWN or FU, not do-not-contact, not parked,

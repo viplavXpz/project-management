@@ -12463,6 +12463,14 @@ export interface components {
              */
             alternate_half_day: boolean;
             /**
+             * @description Retries on (the default). Off (hotfix, 28 Dec 2026): a miss plans no next try and never
+             *     parks or hands the lead on, and Today has no Try again (those leads stay with their rep,
+             *     hidden, and do not count toward the target), so fresh leads fill the day. Nothing is
+             *     cleared: turned back on, Try again is as it was.
+             * @default true
+             */
+            enabled: boolean;
+            /**
              * Format: int32
              * @description Working days between two tries.
              * @default 2

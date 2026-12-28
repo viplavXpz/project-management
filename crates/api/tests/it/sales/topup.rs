@@ -8,8 +8,8 @@ use domain::ids::UserId;
 use serde_json::json;
 use sqlx::PgPool;
 
-use super::retry::{ist, send, world};
-use super::today::person_with;
+use super::retry::{ist, send, set_retries, world};
+use super::today::{names, person_with};
 use crate::common::*;
 
 /// Set a rep's `day.rep` setting directly.
@@ -244,6 +244,43 @@ async fn two_runs_at_once_never_share_a_lead(pool_: PgPool) {
     .unwrap();
     assert_eq!(twice, 0);
     // People, not companies, are handed out (15 Dec): a company's leads may be with both.
+}
+
+/// Hotfix 28 Dec (seen live): two reps' top-ups at the same moment. The first run holds the
+/// pool while it chooses; the second used to skip every held row and give its rep nothing. Now it
+/// waits for the first, then shares out what is left.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_reps_topped_up_at_once_both_get_leads(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    let studio = w.studio;
+    let now = ist(TUE, 9, 0);
+    // Rep A's run, left open: it holds the pool.
+    let mut first = h.db.app.begin().await.unwrap();
+    db::sales::set_local_system(&mut first, studio)
+        .await
+        .unwrap();
+    let given_a = top_up(&mut first, studio, &[w.rep_a], now, false)
+        .await
+        .unwrap();
+    assert_eq!(given_a[0].people, 3, "{given_a:?}");
+    // Rep B's run on another connection, meanwhile.
+    let app = h.db.app.clone();
+    let rep_b = w.rep_b;
+    let second = tokio::spawn(async move {
+        db::sales::with_system(&app, studio, async |c| {
+            top_up(c, studio, &[rep_b], now, false).await
+        })
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!second.is_finished(), "rep B's run waits for rep A's");
+    first.commit().await.unwrap();
+    let given_b = second.await.unwrap().unwrap();
+    assert_eq!(given_b[0].people, 3, "{given_b:?}");
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 3));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -701,5 +738,56 @@ async fn top_up_and_short_agree_on_32_calls_to_12_people(pool_: PgPool) {
         "50 less 20 listed and 12 called"
     );
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(today["short"], json!(false), "{today}");
+}
+
+/// Hotfix 28 Dec: a rep holding 70 leads to try again gets no fresh lead while retries are on
+/// (they fill a target of 36); with retries off the morning hand-out gives 36 fresh leads and the
+/// 70 stay with the rep, untouched.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_retries_off_fresh_leads_fill_the_day_past_70_retries(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 36 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 50, "Fresh", w.list_cold).await;
+    let a = Some(w.rep_a);
+    for i in 0..70 {
+        person_with(
+            &h,
+            &w,
+            a,
+            &format!("Retry {i:02}"),
+            "UNKNOWN",
+            "tries = 1, last_try_at = '2026-12-07 10:00+05:30', \
+             next_try_at = '2026-12-08 09:00+05:30'",
+        )
+        .await;
+    }
+    set_retries(&h, &w, false).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 70 + 36, "70 held + 36 fresh");
+    let given: i32 = sqlx::query_scalar(
+        "select given from app.sales_topups where rep_id = $1 and day = '2026-12-08'",
+    )
+    .bind(w.rep_a.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(given, 36);
+    let held: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_people where owner_id = $1 and name like 'Retry%' \
+         and next_try_at is not null",
+    )
+    .bind(w.rep_a.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(held, 70);
+    h.clock.set(ist(TUE, 10, 0));
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(names(&today, "fresh").len(), 36, "{today}");
+    assert_eq!(names(&today, "retry").len(), 0, "{today}");
     assert_eq!(today["short"], json!(false), "{today}");
 }

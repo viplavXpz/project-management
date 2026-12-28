@@ -177,6 +177,10 @@ pub async fn reshuffle(
     {
         return Ok(Reshuffle::NotDue);
     }
+    // Retries off (hotfix, 28 Dec): no hand-on, even of a move asked for before the switch.
+    if !retry::rule_and_hours(conn, studio).await?.0.enabled {
+        return Ok(Reshuffle::NotDue);
+    }
     let all_reps = access::sales_reps(conn, studio).await?;
     let rep_markets = markets::rep_markets(conn, studio).await?;
     let reps: Vec<&access::RepRef> = all_reps

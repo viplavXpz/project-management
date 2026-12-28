@@ -16,11 +16,13 @@
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { rangeProblem, retryConsequence } from '../settings/words';
 	import type { DaySettings } from './types';
+	import { daySettingsBody, retriesHint } from './day-settings';
 
 	const me = $derived(page.data.me);
 	const canSettings = $derived(!!me?.sales_caps?.includes('sales.settings'));
 
 	let loaded = $state(false);
+	let retries = $state(true);
 	let maxTries = $state(5);
 	let gap = $state(2);
 	let alternate = $state(true);
@@ -39,6 +41,7 @@
 	async function load() {
 		const s = await getJson<DaySettings>('/api/sales/settings/day');
 		if (s) {
+			retries = s.retry.enabled ?? true;
 			maxTries = s.retry.max_tries;
 			gap = s.retry.gap_working_days;
 			alternate = s.retry.alternate_half_day;
@@ -57,7 +60,7 @@
 	const gapProblem = $derived(rangeProblem(gap, 1, 10));
 	const consequence = $derived(triesProblem || gapProblem ? '' : retryConsequence(Number(maxTries), Number(gap)));
 
-	const values = () => [Number(maxTries), Number(gap), alternate, start, end];
+	const values = () => [retries, Number(maxTries), Number(gap), alternate, start, end];
 	/** Whether the day form differs from what is saved (the page's one Save asks). */
 	export const changed = () => isDirty(values(), baseline);
 
@@ -69,10 +72,7 @@
 			attempt++;
 			return false;
 		}
-		const body = {
-			retry: { max_tries: Number(maxTries), gap_working_days: Number(gap), alternate_half_day: alternate },
-			hours: { start: `${start}:00`, end: `${end}:00` }
-		};
+		const body = daySettingsBody({ retries, maxTries, gap, alternate, start, end });
 		const result = await mutator.run(() => sendJson(fetch, 'PUT', '/api/sales/settings/day', body), {
 			done: 'Day settings saved',
 			invalidate: false,
@@ -95,6 +95,9 @@
 
 		<form class="rule" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Retry rule and working hours">
 			<h2 class="h">Tries and retries</h2>
+			<SettingRow label="Retries (Try again)" hint={retriesHint(retries)}>
+				{#snippet children(a)}<input type="checkbox" class="switch" role="switch" bind:checked={retries} {...a.input} data-testid="day-retries" />{/snippet}
+			</SettingRow>
 			<SettingRow label="Tries per rep before the lead moves on" hint="1 to 10. A try is a call that was not answered. When a rep's tries run out, the lead goes to another rep once, then waits in Parked." error={triesProblem || null}>
 				{#snippet children(a)}<UnitBox unit={Number(maxTries) === 1 ? 'try' : 'tries'} min={1} max={10} bind:value={maxTries} {...a.input} data-testid="day-max-tries" />{/snippet}
 			</SettingRow>

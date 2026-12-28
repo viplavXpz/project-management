@@ -99,6 +99,22 @@ test('The day has one Save for both forms', async ({ page, request }) => {
 	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
 });
 
+test('the sales manager switches retries off and it stays off', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await signInAs(page, f.lead.email);
+	await page.goto('/settings/sales/day');
+	await hydrated(page);
+	const retries = page.getByRole('switch', { name: 'Retries (Try again)' });
+	await expect(retries).toBeChecked();
+	await retries.uncheck();
+	await expect(page.getByText(/^Off: no Try again\./)).toBeVisible();
+	await page.getByTestId('settings-save-bar-button').click();
+	await expect(page.getByText('Day settings saved')).toBeVisible();
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByRole('switch', { name: 'Retries (Try again)' })).not.toBeChecked();
+});
+
 // ---- P4: the sales settings pages name themselves, say their numbers in words and show their
 // templates as rows (UI review findings 10-13) ----
 

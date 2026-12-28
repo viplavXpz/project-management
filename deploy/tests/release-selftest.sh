@@ -1130,6 +1130,11 @@ case_backfill_files_and_guards() {
 	update="$(grep -n 'update app.sales_timeline' "$script" | head -n 1 | cut -d: -f1)"
 	((${guard:-0} > 0 && ${update:-0} > guard)) || { fail $name "retag-bulk-entries.sql does not check 0144 before its UPDATE"; return; }
 	grep -q "return;" "$script" || { fail $name "retag-bulk-entries.sql does not stop early"; return; }
+	script="$deploy_src/sql/ms-overdue-next-actions.sql"
+	guard="$(grep -n "'confirmed_at'" "$script" | head -n 1 | cut -d: -f1)"
+	update="$(grep -n 'update app.sales_people' "$script" | head -n 1 | cut -d: -f1)"
+	((${guard:-0} > 0 && ${update:-0} > guard)) || { fail $name "ms-overdue-next-actions.sql does not check its columns before its UPDATE"; return; }
+	grep -q "return;" "$script" || { fail $name "ms-overdue-next-actions.sql does not stop early"; return; }
 	pass $name
 }
 
@@ -1275,7 +1280,7 @@ case_b20_call_backs() {
 
 # --- round 7, 7.2 (B22 yes): 0149's Meeting scheduled clean-up runs again after the api roll -----
 case_meeting_scheduled() {
-	local d name=release_and_rollback_run_the_meeting_scheduled_fix_again api ms f
+	local d name=release_and_rollback_run_the_meeting_scheduled_fix_again api ms od f
 	d="$(new_dir)"
 	# The files are other areas' (items 1.4, 2.3); stand-ins where they are not on this branch yet.
 	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
@@ -1284,6 +1289,9 @@ case_meeting_scheduled() {
 	api="$(line_of 'up -d --no-deps api')"
 	ms="$(line_of 'task=meeting-scheduled')"
 	((api > 0 && ms > api)) || { fail $name "release: api $api, meeting-scheduled $ms"; return; }
+	# 28 Dec: the overdue next actions 0149 skipped, after 0149's own clean-up.
+	od="$(line_of 'task=ms-overdue')"
+	((od > ms)) || { fail $name "release: meeting-scheduled $ms, ms-overdue $od"; return; }
 	d="$(new_dir)"
 	for f in b20-call-backs meeting-scheduled; do [[ -f "$d/sql/$f.sql" ]] || echo "select 1;" >"$d/sql/$f.sql"; done
 	FAKE_FAIL="task=meeting-scheduled" run_in "$d" release.sh abc123
@@ -1301,6 +1309,8 @@ case_meeting_scheduled() {
 	api="$(line_of 'up -d --no-deps api')"
 	ms="$(line_of 'task=meeting-scheduled')"
 	((api > 0 && ms > api)) || { fail $name "rollback: api $api, meeting-scheduled $ms"; return; }
+	od="$(line_of 'task=ms-overdue')"
+	((od > ms)) || { fail $name "rollback: meeting-scheduled $ms, ms-overdue $od"; return; }
 	pass $name
 }
 
