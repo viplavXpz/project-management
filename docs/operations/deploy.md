@@ -317,8 +317,11 @@ What `release.sh` does, and what it will not do:
    `deploy/sql/retag-bulk-entries.sql` (migration 0144's `UPDATE` once more: its bulk status
    changes), `deploy/sql/confirm-meetings.sql` (0146's backfill once more: its bookings) and
    `deploy/sql/b20-call-backs.sql` (0144's B20 move once more: the never-reached leads its
-   "Call back on…" made Call backs) and `deploy/sql/meeting-scheduled.sql` (0149's Meeting
-   scheduled clean-up once more: the leads it moved to Meeting scheduled or booked). A failure
+   "Call back on…" made Call backs), `deploy/sql/meeting-scheduled.sql` (0149's Meeting
+   scheduled clean-up once more: the leads it moved to Meeting scheduled or booked) and
+   `deploy/sql/ms-overdue-next-actions.sql` (28 Dec, one-off: a Meeting scheduled lead with a
+   booked meeting ahead whose due next action was set before its move to MS, which 0149 skipped
+   because it is dated after the move's day, gets the call after the meeting). A failure
    only warns, with the command to run by hand. Then `web`, the workers, `render` and the
    watchdog, each after the previous is healthy. Postgres is not restarted.
 6. **Caddy:** its Caddyfile is a single-file mount, so after the new code is checked out a running
@@ -774,8 +777,9 @@ makes a migration wait.
    SQL
    wc -l <~/b20-before.txt                         # B20's leads: write the number down
    xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people where lane = 'closed' and tries <> 0"
-   # B22 (0149): Meeting scheduled leads whose time differs from their booked meeting; write it down
-   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p join lateral (select m.at from app.sales_meetings m where m.person_id = p.id and m.state = 'booked' and m.confirmed_at is not null and m.at > now() order by m.at, m.id limit 1) b on true where p.lane = 'meeting' and p.meeting_at is distinct from b.at"
+   # B22 (0149): Meeting scheduled leads whose time differs from their booked meeting; write it down.
+   # No `m.confirmed_at` here: that column only exists once 0146 has run (after this release).
+   xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p join lateral (select m.at from app.sales_meetings m where m.person_id = p.id and m.state = 'booked' and m.at > now() order by m.at, m.id limit 1) b on true where p.lane = 'meeting' and p.meeting_at is distinct from b.at"
    # B22 (0149), for information: Meeting scheduled leads whose next action is due before the meeting
    xp exec -T postgres psql -U postgres -d xperienz -qtA -c "select count(*) from app.sales_people p where p.lane = 'meeting' and p.meeting_at > now() and p.follow_up_on <= (now() at time zone coalesce((select z.name from pg_timezone_names z where z.name = p.time_zone), 'Asia/Kolkata'))::date"
    ```
@@ -791,8 +795,9 @@ makes a migration wait.
    (`xp exec -T postgres psql -U postgres -d xperienz -c "select pid, now() - xact_start, left(query, 80) from pg_stat_activity where state <> 'idle' order by 2 desc nulls last limit 5"`)
    and run the release again. Postgres breaking a deadlock with a live query counts as one of
    these tries too. Right after the api line it prints `N bulk status entries tagged`, the
-   meetings line of `confirm-meetings.sql`, the line of `b20-call-backs.sql` and the line of
-   `meeting-scheduled.sql`; if it prints a `WARNING:` line for any of them instead, run the
+   meetings line of `confirm-meetings.sql`, the line of `b20-call-backs.sql`, the line of
+   `meeting-scheduled.sql` and `N overdue next actions moved after the meeting` from
+   `ms-overdue-next-actions.sql`; if it prints a `WARNING:` line for any of them instead, run the
    command it shows.
 
    **If you run it again after it stopped** (any failure once the migration started), its dump
@@ -835,7 +840,9 @@ makes a migration wait.
    a few. Dozens of `>` lines, or a count far above step 2's, are a fault: stop and tell the
    owner, with the ids. The closed leads' count is 0.
 
-   **B22 (0149, the Meeting scheduled clean-up):** run step 2's first B22 count again: it is now 0.
+   **B22 (0149, the Meeting scheduled clean-up):** run step 2's first B22 count again: it is now 0
+   (with `and m.confirmed_at is not null` added after `m.state = 'booked'`, as 0149 reads it;
+   without it, a booking never confirmed may still count).
    The release's line from `deploy/sql/meeting-scheduled.sql` (it runs the same body after the
    api roll, for what the old api wrote meanwhile) ends with `0 meeting times…, 0 next actions…,
    N night-time…`: nothing was left to fix. The N night-time leads are Meeting scheduled leads with
@@ -850,6 +857,14 @@ makes a migration wait.
    0149 changes data only, so the old release keeps working on it. **A rollback does not undo it**
    (only a point-in-time restore does); each history entry keeps the old value (`from`,
    `was_follow_up_on`). After a rollback the SQL file skips itself if 0149 never ran.
+
+   **Overdue next actions (28 Dec, `deploy/sql/ms-overdue-next-actions.sql`):** its line says
+   `N overdue next actions moved after the meeting`: N Meeting scheduled leads with a booked
+   meeting ahead had a due next action set before their move to MS; each now has a call on the
+   day after the meeting and one `ms_overdue_next_action` history entry keeping the old date
+   (`was_follow_up_on`). Next actions a rep set after the move, passed meetings and leads with no
+   booking are left alone. Run by hand again, it prints `0 overdue…`. **A rollback does not undo
+   it** (`rollback.sh` runs it again; only a point-in-time restore undoes it).
 
    0144 gives back only the reshuffled leads the new rep has not worked, and clears their mark;
    the worked ones keep it. **Only a `PROBLEM moved back though worked: <lead id> from <rep id>`

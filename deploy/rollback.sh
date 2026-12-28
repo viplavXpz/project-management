@@ -174,6 +174,8 @@ run_backfill confirm-meetings confirm-meetings.sql "the meetings booked during t
 run_backfill b20-call-backs b20-call-backs.sql "the never-reached leads the old api made Call backs are not back at No response yet: they never park."
 # B22 (owner: yes): 0149's Meeting scheduled clean-up again, as in release.sh.
 run_backfill meeting-scheduled meeting-scheduled.sql "the Meeting scheduled leads the old api changed are not cleaned up yet: an old next action can keep them at the top of Priority."
+# 28 Dec: the overdue next actions 0149 skipped, as in release.sh.
+run_backfill ms-overdue ms-overdue-next-actions.sql "the Meeting scheduled leads with a booked meeting ahead still carry an overdue next action from before the move: they stay at the top of Priority."
 # previous= is what ran before the target was released, so a second rollback goes further back.
 target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"
