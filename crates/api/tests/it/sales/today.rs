@@ -8,7 +8,7 @@ use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::retry::{ist, send, world};
+use super::retry::{ist, send, set_retries, world};
 use crate::common::*;
 
 /// A person at a company of their own, owned by `owner`, with `status` and a main phone; then
@@ -1206,4 +1206,58 @@ async fn a_lead_a_colleague_tried_today_is_not_worked_for_the_new_owner(pool: Pg
     .await
     .unwrap();
     assert_eq!(next, Some(handed));
+}
+
+/// Hotfix 28 Dec: with retries off Try again is empty, its leads are listed nowhere and `short`
+/// leaves them out (so the top-up fills the day with fresh leads). They stay the rep's, next try
+/// kept, and Try again comes back as it was when retries are switched on again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_retries_off_try_again_is_empty_and_short_leaves_it_out(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    super::topup::set_day(&h, &w, w.rep_a, json!({ "target": 3 })).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    person_with(&h, &w, a, "Due", "CB", "follow_up_on = '2026-12-07'").await;
+    let mut held = Vec::new();
+    for i in 0..4 {
+        held.push(
+            person_with(
+                &h,
+                &w,
+                a,
+                &format!("Retry {i}"),
+                "UNKNOWN",
+                "tries = 1, last_try_at = '2026-12-07 10:00+05:30', \
+                 next_try_at = '2026-12-08 09:00+05:30'",
+            )
+            .await,
+        );
+    }
+    let (status, on) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{on}");
+    assert_eq!(names(&on, "retry").len(), 4, "{on}");
+    assert_eq!(on["short"], json!(false), "{on}");
+
+    set_retries(&h, &w, false).await;
+    let (status, off) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{off}");
+    assert_eq!(names(&off, "retry"), Vec::<String>::new(), "{off}");
+    assert_eq!(names(&off, "due"), ["Due"], "{off}");
+    assert_eq!(totals(&off).iter().sum::<i64>(), 1, "{off}");
+    assert_eq!(off["short"], json!(true), "1 listed against 3: {off}");
+    let kept: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_people where id = any($1) and owner_id = $2 \
+         and next_try_at = '2026-12-08 09:00+05:30'",
+    )
+    .bind(held.iter().map(|p| p.as_uuid()).collect::<Vec<_>>())
+    .bind(w.rep_a.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(kept, 4, "nothing unassigned or cleared");
+
+    set_retries(&h, &w, true).await;
+    let (_, back) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(names(&back, "retry").len(), 4, "{back}");
 }

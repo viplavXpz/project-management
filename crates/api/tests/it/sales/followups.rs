@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::google_connect::g_harness;
-use super::retry::{at_in, ist, send, world};
+use super::retry::{at_in, ist, send, set_retries, world};
 use super::today::{item, names};
 use crate::common::*;
 
@@ -155,6 +155,51 @@ async fn the_default_is_five_tries_and_a_stored_rule_stays(pool: PgPool) {
     .unwrap();
     let (_, b) = send(&h, Method::GET, "/api/sales/settings/day", w.lead, None).await;
     assert_eq!(b["retry"]["max_tries"], 4);
+}
+
+/// Hotfix 28 Dec: with retries off, five unanswered calls park nothing and move nothing: the
+/// lead stays with its rep, tries on record, no next try, no reshuffle job.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_retries_off_no_answers_never_park_or_move_the_lead(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let sana = person_at(&h, &w, w.rep_a, "Nord Home", "Sana Iqbal", "UNKNOWN").await;
+    set_retries(&h, &w, false).await;
+    let r = five_misses(&h, w.rep_a, sana, DAYS).await;
+    assert_eq!(r["parked"], false, "{r}");
+    assert_eq!(r["moving_on"], false, "{r}");
+    assert_eq!(r["next_try_at"], Value::Null, "{r}");
+    run_jobs(&h).await;
+    assert_eq!(
+        row(&h, sana).await,
+        (Some(w.rep_a.as_uuid()), 5, false, false, None)
+    );
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.sales_jobs where kind = 'day.reshuffle'"
+        )
+        .await,
+        0
+    );
+}
+
+/// A move the rule asked for just before retries went off does not happen: the lead stays
+/// parked with its rep, nobody else gets it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_move_asked_for_before_retries_went_off_does_not_happen(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let sana = person_at(&h, &w, w.rep_a, "Nord Home", "Sana Iqbal", "UNKNOWN").await;
+    let r = five_misses(&h, w.rep_a, sana, DAYS).await;
+    assert_eq!(r["moving_on"], true, "{r}");
+    set_retries(&h, &w, false).await;
+    run_jobs(&h).await;
+    let (owner, tries, parked, reshuffled, _) = row(&h, sana).await;
+    assert_eq!(
+        (owner, tries, parked, reshuffled),
+        (Some(w.rep_a.as_uuid()), 5, true, false)
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

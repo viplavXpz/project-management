@@ -84,6 +84,24 @@ pub async fn send(
     (status, body)
 }
 
+/// Switch retries on or off as the sales manager, with the Sales settings page's own `PUT`
+/// (the rest of the rule and the hours as they are).
+pub async fn set_retries(h: &Harness, w: &SalesWorld, on: bool) {
+    let (status, mut body) = send(h, Method::GET, "/api/sales/settings/day", w.lead, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["retry"]["enabled"] = json!(on);
+    let (status, saved) = send(
+        h,
+        Method::PUT,
+        "/api/sales/settings/day",
+        w.lead,
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["retry"]["enabled"], json!(on), "{saved}");
+}
+
 const MON: (i32, u32, u32) = (2026, 12, 7);
 
 /// Five misses in five half-days up to Monday 10:00 (one counted try per lead per half-day, D11).
@@ -203,7 +221,8 @@ async fn changing_the_rule_applies_to_the_next_miss_only(pool: PgPool) {
     assert_eq!(o.next_try_at, Some(ist((2026, 12, 9), 14, 30)));
 
     let body = json!({
-        "retry": { "max_tries": 4, "gap_working_days": 3, "alternate_half_day": true },
+        "retry": { "enabled": true, "max_tries": 4, "gap_working_days": 3,
+                   "alternate_half_day": true },
         "hours": { "start": "09:00:00", "end": "18:00:00" }
     });
     let (status, saved) = send(
@@ -236,7 +255,8 @@ async fn day_settings_round_trip_and_refuse_nonsense(pool: PgPool) {
     assert_eq!(
         body,
         json!({
-            "retry": { "max_tries": 5, "gap_working_days": 2, "alternate_half_day": true },
+            "retry": { "enabled": true, "max_tries": 5, "gap_working_days": 2,
+                       "alternate_half_day": true },
             "hours": { "start": "09:00:00", "end": "18:00:00" }
         })
     );
@@ -555,4 +575,45 @@ async fn a_rep_cannot_open_parked(pool: PgPool) {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
+}
+
+/// Hotfix 28 Dec: with retries off a miss is still a try on record, but plans no next try and
+/// never parks, even when the tries run out; switched back on, the rule plans again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_retries_off_a_miss_plans_no_next_try_and_never_parks(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
+    set_retries(&h, &w, false).await;
+    for (n, at) in five_half_days().into_iter().enumerate() {
+        let o = attempt(&h, &w, w.rep_a, p, false, at).await;
+        assert_eq!(
+            o,
+            AttemptOutcome {
+                tries: i32::try_from(n + 1).unwrap(),
+                next_try_at: None,
+                parked: false,
+                moving_on: false
+            }
+        );
+    }
+    assert_eq!(retry_state(&h, p).await, (5, None, None));
+    let (last, owner): (Option<DateTime<Utc>>, Option<uuid::Uuid>) =
+        sqlx::query_as("select last_try_at, owner_id from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(last, Some(ist(MON, 10, 0)), "the try is on record");
+    assert_eq!(
+        owner,
+        Some(w.rep_a.as_uuid()),
+        "the lead stays with its rep"
+    );
+
+    // Back on: the next miss of another lead plans its retry as before.
+    set_retries(&h, &w, true).await;
+    let q = person_of(&h, &w, w.rep_a, "Ravi Menon").await;
+    let o = attempt(&h, &w, w.rep_a, q, false, ist(MON, 10, 0)).await;
+    assert_eq!(o.next_try_at, Some(ist((2026, 12, 9), 14, 30)));
 }

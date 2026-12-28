@@ -209,15 +209,26 @@ async fn attempt(
             let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
             let (days, _) = retry::working_days(conn, owner, local_day(now, zone)).await?;
             let after = u8::try_from(tries_after).unwrap_or(u8::MAX);
-            match next_try(&rule, after, now, zone, &hours, |d| days.is_working(d)) {
-                Retry::At(at) => AttemptOutcome {
+            // Retries off (hotfix, 28 Dec): the try is on record, nothing more. No next try, no
+            // park and no hand-on: the lead stays with its rep.
+            let planned = rule
+                .enabled
+                .then(|| next_try(&rule, after, now, zone, &hours, |d| days.is_working(d)));
+            match planned {
+                None => AttemptOutcome {
+                    tries: tries_after,
+                    next_try_at: None,
+                    parked: false,
+                    moving_on: false,
+                },
+                Some(Retry::At(at)) => AttemptOutcome {
                     tries: tries_after,
                     // A call-back set by the outcome is what happens next: no retry as well.
                     next_try_at: (!dated).then_some(at),
                     parked: false,
                     moving_on: false,
                 },
-                Retry::Park => AttemptOutcome {
+                Some(Retry::Park) => AttemptOutcome {
                     tries: tries_after,
                     next_try_at: None,
                     parked: true,
