@@ -28,7 +28,8 @@
 #      data fixes again for what the old api wrote during the deploy (sql/retag-bulk-entries.sql:
 #      tag its bulk status changes; sql/confirm-meetings.sql: confirm its bookings;
 #      sql/b20-call-backs.sql: move its never-reached Call backs back to No response;
-#      sql/meeting-scheduled.sql: 0149's Meeting scheduled clean-up for its leads). A failure
+#      sql/meeting-scheduled.sql: 0149's Meeting scheduled clean-up for its leads;
+#      sql/ms-overdue-next-actions.sql: the overdue next actions 0149 skipped). A failure
 #      there warns and the release goes on. Then the notifier, web, the workers, render and watchdog;
 #   7. recreate Caddy when the Caddyfile it runs is not deploy/Caddyfile (a single-file mount
 #      keeps the old file after `git pull`), then check https://$APP_HOST/api/health/ready through it;
@@ -205,6 +206,8 @@ run_backfills() {
 	run_backfill b20-call-backs b20-call-backs.sql "the never-reached leads the old api made Call backs during the release are not back at No response yet: they never park."
 	# B22 (owner: yes): 0149's clean-up again, for the Meeting scheduled leads the old api wrote.
 	run_backfill meeting-scheduled meeting-scheduled.sql "the Meeting scheduled leads the old api changed during the release are not cleaned up yet: an old next action can keep them at the top of Priority."
+	# 28 Dec: the overdue next actions 0149 skipped (dated after the move into MS), after 0149's own.
+	run_backfill ms-overdue ms-overdue-next-actions.sql "the Meeting scheduled leads with a booked meeting ahead still carry an overdue next action from before the move: they stay at the top of Priority."
 }
 
 after_api_roll() {

@@ -2354,6 +2354,185 @@ async fn the_0149_cleanup_fixes_live_meeting_scheduled_rows_once(pool: PgPool) {
     assert!(g.cal.events().is_empty(), "no calendar call");
 }
 
+const MS_OVERDUE: &str = include_str!("../../../../../deploy/sql/ms-overdue-next-actions.sql");
+
+impl G {
+    /// Run deploy/sql/ms-overdue-next-actions.sql on one connection and read its last line.
+    async fn ms_overdue_said(&self) -> String {
+        let mut c = self.h.db.admin.acquire().await.unwrap();
+        sqlx::raw_sql(MS_OVERDUE).execute(&mut *c).await.unwrap();
+        let said: String = sqlx::query_scalar("select current_setting('xp.ms_overdue')")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+        sqlx::raw_sql("reset role; reset lock_timeout")
+            .execute(&mut *c)
+            .await
+            .unwrap();
+        said
+    }
+}
+
+/// 28 Dec: the overdue next actions 0149 skipped. The live case: a booking ahead, Mail brochure
+/// with a next action two days on, then moved to MS the day before by the old api, which kept it.
+/// The next action is dated after the move's day (0149 leaves it), and it is due: it becomes the
+/// call after the meeting. A next action the rep set after the move, and a passed meeting, are
+/// left alone. A second run changes nothing. Every time is pinned to an hour on the lead's clock
+/// (India), so nothing depends on when the test runs; the database's clock is the file's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_ms_overdue_fix_moves_next_actions_set_before_the_move_once(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let db = &g.h.db.admin;
+    let (live, later, passed) = (
+        g.person(g.w.rep_a, "Lead Live", Some("a@brightleaf.example"))
+            .await,
+        g.person(g.w.rep_a, "Lead Later", Some("b@brightleaf.example"))
+            .await,
+        g.person(g.w.rep_a, "Lead Passed", Some("c@brightleaf.example"))
+            .await,
+    );
+    let today = "(now() at time zone 'Asia/Kolkata')::date";
+    let at = |day: &str, time: &str| {
+        format!("(({today} {day}) + time '{time}') at time zone 'Asia/Kolkata'")
+    };
+    let ten = at("+ 10", "15:30");
+    let gone = at("- 2", "15:30");
+    // Each lead's next action is today's (due, and dated after a move yesterday or before).
+    for (p, meeting) in [(live, &ten), (later, &ten), (passed, &gone)] {
+        g.set_lead(
+            p,
+            &format!(
+                "status = 'MS', lane = 'meeting', meeting_at = {meeting}, \
+                 follow_up_on = {today}, follow_up_time = '11:00', follow_up_action = 'call', \
+                 waiting_for = 'Brochure reply'"
+            ),
+        )
+        .await;
+        sqlx::query(&format!(
+            "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, \
+               created_at, confirmed_at) \
+             select studio_id, id, $2, {meeting}, 30, {c}, {c} \
+             from app.sales_people where id = $1",
+            c = at("- 4", "10:00")
+        ))
+        .bind(p.as_uuid())
+        .bind(g.w.rep_a.as_uuid())
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    let rep = g.w.rep_a.as_uuid();
+    let entry = |p: SalesPersonId, when: String, kind: &'static str, data: String| {
+        let sql = format!(
+            "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, \
+               data) \
+             select studio_id, id, {when}, $2, '{kind}', 'Seeded', {data} \
+             from app.sales_people where id = $1"
+        );
+        async move {
+            sqlx::query(&sql)
+                .bind(p.as_uuid())
+                .bind(rep)
+                .execute(db)
+                .await
+                .unwrap();
+        }
+    };
+    let status = |from: &str, to: &str| {
+        format!(
+            "jsonb_build_object('from', '{from}', 'to', '{to}', 'follow_up_on', {today}, \
+             'follow_up_action', 'call')"
+        )
+    };
+    // Live: Mail brochure two days ago with today's next action; a call moved it to MS yesterday
+    // and kept it.
+    entry(live, at("- 2", "11:00"), "status", status("CB", "MB")).await;
+    entry(live, at("- 1", "11:00"), "call", status("MB", "MS")).await;
+    // Later: moved yesterday, then the rep set today's next action an hour after the move.
+    entry(later, at("- 2", "11:00"), "status", status("CB", "MB")).await;
+    entry(later, at("- 1", "11:00"), "call", status("MB", "MS")).await;
+    entry(
+        later,
+        at("- 1", "12:00"),
+        "next_action",
+        format!(
+            "jsonb_build_object('to', jsonb_build_object('on', {today}, 'time', '11:00', \
+             'action', 'call', 'waiting_for', 'Brochure reply'))"
+        ),
+    )
+    .await;
+    // Passed: moved before its meeting two days ago, the next action set before the move.
+    entry(passed, at("- 4", "11:00"), "status", status("CB", "MB")).await;
+    entry(passed, at("- 3", "11:00"), "call", status("MB", "MS")).await;
+    let state = |p: SalesPersonId| {
+        sqlx::query_as::<
+            _,
+            (
+                Option<chrono::NaiveDate>,
+                Option<chrono::NaiveTime>,
+                Option<String>,
+                Option<String>,
+            ),
+        >(
+            "select follow_up_on, follow_up_time, follow_up_action, waiting_for \
+             from app.sales_people where id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(db)
+    };
+    let (later_before, passed_before) = (state(later).await.unwrap(), state(passed).await.unwrap());
+    // 0149's clean-up skips all three (the live one is dated a day after its move).
+    assert_eq!(
+        g.cleanup_said(MEETING_SCHEDULED).await,
+        "0 meeting times set from the booking, 0 next actions moved after the meeting, \
+         0 night-time meetings with no booking to check by hand"
+    );
+    assert_eq!(
+        g.ms_overdue_said().await,
+        "1 overdue next actions moved after the meeting"
+    );
+    let (today_d, after): (chrono::NaiveDate, chrono::NaiveDate) =
+        sqlx::query_as(&format!("select {today}, {today} + 11"))
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert_eq!(
+        state(live).await.unwrap(),
+        (Some(after), None, Some("call".to_string()), None)
+    );
+    assert_eq!(state(later).await.unwrap(), later_before);
+    assert_eq!(state(passed).await.unwrap(), passed_before);
+    let rules: Vec<(uuid::Uuid, String, Option<uuid::Uuid>, Value)> = sqlx::query_as(
+        "select person_id, kind, actor_id, data from app.sales_timeline where data ? 'rule'",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    let (p, kind, actor, data) = &rules[0];
+    assert_eq!(
+        (*p, kind.as_str(), *actor),
+        (live.as_uuid(), "next_action", None)
+    );
+    assert_eq!(data["rule"], "ms_overdue_next_action");
+    assert_eq!(data["reason"], "ms_overdue_next_action");
+    assert_eq!(data["no_call"], true);
+    assert_eq!(data["follow_up_on"], json!(after));
+    assert_eq!(data["was_follow_up_on"], json!(today_d));
+    // A second run: nothing to change.
+    assert_eq!(
+        g.ms_overdue_said().await,
+        "0 overdue next actions moved after the meeting"
+    );
+    assert_eq!(
+        g.count("select count(*) from app.sales_timeline where data ? 'rule'")
+            .await,
+        1
+    );
+    assert_eq!(g.count("select count(*) from app.sales_meetings").await, 3);
+    assert!(g.cal.events().is_empty(), "no calendar call");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The owner's invite (27 Dec): its title, the guests shown, extra guests and the client's email
 // corrected in the window.
