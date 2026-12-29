@@ -92,7 +92,7 @@ test('Leads: a tab per market, kept in the address, with Select all and the CSV 
 	await expect(page.getByRole('link', { name: abroad.name })).toBeVisible();
 
 	await page.getByTestId('people-menu').click();
-	const asked = page.waitForRequest((r) => r.url().includes('/api/sales/people/export'));
+	const asked = page.waitForEvent('download');
 	await page.getByRole('menuitem', { name: 'Download these rows (CSV)' }).click();
 	expect(decodeURIComponent((await asked).url())).toContain('f=market:any_of:international');
 

@@ -133,7 +133,8 @@ test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
 	await hydrated(page);
 	await expect(page.getByTestId('today-viewing')).toContainText("You are viewing Ravi's day");
 	await expect(page.getByTestId('start-calling')).toHaveCount(0);
-	await expect(page.getByTestId('today-list').getByRole('link')).toHaveCount(0);
+	// Its names open the lead's own page, never the rep's calling queue; there is no Call (29 Dec).
+	await expect(page.getByTestId('today-list').locator('a[href*="queue="], [data-testid="row-call"]')).toHaveCount(0);
 	// A rep cannot do the same.
 	await signInAs(page, f.rep_b.email);
 	const res = await page.goto(`/sales/today?rep=${f.rep_a.id}`);
