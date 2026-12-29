@@ -165,6 +165,15 @@ pub struct OldReport {
     pub future_left_out: i64,
 }
 
+/// A sales rep the report can be narrowed to.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RepChoice {
+    pub rep_id: Uuid,
+    pub name: String,
+    /// The market the rep works (null: none set).
+    pub market: Option<Market>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct NumbersReport {
     pub from: NaiveDate,
@@ -179,6 +188,9 @@ pub struct NumbersReport {
     pub exact: Option<ExactReport>,
     /// When the period starts before `exact_from`: its days before it.
     pub approximate: Option<OldReport>,
+    /// The sales reps a rep can be picked from (everyone who takes leads, as by rep in team
+    /// numbers), by name; a rep alone gets only themself.
+    pub reps: Vec<RepChoice>,
 }
 
 struct Resolved {
@@ -317,14 +329,32 @@ impl PeriodData {
             .unwrap_or_default()
     }
 
-    /// Reps with work in the period, by name.
-    fn reps_with_work(&self, look: Option<&Lookup>) -> Vec<Uuid> {
+    /// Leads given to `rep` in the period.
+    fn given_to(&self, rep: Uuid) -> i64 {
+        self.given.iter().filter(|g| g.rep == rep).count() as i64
+    }
+
+    /// Reps with work in the period ([`RepMetrics::has_work`]; `overdue`: now, for the period
+    /// asked about only), by name.
+    fn reps_with_work(
+        &self,
+        overdue: Option<&HashMap<Uuid, i64>>,
+        look: Option<&Lookup>,
+    ) -> Vec<Uuid> {
         let mut ids: Vec<Uuid> = self
             .parts
             .iter()
-            .filter_map(|(p, c)| match p {
-                db_report::Part::Rep(id) if RepMetrics::has_work(c) => Some(*id),
+            .filter_map(|(p, _)| match p {
+                db_report::Part::Rep(id) => Some(*id),
                 _ => None,
+            })
+            .chain(self.given.iter().map(|g| g.rep))
+            .chain(overdue.into_iter().flat_map(|m| m.keys().copied()))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter(|id| {
+                let o = overdue.and_then(|m| m.get(id).copied()).unwrap_or(0);
+                RepMetrics::has_work(&self.rep(*id), o, self.given_to(*id))
             })
             .collect();
         if let Some(look) = look {
@@ -402,9 +432,15 @@ fn rep_line(
     )
 }
 
-/// The team's numbers: calls and bookings of everyone (`all`), and the follow-ups, new leads,
-/// working days and overdue of the listed reps (`lines`).
-fn team(all: &RawCounts, lines: &[(RawCounts, Extras)], with_overdue: bool) -> RepMetrics {
+/// The team's numbers: calls and bookings of everyone (`all`); working days and calls expected
+/// of the listed reps (`lines`); follow-ups, new leads and overdue of every rep in `everyone`
+/// (the active sales reps and the listed ones).
+fn team(
+    all: &RawCounts,
+    lines: &[Extras],
+    everyone: &[(RawCounts, Extras)],
+    with_overdue: bool,
+) -> RepMetrics {
     let mut raw = RawCounts {
         fu_due: 0,
         fu_on_time: 0,
@@ -414,10 +450,12 @@ fn team(all: &RawCounts, lines: &[(RawCounts, Extras)], with_overdue: bool) -> R
         overdue: with_overdue.then_some(0),
         ..Extras::default()
     };
-    for (r, e) in lines {
-        raw.add_follow_ups(r);
+    for e in lines {
         x.working_days += e.working_days;
         x.expected += e.expected;
+    }
+    for (r, e) in everyone {
+        raw.add_follow_ups(r);
         x.new_leads.add(&e.new_leads);
         if let (Some(t), Some(o)) = (x.overdue.as_mut(), e.overdue) {
             *t += o;
@@ -426,12 +464,14 @@ fn team(all: &RawCounts, lines: &[(RawCounts, Extras)], with_overdue: bool) -> R
     RepMetrics::new(&raw, &x)
 }
 
-/// The listed reps' lines and the team's, over `from..=to`.
+/// The listed reps' (`reps`) lines and the team's over `from..=to`; `active`: the active sales
+/// reps, whose follow-ups, new leads and overdue the team's numbers include as well.
 #[allow(clippy::too_many_arguments)]
 fn period_lines(
     look: &Lookup,
     data: &PeriodData,
     reps: &[Uuid],
+    active: &[Uuid],
     raw_of: impl Fn(Uuid) -> RawCounts,
     all: &RawCounts,
     from: NaiveDate,
@@ -440,15 +480,23 @@ fn period_lines(
     overdue: Option<&HashMap<Uuid, i64>>,
 ) -> (Vec<RepLine>, RepMetrics) {
     let mut lines = Vec::new();
-    let mut parts = Vec::new();
+    let mut listed = Vec::new();
+    let mut everyone = Vec::new();
     for id in reps {
         let raw = raw_of(*id);
         let o = overdue.map(|m| m.get(id).copied().unwrap_or(0));
         let (line, x) = rep_line(look, data, *id, &raw, from, to, today, o);
         lines.push(line);
-        parts.push((raw, x));
+        listed.push(x);
+        everyone.push((raw, x));
     }
-    let totals = team(all, &parts, overdue.is_some());
+    for id in active.iter().filter(|id| !reps.contains(id)) {
+        let raw = raw_of(*id);
+        let o = overdue.map(|m| m.get(id).copied().unwrap_or(0));
+        let (_, x) = rep_line(look, data, *id, &raw, from, to, today, o);
+        everyone.push((raw, x));
+    }
+    let totals = team(all, &listed, &everyone, overdue.is_some());
     (lines, totals)
 }
 
@@ -462,6 +510,7 @@ async fn exact_report(
     now: DateTime<Utc>,
     today: NaiveDate,
     r: &Resolved,
+    active: &[Uuid],
 ) -> Result<ExactReport, sqlx::Error> {
     let start = exact_from();
     let data = read_period(c, studio, from, to, now, today, r.rep, r.market).await?;
@@ -481,21 +530,23 @@ async fn exact_report(
         .await?
         .into_iter()
         .collect();
-    let mut ids = data.reps_with_work(None);
+    let mut ids = data.reps_with_work(Some(&overdue), None);
     if let Some((_, _, _, p)) = &prev {
-        ids.extend(p.reps_with_work(None));
+        ids.extend(p.reps_with_work(None, None));
     }
+    ids.extend_from_slice(active);
     ids.sort();
     ids.dedup();
     let look_from = prev.as_ref().map_or(from, |p| p.0);
     let look = lookup(c, studio, &ids, look_from, to).await?;
 
-    let reps = data.reps_with_work(Some(&look));
+    let reps = data.reps_with_work(Some(&overdue), Some(&look));
     let all = data.find(|p| *p == db_report::Part::All);
     let (lines, totals) = period_lines(
         &look,
         &data,
         &reps,
+        active,
         |id| data.rep(id),
         &all,
         from,
@@ -524,6 +575,7 @@ async fn exact_report(
                 &look,
                 &data,
                 &reps,
+                active,
                 |id| data.find(|p| *p == db_report::Part::RepWeek(id, week)),
                 &all,
                 wf,
@@ -542,10 +594,20 @@ async fn exact_report(
         })
         .collect();
     let previous = prev.map(|(pf, pt, cut, p)| {
-        let reps = p.reps_with_work(Some(&look));
+        let reps = p.reps_with_work(None, Some(&look));
         let all = p.find(|x| *x == db_report::Part::All);
-        let (lines, totals) =
-            period_lines(&look, &p, &reps, |id| p.rep(id), &all, pf, pt, today, None);
+        let (lines, totals) = period_lines(
+            &look,
+            &p,
+            &reps,
+            active,
+            |id| p.rep(id),
+            &all,
+            pf,
+            pt,
+            today,
+            None,
+        );
         NumbersPrevious {
             from: pf,
             to: pt,
@@ -676,9 +738,40 @@ async fn make_report(
     let studio = p.studio_id;
     let start = exact_from();
     let out = with_user(&state.db, p.user_id, async |c| {
+        // The active sales reps (everyone who takes leads): the picker's choices, and whose
+        // follow-ups, new leads and overdue the team's numbers count (only the rep asked about,
+        // when one is).
+        let markets = db::sales::markets::rep_markets(c, studio).await?;
+        let reps: Vec<RepChoice> = db::sales::access::sales_reps(c, studio)
+            .await?
+            .into_iter()
+            .map(|x| RepChoice {
+                rep_id: x.user_id.as_uuid(),
+                market: markets.get(&x.user_id.as_uuid()).copied(),
+                name: x.name,
+            })
+            .collect();
+        let active: Vec<Uuid> = reps
+            .iter()
+            .map(|x| x.rep_id)
+            .filter(|id| r.rep.is_none_or(|x| x == *id))
+            .collect();
         let exact = if r.to >= start {
             let from = r.from.max(start);
-            Some(exact_report(c, studio, from, r.to, from != r.from, now, today, r).await?)
+            Some(
+                exact_report(
+                    c,
+                    studio,
+                    from,
+                    r.to,
+                    from != r.from,
+                    now,
+                    today,
+                    r,
+                    &active,
+                )
+                .await?,
+            )
         } else {
             None
         };
@@ -696,10 +789,25 @@ async fn make_report(
             exact_from: start,
             exact,
             approximate,
+            reps: choices_for(p, reps),
         })
     })
     .await?;
     Ok(out)
+}
+
+/// The rep picker's choices: the team's for whoever sees it, else only the caller.
+fn choices_for(p: &domain::principal::Principal, reps: Vec<RepChoice>) -> Vec<RepChoice> {
+    let me = p.user_id.as_uuid();
+    let mut reps: Vec<RepChoice> = if domain::can::can(p, Cap::SalesNumbers, None)
+        || domain::can::can(p, Cap::SalesSeeAll, None)
+    {
+        reps
+    } else {
+        reps.into_iter().filter(|x| x.rep_id == me).collect()
+    };
+    reps.sort_by_key(|x| (x.name.to_lowercase(), x.rep_id));
+    reps
 }
 
 #[utoipa::path(

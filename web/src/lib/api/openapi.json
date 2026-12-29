@@ -33816,7 +33816,8 @@
           "from",
           "to",
           "today",
-          "exact_from"
+          "exact_from",
+          "reps"
         ],
         "properties": {
           "approximate": {
@@ -33860,6 +33861,13 @@
                 "description": "The market filter used."
               }
             ]
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepChoice"
+            },
+            "description": "The sales reps a rep can be picked from (everyone who takes leads, as by rep in team\nnumbers), by name; a rep alone gets only themself."
           },
           "to": {
             "type": "string",
@@ -39013,6 +39021,34 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepChoice": {
+        "type": "object",
+        "description": "A sales rep the report can be narrowed to.",
+        "required": [
+          "rep_id",
+          "name"
+        ],
+        "properties": {
+          "market": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Market",
+                "description": "The market the rep works (null: none set)."
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "RepDay": {
         "type": "object",

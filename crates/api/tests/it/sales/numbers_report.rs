@@ -541,3 +541,74 @@ async fn the_report_csv_has_both_parts_and_is_audited(pool: PgPool) {
     .unwrap();
     assert_eq!(audited, 1);
 }
+
+/// A rep with no call and no booking in the period is still listed, and counted in the team's
+/// numbers, when a next action of theirs is overdue now or a lead was given to them. The report
+/// also carries the reps a rep can be picked from.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_with_overdue_next_actions_or_new_leads_but_no_calls_is_listed(pool: PgPool) {
+    let h = harness(pool).await;
+    h.clock.set(dec(29, 9, 0));
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_b), "Beta")
+        .await
+        .unwrap();
+    // Due Mon 7 Dec, before the period: overdue now, but no follow-up due in the period.
+    let late = fx::person(&mut c, co, "Late", "CB", Some("+919800000041"))
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_people set follow_up_on = '2026-12-07' where id = $1")
+        .bind(late.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    // Given Tue 22 Dec and never called: late by Thu 24 Dec.
+    let fresh = fx::person(&mut c, co, "Fresh", "UNKNOWN", Some("+919800000042"))
+        .await
+        .unwrap();
+    given(&mut c, fresh, None, Some(w.rep_b), dec(22, 4, 0)).await;
+    drop(c);
+
+    let (st, b) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers/report?from=2026-12-21&to=2026-12-27",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let e = &b["exact"];
+    let rina = &rep_of(&e["reps"], w.rep_b)["metrics"];
+    assert_eq!(rina["calls_per_day"]["count"], 0, "{rina}");
+    assert_eq!(rina["overdue_now"], 1, "{rina}");
+    assert_eq!(nd(&rina["new_leads_called"]), ratio(0, 1), "{rina}");
+    assert_eq!(e["totals"]["overdue_now"], 1, "{e}");
+    assert_eq!(nd(&e["totals"]["new_leads_called"]), ratio(0, 1), "{e}");
+    // Ravi has nothing at all: still hidden.
+    assert!(!has_rep(&e["reps"], w.rep_a), "{e}");
+    // The picker's reps: everyone who takes leads, even with one rep chosen.
+    for q in ["", "&rep_id="] {
+        let uri = if q.is_empty() {
+            "/api/sales/numbers/report?from=2026-12-21&to=2026-12-27".to_string()
+        } else {
+            format!(
+                "/api/sales/numbers/report?from=2026-12-21&to=2026-12-27{q}{}",
+                w.rep_a
+            )
+        };
+        let (_, b) = get(&h, w.lead, &uri).await;
+        assert!(has_rep(&b["reps"], w.rep_a), "{b}");
+        assert!(has_rep(&b["reps"], w.rep_b), "{b}");
+        assert_eq!(rep_of(&b["reps"], w.rep_b)["name"], "Rina Rep");
+    }
+    // A rep gets only themself.
+    let (_, b) = get(
+        &h,
+        w.rep_b,
+        "/api/sales/numbers/report?from=2026-12-21&to=2026-12-27",
+    )
+    .await;
+    assert_eq!(b["reps"].as_array().unwrap().len(), 1, "{b}");
+    assert_eq!(b["reps"][0]["rep_id"], json!(w.rep_b.to_string()));
+    assert_eq!(b["exact"]["totals"]["overdue_now"], 1, "{b}");
+}

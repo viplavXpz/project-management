@@ -1394,6 +1394,7 @@ async fn onboard(
         OnboardRequest,
         SalesOnboarded,
         report::NumbersReport,
+        report::RepChoice,
         report::ExactReport,
         report::NumbersPrevious,
         report::RepLine,

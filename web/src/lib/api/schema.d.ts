@@ -10741,6 +10741,11 @@ export interface components {
             /** Format: date */
             from: string;
             market?: null | components["schemas"]["Market"];
+            /**
+             * @description The sales reps a rep can be picked from (everyone who takes leads, as by rep in team
+             *     numbers), by name; a rep alone gets only themself.
+             */
+            reps: components["schemas"]["RepChoice"][];
             /** Format: date */
             to: string;
             /**
@@ -12526,6 +12531,13 @@ export interface components {
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
+        };
+        /** @description A sales rep the report can be narrowed to. */
+        RepChoice: {
+            market?: null | components["schemas"]["Market"];
+            name: string;
+            /** Format: uuid */
+            rep_id: string;
         };
         /**
          * @description Rep setting "day.rep": target, working days and time zone. Written by lane B's screens; read

@@ -54,16 +54,18 @@ export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
 	if (day) own.query.set('day', day);
 
 	const reps_view = view === 'reps';
-	const [rep, report, numbers, everyone] = await Promise.all([
+	const [rep, report, numbers] = await Promise.all([
 		reps_view && (!team || repId) ? get(`/api/sales/numbers/rep?${own.query}`) : null,
 		reps_view ? get(`/api/sales/numbers/report?${reportQuery({ from, to, market, repId })}`) : null,
-		reps_view ? null : get(`/api/sales/numbers?${query({ from, to, by, repId, market })}`),
-		// Who can be picked: by rep, everyone who takes leads is listed.
-		team ? get(`/api/sales/numbers?${query({ from: today, to: today, by: 'rep' })}`) : null
+		reps_view ? null : get(`/api/sales/numbers?${query({ from, to, by, repId, market })}`)
 	]);
-	const reps = ((everyone as NumbersResponse | null)?.rows ?? [])
-		.filter((r) => r.key)
-		.map((r) => ({ value: r.key, label: r.label }));
+	// Who can be picked: the report's reps (everyone who takes leads). The calls view, or days the
+	// report refused, ask a one-day report for them.
+	const pickable = team
+		? ((report as NumbersReport | null) ??
+			((await get(`/api/sales/numbers/report?${reportQuery({ from: today, to: today })}`)) as NumbersReport | null))
+		: null;
+	const reps = (pickable?.reps ?? []).map((r) => ({ value: r.rep_id, label: r.name }));
 	return {
 		view,
 		rep: rep as RepNumbers | null,

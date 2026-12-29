@@ -208,10 +208,11 @@ impl RepMetrics {
         }
     }
 
-    /// Whether the rep did any work in the period: a call or a booking. Reps with none are not
-    /// shown.
-    pub fn has_work(raw: &RawCounts) -> bool {
-        raw.calls > 0 || raw.booked > 0
+    /// Whether the rep had any work in the period: a call, a booking, a next action falling
+    /// due, a next action overdue now (`overdue`: 0 for a past period) or a lead given to them
+    /// (`given`). Reps with none are not shown.
+    pub fn has_work(raw: &RawCounts, overdue: i64, given: i64) -> bool {
+        raw.calls > 0 || raw.booked > 0 || raw.fu_due > 0 || overdue > 0 || given > 0
     }
 }
 
@@ -564,11 +565,13 @@ mod tests {
         assert_eq!(m.follow_ups_on_time, CountRatio::of(4, 5));
         assert_eq!(m.new_leads_called, CountRatio::of(3, 6));
         assert_eq!(m.pickup_rate, CountRatio::of(10, 40));
-        assert!(RepMetrics::has_work(&raw));
-        assert!(!RepMetrics::has_work(&RawCounts {
-            fu_due: 3,
-            ..RawCounts::default()
-        }));
+        assert!(RepMetrics::has_work(&raw, 0, 0));
+        let none = RawCounts::default();
+        assert!(!RepMetrics::has_work(&none, 0, 0));
+        // No call or booking, but next actions due, overdue now or new leads given: work.
+        assert!(RepMetrics::has_work(&RawCounts { fu_due: 3, ..none }, 0, 0));
+        assert!(RepMetrics::has_work(&none, 2, 0));
+        assert!(RepMetrics::has_work(&none, 0, 1));
     }
 
     #[test]
