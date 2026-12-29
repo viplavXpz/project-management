@@ -13345,6 +13345,11 @@ export interface components {
              */
             waiting_for?: string | null;
         };
+        /** @description A status set by hand, with the note typed beside it: both are saved, or neither. */
+        SetStatusWithNote: components["schemas"]["SetStatus"] & {
+            /** @description Added to the lead's history in the same transaction. Blank is none. */
+            note?: string | null;
+        };
         /** @description One item of the checklist. */
         SetupItem: {
             /**
@@ -27333,7 +27338,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetStatus"];
+                "application/json": components["schemas"]["SetStatusWithNote"];
             };
         };
         responses: {
@@ -27351,7 +27356,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB) */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email, invalid_note or later_today_is_a_call_back (`later_today` with a status other than CB) */
             422: {
                 headers: {
                     [name: string]: unknown;

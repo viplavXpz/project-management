@@ -28,18 +28,28 @@
 			return '';
 		}
 	}
+	/** The text came back from the tab's storage and was never saved: the box says so. */
+	let restored = $state(false);
 	$effect.pre(() => {
 		text = readDraft(draftKey);
+		restored = text.trim() !== '';
 		used = false;
+		error = '';
 	});
 	const resting = $derived(bare && !used && text.trim() === '' && error === '');
 	function keep() {
+		if (!text.trim()) restored = false;
 		try {
 			if (text.trim()) sessionStorage.setItem(draftKey, text);
 			else sessionStorage.removeItem(draftKey);
 		} catch {
 			// Storage refused: the question before leaving still protects it.
 		}
+	}
+	function discard() {
+		text = '';
+		error = '';
+		keep();
 	}
 	useUnsaved(() => text.trim() !== '' && !mutator.busy, 'Your note is not saved yet.');
 
@@ -51,10 +61,13 @@
 			error = PEOPLE_MESSAGES.empty_note;
 			return;
 		}
-		const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${personId}/notes`, { text: body }), {
+		const id = personId;
+		const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${id}/notes`, { text: body }), {
 			done: 'Note added',
 			messages: PEOPLE_MESSAGES,
 			onOk: () => {
+				// Moved to another lead meanwhile: its box and draft are left alone.
+				if (personId !== id) return sessionStorage.removeItem(`xp:composer-draft:note:${id}`);
 				text = '';
 				keep();
 			}
@@ -81,7 +94,15 @@
 		placeholder={bare ? 'Write a note…' : undefined}
 		aria-describedby={bare ? 'note-keys' : undefined}
 		data-testid="note-text"
+		class:draft={restored}
 	></textarea>
+	{#if restored}
+		<div class="unsaved" role="status" data-testid="note-unsaved">
+			<span>Not saved yet</span>
+			<button type="button" class="btn quiet small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => add()} data-testid="note-unsaved-save">Save</button>
+			<button type="button" class="btn text small" onclick={discard} data-testid="note-unsaved-discard">Discard</button>
+		</div>
+	{/if}
 	{#if error}<FormMessage message={error} />{/if}
 	<!-- The box's one foot (owner, 17 Dec): help on the left, the main button on the right; grey
 	     until there is a note to add, like WhatsApp's and the email's Send. -->
@@ -105,6 +126,18 @@
 	textarea {
 		width: 100%;
 		resize: vertical;
+	}
+	/* Unlike anything in Activity: a dashed warning edge round text that is not saved. */
+	textarea.draft {
+		border: 1px dashed var(--warning);
+	}
+	.unsaved {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		font: var(--t-label);
+		color: var(--warning);
 	}
 	.note.bare {
 		margin: 0;

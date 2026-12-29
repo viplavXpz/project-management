@@ -400,3 +400,58 @@ test('the email reminder never floats: a pill in the sidebar, on a lead page too
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 	}
 });
+
+test('a note saved with an outcome shows Saved, and is still there after a reload and in a new page', async ({ page, context }) => {
+	const p = mineAt(2);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('log-outcome').click();
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('status-CB').click();
+	await form.getByTestId('chip-3 days').click();
+	await form.getByTestId('wrapup-remark').fill('Asked for the price list.');
+	const notes: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && r.url().endsWith('/notes')) notes.push(r.url());
+	});
+	await form.getByTestId('wrapup-save').click();
+	await expect(form).toHaveCount(0);
+	const entry = (on: typeof page) => on.getByTestId('timeline-entry').filter({ hasText: 'Asked for the price list.' });
+	await expect(entry(page)).toBeVisible();
+	await expect(entry(page).getByTestId('entry-saved')).toBeVisible();
+	expect(notes, 'the outcome and its note go in one request').toEqual([]);
+	await page.reload();
+	await hydrated(page);
+	await expect(entry(page)).toBeVisible();
+	await expect(page.getByTestId('entry-saved')).toHaveCount(0);
+	const other = await context.newPage();
+	await other.goto(`/sales/people/${p.id}`);
+	await hydrated(other);
+	await expect(entry(other)).toBeVisible();
+});
+
+test('a restored note draft says Not saved yet and is not in Activity', async ({ page }) => {
+	const p = mineAt(1);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('note-text').fill('Typed and never sent.');
+	await expect(page.getByTestId('note-unsaved')).toHaveCount(0);
+	page.once('dialog', (d) => void d.accept());
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('note-unsaved')).toContainText('Not saved yet');
+	await expect(page.getByTestId('note-text')).toHaveValue('Typed and never sent.');
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Typed and never sent.' })).toHaveCount(0);
+	await page.getByTestId('note-unsaved-discard').click();
+	await expect(page.getByTestId('note-unsaved')).toHaveCount(0);
+	await expect(page.getByTestId('note-text')).toHaveValue('');
+	await page.getByTestId('note-text').fill('Saved from the draft line.');
+	page.once('dialog', (d) => void d.accept());
+	await page.reload();
+	await hydrated(page);
+	await page.getByTestId('note-unsaved-save').click();
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Saved from the draft line.' })).toBeVisible();
+	await expect(page.getByTestId('note-unsaved')).toHaveCount(0);
+});

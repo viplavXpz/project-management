@@ -559,6 +559,8 @@
 	 *  book is booked first (Save and book), unless `unbooked` (Save without booking). */
 	async function save(after?: () => void, unbooked = false) {
 		if (saving) return;
+		// The lead this outcome is for: a reload or a move on mid-save never changes where it goes.
+		const id = person.id;
 		if (bookFirst && !after && !unbooked) {
 			saveAfterBook = true;
 			bookOpen = true;
@@ -592,6 +594,7 @@
 				return;
 			}
 			if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
+			if (person.id !== id) return;
 		}
 		saving = true;
 		if (editing) {
@@ -613,7 +616,7 @@
 			} else if (r.status === 'error') error = r.message;
 			return;
 		}
-		onsave?.(person.id);
+		onsave?.(id);
 		const plan = savePlan({
 			pending,
 			form,
@@ -646,35 +649,29 @@
 			// Saved already (a double click, a retry): nothing is left to wrap up.
 			if (r.status === 'error' && r.code === 'already_wrapped_up') wrapUp.close();
 		} else if (plan.kind === 'manual') {
-			ok = true;
-			if (plan.status) {
-				const r = await mutator.run<PersonDetail>(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/status`, plan.status), {
-					// When the lead is back on the list (round 3, sdr #5), from the saved lead.
-					done: (d) => closedNoMobileText(d) ?? backOnListText(d ?? {}, today),
-					messages: PEOPLE_MESSAGES
-				});
-				ok = r.status === 'ok';
-				if (r.status === 'error') failed(r.code ?? '', r.message);
-			}
-if (ok && plan.note) {
-				// One "Outcome saved" is enough: the note has no toast of its own.
-				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/notes`, { text: plan.note }), {
-					messages: PEOPLE_MESSAGES
-				});
-				if (r.status === 'error') {
-					ok = false;
-					error = r.message;
-				}
-			}
+			// One request: the status with its note, or the note alone. Both are saved or neither.
+			const r = plan.status
+				? await mutator.run<PersonDetail>(() => sendJson(fetch, 'POST', `/api/sales/people/${id}/status`, plan.status), {
+						// When the lead is back on the list (round 3, sdr #5), from the saved lead.
+						done: (d) => closedNoMobileText(d) ?? backOnListText(d ?? {}, today),
+						messages: PEOPLE_MESSAGES
+					})
+				: plan.note
+					? await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${id}/notes`, { text: plan.note }), {
+							messages: PEOPLE_MESSAGES
+						})
+					: null;
+			ok = r === null || r.status === 'ok';
+			if (r?.status === 'error') failed(r.code ?? '', r.message);
 		}
 		// Outside the calling queue the page stays (the button says "Save", review 8.6).
 		if (!queueNext) to = null;
-		else if (ok && !after) to = await queueNext(person.id);
+		else if (ok && !after) to = await queueNext(id);
 		saving = false;
 		if (!ok) return;
 		justSaved = true;
 		// Only the outcome this form saved: a call to another lead still waiting stays waiting.
-		if (pending || wrapUp.pending?.personId === person.id) wrapUp.close();
+		if (pending || wrapUp.pending?.personId === id) wrapUp.close();
 		if (after) return after();
 		if (to) void goto(to);
 		else {

@@ -92,15 +92,16 @@ export function followChips(today: string): FollowChip[] {
  *  the rep's working days: round 3, sdr #5; the browser's clock and zone play no part), and
  *  `log_outcome` says it is Log outcome, the rep's call from their phone (B11, the owner, 25 Dec:
  *  an answered status kept answers the lead's waiting reply). */
-export type ManualStatus = SetStatusBody & { later_today?: boolean; log_outcome?: boolean };
+export type ManualStatus = SetStatusBody & { later_today?: boolean; log_outcome?: boolean; note?: string };
 
 export type SavePlan =
 	| { kind: 'wrapup'; body: Record<string, unknown> }
 	| { kind: 'manual'; status: ManualStatus | null; note: string };
 
 /** What Save and next sends. After a call it is the wrap-up of that call. Logged by hand (no call)
- *  it sets the status and adds the remark as a note; "Later today" is then a call-back whose time
- *  the server sets ([`ManualStatus`]). */
+ *  it sets the status with the remark as its `note`, one request, so both are saved or neither;
+ *  "Later today" is then a call-back whose time the server sets ([`ManualStatus`]). The plan's own
+ *  `note` is set only when there is no status to carry it. */
 export function savePlan(i: {
 	pending: Pick<PendingWrapUp, 'callId' | 'source' | 'key'> | null;
 	form: 'no_answer' | 'connected';
@@ -114,8 +115,13 @@ export function savePlan(i: {
 		return { kind: 'wrapup', body: bodyFor(i.pending, i.form, { status: i.status, remark: i.remark }, null) };
 	}
 	const note = i.remark.trim();
-	if (i.later) return { kind: 'manual', status: { code: 'CB', later_today: true, log_outcome: true }, note };
-	return { kind: 'manual', status: i.status ? { ...i.status, log_outcome: true } : null, note };
+	const status: ManualStatus | null = i.later
+		? { code: 'CB', later_today: true, log_outcome: true }
+		: i.status
+			? { ...i.status, log_outcome: true }
+			: null;
+	if (!status) return { kind: 'manual', status, note };
+	return { kind: 'manual', status: note ? { ...status, note } : status, note: '' };
 }
 
 /** Save and next is off while a save runs, and until something is chosen (except for an

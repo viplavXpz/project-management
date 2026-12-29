@@ -118,12 +118,12 @@ describe('what is sent on Save and next', () => {
 	it('with no call (logged by hand) it sets the status, says it is Log outcome, and adds the remark as a note', () => {
 		const p = savePlan({ pending: null, form: 'connected', status: { code: 'RE' }, later: false, remark: 'wrote back', today: '2026-12-10' });
 		// Log outcome is the rep's call from their phone: an answered status kept answers a waiting reply (B11).
-		expect(p).toEqual({ kind: 'manual', status: { code: 'RE', log_outcome: true }, note: 'wrote back' });
+		expect(p).toEqual({ kind: 'manual', status: { code: 'RE', log_outcome: true, note: 'wrote back' }, note: '' });
 	});
 	it('Later today with no call asks the server for the time, never works it out in the browser (round 3, sdr #5)', () => {
 		// The browser's clock and zone play no part: the studio's own gap, hours and the rep's days off do.
 		const p = savePlan({ pending: null, form: 'connected', status: null, later: true, remark: ' later ', today: '2026-12-10' });
-		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', later_today: true, log_outcome: true }, note: 'later' });
+		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', later_today: true, log_outcome: true, note: 'later' }, note: '' });
 		expect(JSON.stringify(p)).not.toContain('follow_up');
 	});
 	it('nothing chosen by hand sends no status', () => {

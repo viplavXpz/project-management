@@ -1747,21 +1747,35 @@ async fn delete_phone(
     post, path = "/api/sales/people/{id}/status", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path)),
-    request_body = SetStatus,
+    request_body = SetStatusWithNote,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB)"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email, invalid_note or later_today_is_a_call_back (`later_today` with a status other than CB)"))
 )]
 async fn set_status(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<SetStatus>, JsonRejection>,
+    body: Result<Json<SetStatusWithNote>, JsonRejection>,
 ) -> Result<Json<PersonDetail>, Fail> {
     let now = state.clock.now();
     let person = SalesPersonId(id);
     let detail = with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
-        let req = json_body(body)?;
+        let SetStatusWithNote { status: req, note } = json_body(body)?;
+        let note = match note {
+            None => None,
+            Some(n) => record::clean_text(&n, NOTE_MAX_CHARS)
+                .map_err(|Invalid| unprocessable("invalid_note"))?,
+        };
+        // Written first: the status change can hand the lead on, out of the rep's sight. A
+        // refused status rolls it back with everything else. A microsecond later than the
+        // outcome, so it reads above it.
+        if let Some(text) = &note {
+            let at = now + chrono::Duration::microseconds(1);
+            write::add_note(c, p.user_id, person, text, at)
+                .await
+                .map_err(phone_fail)?;
+        }
         let closed = db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
             .await
             .map_err(wrap_up_fail)?;
@@ -1773,6 +1787,16 @@ async fn set_status(
     })
     .await?;
     Ok(Json(detail))
+}
+
+/// A status set by hand, with the note typed beside it: both are saved, or neither.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetStatusWithNote {
+    #[serde(flatten)]
+    pub status: SetStatus,
+    /// Added to the lead's history in the same transaction. Blank is none.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// One line of a person's timeline.
@@ -2813,6 +2837,7 @@ async fn statuses(
         WrapUpResponse,
         WrapUp,
         SetStatus,
+        SetStatusWithNote,
         CompanyListItem,
         CompanyPage,
         CreateSalesCompany,
