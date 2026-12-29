@@ -55,47 +55,6 @@ test('shots', async ({ page, context, request }, info) => {
 	await page.getByTestId('email-tab').getByTestId('connect-google-button').click();
 	await expect(page).toHaveURL(/google=connected$/);
 
-	const notes: string[] = [];
-	for (const [w, h] of [[1093, 615], [1280, 720], [1366, 768], [1536, 864]]) {
-		await page.setViewportSize({ width: w, height: h });
-		const shot = async (name: string) => page.screenshot({ path: info.outputPath(`${name}__${w}x${h}.png`) });
-		const sizes = async (name: string) => {
-			const m = await page.evaluate(() => {
-				const row = document.querySelector('[data-testid="inbox-row"]')?.getBoundingClientRect().height;
-				const thread = document.querySelector('[data-testid="wa-thread"]')?.getBoundingClientRect().height;
-				return { page: document.documentElement.scrollHeight, win: window.innerHeight, row, thread };
-			});
-			notes.push(`${name} ${w}x${h} ${JSON.stringify(m)}`);
-		};
-		await page.goto(`/sales/inbox?person=${p.id}`);
-		await hydrated(page);
-		await expect(page.getByTestId('wa-thread')).toContainText('NEWEST');
-		await page.waitForTimeout(500);
-		await shot('01-inbox-whatsapp');
-		await sizes('whatsapp');
-		await page.getByRole('button', { name: 'Send a template instead' }).click();
-		await shot('02-inbox-templates');
-		// The email side of the same pane.
-		await page.goto(`/sales/people/${p.id}?tab=email`);
-		await hydrated(page);
-		await expect(page.getByTestId('email-composer')).toBeVisible();
-		await page.getByTestId('activity-composer').scrollIntoViewIfNeeded();
-		await shot('04-lead-email');
-		await page.goto(`/sales/people/${p.id}`);
-		await hydrated(page);
-		await page.getByRole('button', { name: /^More for/ }).click();
-		await page.getByRole('menuitem', { name: 'Email the brochure' }).click();
-		await expect(page.getByTestId('email-file')).toBeVisible();
-		await page.waitForTimeout(1500);
-		await shot('05-lead-brochure');
-		await page.getByTestId('email-template').click();
-		await shot('06-lead-template-menu');
-		await page.keyboard.press('Escape');
-		await page.getByTestId('compose-whatsapp').click();
-		await page.getByTestId('activity-composer').scrollIntoViewIfNeeded();
-		await page.waitForTimeout(500);
-		await shot('07-lead-whatsapp');
-	}
 	// An email thread in the Inbox: a sent one and a reply.
 	await page.goto(`/sales/people/${p.id}?tab=email`);
 	await hydrated(page);
@@ -103,13 +62,22 @@ test('shots', async ({ page, context, request }, info) => {
 	await page.getByTestId('email-body').fill('Hi Anita,\nHere is our reel.\nWe made it for a mixer launch.\nTell me when to call.\nThanks\nRavi');
 	await page.getByTestId('email-send').click();
 	await expect(page.getByTestId('activity').locator('[data-kind="email"]')).toBeVisible();
-	await page.goto(`/sales/inbox?person=${p.id}`);
-	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click().catch(() => {});
+	const res = await request.post(`${API}/api/dev/sales/google`, { data: { deliver: { mailbox: world.rep_a.email, from: 'anita@brightleaf.example', subject: 'Re: Films for Brightleaf', body: 'Sounds good, call me Thursday.\nPlease bring the rates.' } } });
+	expect(res.status(), await res.text()).toBe(200);
+	const notes: string[] = [];
 	for (const [w, h] of [[1093, 615], [1366, 768]]) {
 		await page.setViewportSize({ width: w, height: h });
+		await page.goto(`/sales/inbox?person=${p.id}`);
+		await hydrated(page);
+		await page.getByRole('tab', { name: 'Email' }).click({ timeout: 15_000 });
+		await expect(page.getByTestId('email-composer')).toBeVisible();
 		await page.waitForTimeout(500);
 		await page.screenshot({ path: info.outputPath(`03-inbox-email-tab__${w}x${h}.png`) });
+		const m = await page.evaluate(() => ({ page: document.documentElement.scrollHeight, win: window.innerHeight, row: document.querySelector('[data-testid="inbox-row"]')?.getBoundingClientRect().height }));
+		notes.push(`${w}x${h} ${JSON.stringify(m)}`);
+		await page.getByRole('tab', { name: 'WhatsApp' }).click({ timeout: 15_000 });
+		await expect(page.getByTestId('wa-thread')).toContainText('NEWEST');
+		await page.screenshot({ path: info.outputPath(`01-inbox-whatsapp__${w}x${h}.png`) });
 	}
 	await info.attach('sizes', { body: notes.join('\n'), contentType: 'text/plain' });
 	console.log(notes.join('\n'));
