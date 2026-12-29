@@ -114,9 +114,56 @@ test('cover for leave opens from the row menu and its list is on Team', async ({
 	await expect(page.getByRole('dialog', { name: 'Cover for Ravi Rep' })).toBeVisible();
 });
 
-test('the numbers table changes with Cut by', async ({ page }) => {
+/** Today in India, as the page counts it. */
+const istDay = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+
+/** One call by rep A (a status set by hand counts as one). */
+async function oneCall(page: Page) {
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await signInAs(page, f.lead.email);
+}
+
+test('an exact period shows the team totals and a line per rep', async ({ page }) => {
+	await oneCall(page);
+	await page.goto(`/sales/numbers?from=${istDay()}&to=${istDay()}`);
+	await hydrated(page);
+	await expect(page.getByTestId('tile-calls').locator('dd').first()).toHaveText('1');
+	await expect(page.getByTestId('rep-line').filter({ hasText: 'Ravi Rep' })).toBeVisible();
+	await expect(page.getByTestId('rep-table')).toContainText('Results');
+	await expect(page.getByTestId('numbers-trend-chart')).toBeVisible();
+	await expect(page.getByTestId('numbers-approximate')).toHaveCount(0);
+	await expect(page.getByTestId('numbers-cut-note')).toHaveCount(0);
+	await expect(page.getByTestId('numbers-csv')).toHaveAttribute('href', new RegExp(`report\\.csv\\?from=${istDay()}&to=${istDay()}`));
+});
+
+test('a period before 14 Dec shows only the approximate months', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/numbers?from=2026-11-01&to=2026-11-30');
+	await hydrated(page);
+	const old = page.getByTestId('numbers-approximate');
+	await expect(old.getByRole('heading', { name: 'Before 14 Dec — from lead statuses, approximate' })).toBeVisible();
+	await expect(old).toContainText('when the lead was last worked');
+	await expect(page.getByTestId('numbers-exact')).toHaveCount(0);
+});
+
+test('a period crossing 14 Dec shows the exact part first, then the approximate one', async ({ page }) => {
+	await oneCall(page);
+	await page.goto(`/sales/numbers?from=2026-12-01&to=${istDay()}`);
+	await hydrated(page);
+	await expect(page.getByTestId('numbers-cut-note')).toHaveText('Calls and outcomes are recorded from 14 Dec.');
+	const exact = (await page.getByTestId('numbers-exact').boundingBox())!;
+	const old = (await page.getByTestId('numbers-approximate').boundingBox())!;
+	expect(exact.y).toBeLessThan(old.y);
+});
+
+test('the calls breakdown changes with Cut by', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/numbers');
+	await hydrated(page);
+	await page.getByTestId('numbers-view-calls').click();
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
 	await pickOption(page.getByTestId('numbers-cut'), 'By rep');
@@ -189,7 +236,7 @@ test('at phone width the total carries its labels', async ({ page }) => {
 	// The table is the sales manager's; a rep has their own dashboard.
 	await signInAs(page, f.lead.email);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto('/sales/numbers');
+	await page.goto('/sales/numbers?view=calls');
 	await hydrated(page);
 	// A single week is one row: the Total repeats it, so it is not drawn (screen review 09). The row
 	// carries the same labels.
@@ -254,7 +301,7 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 		.toBe('CO');
 });
 
-for (const path of ['/sales/team', '/sales/numbers']) {
+for (const path of ['/sales/team', '/sales/numbers', '/sales/numbers?view=calls']) {
 	for (const width of [1280, 390]) {
 		test(`${path} has no accessibility violations at ${width}px`, async ({ page }) => {
 			await page.setViewportSize({ width, height: 900 });

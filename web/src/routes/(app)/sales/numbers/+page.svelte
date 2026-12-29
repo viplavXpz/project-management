@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Owner: lane H. The Numbers page (design §9.5): a rep's own dashboard; the sales manager also
-	// gets the team's table and can open any rep's dashboard.
+	// Owner: lane H. The Numbers page (plan of 29 Dec 2026): the sales manager judges each rep by
+	// results, skill, effort and discipline; a rep sees the same figures for themselves only.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -9,6 +9,8 @@
 	import MyNumbers from '$lib/sales/lead/MyNumbers.svelte';
 	import NumbersFilters from '$lib/sales/lead/NumbersFilters.svelte';
 	import NumbersTable from '$lib/sales/lead/NumbersTable.svelte';
+	import ReportFilters from '$lib/sales/lead/ReportFilters.svelte';
+	import ReportView from '$lib/sales/lead/ReportView.svelte';
 	import { query, type By } from '$lib/sales/lead/numbers';
 	import { seesTeamNumbers } from '$lib/sales/nav';
 
@@ -28,6 +30,7 @@
 	});
 
 	const team = $derived(seesTeamNumbers(data.me));
+	const csv = $derived((data.me.sales_caps ?? []).includes('sales.numbers'));
 
 	/** The address with these words changed (an empty one is taken out). */
 	function go(change: Record<string, string>) {
@@ -40,47 +43,74 @@
 	}
 
 	function apply() {
-		go({ ...Object.fromEntries(new URLSearchParams(query({ from, to, by }))), market });
+		go({ ...Object.fromEntries(new URLSearchParams(query({ from, to, by }))), market, view: 'calls' });
 	}
 
-	/** This page with the rep's dashboard back on this week, whatever else is chosen. */
-	const thisWeek = $derived.by(() => {
+	/** The same days, market and rep in the other view. */
+	function viewHref(view: 'reps' | 'calls'): string {
 		const q = new URLSearchParams(page.url.search);
-		for (const k of ['day', 'period', 'pfrom', 'pto']) q.delete(k);
+		q.delete('by');
+		q.delete('day');
+		if (view === 'calls') q.set('view', 'calls');
+		else q.delete('view');
 		return `?${q}`;
-	});
-
-	function ondays(ask: { day?: string; period?: string; from?: string; to?: string }) {
-		if (ask.day) return go({ day: ask.day });
-		go({ period: ask.period ?? '', pfrom: ask.from ?? '', pto: ask.to ?? '' });
 	}
 </script>
 
 <!-- A rep's sidebar says "My numbers": the title says the same (UI audit 23 Dec). -->
 <svelte:head><title>{team ? 'Numbers' : 'My numbers'} · Sales</title></svelte:head>
 
-<PageHeader title={team ? 'Numbers' : 'My numbers'} meta={team ? 'Calls, pick-ups and meetings for the days you choose.' : 'Your calls, pick-ups and meetings.'} />
+<PageHeader title={team ? 'Numbers' : 'My numbers'} meta={team ? 'Meetings booked and held, and the work behind them.' : 'Your meetings, calls and follow-ups.'} />
 
 {#snippet who()}
 	<Select bind:value={picked} label="Whose numbers" options={[{ value: 'team', label: 'The whole team' }, ...data.reps]} testid="numbers-rep" onValueChange={(v) => go({ rep_id: v === 'team' ? '' : v, day: '' })} />
 {/snippet}
 
-{#snippet repReport()}
+{#snippet dashboard()}
 	{#if data.rep}
-		<MyNumbers numbers={data.rep} period={data.period} {ondays} />
-	{:else if !team || data.repId}
-		<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
-		<p><a href={thisWeek} data-testid="numbers-this-week">Back to this week</a></p>
+		<MyNumbers numbers={data.rep} period={data.period} covered={!!data.report?.exact?.reps.length} ondays={(ask) => go({ day: ask.day })} />
 	{/if}
 {/snippet}
 
 {#if team}
-	<!-- The team's table first; a chosen rep's report under it, so the table does not move away. -->
+	<nav class="views" aria-label="View">
+		<a class="btn quiet small choice" href={viewHref('reps')} aria-current={data.view === 'reps' ? 'true' : undefined} data-testid="numbers-view-reps">Reps</a>
+		<a class="btn quiet small choice" href={viewHref('calls')} aria-current={data.view === 'calls' ? 'true' : undefined} data-testid="numbers-view-calls">Calls breakdown</a>
+	</nav>
+{/if}
+
+{#if data.view === 'calls'}
 	<NumbersFilters bind:from bind:to bind:by bind:market repId={data.repId} canCut {who} onchange={apply} />
 	{#if data.numbers}
 		<NumbersTable numbers={data.numbers} />
 	{:else}
 		<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
 	{/if}
+{:else}
+	<ReportFilters
+		from={data.from}
+		to={data.to}
+		market={data.market}
+		repId={data.repId}
+		markets={team}
+		csv={team && csv}
+		who={team ? who : undefined}
+		onchange={(change) => go({ ...change, day: '' })}
+	/>
+	{#if data.report}
+		<!-- The team's table first; a chosen rep's dashboard under it. A rep's end-of-day report
+		     stands right under their own row. -->
+		<ReportView report={data.report} {team} between={dashboard} />
+	{:else}
+		<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
+		<p><a href="?" data-testid="numbers-this-week">Back to this {team ? 'month' : 'week'}</a></p>
+	{/if}
 {/if}
-{@render repReport()}
+
+<style>
+	.views {
+		display: flex;
+		gap: var(--space-2);
+		margin-bottom: var(--space-3);
+	}
+</style>
