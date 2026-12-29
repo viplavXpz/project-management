@@ -52,6 +52,7 @@ test('the Waiting for list takes the width of the page, and the board rules fit 
 test('the Imports button says why it is greyed', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/sales/imports');
+	await page.getByTestId('import-open').click();
 	const why = page.getByTestId('import-check-why');
 	await expect(why).toHaveText('Choose a file first.');
 	await expect(page.getByTestId('import-check')).toHaveAttribute('aria-describedby', 'import-check-why');

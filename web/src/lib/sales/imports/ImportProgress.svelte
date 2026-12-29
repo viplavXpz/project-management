@@ -121,7 +121,7 @@
 		{#if nobody}
 			<!-- The main button while nothing else is left to do; with rows to decide, the queue's own
 			     button is (round 7, 6.6: two orange buttons). -->
-			<a class={queued ? 'btn quiet' : 'btn'} href="/sales/imports" data-testid="try-another">Try another file</a>
+			<a class={queued ? 'btn quiet' : 'btn'} href="/sales/imports?new=1" data-testid="try-another">Try another file</a>
 		{/if}
 	</div>
 	{#if undoWhy(job) && job.state !== 'undone' && !nobody}<p class="why" id="undo-why" data-testid="undo-why">{undoWhy(job)}</p>{/if}

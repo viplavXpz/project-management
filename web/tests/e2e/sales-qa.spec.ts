@@ -602,6 +602,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await goTo(page, 'Imports');
 		await rec.shot(page, 'imports');
 		await rec.check(page, 'Imports');
+		await page.getByTestId('import-open').click();
 		await page.getByTestId('import-file').setInputFiles(SHEET);
 		await page.getByTestId('import-check').click();
 		await expect(page.getByTestId('import-check-step')).toBeVisible();
