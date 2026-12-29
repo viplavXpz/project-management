@@ -127,6 +127,34 @@ test('on a wide window a row that loads slowly leaves the rep in the box: what t
 	await expect(page.getByTestId('wa-thread')).toContainText('Yes, call me at three.');
 });
 
+test('the thread opens at its newest message and follows new ones, unless the rep has scrolled up', async ({ page, request }) => {
+	const p = repAPerson();
+	for (let i = 1; i <= 16; i++) await incoming(request, p.phone, `Message number ${i}`);
+	await signInAs(page, world.rep_a.email);
+	await openInbox(page);
+	await page.getByTestId('inbox-row').filter({ hasText: p.name }).click();
+	const thread = page.getByTestId('wa-thread');
+	await expect(thread).toContainText('Message number 16');
+	// The viewer's own rows carry no owner tag.
+	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name }).getByTestId('inbox-owner')).toHaveCount(0);
+	const below = () => thread.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+	await expect.poll(below).toBeLessThanOrEqual(1);
+	await incoming(request, p.phone, 'A newer one');
+	await expect(thread).toContainText('A newer one');
+	await expect.poll(below).toBeLessThanOrEqual(1);
+	// Reading further up: a new message leaves the rep where they are.
+	await thread.evaluate((el) => (el.scrollTop = 0));
+	await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+	await incoming(request, p.phone, 'One more while reading');
+	await expect(thread).toContainText('One more while reading');
+	expect(await thread.evaluate((el) => el.scrollTop)).toBe(0);
+	// Their own send comes into view.
+	await page.getByTestId('wa-text').fill('On it.');
+	await page.getByTestId('wa-text').press('Enter');
+	await expect(thread).toContainText('On it.');
+	await expect.poll(below).toBeLessThanOrEqual(1);
+});
+
 test('Done clears the row and Undo brings it back', async ({ page, request }) => {
 	const p = repAPerson();
 	await incoming(request, p.phone, 'Thanks, noted.');

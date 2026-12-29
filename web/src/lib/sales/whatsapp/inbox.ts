@@ -77,12 +77,13 @@ export function waitingLine(since: string, now: Date = new Date()): string {
 	return level === 'late' ? `${base}, waiting` : `${base}, overdue`;
 }
 
-/** Who a row belongs to, in a word or two: "Unassigned", "Yours", the rep's name when the server gives it. */
+/** Who a row belongs to, in a word or two: "Unassigned", or the rep's name when the server gives
+ *  it. The viewer's own rows say nothing (null): the list is theirs already. */
 export function ownerTag(
 	item: { unassigned: boolean; owner_id: string | null; owner_name?: string | null },
 	meId: string
-): { text: string; kind: 'open' | 'mine' | 'other' } {
+): { text: string; kind: 'open' | 'other' } | null {
 	if (item.unassigned || !item.owner_id) return { text: 'Unassigned', kind: 'open' };
-	if (item.owner_id === meId) return { text: 'Yours', kind: 'mine' };
+	if (item.owner_id === meId) return null;
 	return { text: item.owner_name ?? 'With another rep', kind: 'other' };
 }

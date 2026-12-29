@@ -55,7 +55,7 @@
 		filter: InboxFilter;
 		channel: InboxChannel | null;
 		canSeeAll: boolean;
-		/** The signed-in person, so a row can say "Yours". */
+		/** The signed-in person: their own rows carry no owner tag. */
 		meId?: string;
 		/** "Take it" on an unassigned row, without opening it. */
 		onclaim?: (personId: string) => void;
@@ -118,12 +118,12 @@
 							<strong>{it.name}</strong>
 							<span class="wait {level}">{waitingLine(it.waiting_since)}</span>
 						</span>
-						<!-- Company and channel on one line; who it belongs to beside them. -->
+						<!-- Company and channel on one line; who it belongs to, when not the viewer. -->
 						<span class="muted small">{[it.company_name, channelsText(it)].filter(Boolean).join(' · ')}</span>
 						{#if it.preview}<span class="preview">{it.preview}</span>{/if}
-						<span class="owner {tag.kind}" data-testid="inbox-owner">{tag.text}</span>
+						{#if tag}<span class="owner {tag.kind}" data-testid="inbox-owner">{tag.text}</span>{/if}
 					</a>
-					{#if tag.kind === 'open' && onclaim}
+					{#if tag?.kind === 'open' && onclaim}
 						<button type="button" class="btn quiet small take" aria-label="Take {it.name}" onclick={() => onclaim?.(it.person_id)} data-testid="inbox-take">Take it</button>
 					{/if}
 				</li>
@@ -193,9 +193,6 @@
 	}
 	.owner.open {
 		color: var(--warning);
-	}
-	.owner.mine {
-		color: var(--text-strong);
 	}
 	.wait.late {
 		color: var(--warning);
