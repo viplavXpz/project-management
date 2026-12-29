@@ -108,6 +108,31 @@ probe_site() {
 	"${XP_CURL:-curl}" -fsS --retry 6 --retry-delay 5 --retry-connrefused --max-time 15 -o /dev/null "https://$host/api/health/ready"
 }
 
+# A replaced container takes its log with it (json-file driver), so roll_services saves the api's
+# and the workers' to deploy/logs/<utc>-<service>.log.gz first. Kept XP_LOG_KEEP_DAYS days (14) and
+# at most XP_LOG_KEEP_MB (500) together, oldest removed first. A failure only warns: a release is
+# never held up by its log copy.
+save_logs() {
+	local svc="$1" dir="$deploy/logs" file max_kb files
+	# Nothing to save before the service's first start.
+	[[ -n "$("${compose[@]}" ps -a -q "$svc" 2>/dev/null)" ]] || return 0
+	file="$dir/$(date -u +%Y%m%dT%H%M%SZ)-$svc.log.gz"
+	if ! (
+		umask 077
+		mkdir -p "$dir" && "${compose[@]}" logs --no-color --timestamps "$svc" </dev/null | gzip >"$file"
+	); then
+		echo "WARNING: the $svc log was not saved; the old one goes with its container." >&2
+	fi
+	find "$dir" -name '*.log.gz' -type f -mtime "+${XP_LOG_KEEP_DAYS:-14}" -delete 2>/dev/null || true
+	max_kb=$((${XP_LOG_KEEP_MB:-500} * 1024))
+	# The names start with the time, so they sort oldest first. The newest always stays.
+	files=("$dir"/*.log.gz)
+	while ((${#files[@]} > 1)) && (($(du -sk "$dir" | cut -f1) > max_kb)); do
+		rm -f "${files[0]}"
+		files=("${files[@]:1}")
+	done
+}
+
 # Replace the app services one at a time, each after the previous is healthy, then check the
 # public address through Caddy. Expects XP_IMAGE_TAG exported.
 #
@@ -116,6 +141,7 @@ probe_site() {
 # stops the release after one service, not after all of them.
 roll_services() {
 	local svc
+	save_logs api
 	"${compose[@]}" up -d --no-deps api
 	wait_healthy api
 	# What has to happen between the new api and the new notifier (the caller's, when it has any).
@@ -132,6 +158,7 @@ roll_services() {
 	# stopped the old one, and messages wait for it.
 	for svc in notifier web worker-video worker-general render watchdog; do
 		if [[ "$svc" == "notifier" || "$svc" == "watchdog" ]] && ! has_service "$svc"; then continue; fi
+		if [[ "$svc" == worker-* ]]; then save_logs "$svc"; fi
 		"${compose[@]}" up -d --no-deps "$svc"
 		wait_healthy "$svc"
 	done
