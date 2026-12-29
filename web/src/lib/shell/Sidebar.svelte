@@ -291,16 +291,17 @@
 	.menu[data-more-top][data-more-bottom] {
 		mask-image: linear-gradient(to bottom, transparent, #000 36px, #000 calc(100% - 36px), transparent);
 	}
-	/* More past an edge, said out loud: a small pill on the line between the menu and the foot. A dot
-	   in it says an item with a mark (a number) is out of view that way. */
+	/* More past an edge, said out loud: a small pill on a line of its own, above or below the menu,
+	   so it never covers an item. A dot in it says an item with a mark (a number) is out of view
+	   that way. */
 	.marked {
-		position: absolute;
-		left: 50%;
 		display: none;
+		flex: none;
+		align-self: center;
 		align-items: center;
 		gap: 4px;
+		margin-block: 2px;
 		padding: 2px 10px;
-		transform: translateX(-50%);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-round);
 		background: var(--surface-3);
@@ -310,10 +311,7 @@
 		pointer-events: none;
 	}
 	.marked.up {
-		top: 2px;
-	}
-	.marked.down {
-		bottom: 2px;
+		order: -1;
 	}
 	.menu[data-marked-below] ~ .marked.down::after,
 	.menu[data-marked-above] ~ .marked.up::after {
@@ -418,6 +416,62 @@
 		height: 1px;
 		margin: var(--space-2) var(--space-3);
 		background: var(--border);
+	}
+	/* Short windows (small laptops, 29 Dec): tighter rows, headings and foot rows, so the whole
+	   menu of someone with every item fits 720 px with both sales pills. Buttons keep 36 px. */
+	@media (min-width: 768px) and (max-height: 800px) and (pointer: fine) {
+		.sidebar {
+			padding-block: var(--space-2);
+		}
+		.head {
+			padding-bottom: 0;
+		}
+		.menu :global(.ui-navrow),
+		.sidebar :global(.foot .ui-navrow) {
+			min-height: var(--hit-s);
+			padding-block: 3px;
+		}
+		.menu ul {
+			gap: 0;
+		}
+		.grp,
+		.menu > .grp:first-child,
+		.back + .grp {
+			padding-block: 2px;
+		}
+		.menu > ul + .grp,
+		.menu > ul + .grp-h {
+			margin-top: var(--space-1);
+			padding-top: var(--space-1);
+		}
+		.menu > ul + .grp.area {
+			margin-top: 6px;
+		}
+		.back {
+			margin-bottom: var(--space-1);
+		}
+		.sep {
+			margin-block: var(--space-1);
+		}
+	}
+	/* The rail on the shortest of those: the brand's mark gives its line to the menu. */
+	@media (min-width: 768px) and (max-height: 740px) {
+		.folded .brand {
+			display: none;
+		}
+	}
+	/* The rail where every icon fits (no scrollbar taking width): the row is wider, so the count
+	   sits beside the icon's corner and needs no strip of its own above it. */
+	@media (min-width: 768px) and (min-height: 700px) and (max-height: 800px) and (pointer: fine) {
+		.sidebar.folded {
+			padding-inline: var(--space-1);
+		}
+		.sidebar.folded .menu :global(.ui-navrow[data-marked]) {
+			padding-block: 3px;
+		}
+		.sidebar.folded .menu :global(.rail-count) {
+			padding-inline: 2px;
+		}
 	}
 	@media (pointer: coarse) {
 		.fold {
