@@ -509,7 +509,8 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
 }
 
 /// A company has no market (22 Dec 2026): any of the markets is "has a lead the caller sees in
-/// one of them", none of them "has none in any of them".
+/// one of them", none of them "has none in any of them". `_none` is "has no lead at all" (the
+/// India tab lists those, 29 Dec).
 fn push_company_market(q: &mut QueryBuilder<'_, Postgres>, c: &Condition) {
     let (ch, negate) = match c {
         Condition::AnyOf(ch) => (ch, false),
@@ -523,10 +524,14 @@ fn push_company_market(q: &mut QueryBuilder<'_, Postgres>, c: &Condition) {
         q.push("not ");
     }
     q.push(
-        "exists (select 1 from app.sales_people pm where pm.company_id = c.id and pm.market = any(",
+        "(exists (select 1 from app.sales_people pm where pm.company_id = c.id and pm.market = any(",
     )
     .push_bind(ch.ids.clone())
     .push("))");
+    if ch.none {
+        q.push(" or not exists (select 1 from app.sales_people pn where pn.company_id = c.id)");
+    }
+    q.push(")");
 }
 
 /// One Companies filter as ` and (...)`.
