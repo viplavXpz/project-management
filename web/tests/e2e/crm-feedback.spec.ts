@@ -183,8 +183,8 @@ test('the call card stands above the list (at the top of Activity, or above the 
 	const f = await salesFixture(request);
 	await onLead(page, f);
 	await page.getByTestId('call-main').click();
-	// At 1280 x 720 the lead is one column, so the card stands above the brief (round 7, 6.1);
-	// beside the brief it is at the top of Activity. Either way it is above the list.
+	// Beside the brief the card is at the top of Activity; in one column it stands above the brief
+	// (round 7, 6.1). Either way it is above the list.
 	const card = page.getByTestId('lead-page').getByTestId('outcome-form');
 	await expect(card).toBeVisible();
 	for (const id of ['toggle-connected', 'toggle-no-answer', 'didnt-call']) await expect(card.getByTestId(id)).toBeVisible();

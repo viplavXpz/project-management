@@ -422,6 +422,7 @@ test('book a meeting and copy the text @integration', async ({ page, request, co
 	const line = page.getByTestId('meeting-line');
 	await expect(line).toContainText('Check your calendar if this was changed there.');
 	await expect(line.getByRole('link', { name: 'Meet link' })).toHaveAttribute('href', /^https:\/\/meet\.google\.com\//);
+	await line.getByTestId('meeting-options').click();
 	await expect(line.getByTestId('meeting-move')).toBeVisible();
 	await expect(line.getByTestId('meeting-cancel')).toBeVisible();
 });

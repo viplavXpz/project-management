@@ -311,6 +311,7 @@ test("the contact rules' button is named by what it shows", async ({ page }) => 
 	await signInAs(page, f.rep_a.email);
 	await openLead(page, p.id);
 	// The fixture lead has no email: the button shows "No email yet", and says it (ux #8).
+	await page.getByTestId('brief-person-fold').click();
 	const rules = page.getByTestId('contact-rules').first();
 	await expect(rules).toContainText('No email yet');
 	await expect(rules).toHaveAccessibleName('Call, WhatsApp, No email yet. Change the contact rules');

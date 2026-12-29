@@ -174,7 +174,9 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	// The details are plain fields in the Edit dialog (the brief's "Edit"), saved together.
+	// The details are plain fields in the Edit dialog (the brief's "Edit"), saved together. Under
+	// 1366 px the person is one line until opened.
+	await page.getByTestId('brief-person-fold').click();
 	await page.getByTestId('person-edit').click();
 	const edit = page.getByRole('dialog', { name: /^Edit / });
 	await edit.getByTestId('edit-job-title').fill('Head of Marketing');
@@ -307,6 +309,7 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 		await expect(page.getByText('Number removed')).toBeVisible();
 	}
 	// The time zone is corrected in the Edit dialog, saved with Save details.
+	await page.getByTestId('brief-person-fold').click();
 	await page.getByTestId('person-edit').click();
 	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');

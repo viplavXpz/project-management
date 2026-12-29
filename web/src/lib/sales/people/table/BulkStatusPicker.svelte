@@ -22,6 +22,9 @@
 		cancel: () => void;
 	} = $props();
 
+	/** A move from Call back or Mail brochure to these clears the next action (the server's
+	 *  `clear_on_give_up`). */
+	const GIVE_UP = ['NR', 'FOK'];
 	let code = $state('');
 	const def = $derived(statuses.find((s) => s.code === code));
 	// The ticked people are on many statuses: a reason is asked for whenever the status closes the lead.
@@ -33,7 +36,7 @@
 </Field>
 {#if def}
 	<!-- The ticked people's next actions (the owner's rule, 14 Dec): kept, removed by a close. -->
-	<p class="next-line" data-testid="bulk-next-line">{def.lane === 'closed' ? 'Next actions are removed.' : 'Next actions stay.'}</p>
+	<p class="next-line" data-testid="bulk-next-line">{def.lane === 'closed' ? 'Next actions are removed.' : GIVE_UP.includes(def.code) ? 'Next actions stay, except on Call back and Mail brochure leads, which lose theirs.' : 'Next actions stay.'}</p>
 {/if}
 {#if def && asks}
 	<StatusForm {def} from="MS" {lostReasons} {today} submitLabel="Apply" onsubmit={done} oncancel={cancel} />

@@ -399,12 +399,12 @@
 		}
 		formWasOpen = open;
 	});
-	// The one-column layout (`.cols` under the container query, the lead at 1000 px or less: 1280 x
-	// 720 with the menu open). There the outcome card stands above the brief while it is open, so its
+	// The one-column layout (`.cols` under the container query, the lead under 900 px: a window
+	// narrower than about 960 px). There the outcome card stands above the brief while it is open, so its
 	// choices and Save are on the first screen (round 7, 6.1: it opened under the brief, below the
 	// fold); beside the brief it stays at the top of Activity.
 	let leadWidth = $state(0);
-	const above = $derived(formOpen && !narrow && leadWidth > 0 && leadWidth <= 1000);
+	const above = $derived(formOpen && !narrow && leadWidth > 0 && leadWidth < 900);
 	// Opened with the page scrolled away from it: brought into view, its top first.
 	$effect(() => {
 		if (!above) return;
@@ -1080,14 +1080,16 @@
 		color: var(--text-2);
 	}
 	/* Body: the brief | Activity. */
+	/* Two columns down to a window of about 960 px (29 Dec): the brief gives way first, from 604 px,
+	   so Activity keeps about 480. */
 	.cols {
 		display: grid;
-		grid-template-columns: minmax(0, clamp(604px, 44%, 720px)) minmax(0, 1fr);
+		grid-template-columns: minmax(0, clamp(min(604px, 100% - 500px), 44%, 720px)) minmax(0, 1fr);
 		gap: 20px;
 		align-items: start;
 		padding-top: 14px;
 	}
-	@container lead (max-width: 1000px) {
+	@container lead (max-width: 899.98px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}
