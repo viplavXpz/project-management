@@ -208,12 +208,15 @@ test('the People list\'s Country filter shows the people of that country only', 
 	});
 	expect(made.ok(), await made.text()).toBeTruthy();
 
+	// Leads keep the markets apart (tabs, 29 Dec): the UAE lead is under International, not India.
 	await open(page, '/sales/people');
 	const rows = page.getByTestId('table-row');
 	await expect(rows.first()).toBeVisible();
-	const all = await rows.count();
-	expect(all).toBeGreaterThan(1);
+	expect(await rows.count()).toBeGreaterThan(1);
+	await expect(rows.filter({ hasText: 'Omar Haddad' })).toHaveCount(0);
+	await open(page, '/sales/people?market=international');
 	await expect(rows.filter({ hasText: 'Omar Haddad' })).toHaveCount(1);
+	const all = await rows.count();
 
 	// People is a table: Country is a filter (Filters, Column: Country, the country ticked).
 	const filterBy = async (country: string) => {
@@ -234,12 +237,14 @@ test('the People list\'s Country filter shows the people of that country only', 
 	await expect(rows).toHaveCount(1);
 	await expect(rows.first()).toContainText('Omar Haddad');
 
-	await page.getByTestId('filter-remove').first().click();
-	await filterBy('India');
-	await expect(rows.filter({ hasText: 'Omar Haddad' })).toHaveCount(0);
-	await expect(rows.first()).toBeVisible();
-
+	// Without the filter the International tab lists them all again.
 	await page.getByTestId('filter-remove').first().click();
 	await expect(rows.filter({ hasText: 'Omar Haddad' })).toHaveCount(1);
 	expect(await rows.count()).toBeGreaterThanOrEqual(all);
+
+	// On the India tab, India ticked: India's people, not the UAE lead.
+	await open(page, '/sales/people');
+	await filterBy('India');
+	await expect(rows.first()).toBeVisible();
+	await expect(rows.filter({ hasText: 'Omar Haddad' })).toHaveCount(0);
 });
