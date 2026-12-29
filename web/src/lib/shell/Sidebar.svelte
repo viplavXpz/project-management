@@ -119,7 +119,7 @@
 		{#snippet children({ props })}
 			<!-- Its name is its visible word, "Find" (the "Ctrl K" hint is left out of the name and given
 			     as its shortcut instead); folded, with no word drawn, the name is the label. -->
-			<button {...props} type="button" class="find" class:folded aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" aria-haspopup="dialog" data-testid="sidebar-find">
+			<button {...props} type="button" class="find" class:folded title={folded ? undefined : 'Find (Ctrl K)'} aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" aria-haspopup="dialog" data-testid="sidebar-find">
 				<Icon path={SEARCH} size={18} />
 				{#if !folded}<span class="find-word">Find</span><kbd aria-hidden="true">Ctrl K</kbd>{/if}
 			</button>
@@ -252,6 +252,12 @@
 		border-radius: var(--radius-s);
 		color: var(--text-2);
 		font: var(--t-tiny);
+	}
+	/* The key hint needs a wide window; the button's title keeps it. */
+	@media (max-width: 1439.98px) {
+		kbd {
+			display: none;
+		}
 	}
 	/* The menu scrolls between the head and the foot, so the foot (the phone, Settings, the
 	   account) stays in view; on a short window the whole sidebar scrolls instead. */

@@ -1,12 +1,13 @@
 <script lang="ts">
 	/** One rep's numbers: the end-of-day report to copy, then the chosen period. Only that rep's
 	 *  own figures; nobody is ranked or compared with anyone. */
+	import { page } from '$app/state';
 	import type { components } from '$lib/api/schema';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
-	import { shortDay } from './numbers';
+	import { shortDay, showsTalk } from './numbers';
 	import { change, duration, reportText, share } from './report';
 
 	type RepNumbers = components['schemas']['RepNumbers'];
@@ -79,8 +80,12 @@
 		// answered calls. It is the calls whose number worked at all, answered or not.
 		{ label: 'Number worked', value: share(now.reachable, now.calls), help: 'Calls to a number that worked, answered or not, out of all calls. A call marked Not contactable does not count' },
 		// One empty mark for both (round 4, ui no. 19: "0 sec" beside "–").
-		{ label: 'Talk time', value: now.talk_s ? duration(now.talk_s) : '–' },
-		{ label: 'Average talk', value: now.timed ? duration(Math.round(now.talk_s / now.timed)) : '–', help: 'Per answered call with a recorded length' }
+		...(showsTalk(page.data.me?.calling_on, now)
+			? [
+					{ label: 'Talk time', value: now.talk_s ? duration(now.talk_s) : '–' },
+					{ label: 'Average talk', value: now.timed ? duration(Math.round(now.talk_s / now.timed)) : '–', help: 'Per answered call with a recorded length' }
+				]
+			: [])
 	]);
 	const meetings = $derived([
 		{ label: 'Meetings booked', value: results.meetings_booked },

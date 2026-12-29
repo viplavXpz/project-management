@@ -51,6 +51,12 @@ export function talk(minutes: number): string {
 	return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
 }
 
+/** Whether My numbers shows the talk time tiles. Portal calling is off (reps use their own
+ *  phones), so they would read "–" for ever. Recorded talk time is still shown. */
+export function showsTalk(callingOn: boolean | undefined, t: { talk_s: number; timed: number }): boolean {
+	return !!callingOn || t.talk_s > 0 || t.timed > 0;
+}
+
 /** The number columns, in order: each one's heading and how a row (or the total) shows it. */
 export const COLUMNS: { label: string; value: (r: NumbersRow) => string; key?: boolean }[] = [
 	{ label: 'Calls', value: (r) => String(r.dials), key: true },

@@ -31,6 +31,8 @@
 	} = $props();
 
 	const label = $derived(countLabel(item.label, view));
+	/** The rail has room for the number only ("4", not "4 due"); the name and tooltip keep the words. */
+	const railChip = $derived(view?.chip.replace(/ due$/, ''));
 </script>
 
 <Tooltip text={label} side="right" delay={200} disabled={!folded} triggerProps={onclick ? { onclick } : {}}>
@@ -51,7 +53,7 @@
 			{#if view}
 				{#if folded}
 					<!-- Review 5.7: the rail keeps the number itself, not a dot. -->
-					<span class="ui-navrow__dot rail-count" class:accent={view.accent} aria-hidden="true" data-chip={view.chip}></span>
+					<span class="ui-navrow__dot rail-count" class:accent={view.accent} aria-hidden="true" data-chip={railChip}></span>
 				{:else}
 					<!-- The number is drawn from data-chip (CSS), so the item's visible text is its label and
 					     its name starts with it ("Today, 18 of 50 called": label in name, WCAG 2.5.3). -->
@@ -63,10 +65,12 @@
 </Tooltip>
 
 <style>
-	/* The folded rail's count: the number on the button's top-right corner (review 5.7), clear of
-	   the glyph but for its very corner (round 3, ui 8: one step in, it covered the Home and Parked
-	   icons). Anchored from the right edge, so a two-digit count grows inward, never past the rail
-	   where it was cut (UI audit 24 Dec, no. 18); the menu clips anything beyond the button. */
+	/* The folded rail's count: a badge on the button's top-right corner (review 5.7). Its row keeps
+	   a strip above the icon for it, so the badge never covers the glyph. Anchored from the right
+	   edge, so a long count grows inward, never past the rail (UI audit 24 Dec, no. 18). */
+	:global(nav .ui-navrow.folded[data-marked]) {
+		padding-block: 14px 2px;
+	}
 	.rail-count {
 		top: 0;
 		right: 0;

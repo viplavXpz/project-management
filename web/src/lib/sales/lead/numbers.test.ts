@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysLabel, reportSections, rowGroups, COLUMNS, HELP, cells, countLine, cutLabel, groupName, isoWeekMonday, per100, query, rangeOk, rate, rowLabel, shortDay, startsLine, talk } from './numbers';
+import { daysLabel, reportSections, rowGroups, COLUMNS, HELP, cells, countLine, cutLabel, groupName, isoWeekMonday, per100, query, rangeOk, rate, rowLabel, shortDay, startsLine, talk, showsTalk } from './numbers';
 
 const row = (over: Record<string, unknown> = {}) =>
 	({ key: 'k', label: 'K', dials: 10, people_called: 8, pickups: 2, pickup_rate: 0.2, talk_minutes: 5, meetings: 1, discovery_done: 0, onboarded: 0, not_going_ahead: 0, ...over }) as never;
@@ -123,5 +123,14 @@ describe('numbers by market', () => {
 		expect(query({ from: 'a', to: 'b', by: 'rep', market: '' })).not.toContain('market');
 		expect(daysLabel('2026-12-07', '2026-12-07')).toBe('7 Dec');
 		expect(daysLabel('2026-12-07', '2026-12-13')).toBe('7 Dec to 13 Dec');
+	});
+});
+
+describe('showsTalk', () => {
+	it('hides the talk tiles with portal calling off and no talk time recorded', () => {
+		expect(showsTalk(false, { talk_s: 0, timed: 0 })).toBe(false);
+		expect(showsTalk(undefined, { talk_s: 0, timed: 0 })).toBe(false);
+		expect(showsTalk(true, { talk_s: 0, timed: 0 })).toBe(true);
+		expect(showsTalk(false, { talk_s: 90, timed: 1 })).toBe(true);
 	});
 });
