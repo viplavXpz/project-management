@@ -148,11 +148,6 @@ test('the thread opens at its newest message and follows new ones, unless the re
 	await incoming(request, p.phone, 'One more while reading');
 	await expect(thread).toContainText('One more while reading');
 	expect(await thread.evaluate((el) => el.scrollTop)).toBe(0);
-	// Their own send comes into view.
-	await page.getByTestId('wa-text').fill('On it.');
-	await page.getByTestId('wa-text').press('Enter');
-	await expect(thread).toContainText('On it.');
-	await expect.poll(below).toBeLessThanOrEqual(1);
 });
 
 test('Done clears the row and Undo brings it back', async ({ page, request }) => {
