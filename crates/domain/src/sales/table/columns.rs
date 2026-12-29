@@ -95,8 +95,8 @@ const fn no_sort_filter(c: Column) -> Column {
 
 use ColumnKind::{Choice, Date, Number, Text, YesNo};
 
-/// The People table's 28 columns, in the contract's order.
-pub const PEOPLE: [Column; 28] = [
+/// The People table's 30 columns, in the contract's order.
+pub const PEOPLE: [Column; 30] = [
     col("name", "Name", Text),
     col("company", "Company", Text),
     col("job_title", "Job title", Text),
@@ -126,10 +126,22 @@ pub const PEOPLE: [Column; 28] = [
     col("time_zone", "Time zone", Text),
     // India or International (22 Dec 2026).
     col("market", "Market", Choice),
+    // Emails sent to the lead, meeting reminders aside (29 Dec 2026). Not on Today.
+    col("last_email", "Last email", Date),
+    col("emails_sent", "Emails sent", Number),
 ];
 
+/// The People columns Today does not have.
+const NOT_ON_TODAY: [&str; 2] = ["last_email", "emails_sent"];
+
 /// Filter-only ids of People and Today.
-pub const FILTER_ONLY: [Column; 5] = [
+pub const FILTER_ONLY: [Column; 6] = [
+    Column {
+        is_column: false,
+        sortable: false,
+        exportable: false,
+        ..col("never_emailed", "No email sent yet", YesNo)
+    },
     Column {
         is_column: false,
         sortable: false,
@@ -217,7 +229,7 @@ pub fn find(table: Table, id: &str) -> Option<Column> {
         Table::Today => PEOPLE
             .iter()
             .chain(FILTER_ONLY.iter())
-            .find(|c| c.id == id)
+            .find(|c| c.id == id && !NOT_ON_TODAY.contains(&c.id))
             .copied()
             .map(|c| Column {
                 // Today has no sort and no export.
@@ -235,6 +247,7 @@ pub fn all(table: Table) -> Vec<Column> {
         Table::Companies => COMPANIES.to_vec(),
         Table::Today => PEOPLE
             .iter()
+            .filter(|c| !NOT_ON_TODAY.contains(&c.id))
             .map(|c| find(Table::Today, c.id).unwrap_or(*c))
             .collect(),
     }
@@ -287,7 +300,7 @@ mod tests {
 
     #[test]
     fn counts_match_the_contract() {
-        assert_eq!(all(Table::People).len(), 28);
+        assert_eq!(all(Table::People).len(), 30);
         assert_eq!(all(Table::Companies).len(), 11);
         assert_eq!(all(Table::Today).len(), 28);
     }
@@ -299,6 +312,9 @@ mod tests {
         assert!(!all(Table::People).iter().any(|c| c.id == "has_number"));
         assert!(!find(Table::People, "needs_email").unwrap().is_column);
         assert!(find(Table::Today, "needs_email").unwrap().filterable);
+        assert!(!find(Table::People, "never_emailed").unwrap().is_column);
+        assert!(find(Table::Today, "emails_sent").is_none());
+        assert!(find(Table::Today, "last_email").is_none());
     }
 
     #[test]

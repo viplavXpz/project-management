@@ -77,6 +77,8 @@ export interface ColumnDef<Row = Record<string, unknown>> {
 	describe?: (value: unknown, row: Row) => string;
 	/** A cell drawn in the warm colour ("late": an overdue follow-up). Text stays; colour is never the only sign (the words say it). */
 	tone?: (row: Row) => 'late' | undefined;
+	/** More about the cell, said on hover in place of its own words. */
+	hint?: (row: Row) => string | undefined;
 	/** What an empty cell says to a screen reader ("No follow-up"); sight sees a dash. Default "Empty". */
 	emptyWord?: string;
 	/** Not for sorting by the header alone: the page says why a greyed heading cannot. */

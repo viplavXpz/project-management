@@ -265,6 +265,15 @@ async fn each_reminder_goes_once_on_both_channels_in_the_leads_time(pool: PgPool
     assert_eq!(lines.len(), 6, "{lines:?}");
     assert!(lines.contains(&"Meeting reminder sent on WhatsApp (1 hour before)".to_string()));
     assert!(lines.contains(&"Meeting reminder sent by email (On the day, at 09:00)".to_string()));
+    // A reminder counts nowhere (29 Dec): each one is marked as such.
+    let kept: (i64, i64) = sqlx::query_as(
+        "select count(*) filter (where reminder), count(*) filter (where not reminder) \
+         from app.sales_email_messages where direction = 'out'",
+    )
+    .fetch_one(&r.g.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(kept, (3, 0));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

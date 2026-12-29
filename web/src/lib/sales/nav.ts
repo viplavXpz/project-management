@@ -19,6 +19,7 @@ const TABS: { label: string; path: string; cap: string }[] = [
 	// The board API needs `sales.see_all`; Numbers is for everyone (a rep sees their own).
 	{ label: 'Team board', path: '/sales/team', cap: 'sales.see_all' },
 	{ label: 'Numbers', path: '/sales/numbers', cap: 'sales.use' },
+	{ label: 'Sent emails', path: '/sales/emails', cap: 'sales.see_all' },
 	{ label: 'Imports', path: '/sales/imports', cap: 'sales.import' },
 	{ label: 'Parked', path: '/sales/parked', cap: 'sales.assign' },
 	{ label: 'Settings', path: '/settings/sales', cap: 'sales.settings' }

@@ -50,6 +50,7 @@ const MAIN: [string, string, string][] = [
 	['My calls', 'Companies', '/sales/companies'],
 	['Sales team', 'Team board', '/sales/team'],
 	['Sales team', 'Numbers', '/sales/numbers'],
+	['Sales team', 'Sent emails', '/sales/emails'],
 	['Sales team', 'Imports', '/sales/imports'],
 	['Sales team', 'Parked', '/sales/parked']
 ];

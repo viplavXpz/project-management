@@ -160,12 +160,12 @@ describe('each person', () => {
 		expect(g.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
 			['Studio', ['Home', 'Projects', 'Schedule', 'My work']],
 			['My calls', ['Today', 'Inbox', 'Leads', 'Companies']],
-			['Sales team', ['Team board', 'Numbers', 'Imports', 'Parked']]
+			['Sales team', ['Team board', 'Numbers', 'Sent emails', 'Imports', 'Parked']]
 		]);
 		const items = g.flatMap((x) => x.items);
 		expect(items.map((i) => i.href)).toEqual([
 			'/', '/projects', '/schedule', '/my-work', '/sales/today', '/sales/inbox', '/sales/people',
-			'/sales/companies', '/sales/team', '/sales/numbers', '/sales/imports', '/sales/parked'
+			'/sales/companies', '/sales/team', '/sales/numbers', '/sales/emails', '/sales/imports', '/sales/parked'
 		]);
 		expect(Object.fromEntries(items.filter((i) => i.count).map((i) => [i.label, i.count]))).toEqual({
 			Home: 'home', 'My work': 'my_work', Today: 'today', Inbox: 'inbox', Parked: 'parked'
@@ -220,7 +220,7 @@ describe('each person', () => {
 		const g = mainGroups(salesLead, '/sales/today', false);
 		expect(g.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
 			['My calls', ['Today', 'Inbox', 'Leads', 'Companies']],
-			['Sales team', ['Team board', 'Numbers', 'Imports', 'Parked']]
+			['Sales team', ['Team board', 'Numbers', 'Sent emails', 'Imports', 'Parked']]
 		]);
 		expect(brandName(g)).toBe('Xperienz Sales');
 	});

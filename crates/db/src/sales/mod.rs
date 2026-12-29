@@ -20,6 +20,7 @@ pub mod live;
 pub mod markets;
 pub mod people;
 pub mod reminders;
+pub mod sent;
 pub mod settings;
 #[cfg(feature = "testing")]
 pub mod testing;

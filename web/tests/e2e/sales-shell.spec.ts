@@ -51,7 +51,7 @@ test('the sales lead sees every tab', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expectItems(page, ['Today', 'Inbox', 'Leads', 'Companies', 'Team board', 'Numbers', 'Imports', 'Parked']);
+	await expectItems(page, ['Today', 'Inbox', 'Leads', 'Companies', 'Team board', 'Numbers', 'Sent emails', 'Imports', 'Parked']);
 	// Settings is the sidebar foot's, no longer a sales tab.
 	await expect(settingsItem(page)).toBeVisible();
 });

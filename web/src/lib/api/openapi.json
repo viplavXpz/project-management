@@ -13207,6 +13207,113 @@
         ]
       }
     },
+    "/api/sales/emails/sent": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "sent_emails",
+        "parameters": [
+          {
+            "name": "rep_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "path",
+            "description": "Days in India time, both included.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "market",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/components/schemas/Market"
+                }
+              ]
+            }
+          },
+          {
+            "name": "replied",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "From 1.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/google": {
       "get": {
         "tags": [
@@ -25364,6 +25471,7 @@
           "by_hand",
           "people_called",
           "unsaved",
+          "emails_sent",
           "statuses"
         ],
         "properties": {
@@ -25388,6 +25496,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Every call logged that day: call records, and a status changed with no call record."
+          },
+          "emails_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Emails sent that IST day, meeting reminders aside."
           },
           "people_called": {
             "type": "integer",
@@ -33426,7 +33539,8 @@
           "meetings",
           "discovery_done",
           "onboarded",
-          "not_going_ahead"
+          "not_going_ahead",
+          "emails_sent"
         ],
         "properties": {
           "dials": {
@@ -33434,6 +33548,10 @@
             "format": "int64"
           },
           "discovery_done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "emails_sent": {
             "type": "integer",
             "format": "int64"
           },
@@ -35296,6 +35414,14 @@
               "null"
             ]
           },
+          "emails_sent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Emails sent to them, meeting reminders aside; the latest one's time, sender and subject."
+          },
           "follow_up_action": {
             "type": [
               "string",
@@ -35348,6 +35474,25 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "last_email_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_email_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_email_subject": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_note": {
             "type": [
@@ -38485,12 +38630,18 @@
           "to",
           "totals",
           "counted",
-          "results"
+          "results",
+          "emails_sent"
         ],
         "properties": {
           "counted": {
             "type": "integer",
             "format": "int64"
+          },
+          "emails_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Emails sent on these IST days, meeting reminders aside."
           },
           "from": {
             "type": "string",
@@ -41101,6 +41252,103 @@
           "to": {
             "type": "string",
             "description": "The address it went to."
+          }
+        }
+      },
+      "SentList": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentListItem"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match, on every page (0 for a page past the end)."
+          }
+        }
+      },
+      "SentListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "rep_id",
+          "rep_name",
+          "person_id",
+          "person_name",
+          "to",
+          "subject",
+          "has_attachments",
+          "from_gmail",
+          "replied"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from_gmail": {
+            "type": "boolean",
+            "description": "Sent from Gmail itself; else from the portal."
+          },
+          "has_attachments": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_name": {
+            "type": "string"
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_name": {
+            "type": "string"
+          },
+          "replied": {
+            "type": "boolean",
+            "description": "A message came back in the same thread after it (not an automatic reply)."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
