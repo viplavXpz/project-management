@@ -68,6 +68,12 @@
 	--hit-icon: 32px;
 	--row: 48px;
 	--row-dense: 36px;
+	/* A table's rows and its group rows, and the room a table page keeps under its grid
+	   (`DataTable`, and the layout's foot). `--table-row-tall`, set only on a short window, is the
+	   height of a row whose cells say two lines; unset, the page's own `rowHeight` stands. */
+	--table-row: 44px;
+	--table-group: 44px;
+	--table-foot: 16px;
 	--top: 56px;
 	--panel: 420px;
 	--comments: 360px;
@@ -114,6 +120,37 @@
 @media (pointer: coarse) {
 	:root {
 		--row: 56px;
+	}
+}
+
+/* Compact (small laptops, the owner, 29 Dec): a short window beside the sidebar gets tighter rows,
+   cards and gaps, so more of a list is on screen. Taller windows, phones, a client's pages and the
+   review room keep the sizes above; buttons stay as they are. */
+@media (min-width: 768px) and (max-height: 800px) {
+	html[data-shell='sidebar'] {
+		--space-4: 12px;
+		--space-5: 16px;
+		--space-6: 24px;
+		--table-row: 36px;
+		--table-row-tall: 44px;
+		--table-group: 28px;
+	}
+	/* The numbers of a stat card at body size. */
+	html[data-shell='sidebar'] .stats dd:not(.help),
+	html[data-shell='sidebar'] .tile dd {
+		font: var(--t-strong);
+		font-variant-numeric: tabular-nums;
+	}
+}
+@media (min-width: 768px) and (max-height: 800px) and (pointer: fine) {
+	html[data-shell='sidebar'] {
+		--row: 44px;
+	}
+}
+/* A finger keeps 44 px table rows on a short window too. */
+@media (min-width: 768px) and (max-height: 800px) and (pointer: coarse) {
+	html[data-shell='sidebar'] {
+		--table-row: 44px;
 	}
 }
 
