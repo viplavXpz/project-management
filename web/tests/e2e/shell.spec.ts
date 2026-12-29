@@ -710,8 +710,8 @@ test("Today's count is the page's called of target", async ({ page }) => {
 	await open(page, '/sales/today');
 	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
 	const line = await page.getByTestId('today-progress').innerText();
-	// UX 8.5: "Goal: 50 calls · 3 called".
-	const [, target, called] = /Goal: (\d+) calls? · (\d+) called/.exec(line) ?? [];
+	// "3 of 50 calls".
+	const [, called, target] = /(\d+) of (\d+) calls?/.exec(line) ?? [];
 	expect(Number(called), line).toBe(world.sales.called_today.length);
 	// Ruling 9: the menu carries no progress; Today's row is just "Today" (a number only for follow-ups due).
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).not.toHaveAccessibleName(/ of \d+ called|\d+\/\d+/);

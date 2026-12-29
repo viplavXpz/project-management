@@ -34,7 +34,7 @@ test('Today is one queue: only the sections with people, a Call button on each r
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 calls');
 	await expect(page.getByTestId('today-bar')).toHaveAttribute('aria-valuenow', '0');
 	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones). A section
 	// with nobody has no group row.
@@ -77,7 +77,7 @@ test('Today on a phone: one compact row per lead with a round 44 px Call, and th
 	await expect(call).toHaveAccessibleName(/^Call \S/);
 	const rowBox = (await row.boundingBox())!;
 	expect(rowBox.height, 'a row is two short lines, not a card').toBeLessThanOrEqual(80);
-	// "Goal: 50 calls · 0 called" is one line, with its bar after it.
+	// "0 of 50 calls" is one line, with its bar after it.
 	const words = (await page.getByTestId('today-progress').boundingBox())!;
 	expect(words.height).toBeLessThanOrEqual(26);
 	const bar = (await page.getByTestId('today-bar').boundingBox())!;
@@ -109,7 +109,7 @@ test('a wrap-up elsewhere updates the header without a reload @integration', asy
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 calls');
 	// The same rep in another tab logs a call from their phone: the page's Call button, then the
 	// outcome (UX 8.1: none is picked for them) and Save (outside a queue it is "Save", 8.6).
 	const ctx = await localContext(browser);
@@ -122,7 +122,7 @@ test('a wrap-up elsewhere updates the header without a reload @integration', asy
 	await other.getByTestId('toggle-no-answer').click();
 	await other.getByTestId('wrapup-save').click();
 	await expect(other.getByTestId('outcome-form')).toHaveCount(0);
-	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 1 called');
+	await expect(page.getByTestId('today-progress')).toHaveText('1 of 50 calls');
 	await ctx.close();
 });
 

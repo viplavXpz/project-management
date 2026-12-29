@@ -179,7 +179,7 @@ describe('the calls meter counts calls, as the board and My numbers do (round 6,
 
 	it('says and draws 30 calls to 12 people as 30 of 50, the people apart in words', () => {
 		const { body } = render(TodayHeader, { props: { called: 30, people: 12, target: 50 } });
-		expect(body).toContain('Goal: 50 calls · 30 called');
+		expect(body).toContain('30 of 50 calls');
 		expect(body).toMatch(/aria-valuenow="30"/);
 		expect(body).toMatch(/aria-valuetext="30 of 50 calls"/);
 		expect(body).toMatch(/data-testid="today-people"[^>]*>12 people called</);

@@ -9,7 +9,9 @@
 	 * "Your call to Meena Iyer is not logged yet. Log it now." and the page stays where it is.
 	 * State lives in `wrapUp`.
 	 *
-	 * Round 7 (6.2, 6.3): the banner is not drawn while a dialog or sheet is open (it stood on the
+	 * Beside the sidebar it is a pill there, not a banner over the page (29 Dec, `SidebarPills`).
+ *
+ * Round 7 (6.2, 6.3): the banner is not drawn while a dialog or sheet is open (it stood on the
 	 * phone's outcome sheet), nor where the page says it itself (the lead page's "Wrap up the last
 	 * call first", or its open outcome card: `html[data-wrapup-quiet]`). While a table's bulk bar is
 	 * up on a phone it folds into a one-line "Log call" chip in the bar's top row, so the list keeps
@@ -20,6 +22,7 @@
 	import { page } from '$app/state';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { bulkBarUp } from '$lib/ui/table/BulkBar.svelte';
+	import { pills } from '../day/pills.svelte';
 	import { wrapUp } from '../wrapup.svelte';
 	import { firstName } from './brief';
 	import { restoreTarget } from './outcome';
@@ -107,7 +110,9 @@
 		if (to && mine && reloaded) void goto(to);
 	});
 
-	// The banner: an outcome waits and this page is not its lead (Today has its own line).
+	// The banner: an outcome waits and this page is not its lead (Today has its own line). Nothing
+	// floats over a working page (29 Dec): beside the sidebar, the sidebar says it; only a page with
+	// no sidebar (a phone, the top bar's pages) has the banner.
 	const pending = $derived(wrapUp.pending);
 	const leadHref = $derived(pending ? `/sales/people/${pending.personId}` : '');
 	/** The banner's height and its gap on `<html>` (`--wrapup-space`), so the needs-email card in
@@ -133,6 +138,11 @@
 			!page.url.pathname.startsWith('/sales/today') &&
 			!page.url.pathname.startsWith('/sign-in')
 	);
+	const floating = $derived(phone || !!page.data.topBar);
+	$effect(() => {
+		pills.unlogged = shown && !floating && pending ? { href: leadHref, name: pending.name ?? null } : null;
+		return () => (pills.unlogged = null);
+	});
 	/** Folded into the phone's bulk bar (its top row has a place for it, `#bulk-chip-slot`). */
 	const chip = $derived(shown && phone && bulkBarUp.phone > 0);
 	/** Moves the chip into the bulk bar's slot; it goes with the bar, or by itself. */
@@ -150,7 +160,7 @@
 		aria-label={pending.name ? `Log call to ${pending.name}: not logged yet` : 'Log call: a call is not logged yet'}
 		data-testid="wrapup-chip">Log call</a
 	>
-{:else if shown && pending && !dialog}
+{:else if shown && floating && pending && !dialog}
 	<!-- A phone gets the short words on one 44 px line, Log it at the right (round 5, 8.12: three
 	     lines, 94 px, above the bulk bar and the bottom menu). -->
 	<p class="waiting" role="status" use:room data-testid="wrapup-banner">
