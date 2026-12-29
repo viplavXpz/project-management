@@ -154,6 +154,12 @@
 .ui-panel:focus-visible {
 	outline: none;
 }
+/* A popover that was open when a dialog came up (it stands before the dialog in the body) goes under
+   it: on a short window "Other numbers" lay over the confirm's "Remove". A popover opened from
+   inside a dialog comes after it and stays on top. */
+body > [data-bits-floating-content-wrapper]:has(~ .ui-overlay) {
+	z-index: var(--z-panel) !important;
+}
 .ui-popover {
 	padding: var(--space-4);
 	width: max-content;
