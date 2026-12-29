@@ -478,11 +478,11 @@ async fn the_hand_out_skips_a_lead_whose_main_is_an_office_line(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn an_office_line_still_finds_its_lead(pool: PgPool) {
+async fn a_company_number_still_finds_its_lead(pool: PgPool) {
     let l = setup(pool).await;
     l.import(
         "one.csv",
-        csv(&["Good Person,98765 00302,+91 20 4000 1234,good@un.example"]),
+        csv(&["Good Person,98765 00302,98765 00399,good@un.example"]),
         "One",
         false,
     )
@@ -495,7 +495,7 @@ async fn an_office_line_still_finds_its_lead(pool: PgPool) {
         db::sales::calling::inbound::unknown_caller(
             c,
             studio,
-            "+912040001234",
+            "+919876500399",
             Some("IN"),
             Some("Asia/Kolkata"),
             now,

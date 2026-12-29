@@ -1444,8 +1444,8 @@ async fn a_second_import_matches_by_apollo_id(pool: PgPool) {
         )
         .await;
     assert_eq!(
-        numbers, 3,
-        "the first mobile, the company's number and the new mobile"
+        numbers, 2,
+        "the first mobile and the new mobile: the company's landline is not kept"
     );
     assert_eq!(
         main_phone(&l, "contact0.a@apolloco.example").await,
