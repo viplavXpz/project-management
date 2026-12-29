@@ -91,9 +91,10 @@ export function placeText(location: string | null | undefined): string {
 	return `${parts[0]}, ${parts[parts.length - 1]}`;
 }
 
-/** The lead's market as its own label ("India market"), never joined to the place: "Lahore · India"
- *  read as if Lahore were in India (23 Dec). */
-export function marketTag(market: 'india' | 'international' | null | undefined): string {
+/** The lead's market as its own label ("India market"), never joined to the place. Nothing when
+ *  it is the viewer's only market (`me.sales_markets`): it would repeat on every lead. */
+export function marketTag(market: 'india' | 'international' | null | undefined, mine: readonly string[] = []): string {
+	if (mine.length === 1 && mine[0] === market) return '';
 	if (market === 'india') return 'India market';
 	if (market === 'international') return 'International market';
 	return '';

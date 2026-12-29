@@ -523,7 +523,7 @@
 	// place is the lead's own location ("Lahore, Pakistan"); the market is its own label beside the
 	// name, never joined to the place ("Lahore · India" read as if Lahore were in India, 23 Dec).
 	const place = $derived(placeText(person.location));
-	const market = $derived(marketTag(person.market));
+	const market = $derived(marketTag(person.market, data.me.sales_markets));
 	// A person's name at the end of a part is never broken across lines (round 7, 6.10: "Handed over
 	// by Ravi" / "Rep" on a phone); `name` is that end.
 	const metaTail = $derived.by(() => {

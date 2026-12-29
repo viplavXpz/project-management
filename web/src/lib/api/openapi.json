@@ -20593,6 +20593,13 @@
                   "null"
                 ]
               },
+              "keep_next_action": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "For a status that needs no follow-up: keep or clear each lead's next action, as on\nthe single change. Left out: a close clears it, anything else keeps it (Call back or\nMail brochure to No response or Find other KDM clears it)."
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -30960,6 +30967,13 @@
               "type": "string"
             },
             "description": "Sales capability keys the caller holds through either grant (sales CRM); empty when none."
+          },
+          "sales_markets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The markets whose leads the caller takes (`india`, `international`): both for someone who\nsees everyone's, a rep's own one. Absent when there is none."
           },
           "side": {
             "type": "string"

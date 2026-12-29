@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keptByDefault, nextActionLine, withKeep, type LineInput, type LineLead } from './next-action-line';
+import { keptByDefault, nextActionLine, withKeep, type LineInput, type LineLead, bulkNextLine } from './next-action-line';
 
 const today = '2026-12-23';
 const lead = (over: Partial<LineLead> = {}): LineLead => ({ status: 'FP', lane: 'working', follow_up_on: '2026-12-30', follow_up_action: 'call', ...over });
@@ -84,5 +84,39 @@ describe('withKeep: the body says what the line says', () => {
 		expect(withKeep({ code: 'FOK' }, { text: '', keep: false, toggle: null })).toEqual({ code: 'FOK', keep_next_action: false });
 		expect(withKeep({ code: 'FOK' }, null)).toEqual({ code: 'FOK' });
 		expect(withKeep({ code: 'MS' }, { text: '', keep: null, toggle: null })).toEqual({ code: 'MS' });
+	});
+});
+
+describe('bulkNextLine: the bulk status change', () => {
+	const def = (code: string, lane: 'working' | 'closed' | 'meeting' = 'working', needs_follow_up = false) => ({ code, lane, needs_follow_up });
+	const lead = (status: string, follow_up_on: string | null = '2026-12-23') => ({ status, follow_up_on });
+
+	it('counts the ticked leads that have a next action, kept or cleared as the server would', () => {
+		expect(bulkNextLine(def('NNF'), [lead('FU'), lead('FU'), lead('FU', null)])).toMatchObject({
+			text: '2 of the selected leads have a next action: it will be kept',
+			keep: true,
+			toggle: 'Clear it instead'
+		});
+		expect(bulkNextLine(def('NI', 'closed'), [lead('FU')])).toMatchObject({ text: '1 of the selected leads has a next action: it will be cleared', keep: false });
+		expect(bulkNextLine(def('NI', 'closed'), [lead('FU')], true)).toMatchObject({ keep: true, toggle: 'Clear it instead' });
+	});
+
+	it('says nothing when no status, a new day is asked, or nobody has a next action', () => {
+		expect(bulkNextLine(undefined, [lead('FU')])).toBeNull();
+		expect(bulkNextLine(def('CB', 'working', true), [lead('FU')])).toBeNull();
+		expect(bulkNextLine(def('NI', 'closed'), [lead('FU', null)])).toBeNull();
+	});
+
+	it('words it for all of them when the page does not hold the leads', () => {
+		expect(bulkNextLine(def('NI', 'closed'), null)).toMatchObject({ text: 'Any next actions will be cleared', keep: false });
+	});
+
+	it('No response or Find other KDM: Call back and Mail brochure lose theirs, unless told', () => {
+		expect(bulkNextLine(def('FOK'), [lead('CB'), lead('MB')])).toMatchObject({ keep: false });
+		expect(bulkNextLine(def('FOK'), [lead('FU')])).toMatchObject({ keep: true });
+		const mixed = [lead('CB'), lead('FU')];
+		expect(bulkNextLine(def('NR'), mixed)).toMatchObject({ keep: null, toggle: 'Keep them all' });
+		expect(bulkNextLine(def('NR'), mixed, true)).toMatchObject({ keep: true });
+		expect(bulkNextLine(def('NR'), null)).toMatchObject({ text: 'Any next actions will be kept, except on Call back and Mail brochure leads', keep: null });
 	});
 });

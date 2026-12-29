@@ -68,6 +68,11 @@ pub enum BulkChange {
         meeting_remarks: Option<String>,
         #[serde(default)]
         lost_reason: Option<String>,
+        /// For a status that needs no follow-up: keep or clear each lead's next action, as on
+        /// the single change. Left out: a close clears it, anything else keeps it (Call back or
+        /// Mail brochure to No response or Find other KDM clears it).
+        #[serde(default)]
+        keep_next_action: Option<bool>,
     },
     /// Each row's follow-up date (and time); null clears.
     FollowUp {
@@ -198,6 +203,7 @@ async fn bulk_change(
             meeting_at,
             meeting_remarks,
             lost_reason,
+            keep_next_action,
         } => {
             let bad = |t: &Option<String>, lines: bool| {
                 t.as_deref().is_some_and(|t| {
@@ -217,6 +223,7 @@ async fn bulk_change(
                 meeting_at,
                 meeting_remarks,
                 lost_reason,
+                keep_next_action,
                 ..Default::default()
             })
         }

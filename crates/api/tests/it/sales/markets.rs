@@ -132,6 +132,22 @@ async fn two_markets(h: &Harness, w: &SalesWorld) {
 // ---------------------------------------------------------------------------------------------
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn me_says_which_markets_the_caller_takes(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    two_markets(&h, &w).await;
+    for (who, markets) in [
+        (w.rep_a, json!(["india"])),
+        (w.rep_b, json!(["international"])),
+        (w.lead, json!(["india", "international"])),
+    ] {
+        let (st, b) = send(&h, Method::GET, "/api/me", who, None).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        assert_eq!(b["sales_markets"], markets, "{b}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_lead_gets_its_market_from_its_list_else_country_else_number_else_india(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;

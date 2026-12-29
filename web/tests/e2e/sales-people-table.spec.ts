@@ -260,6 +260,28 @@ test.describe('the sales lead, at a desk', () => {
 		expect(await followUps()).toEqual(was);
 	});
 
+	test('a bulk status says what happens to the next actions, and sends the choice', async ({ page }) => {
+		await open(page, f.lead.email);
+		const links = page.locator('[data-col="name"][role="gridcell"] a');
+		const id = (await links.first().evaluate((a) => (a as HTMLAnchorElement).href.split('/').pop()))!;
+		const { updated_at } = (await (await page.request.get(`/api/sales/people/${id}`)).json()) as { updated_at: string };
+		const dated = await page.request.patch(`/api/sales/people/${id}`, { data: { updated_at, follow_up_on: '2027-03-01' }, headers: { origin: WEB } });
+		expect(dated.ok(), await dated.text()).toBeTruthy();
+		await page.reload();
+		await page.locator('html[data-hydrated]').waitFor();
+		await page.getByTestId('pick-row').nth(0).check();
+		await page.getByTestId('bulk-status').click();
+		await pickOption(page.getByLabel('New status'), /Not interested/);
+		await expect(page.getByTestId('keep-next-action')).toContainText('1 of the selected leads has a next action: it will be cleared');
+		await page.getByTestId('keep-next-toggle').click();
+		await expect(page.getByTestId('keep-next-action')).toContainText('it will be kept');
+		const sent = page.waitForRequest((r) => r.url().endsWith('/api/sales/people/bulk') && r.method() === 'POST');
+		await page.getByTestId('bulk-status-apply').click();
+		const ask = page.getByRole('dialog').getByRole('button', { name: 'Change' });
+		await ask.click();
+		expect((await sent).postDataJSON().change.keep_next_action).toBe(true);
+	});
+
 	test('bulk Change rep is the Rep choice, and the bar does not move when the count changes', async ({ page }) => {
 		await open(page, f.lead.email);
 		await page.getByTestId('pick-row').nth(0).check();
