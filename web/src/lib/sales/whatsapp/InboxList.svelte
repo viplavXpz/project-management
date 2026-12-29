@@ -32,7 +32,9 @@
 	/** The Inbox rows, oldest waiting first, with the view and channel filters above them. */
 	import { goto } from '$app/navigation';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import { ACTIVITY_ICON } from '../people/activity';
 	import { channelsText, filtersFor, ownerTag, waitingLine, waitLevel } from './inbox';
 	import type { InboxItem } from './types';
 
@@ -108,20 +110,25 @@
 		/>
 	{:else}
 		<p class="muted order" data-testid="inbox-order">Oldest waiting first.</p>
+		<div class="rows">
 		<ul>
 			{#each items as it (it.person_id)}
 				{@const tag = ownerTag(it, meId)}
 				{@const level = waitLevel(it.waiting_since)}
-				<li>
+				<li class:takes={tag?.kind === 'open' && !!onclaim}>
 					<a class="row" href={href({ person: it.person_id })} aria-current={it.person_id === selected ? 'true' : undefined} data-sveltekit-reset={keepPlace ? 'false' : undefined} data-testid="inbox-row">
 						<span class="top">
-							<strong>{it.name}</strong>
+							<strong class="name">{it.name}</strong>
+							<span class="channels" aria-hidden="true">
+								{#each it.channels as c (c.channel)}<Icon path={ACTIVITY_ICON[c.channel]} size={14} />{/each}
+							</span>
+							<span class="sr-only">{channelsText(it)}</span>
 							<span class="wait {level}">{waitingLine(it.waiting_since)}</span>
 						</span>
-						<!-- Company and channel on one line; who it belongs to, when not the viewer. -->
-						<span class="muted small">{[it.company_name, channelsText(it)].filter(Boolean).join(' · ')}</span>
-						{#if it.preview}<span class="preview">{it.preview}</span>{/if}
-						{#if tag}<span class="owner {tag.kind}" data-testid="inbox-owner">{tag.text}</span>{/if}
+						<!-- One line: who it belongs to when not the viewer, the company, the newest words. -->
+						<span class="line">
+							{#if tag}<span class="owner {tag.kind}" data-testid="inbox-owner">{tag.text}</span>{' · '}{/if}{#if it.company_name}<span>{it.company_name}</span>{/if}{#if it.preview}{it.company_name ? ' · ' : ''}<span class="preview">{it.preview}</span>{/if}
+						</span>
 					</a>
 					{#if tag?.kind === 'open' && onclaim}
 						<button type="button" class="btn quiet small take" aria-label="Take {it.name}" onclick={() => onclaim?.(it.person_id)} data-testid="inbox-take">Take it</button>
@@ -132,6 +139,7 @@
 		{#if hasMore}
 			<button type="button" class="btn quiet more" disabled={loadingMore} onclick={() => onmore?.()}>{loadingMore ? 'Loading…' : 'Show more'}</button>
 		{/if}
+		</div>
 	{/if}
 </div>
 
@@ -183,8 +191,11 @@
 	.take {
 		position: absolute;
 		right: var(--space-3);
-		bottom: var(--space-2);
+		bottom: var(--space-1);
 		z-index: 1;
+	}
+	.takes .line {
+		padding-right: 5.5rem;
 	}
 	.owner {
 		font: var(--t-tiny);
@@ -207,12 +218,14 @@
 		margin: 0;
 		padding: 0;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.row {
 		display: flex;
 		flex-direction: column;
+		justify-content: center;
 		gap: 2px;
-		padding: var(--space-3);
+		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--border);
 		text-decoration: none;
 		color: var(--text);
@@ -226,20 +239,55 @@
 	}
 	.top {
 		display: flex;
-		justify-content: space-between;
+		align-items: center;
 		gap: var(--space-2);
+		min-width: 0;
 	}
-	.wait,
-	.small {
-		font: var(--t-tiny);
-	}
-	.preview {
+	.name,
+	.line {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.name {
+		min-width: 0;
+	}
+	.channels {
+		display: inline-flex;
+		flex: none;
+		gap: var(--space-1);
 		color: var(--text-2);
 	}
+	.wait {
+		flex: none;
+		margin-left: auto;
+		white-space: nowrap;
+		font: var(--t-tiny);
+	}
+	.line {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.rows {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	/* Beside the conversation the rows scroll by themselves, under the filters. */
+	@media (min-width: 52.01rem) {
+		.list {
+			flex: 1;
+			min-height: 0;
+		}
+		.rows {
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+		}
+	}
 	.more {
+		flex: none;
 		align-self: center;
 	}
 </style>

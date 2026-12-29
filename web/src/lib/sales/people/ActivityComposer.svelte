@@ -259,17 +259,9 @@
 		color: var(--text-strong);
 		font-weight: 600;
 	}
-	/* The email form keeps its fields; inside the frame it takes the frame's spacing and the same
-	   foot as Note and WhatsApp: the reason or help on the left, Send on the right. */
+	/* The email form inside the frame takes the frame's spacing. */
 	.mode :global(.composer.ui-form) {
 		margin-top: 0;
-	}
-	.mode :global(.composer .actions) {
-		justify-content: flex-end;
-	}
-	.mode :global(.composer .actions .why) {
-		margin-right: auto;
-		font: var(--t-tiny);
 	}
 	.why {
 		margin: 0;

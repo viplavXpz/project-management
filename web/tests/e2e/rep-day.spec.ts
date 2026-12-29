@@ -18,7 +18,6 @@
  * From web/:  npx playwright test rep-day
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { pickOption } from './controls';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -245,7 +244,8 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await page.getByTestId('compose-email').click();
 	const tab = page.getByTestId('email-tab');
 	await expect(tab.getByTestId('email-composer')).toBeVisible();
-	await pickOption(tab.getByTestId('email-template'), 'Brochure');
+	await tab.getByTestId('email-template').click();
+	await page.getByRole('menuitem', { name: 'Brochure', exact: true }).click();
 	await expect(tab.getByTestId('email-subject')).toHaveValue(/^Xperienz brochure for \S/);
 	await expect(tab.getByTestId('email-body')).toHaveValue(new RegExp(`^Hi ${third.name.split(' ')[0]},`));
 	await expect(tab.getByTestId('email-send')).toBeEnabled();

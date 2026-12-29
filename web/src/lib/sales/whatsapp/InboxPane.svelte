@@ -143,4 +143,56 @@
 	.preview {
 		color: var(--text-2);
 	}
+	/* Beside the list the pane is as tall as the window allows: the conversation scrolls, the reply
+	   box stays at its foot. On a phone the page scrolls, as before. */
+	@media (min-width: 52.01rem) {
+		.pane {
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+		}
+		header {
+			flex: none;
+		}
+		.pane :global([data-tabs-root]),
+		.pane :global(.ui-tabs__panel[data-state='active']) {
+			display: flex;
+			flex-direction: column;
+			flex: 1;
+			min-height: 0;
+		}
+		.pane :global(.wa),
+		.pane :global(.email) {
+			flex: 1;
+			min-height: 0;
+		}
+		.pane :global(.wa) {
+			overflow-y: auto;
+		}
+		.pane :global(.wa .thread) {
+			flex: 1 1 0;
+			min-height: 6rem;
+			max-height: none;
+		}
+		/* Many templates scroll in their own room, never pushing the conversation away. */
+		.pane :global(.wa > .composer) {
+			flex: none;
+			max-height: 60%;
+			overflow-y: auto;
+		}
+		.pane :global(.email) {
+			display: flex;
+			flex-direction: column;
+			gap: var(--space-2);
+			overflow-y: auto;
+		}
+		.pane :global(.email > *) {
+			flex: none;
+		}
+		.pane :global(.email > .history) {
+			flex: 1 1 0;
+			min-height: 6rem;
+			overflow-y: auto;
+		}
+	}
 </style>

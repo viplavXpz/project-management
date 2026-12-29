@@ -171,6 +171,13 @@ test('one design for the box and the list: the same top row and foot in Note and
 	await expect(box.getByTestId('wa-send')).toBeVisible();
 	expect(Math.abs((await right('wa-send')) - noteRight), 'Send sits where Add note sat').toBeLessThanOrEqual(1);
 
+	// The list follows the box (29 Dec): on WhatsApp it shows their chat only, one click from all.
+	const noteEntry = activity.getByTestId('timeline-entry').filter({ hasText: 'Asked about Saturdays.' });
+	await expect(noteEntry).toHaveCount(0);
+	await expect(activity.getByTestId('activity-only')).toContainText('Only WhatsApp messages shown.');
+	await activity.getByRole('button', { name: 'Show everything' }).click();
+	await expect(noteEntry).toBeVisible();
+
 	// The list: their message and the note have the same card, starting at the same place.
 	const cardX = async (entry: ReturnType<typeof activity.getByTestId>) => {
 		const b = await entry.locator('.card').first().boundingBox();
