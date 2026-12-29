@@ -28,7 +28,6 @@
 	import {
 		type CompanyValue,
 		type FollowUpValue,
-		isLate,
 		nextActionPatch,
 		type PersonRow,
 		type StatusValue,
@@ -129,7 +128,7 @@
 	/** Status as wide as the longest status on screen, not the longest the studio has (round 4, ui
 	 *  no. 1: about 190 px for "New lead" while names were cut at 1366). */
 	const contentMin = (id: string, items: PersonRow[], measure?: (text: string) => number) =>
-		id === 'status' ? statusFitWidth(items.map(statusLabelOf), items.some((r) => isLate(r, today())), measure) : undefined;
+		id === 'status' ? statusFitWidth(items.map(statusLabelOf), measure) : undefined;
 	const viewport = usePhone();
 
 	// ---- Views ---------------------------------------------------------------------------------
@@ -636,9 +635,9 @@
 
 {#if note}<p class="note" role="status" data-testid="legacy-note">{note}</p>{/if}
 
-<!-- On a phone a greyed "Find numbers and emails" and its two lines on Apollo made the bar four
-     rows tall (round 4, ui no. 3): it is left out there while Apollo is not set up; Settings ›
-     Setup says how. -->
+<!-- A greyed "Find numbers and emails" and its lines on Apollo made the bar three rows tall on a
+     small laptop (and four on a phone): it is left out while Apollo is not set up; Settings › Setup
+     says how. When that cannot be told (`null`) the button stays. -->
 
 <BulkBar
 	count={bulkCount}
@@ -650,10 +649,10 @@
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}
 	onundo={undoBulk}
-	extra={canImport && !preview && !legacy && !allMatching && !(viewport.phone && data.apolloSetUp === false) ? apolloFetch : undefined}
+	extra={canImport && !preview && !legacy && !allMatching && data.apolloSetUp !== false ? apolloFetch : undefined}
 />
 {#snippet apolloFetch()}
-	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />
+	<ApolloFetchButton target={{ person_ids: selected }} onstarted={() => ((selected = []), void rows.refresh())} />
 {/snippet}
 
 <PersonForm bind:open={adding} onsaved={(id) => { toast('Lead added'); void goto(`/sales/people/${id}`); }} />

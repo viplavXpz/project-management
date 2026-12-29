@@ -408,6 +408,15 @@
 	});
 
 	// ---- Phone ---------------------------------------------------------------------------------
+	/** Under 1440 px there is no keys line (`KeysHint`): the headings carry it as a tooltip. */
+	let small = $state(false);
+	$effect(() => {
+		const mq = window.matchMedia('(max-width: 1439.98px)');
+		small = mq.matches;
+		const on = () => (small = mq.matches);
+		mq.addEventListener('change', on);
+		return () => mq.removeEventListener('change', on);
+	});
 	let phone = $state(false);
 	$effect(() => {
 		const mq = window.matchMedia('(max-width: 767px)');
@@ -861,7 +870,7 @@
 			{onkeydown}
 		>
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-			<div class="headrow" bind:this={headrow} role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
+			<div class="headrow" bind:this={headrow} role="row" aria-rowindex="1" title={small ? keysLine({ editable: editable && !!onedit, selectable, rowNoun, rowAction: hasAct }) : undefined} style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
 				{#if selectable}
 					<div class="tickhead" role="columnheader">
 						<input
