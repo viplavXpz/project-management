@@ -6,6 +6,8 @@ import {
 	escapeAction,
 	followChips,
 	outcomeKey,
+	keepNoteDraft,
+	readNoteDraft,
 	refusalText,
 	restoreTarget,
 	saveReady,
@@ -294,5 +296,40 @@ describe('a lead with a meeting booked on the calendar (round 7, 1.6)', () => {
 		expect(meetingBookedPick(undefined, null, { lane: 'closed' })).toBeNull();
 		// No time known: still refused, without a day.
 		expect(meetingBookedPick('m1', null, { lane: 'working' })).toBe('A meeting is booked. Cancel it on the meeting line first (the client is told).');
+	});
+});
+
+describe('the note draft', () => {
+	const memory = () => {
+		const m = new Map<string, string>();
+		return {
+			m,
+			getItem: (k: string) => m.get(k) ?? null,
+			setItem: (k: string, v: string) => void m.set(k, v),
+			removeItem: (k: string) => void m.delete(k),
+			key: (i: number) => [...m.keys()][i] ?? null,
+			get length() {
+				return m.size;
+			}
+		};
+	};
+
+	it('is kept per lead, under the prefix sign-out clears', () => {
+		const s = memory();
+		keepNoteDraft('a', 'Asked for prices', s);
+		expect([...s.m.keys()]).toEqual(['xp:composer-draft:outcome:a']);
+		expect(readNoteDraft('a', s)).toBe('Asked for prices');
+		expect(readNoteDraft('b', s)).toBe('');
+	});
+
+	it('goes when blank or saved, and only that lead\'s', () => {
+		const s = memory();
+		keepNoteDraft('a', 'one', s);
+		keepNoteDraft('b', 'two', s);
+		keepNoteDraft('a', '  \n ', s);
+		expect(readNoteDraft('a', s)).toBe('');
+		expect(readNoteDraft('b', s)).toBe('two');
+		keepNoteDraft('b', '', s);
+		expect(s.m.size).toBe(0);
 	});
 });
