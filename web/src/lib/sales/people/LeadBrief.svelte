@@ -203,8 +203,8 @@
 					<span id="brief-person-h">{firstName(person.name) || 'The person'}</span>
 					{#if !openPerson}
 						<span class="sum">
-							{#if theirTime}<span>{theirTime}</span>{/if}
 							{#each rules as r (r.label)}<span class="ok" class:no={!r.ok}><Icon path={r.ok ? CHECK : CLOSE} size={14} />{r.ok ? r.label : ruleOff(r)}</span>{/each}
+							{#if theirTime}<span>{theirTime}</span>{/if}
 						</span>
 					{/if}
 				</button>
@@ -378,12 +378,17 @@
 		flex: none;
 	}
 	.fold > span:not(.sum) {
-		flex: none;
-		max-width: 50%;
+		flex: 0 1 auto;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		color: var(--text-strong);
+	}
+	/* With a summary beside it, a long company name takes at most half the line. */
+	.fold > span:has(+ .sum) {
+		flex: none;
+		max-width: 50%;
 	}
 	.sum {
 		display: flex;
