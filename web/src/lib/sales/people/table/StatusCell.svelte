@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * The Status cell. Shown: the status's name, whole, with a separate red "Late" when the
-	 * follow-up is late on a lead being worked (UX review 3.5). Edited: a picker of the studio's statuses; one that
+	 * The Status cell. Shown: the status's name, whole. No "Late" pill: a table shows a late
+	 * follow-up by the orange date in Next action (29 Dec; Today says it under the name). Edited: a picker of the studio's statuses; one that
 	 * needs a day, a meeting time or a reason asks for it in its own dialog (`StatusForm`, the
 	 * lead page's rules) before anything is sent.
 	 */
@@ -9,7 +9,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import LeadStatus from './LeadStatus.svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
-	import { type PersonRow, type StatusValue, isLate, pickableStatuses, statusNeedsMore } from './columns';
+	import { type PersonRow, type StatusValue, pickableStatuses, statusNeedsMore } from './columns';
 	import StatusForm from './StatusForm.svelte';
 
 	let { row, statuses, lostReasons = [], today, editor }: {
@@ -28,7 +28,8 @@
 	function pick(code: string, move: 'down' | 'up' | 'left' | 'right' | 'stay') {
 		const def = statuses.find((s) => s.code === code);
 		if (!def) return editor?.cancel();
-		if (statusNeedsMore(def, row.status)) {
+		// With a next action the form opens too: it says whether saving keeps or clears it.
+		if (statusNeedsMore(def, row.status) || row.follow_up_on) {
 			asking = def;
 			open = true;
 			return;
@@ -42,7 +43,7 @@
 </script>
 
 {#if !editor}
-	<LeadStatus {label} late={isLate(row, today)} />
+	<LeadStatus {label} />
 {:else if !asking}
 	<ChoiceCell value={row.status} options={pickableStatuses(statuses, row.status)} label="Status, edit" onsave={pick} oncancel={editor.cancel} />
 {:else}

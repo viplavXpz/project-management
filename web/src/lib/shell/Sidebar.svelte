@@ -18,6 +18,7 @@
 	import type { MenuEntry } from '$lib/ui/types';
 	import { countView, type NavCounts } from './counts.svelte';
 	import { openFind } from './find';
+	import SidebarPills from '$lib/sales/day/SidebarPills.svelte';
 	import type { NavGroup } from './items';
 	import SidebarFoot from './SidebarFoot.svelte';
 	import SidebarItem from './SidebarItem.svelte';
@@ -119,7 +120,7 @@
 		{#snippet children({ props })}
 			<!-- Its name is its visible word, "Find" (the "Ctrl K" hint is left out of the name and given
 			     as its shortcut instead); folded, with no word drawn, the name is the label. -->
-			<button {...props} type="button" class="find" class:folded aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" aria-haspopup="dialog" data-testid="sidebar-find">
+			<button {...props} type="button" class="find" class:folded title={folded ? undefined : 'Find (Ctrl K)'} aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" aria-haspopup="dialog" data-testid="sidebar-find">
 				<Icon path={SEARCH} size={18} />
 				{#if !folded}<span class="find-word">Find</span><kbd aria-hidden="true">Ctrl K</kbd>{/if}
 			</button>
@@ -161,6 +162,8 @@
 		<span class="marked up" aria-hidden="true" data-testid="sidebar-marked-above"><Icon path={CHEVRON_UP} size={14} /></span>
 		<span class="marked down" aria-hidden="true" data-testid="sidebar-marked-below"><Icon path={CHEVRON_DOWN} size={14} />{#if !folded}<span class="cue-word">More below</span>{/if}</span>
 	</div>
+
+	{#if mode === 'main'}<SidebarPills {folded} />{/if}
 
 	<SidebarFoot {folded} {setup} {settingsHref} {problems} {person} {role} {account} {readOnly} current={mode === 'settings'} />
 </aside>
@@ -253,6 +256,12 @@
 		color: var(--text-2);
 		font: var(--t-tiny);
 	}
+	/* The key hint needs a wide window; the button's title keeps it. */
+	@media (max-width: 1439.98px) {
+		kbd {
+			display: none;
+		}
+	}
 	/* The menu scrolls between the head and the foot, so the foot (the phone, Settings, the
 	   account) stays in view; on a short window the whole sidebar scrolls instead. */
 	.menu-wrap {
@@ -282,16 +291,17 @@
 	.menu[data-more-top][data-more-bottom] {
 		mask-image: linear-gradient(to bottom, transparent, #000 36px, #000 calc(100% - 36px), transparent);
 	}
-	/* More past an edge, said out loud: a small pill on the line between the menu and the foot. A dot
-	   in it says an item with a mark (a number) is out of view that way. */
+	/* More past an edge, said out loud: a small pill on a line of its own, above or below the menu,
+	   so it never covers an item. A dot in it says an item with a mark (a number) is out of view
+	   that way. */
 	.marked {
-		position: absolute;
-		left: 50%;
 		display: none;
+		flex: none;
+		align-self: center;
 		align-items: center;
 		gap: 4px;
+		margin-block: 2px;
 		padding: 2px 10px;
-		transform: translateX(-50%);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-round);
 		background: var(--surface-3);
@@ -301,10 +311,7 @@
 		pointer-events: none;
 	}
 	.marked.up {
-		top: 2px;
-	}
-	.marked.down {
-		bottom: 2px;
+		order: -1;
 	}
 	.menu[data-marked-below] ~ .marked.down::after,
 	.menu[data-marked-above] ~ .marked.up::after {
@@ -409,6 +416,62 @@
 		height: 1px;
 		margin: var(--space-2) var(--space-3);
 		background: var(--border);
+	}
+	/* Short windows (small laptops, 29 Dec): tighter rows, headings and foot rows, so the whole
+	   menu of someone with every item fits 720 px with both sales pills. Buttons keep 36 px. */
+	@media (min-width: 768px) and (max-height: 800px) and (pointer: fine) {
+		.sidebar {
+			padding-block: var(--space-2);
+		}
+		.head {
+			padding-bottom: 0;
+		}
+		.menu :global(.ui-navrow),
+		.sidebar :global(.foot .ui-navrow) {
+			min-height: var(--hit-s);
+			padding-block: 3px;
+		}
+		.menu ul {
+			gap: 0;
+		}
+		.grp,
+		.menu > .grp:first-child,
+		.back + .grp {
+			padding-block: 2px;
+		}
+		.menu > ul + .grp,
+		.menu > ul + .grp-h {
+			margin-top: var(--space-1);
+			padding-top: var(--space-1);
+		}
+		.menu > ul + .grp.area {
+			margin-top: 6px;
+		}
+		.back {
+			margin-bottom: var(--space-1);
+		}
+		.sep {
+			margin-block: var(--space-1);
+		}
+	}
+	/* The rail on the shortest of those: the brand's mark gives its line to the menu. */
+	@media (min-width: 768px) and (max-height: 740px) {
+		.folded .brand {
+			display: none;
+		}
+	}
+	/* The rail where every icon fits (no scrollbar taking width): the row is wider, so the count
+	   sits beside the icon's corner and needs no strip of its own above it. */
+	@media (min-width: 768px) and (min-height: 700px) and (max-height: 800px) and (pointer: fine) {
+		.sidebar.folded {
+			padding-inline: var(--space-1);
+		}
+		.sidebar.folded .menu :global(.ui-navrow[data-marked]) {
+			padding-block: 3px;
+		}
+		.sidebar.folded .menu :global(.rail-count) {
+			padding-inline: 1px;
+		}
 	}
 	@media (pointer: coarse) {
 		.fold {

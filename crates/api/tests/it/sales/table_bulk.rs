@@ -132,6 +132,37 @@ async fn ids_of_others_are_left_out_counted_and_never_changed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bulk_status_keeps_or_clears_the_next_action_as_asked(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let dated = "follow_up_on = '2027-03-01'";
+    // (from, to, asked, kept): left out is as before.
+    let cases = [
+        ("FU", "FOK", None, true),
+        ("FU", "FOK", Some(false), false),
+        ("FU", "NI", None, false),
+        ("FU", "NI", Some(true), true),
+        ("CB", "FOK", None, false),
+        ("CB", "FOK", Some(true), true),
+    ];
+    for (n, (from, to, asked, kept)) in cases.into_iter().enumerate() {
+        let p = person_with(&h, &w, Some(w.rep_a), &format!("Lead {n}"), from, dated).await;
+        let mut change = json!({ "kind": "status", "code": to });
+        if let Some(keep) = asked {
+            change["keep_next_action"] = json!(keep);
+        }
+        let (st, b) = bulk(&h, w.rep_a, json!({ "ids": [p], "change": change })).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        let after = snap(&h, p).await;
+        assert_eq!(after.status, to, "{from} to {to}");
+        assert_eq!(
+            after.follow_up_on.is_some(),
+            kept,
+            "{from} to {to}, {asked:?}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_dry_run_writes_nothing(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let a1 = person_with(&h, &w, Some(w.rep_a), "Mine One", "UNKNOWN", "").await;

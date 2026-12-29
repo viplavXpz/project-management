@@ -15,6 +15,8 @@
 	import { untrack } from 'svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import KeepNextAction from '../KeepNextAction.svelte';
+	import { nextActionLine, withKeep } from '../next-action-line';
+	import { wallClock } from '../status-picker';
 	import NextActionFields from '../NextActionFields.svelte';
 	import type { NextActionFields as NextFields } from '../next-action';
 
@@ -49,6 +51,27 @@
 	 *  invitation would stay live (round 7, 1.6). Save stays off, with the reason. */
 	const booked = $derived(person ? meetingBookedPick(person.meeting_id, person.meeting_at, def, repZone.zone) : null);
 
+	/** What saving does to the lead's next action: kept or cleared (the owner, 29 Dec). */
+	const line = $derived(
+		person
+			? nextActionLine({
+					lead: { ...person, status: from },
+					def,
+					how: 'table',
+					today: leadDay(person.time_zone),
+					choice: input.keepNext,
+					meeting: { day: input.meetingDay, today, was: person.meeting_at ? wallClock(person.meeting_at, repZone.zone).day : '' }
+				})
+			: null
+	);
+	function leadDay(zone: string | null | undefined): string {
+		try {
+			return zone ? wallClock(new Date().toISOString(), zone).day : today;
+		} catch {
+			return today;
+		}
+	}
+
 	async function submit(e: Event) {
 		e.preventDefault();
 		if (booked) return;
@@ -64,7 +87,7 @@
 			return;
 		}
 		if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
-		onsubmit(built.body);
+		onsubmit(withKeep(built.body, line));
 	}
 </script>
 
@@ -81,13 +104,6 @@
 			</div>
 		</div>
 		<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
-	{:else if person}
-		<KeepNextAction
-			{person}
-			closed={def.lane === 'closed'}
-			meeting={def.lane === 'meeting' && person.lane !== 'meeting' && from !== def.code ? { day: input.meetingDay, today } : null}
-			bind:keep={input.keepNext}
-		/>
 	{/if}
 	{#if def.lane === 'meeting'}
 		<div class="row" role="group" aria-label="Meeting">
@@ -107,6 +123,7 @@
 		</div>
 	{/if}
 	{#if booked}<p class="missing" role="alert" id="{uid}-booked" data-testid="status-form-booked">{booked}</p>{:else if missing}<p class="missing" role="alert">{missing}</p>{/if}
+	{#if line && !booked}<KeepNextAction {line} bind:keep={input.keepNext} />{/if}
 	<div class={inDialog ? 'ui-dialog__actions' : 'actions'}>
 		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
 		<button type="submit" class="btn" aria-disabled={booked ? 'true' : undefined} aria-describedby={booked ? `${uid}-booked` : undefined} data-testid="status-form-save">{submitLabel}</button>

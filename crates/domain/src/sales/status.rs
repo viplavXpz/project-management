@@ -415,6 +415,18 @@ pub fn spend_on_answer(
     }
 }
 
+/// A lead moving from Call back or Mail brochure to No response or Find other KDM loses its next
+/// action unless the rep keeps it (the owner, 29 Dec: the old date stayed and the lead sat in
+/// Priority). `before` is the lead's status before the change. A rep's own choice stands.
+pub fn clear_on_give_up(before: &str, req: &mut SetStatus) {
+    if matches!(before, "CB" | "MB")
+        && matches!(req.code.as_str(), "NR" | "FOK")
+        && req.keep_next_action.is_none()
+    {
+        req.keep_next_action = Some(false);
+    }
+}
+
 /// The lead as it is before a status write, for [`meeting_next_action`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeadBefore {
@@ -750,6 +762,30 @@ mod tests {
             ..cb.clone()
         };
         assert_eq!(missed_call_back("FU", false, &mb), None);
+    }
+
+    #[test]
+    fn call_back_or_brochure_given_up_clears_the_next_action_unless_kept() {
+        let run = |before: &str, code: &str, keep: Option<bool>| {
+            let mut req = SetStatus {
+                code: code.into(),
+                keep_next_action: keep,
+                ..Default::default()
+            };
+            clear_on_give_up(before, &mut req);
+            apply_status(&def(code, Lane::Working, false), &req)
+                .unwrap()
+                .keep_follow_up
+        };
+        assert!(!run("CB", "NR", None));
+        assert!(!run("MB", "FOK", None));
+        // The rep's own choice to keep it stands.
+        assert!(run("CB", "NR", Some(true)));
+        assert!(run("MB", "FOK", Some(true)));
+        // Any other move keeps it, as before.
+        assert!(run("FP", "NR", None));
+        assert!(run("CB", "DC", None));
+        assert!(run("NR", "FOK", None));
     }
 
     /// Round 4, 1.2: a miss never changes a qualified lead's status; "Call back on…" writes only

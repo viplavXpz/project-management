@@ -110,6 +110,7 @@ test('Team: Cover for leave is started, listed, and ended', async ({ page }) => 
 test('Imports: three rows wait, and are decided Merge, Add as a new lead and Leave out', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/sales/imports');
+	await page.getByTestId('import-open').click();
 	await page.getByTestId('import-file').setInputFiles({ name: 'crawl-review.csv', mimeType: 'text/csv', buffer: reviewSheet() });
 	await page.getByTestId('import-check').click();
 	await expect(page.getByTestId('import-check-step')).toBeVisible();

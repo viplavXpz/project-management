@@ -136,6 +136,11 @@ describe("the lead page's place and market", () => {
 	it('names the market as a market, apart from the place', () => {
 		expect(marketTag('india')).toBe('India market');
 		expect(marketTag('international')).toBe('International market');
+		// The viewer's only market says nothing; another one, or one of several, is named.
+		expect(marketTag('india', ['india'])).toBe('');
+		expect(marketTag('international', ['india'])).toBe('International market');
+		expect(marketTag('india', ['india', 'international'])).toBe('India market');
+		expect(marketTag('india', [])).toBe('India market');
 		expect(marketTag(null)).toBe('');
 	});
 });

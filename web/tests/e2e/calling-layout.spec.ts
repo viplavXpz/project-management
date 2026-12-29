@@ -666,10 +666,9 @@ for (const size of [
 }
 
 
-// Round 7 (6.1): at 1280x720 the lead's two columns become one (the lead is under 1000 px) and the
-// outcome card opened under the brief, below the fold. In one column it now stands above the brief
-// while it is open: from "Call from my phone" (the way reps call) its choices and Save are on the
-// first screen, at 1366x768 (two columns, the card at the top of Activity) too.
+// Round 7 (6.1): the outcome card opened under the fold at 1280x720, when the lead was one column.
+// Since 29 Dec the lead keeps two columns there, the card at the top of Activity: from "Call from my phone" (the way reps call) its choices and Save are on the
+// first screen, at 1366x768 too.
 for (const size of [
 	{ width: 1280, height: 720 },
 	{ width: 1366, height: 768 }
@@ -691,10 +690,10 @@ for (const size of [
 			await expect(l).toBeInViewport({ ratio: 1 });
 			expect(await reachable(l)).toBe(true);
 		}
-		// One column: the card comes before the brief.
+		// Two columns: the card stands beside the brief.
 		const card = (await form.boundingBox())!;
 		const brief = (await page.locator('#brief-call-h').boundingBox())!;
-		if (size.width === 1280) expect(card.y).toBeLessThan(brief.y);
+		expect(card.x).toBeGreaterThan(brief.x);
 		// A choice made: Save is still in view.
 		await missed.click();
 		await expect(save).toBeInViewport({ ratio: 1 });

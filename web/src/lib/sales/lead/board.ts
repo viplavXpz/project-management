@@ -117,7 +117,8 @@ export function checkReason(
 	}
 	if (rep.flags.length === 0 && rep.dials_today === 0) out.push('No calls yet today');
 	if (rep.expected_called_by_now != null && rep.dials_today < rep.expected_called_by_now) {
-		out.push(`${rep.dials_today} of ${rep.target} calls, ${rep.expected_called_by_now} expected by now`);
+		// The Called column beside it has the calls and the target.
+		out.push(`${rep.expected_called_by_now} expected by now`);
 	}
 	return out.join('. ');
 }

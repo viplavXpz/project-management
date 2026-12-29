@@ -78,7 +78,9 @@
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
+	import { nextActionLine, withKeep, type BeforeNext } from './next-action-line';
 	import NextActionFields from './NextActionFields.svelte';
+	import { ACTION_LABEL, waitingWords } from './next-action';
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
@@ -130,6 +132,9 @@
 			followUpOn?: string | null;
 			followUpTime?: string | null;
 			reason?: string | null;
+			/** When the outcome was saved, and the lead just before it (none: no next action line). */
+			at?: string;
+			before?: BeforeNext | null;
 		} | null;
 		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
 		 *  the box ready. Without it, the WhatsApp entry's own address. */
@@ -193,6 +198,11 @@
 	let later = $state(false);
 	let remark = $state('');
 	let callBackOpen = $state(false);
+	/** Do and Waiting for stay folded until "change" (29 Dec): the defaults fit most calls. */
+	let actionOpen = $state(false);
+	/** On a small laptop the note is one line until it is first used; it never folds back under the
+	 *  pointer. */
+	let noteOpened = $state(false);
 	let callBackDay = $state('');
 	let error = $state('');
 	/** The client's email typed into the form's email box (Mail brochure, Meeting scheduled). */
@@ -236,6 +246,8 @@
 		remark = '';
 		callBackOpen = false;
 		callBackDay = '';
+		actionOpen = false;
+		noteOpened = false;
 		error = '';
 		emailTyped = '';
 		emailRefused = false;
@@ -247,6 +259,7 @@
 		void form;
 		chosen = null;
 		later = false;
+		untrack(() => (input.keepNext = null));
 	});
 	// "Change": the form opens with the entry's own outcome, note and follow-up (review 8.6), once
 	// the statuses are known. Read again after the form above is reset (Answered / No answer).
@@ -349,6 +362,12 @@
 	const email = $derived(
 		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused, booked: bookedEmail })
 	);
+	/** The status a miss sets when nothing is chosen (the server's `may_auto_no_response`). */
+	const missDef = $derived.by(() => {
+		const from = editing ? editing.before?.status : person.status;
+		return from && ['UNKNOWN', 'NR', 'FU'].includes(from) ? (defs.find((d) => d.code === 'NR') ?? null) : null;
+	});
+	const dayOn = (at: Date, z: string) => halfDay(at, z)?.slice(0, 10) ?? today;
 	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
@@ -376,6 +395,33 @@
 	/** A booking still follows from this form: the remarks go on the client's invitation. */
 	const invites = $derived(!bookedAt && !person.meeting_id);
 	const bookFirst = $derived(why === '' && ready && !editing && calendar === true && chosen?.lane === 'meeting' && !bookedAt && !person.meeting_id);
+	/** What saving does to the lead's next action: kept or cleared (the owner, 29 Dec). A changed
+	 *  outcome starts from the lead as it was before it. */
+	const nextLine = $derived.by(() => {
+		const lead = editing ? editing.before : person;
+		const def = form === 'no_answer' ? (chosen ?? missDef) : chosen;
+		if (!lead || undecided || (form === 'connected' && !def)) return null;
+		const at = editing?.at ? new Date(editing.at) : new Date();
+		const leadZone = person.zone || zone;
+		const lastTry = editing?.before?.last_try_at;
+		return nextActionLine({
+			lead,
+			def,
+			how: form === 'no_answer' ? 'miss' : editing ? 'edit' : pending ? 'answered' : 'log',
+			today: dayOn(at, leadZone),
+			repeatMiss: editing
+				? (editing.before?.tries ?? 0) > 0 && !!lastTry && halfDay(new Date(lastTry), leadZone) === halfDay(at, leadZone)
+				: person.tries > 0 && missedThisHalfDay(person.last_call, leadZone),
+			choice: input.keepNext,
+			// "Save and book": the booking itself replaces the next action, so there is no switch.
+			booksFirst: bookFirst,
+			meeting: { day: input.meetingDay, today, was: person.meeting_at ? wallClock(person.meeting_at, zone).day : '' }
+		});
+	});
+	/** What Save sends: the chosen status, or a miss's own, with the line's choice. */
+	const sentStatus = $derived<SetStatusBody | null>(
+		statusBody ? withKeep(statusBody, nextLine) : form === 'no_answer' && !chosen && missDef && nextLine ? withKeep({ code: missDef.code }, nextLine) : null
+	);
 	let bookOpen = $state(false);
 	/** Save and book was pressed: the outcome saves once the meeting is booked and its window shut. */
 	let saveAfterBook = $state(false);
@@ -391,7 +437,7 @@
 	});
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
-		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later
+		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later || (input.keepNext ?? null) !== null
 	);
 	$effect(() => {
 		isDirty = dirty;
@@ -552,7 +598,7 @@
 			// Change your latest outcome in place (the server puts the lead back, then applies this).
 			const body: Record<string, unknown> = {};
 			if (editing.kind === 'call') body.connected = form === 'connected';
-			if (statusBody) body.status = statusBody;
+			if (sentStatus) body.status = sentStatus;
 			// A logged status change has no note of its own (its note is a separate entry): the Note
 			// field is not drawn for it, and no text is sent (review finding 5).
 			if (editing.kind === 'call' && remark.trim()) body.text = remark.trim();
@@ -571,7 +617,7 @@
 		const plan = savePlan({
 			pending,
 			form,
-			status: laterNow ? null : statusBody,
+			status: laterNow ? null : sentStatus,
 			later: laterNow,
 			remark,
 			today
@@ -736,6 +782,7 @@ if (ok && plan.note) {
 		onclose?.();
 	}
 
+	const showBrochure = $derived(!!onemailbrochure && (brochure.ready || !!brochure.href));
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
 
 	/** In a phone's sheet the foot sticks to the sheet's bottom: a field or button scrolled to stops
@@ -778,22 +825,22 @@ if (ok && plan.note) {
 				Log an outcome
 			{/if}
 		</h2>
-		{#if !pending && onclose && !bare}
-			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={closeAsked} data-testid="outcome-close"><Icon path={CLOSE} /></button>
-		{/if}
-	</div>
-
-	<div class="middle">
 		{#if dialled && !editing}
 			<div class="dialled" data-testid="dialled">
 				<!-- Grouped to read (round 3, ui #72); Copy copies the number as dialled. -->
 				<span class="number" data-testid="dialled-number">{groupNumber(dialled)}</span>
 				<button type="button" class="btn quiet small" onclick={copyNumber} data-testid="dialled-copy">Copy</button>
 			</div>
-			{#if undecided}<p class="line" role="status">Dial it on your phone. When the call ends, say how it went.</p>{/if}
-			{:else if undecided && !editing}
-			<p class="line" role="status">When the call ends, say how it went.</p>
-			{/if}
+		{/if}
+		{#if !pending && onclose && !bare}
+			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={closeAsked} data-testid="outcome-close"><Icon path={CLOSE} /></button>
+		{/if}
+	</div>
+
+	<div class="middle">
+		{#if undecided && !editing}
+			<p class="line" role="status">{dialled ? 'Dial it on your phone. ' : ''}When the call ends, say how it went.</p>
+		{/if}
 		{#if (pending || editing) && kind === 'either'}
 			<div class="toggle" role="group" aria-label="How did the call end?">
 				<button type="button" class="btn quiet choice" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
@@ -830,10 +877,7 @@ if (ok && plan.note) {
 				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
 			</label>
 		{:else}
-			<div class="askrow">
-				<p class="ask" id="what-happened">What happened?</p>
-				<span class="press">Press 1 to {Math.max(keys.length, 1)}</span>
-			</div>
+			<p class="ask" id="what-happened">What happened?</p>
 			<div class="statuses" role="group" aria-labelledby="what-happened" data-testid="status-picker">
 				{#each quick as d, i (d.code)}
 					<button
@@ -845,7 +889,7 @@ if (ok && plan.note) {
 						onclick={() => pick(d)}
 					>
 						{#if keys[i]}<kbd class="num" aria-hidden="true">{keys[i]}</kbd>{/if}
-						<span class="name" title={d.label}>{d.label}</span>
+						<span class="name" title={keys[i] ? `${d.label} (${keys[i]})` : d.label}>{d.label}</span>
 					</button>
 				{/each}
 			</div>
@@ -861,19 +905,10 @@ if (ok && plan.note) {
 					/>
 				</div>
 			{/if}
-			{#if chosen && !chosen.needs_follow_up}
-				<!-- Into the meeting lane: the call after the meeting, unless a next action before it is kept
-				     (round 7, 1.1). -->
-				<KeepNextAction
-					{person}
-					closed={chosen.lane === 'closed'}
-					meeting={chosen.lane === 'meeting' && person.lane !== 'meeting' ? { day: input.meetingDay, today } : null}
-					bind:keep={input.keepNext}
-				/>
-			{/if}
 			<!-- A meeting status says what it still needs once, beside Save (UI round 2, no. 7: "Pick the
 			     meeting day below." and "Pick the day and time of the meeting." both showed). -->
-			{#if chosen && chosen.lane !== 'meeting' && statusNote(chosen)}
+			<!-- Only a close says more than the words beside Save: a day to pick is said there, once. -->
+			{#if chosen && chosen.lane === 'closed' && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
@@ -894,22 +929,35 @@ if (ok && plan.note) {
 										aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
 										data-testid="chip-{c.label}"
 										onclick={() => chip(c)}
+										title={i < 2 ? `${c.label} (${i === 0 ? 'L' : 'T'})` : undefined}
 									>
 										{c.label}
 										{#if i < 2}<kbd class="hint" aria-hidden="true">{i === 0 ? 'L' : 'T'}</kbd>{/if}
 									</button>
 								{/each}
-								<DatePicker value={input.followUpOn} onValueChange={setDay} label="Next action day" min={today} {today} placeholder="Pick a date" />
-								{#if !laterNow}
-									<div class="time">
-										<Select bind:value={input.followUpTime} label="Next action time" placeholder="Any time" options={times} testid="follow-up-time" />
+								<!-- The date and the time on one row. -->
+								<div class="when">
+									<div class="day">
+										<DatePicker value={input.followUpOn} onValueChange={setDay} label="Next action day" min={today} {today} placeholder="Pick a date" />
 									</div>
-								{/if}
+									{#if !laterNow}
+										<div class="time">
+											<Select bind:value={input.followUpTime} label="Next action time" placeholder="Any time" options={times} testid="follow-up-time" />
+										</div>
+									{/if}
+								</div>
 							</div>
 						</div>
 						<!-- Each label on top, as Next action and Note (round 5, 8.6: Do and Waiting for had theirs at
 						     the side, and WhatsApp wrapped alone). -->
-						<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+						{#if actionOpen}
+							<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+						{:else}
+							<p class="folded">
+								Next: {ACTION_LABEL[input.action ?? 'call']}{input.waitingFor?.trim() ? ` · waiting for ${waitingWords(input.waitingFor.trim())}` : ''} ·
+								<button type="button" class="change" aria-label="Change what to do and what it waits for" onclick={() => (actionOpen = true)} data-testid="next-action-change">change</button>
+							</p>
+						{/if}
 					{/if}
 					{#if chosen.lane === 'meeting'}
 						<div class="row">
@@ -943,15 +991,16 @@ if (ok && plan.note) {
 			{/if}
 
 			{#if editing?.kind !== 'status'}
-				<label class="remark"
+				<label class="remark" class:opened={noteOpened}
 					>Note
-					<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+					<textarea class="input" rows="2" bind:value={remark} onfocus={() => (noteOpened = true)} maxlength="4000" data-testid="wrapup-remark"></textarea>
 				</label>
 			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
-				<span class="label">Also</span>
-				{#if onemailbrochure}
-					<!-- Greyed with the reason until the Brochure template has its PDF (review, 17 Dec). -->
+				{#if showBrochure || extrasBook(chosen, bookedAt, person.meeting_id)}<span class="label">Also</span>{/if}
+				{#if showBrochure}
+					<!-- Greyed with the reason until the Brochure template has its PDF (review, 17 Dec);
+					     hidden from those who cannot add it (29 Dec). -->
 					<button
 						type="button"
 						class="btn quiet"
@@ -975,8 +1024,9 @@ if (ok && plan.note) {
 
 	<div class="foot" use:footRoom>
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
+		{#if nextLine}<KeepNextAction line={nextLine} bind:keep={input.keepNext} />{/if}
 		<div class="actions">
-			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
+			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} title="{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} (Ctrl+Enter)" data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
 			{#if bookFirst}
 				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
@@ -1065,6 +1115,7 @@ if (ok && plan.note) {
 	.top {
 		flex: none;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
@@ -1099,16 +1150,6 @@ if (ok && plan.note) {
 	.line,
 	.ask {
 		margin: 0;
-		color: var(--text-2);
-	}
-	.askrow {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--space-2);
-	}
-	.press {
-		font: var(--t-label);
 		color: var(--text-2);
 	}
 	.consequence {
@@ -1163,10 +1204,13 @@ if (ok && plan.note) {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-2);
+	}
+	.top h2 {
+		margin-right: auto;
 	}
 	.dialled .number {
-		font: var(--t-title);
+		font: var(--t-strong);
 		color: var(--text-strong);
 		font-variant-numeric: tabular-nums;
 		user-select: all;
@@ -1212,11 +1256,10 @@ if (ok && plan.note) {
 			margin-left: auto;
 		}
 	}
-	/* No keys on a touch screen or a phone's width (UI audit, 23 Dec). */
-	@media (hover: none), (max-width: 767px) {
+	/* Keys on wide screens only (29 Dec), none on a touch screen; the tooltips keep them. */
+	@media (hover: none), (max-width: 1439.98px) {
 		kbd.hint,
 		.save kbd,
-		.press,
 		.status kbd.num {
 			display: none;
 		}
@@ -1237,6 +1280,48 @@ if (ok && plan.note) {
 	}
 	.time {
 		min-width: 9rem;
+	}
+	.when {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.when .day {
+		width: 11rem;
+		max-width: 100%;
+	}
+	.folded {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text);
+	}
+	.change {
+		min-height: 24px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--text-strong);
+		font: inherit;
+		font-weight: 600;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	/* A small laptop: the note is one line until used, and a short window packs the card closer. */
+	@media (min-width: 768px) and (max-width: 1399.98px) {
+		.remark:not(.opened) textarea {
+			height: var(--hit);
+		}
+	}
+	@media (min-width: 768px) and (max-height: 800px) {
+		.middle {
+			gap: var(--space-2);
+			padding-block: var(--space-2);
+		}
+		.foot {
+			padding-block: var(--space-2);
+		}
 	}
 	/* The kit's date width (`Field width="date"`). */
 	.date {

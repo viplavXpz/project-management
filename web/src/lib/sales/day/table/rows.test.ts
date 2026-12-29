@@ -86,6 +86,12 @@ describe('notes and words', () => {
 		expect(r('15:30')).toBe('15:30');
 		expect(r('attempt 2 of 5')).toBe('try 2 of 5');
 		expect(r('today · covering for Asha')).toBe('Today · covering for Asha');
+		// Under Priority "Today" only repeats the group; anything that adds something stays.
+		const due = { section: { key: 'due' } };
+		expect(r('today', due)).toBe('');
+		expect(r('today · covering for Asha', due)).toBe('covering for Asha');
+		expect(r('today', { ...due, follow_up_action: 'email' })).toBe('Email');
+		expect(r('2 days late', due)).toBe('2 days late');
 		expect(r('today', { follow_up_action: 'email' })).toBe('Today · Email');
 		expect(r('Replied on WhatsApp 1 day ago', { replied_on: 'whatsapp', follow_up_action: 'email' })).toBe('Replied on WhatsApp 1 day ago');
 		expect(r('new')).toBe('');

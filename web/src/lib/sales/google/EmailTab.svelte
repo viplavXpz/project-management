@@ -52,6 +52,14 @@
 	});
 
 	const when = (at: string) => shortWhen(at);
+	// Oldest first, so the newest email sits next to the box. In the Inbox the conversation has its
+	// own scroll: it opens at that end.
+	const threads = $derived(view ? [...view.threads].reverse() : []);
+	let history = $state<HTMLDivElement>();
+	$effect(() => {
+		void threads;
+		if (history) history.scrollTop = history.scrollHeight;
+	});
 	const personBlock = $derived(
 		view && !view.can_send && ['no_email', 'opted_out', 'bounced'].includes(view.why_not ?? '') ? WHY_NOT[view.why_not ?? ''] : null
 	);
@@ -71,11 +79,13 @@
 			<p class="quiet" data-testid="email-person-block">{personBlock}</p>
 		{/if}
 
-		{#if view.threads.length === 0}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="history" role="group" aria-label="Earlier email" tabindex="0" bind:this={history}>
+		{#if threads.length === 0}
 			<EmptyState line="No email with {view.name} yet." testid="email-empty" />
 		{:else}
 			<ol class="threads">
-				{#each view.threads as t (t.id)}
+				{#each threads as t (t.id)}
 					<li class="thread" data-testid="email-thread">
 						<header>
 							<h3>{t.subject || '(no subject)'}</h3>
@@ -100,6 +110,7 @@
 				{/each}
 			</ol>
 		{/if}
+		</div>
 
 		{#if view.google.state === 'connected' && !personBlock}
 			<EmailComposer
@@ -124,6 +135,9 @@
 	.quiet {
 		color: var(--text-2);
 		margin: 0;
+	}
+	.history {
+		min-width: 0;
 	}
 	.threads,
 	.messages {

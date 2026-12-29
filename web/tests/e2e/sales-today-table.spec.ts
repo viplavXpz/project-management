@@ -63,7 +63,7 @@ async function twoSections(page: Page) {
 test('Today is one table: the sections are group rows in Today\'s order, and there is no sort', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await signInAs(page, f.rep_a.email);
-	await twoSections(page);
+	const { due } = await twoSections(page);
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByTestId('data-table')).toBeVisible();
@@ -76,7 +76,16 @@ test('Today is one table: the sections are group rows in Today\'s order, and the
 	await expect(dueRow.locator('[data-col="status"]')).toContainText(/Call back/i);
 	const name = dueRow.locator('[data-col="name"] a');
 	const why = dueRow.locator('[data-col="name"] [data-testid="row-reason"]');
-	await expect(why).toHaveText('Today');
+	// Under Priority "Today" only repeats the group (29 Dec); what adds something stays.
+	await expect(why).toHaveCount(0);
+	const detail = (await (await page.request.get(`/api/sales/people/${due.id}`)).json()) as { updated_at: string };
+	const patched = await page.request.patch(`/api/sales/people/${due.id}`, {
+		data: { updated_at: detail.updated_at, follow_up_on: repToday(), waiting_for: 'A reply to my email' }
+	});
+	expect(patched.ok(), await patched.text()).toBeTruthy();
+	await page.reload();
+	await hydrated(page);
+	await expect(why).toHaveText(/^waiting for /);
 	const [n, w] = [(await name.boundingBox())!, (await why.boundingBox())!];
 	expect(w.y, 'the reason is under the name').toBeGreaterThanOrEqual(n.y + n.height - 1);
 	expect(Math.abs(w.x - n.x), 'and lines up with it').toBeLessThanOrEqual(1);

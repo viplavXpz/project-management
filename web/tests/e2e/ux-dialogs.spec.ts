@@ -1042,6 +1042,10 @@ export const DIALOGS: DialogRow[] = [
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
+			// Under 1366 px the person is folded to one line; open it first.
+			const fold = c.page.getByTestId('brief-person-fold');
+			await c.page.getByTestId('brief-person').waitFor();
+			if ((await fold.count()) && (await fold.getAttribute('aria-expanded')) === 'false') await fold.click();
 			return press(c.page.getByTestId('person-edit'));
 		},
 		dialog: dialogNamed(/^Edit /),
@@ -1171,6 +1175,7 @@ export const DIALOGS: DialogRow[] = [
 			// The lead page's Edit dialog has plain fields now (UI audit, 23 Dec): the company page's
 			// details still open their sheet on a phone.
 			await go(c.page, `/companies/${c.world.detail.sales_company}`);
+			await c.page.getByTestId('company-details-toggle').click();
 			return press(c.page.getByTestId('company-phone').getByRole('button').first());
 		},
 		dialog: dialogNamed('Company phone'),

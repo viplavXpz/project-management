@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'svelte/server';
 import { describe, expect, it } from 'vitest';
 import TodayHeader from './TodayHeader.svelte';
-import { actionLabel, backOnListText, callsMade, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, peopleCalledLine, rowDate, rowDetail, splitCalls, viewingLine } from './today';
+import { actionLabel, backOnListText, callsMade, firstPerson, headerLine, heldLine, isHeld, isShort, nextAfter, nextWake, peopleCalledLine, queueLine, rowDate, rowDetail, splitCalls, viewingLine } from './today';
 
 describe('the Today header', () => {
 	it('counts people called against the target', () => {
@@ -19,6 +19,14 @@ describe('the Today header', () => {
 	it('names whose day the lead is viewing', () => {
 		expect(viewingLine('Asha Rao')).toBe("You are viewing Asha's day");
 		expect(viewingLine('Ravi')).toBe("You are viewing Ravi's day");
+	});
+});
+
+describe('the counts beside the goal', () => {
+	it('labels both, and leaves "due" out where it is not known', () => {
+		expect(queueLine(4, 8)).toBe('4 due now · 8 in the queue');
+		expect(queueLine(0, 8)).toBe('0 due now · 8 in the queue');
+		expect(queueLine(null, 8)).toBe('8 in the queue');
 	});
 });
 
@@ -171,7 +179,7 @@ describe('the calls meter counts calls, as the board and My numbers do (round 6,
 
 	it('says and draws 30 calls to 12 people as 30 of 50, the people apart in words', () => {
 		const { body } = render(TodayHeader, { props: { called: 30, people: 12, target: 50 } });
-		expect(body).toContain('Goal: 50 calls · 30 called');
+		expect(body).toContain('30 of 50 calls');
 		expect(body).toMatch(/aria-valuenow="30"/);
 		expect(body).toMatch(/aria-valuetext="30 of 50 calls"/);
 		expect(body).toMatch(/data-testid="today-people"[^>]*>12 people called</);
@@ -201,7 +209,7 @@ describe('the meter is drawn as progress (round 6, ui #4, ux #5)', () => {
 		expect(opened.indexOf('line')).toBeGreaterThanOrEqual(0);
 		expect(opened.indexOf('line')).toBeLessThan(opened.indexOf('goal'));
 		expect(opened.indexOf('goal')).toBeLessThan(opened.indexOf('bar'));
-		// "14 leads ready", the goal and "12 people called" are each one phrase of the row.
+		// The queue's count, the goal and "12 people called" are each one phrase of the row.
 		for (const id of ['today-waiting', 'today-progress', 'today-people']) {
 			expect(body).toMatch(new RegExp(`class="words[^"]*"[^>]*data-testid="${id}"`));
 		}

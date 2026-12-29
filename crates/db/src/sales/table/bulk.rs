@@ -251,7 +251,8 @@ fn change_json(c: &Change) -> serde_json::Value {
         Change::Status(s) => {
             json!({ "kind": "status", "code": s.code, "follow_up_on": s.follow_up_on,
             "follow_up_time": s.follow_up_time, "meeting_at": s.meeting_at,
-            "meeting_remarks": s.meeting_remarks, "lost_reason": s.lost_reason })
+            "meeting_remarks": s.meeting_remarks, "lost_reason": s.lost_reason,
+            "keep_next_action": s.keep_next_action })
         }
         Change::FollowUp { on, time } => {
             json!({ "kind": "follow_up", "follow_up_on": on, "follow_up_time": time })

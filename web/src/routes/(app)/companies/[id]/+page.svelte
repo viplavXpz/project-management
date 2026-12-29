@@ -15,6 +15,8 @@
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import { canAssign } from '$lib/sales/people/assign';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_DOWN, CHEVRON_RIGHT } from '$lib/ui/icons';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
@@ -89,6 +91,22 @@
 	const hasDetails = $derived(
 		company.can.edit_details || !!company.website || !!company.location || !!company.country || !!company.linkedin_url || !!company.phone || !!company.founded_year
 	);
+	// The details fold to one line of what is filled in, so the leads start higher. Open per
+	// company: going to another one starts folded.
+	let openFor = $state('');
+	const detailsOpen = $derived(openFor === company.id);
+	const facts = $derived(
+		[
+			company.website,
+			company.location,
+			countryNameOf(company.country) || company.country,
+			company.linkedin_url ? 'LinkedIn' : '',
+			company.phone,
+			company.founded_year ? `Founded ${company.founded_year}` : ''
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
 	// The country (17 Dec: the record, the Companies table and the PATCH had it, the page did
 	// not), chosen by its name from the list as on Edit lead; saved on a choice. A refused change
 	// shows the country held again.
@@ -145,41 +163,50 @@
 {/if}
 
 {#if hasDetails}
-	<dl class="fields" data-testid="company-details">
-		<div>
-			<dt>Website</dt>
-			<dd><InlineEdit as="text" label="Website" value={company.website ?? ''} required={false} placeholder="Add website" readonly={!company.can.edit_details} save={detail('website')} messages={COMPANY_PAGE_MESSAGES} /></dd>
+	<div class="details">
+		<button type="button" class="btn text fold" aria-expanded={detailsOpen} aria-controls="company-details-body" onclick={() => (openFor = detailsOpen ? '' : company.id)} data-testid="company-details-toggle">
+			<Icon path={detailsOpen ? CHEVRON_DOWN : CHEVRON_RIGHT} size={16} />
+			<span>Details</span>
+			<span class="facts" title={facts}>{facts || 'Nothing filled in yet'}</span>
+		</button>
+		<div id="company-details-body" hidden={!detailsOpen}>
+		<dl class="fields" data-testid="company-details">
+			<div>
+				<dt>Website</dt>
+				<dd><InlineEdit as="text" label="Website" value={company.website ?? ''} required={false} placeholder="Add website" readonly={!company.can.edit_details} save={detail('website')} messages={COMPANY_PAGE_MESSAGES} /></dd>
+			</div>
+			<div>
+				<dt>Location</dt>
+				<dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add location" readonly={!company.can.edit_details} save={detail('location')} messages={COMPANY_PAGE_MESSAGES} /></dd>
+			</div>
+			<div>
+				<dt>Country</dt>
+				<dd class:plain={company.can.edit_details}>
+					{#if company.can.edit_details}
+						{#key countryDraw}
+							<Select label="Country" value={company.country ?? ''} options={countries} placeholder="Add country" onValueChange={setCountry} testid="company-country" />
+						{/key}
+					{:else}
+						<span data-testid="company-country">{countryNameOf(company.country) || company.country || ''}</span>
+					{/if}
+				</dd>
+			</div>
+			<!-- Apollo's free facts (16 Dec), or a person's own: a person's value is never replaced by an import. -->
+			<div>
+				<dt>LinkedIn</dt>
+				<dd><InlineEdit as="text" label="Company LinkedIn" value={company.linkedin_url ?? ''} required={false} placeholder="Add LinkedIn" readonly={!company.can.edit_details} save={detail('linkedin_url')} messages={COMPANY_PAGE_MESSAGES} testid="company-linkedin" /></dd>
+			</div>
+			<div>
+				<dt>Phone</dt>
+				<dd><InlineEdit as="text" label="Company phone" value={company.phone ?? ''} required={false} placeholder="Add phone" readonly={!company.can.edit_details} save={detail('phone')} messages={COMPANY_PAGE_MESSAGES} testid="company-phone" /></dd>
+			</div>
+			<div>
+				<dt>Founded</dt>
+				<dd><InlineEdit as="text" label="Founded year" value={company.founded_year ? String(company.founded_year) : ''} required={false} maxlength={4} placeholder="Add year" readonly={!company.can.edit_details} save={founded} messages={COMPANY_PAGE_MESSAGES} testid="company-founded" /></dd>
+			</div>
+		</dl>
 		</div>
-		<div>
-			<dt>Location</dt>
-			<dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add location" readonly={!company.can.edit_details} save={detail('location')} messages={COMPANY_PAGE_MESSAGES} /></dd>
-		</div>
-		<div>
-			<dt>Country</dt>
-			<dd class:plain={company.can.edit_details}>
-				{#if company.can.edit_details}
-					{#key countryDraw}
-						<Select label="Country" value={company.country ?? ''} options={countries} placeholder="Add country" onValueChange={setCountry} testid="company-country" />
-					{/key}
-				{:else}
-					<span data-testid="company-country">{countryNameOf(company.country) || company.country || ''}</span>
-				{/if}
-			</dd>
-		</div>
-		<!-- Apollo's free facts (16 Dec), or a person's own: a person's value is never replaced by an import. -->
-		<div>
-			<dt>LinkedIn</dt>
-			<dd><InlineEdit as="text" label="Company LinkedIn" value={company.linkedin_url ?? ''} required={false} placeholder="Add LinkedIn" readonly={!company.can.edit_details} save={detail('linkedin_url')} messages={COMPANY_PAGE_MESSAGES} testid="company-linkedin" /></dd>
-		</div>
-		<div>
-			<dt>Phone</dt>
-			<dd><InlineEdit as="text" label="Company phone" value={company.phone ?? ''} required={false} placeholder="Add phone" readonly={!company.can.edit_details} save={detail('phone')} messages={COMPANY_PAGE_MESSAGES} testid="company-phone" /></dd>
-		</div>
-		<div>
-			<dt>Founded</dt>
-			<dd><InlineEdit as="text" label="Founded year" value={company.founded_year ? String(company.founded_year) : ''} required={false} maxlength={4} placeholder="Add year" readonly={!company.can.edit_details} save={founded} messages={COMPANY_PAGE_MESSAGES} testid="company-founded" /></dd>
-		</div>
-	</dl>
+	</div>
 {/if}
 
 {#each shown as section (section)}
@@ -228,6 +255,31 @@
 		margin: 0 0 var(--space-3);
 		font: var(--t-head);
 		color: var(--text-strong);
+	}
+	.details {
+		margin: 0 0 var(--space-4);
+	}
+	.fold {
+		display: flex;
+		justify-content: flex-start;
+		gap: var(--space-2);
+		max-width: 100%;
+		padding-inline: 0;
+		text-decoration: none;
+	}
+	.fold :global(svg) {
+		flex: none;
+	}
+	.facts {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.details .fields {
+		margin: var(--space-2) 0 0;
 	}
 	.fields {
 		display: grid;

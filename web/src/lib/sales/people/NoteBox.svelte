@@ -14,6 +14,9 @@
 	const mutator = useMutator();
 	let text = $state('');
 	let error = $state('');
+	/** In the Activity box the note is one line until it is first used (29 Dec). It stays open after
+	 *  that, so nothing under it moves while the pointer is on its way there. */
+	let used = $state(false);
 
 	// Lane E hook-up (1.1): a typed note asks before a link, Back or a reload loses it, and is kept
 	// for this browser tab while the person is away (the review drafts' prefix, so sign-out clears it).
@@ -27,7 +30,9 @@
 	}
 	$effect.pre(() => {
 		text = readDraft(draftKey);
+		used = false;
 	});
+	const resting = $derived(bare && !used && text.trim() === '' && error === '');
 	function keep() {
 		try {
 			if (text.trim()) sessionStorage.setItem(draftKey, text);
@@ -58,12 +63,12 @@
 	}
 </script>
 
-<form class="note" class:bare onsubmit={add}>
+<form class="note" class:bare class:resting onsubmit={add} onfocusin={() => (used = true)}>
 	<label for="note-text" class="label" class:sr-only={bare}>Add a note</label>
 	<textarea
 		id="note-text"
 		class="input"
-		rows={3}
+		rows={resting ? 1 : 3}
 		bind:value={text}
 		oninput={keep}
 		onkeydown={(e) => {
@@ -104,6 +109,13 @@
 	.note.bare {
 		margin: 0;
 		max-width: none;
+	}
+	.note.resting textarea {
+		height: var(--hit);
+		resize: none;
+	}
+	.note.resting .foot {
+		display: none;
 	}
 	.foot {
 		display: flex;

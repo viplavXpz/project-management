@@ -45,7 +45,8 @@
 	 * the same pickers as a cell) and Clear. It sits in one place at
 	 * the foot of the table and never moves when the count changes: the count has a fixed width,
 	 * and the buttons stand in the same order whatever is shown after them. One row on a laptop
-	 * (UI audit, 23 Dec): Clear is a small X beside the count, not a line of its own. Two rows on a
+	 * (UI audit, 23 Dec): Clear is a small X beside the count, not a line of its own; on a small
+	 * laptop (under 1600 px) each button is named by its field alone, so that row holds. Two rows on a
 	 * phone (round 3, ui no. 1: it took a third of the window): the count, X and "Select all 11",
 	 * then the buttons side by side, each named by its field alone ("Status", "List").
 	 */
@@ -163,7 +164,7 @@
 		{#each fields as field (field.id)}
 			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top" anchor={phone ? bar : null} class="bulk-pop">
 				{#snippet trigger({ props })}
-					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}><span class="wide">{words(field)}</span><span class="narrow">{field.label}</span></button>
+					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}><span class="long">{words(field)}</span><span class="short">{field.label}</span></button>
 				{/snippet}
 				<div class="panel">
 					{#if tooMany}
@@ -229,10 +230,22 @@
 		box-shadow: var(--shadow-float);
 		overflow: hidden;
 	}
-	/* The short words and the row break are a phone's only. */
+	/* The row break is a phone's only. */
 	.break,
-	.narrow {
+	.short {
 		display: none;
+	}
+	/* A small laptop: one line (29 Dec). The short words, and the buttons closer together. */
+	@media (max-width: 1599.98px) {
+		.bulk {
+			column-gap: var(--space-1);
+		}
+		.long {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
 	}
 	/* The count and its Clear (X) keep one width, so the buttons after them never move. */
 	.who {
@@ -329,14 +342,8 @@
 		.wide {
 			display: none;
 		}
-		.narrow {
-			display: inline;
-		}
 		/* Status, Next action, Rep and List side by side on one row (round 4, ui no. 3: Rep pushed
 		   List onto a third). */
-		.bulk {
-			column-gap: var(--space-1);
-		}
 		.bulk .btn.quiet:not(.icon) {
 			padding-inline: 10px;
 		}

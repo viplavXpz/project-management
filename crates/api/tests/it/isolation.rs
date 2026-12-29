@@ -362,6 +362,9 @@ async fn me_lists_capability_keys_not_role_names(pool: PgPool) {
             "project_caps",
             "role_name",
             "sales_caps",
+            // The markets this person's leads come from (ids, not role names): the lead page hides a chip that only
+            // repeats them (small-laptop work, 29 Dec).
+            "sales_markets",
             "side",
             "studio_caps",
             "user_id"

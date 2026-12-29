@@ -327,7 +327,7 @@
 	{#snippet toolbar()}
 		<label class="search">
 			<span class="sr-only">Search companies</span>
-			<input type="search" class="input" placeholder="Search by company name" maxlength="100" bind:value={qText} oninput={typing} data-testid="company-search" />
+			<input type="search" class="input" placeholder="Company name" maxlength="100" bind:value={qText} oninput={typing} data-testid="company-search" />
 		</label>
 		{#if !legacy}
 			<StageFilter value={stage} onchange={setStage} />
@@ -359,8 +359,9 @@
 </DataTable>
 
 <style>
+	/* A small basis, so the toolbar stays one line at 1093 and 1280; it grows into what is left. */
 	.search {
-		flex: 1 1 14rem;
+		flex: 1 1 10rem;
 		min-width: 0;
 		max-width: 28rem;
 	}

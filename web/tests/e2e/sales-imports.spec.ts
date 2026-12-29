@@ -35,6 +35,7 @@ async function open(page: Page, path = '/sales/imports') {
 /** Upload the sheet and get to the "check" step. */
 async function check(page: Page) {
 	await open(page);
+	await page.getByTestId('import-open').click();
 	await page.getByTestId('import-file').setInputFiles(SHEET);
 	await page.getByTestId('import-check').click();
 	await expect(page.getByTestId('import-check-step')).toBeVisible();
@@ -250,6 +251,7 @@ test('round 7 (6.6, 6.5): an import with only a row to decide has one main butto
 	// The sheet's Anita Rao alone: the seed's Anita Rao at the same company has other details, so the
 	// row waits and nobody is added.
 	const [head, anita] = readFileSync(SHEET, 'utf8').split(/\r?\n/);
+	await page.getByTestId('import-open').click();
 	await page.getByTestId('import-file').setInputFiles({ name: 'review-only.csv', mimeType: 'text/csv', buffer: Buffer.from(`${head}\n${anita}\n`) });
 	await page.getByTestId('import-check').click();
 	await expect(page.getByTestId('import-check-step')).toBeVisible();

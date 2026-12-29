@@ -18,7 +18,6 @@
  * From web/:  npx playwright test rep-day
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { pickOption } from './controls';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -212,8 +211,8 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-	await expect(page.getByTestId('today-waiting')).toHaveText('8 leads ready');
-	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+	await expect(page.getByTestId('today-waiting')).toHaveText('0 due now · 8 in the queue');
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 calls');
 	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^New leads 8$/);
 	await page.getByTestId('start-calling').click();
 	const first = await current(page);
@@ -245,7 +244,8 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await page.getByTestId('compose-email').click();
 	const tab = page.getByTestId('email-tab');
 	await expect(tab.getByTestId('email-composer')).toBeVisible();
-	await pickOption(tab.getByTestId('email-template'), 'Brochure');
+	await tab.getByTestId('email-template').click();
+	await page.getByRole('menuitem', { name: 'Brochure', exact: true }).click();
 	await expect(tab.getByTestId('email-subject')).toHaveValue(/^Xperienz brochure for \S/);
 	await expect(tab.getByTestId('email-body')).toHaveValue(new RegExp(`^Hi ${third.name.split(' ')[0]},`));
 	await expect(tab.getByTestId('email-send')).toBeEnabled();
@@ -294,8 +294,8 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	// ---- Today has shrunk: four leads left, four called ----
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('today-waiting')).toHaveText('4 leads ready');
-	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 4 called');
+	await expect(page.getByTestId('today-waiting')).toHaveText(/(^|· )4 in the queue$/);
+	await expect(page.getByTestId('today-progress')).toHaveText('4 of 50 calls');
 	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^New leads 4$/);
 
 	// ---- Numbers: the end-of-day report, and Copy for WhatsApp ----

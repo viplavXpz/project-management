@@ -54,7 +54,9 @@ test('Leads (was People) is a table with a title and a count, the search and its
 	await expect(page.getByRole('heading', { name: 'Leads', level: 1 })).toBeVisible();
 	await expect(tableRows(page)).toHaveCount(8);
 	// The heading row: a rep has no Owner column (the lead's has one).
-	for (const col of ['name', 'company', 'job_title', 'status', 'follow_up', 'last_note']) await expect(head(page, col)).toBeVisible();
+	for (const col of ['name', 'company', 'status', 'follow_up', 'last_note']) await expect(head(page, col)).toBeVisible();
+	// Job title is not a default column for a rep either (29 Dec).
+	await expect(head(page, 'job_title')).toHaveCount(0);
 	await expect(head(page, 'owner')).toHaveCount(0);
 	// The count sits beside the title; a search changes it to "1 of 8 leads".
 	await expect(page.getByTestId('page-meta')).toContainText('8 leads');
@@ -98,6 +100,8 @@ test('the company page has no Name field, renames from its menu, and "Add websit
 	expect(title).not.toBe('');
 	await expect(page.getByText('Name', { exact: true })).toHaveCount(0);
 	await expect(page.getByLabel('Company name')).toHaveCount(0);
+	// The details are folded to one line: open them.
+	await page.getByTestId('company-details-toggle').click();
 	const add = page.getByRole('button', { name: /Add website|change Website/ }).first();
 	await expect(add).toBeVisible();
 	if ((await add.innerText()).trim() === 'Add website') {
@@ -172,7 +176,9 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	// The details are plain fields in the Edit dialog (the brief's "Edit"), saved together.
+	// The details are plain fields in the Edit dialog (the brief's "Edit"), saved together. Under
+	// 1366 px the person is one line until opened.
+	await page.getByTestId('brief-person-fold').click();
 	await page.getByTestId('person-edit').click();
 	const edit = page.getByRole('dialog', { name: /^Edit / });
 	await edit.getByTestId('edit-job-title').fill('Head of Marketing');
@@ -305,6 +311,7 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 		await expect(page.getByText('Number removed')).toBeVisible();
 	}
 	// The time zone is corrected in the Edit dialog, saved with Save details.
+	await page.getByTestId('brief-person-fold').click();
 	await page.getByTestId('person-edit').click();
 	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');

@@ -4,6 +4,8 @@
 	 * with "All keys" for the whole sentence and "Got it" on the same line (UI audit, 23 Dec: the
 	 * whole sentence took two lines and "Got it" a third, pushing the table down ~90 px). "Got it"
 	 * puts it away for good; otherwise it stops after a few visits. Remembered in this browser.
+	 * Not on a window under 1440 px (29 Dec): the table's headings carry the sentence as a tooltip
+	 * there, and no visit is counted.
 	 */
 	import { onMount } from 'svelte';
 	import Popover from '../Popover.svelte';
@@ -21,6 +23,7 @@
 	let show = $state(false);
 
 	onMount(() => {
+		if (window.matchMedia('(max-width: 1439.98px)').matches) return;
 		let seen = 0;
 		let dismissed = false;
 		try {
@@ -84,6 +87,12 @@
 	}
 	.hint .btn {
 		flex: none;
+	}
+	/* A window made narrow after the line was drawn. */
+	@media (max-width: 1439.98px) {
+		.hint {
+			display: none;
+		}
 	}
 	.all {
 		margin: 0;

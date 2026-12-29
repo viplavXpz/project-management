@@ -13,8 +13,12 @@
 	import type { SetStatusBody, StatusDef } from '../types';
 	import { bulkStatuses, statusNeedsMore } from './columns';
 	import StatusForm from './StatusForm.svelte';
+	import KeepNextAction from '../KeepNextAction.svelte';
+	import { bulkNextLine, withKeep, type BulkLead } from '../next-action-line';
 
-	let { statuses, lostReasons = [], today, done, cancel }: {
+	let { statuses, picked = null, lostReasons = [], today, done, cancel }: {
+		/** The ticked leads; null when the page does not hold them all ("all matching"). */
+		picked?: BulkLead[] | null;
 		statuses: StatusDef[];
 		lostReasons?: string[];
 		today: string;
@@ -24,27 +28,21 @@
 
 	let code = $state('');
 	const def = $derived(statuses.find((s) => s.code === code));
+	/** The switch, forgotten when another status is chosen. */
+	let choice = $state<boolean | null>(null);
+	const line = $derived(bulkNextLine(def, picked, choice));
+	const send = (body: SetStatusBody) => done(withKeep(body, line));
 	// The ticked people are on many statuses: a reason is asked for whenever the status closes the lead.
 	const asks = $derived(def ? statusNeedsMore(def, 'MS') : false);
 </script>
 
 <Field label="New status" width="full">
-	{#snippet children(a)}<Select value={code} options={bulkStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => (code = v)} {...a.kit} />{/snippet}
+	{#snippet children(a)}<Select value={code} options={bulkStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => ((code = v), (choice = null))} {...a.kit} />{/snippet}
 </Field>
-{#if def}
-	<!-- The ticked people's next actions (the owner's rule, 14 Dec): kept, removed by a close. -->
-	<p class="next-line" data-testid="bulk-next-line">{def.lane === 'closed' ? 'Next actions are removed.' : 'Next actions stay.'}</p>
-{/if}
+<!-- The ticked people's next actions: kept or cleared, with the same switch as one lead's. -->
+{#if line}<KeepNextAction {line} bind:keep={choice} />{/if}
 {#if def && asks}
-	<StatusForm {def} from="MS" {lostReasons} {today} submitLabel="Apply" onsubmit={done} oncancel={cancel} />
+	<StatusForm {def} from="MS" {lostReasons} {today} submitLabel="Apply" onsubmit={send} oncancel={cancel} />
 {:else}
-	<ActionButton action={{ label: 'Apply', onclick: () => def && done({ code: def.code }), reason: def ? undefined : 'Choose a status first.', testid: 'bulk-status-apply' }} />
+	<ActionButton action={{ label: 'Apply', onclick: () => def && send({ code: def.code }), reason: def ? undefined : 'Choose a status first.', testid: 'bulk-status-apply' }} />
 {/if}
-
-<style>
-	.next-line {
-		margin: 0;
-		font: var(--t-label);
-		color: var(--text-2);
-	}
-</style>

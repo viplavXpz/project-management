@@ -324,6 +324,21 @@
 
 	// ---- The list.
 	let filter = $state<ActivityFilter>('all');
+	// The list follows the box (owner, 29 Dec; before, 17 Dec, the two were apart): on WhatsApp or
+	// Email it shows that channel only, so what is being answered sits under the box. "Show
+	// everything" is one click away; Note shows everything.
+	let lastMode: ComposeMode = 'note';
+	$effect(() => {
+		const m = mode;
+		const off = m === 'whatsapp' ? waOff : m === 'email' ? emailOff : '';
+		void personId;
+		untrack(() => {
+			if (m !== 'note' && !off) filter = m;
+			else if (lastMode !== 'note') filter = 'all';
+			lastMode = m;
+		});
+	});
+	const CHANNEL_ONLY: Partial<Record<ActivityFilter, string>> = { whatsapp: 'WhatsApp messages', email: 'email' };
 	const horizon = $derived(
 		horizonOf([
 			{ oldest: entries[entries.length - 1]?.at ?? null, more: before !== null },
@@ -595,10 +610,17 @@
 	{/if}
 	</div>
 
+	{#if filter === mode && CHANNEL_ONLY[filter] && days.length > 0}
+		<p class="only" data-testid="activity-only">
+			Only {CHANNEL_ONLY[filter]} shown.
+			<button type="button" class="btn text small" onclick={() => (filter = 'all')}>Show everything</button>
+		</p>
+	{/if}
+
 	{#if days.length === 0}
 		<EmptyState
 			testid="timeline-empty"
-			line={filter === 'all' ? 'Nothing yet. Add a note after your next call.' : `No ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} yet.`}
+			line={filter === 'all' ? 'Nothing yet. Add a note after your next call.' : `No ${CHANNEL_ONLY[filter] ?? FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} yet.`}
 			action={filter === 'all' ? undefined : { label: 'Show everything', onclick: () => (filter = 'all') }}
 		/>
 	{:else}
@@ -686,6 +708,17 @@
 	.composer.folded :global([data-testid='activity-composer'] > .body),
 	.composer.folded :global([data-testid='compose-where']) {
 		display: none;
+	}
+	.only {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-1) var(--space-2);
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.folded-line {
 		margin: var(--space-1) 0 0;

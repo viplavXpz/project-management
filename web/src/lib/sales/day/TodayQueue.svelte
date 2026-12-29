@@ -14,7 +14,7 @@
 	 * detail), a round 44 px Call at the right.
 	 */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import { listSearch } from '$lib/ui/table/address';
@@ -54,7 +54,11 @@
 	import { TodayViews } from './table/views.svelte';
 	import type { Today } from './types';
 
-	let { today, at: clock = null, zone, readonly = false, preview = false, statuses = [], lostReasons = [], choices = {}, canShare = false, me, views: saved = null }: {
+	let { head, actions, today, at: clock = null, zone, readonly = false, preview = false, statuses = [], lostReasons = [], choices = {}, canShare = false, me, views: saved = null }: {
+		/** Today's header, the first things on the table's toolbar row (one line, 29 Dec). */
+		head?: Snippet;
+		/** The header's button, the last thing on that row. */
+		actions?: Snippet;
 		today: Today;
 		/** Now, as Today's page keeps it (it moves once a minute and when the tab comes back): which
 		 *  rows are held follows it. Missing: the clock when drawn. */
@@ -114,6 +118,8 @@
 		if (editable && ctx.canMove) void loadMarketReps().then((r) => (marketReps = r));
 	});
 	const views = new TodayViews(plain);
+	// Nobody to list and no filter on: no table controls over the sentence (29 Dec).
+	const bare = $derived(today.sections.every((s) => s.items.length === 0) && views.view.filters.length === 0);
 
 	// ---- The rows: Today's own answer, or the answer to the filters -----------------------------
 	const updated = new SvelteSet<string>();
@@ -259,7 +265,7 @@
 	// its reason says from when. Today is read again when the first one wakes up (the page).
 	const held = (r: TodayRow) => !r.done && isHeld(r, clock ?? atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not done, not worked for now and not held, one
-	// rule with "Open first lead" and "N leads ready" (screen review 07; round 7, 2.6).
+	// rule with "Open first lead" (screen review 07; round 7, 2.6).
 	const nextUp = $derived(
 		readonly ? null : (rows.items.find((r) => ready(r as TodayRow & { worked?: boolean | null }, clock ?? atNow(repZone.today())))?.id ?? null)
 	);
@@ -348,7 +354,7 @@
 	</div>
 {/snippet}
 
-<div class="today" data-testid="today-list">
+<div class="today" class:bare data-testid="today-list">
 	<DataTable
 		rowNoun="lead"
 		{columns}
@@ -372,7 +378,8 @@
 	>
 		{#snippet empty()}<EmptyState testid="today-empty" line="Nobody is waiting. New leads arrive here as they are given to you." />{/snippet}
 		{#snippet toolbar()}
-			{#if saved !== null}
+			{@render head?.()}
+			{#if saved !== null && !bare}
 				<ViewSwitcher
 					views={views.items}
 					currentId={views.currentId}
@@ -393,6 +400,7 @@
 			{/if}
 		{/snippet}
 		{#snippet menu()}
+			{@render actions?.()}
 			{#if views.view.filters.length > 0}
 				<p class="whole" role="note" data-testid="whole-list-note">
 					{WHOLE_LIST_LINE}
@@ -406,7 +414,36 @@
 </div>
 
 <style>
+	/* The header is the table's toolbar row (29 Dec). The keys line goes: the column headings and
+	   the grid's description still say the keys. */
+	.today :global([data-testid='keys-hint']) {
+		display: none;
+	}
+	/* A laptop: a little less air, so the header stays one line. "View:" is still read out. */
+	@media (min-width: 768px) and (max-width: 1439.98px) {
+		.today :global([data-testid='data-table'] > div:first-child) {
+			gap: var(--space-2);
+		}
+		.today :global([data-testid='view-switcher']),
+		.today :global([data-testid='filters-button']),
+		.today :global([data-testid='columns-button']) {
+			padding-inline: var(--space-3);
+		}
+		.today :global([data-testid='view-switcher'] .vlabel) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
+	.bare :global([data-testid='filters-button']),
+	.bare :global([data-testid='columns-button']) {
+		display: none;
+	}
 	.whole {
+		order: 1;
 		flex-basis: 100%;
 		margin: 0;
 		font: var(--t-label);
@@ -514,6 +551,13 @@
 		line-clamp: 2;
 		white-space: normal;
 		overflow-wrap: anywhere;
+	}
+	/* A short window has 44 px rows: one line under the name. */
+	@media (max-height: 800px) and (min-width: 768px) {
+		.nm-why {
+			-webkit-line-clamp: 1;
+			line-clamp: 1;
+		}
 	}
 	/* The whole row opens the lead; the Call button lies above it. */
 	a.who::after {

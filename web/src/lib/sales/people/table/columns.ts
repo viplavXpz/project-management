@@ -157,12 +157,12 @@ export function statusMinWidth(defs: Pick<StatusDef, 'label' | 'hidden'>[]): num
 /** The Status column's least width for the rows on screen (round 4, ui no. 1: it held about 190 px
  *  for "New lead" while names were cut): the longest status name among them whole in its pill,
  *  measured in the pill's own font (the table's heading font, `measure`; without it 7.2 px a
- *  letter), plus 48 for the pill's and the cell's padding; and room for a "Late" pill beside it
- *  when a row shows one (its square, its gap, its padding and the gap between the two pills). */
-export function statusFitWidth(labels: string[], late: boolean, measure?: (text: string) => number): number {
+ *  letter), plus 48 for the pill's and the cell's padding. No "Late" pill stands beside it: the
+ *  orange date in Next action says that (small laptops, 29 Dec). */
+export function statusFitWidth(labels: string[], measure?: (text: string) => number): number {
 	const width = (t: string) => (measure ? measure(t) : t.length * 7.2);
 	const longest = labels.reduce((n, l) => Math.max(n, l.trim() ? width(l.trim()) : 0), 0);
-	return Math.ceil(longest + 48 + (late ? width('Late') + 38 : 0));
+	return Math.ceil(longest + 48);
 }
 
 export const noteText = (row: PersonRow): string => {
@@ -184,7 +184,10 @@ export function followUpText(
 /** The parts of `followUpText`: the day (and time), then the action and what we wait for, if any. */
 function followUpParts(row: Parameters<typeof followUpText>[0], today: string): string[] {
 	if (!row.follow_up_on) return [];
-	const day = rowDay(row.follow_up_on, today);
+	// No year for a date in the next six months, even across New Year (small laptops, 29 Dec): the
+	// column is narrow, and "Sat 2 Jan" cannot be read as last January.
+	const ahead = (Date.parse(row.follow_up_on) - Date.parse(today)) / 86_400_000;
+	const day = rowDay(row.follow_up_on, ahead >= 0 && ahead <= 183 ? row.follow_up_on : today);
 	const when = row.follow_up_time ? `${day}, ${row.follow_up_time.slice(0, 5)}` : day;
 	const action = row.follow_up_action === 'email' ? 'Email' : row.follow_up_action === 'whatsapp' ? 'WhatsApp' : '';
 	const waiting = row.waiting_for?.trim() ? `waiting for ${waitingWords(row.waiting_for.trim())}` : '';
@@ -244,16 +247,15 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			},
 			describe: (v) => (v as CompanyValue)?.name ?? 'no company'
 		}),
-		// Not in the default view of someone who sees the whole team (B21, owner 27 Dec): at 1366 its
+		// Not in the default view, for the manager (B21, owner 27 Dec) or a rep (29 Dec): at 1366 its
 		// 110 px go to Last note and Company. It stays on the lead page, the phone row and in Columns.
-		edit({ id: 'job_title', label: 'Job title', kind: 'text', width: 150, minWidth: 110, defaultShown: !ctx.canSeeAll }),
+		edit({ id: 'job_title', label: 'Job title', kind: 'text', width: 150, minWidth: 110 }),
 		edit({
 			id: 'status',
 			label: 'Status',
 			kind: 'choice',
-			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5); never
-			// narrower than the longest name.
-			width: Math.max(230, statusMinWidth(ctx.statuses)),
+			// As wide as the longest status name, no more: Last note gets the rest (29 Dec).
+			width: statusMinWidth(ctx.statuses),
 			minWidth: statusMinWidth(ctx.statuses),
 			defaultShown: true,
 			options: statusOptions(ctx.statuses),

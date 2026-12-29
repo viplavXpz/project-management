@@ -179,6 +179,8 @@
 		message = messageOf(r);
 	}
 	function startCorrect(id: string) {
+		// A dialog opened from the "Other numbers" popover must not sit under it (small-laptop check, 29 Dec).
+		othersOpen = false;
 		correcting = id;
 		correctRaw = person.phones.find((p) => p.id === id)?.e164 ?? '';
 		message = '';
@@ -210,6 +212,7 @@
 		});
 	}
 	async function remove(id: string) {
+		othersOpen = false;
 		const ph = person.phones.find((p) => p.id === id);
 		const ask = {
 			title: `Remove ${ph?.e164 ?? 'this number'}?`,

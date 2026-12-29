@@ -5,8 +5,8 @@ use domain::ids::{StudioId, UserId};
 use domain::sales::crm::reason_needed;
 use domain::sales::ids::SalesPersonId;
 use domain::sales::status::{
-    Lane, SetStatus, StatusDef, StatusError, StatusWrite, apply_status, is_system, key_for,
-    plain_change, set_one_by_one, valid_short_code,
+    Lane, SetStatus, StatusDef, StatusError, StatusWrite, apply_status, clear_on_give_up,
+    is_system, key_for, plain_change, set_one_by_one, valid_short_code,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -94,6 +94,8 @@ pub fn with_reason(from: &str, def: &StatusDef, req: &SetStatus) -> Result<SetSt
     if reason_needed(from, &def.code, def.lane) && given.is_none() {
         out.lost_reason = Some(def.label.clone());
     }
+    // Every person's change comes through here: CB or MB to NR or FOK clears the next action.
+    clear_on_give_up(from, &mut out);
     Ok(out)
 }
 

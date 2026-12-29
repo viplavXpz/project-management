@@ -6136,6 +6136,12 @@ export interface components {
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
+            /**
+             * @description For a status that needs no follow-up: keep or clear each lead's next action, as on
+             *     the single change. Left out: a close clears it, anything else keeps it (Call back or
+             *     Mail brochure to No response or Find other KDM clears it).
+             */
+            keep_next_action?: boolean | null;
             /** @enum {string} */
             kind: "status";
             lost_reason?: string | null;
@@ -9735,6 +9741,11 @@ export interface components {
             role_name?: string | null;
             /** @description Sales capability keys the caller holds through either grant (sales CRM); empty when none. */
             sales_caps: string[];
+            /**
+             * @description The markets whose leads the caller takes (`india`, `international`): both for someone who
+             *     sees everyone's, a rep's own one. Absent when there is none.
+             */
+            sales_markets?: string[];
             side: string;
             /** @description Dotted capability keys of the studio role; always empty for client users. */
             studio_caps: string[];

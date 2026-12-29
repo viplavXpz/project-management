@@ -146,6 +146,7 @@ test('Escape is ignored while the outcome is unsaved, and a call to someone else
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	// Another person's call cannot start until this one is saved. The rep moves on in the app (a
 	// colleague at the same company); Today says the outcome is waiting.
+	await page.getByTestId('brief-company-fold').click();
 	await page.getByTestId('colleague-row').getByRole('link', { name: second.name, exact: true }).click();
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');
@@ -242,6 +243,30 @@ test('a call back from the no answer form keeps a lead nobody has reached at No 
 	const saved = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { status: string; follow_up_on: string | null };
 	expect(saved.status).toBe('NR');
 	expect(saved.follow_up_on).not.toBeNull();
+});
+
+test('the line above Save says whether the next action is kept or cleared, and Save does it', async ({ page }) => {
+	const p = mineAt(2);
+	await signInAs(page, f.rep_a.email);
+	const day = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: day } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('log-outcome').click();
+	const form = page.getByTestId('outcome-form');
+	const line = form.getByTestId('keep-next-action');
+	await form.getByTestId('status-CB').click();
+	await expect(line).toHaveCount(0);
+	// Call back given up for Find other KDM: cleared unless the rep keeps it.
+	await form.getByTestId('status-FOK').click();
+	await expect(line).toContainText(/Next action .+ \(call\) will be cleared/);
+	await line.getByRole('button', { name: 'Keep it instead' }).click();
+	await expect(line).toContainText('will be kept');
+	await form.getByTestId('wrapup-save').click();
+	await expect(form).toHaveCount(0);
+	const saved = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { status: string; follow_up_on: string | null };
+	expect(saved).toMatchObject({ status: 'FOK', follow_up_on: day });
 });
 
 test('an outcome can be logged by hand, without a call', async ({ page }) => {
@@ -356,22 +381,22 @@ test('round 7 (6.3): on a phone the bulk bar takes the banner into its top row a
 	await expect(banner).toBeVisible();
 });
 
-test('round 7 (6.8): on a lead page the email reminder starts folded; elsewhere it stands as its one line', async ({ page }) => {
+test('the email reminder never floats: a pill in the sidebar, on a lead page too', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await signInAs(page, f.rep_a.email);
-	// A call-back with no email (the fixture's leads have none): the card has one lead to list.
+	// A call-back with no email (the fixture's leads have none): the list has one lead.
 	const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 2 * 86_400_000));
 	const set = await page.request.post(`/api/sales/people/${mineAt(0).id}/status`, { data: { code: 'CB', follow_up_on: tomorrow } });
 	expect(set.ok(), await set.text()).toBeTruthy();
-	await page.goto('/sales/people');
-	await hydrated(page);
-	const card = page.getByTestId('needs-email');
-	await expect(card.getByTestId('needs-email-show')).toBeVisible();
-	await page.goto(`/sales/people/${mineAt(0).id}`);
-	await hydrated(page);
-	await expect(card.getByTestId('needs-email-pill')).toBeVisible();
-	await expect(card.getByTestId('needs-email-show')).toHaveCount(0);
-	// Opened by hand, as anywhere.
-	await card.getByTestId('needs-email-pill').click();
-	await expect(card.getByTestId('needs-email-show')).toBeFocused();
+	for (const path of ['/sales/people', `/sales/people/${mineAt(0).id}`]) {
+		await page.goto(path);
+		await hydrated(page);
+		const pill = page.locator('aside[data-sidebar]').getByTestId('needs-email-pill');
+		await expect(pill).toHaveAccessibleName('1 needs an email');
+		await expect(page.getByTestId('needs-email')).toHaveCount(0);
+		await pill.click();
+		await expect(page.getByRole('dialog', { name: '1 lead needs an email' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	}
 });

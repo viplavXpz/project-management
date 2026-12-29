@@ -1,7 +1,7 @@
 /**
  * The client's email (owner's decisions, 23 Dec 2026): Mail brochure and Meeting scheduled need
- * one, so the outcome form asks for it and saves it with the outcome; and the card that follows
- * the rep with their leads that still need one (add it, "won't share", fold it away).
+ * one, so the outcome form asks for it and saves it with the outcome; and the pill that follows
+ * the rep, with the list of their leads that still need one (add it, "won't share").
  */
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
@@ -9,8 +9,7 @@ import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-he
 import { API, WEB } from './stack';
 
 // The reps' browsers are on India's clock, as their day is: on a UTC browser after 18:30 UTC the
-// browser's day and the rep's differ until the rep's zone is read, and the card's choice, kept
-// by day, was read on the wrong one.
+// browser's day and the rep's differ until the rep's zone is read.
 test.use({ baseURL: WEB, timezoneId: 'Asia/Kolkata' });
 
 let f: SalesFixture;
@@ -74,7 +73,22 @@ test('Mail brochure on a lead with no email asks for it, and one save keeps both
 	await expect(form.getByTestId('outcome-email')).toHaveCount(0);
 });
 
-test('the card of leads that need an email: add one, "won\'t share", fold it @integration', async ({ page }) => {
+/** Calls back and a discovery call done, with no email, for each of `leads`. */
+async function needingEmail(page: Page, leads: { id: string }[]) {
+	for (const p of leads) {
+		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
+		expect(res.ok(), await res.text()).toBeTruthy();
+	}
+}
+
+/** The summaries on a lead's history. */
+async function summaries(page: Page, id: string): Promise<string[]> {
+	return ((await (await page.request.get(`/api/sales/people/${id}/timeline`)).json()) as { items: { summary: string }[] }).items.map((i) => i.summary);
+}
+
+const WONT = "Client won't share an email";
+
+test('the leads that need an email: a pill that opens the list, add one, "won\'t share" with Undo @integration', async ({ page }) => {
 	const [a, b, c] = mine();
 	await signInAs(page, f.rep_a.email);
 	// Three open leads with no email: two call-backs and a discovery call done.
@@ -86,21 +100,24 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: body });
 		expect(res.ok(), await res.text()).toBeTruthy();
 	}
+	await page.clock.install();
 	await page.goto('/sales/people');
 	await hydrated(page);
-	// The region is named by its heading, which counts down as leads leave it.
-	await expect(page.getByRole('region', { name: '3 leads need an email' })).toBeVisible();
-	const card = page.getByTestId('needs-email');
-	// One line until asked: no names on the page twice.
-	await expect(card.getByTestId('needs-email-row')).toHaveCount(0);
-	await card.getByTestId('needs-email-show').click();
-	await expect(card.getByTestId('needs-email-show')).toHaveAttribute('aria-expanded', 'true');
-	const rows = card.getByTestId('needs-email-row');
+	// Nothing floats: the sidebar has the pill, and no list until it is pressed.
+	const pill = page.getByTestId('needs-email-pill');
+	await expect(pill).toHaveAccessibleName('3 need an email');
+	await expect(page.locator('aside[data-sidebar]').getByTestId('needs-email-pill')).toHaveCount(1);
+	await expect(page.getByTestId('needs-email-row')).toHaveCount(0);
+	await pill.click();
+	// Named by its heading, which counts down as leads leave it.
+	await expect(page.getByRole('dialog', { name: '3 leads need an email' })).toBeVisible();
+	const sheet = page.getByRole('dialog');
+	const rows = sheet.getByTestId('needs-email-row');
 	await expect(rows).toHaveCount(3);
-	await expect(card.getByRole('link', { name: a.name })).toHaveAttribute('href', `/sales/people/${a.id}`);
+	await expect(sheet.getByRole('link', { name: a.name })).toHaveAttribute('href', `/sales/people/${a.id}`);
 
-	// An email added from the card: the lead leaves it.
-	const rowA = card.locator(`[data-person="${a.id}"]`);
+	// An email added from the list: the lead leaves it.
+	const rowA = sheet.locator(`[data-person="${a.id}"]`);
 	await rowA.getByLabel(`Email for ${a.name}`).fill('nope');
 	await rowA.getByTestId('needs-email-save').click();
 	await expect(rowA.getByRole('alert')).toHaveText('Type a full email address, like name@company.com.');
@@ -108,237 +125,106 @@ test('the card of leads that need an email: add one, "won\'t share", fold it @in
 	await rowA.getByLabel(`Email for ${a.name}`).press('Enter');
 	await expect(rows).toHaveCount(2);
 	// The focus goes on to the next lead's email box.
-	await expect(card.getByLabel(`Email for ${b.name}`)).toBeFocused();
-	await expect(page.getByRole('region', { name: '2 leads need an email' })).toBeVisible();
+	await expect(sheet.getByLabel(`Email for ${b.name}`)).toBeFocused();
+	await expect(page.getByRole('dialog', { name: '2 leads need an email' })).toBeVisible();
 	expect((await person(page, a.id)).email).toBe('first@example.test');
 
-	// "Won't share": the lead leaves it, with Undo on its toast (UI round 2, no. 10). Undo puts it
-	// back and sends nothing.
-	const rowB = card.locator(`[data-person="${b.id}"]`);
-	const timeline = async () =>
-		((await (await page.request.get(`/api/sales/people/${b.id}/timeline`)).json()) as { items: { summary: string }[] }).items.map((i) => i.summary);
+	// "Won't share": the row says Noted, with its own Undo. Undo puts it back and sends nothing.
+	const rowB = sheet.locator(`[data-person="${b.id}"]`);
 	await rowB.getByTestId('needs-email-wont-share').click();
-	await expect(rows).toHaveCount(1);
-	// "Won't share" moves the focus on the same way.
-	await expect(card.getByLabel(`Email for ${c.name}`)).toBeFocused();
-	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
-	// The toast steps aside of the open card (UI round 2, no. 10: it lay over its right edge).
-	await expect
-		.poll(async () => {
-			const nb = (await noted.boundingBox())!;
-			const cb = (await card.boundingBox())!;
-			return nb.x >= cb.x + cb.width || nb.y + nb.height <= cb.y || nb.y >= cb.y + cb.height;
-		}, { message: 'the toast is clear of the card' })
-		.toBe(true);
-	await noted.getByRole('button', { name: 'Undo' }).click();
-	await expect(rows).toHaveCount(2);
-	await expect(card.locator(`[data-person="${b.id}"]`)).toBeVisible();
-	expect(await timeline()).not.toContain("Client won't share an email");
-	// Again, left alone: it is sent once its Undo has gone, and the history says so.
-	await rowB.getByTestId('needs-email-wont-share').click();
-	await expect(rows).toHaveCount(1);
-	await expect.poll(timeline, { timeout: 20_000 }).toContain("Client won't share an email");
+	await expect(rowB.getByTestId('needs-email-noted')).toHaveText(new RegExp(`Noted: ${b.name} won't share an email`));
+	await expect(rowB.getByTestId('needs-email-noted-undo')).toBeFocused();
+	await expect(sheet.getByTestId('needs-email-said')).toHaveText(`Noted: ${b.name} won't share an email. Undo is beside it.`);
+	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${b.name}` })).toHaveCount(0);
+	await rowB.getByTestId('needs-email-noted-undo').click();
+	await expect(rowB.getByTestId('needs-email-input')).toBeFocused();
+	expect(await summaries(page, b.id)).not.toContain(WONT);
 
-	// The next page shows the one line again: an open list stood over the lead page's work (UI
-	// review, 23 Dec). A reload of the same page keeps it open.
-	await page.reload();
-	await hydrated(page);
-	await expect(page.getByTestId('needs-email-list')).toBeVisible();
+	// Again. The focus on its Undo holds the clock, well past 8 seconds.
+	await rowB.getByTestId('needs-email-wont-share').click();
+	await expect(rowB.getByTestId('needs-email-noted-undo')).toBeFocused();
+	await page.clock.runFor(30_000);
+	expect(await summaries(page, b.id)).not.toContain(WONT);
+	// The focus moves on: the rest of its time runs out, the row goes, and the history says so.
+	await sheet.getByLabel(`Email for ${c.name}`).focus();
+	await page.clock.runFor(10_000);
+	await expect.poll(() => summaries(page, b.id), { timeout: 10_000 }).toContain(WONT);
+	await expect(rowB).toHaveCount(0);
+
+	// Close, and the focus goes back to the pill.
+	await sheet.getByTestId('needs-email-close').click();
+	await expect(sheet).toHaveCount(0);
+	await expect(pill).toBeFocused();
+	await expect(pill).toHaveAccessibleName('1 needs an email');
+	// On Today the header has the pill, and the sidebar does not.
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('needs-email-list')).toHaveCount(0);
-	await expect(page.getByTestId('needs-email-show')).toHaveAttribute('aria-expanded', 'false');
-
-	// Folded: a pill on this page only. The card "comes back on the next page or day".
-	await page.getByTestId('needs-email-hide').click();
+	await expect(page.getByTestId('needs-email-pill')).toHaveCount(1);
+	await expect(page.locator('aside[data-sidebar]').getByTestId('needs-email-pill')).toHaveCount(0);
 	await expect(page.getByTestId('needs-email-pill')).toHaveText(/1 needs an email/);
-	await page.reload();
-	await hydrated(page);
-	await expect(page.getByTestId('needs-email-pill')).toBeVisible();
-	// A page change inside the app (the layout, and the card, stay mounted).
-	await page.locator('a[href="/sales/people"]').first().click();
-	await expect(page).toHaveURL(/\/sales\/people$/);
-	await expect(page.getByRole('region', { name: '1 lead needs an email' })).toBeVisible();
-	await expect(page.getByTestId('needs-email-pill')).toHaveCount(0);
-	await expect(page.getByTestId('needs-email-show')).toBeVisible();
-	// Back on the page it was folded on: the fold is gone too.
-	await page.goto('/sales/today');
-	await hydrated(page);
-	await expect(page.getByTestId('needs-email-show')).toBeVisible();
-	await page.getByTestId('needs-email-hide').click();
-	await page.getByTestId('needs-email-pill').click();
-	await expect(page.getByRole('region', { name: '1 lead needs an email' })).toBeVisible();
-	await expect(page.getByTestId('needs-email-show')).toBeFocused();
-
-	// Out of the way while an outcome is being logged.
-	await page.goto(`/sales/people/${c.id}`);
-	await hydrated(page);
-	await expect(page.getByTestId('needs-email')).toBeVisible();
-	await page.getByTestId('log-outcome').click();
-	await expect(page.getByTestId('needs-email')).toBeHidden();
 });
 
-/** The summaries on a lead's history. */
-async function summaries(page: Page, id: string): Promise<string[]> {
-	return ((await (await page.request.get(`/api/sales/people/${id}/timeline`)).json()) as { items: { summary: string }[] }).items.map((i) => i.summary);
-}
-
-const WONT = "Client won't share an email";
-
-test('"won\'t share" goes when its toast goes: held while the focus is on it, sent at once on a reload @integration', async ({ page }) => {
+test('a "won\'t share" still waits when the list is closed, and goes at once on a reload @integration', async ({ page }) => {
 	const [b, c] = mine();
 	await signInAs(page, f.rep_a.email);
-	for (const p of [b, c]) {
-		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
-		expect(res.ok(), await res.text()).toBeTruthy();
-	}
-	// The page's clock is the test's (tc #9, round 4: a fixed 9.5 s sleep proved little and cost
-	// the time).
+	await needingEmail(page, [b, c]);
 	await page.clock.install();
 	await page.goto('/sales/people');
 	await hydrated(page);
-	const card = page.getByTestId('needs-email');
-	await card.getByTestId('needs-email-show').click();
-	await card.locator(`[data-person="${b.id}"]`).getByTestId('needs-email-wont-share').click();
-	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
-	// The focus on its Undo stops its clock, and the send waits with it (round 3, ux #2: the send
-	// had its own 8 s, so an Undo still on screen no longer worked). Well past 8 s.
-	await noted.getByRole('button', { name: 'Undo' }).focus();
-	await page.clock.runFor(30_000);
-	await expect(noted).toBeVisible();
+	const pill = page.getByTestId('needs-email-pill');
+	const sheet = page.getByRole('dialog');
+	await pill.click();
+	await sheet.locator(`[data-person="${b.id}"]`).getByTestId('needs-email-wont-share').click();
+	await sheet.getByTestId('needs-email-close').click();
+	// Noted is not counted, and not yet sent.
+	await expect(pill).toHaveAccessibleName('1 needs an email');
+	await page.clock.runFor(4_000);
 	expect(await summaries(page, b.id)).not.toContain(WONT);
-	// The focus leaves: the clock runs on, the toast goes and the "won't share" with it.
-	await card.getByLabel(`Email for ${c.name}`).focus();
-	await page.clock.runFor(10_000);
-	await expect(noted).toHaveCount(0);
+	await page.clock.runFor(6_000);
 	await expect.poll(() => summaries(page, b.id), { timeout: 10_000 }).toContain(WONT);
 
 	// A reload within a second sends a held one at once (the keepalive path, tc #15).
-	await card.locator(`[data-person="${c.id}"]`).getByTestId('needs-email-wont-share').click();
-	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${c.name} won't share an email` })).toBeVisible();
+	await pill.click();
+	await sheet.locator(`[data-person="${c.id}"]`).getByTestId('needs-email-wont-share').click();
+	await expect(sheet.getByTestId('needs-email-noted')).toHaveCount(1);
 	await page.reload();
 	await hydrated(page);
 	await expect.poll(() => summaries(page, c.id), { timeout: 10_000 }).toContain(WONT);
 });
 
-test('a "won\'t share" pushed out by other toasts still waits its 8 seconds (round 5, 8.13) @integration', async ({ page }) => {
-	const [b, c, d] = mine();
+test('on a phone: the Today header has the pill, elsewhere it is at the foot, clear of the list @integration', async ({ page }) => {
+	const [p, q] = mine();
 	await signInAs(page, f.rep_a.email);
-	for (const p of [b, c, d]) {
-		const res = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'DC' } });
-		expect(res.ok(), await res.text()).toBeTruthy();
-	}
-	await page.clock.install();
+	await needingEmail(page, [p, q]);
+	await page.setViewportSize({ width: 375, height: 812 });
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByTestId('needs-email-pill')).toHaveCount(1);
+	await expect(page.getByTestId('needs-email')).toHaveCount(0);
+
 	await page.goto('/sales/people');
-	await hydrated(page);
-	const card = page.getByTestId('needs-email');
-	await card.getByTestId('needs-email-show').click();
-	await card.locator(`[data-person="${b.id}"]`).getByTestId('needs-email-wont-share').click();
-	const noted = page.getByTestId('toast').filter({ hasText: `Noted: ${b.name} won't share an email` });
-	await expect(noted).toBeVisible();
-	// Two seconds on, two more toasts take the two places (round 4, ux #6: the Noted one went, and
-	// the "won't share" went with it, 6 seconds early).
-	await page.clock.runFor(2_000);
-	for (const p of [c, d]) {
-		const box = card.getByLabel(`Email for ${p.name}`);
-		await box.fill(`${p.id.slice(0, 8)}@example.test`);
-		await box.press('Enter');
-		await expect(page.getByTestId('toast').filter({ hasText: `Email added for ${p.name}` })).toBeVisible();
-	}
-	await expect(noted).toHaveCount(0);
-	// Six seconds after it was noted: still held.
-	await page.clock.runFor(4_000);
-	expect(await summaries(page, b.id)).not.toContain(WONT);
-	// Its 8 seconds are up: sent, and the history says so.
-	await page.clock.runFor(3_000);
-	await expect.poll(() => summaries(page, b.id), { timeout: 10_000 }).toContain(WONT);
-});
-
-test('in the phone sheet "won\'t share" says Noted in its row, with an Undo that can be reached @integration', async ({ page }) => {
-	const [p, q] = mine();
-	await signInAs(page, f.rep_a.email);
-	for (const one of [p, q]) {
-		const res = await page.request.post(`/api/sales/people/${one.id}/status`, { data: { code: 'DC' } });
-		expect(res.ok(), await res.text()).toBeTruthy();
-	}
-	await page.setViewportSize({ width: 375, height: 812 });
-	await page.clock.install();
-	await page.goto('/sales/today');
-	await hydrated(page);
-	const card = page.getByTestId('needs-email');
-	await card.getByTestId('needs-email-pill').click();
-	await card.getByTestId('needs-email-show').click();
-	await expect(page.getByRole('dialog', { name: '2 leads need an email' })).toBeVisible();
-	const sheet = page.getByRole('dialog');
-	const row = sheet.locator(`[data-person="${p.id}"]`);
-	await row.getByTestId('needs-email-wont-share').click();
-	// In the row's own place, inside the sheet (round 3, ux #2: the toast outside a modal cannot
-	// be reached), with the focus on its Undo and the sheet's own line saying so (round 4, ux #5).
-	await expect(row.getByTestId('needs-email-noted')).toHaveText(new RegExp(`Noted: ${p.name} won't share an email`));
-	await expect(row.getByTestId('needs-email-noted-undo')).toBeFocused();
-	await expect(sheet.getByTestId('needs-email-said')).toHaveText(`Noted: ${p.name} won't share an email. Undo is beside it.`);
-	// Said once, in the row: no toast repeats it with a second Undo (round 5, 8.8). (So no toast
-	// can be pushed out from under the row's Undo either: its focus alone holds the clock, below.)
-	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${p.name}` })).toHaveCount(0);
-	await row.getByTestId('needs-email-noted-undo').click();
-	await expect(row.getByTestId('needs-email-input')).toBeVisible();
-	await expect(row.getByTestId('needs-email-input')).toBeFocused();
-	await expect(page.getByTestId('toast').filter({ hasText: `Noted: ${p.name}` })).toHaveCount(0);
-	expect(await summaries(page, p.id)).not.toContain(WONT);
-	// Again. The focus on its Undo holds the clock, as the toast's does.
-	await row.getByTestId('needs-email-wont-share').click();
-	await expect(sheet.getByTestId('needs-email-noted')).toHaveCount(1);
-	await expect(row.getByTestId('needs-email-noted-undo')).toBeFocused();
-	await page.clock.runFor(30_000);
-	expect(await summaries(page, p.id)).not.toContain(WONT);
-	// The focus moves on: the rest of its time runs out, the row goes, and the history says so.
-	await sheet.getByLabel(`Email for ${q.name}`).focus();
-	await page.clock.runFor(10_000);
-	await expect.poll(() => summaries(page, p.id), { timeout: 10_000 }).toContain(WONT);
-	await expect(sheet.locator(`[data-person="${p.id}"]`)).toHaveCount(0);
-	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(1);
-});
-
-test('the card fits a phone, over the bottom bar, with no sideways scroll @integration', async ({ page }) => {
-	const [p, q] = mine();
-	await signInAs(page, f.rep_a.email);
-	for (const one of [p, q]) {
-		const res = await page.request.post(`/api/sales/people/${one.id}/status`, { data: { code: 'DC' } });
-		expect(res.ok(), await res.text()).toBeTruthy();
-	}
-	await page.setViewportSize({ width: 375, height: 812 });
-	await page.goto('/sales/today');
 	await hydrated(page);
 	const card = page.getByTestId('needs-email');
 	await expect(card).toBeVisible();
 	await expect(page.getByTestId('bottom-bar')).toBeVisible();
-	const bar = await page.getByTestId('bottom-bar').boundingBox();
-	expect(bar, 'the phone has its bottom bar').not.toBeNull();
-	// A phone starts with the pill (UI audit, 23 Dec: the one-line card lay over a row's Call), and
-	// the page keeps the pill's room under its last row (UI round 2, no. 1): the last row's Call
-	// scrolls clear of it. Rep A's other leads are still new leads on Today, each with its Call.
 	const pill = card.getByTestId('needs-email-pill');
-	await expect(pill).toBeVisible();
-	const call = page.getByTestId('row-call').last();
-	expect(await page.getByTestId('row-call').count()).toBeGreaterThan(0);
-	await call.evaluate((el) => {
-		// Scroll every scroller round the last row to its very end.
+	// The page keeps the pill's room: its last row scrolls clear of it.
+	const last = page.getByTestId('phone-rows').locator('li').last();
+	await last.evaluate((el) => {
 		for (let n: Element | null = el; n; n = n.parentElement) n.scrollTop = n.scrollHeight;
 		document.scrollingElement?.scrollTo(0, document.scrollingElement.scrollHeight);
 	});
 	await expect
 		.poll(async () => {
-			const c = (await call.boundingBox())!;
+			const r = (await last.boundingBox())!;
 			const now = (await pill.boundingBox())!;
-			return c.y + c.height <= now.y + 1;
-		}, { message: "the last row's Call is above the pill" })
+			return r.y + r.height <= now.y + 1;
+		}, { message: 'the last row is above the pill' })
 		.toBe(true);
 
-	// The open list is a real modal sheet (UX round 2, no. 2): the kit's dialog, inside the screen,
-	// over the bottom bar; Escape closes it and the focus goes back to Show.
+	// The list is a real modal sheet (UX round 2, no. 2): the kit's dialog, inside the screen, over
+	// the bottom bar; Escape closes it and the focus goes back to the pill.
 	await pill.click();
-	await card.getByTestId('needs-email-show').click();
-	// Named by its heading, which counts down as leads leave it.
 	await expect(page.getByRole('dialog', { name: '2 leads need an email' })).toBeVisible();
 	const sheet = page.getByRole('dialog');
 	await expect(sheet.getByTestId('needs-email-row')).toHaveCount(2);
@@ -347,11 +233,11 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 	expect(box.x + box.width).toBeLessThanOrEqual(375);
 	await page.keyboard.press('Escape');
 	await expect(sheet).toHaveCount(0);
-	await expect(card.getByTestId('needs-email-show')).toBeFocused();
+	await expect(pill).toBeFocused();
 
 	// A toast never lies over the sheet's next Save (test coverage round 2, no. 16): with the sheet
 	// open it goes to the top of the screen.
-	await card.getByTestId('needs-email-show').click();
+	await pill.click();
 	const first = sheet.getByTestId('needs-email-row').first();
 	await first.getByTestId('needs-email-input').fill('phone@example.test');
 	await first.getByTestId('needs-email-save').click();
@@ -366,20 +252,5 @@ test('the card fits a phone, over the bottom bar, with no sideways scroll @integ
 			return tb.y + tb.height <= sb.y || tb.y >= sb.y + sb.height;
 		}, { message: "the toast is clear of the row's Save" })
 		.toBe(true);
-	const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-	expect(sideways).toBe(false);
-
-	// Closed again: a toast stands over the card, not on it (data-toast-above on a phone).
-	await sheet.getByTestId('needs-email-close').click();
-	await expect(sheet).toHaveCount(0);
-	await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-	const c2 = (await card.boundingBox())!;
-	const t2 = page.getByTestId('toast').first();
-	await expect
-		.poll(async () => {
-			if (!(await t2.isVisible())) return true;
-			const tb = (await t2.boundingBox())!;
-			return tb.y + tb.height <= c2.y + 1;
-		}, { message: 'the toast stands above the card' })
-		.toBe(true);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });

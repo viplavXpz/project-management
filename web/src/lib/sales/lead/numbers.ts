@@ -51,6 +51,12 @@ export function talk(minutes: number): string {
 	return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
 }
 
+/** Whether My numbers shows the talk time tiles. Portal calling is off (reps use their own
+ *  phones), so they would read "–" for ever. Recorded talk time is still shown. */
+export function showsTalk(callingOn: boolean | undefined, t: { talk_s: number; timed: number }): boolean {
+	return !!callingOn || t.talk_s > 0 || t.timed > 0;
+}
+
 /** The number columns, in order: each one's heading and how a row (or the total) shows it. */
 export const COLUMNS: { label: string; value: (r: NumbersRow) => string; key?: boolean }[] = [
 	{ label: 'Calls', value: (r) => String(r.dials), key: true },
@@ -80,9 +86,22 @@ export const HELP: Record<string, string> = {
 /** A row's numbers with their labels: a phone shows the label beside each (the total too). `key`
  *  marks the columns that judge a rep (calls, pick-ups, the rate, meetings): drawn stronger, and the
  *  only ones a phone shows until "Show all numbers". */
-export function cells(r: NumbersRow): { label: string; value: string; key: boolean }[] {
-	return COLUMNS.map((c) => ({ label: c.label, value: c.value(r), key: !!c.key }));
+export function cells(r: NumbersRow, columns = COLUMNS): { label: string; value: string; key: boolean }[] {
+	return columns.map((c) => ({ label: c.label, value: c.value(r), key: !!c.key }));
 }
+
+/** The import list cut's extra column. */
+export const PER_100 = 'Per 100 people';
+
+/** The columns there are to choose from. Talk time is left out while portal calling is off and no
+ *  row has any (the rule of My numbers, `showsTalk`). */
+export function availableColumns(callingOn: boolean | undefined, rows: Pick<NumbersRow, 'talk_minutes'>[]) {
+	const talked = !!callingOn || rows.some((r) => r.talk_minutes > 0);
+	return COLUMNS.filter((c) => talked || c.label !== 'Talk time');
+}
+
+/** The names of the columns shown until the person chooses: the four that judge a rep. */
+export const KEY_COLUMNS: string[] = COLUMNS.filter((c) => c.key).map((c) => c.label);
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

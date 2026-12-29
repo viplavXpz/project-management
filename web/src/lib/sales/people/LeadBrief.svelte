@@ -11,7 +11,8 @@
 	 */
 	import { currentZone, istToday } from '$lib/format';
 	import Icon from '$lib/ui/Icon.svelte';
-	import { CHECK, CLOSE } from '$lib/ui/icons';
+	import { CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, CLOSE } from '$lib/ui/icons';
+	import { onMount } from 'svelte';
 	import MeetingLine from '../google/MeetingLine.svelte';
 	import { repZone } from '../rep-zone';
 	import { colleagueStatus } from './colleague-status';
@@ -70,6 +71,28 @@
 		/** `phone`: one column. */
 		layout?: 'wide' | 'phone';
 	} = $props();
+
+	// Under 1366 px (and not a phone) the person and the company are one line each, opened with a
+	// press (29 Dec). A different lead starts folded again.
+	let small = $state(false);
+	onMount(() => {
+		const q = window.matchMedia('(min-width: 768px) and (max-width: 1365.98px)');
+		const set = () => (small = q.matches);
+		set();
+		q.addEventListener('change', set);
+		return () => q.removeEventListener('change', set);
+	});
+	const folds = $derived(small && layout === 'wide');
+	const personId = $derived(person.id);
+	let openPerson = $state(false);
+	let openCompany = $state(false);
+	$effect(() => {
+		void personId;
+		openPerson = false;
+		openCompany = false;
+	});
+	const personShown = $derived(!folds || openPerson);
+	const companyShown = $derived(!folds || openCompany);
 
 	const zone = $derived(currentZone());
 	// The tries count the unanswered calls since the lead was last reached: an answered call, or a
@@ -172,19 +195,43 @@
 		</dl>
 	</section>
 
-	<section class="blk" aria-labelledby="brief-person-h" data-testid="brief-person">
-		<h2 id="brief-person-h">{firstName(person.name) || 'The person'}<span class="sp"></span><button type="button" class="link" onclick={() => onedit()} data-testid="person-edit">Edit</button></h2>
+	<section class="blk" class:wide={folds} class:shut={!personShown} aria-labelledby="brief-person-h" data-testid="brief-person">
+		<h2>
+			{#if folds}
+				<button type="button" class="fold" aria-expanded={openPerson} onclick={() => (openPerson = !openPerson)} data-testid="brief-person-fold">
+					<Icon path={openPerson ? CHEVRON_DOWN : CHEVRON_RIGHT} size={16} />
+					<span id="brief-person-h">{firstName(person.name) || 'The person'}</span>
+					{#if !openPerson}
+						<span class="sum">
+							{#each rules as r (r.label)}<span class="ok" class:no={!r.ok}><Icon path={r.ok ? CHECK : CLOSE} size={14} />{r.ok ? r.label : ruleOff(r)}</span>{/each}
+							{#if theirTime}<span>{theirTime}</span>{/if}
+						</span>
+					{/if}
+				</button>
+			{:else}
+				<span id="brief-person-h">{firstName(person.name) || 'The person'}</span>
+			{/if}
+			{#if personShown}<span class="sp"></span><button type="button" class="link" onclick={() => onedit()} data-testid="person-edit">Edit</button>{/if}
+		</h2>
+		{#if personShown}
 		<dl class="kv">
-			<dt>Role</dt>
-			<dd class="wrap">{person.job_title || '—'}{#if headline}<span class="s">{` · ${headline}`}</span>{/if}</dd>
+			<!-- No empty rows (29 Dec): Edit has every field. -->
+			{#if person.job_title || headline}
+				<dt>Role</dt>
+				<dd class="wrap">{person.job_title ?? ''}{#if headline}<span class="s">{person.job_title ? ` · ${headline}` : headline}</span>{/if}</dd>
+			{/if}
 			{#if theirTime}
 				<dt>Local time</dt>
 				<dd data-testid="their-time">{theirTime}</dd>
 			{/if}
-			<dt>LinkedIn</dt>
-			<dd>{#if linkedin}<a href={linkedin} target="_blank" rel="noopener noreferrer">{linkedinText(person.linkedin_url)}</a>{:else}<span class="s">—</span>{/if}</dd>
-			<dt>Email</dt>
-			<dd>{#if person.email}<a href="mailto:{person.email}">{person.email}</a>{:else}<span class="s">—</span>{/if}</dd>
+			{#if linkedin}
+				<dt>LinkedIn</dt>
+				<dd><a href={linkedin} target="_blank" rel="noopener noreferrer">{linkedinText(person.linkedin_url)}</a></dd>
+			{/if}
+			{#if person.email}
+				<dt>Email</dt>
+				<dd><a href="mailto:{person.email}">{person.email}</a></dd>
+			{/if}
 			{#if came}
 				<dt>Came from</dt>
 				<dd class="wrap" data-testid="came-from">{came}</dd>
@@ -200,11 +247,28 @@
 				</button>
 			</dd>
 		</dl>
+		{/if}
 	</section>
 
-	<section class="blk" aria-labelledby="brief-company-h" data-testid="brief-company">
-		<h2 id="brief-company-h">Company{#if co}<span class="sp"></span><a href="/companies/{co.id}" data-testid="person-company-open">Open</a>{/if}</h2>
-		{#if co}
+	<section class="blk" class:wide={folds && !!co} class:shut={!!co && !companyShown} aria-labelledby="brief-company-h" data-testid="brief-company">
+		<h2>
+			{#if folds && co}
+				<button type="button" class="fold" aria-expanded={openCompany} onclick={() => (openCompany = !openCompany)} data-testid="brief-company-fold">
+					<Icon path={openCompany ? CHEVRON_DOWN : CHEVRON_RIGHT} size={16} />
+					<span id="brief-company-h">{openCompany ? 'Company' : co.name}</span>
+					{#if !openCompany}
+						<span class="sum">
+							<span class="client" class:prospect={!co.client_since}>{clientLine(co, zone)}</span>
+							{#if people.length}<span>{people.length} {people.length === 1 ? 'other' : 'others'} here: {people.map((p) => p.name).join(', ')}</span>{/if}
+						</span>
+					{/if}
+				</button>
+			{:else}
+				<span id="brief-company-h">Company</span>
+			{/if}
+			{#if co && companyShown}<span class="sp"></span><a href="/companies/{co.id}" data-testid="person-company-open">Open</a>{/if}
+		</h2>
+		{#if co && companyShown}
 			<div class="cohd">
 				<b>{co.name}</b>
 				<span class="client" class:prospect={!co.client_since}>{clientLine(co, zone)}</span>
@@ -251,9 +315,9 @@
 					{/if}
 				</ul>
 			{/if}
-		{:else if person.company_name}
+		{:else if !co && person.company_name}
 			<div class="cohd"><b>{person.company_name}</b></div>
-		{:else}
+		{:else if !co}
 			<p class="s none">No company yet. <button type="button" class="link" onclick={() => onedit('company')} data-testid="brief-add-company">Add one</button></p>
 		{/if}
 	</section>
@@ -261,6 +325,7 @@
 
 <style>
 	.brief {
+		container: brief / inline-size;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: var(--space-3);
@@ -279,6 +344,72 @@
 	}
 	.blk.wide {
 		grid-column: 1 / -1;
+	}
+	/* A narrow brief stacks the person and the company. */
+	@container brief (max-width: 560px) {
+		.blk {
+			grid-column: 1 / -1;
+		}
+	}
+	.blk.shut {
+		padding-block: var(--space-1);
+	}
+	.blk.shut h2 {
+		margin: 0;
+	}
+	.fold {
+		display: flex;
+		flex: 0 1 auto;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		min-height: var(--hit-s);
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		letter-spacing: inherit;
+		text-transform: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.fold > :global(svg) {
+		flex: none;
+	}
+	.fold > span:not(.sum) {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--text-strong);
+	}
+	/* With a summary beside it, a long company name takes at most half the line. */
+	.fold > span:has(+ .sum) {
+		flex: none;
+		max-width: 50%;
+	}
+	.sum {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		font: var(--t-label);
+		font-weight: 400;
+		letter-spacing: 0;
+		text-transform: none;
+	}
+	.sum > span {
+		flex: none;
+	}
+	.sum > span:last-child {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	h2 {
 		display: flex;
@@ -449,7 +580,7 @@
 		color: var(--text-strong);
 		overflow-wrap: anywhere;
 	}
-	/* The meeting's own Move and Cancel are small here: the brief is for reading. */
+	/* The meeting's own buttons are small here: the brief is for reading. */
 	.meeting :global(.meetings) {
 		gap: var(--space-1);
 	}

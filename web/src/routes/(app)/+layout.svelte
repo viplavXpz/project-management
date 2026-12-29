@@ -599,6 +599,14 @@
 		}
 	}
 
+	/* A table page's grid is fitted to the window: only `--table-foot` under it, the room the grid
+	   itself leaves (small laptops, 29 Dec), so its page does not scroll. */
+	@media (min-width: 768px) {
+		.content:has(:global([data-testid='data-table'] > [role='grid'])) {
+			padding-bottom: calc(var(--table-foot) + var(--call-space) + var(--needs-email-space, 0px) + var(--wrapup-space, 0px));
+		}
+	}
+
 	/* The offline line and the WhatsApp notice: the top of the page area, lined up with the page. */
 	:where(.side) :global(.live-status p),
 	:where(.side) :global(.wa-notice .inner) {

@@ -2,8 +2,8 @@
  * "Find numbers and emails" (Apollo, 15 Dec 2026). Written with the feature, NOT run yet (the
  * browser tests wipe the shared test database). The stack runs without an Apollo key whatever the
  * shell holds (playwright.config.ts sets APOLLO_API_KEY blank for its API), so these never reach
- * Apollo or spend credits, and they check what a person sees then: the sales lead's bulk bar offers the button and says plainly
- * that Apollo is not set up; a rep never sees it. The press itself, the job and the webhook are
+ * Apollo or spend credits, and they check what a person sees then: the bulk bar leaves the button
+ * out, for the sales lead and for a rep. The press itself, the job and the webhook are
  * covered by the API tests (`crates/api/tests/it/sales/apollo_fetch.rs`) with the fake Apollo.
  */
 import { expect, test, type Page } from '@playwright/test';
@@ -28,18 +28,14 @@ async function open(page: Page, email: string) {
 	await expect(page.getByTestId('table-row').first()).toBeVisible();
 }
 
-test('the sales lead ticks leads and is told plainly that Apollo is not set up', async ({ page }) => {
+test('the sales lead’s bulk bar leaves the button out while Apollo is not set up, on one line', async ({ page }) => {
 	await open(page, f.lead.email);
 	await page.getByTestId('pick-row').nth(0).check();
 	await expect(page.getByTestId('bulk-count')).toHaveText('1 selected');
-	const button = page.getByTestId('apollo-fetch');
-	await expect(button).toHaveText('Find numbers and emails');
-	// UX 9.8: it says so before it is pressed: the button is off and the reason stands beside it.
-	await expect(button).toBeDisabled();
-	await expect(page.getByTestId('apollo-not-set-up')).toContainText('Apollo is not set up.');
-	await expect(button).toHaveAttribute('aria-describedby', 'apollo-off-why');
-	// Nothing was asked: no dialog with a cost.
-	await expect(page.getByTestId('apollo-fetch-cost')).toHaveCount(0);
+	// Small laptops (29 Dec): no greyed button and no line about Apollo; Settings › Setup says it.
+	await expect(page.getByTestId('apollo-fetch')).toHaveCount(0);
+	await expect(page.getByTestId('apollo-not-set-up')).toHaveCount(0);
+	expect((await page.getByTestId('bulk-bar').boundingBox())!.height).toBeLessThan(70);
 });
 
 test('"Select all matching" hides the button (tick up to 500 instead)', async ({ page }) => {

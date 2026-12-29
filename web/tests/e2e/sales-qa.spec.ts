@@ -339,7 +339,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await expect(page).toHaveURL(/\/sales\/today$/);
 		await hydrated(page);
 		await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-		await expect.soft(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 calls');
 		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Phone ready');
 		await rec.shot(page, 'today');
 		await rec.check(page, 'Today (rep)');
@@ -521,7 +521,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('the target counter moved', async () => {
 		await goTo(page, 'Today');
-		await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 2 called');
+		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 calls');
 		await rec.shot(page, 'today-after');
 	});
 });
@@ -602,6 +602,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await goTo(page, 'Imports');
 		await rec.shot(page, 'imports');
 		await rec.check(page, 'Imports');
+		await page.getByTestId('import-open').click();
 		await page.getByTestId('import-file').setInputFiles(SHEET);
 		await page.getByTestId('import-check').click();
 		await expect(page.getByTestId('import-check-step')).toBeVisible();
@@ -647,7 +648,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await goTo(page, 'Numbers');
 		await rec.shot(page, 'numbers');
 		await rec.check(page, 'Numbers');
-		await page.getByRole('group', { name: 'Cut by' }).getByRole('button', { name: 'Import list', exact: true }).click();
+		await pickOption(page.getByTestId('numbers-cut'), 'By import list');
 		await expect(page).toHaveURL(/by=list/);
 		await hydrated(page);
 		rec.note(`numbers rows by list: ${(await page.getByTestId('numbers-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | ')}`);

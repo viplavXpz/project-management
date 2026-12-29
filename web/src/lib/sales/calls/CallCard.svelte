@@ -84,7 +84,7 @@
 		<div class="actions">
 			<button type="button" class="btn quiet" aria-pressed={muted} onclick={onmute}>{muted ? 'Unmute' : 'Mute'}</button>
 			<button type="button" class="btn quiet" aria-expanded={keypad} onclick={() => (keypad = !keypad)}>Keypad</button>
-			<button type="button" class="btn danger" onclick={onhangup} aria-keyshortcuts="Alt+H" data-testid="call-hang-up">Hang up <kbd>{CALL_KEY_TEXT.hangup}</kbd></button>
+			<button type="button" class="btn danger" onclick={onhangup} aria-keyshortcuts="Alt+H" title="Hang up (Alt+H)" data-testid="call-hang-up">Hang up <kbd>{CALL_KEY_TEXT.hangup}</kbd></button>
 		</div>
 		{#if keypad}
 			<div class="keypad" role="group" aria-label="Keypad">
@@ -95,7 +95,7 @@
 		{/if}
 	{:else if phase === 'starting' || phase === 'ringing'}
 		<div class="actions">
-			<button type="button" class="btn danger" onclick={onhangup} aria-keyshortcuts="Alt+H" data-testid="call-hang-up">Hang up <kbd>{CALL_KEY_TEXT.hangup}</kbd></button>
+			<button type="button" class="btn danger" onclick={onhangup} aria-keyshortcuts="Alt+H" title="Hang up (Alt+H)" data-testid="call-hang-up">Hang up <kbd>{CALL_KEY_TEXT.hangup}</kbd></button>
 		</div>
 	{/if}
 </section>
@@ -212,7 +212,8 @@
 		border-radius: var(--radius-input, 4px);
 		opacity: 0.75;
 	}
-	@media (hover: none), (max-width: 767px) {
+	/* Drawn on wide screens only; the button's tooltip keeps the key. */
+	@media (hover: none), (max-width: 1439.98px) {
 		kbd {
 			display: none;
 		}

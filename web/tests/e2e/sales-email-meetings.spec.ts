@@ -319,7 +319,8 @@ test('a file can stay behind for one email @integration', async ({ page, request
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
 	const tab = page.getByTestId('email-tab');
-	await pickOption(tab.getByTestId('email-template'), 'Brochure');
+	await tab.getByTestId('email-template').click();
+	await page.getByRole('menuitem', { name: 'Brochure', exact: true }).click();
 	await expect(tab.getByTestId('email-file')).toHaveCount(2);
 	await tab.getByRole('button', { name: 'Take Rates.png off this email' }).click();
 	await expect(tab.getByTestId('email-file')).toHaveCount(1);
@@ -421,6 +422,7 @@ test('book a meeting and copy the text @integration', async ({ page, request, co
 	const line = page.getByTestId('meeting-line');
 	await expect(line).toContainText('Check your calendar if this was changed there.');
 	await expect(line.getByRole('link', { name: 'Meet link' })).toHaveAttribute('href', /^https:\/\/meet\.google\.com\//);
+	await line.getByTestId('meeting-options').click();
 	await expect(line.getByTestId('meeting-move')).toBeVisible();
 	await expect(line.getByTestId('meeting-cancel')).toBeVisible();
 });

@@ -55,6 +55,7 @@
 	import { addedText, type ApolloRates } from '$lib/sales/people/add-lead';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
+	import type { BeforeNext } from '$lib/sales/people/next-action-line';
 	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
 	import { currentZone, dayAt } from '$lib/format';
 	import type { TimelineItem } from '$lib/sales/people/types';
@@ -266,6 +267,9 @@
 	/** "Call", or what Call does instead ("Call from my phone"; "Call with your phone" for a
 	 *  number the browser cannot call, one name with the panel under the header). */
 	const callWords = $derived(call && call.label !== 'Call' ? (ownPhone ? OWN_PHONE : call.label) : 'Call');
+	// The header's button says just "Call", so the header stays one row on a small laptop; "Call from
+	// my phone" is its name and tooltip (29 Dec). A number outside India keeps its own words.
+	const callShown = $derived(callWords === 'Call from my phone' ? 'Call' : callWords);
 	// The lead's hours for the calling-hours question: the server's zone and calls_from, read with
 	// the lead (noted when, so a page left open is read again before a call).
 	const hoursTarget = $derived<HoursTarget>({ id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
@@ -362,7 +366,10 @@
 					remark: text(changing.data?.remark),
 					followUpOn: text(changing.data?.follow_up_on),
 					followUpTime: text(changing.data?.follow_up_time),
-					reason: text(changing.data?.lost_reason)
+					reason: text(changing.data?.lost_reason),
+					// The lead as it was before this outcome: saving starts from there.
+					at: changing.at,
+					before: (changing.data?.before_next ?? null) as BeforeNext | null
 				}
 			: null
 	);
@@ -392,12 +399,12 @@
 		}
 		formWasOpen = open;
 	});
-	// The one-column layout (`.cols` under the container query, the lead at 1000 px or less: 1280 x
-	// 720 with the menu open). There the outcome card stands above the brief while it is open, so its
+	// The one-column layout (`.cols` under the container query, the lead under 900 px: a window
+	// narrower than about 960 px). There the outcome card stands above the brief while it is open, so its
 	// choices and Save are on the first screen (round 7, 6.1: it opened under the brief, below the
 	// fold); beside the brief it stays at the top of Activity.
 	let leadWidth = $state(0);
-	const above = $derived(formOpen && !narrow && leadWidth > 0 && leadWidth <= 1000);
+	const above = $derived(formOpen && !narrow && leadWidth > 0 && leadWidth < 900);
 	// Opened with the page scrolled away from it: brought into view, its top first.
 	$effect(() => {
 		if (!above) return;
@@ -516,7 +523,7 @@
 	// place is the lead's own location ("Lahore, Pakistan"); the market is its own label beside the
 	// name, never joined to the place ("Lahore · India" read as if Lahore were in India, 23 Dec).
 	const place = $derived(placeText(person.location));
-	const market = $derived(marketTag(person.market));
+	const market = $derived(marketTag(person.market, data.me.sales_markets));
 	// A person's name at the end of a part is never broken across lines (round 7, 6.10: "Handed over
 	// by Ravi" / "Rep" on a phone); `name` is that end.
 	const metaTail = $derived.by(() => {
@@ -631,14 +638,14 @@
 						class:quiet={callTone(formOpen) === 'quiet' || writes}
 						aria-disabled={callReason ? 'true' : undefined}
 						aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
-						aria-keyshortcuts="Alt+C"
+						aria-keyshortcuts="Alt+C" aria-label={callShown === callWords ? undefined : callWords} title={callReason ? undefined : `${callWords} (Alt+C)`}
 						onclick={pressCall}
 						data-testid="call-main"
 					>
-						<Icon path={PHONE} size={18} />{callWords} <kbd>{CALL_KEY_TEXT.call}</kbd>
+						<Icon path={PHONE} size={18} />{callShown} <kbd>{CALL_KEY_TEXT.call}</kbd>
 					</button>
 					{#if !formOpen}
-						<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
+						<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" title="Log outcome (Alt+O)" onclick={openOutcome} data-testid="log-outcome">
 							Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
 						</button>
 					{/if}
@@ -860,7 +867,7 @@
 	}
 	.who {
 		flex: 1 1 auto;
-		min-width: min(26rem, 100%);
+		min-width: min(16rem, 100%);
 	}
 	.side {
 		display: flex;
@@ -994,7 +1001,8 @@
 		border: 1px solid currentColor;
 		border-radius: var(--radius-input, 4px);
 	}
-	@media (hover: none) {
+	/* The keys are drawn on wide screens only; each button's tooltip keeps them (29 Dec). */
+	@media (hover: none), (max-width: 1439.98px) {
 		kbd {
 			display: none;
 		}
@@ -1072,14 +1080,16 @@
 		color: var(--text-2);
 	}
 	/* Body: the brief | Activity. */
+	/* Two columns down to a window of about 960 px (29 Dec): the brief gives way first, from 604 px,
+	   so Activity keeps about 480. */
 	.cols {
 		display: grid;
-		grid-template-columns: minmax(0, clamp(604px, 44%, 720px)) minmax(0, 1fr);
+		grid-template-columns: minmax(0, clamp(min(604px, 100% - 500px), 44%, 720px)) minmax(0, 1fr);
 		gap: 20px;
 		align-items: start;
 		padding-top: 14px;
 	}
-	@container lead (max-width: 1000px) {
+	@container lead (max-width: 899.98px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 		}

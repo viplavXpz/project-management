@@ -154,6 +154,12 @@
 .ui-panel:focus-visible {
 	outline: none;
 }
+/* A confirm stands over a popover left open behind it: on a short window "Other numbers" lay over
+   its "Remove". (A confirm holds no popover of its own; the order in the body says nothing about
+   which opened first.) */
+body:has(> .ui-dialog.confirm[data-state='open']) > [data-bits-floating-content-wrapper] {
+	z-index: var(--z-panel) !important;
+}
 .ui-popover {
 	padding: var(--space-4);
 	width: max-content;

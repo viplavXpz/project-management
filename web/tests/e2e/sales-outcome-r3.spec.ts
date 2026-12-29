@@ -311,6 +311,7 @@ test("the contact rules' button is named by what it shows", async ({ page }) => 
 	await signInAs(page, f.rep_a.email);
 	await openLead(page, p.id);
 	// The fixture lead has no email: the button shows "No email yet", and says it (ux #8).
+	await page.getByTestId('brief-person-fold').click();
 	const rules = page.getByTestId('contact-rules').first();
 	await expect(rules).toContainText('No email yet');
 	await expect(rules).toHaveAccessibleName('Call, WhatsApp, No email yet. Change the contact rules');
@@ -362,27 +363,45 @@ test('Help says when a miss is a try (round 4, 3.9)', async ({ page }) => {
 	);
 });
 
-test("Today at 1366: the reason under a name wraps to a second line before it is cut (round 4, 3.7)", async ({ page }) => {
+test("Today at 1366: the reason under a name wraps to a second line before it is cut, one line on a short window (round 4, 3.7)", async ({ page }) => {
 	const p = mine()[0];
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: istDay(0) } });
 	expect(set.ok(), await set.text()).toBeTruthy();
-	await page.setViewportSize({ width: 1366, height: 768 });
-	await page.goto('/sales/today');
-	await hydrated(page);
+	// "Today" alone is not said under Priority (29 Dec): the lead waits for something.
+	const detail = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { updated_at: string };
+	const patched = await page.request.patch(`/api/sales/people/${p.id}`, {
+		data: { updated_at: detail.updated_at, follow_up_on: istDay(0), waiting_for: 'A reply to my email' }
+	});
+	expect(patched.ok(), await patched.text()).toBeTruthy();
 	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${p.id}"]`) });
 	const reason = row.getByTestId('row-reason');
-	await expect(reason).toBeVisible();
-	const style = await reason.evaluate((el) => {
-		const s = getComputedStyle(el);
-		return { clamp: s.getPropertyValue('-webkit-line-clamp'), space: s.whiteSpace };
-	});
-	expect(style).toEqual({ clamp: '2', space: 'normal' });
-	// Still one 56 px row, the reason inside it.
-	const box = (await row.boundingBox())!;
-	const line = (await reason.boundingBox())!;
-	expect(box.height).toBeLessThanOrEqual(56.5);
-	expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+	const look = async () => {
+		await expect(reason).toBeVisible();
+		const style = await reason.evaluate((el) => {
+			const s = getComputedStyle(el);
+			return { clamp: s.getPropertyValue('-webkit-line-clamp'), space: s.whiteSpace };
+		});
+		const box = (await row.boundingBox())!;
+		const line = (await reason.boundingBox())!;
+		// The reason stays inside its row.
+		expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+		return { ...style, height: box.height };
+	};
+	// A tall window (900 px): two lines in one 56 px row.
+	await page.setViewportSize({ width: 1366, height: 900 });
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const tall = await look();
+	expect({ clamp: tall.clamp, space: tall.space }).toEqual({ clamp: '2', space: 'normal' });
+	expect(tall.height).toBeLessThanOrEqual(56.5);
+	// A short window (1366×768, compact mode, 29 Dec): one line in a 44 px row, the rest cut.
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await page.reload();
+	await hydrated(page);
+	const short = await look();
+	expect({ clamp: short.clamp, space: short.space }).toEqual({ clamp: '1', space: 'normal' });
+	expect(short.height).toBeLessThanOrEqual(44.5);
 });
 
 test('on a closed lead a miss counts no try, and Call back on… says it reopens the lead (round 5, 8.2)', async ({ page }) => {
