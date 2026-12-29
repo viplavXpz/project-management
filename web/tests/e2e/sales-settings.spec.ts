@@ -108,6 +108,9 @@ test('the sales manager switches retries off and it stays off', async ({ page, r
 	await expect(retries).toBeChecked();
 	await retries.uncheck();
 	await expect(page.getByText(/^Off: no Try again\./)).toBeVisible();
+	// Off: the retry fields fold away, and only the switch shows.
+	await expect(page.getByTestId('day-max-tries')).toHaveCount(0);
+	await expect(page.getByTestId('day-gap')).toHaveCount(0);
 	await page.getByTestId('settings-save-bar-button').click();
 	await expect(page.getByText('Day settings saved')).toBeVisible();
 	await page.reload();
