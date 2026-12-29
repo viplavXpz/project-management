@@ -118,9 +118,9 @@ describe('who a row belongs to and how long it has waited (screen review 09, Inb
 	const now = new Date('2026-12-01T12:00:00Z');
 	it('says_unassigned_yours_or_the_reps_name', () => {
 		expect(ownerTag({ unassigned: true, owner_id: null }, 'me')).toEqual({ text: 'Unassigned', kind: 'open' });
-		expect(ownerTag({ unassigned: false, owner_id: 'me' }, 'me')).toEqual({ text: 'Yours', kind: 'mine' });
+		expect(ownerTag({ unassigned: false, owner_id: 'me' }, 'me')).toBeNull();
 		expect(ownerTag({ unassigned: false, owner_id: 'r1', owner_name: 'Ravi' }, 'me')).toEqual({ text: 'Ravi', kind: 'other' });
-		expect(ownerTag({ unassigned: false, owner_id: 'r1' }, 'me').text).toBe('With another rep');
+		expect(ownerTag({ unassigned: false, owner_id: 'r1' }, 'me')?.text).toBe('With another rep');
 	});
 	it('turns_a_wait_late_after_an_hour_and_overdue_after_a_day_and_says_so_in_words', () => {
 		expect(waitLevel('2026-12-01T11:30:00Z', now)).toBe('ok');

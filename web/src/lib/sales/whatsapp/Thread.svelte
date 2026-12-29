@@ -29,12 +29,72 @@
 
 	const rows = $derived(oldestFirst(messages));
 
+	// The thread opens at the newest message and follows new ones, unless the rep has scrolled up
+	// to read; their own send always comes into view. Older messages leave them where they were.
+	let box = $state<HTMLDivElement>();
+	let pinned = true;
+	let lastTop = 0;
+	let shownFirst: string | undefined;
+	let shownLast: string | undefined;
+	let heightBefore = 0;
+	let topBefore = 0;
+
+	function toEnd() {
+		if (!box) return;
+		box.scrollTop = box.scrollHeight;
+		lastTop = box.scrollTop;
+	}
+	function onscroll() {
+		if (!box) return;
+		const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+		// Only scrolling up lets go: content that grows under a thread at its end does not.
+		pinned = atEnd || (pinned && box.scrollTop >= lastTop);
+		lastTop = box.scrollTop;
+	}
+	$effect.pre(() => {
+		void rows;
+		if (!box) return;
+		heightBefore = box.scrollHeight;
+		topBefore = box.scrollTop;
+	});
+	$effect(() => {
+		const first = rows[0]?.id;
+		const last = rows[rows.length - 1];
+		if (!box) return;
+		if (last && last.id !== shownLast && last.direction === 'out') pinned = true;
+		if (pinned) toEnd();
+		else if (first !== shownFirst) box.scrollTop = topBefore + box.scrollHeight - heightBefore;
+		shownFirst = first;
+		shownLast = last?.id;
+	});
+	// A thread drawn while hidden (or resized) has no height to scroll until it shows.
+	$effect(() => {
+		if (!box) return;
+		const watch = new ResizeObserver(() => {
+			if (pinned) toEnd();
+		});
+		watch.observe(box);
+		return () => watch.disconnect();
+	});
+
 	function dayOf(m: WaMessage): string {
 		return instantDay(m.at);
 	}
 </script>
 
-<div class="thread" role="log" aria-label="WhatsApp messages" aria-live="polite" data-testid="wa-thread">
+<!-- A picture that loads late makes the thread taller: stay at its end. -->
+<div
+	class="thread"
+	role="log"
+	aria-label="WhatsApp messages"
+	aria-live="polite"
+	data-testid="wa-thread"
+	bind:this={box}
+	{onscroll}
+	onloadcapture={() => {
+		if (pinned) toEnd();
+	}}
+>
 	{#if hasMore}
 		<button type="button" class="btn quiet small older" onclick={() => onolder?.()} aria-disabled={loadingMore ? 'true' : undefined}>
 			{loadingMore ? 'Loading…' : 'Show older messages'}
