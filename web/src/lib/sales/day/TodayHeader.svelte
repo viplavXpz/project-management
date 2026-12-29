@@ -121,6 +121,10 @@
 			gap: 0;
 			line-height: 1.25rem;
 		}
+		/* "Open the outcome" is the wider button: at 1093 px it needs these few pixels. */
+		.headline :global(.pill) {
+			padding-inline: var(--space-2);
+		}
 	}
 	/* The lines under the header: after the buttons, each on a row of its own. */
 	.sub {
