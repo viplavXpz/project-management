@@ -78,6 +78,7 @@
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
+	import { nextActionLine, withKeep, type BeforeNext } from './next-action-line';
 	import NextActionFields from './NextActionFields.svelte';
 	import {
 		EMPTY_INPUT,
@@ -130,6 +131,9 @@
 			followUpOn?: string | null;
 			followUpTime?: string | null;
 			reason?: string | null;
+			/** When the outcome was saved, and the lead just before it (none: no next action line). */
+			at?: string;
+			before?: BeforeNext | null;
 		} | null;
 		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
 		 *  the box ready. Without it, the WhatsApp entry's own address. */
@@ -247,6 +251,7 @@
 		void form;
 		chosen = null;
 		later = false;
+		untrack(() => (input.keepNext = null));
 	});
 	// "Change": the form opens with the entry's own outcome, note and follow-up (review 8.6), once
 	// the statuses are known. Read again after the form above is reset (Answered / No answer).
@@ -349,6 +354,12 @@
 	const email = $derived(
 		emailStep({ code: form === 'connected' ? chosen?.code : null, email: person.email, bounced: person.email_bounced, typed: emailTyped, refused: emailRefused, booked: bookedEmail })
 	);
+	/** The status a miss sets when nothing is chosen (the server's `may_auto_no_response`). */
+	const missDef = $derived.by(() => {
+		const from = editing ? editing.before?.status : person.status;
+		return from && ['UNKNOWN', 'NR', 'FU'].includes(from) ? (defs.find((d) => d.code === 'NR') ?? null) : null;
+	});
+	const dayOn = (at: Date, z: string) => halfDay(at, z)?.slice(0, 10) ?? today;
 	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
@@ -376,6 +387,33 @@
 	/** A booking still follows from this form: the remarks go on the client's invitation. */
 	const invites = $derived(!bookedAt && !person.meeting_id);
 	const bookFirst = $derived(why === '' && ready && !editing && calendar === true && chosen?.lane === 'meeting' && !bookedAt && !person.meeting_id);
+	/** What saving does to the lead's next action: kept or cleared (the owner, 29 Dec). A changed
+	 *  outcome starts from the lead as it was before it. */
+	const nextLine = $derived.by(() => {
+		const lead = editing ? editing.before : person;
+		const def = form === 'no_answer' ? (chosen ?? missDef) : chosen;
+		if (!lead || undecided || (form === 'connected' && !def)) return null;
+		const at = editing?.at ? new Date(editing.at) : new Date();
+		const leadZone = person.zone || zone;
+		const lastTry = editing?.before?.last_try_at;
+		return nextActionLine({
+			lead,
+			def,
+			how: form === 'no_answer' ? 'miss' : editing ? 'edit' : pending ? 'answered' : 'log',
+			today: dayOn(at, leadZone),
+			repeatMiss: editing
+				? (editing.before?.tries ?? 0) > 0 && !!lastTry && halfDay(new Date(lastTry), leadZone) === halfDay(at, leadZone)
+				: person.tries > 0 && missedThisHalfDay(person.last_call, leadZone),
+			choice: input.keepNext,
+			// "Save and book": the booking itself replaces the next action, so there is no switch.
+			booksFirst: bookFirst,
+			meeting: { day: input.meetingDay, today, was: person.meeting_at ? wallClock(person.meeting_at, zone).day : '' }
+		});
+	});
+	/** What Save sends: the chosen status, or a miss's own, with the line's choice. */
+	const sentStatus = $derived<SetStatusBody | null>(
+		statusBody ? withKeep(statusBody, nextLine) : form === 'no_answer' && !chosen && missDef && nextLine ? withKeep({ code: missDef.code }, nextLine) : null
+	);
 	let bookOpen = $state(false);
 	/** Save and book was pressed: the outcome saves once the meeting is booked and its window shut. */
 	let saveAfterBook = $state(false);
@@ -391,7 +429,7 @@
 	});
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
-		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later
+		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later || (input.keepNext ?? null) !== null
 	);
 	$effect(() => {
 		isDirty = dirty;
@@ -552,7 +590,7 @@
 			// Change your latest outcome in place (the server puts the lead back, then applies this).
 			const body: Record<string, unknown> = {};
 			if (editing.kind === 'call') body.connected = form === 'connected';
-			if (statusBody) body.status = statusBody;
+			if (sentStatus) body.status = sentStatus;
 			// A logged status change has no note of its own (its note is a separate entry): the Note
 			// field is not drawn for it, and no text is sent (review finding 5).
 			if (editing.kind === 'call' && remark.trim()) body.text = remark.trim();
@@ -571,7 +609,7 @@
 		const plan = savePlan({
 			pending,
 			form,
-			status: laterNow ? null : statusBody,
+			status: laterNow ? null : sentStatus,
 			later: laterNow,
 			remark,
 			today
@@ -861,16 +899,6 @@ if (ok && plan.note) {
 					/>
 				</div>
 			{/if}
-			{#if chosen && !chosen.needs_follow_up}
-				<!-- Into the meeting lane: the call after the meeting, unless a next action before it is kept
-				     (round 7, 1.1). -->
-				<KeepNextAction
-					{person}
-					closed={chosen.lane === 'closed'}
-					meeting={chosen.lane === 'meeting' && person.lane !== 'meeting' ? { day: input.meetingDay, today } : null}
-					bind:keep={input.keepNext}
-				/>
-			{/if}
 			<!-- A meeting status says what it still needs once, beside Save (UI round 2, no. 7: "Pick the
 			     meeting day below." and "Pick the day and time of the meeting." both showed). -->
 			{#if chosen && chosen.lane !== 'meeting' && statusNote(chosen)}
@@ -976,6 +1004,7 @@ if (ok && plan.note) {
 
 	<div class="foot" use:footRoom>
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
+		{#if nextLine}<KeepNextAction line={nextLine} bind:keep={input.keepNext} />{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} title="{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} (Ctrl+Enter)" data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
 			{#if bookFirst}

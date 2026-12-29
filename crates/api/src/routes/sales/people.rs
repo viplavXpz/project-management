@@ -1877,11 +1877,28 @@ fn item_of(
         actor_id: e.actor_id,
         kind: e.kind,
         summary,
-        // The earlier texts and the snapshot are kept for audit and undo, not shown.
+        // The earlier texts and the snapshot are kept for audit and undo, not shown. The author
+        // gets the few fields "Change" needs to say what saving does to the next action.
         data: match e.data {
             serde_json::Value::Object(mut m) => {
                 m.remove("edits");
-                m.remove("before");
+                if let Some(before) = m.remove("before")
+                    && mine
+                    && before.is_object()
+                {
+                    let next: serde_json::Map<_, _> = [
+                        "status",
+                        "lane",
+                        "follow_up_on",
+                        "follow_up_action",
+                        "tries",
+                        "last_try_at",
+                    ]
+                    .into_iter()
+                    .map(|k| (k.to_string(), before[k].clone()))
+                    .collect();
+                    m.insert("before_next".into(), next.into());
+                }
                 serde_json::Value::Object(m)
             }
             other => other,

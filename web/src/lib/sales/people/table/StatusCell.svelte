@@ -28,7 +28,8 @@
 	function pick(code: string, move: 'down' | 'up' | 'left' | 'right' | 'stay') {
 		const def = statuses.find((s) => s.code === code);
 		if (!def) return editor?.cancel();
-		if (statusNeedsMore(def, row.status)) {
+		// With a next action the form opens too: it says whether saving keeps or clears it.
+		if (statusNeedsMore(def, row.status) || row.follow_up_on) {
 			asking = def;
 			open = true;
 			return;
