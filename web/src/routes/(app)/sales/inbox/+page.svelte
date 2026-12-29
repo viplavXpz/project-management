@@ -89,6 +89,22 @@
 		void goto(href({ person: next }), { replace: true, reset: false });
 	}
 
+	// The Inbox fits the window (small laptops, 29 Dec): where it starts in the page, for its height.
+	let box = $state<HTMLDivElement>();
+	$effect(() => {
+		const el = box;
+		if (!el) return;
+		const place = () => el.style.setProperty('--inbox-top', `${Math.ceil(el.getBoundingClientRect().top + window.scrollY)}px`);
+		place();
+		const watch = new ResizeObserver(place);
+		watch.observe(document.body);
+		window.addEventListener('resize', place);
+		return () => {
+			watch.disconnect();
+			window.removeEventListener('resize', place);
+		};
+	});
+
 	let alerts = $state(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 	async function askAlerts() {
 		alerts = await Notification.requestPermission();
@@ -105,7 +121,7 @@
 	{/snippet}
 </PageHeader>
 
-<div class="inbox" class:none={items.length === 0} data-view={selected ? 'pane' : 'list'}>
+<div class="inbox" bind:this={box} class:none={items.length === 0} data-view={selected ? 'pane' : 'list'}>
 	<div class="left">
 		<InboxList {items} selected={selected?.person_id ?? null} filter={data.filter} channel={data.channel} canSeeAll={data.canSeeAll} {meId} onclaim={claim} hasMore={cursor !== null} {loadingMore} {href} onmore={more} keepPlace={wide} />
 	</div>
@@ -136,6 +152,30 @@
 	}
 	.back {
 		display: none;
+	}
+	/* Side by side, the list and the conversation scroll separately and the page does not. */
+	@media (min-width: 52.01rem) {
+		.inbox:not(.none) {
+			height: max(22rem, calc(100dvh - var(--inbox-top, 9rem) - var(--space-3) - var(--call-space) - var(--needs-email-space, 0px) - var(--wrapup-space, 0px)));
+			grid-template-rows: minmax(0, 1fr);
+			align-items: stretch;
+		}
+		.left,
+		.right {
+			display: flex;
+			flex-direction: column;
+			min-height: 0;
+			min-width: 0;
+		}
+		/* The page's own room at the foot is what would make it scroll. */
+		:global(main.content:has(.inbox:not(.none))) {
+			padding-bottom: calc(var(--space-3) + var(--call-space) + var(--needs-email-space, 0px) + var(--wrapup-space, 0px));
+		}
+	}
+	@media (min-width: 768px) and (max-height: 800px) {
+		:global(main.content:has(.inbox) .ph) {
+			margin-bottom: var(--space-3);
+		}
 	}
 	@media (max-width: 52rem) {
 		.inbox {

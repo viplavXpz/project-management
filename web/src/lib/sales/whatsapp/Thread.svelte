@@ -83,8 +83,11 @@
 </script>
 
 <!-- A picture that loads late makes the thread taller: stay at its end. -->
+<!-- Its own scroll, so reachable by keyboard. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
 	class="thread"
+	tabindex="0"
 	role="log"
 	aria-label="WhatsApp messages"
 	aria-live="polite"

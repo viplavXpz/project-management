@@ -14,8 +14,9 @@
 	 * the box empties and says it shows in Activity once Gmail has it.
 	 */
 	import { postJson } from '$lib/api/client';
-	import Field from '$lib/ui/Field.svelte';
-	import Select from '$lib/ui/Select.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import Menu from '$lib/ui/Menu.svelte';
+	import { CHEVRON_DOWN } from '$lib/ui/icons';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
@@ -61,6 +62,23 @@
 	const emailTemplates = $derived(view.templates);
 	const blocked = $derived(sendBlock(view, { subject, body }));
 	const replyTo = $derived(view.threads.find((t) => t.id === threadId) ?? null);
+	const chosen = $derived(emailTemplates.find((t) => t.id === templateId)?.name ?? '');
+	const templateItems = $derived(
+		[{ id: '', name: 'No template' }, ...emailTemplates].map((t) => ({ label: t.name, onselect: () => void pickTemplate(t.id) }))
+	);
+	let formEl = $state<HTMLFormElement>();
+
+	/** "Email the brochure" from the menu or the outcome card: once the template is in, the lead
+	 *  page's box comes into view, with its file and Send. */
+	async function showBox() {
+		await tick();
+		const box = formEl?.closest('[data-testid="activity-composer"]');
+		if (!box) return;
+		requestAnimationFrame(() => {
+			const tall = box.getBoundingClientRect().height + 32 > window.innerHeight;
+			box.scrollIntoView({ block: tall ? 'end' : 'center', behavior: 'smooth' });
+		});
+	}
 
 	function choose(id: string) {
 		templateId = id;
@@ -88,14 +106,7 @@
 				confirmLabel: 'Use the template',
 				cancelLabel: 'Keep my words'
 			});
-			if (!ok) {
-				// The list shows the template still in use.
-				const keep = templateId;
-				templateId = keep === '' ? ' ' : '';
-				await tick();
-				templateId = keep;
-				return;
-			}
+			if (!ok) return;
 		}
 		choose(id);
 	}
@@ -106,7 +117,7 @@
 		if (!wanted || !emailTemplates.some((t) => t.id === wanted)) return;
 		untrack(() => {
 			clearRequest();
-			void pickTemplate(wanted);
+			void pickTemplate(wanted).then(showBox);
 		});
 	});
 
@@ -181,67 +192,77 @@
 	}
 </script>
 
-<form class="ui-form composer" onsubmit={send} novalidate data-testid="email-composer">
+<form class="ui-form composer" onsubmit={send} novalidate bind:this={formEl} data-testid="email-composer">
 	{#if replyTo}
 		<p class="reply">
 			Replying in “{replyTo.subject}”.
-			<button type="button" class="btn quiet" onclick={() => (threadId = null)}>New email instead</button>
+			<button type="button" class="btn quiet small" onclick={() => (threadId = null)}>New email instead</button>
 		</p>
-	{/if}
-	{#if emailTemplates.length > 0}
-		<Field label="Start from a template" optional>
-			{#snippet children(a)}
-				<Select value={templateId} options={[{ value: '', label: 'No template' }, ...emailTemplates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={pickTemplate} testid="email-template" {...a.kit} />
-			{/snippet}
-		</Field>
 	{/if}
 	{#if warning}
 		<p class="warning" role="status" data-testid="template-warning">{warning}</p>
 	{/if}
-	<Field label="Subject">
-		{#snippet children(a)}<input class="input" type="text" maxlength="300" bind:value={subject} {...a.input} data-testid="email-subject" />{/snippet}
-	</Field>
-	<Field label="Message" width="full">
-		{#snippet children(a)}<textarea class="input" rows="8" bind:value={body} bind:this={bodyBox} {...a.input} data-testid="email-body"></textarea>{/snippet}
-	</Field>
-	<AddLink selection={selectedWords} oninsert={addLink} />
-	{#if files.length > 0}
-		<div class="files" role="group" aria-label="Files that go with it" data-testid="email-files">
-			<span class="files-label">Goes with it</span>
-			<ul>
-				{#each files as f (f.id)}
-					<li data-testid="email-file">
-						<a href={fileHref(templateId, f.id)} target="_blank" rel="noopener noreferrer">{fileLabel(f)}</a>
-						<button
-							type="button"
-							class="btn text small"
-							aria-label="Take {f.file_name} off this email"
-							onclick={() => (files = files.filter((x) => x.id !== f.id))}
-							data-testid="email-file-remove">Remove</button
-						>
-					</li>
-				{/each}
-			</ul>
-		</div>
-	{/if}
+	<input class="input" type="text" maxlength="300" bind:value={subject} aria-label="Subject" placeholder="Subject" data-testid="email-subject" />
+	<textarea class="input message" rows="4" bind:value={body} bind:this={bodyBox} aria-label="Message" placeholder="Write a message" data-testid="email-body"></textarea>
 	<FormMessage {message} />
 	{#if sentFiles}<FilesFollowUp {personId} first={view.name.split(/\s+/)[0] || view.name} />{/if}
-	<div class="actions">
-		{#if blocked}<span class="why" id="email-send-why" data-testid="email-send-why">{blocked}</span>{/if}
-		<button
-			type="submit"
-			class="btn"
-			disabled={!!blocked}
-			aria-describedby={blocked ? 'email-send-why' : undefined}
-			aria-disabled={mutator.busy ? 'true' : undefined}
-			data-testid="email-send">Send</button
-		>
+	<!-- One foot: the template, a link and the files on the left, Send on the right. -->
+	<div class="foot">
+		{#if emailTemplates.length > 0}
+			<Menu label="Template: {chosen || 'none'}" items={templateItems}>
+				{#snippet trigger({ props })}
+					<button {...props} type="button" class="btn quiet small template" data-testid="email-template">
+						<span class="template-name">{chosen || 'Template'}</span>
+						<Icon path={CHEVRON_DOWN} size={14} />
+					</button>
+				{/snippet}
+			</Menu>
+		{/if}
+		<AddLink selection={selectedWords} oninsert={addLink} />
+		{#if files.length > 0}
+			<div class="files" role="group" aria-label="Files that go with it" data-testid="email-files">
+				<ul>
+					{#each files as f (f.id)}
+						<li data-testid="email-file">
+							<a href={fileHref(templateId, f.id)} target="_blank" rel="noopener noreferrer">{fileLabel(f)}</a>
+							<button
+								type="button"
+								class="btn text small"
+								aria-label="Take {f.file_name} off this email"
+								onclick={() => (files = files.filter((x) => x.id !== f.id))}
+								data-testid="email-file-remove">Remove</button
+							>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+		<div class="send">
+			{#if blocked}<span class="why" id="email-send-why" data-testid="email-send-why">{blocked}</span>{/if}
+			<button
+				type="submit"
+				class="btn"
+				disabled={!!blocked}
+				aria-describedby={blocked ? 'email-send-why' : undefined}
+				aria-disabled={mutator.busy ? 'true' : undefined}
+				data-testid="email-send">Send</button
+			>
+		</div>
 	</div>
 </form>
 
 <style>
-	.composer {
-		margin-top: var(--space-4);
+	.composer.ui-form {
+		max-width: none;
+		gap: var(--space-2);
+		margin-top: 0;
+	}
+	/* Four rows, and it grows as the rep types, up to ten. */
+	.message {
+		field-sizing: content;
+		min-height: calc(4lh + 2 * var(--space-2) + 2px);
+		max-height: calc(10lh + 2 * var(--space-2) + 2px);
+		resize: vertical;
 	}
 	.warning {
 		margin: 0;
@@ -255,23 +276,37 @@
 		gap: var(--space-2);
 		flex-wrap: wrap;
 	}
-	.actions {
+	.foot {
 		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	.template {
+		gap: var(--space-1);
+		max-width: 14rem;
+	}
+	.template-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.send {
+		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: flex-end;
-		gap: var(--space-3);
-		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
+		margin-left: auto;
 	}
 	.why {
+		font: var(--t-tiny);
 		color: var(--text-2);
 	}
 	.files {
-		display: grid;
-		gap: var(--space-1);
-	}
-	.files-label {
+		min-width: 0;
 		font: var(--t-label);
-		color: var(--text-2);
+		font-weight: 400;
 	}
 	.files ul {
 		margin: 0;
@@ -279,12 +314,16 @@
 		list-style: none;
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-1) var(--space-3);
+		gap: var(--space-1) var(--space-2);
 	}
 	.files li {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-1);
+		gap: var(--space-2);
+		padding: 0 var(--space-2);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
 		overflow-wrap: anywhere;
 	}
 </style>
