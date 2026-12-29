@@ -455,3 +455,32 @@ test('a restored note draft says Not saved yet and is not in Activity', async ({
 	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Saved from the draft line.' })).toBeVisible();
 	await expect(page.getByTestId('note-unsaved')).toHaveCount(0);
 });
+
+test('a typed outcome note survives a reload, goes once saved, and never follows to the next lead', async ({ page }) => {
+	const p = mineAt(1);
+	const key = `xp:composer-draft:outcome:${p.id}`;
+	const kept = () => page.evaluate((k) => sessionStorage.getItem(k), key);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}?queue=today`);
+	await hydrated(page);
+	await page.getByTestId('log-outcome').click();
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('wrapup-remark').fill('Wants a sample film first.');
+	await expect(form.getByTestId('outcome-note-unsaved')).toHaveCount(0);
+	// The page asks before a reload loses a half-logged outcome.
+	page.once('dialog', (d) => void d.accept());
+	await page.reload();
+	await hydrated(page);
+	await page.getByTestId('log-outcome').click();
+	await expect(form.getByTestId('wrapup-remark')).toHaveValue('Wants a sample film first.');
+	await expect(form.getByTestId('outcome-note-unsaved')).toHaveText('Not saved yet: press Save and next');
+	await form.getByTestId('status-CB').click();
+	await form.getByTestId('chip-3 days').click();
+	await form.getByTestId('wrapup-save').click();
+	await expect(page).not.toHaveURL(new RegExp(`/sales/people/${p.id}`));
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?queue=today$/);
+	expect(await kept()).toBeNull();
+	await page.getByTestId('log-outcome').click();
+	await expect(form.getByTestId('wrapup-remark')).toHaveValue('');
+	await expect(form.getByTestId('outcome-note-unsaved')).toHaveCount(0);
+});

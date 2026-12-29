@@ -23,12 +23,19 @@ x-api-build: &api-build
   context: ..
   dockerfile: deploy/api.Dockerfile
 
-# Container logs rotate (10 MB x 5 per container, 450 MB for the nine) instead of filling the disk.
+# Container logs rotate (10 MB x 5 per container, 600 MB for the nine) instead of filling the disk.
+# The api, which writes a line per request, keeps 10 MB x 20. A replaced container's log goes with
+# it, so release.sh and rollback.sh save the api's and the workers' first (deploy/logs/, 14 days).
 x-logging: &logging
   driver: json-file
   options:
     max-size: "10m"
     max-file: "5"
+x-logging-api: &logging-api
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "20"
 
 # Object storage (S3 API; Backblaze B2 in production). Server-side calls use STORAGE_ENDPOINT,
 # browser URLs are signed for STORAGE_PUBLIC_ENDPOINT (on B2 both are the same).
@@ -260,7 +267,7 @@ services:
     # the two add up to more than 45 (raise stop_grace_period first if you ever need longer).
     init: true
     stop_grace_period: 50s
-    logging: *logging
+    logging: *logging-api
     mem_limit: ${API_MEM_LIMIT:-512m}
     memswap_limit: ${API_MEM_LIMIT:-512m}
     cpu_shares: 1024

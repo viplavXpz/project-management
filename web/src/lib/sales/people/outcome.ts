@@ -1,6 +1,7 @@
 /** The outcome form on the lead page (sales redesign, Part 3): its keys, its follow-up chips,
  *  what Save and next sends, and the sentence when a save is refused. Pure, so it runs in the unit
  *  tests; `OutcomeForm.svelte` draws it. */
+import { keepDraft, readDraft } from '$lib/review/draft-store';
 import { laterTodayBody } from '../followups';
 import type { PendingWrapUp } from '../wrapup.svelte';
 import { addDays } from './status-picker';
@@ -97,6 +98,17 @@ export type ManualStatus = SetStatusBody & { later_today?: boolean; log_outcome?
 export type SavePlan =
 	| { kind: 'wrapup'; body: Record<string, unknown> }
 	| { kind: 'manual'; status: ManualStatus | null; note: string };
+
+/** A typed note not saved yet is kept per lead in the tab (a rep lost one to a reload), under the
+ *  review drafts' prefix so sign-out clears it: `xp:composer-draft:outcome:<personId>`. */
+export function readNoteDraft(personId: string, store?: Parameters<typeof readDraft>[2]): string {
+	return readDraft('outcome', personId, store);
+}
+
+/** A blank text forgets the draft. */
+export function keepNoteDraft(personId: string, text: string, store?: Parameters<typeof keepDraft>[3]): void {
+	keepDraft('outcome', personId, text, store);
+}
 
 /** What Save and next sends. After a call it is the wrap-up of that call. Logged by hand (no call)
  *  it sets the status with the remark as its `note`, one request, so both are saved or neither;

@@ -96,6 +96,9 @@ config)
 		fi
 	fi
 	;;
+logs)
+	echo "a line of the old ${*: -1} log"
+	;;
 ps)
 	if [[ " $* " == *" -q "* ]]; then
 		if [[ -n "${FAKE_NO_POSTGRES:-}" && "${*: -1}" == postgres ]] && ! grep -q '^up -d postgres' "$log"; then

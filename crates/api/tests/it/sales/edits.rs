@@ -118,6 +118,70 @@ async fn you_can_edit_and_delete_your_own_note(pool: PgPool) {
     );
 }
 
+/// The audit entries a delete leaves: (action, actor, target lead, data).
+async fn traces(h: &Harness) -> Vec<(String, Option<uuid::Uuid>, Option<uuid::Uuid>, Value)> {
+    sqlx::query_as(
+        "select action, actor_user_id, target_id, data from app.audit_events \
+         where action in ('sales.note_deleted', 'sales.outcome_deleted') order by id",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_deleted_note_and_a_deleted_outcome_leave_their_words_in_the_audit_log(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = anita(&h, &w).await;
+    let id = note(&h, w.rep_a, p, "Wants a quote").await;
+    // A refused delete leaves nothing.
+    delete(&h, w.lead, &id).await;
+    assert!(traces(&h).await.is_empty());
+    let (st, b) = delete(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false, "remark": "No pickup" }),
+    )
+    .await;
+    let outcome = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let call: uuid::Uuid =
+        sqlx::query_scalar("select id from app.sales_calls where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let (st, b) = delete(&h, w.rep_a, &outcome).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+
+    let rows = traces(&h).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (_, actor, target, _) in &rows {
+        assert_eq!(*actor, Some(w.rep_a.as_uuid()));
+        assert_eq!(*target, Some(p.as_uuid()));
+    }
+    let (action, _, _, data) = &rows[0];
+    assert_eq!(action, "sales.note_deleted");
+    assert_eq!(data["entry_id"], json!(id));
+    assert_eq!(data["kind"], "note");
+    assert_eq!(data["text"], "Wants a quote");
+    assert_eq!(data["call_id"], Value::Null);
+    assert!(data["at"].is_string(), "{data}");
+    let (action, _, _, data) = &rows[1];
+    assert_eq!(action, "sales.outcome_deleted");
+    assert_eq!(data["entry_id"], json!(outcome));
+    assert_eq!(data["kind"], "call");
+    assert_eq!(data["text"], "No pickup");
+    assert_eq!(data["status"], "NR");
+    assert_eq!(data["call_id"], json!(call));
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn someone_elses_note_is_403_for_everyone_even_the_sales_lead(pool: PgPool) {
     let (h, w) = setup(pool).await;

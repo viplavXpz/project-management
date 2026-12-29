@@ -78,15 +78,16 @@ are planning figures, to be replaced by the measured ones in the S4 proof run.
 | Postgres data | 8 | grows with the studio's records; media itself lives in B2 |
 | Postgres WAL (`max_wal_size` 2 GB, plus archive backlog) | 3 | `tuning.conf`; archived to the backup bucket every 5 minutes |
 | Local database dumps (the three newest) | 3 | `backup.sh` |
-| Container logs (10 MB x 5 files x 9 containers) | 0.5 | `x-logging` in the compose file |
+| Container logs (10 MB x 5 files x 9 containers; the api 10 MB x 20) | 0.6 | `x-logging`, `x-logging-api` in the compose file |
+| Saved logs of replaced containers (`deploy/logs/`) | 0.5 | `release.sh`, `rollback.sh`: 14 days, at most 500 MB |
 | Worker scratch, two workers | 24 | `SCRATCH_MAX_BYTES` 12 GiB **each** (a worker's own jobs; the floor below counts both) |
-| **Planned total** | **56.5** | of 70.8 usable: 14.3 GiB spare |
+| **Planned total** | **57.1** | of 70.8 usable: 13.7 GiB spare |
 | Kept free for Postgres | 10 | `SCRATCH_MIN_FREE_BYTES` 10 GiB: a worker takes no job that would leave less free |
 
-Reading it: without media in flight about 32.5 GiB is used. The watchdog raises **Disk space is
+Reading it: without media in flight about 33.1 GiB is used. The watchdog raises **Disk space is
 low once more than 80 % of the disk is used**; as it counts the ext4 reserve as used, that is
 about 55.9 GiB of real use, so the alert also fires when both workers' scratch is nearly full
-(32.5 + 24). That is on purpose: it means the media queue is working at its limit. The workers
+(33.1 + 24). That is on purpose: it means the media queue is working at its limit. The workers
 stop taking jobs when less than 10 GiB is free (about 60.8 GiB used). The scratch one job needs
 is its original plus about 1 MB per second of film for the one 1080p copy, 64 MiB of stills and
 0.5 GiB of margin (a 2 GiB, 60 minute film: about 5.9 GiB); a 3D model needs four times its size
@@ -516,6 +517,37 @@ to 10 GB are only streamed and hashed, never copied). On the 80 GB server scratc
 disk, inside the budget in section 1. If the VPS ever has a second volume, mount it at
 `/mnt/scratch`, `chown 10001:10001 /mnt/scratch`, and set `XP_SCRATCH_HOST_PATH=/mnt/scratch` in
 `deploy/.env` (never the disk Postgres uses).
+
+### Logs from before a release
+
+A container's log is removed with the container, and a release replaces the containers. So
+`release.sh` and `rollback.sh` first save the log of `api`, `worker-video` and `worker-general`,
+each just before it is replaced, to `deploy/logs/<utc time>-<service>.log.gz` (owner-only files,
+not in git). A save that fails prints a warning and the release goes on.
+
+- **Kept:** 14 days from the save, at most 500 MB together (`XP_LOG_KEEP_DAYS`, `XP_LOG_KEEP_MB`
+  set in the shell that runs the script). The oldest go first; the newest file always stays. Old
+  files are removed when a release or rollback runs, not by a timer.
+- **Read old logs** (times are UTC; the lines are JSON after the service name and the time):
+
+  ```sh
+  ls /opt/xperienz/deploy/logs/
+  zcat /opt/xperienz/deploy/logs/*-api.log.gz | grep '"user_id":"<id>"'      # one person
+  zcat /opt/xperienz/deploy/logs/*-api.log.gz | grep '"person_id":"<id>"'    # one lead's history edits
+  xp logs api | grep '<id>'                                                 # since the last release
+  ```
+
+  A lead's id is also in the path of most of its requests (`/api/sales/people/<id>/...`). A
+  deleted note or outcome is in the audit log (`sales.note_deleted`, `sales.outcome_deleted`),
+  with its words.
+- **Size limits of a running container:** 200 MB for the api, 50 MB for each worker. Lines older
+  than that are rotated away before any save.
+- **Recreating a service by hand** (`xp up -d api` after an `.env` change, `restore.sh`) saves
+  nothing. Save first:
+
+  ```sh
+  mkdir -p deploy/logs && xp logs --no-color --timestamps api | gzip > "deploy/logs/$(date -u +%Y%m%dT%H%M%SZ)-api.log.gz"
+  ```
 
 ### What "zero-downtime-ish" means
 

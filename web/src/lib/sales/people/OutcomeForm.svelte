@@ -73,6 +73,8 @@
 		statusKeys,
 		statusNote,
 		bookedPick,
+		keepNoteDraft,
+		readNoteDraft,
 		extrasBook,
 		meetingBookedPick
 	} from './outcome';
@@ -197,6 +199,8 @@
 	let bookedEmail = $state<string | null>(null);
 	let later = $state(false);
 	let remark = $state('');
+	/** The note came back from the tab's storage and was never saved: the field says so. */
+	let restored = $state(false);
 	let callBackOpen = $state(false);
 	/** Do and Waiting for stay folded until "change" (29 Dec): the defaults fit most calls. */
 	let actionOpen = $state(false);
@@ -243,11 +247,14 @@
 		bookedAt = null;
 		bookedEmail = null;
 		later = false;
-		remark = '';
+		// "Change" has the entry's own note (filled below) and no draft.
+		const kept = untrack(() => (editing ? '' : readNoteDraft(personId)));
+		remark = kept;
+		restored = kept.trim() !== '';
 		callBackOpen = false;
 		callBackDay = '';
 		actionOpen = false;
-		noteOpened = false;
+		noteOpened = kept.trim() !== '';
 		error = '';
 		emailTyped = '';
 		emailRefused = false;
@@ -435,6 +442,7 @@
 		// The window was closed without booking: nothing is saved.
 		if (saveAfterBook && !bookOpen && !bookedAt) saveAfterBook = false;
 	});
+	const saveText = $derived(bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext }));
 	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(
 		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later || (input.keepNext ?? null) !== null
@@ -550,6 +558,11 @@
 		input.followUpTime = '';
 		later = c.later && chosen?.code === 'CB';
 	}
+	function keepNote() {
+		if (editing) return;
+		if (!remark.trim()) restored = false;
+		keepNoteDraft(person.id, remark);
+	}
 	function setDay(d: string) {
 		input.followUpOn = d;
 		later = false;
@@ -640,6 +653,7 @@
 								: 'Call saved'),
 					messages: PEOPLE_MESSAGES,
 					onOk: (d) => {
+						keepNoteDraft(id, '');
 						to = d?.next_person_id ? `/sales/people/${d.next_person_id}` : null;
 					}
 				}
@@ -654,11 +668,13 @@
 				? await mutator.run<PersonDetail>(() => sendJson(fetch, 'POST', `/api/sales/people/${id}/status`, plan.status), {
 						// When the lead is back on the list (round 3, sdr #5), from the saved lead.
 						done: (d) => closedNoMobileText(d) ?? backOnListText(d ?? {}, today),
-						messages: PEOPLE_MESSAGES
+						messages: PEOPLE_MESSAGES,
+						onOk: () => keepNoteDraft(id, '')
 					})
 				: plan.note
 					? await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${id}/notes`, { text: plan.note }), {
-							messages: PEOPLE_MESSAGES
+							messages: PEOPLE_MESSAGES,
+							onOk: () => keepNoteDraft(id, '')
 						})
 					: null;
 			ok = r === null || r.status === 'ok';
@@ -670,6 +686,7 @@
 		saving = false;
 		if (!ok) return;
 		justSaved = true;
+		if (person.id === id) restored = false;
 		// Only the outcome this form saved: a call to another lead still waiting stays waiting.
 		if (pending || wrapUp.pending?.personId === id) wrapUp.close();
 		if (after) return after();
@@ -804,6 +821,12 @@
 
 <OnboardFor bind:companyId={onboarding} ondone={() => (chosen = null)} />
 
+{#snippet noteUnsaved()}
+	{#if restored && !editing}
+		<span class="unsaved" role="status" data-testid="outcome-note-unsaved">Not saved yet: press {saveText}</span>
+	{/if}
+{/snippet}
+
 <section class="form" class:bare bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
 		<!-- `data-attempt`: the try this miss counts as ("" when none), for the tests (round 7, 1.9). -->
@@ -871,8 +894,9 @@
 			<!-- The note goes with a no-answer too: one card for the call (CRM feedback, 14 Dec). -->
 			<label class="remark"
 				>Note
-				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+				<textarea class="input" class:draft={restored && !editing} rows="2" bind:value={remark} oninput={keepNote} maxlength="4000" data-testid="wrapup-remark"></textarea>
 			</label>
+			{@render noteUnsaved()}
 		{:else}
 			<p class="ask" id="what-happened">What happened?</p>
 			<div class="statuses" role="group" aria-labelledby="what-happened" data-testid="status-picker">
@@ -990,8 +1014,9 @@
 			{#if editing?.kind !== 'status'}
 				<label class="remark" class:opened={noteOpened}
 					>Note
-					<textarea class="input" rows="2" bind:value={remark} onfocus={() => (noteOpened = true)} maxlength="4000" data-testid="wrapup-remark"></textarea>
+					<textarea class="input" class:draft={restored && !editing} rows="2" bind:value={remark} oninput={keepNote} onfocus={() => (noteOpened = true)} maxlength="4000" data-testid="wrapup-remark"></textarea>
 				</label>
+				{@render noteUnsaved()}
 			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
 				{#if showBrochure || extrasBook(chosen, bookedAt, person.meeting_id)}<span class="label">Also</span>{/if}
@@ -1023,7 +1048,7 @@
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
 		{#if nextLine}<KeepNextAction line={nextLine} bind:keep={input.keepNext} />{/if}
 		<div class="actions">
-			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} title="{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} (Ctrl+Enter)" data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
+			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} title="{saveText} (Ctrl+Enter)" data-testid="wrapup-save">{saveText} <kbd>Ctrl+Enter</kbd></button>
 			{#if bookFirst}
 				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
@@ -1349,6 +1374,14 @@
 	.remark textarea {
 		width: 100%;
 		resize: none;
+	}
+	/* As the lead's note box: a dashed warning edge round text that is not saved. */
+	.remark textarea.draft {
+		border: 1px dashed var(--warning);
+	}
+	.unsaved {
+		font: var(--t-label);
+		color: var(--warning);
 	}
 	.save {
 		flex: 1 1 auto;
