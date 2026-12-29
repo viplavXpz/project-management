@@ -17,7 +17,8 @@ use domain::sales::imports::{
     map_row, merge_company_fields, merge_fields, name_key, person_name_key, plan, remembered_plan,
 };
 use domain::sales::live::SalesTopic;
-use domain::sales::phone::{classify_phone, zone_for_country};
+use domain::sales::market::Market;
+use domain::sales::phone::{classify_phone, indian_unreachable, zone_for_country};
 use domain::sales::status::{Lane, StatusDef, StatusNames};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
@@ -42,6 +43,8 @@ pub struct RowOutcome {
     pub person_id: Option<Uuid>,
     pub reason: Option<String>,
     pub matches: Vec<Uuid>,
+    /// Indian landline or customer-care numbers of the row, not stored.
+    pub left_out: i32,
 }
 
 /// The counters of a batch.
@@ -85,6 +88,8 @@ pub struct Ctx<'a> {
     pub statuses: Vec<StatusDef>,
     /// The statuses by key, shown code and name (a status cell is read against them).
     pub names: StatusNames,
+    /// The list's market: how a number written without its `+` is read.
+    pub market: Market,
 }
 
 impl<'a> Ctx<'a> {
@@ -104,6 +109,9 @@ impl<'a> Ctx<'a> {
             actor: job.started_by_user(),
             statuses: people::statuses(conn).await?,
             names: people::status_names(conn).await?,
+            market: crate::sales::markets::list_market(conn, list_id)
+                .await?
+                .unwrap_or(Market::India),
         })
     }
 
@@ -402,7 +410,8 @@ pub async fn run_batch(
     let mut touched: Vec<(Uuid, bool)> = Vec::new();
     for (n, row) in &rows {
         let p = plan_with_memory(row, &index, &memory);
-        let outcome = apply_row(conn, &ctx, &mut index, &mut companies, *n, row, p).await?;
+        let mut outcome = apply_row(conn, &ctx, &mut index, &mut companies, *n, row, p).await?;
+        outcome.left_out = row.unreachable_numbers(ctx.market) as i32;
         if let Some(pid) = outcome.person_id {
             touched.push((pid, outcome.outcome == "created"));
             if let Some(owner) = index.person(pid).and_then(|e| e.owner_id) {
@@ -484,12 +493,13 @@ async fn save_outcomes(
                 .join(",")
         })
         .collect();
+    let left_out: Vec<i32> = outcomes.iter().map(|o| o.left_out).collect();
     sqlx::query(
         "update app.sales_import_rows r set outcome = t.outcome, person_id = t.person_id, \
-           reason = t.reason, \
+           reason = t.reason, left_out_numbers = t.left_out, \
            matches = coalesce(string_to_array(nullif(t.matches, ''), ',')::uuid[], '{}') \
-         from unnest($2::int[], $3::text[], $4::uuid[], $5::text[], $6::text[]) \
-              as t(n, outcome, person_id, reason, matches) \
+         from unnest($2::int[], $3::text[], $4::uuid[], $5::text[], $6::text[], $7::int[]) \
+              as t(n, outcome, person_id, reason, matches, left_out) \
          where r.job_id = $1 and r.n = t.n",
     )
     .bind(job)
@@ -498,6 +508,7 @@ async fn save_outcomes(
     .bind(&people)
     .bind(&reasons)
     .bind(&matches)
+    .bind(&left_out)
     .execute(conn)
     .await?;
     Ok(())
@@ -556,6 +567,7 @@ async fn apply_row(
                 person_id: None,
                 reason: Some(ReviewReason::CreateFailed.as_str().to_string()),
                 matches: vec![],
+                left_out: 0,
             })
         }
         Err(e) => Err(e),
@@ -579,6 +591,7 @@ pub async fn apply_plan(
             person_id: None,
             reason: Some(reason.as_str().to_string()),
             matches: vec![],
+            left_out: 0,
         }),
         Plan::Review(reason) => {
             let matches = index.review_matches(row);
@@ -588,6 +601,7 @@ pub async fn apply_plan(
                 person_id: None,
                 reason: Some(reason.as_str().to_string()),
                 matches,
+                left_out: 0,
             })
         }
         Plan::Create => {
@@ -598,6 +612,7 @@ pub async fn apply_plan(
                 person_id: Some(id),
                 reason: None,
                 matches: vec![],
+                left_out: 0,
             })
         }
         Plan::Merge { person, by } => {
@@ -608,6 +623,7 @@ pub async fn apply_plan(
                 person_id: Some(person),
                 reason: Some(merged_reason(by, filled.is_empty())),
                 matches: vec![],
+                left_out: 0,
             })
         }
     }
@@ -876,16 +892,17 @@ pub async fn create_person(
     // called (the owner, 23 Dec).
     let mut phones: Vec<String> = Vec::new();
     let main = row.main_phone().map(str::to_string);
+    let mut has_main = false;
     if let Some(m) = &main {
-        add_phone(conn, studio, id, m, true, None, true, false).await?;
+        has_main = add_phone(conn, ctx, id, m, true, None, true, false).await?;
         phones.push(m.clone());
     } else if let Some(raw) = &row.raw_phone {
-        add_phone(conn, studio, id, raw, true, Some(raw), false, false).await?;
+        has_main = add_phone(conn, ctx, id, raw, true, Some(raw), false, false).await?;
     }
     if let Some(corp) = &row.corporate_phone
         && row.phone.as_ref() != Some(corp)
+        && add_phone(conn, ctx, id, corp, false, None, true, true).await?
     {
-        add_phone(conn, studio, id, corp, false, None, true, true).await?;
         phones.push(corp.clone());
     }
 
@@ -937,33 +954,36 @@ pub async fn create_person(
         lead_category: row.lead_category.clone(),
         list_id: Some(ctx.list_id),
         phones,
-        has_main_phone: main.is_some() || row.raw_phone.is_some(),
+        has_main_phone: has_main,
         hand_edited: vec![],
         removed_phones: vec![],
     });
     Ok(id)
 }
 
-/// Store a number of a row, classified (migration 0137): a landline or the company's number is
-/// never main.
+/// Store a number of a row, classified (migration 0137): a number of no use (the company's) is
+/// never main. An Indian landline or customer-care number is not stored (29 Dec): `false`.
 #[allow(clippy::too_many_arguments)]
 async fn add_phone(
     conn: &mut PgConnection,
-    studio: StudioId,
+    ctx: &Ctx<'_>,
     person: Uuid,
     e164: &str,
     main: bool,
     raw: Option<&str>,
     valid: bool,
     corporate: bool,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
+    if indian_unreachable(e164, ctx.market).is_some() {
+        return Ok(false);
+    }
     let class = classify_phone(e164, valid, corporate);
     sqlx::query(
         "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid, created_at, \
            usable, kind) \
          values ($1, $2, $3, $4, $5, $6, clock_timestamp(), $7, $8)",
     )
-    .bind(studio.as_uuid())
+    .bind(ctx.job.studio_id)
     .bind(person)
     .bind(e164)
     .bind(main && (class.usable || !valid))
@@ -973,7 +993,7 @@ async fn add_phone(
     .bind(class.kind.as_str())
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 /// Says on a new lead that the file's status was not one of the studio's, and what it has now.
@@ -1214,8 +1234,8 @@ pub async fn merge_fill(
             corporate,
         } = w
         {
-            add_phone(conn, studio, person, e164, *main, None, true, *corporate).await?;
-            numbers_added = true;
+            numbers_added |=
+                add_phone(conn, ctx, person, e164, *main, None, true, *corporate).await?;
         }
     }
     timeline::add(
@@ -1496,8 +1516,8 @@ pub fn preview_lines(state: &PreviewState) -> Vec<String> {
 }
 
 /// The rows of an import by what happened to them: (outcome, reason, decided by a person,
-/// repeats someone earlier in the same file, count).
-pub type OutcomeGroup = (String, Option<String>, bool, bool, i64);
+/// repeats someone earlier in the same file, count, landline or customer-care numbers left out).
+pub type OutcomeGroup = (String, Option<String>, bool, bool, i64, i64);
 
 /// What happened to an import's rows, grouped for its summary.
 pub async fn outcome_groups(
@@ -1508,7 +1528,7 @@ pub async fn outcome_groups(
         "select r.outcome, r.reason, r.decision is not null as decided, \
            (r.outcome = 'merged' and exists (select 1 from app.sales_people_imports pi \
               where pi.job_id = r.job_id and pi.person_id = r.person_id and pi.created)) as in_file, \
-           count(*) \
+           count(*), coalesce(sum(r.left_out_numbers), 0)::bigint \
          from app.sales_import_rows r where r.job_id = $1 and r.outcome is not null \
          group by 1, 2, 3, 4 order by 1, 2",
     )
@@ -1600,6 +1620,13 @@ pub fn result_lines(groups: &[OutcomeGroup]) -> Vec<String> {
         out.push(format!(
             "Skipped, no mobile: {} (no number, or only landline, toll-free or company numbers).",
             rows(skipped_no_number)
+        ));
+    }
+    let left_out: i64 = groups.iter().map(|g| g.5).sum();
+    if left_out > 0 {
+        out.push(format!(
+            "{left_out} landline or customer-care {} left out.",
+            if left_out == 1 { "number" } else { "numbers" }
         ));
     }
     let empty = sum(&|g| g.0 == "skipped" && !g.2 && g.1.as_deref() == Some("empty"));

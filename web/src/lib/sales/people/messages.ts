@@ -10,6 +10,7 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	with_sales_team: 'This number or email is already with the sales team. Ask the sales manager.',
 	phone_not_valid: 'This does not look like a valid phone number. Check it, or press Add anyway.',
 	// The owner, 23 Dec: landlines, toll-free and company numbers are of no use to sales.
+	unreachable_number: 'This is a landline or customer-care number. Nobody can call it, so it is not saved. Add a mobile number.',
 	not_a_mobile: 'This is a landline, toll-free or office number, which we cannot use. Add the person’s mobile number.',
 	// sdr #41 (23 Dec): never read as Indian for an International lead.
 	country_code_needed: 'Type the number with its country code, like +44 7911 123456. This lead is International and its country is not known.',

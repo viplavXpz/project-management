@@ -26757,7 +26757,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long */
+            /** @description invalid_*, phone_not_valid, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27240,7 +27240,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country) */
+            /** @description invalid_phone, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27313,7 +27313,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country) */
+            /** @description invalid_phone, unreachable_number (into an Indian landline or customer-care number), not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;

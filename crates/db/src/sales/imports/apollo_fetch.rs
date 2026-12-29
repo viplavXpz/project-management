@@ -19,7 +19,8 @@ use domain::sales::imports::fetch::FoundNumber;
 use domain::sales::imports::fetch::{BATCH, MAX_PER_PRESS, NUMBER_WAIT_HOURS, STALE_AFTER_MINUTES};
 use domain::sales::imports::rows::clean_email;
 use domain::sales::live::SalesTopic;
-use domain::sales::phone::{classify_phone, parse_phone};
+use domain::sales::market::Market;
+use domain::sales::phone::{classify_phone, indian_unreachable, parse_phone};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -779,6 +780,10 @@ pub async fn apply_numbers(
             let Ok(phone) = parse_phone(&found.raw, w.country.as_deref()) else {
                 continue;
             };
+            // An Indian landline or customer-care number is not stored (29 Dec).
+            if indian_unreachable(&phone.e164, Market::India).is_some() {
+                continue;
+            }
             let class = classify_phone(&phone.e164, true, found.corporate);
             // An unreadable main number steps down for the first mobile.
             if class.usable {

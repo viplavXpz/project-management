@@ -151,3 +151,13 @@ test('from a lead page the page stays, and the toast opens the new lead', async 
 	await open.click();
 	await expect(page.getByRole('heading', { name: 'Kavya Rao', level: 1 })).toBeVisible();
 });
+
+test('a landline is refused in plain words and nothing is saved', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	const dialog = await openAddLead(page);
+	await dialog.getByTestId('new-name').fill('Landline Only');
+	await dialog.getByTestId('new-phone').fill('080 4123 4567');
+	await dialog.getByTestId('new-save').click();
+	await expect(dialog).toContainText('This is a landline or customer-care number.');
+	await expect(dialog).toBeVisible();
+});

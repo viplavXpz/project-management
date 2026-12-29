@@ -398,7 +398,7 @@ async fn create_with_a_bad_number_keeps_it_as_invalid_text(pool: PgPool) {
         w.rep_a,
         Method::POST,
         "/api/sales/people",
-        Some(json!({ "name": "Sana Iqbal", "phones": [{ "raw": "12345" }, { "raw": "   " }] })),
+        Some(json!({ "name": "Sana Iqbal", "phones": [{ "raw": "1234567" }, { "raw": "   " }] })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED, "{b}");
@@ -412,7 +412,7 @@ async fn create_with_a_bad_number_keeps_it_as_invalid_text(pool: PgPool) {
     .await;
     let phones = p["phones"].as_array().unwrap();
     assert_eq!(phones.len(), 1);
-    assert_eq!(phones[0]["e164"], "12345");
+    assert_eq!(phones[0]["e164"], "1234567");
     assert_eq!(phones[0]["valid"], false);
     // A name is needed; an email must look like one; too many numbers are refused.
     let many: Vec<Value> = (0..11)

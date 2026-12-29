@@ -183,6 +183,111 @@ pub fn classify_phone(e164: &str, valid: bool, corporate: bool) -> PhoneClass {
     }
 }
 
+/// Why an Indian number is one nobody can call (29 Dec 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnreachableReason {
+    Landline,
+    TollFree,
+    SharedCost,
+    Premium,
+    /// A company's one number for all its lines.
+    Uan,
+    /// A 3 to 5 digit service code (139).
+    ShortCode,
+    /// A landline written with an extension or extra digits, so it reads as no number.
+    BrokenLandline,
+}
+
+impl UnreachableReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UnreachableReason::Landline => "landline",
+            UnreachableReason::TollFree => "toll-free",
+            UnreachableReason::SharedCost => "shared-cost",
+            UnreachableReason::Premium => "premium",
+            UnreachableReason::Uan => "company line (UAN)",
+            UnreachableReason::ShortCode => "short service code",
+            UnreachableReason::BrokenLandline => "landline with extension or extra digits",
+        }
+    }
+}
+
+/// Whether `raw` is an Indian landline, customer-care or service number (the owner, 29 Dec):
+/// such a number is never stored. It looks at `+91` numbers, and at numbers written without a
+/// `+` for a lead of the India `market`. A company's mobile is not one, and neither is any
+/// number of another country. The phone plan decides, never the first digit (Bangalore is 080).
+pub fn indian_unreachable(
+    raw: &str,
+    market: crate::sales::market::Market,
+) -> Option<UnreachableReason> {
+    let (number, extension) = split_extension(raw.trim());
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    let plus = number.trim_start().starts_with('+');
+    // The number without India's code and the trunk 0, and whether either was written.
+    let (nsn, prefixed) = if plus || digits.starts_with("00") {
+        let rest = if plus { &digits[..] } else { &digits[2..] };
+        (rest.strip_prefix("91")?.trim_start_matches('0'), true)
+    } else {
+        if market != crate::sales::market::Market::India {
+            return None;
+        }
+        let local = digits.trim_start_matches('0');
+        match local.strip_prefix("91") {
+            // 91 written without its +: an Indian mobile starting 91 has 10 digits in all.
+            Some(rest) if local.len() >= 12 => (rest.trim_start_matches('0'), true),
+            _ => (local, local.len() != digits.len()),
+        }
+    };
+    if nsn.starts_with("1800") {
+        return Some(UnreachableReason::TollFree);
+    }
+    if nsn.starts_with("1860") {
+        return Some(UnreachableReason::SharedCost);
+    }
+    if nsn.starts_with("1900") {
+        return Some(UnreachableReason::Premium);
+    }
+    if (3..=5).contains(&nsn.len()) {
+        return Some(UnreachableReason::ShortCode);
+    }
+    if let Ok(n) = phonenumber::parse(None, format!("+91{nsn}"))
+        && phonenumber::is_valid(&n)
+    {
+        use phonenumber::Type;
+        return match n.number_type(&phonenumber::metadata::DATABASE) {
+            Type::FixedLine => Some(UnreachableReason::Landline),
+            Type::TollFree => Some(UnreachableReason::TollFree),
+            Type::SharedCost => Some(UnreachableReason::SharedCost),
+            Type::PremiumRate => Some(UnreachableReason::Premium),
+            Type::Uan => Some(UnreachableReason::Uan),
+            _ => None,
+        };
+    }
+    // Not a number at all. An STD code starting 1 to 5 with too many digits, or with an
+    // extension, is a landline; a badly written mobile (6 to 9) is left for a rep to correct.
+    let std_code = nsn.starts_with(['1', '2', '3', '4', '5']);
+    (prefixed && std_code && (nsn.len() > 10 || (extension && nsn.len() >= 6)))
+        .then_some(UnreachableReason::BrokenLandline)
+}
+
+/// `022 4001 2345 ext 12` -> the number, and that an extension (up to 6 digits) followed it.
+fn split_extension(raw: &str) -> (&str, bool) {
+    let lower = raw.to_ascii_lowercase();
+    let Some(at) = ["ext", "x", "#", ",", ";", "/"]
+        .iter()
+        .filter_map(|m| lower.find(m))
+        .min()
+    else {
+        return (raw, false);
+    };
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).count();
+    if digits(&raw[..at]) >= 6 && (1..=6).contains(&digits(&raw[at..])) {
+        (&raw[..at], true)
+    } else {
+        (raw, false)
+    }
+}
+
 /// A valid number in international form that a rep may call (not the company's).
 pub fn is_usable(e164: &str) -> bool {
     classify_phone(e164, true, false).usable
@@ -519,6 +624,51 @@ mod tests {
             }
         );
         assert!(is_usable("+919876501234"));
+    }
+
+    #[test]
+    fn indian_landlines_and_service_numbers_are_unreachable() {
+        use crate::sales::market::Market::{India, International};
+        use UnreachableReason::*;
+        for (raw, why) in [
+            ("+91 80 4123 4567", Landline),
+            ("080 4123 4567", Landline),
+            ("+91 (0)20 2553 1234", Landline),
+            ("80 4123 4567", Landline),
+            ("1800 123 4567", TollFree),
+            ("+91 1800 123 4567", TollFree),
+            ("1860 123 4567", SharedCost),
+            ("139", ShortCode),
+            ("+91 139", ShortCode),
+            ("022 4001 2345 ext 12", Landline),
+            ("+91 22 4001 2345 678", BrokenLandline),
+            ("022 4001 23 ext 4", BrokenLandline),
+        ] {
+            assert_eq!(indian_unreachable(raw, India), Some(why), "{raw}");
+        }
+        for raw in [
+            "98765 01234",
+            "+91 88765 01234",
+            "+919876501234",
+            "91 98765 01234",
+            "09876501234",
+            // A badly written mobile is left for a rep to correct.
+            "+91 98765 01234 5",
+            // Not Indian.
+            "+44 20 7946 0958",
+            "+44 7400 123456",
+            "+1 212 555 0100",
+            "not a number",
+            "",
+        ] {
+            assert_eq!(indian_unreachable(raw, India), None, "{raw}");
+        }
+        // Without a +, only an India-market lead's number is read as Indian.
+        assert_eq!(indian_unreachable("080 4123 4567", International), None);
+        assert_eq!(
+            indian_unreachable("+91 80 4123 4567", International),
+            Some(Landline)
+        );
     }
 
     #[test]
