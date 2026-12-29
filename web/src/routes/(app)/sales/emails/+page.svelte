@@ -2,7 +2,7 @@
 	// Every email the reps sent (29 Dec), newest first. Meeting reminders are not listed.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { formatInstant } from '$lib/format';
+	import { shortWhen } from '$lib/format';
 	import { daysLabel } from '$lib/sales/lead/numbers';
 	import { marketOptions } from '$lib/sales/market';
 	import { countLine, withFilters } from '$lib/sales/sent-emails';
@@ -35,27 +35,27 @@
 <PageHeader title="Sent emails" meta="Emails the reps sent to leads. Meeting reminders are not listed." />
 
 <div class="filters">
-	<Select
+	<div class="cell"><Select
 		value={param('rep_id') || 'all'}
 		options={[{ value: 'all', label: 'All reps' }, ...data.reps.map((r) => ({ value: r.user_id, label: r.name }))]}
 		label="Rep"
 		testid="sent-rep"
 		onValueChange={(v) => go({ rep_id: v === 'all' ? '' : v })}
-	/>
-	<DateRangePicker
+	/></div>
+	<div class="cell"><DateRangePicker
 		bind:value={range}
 		label="Days"
 		text={from && to ? daysLabel(from, to) : undefined}
 		onValueChange={(r) => r.start && r.end && go({ from: r.start, to: r.end })}
-	/>
-	<Select
+	/></div>
+	<div class="cell"><Select
 		value={param('market') || 'all'}
 		options={[{ value: 'all', label: 'All markets' }, ...marketOptions()]}
 		label="Market"
 		testid="sent-market"
 		onValueChange={(v) => go({ market: v === 'all' ? '' : v })}
-	/>
-	<Select
+	/></div>
+	<div class="cell"><Select
 		value={param('replied') || 'all'}
 		options={[
 			{ value: 'all', label: 'Replied or not' },
@@ -65,7 +65,7 @@
 		label="Replied"
 		testid="sent-replied"
 		onValueChange={(v) => go({ replied: v === 'all' ? '' : v })}
-	/>
+	/></div>
 	{#if filtered}
 		<button type="button" class="btn text" onclick={() => go({ rep_id: '', from: '', to: '', market: '', replied: '' })}>Clear filters</button>
 	{/if}
@@ -88,7 +88,7 @@
 					<th scope="col">Company</th>
 					<th scope="col">To</th>
 					<th scope="col">Subject</th>
-					<th scope="col">Attachment</th>
+					<th scope="col" title="Had an attachment">File</th>
 					<th scope="col">From</th>
 					<th scope="col">Replied</th>
 				</tr>
@@ -96,7 +96,7 @@
 			<tbody>
 				{#each sent.items as m (m.id)}
 					<tr>
-						<td class="num">{formatInstant(m.at)}</td>
+						<td class="num">{shortWhen(m.at)}</td>
 						<td title={m.rep_name}>{m.rep_name}</td>
 						<td title={m.person_name}><a href="/sales/people/{m.person_id}">{m.person_name}</a></td>
 						<td title={m.company_name}>{m.company_name ?? ''}</td>
@@ -126,6 +126,15 @@
 		gap: var(--space-2);
 		margin-bottom: var(--space-3);
 	}
+	.cell {
+		flex: 0 1 11rem;
+		min-width: 0;
+	}
+	@media (max-width: 767px) {
+		.cell {
+			flex: 1 1 100%;
+		}
+	}
 	.count {
 		margin: 0 0 var(--space-2);
 		font: var(--t-label);
@@ -142,7 +151,7 @@
 	}
 	th,
 	td {
-		padding: var(--space-2);
+		padding: var(--space-2) 6px;
 		border-bottom: 1px solid var(--border);
 		text-align: left;
 		white-space: nowrap;
@@ -151,7 +160,7 @@
 		color: var(--text-2);
 	}
 	td {
-		max-width: 9rem;
+		max-width: 7rem;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		color: var(--text-strong);
@@ -160,7 +169,7 @@
 		max-width: none;
 	}
 	td.subject {
-		max-width: 16rem;
+		max-width: 12rem;
 	}
 	td a {
 		color: inherit;

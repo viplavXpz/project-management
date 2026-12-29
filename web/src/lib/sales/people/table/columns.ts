@@ -335,7 +335,7 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			text: (r) => dayOfInstant(r.last_email_at, ctx.today()),
 			hint: (r) => (r.last_email_at ? [r.last_email_from, r.last_email_subject || '(no subject)'].filter(Boolean).join(': ') : undefined)
 		}),
-		base({ id: 'emails_sent', label: 'Emails sent', kind: 'number', width: 130, minWidth: 90, align: 'end', text: (r) => String(r.emails_sent ?? 0) })
+		base({ id: 'emails_sent', label: 'Emails sent', kind: 'number', width: 150, minWidth: 140, align: 'end', text: (r) => String(r.emails_sent ?? 0) })
 	];
 
 	if (ctx.canSeeAll) {
