@@ -100,6 +100,8 @@ test('the company page has no Name field, renames from its menu, and "Add websit
 	expect(title).not.toBe('');
 	await expect(page.getByText('Name', { exact: true })).toHaveCount(0);
 	await expect(page.getByLabel('Company name')).toHaveCount(0);
+	// The details are folded to one line: open them.
+	await page.getByTestId('company-details-toggle').click();
 	const add = page.getByRole('button', { name: /Add website|change Website/ }).first();
 	await expect(add).toBeVisible();
 	if ((await add.innerText()).trim() === 'Add website') {

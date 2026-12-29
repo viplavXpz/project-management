@@ -166,9 +166,6 @@
 {/if}
 
 <style>
-	.lists {
-		margin-top: var(--space-6);
-	}
 	h2 {
 		margin: 0 0 var(--space-1);
 	}

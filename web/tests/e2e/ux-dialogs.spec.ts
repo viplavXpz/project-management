@@ -1175,6 +1175,7 @@ export const DIALOGS: DialogRow[] = [
 			// The lead page's Edit dialog has plain fields now (UI audit, 23 Dec): the company page's
 			// details still open their sheet on a phone.
 			await go(c.page, `/companies/${c.world.detail.sales_company}`);
+			await c.page.getByTestId('company-details-toggle').click();
 			return press(c.page.getByTestId('company-phone').getByRole('button').first());
 		},
 		dialog: dialogNamed('Company phone'),
