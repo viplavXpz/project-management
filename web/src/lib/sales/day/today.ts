@@ -137,16 +137,13 @@ export function isShort(today: { short?: boolean | null; target: number }): bool
 	return today.short === true;
 }
 
-/** "N leads ready": the people listed who can be called now (round 7, 2.6), one rule with "Next
- *  up" and "Open first lead": a row worked for now or held back (calling hours, a call-back not yet
- *  come up) is not ready. Rows beyond the ones listed (a section's `total`) count as ready. */
-export function readyCount(today: Listed, at: At = atNow()): number {
-	let n = 0;
-	for (const s of today.sections) n += s.total - s.items.filter((i) => !ready(i, at)).length;
-	return Math.max(0, n);
+/** How many are in the queue: everyone still listed, with the rows beyond the ones shown (a
+ *  section's `total`). */
+export function queueCount(today: Listed): number {
+	return today.sections.reduce((n, s) => n + s.total, 0);
 }
 
-/** A row "Start calling", "Next up" and "N leads ready" count: not done here, not worked for now
+/** A row "Start calling" and "Next up" take: not done here, not worked for now
  *  (the server's word), not held back. */
 export function ready(row: RowAction & { worked?: boolean | null; done?: boolean }, at: At): boolean {
 	return !row.done && !row.worked && !isHeld(row, at);
@@ -192,9 +189,11 @@ export function toCallLine(waiting: number): string {
 	return `${waiting} to call today`;
 }
 
-/** "14 leads ready": who is listed now, said apart from the day's goal (review 8.5). */
-export function readyLine(waiting: number): string {
-	return `${waiting} ${waiting === 1 ? 'lead' : 'leads'} ready`;
+/** "4 due now · 8 in the queue" (29 Dec): `due` is the sidebar's own "N due" count, left out where
+ *  it is not known or not this day's; `queued` is who is listed, said apart from the day's goal. */
+export function queueLine(due: number | null | undefined, queued: number): string {
+	const line = `${queued} in the queue`;
+	return due == null ? line : `${due} due now · ${line}`;
 }
 
 /** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */

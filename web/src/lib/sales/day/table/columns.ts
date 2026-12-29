@@ -30,9 +30,11 @@ export function whyNow(reason: string): string {
  *  "Today · Email · waiting for a reply to my email". A reply says only itself; a new lead says
  *  nothing more than its status does ("New lead"), so only who the rep covers for or when it may
  *  be called is left. A done row says what it was set to ("Called 14:10"). */
-export function reasonLine(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'waiting_for' | 'replied_on'> & { done?: boolean }): string {
+export function reasonLine(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'waiting_for' | 'replied_on'> & { done?: boolean; section?: { key: string } }): string {
 	if (r.done) return r.reason;
-	const said = whyNow(r.reason);
+	let said = whyNow(r.reason);
+	// Under Priority the group already says "today" (29 Dec).
+	if (r.section?.key === 'due') said = said.split(' · ').filter((p) => p !== 'Today').join(' · ');
 	const parts = [said === 'New lead' ? '' : said.replace(/^New lead · /, '')];
 	if (!r.replied_on) {
 		if (r.follow_up_action === 'email') parts.push('Email');

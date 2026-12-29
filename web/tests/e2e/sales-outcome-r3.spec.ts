@@ -367,6 +367,12 @@ test("Today at 1366: the reason under a name wraps to a second line before it is
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: istDay(0) } });
 	expect(set.ok(), await set.text()).toBeTruthy();
+	// "Today" alone is not said under Priority (29 Dec): the lead waits for something.
+	const detail = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { updated_at: string };
+	const patched = await page.request.patch(`/api/sales/people/${p.id}`, {
+		data: { updated_at: detail.updated_at, follow_up_on: istDay(0), waiting_for: 'A reply to my email' }
+	});
+	expect(patched.ok(), await patched.text()).toBeTruthy();
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await page.goto('/sales/today');
 	await hydrated(page);

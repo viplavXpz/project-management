@@ -1,20 +1,22 @@
 <script lang="ts">
-	/** The line under Today's title (review 8.5): "14 leads ready", then the day's goal apart from
+	/** The line under Today's title (review 8.5): "4 due now · 8 in the queue", then the day's goal apart from
 	 *  it, "Goal: 50 calls · 18 called", with the calls meter (the one My numbers and the team
 	 *  board draw, round 5 ui M9); "+6 new leads added" when Today was topped up; and the banner
 	 *  when the sales lead is looking at a rep's day. `called` is the calls made, the number the
 	 *  board and My numbers count against the same target; the different people called are said
 	 *  apart, in words only, when they differ (round 6, 2.2). */
 	import Meter from '$lib/ui/Meter.svelte';
-	import { addedLine, goalLine, peopleCalledLine, readyLine, viewingLine } from './today';
+	import { addedLine, goalLine, peopleCalledLine, queueLine, viewingLine } from './today';
 
-	let { called, people = null, target, waiting = null, viewing = null, added = 0, noneLeft = null }: {
+	let { called, people = null, target, waiting = null, due = null, viewing = null, added = 0, noneLeft = null }: {
 		/** Calls made today (counted, D11). */
 		called: number;
 		/** Different people called today. */
 		people?: number | null;
 		target: number;
 		waiting?: number | null;
+		/** Follow-ups due now, as the sidebar counts them. */
+		due?: number | null;
 		viewing?: string | null;
 		/** People listed since the page last read Today (a top-up, a hand-over). */
 		added?: number;
@@ -24,7 +26,7 @@
 </script>
 
 <span class="line">
-	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{readyLine(waiting)}</span>{/if}
+	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{queueLine(due, waiting)}</span>{/if}
 	<span class="goal">
 		<span class="words" data-testid="today-progress">{goalLine(called, target)}</span>
 		<span class="bar"
@@ -88,7 +90,7 @@
 		color: var(--text-strong);
 		font: var(--t-strong);
 	}
-	/* On a phone "14 leads ready" has its own row: with the goal line and the bar it ran 6 px past the page. */
+	/* On a phone the count has its own row: with the goal line and the bar it ran 6 px past the page. */
 	@media (max-width: 767px) {
 		.line {
 			flex-direction: column;

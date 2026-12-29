@@ -259,7 +259,7 @@
 	// its reason says from when. Today is read again when the first one wakes up (the page).
 	const held = (r: TodayRow) => !r.done && isHeld(r, clock ?? atNow(repZone.today()));
 	// The lead "Start calling" opens: the first row not done, not worked for now and not held, one
-	// rule with "Open first lead" and "N leads ready" (screen review 07; round 7, 2.6).
+	// rule with "Open first lead" (screen review 07; round 7, 2.6).
 	const nextUp = $derived(
 		readonly ? null : (rows.items.find((r) => ready(r as TodayRow & { worked?: boolean | null }, clock ?? atNow(repZone.today())))?.id ?? null)
 	);

@@ -845,7 +845,7 @@ if (ok && plan.note) {
 						onclick={() => pick(d)}
 					>
 						{#if keys[i]}<kbd class="num" aria-hidden="true">{keys[i]}</kbd>{/if}
-						<span class="name" title={d.label}>{d.label}</span>
+						<span class="name" title={keys[i] ? `${d.label} (${keys[i]})` : d.label}>{d.label}</span>
 					</button>
 				{/each}
 			</div>
@@ -894,6 +894,7 @@ if (ok && plan.note) {
 										aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
 										data-testid="chip-{c.label}"
 										onclick={() => chip(c)}
+										title={i < 2 ? `${c.label} (${i === 0 ? 'L' : 'T'})` : undefined}
 									>
 										{c.label}
 										{#if i < 2}<kbd class="hint" aria-hidden="true">{i === 0 ? 'L' : 'T'}</kbd>{/if}
@@ -976,7 +977,7 @@ if (ok && plan.note) {
 	<div class="foot" use:footRoom>
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
 		<div class="actions">
-			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
+			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} title="{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} (Ctrl+Enter)" data-testid="wrapup-save">{bookFirst ? 'Save and book' : saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
 			{#if bookFirst}
 				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
@@ -1212,8 +1213,8 @@ if (ok && plan.note) {
 			margin-left: auto;
 		}
 	}
-	/* No keys on a touch screen or a phone's width (UI audit, 23 Dec). */
-	@media (hover: none), (max-width: 767px) {
+	/* Keys on wide screens only (29 Dec), none on a touch screen; the tooltips keep them. */
+	@media (hover: none), (max-width: 1439.98px) {
 		kbd.hint,
 		.save kbd,
 		.press,

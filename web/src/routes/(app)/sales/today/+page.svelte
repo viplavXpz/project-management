@@ -7,11 +7,12 @@
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
 	import { earliest, nextCrossing, watchClock } from '$lib/sales/day/clock';
-	import { atNow, callsMade, firstPerson, heldLine, isShort, newlyListed, nextWake, readyCount, shouldTopUp } from '$lib/sales/day/today';
+	import { atNow, callsMade, firstPerson, heldLine, isShort, newlyListed, nextWake, queueCount, shouldTopUp } from '$lib/sales/day/today';
 	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
+	import { counts } from '$lib/shell/counts.svelte';
 
 	let { data } = $props();
 
@@ -43,9 +44,10 @@
 	// Every row left is held: the header says until when, in place of "Open first lead".
 	const allHeld = $derived(!first && wake ? heldLine(wake, repZone.zone, new Date(at.now), true) : '');
 	const pending = $derived(wrapUp.pending);
-	// "N leads ready": the people listed who can be called now, not those worked for now or held
-	// back (round 7, 2.6: one rule with "Open first lead").
-	const waitingCount = $derived(readyCount(today, at));
+	// "4 due now · 8 in the queue" (29 Dec): "due" is the sidebar's own count, the viewer's, so it is
+	// left out of a look at a rep's day.
+	const waitingCount = $derived(queueCount(today));
+	const due = $derived(data.viewing ? null : (counts.value.today?.due ?? null));
 
 	const zone = $derived(repZone.zone);
 
@@ -84,7 +86,7 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 <PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
+	{#snippet meta()}<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} {due} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
 			<!-- In the calling queue, as "Open first lead" (round 4, ux #2: Save and next then went

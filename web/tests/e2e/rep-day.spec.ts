@@ -212,7 +212,7 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-	await expect(page.getByTestId('today-waiting')).toHaveText('8 leads ready');
+	await expect(page.getByTestId('today-waiting')).toHaveText('0 due now · 8 in the queue');
 	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
 	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^New leads 8$/);
 	await page.getByTestId('start-calling').click();
@@ -294,7 +294,7 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	// ---- Today has shrunk: four leads left, four called ----
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('today-waiting')).toHaveText('4 leads ready');
+	await expect(page.getByTestId('today-waiting')).toHaveText(/(^|· )4 in the queue$/);
 	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 4 called');
 	await expect(page.locator('[role="grid"] .section').first()).toHaveText(/^New leads 4$/);
 

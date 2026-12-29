@@ -266,6 +266,9 @@
 	/** "Call", or what Call does instead ("Call from my phone"; "Call with your phone" for a
 	 *  number the browser cannot call, one name with the panel under the header). */
 	const callWords = $derived(call && call.label !== 'Call' ? (ownPhone ? OWN_PHONE : call.label) : 'Call');
+	// The header's button says just "Call", so the header stays one row on a small laptop; "Call from
+	// my phone" is its name and tooltip (29 Dec). A number outside India keeps its own words.
+	const callShown = $derived(callWords === 'Call from my phone' ? 'Call' : callWords);
 	// The lead's hours for the calling-hours question: the server's zone and calls_from, read with
 	// the lead (noted when, so a page left open is read again before a call).
 	const hoursTarget = $derived<HoursTarget>({ id: person.id, name: person.name, zone: person.zone, calls_from: person.calls_from });
@@ -631,14 +634,14 @@
 						class:quiet={callTone(formOpen) === 'quiet' || writes}
 						aria-disabled={callReason ? 'true' : undefined}
 						aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
-						aria-keyshortcuts="Alt+C"
+						aria-keyshortcuts="Alt+C" aria-label={callShown === callWords ? undefined : callWords} title="{callWords} (Alt+C)"
 						onclick={pressCall}
 						data-testid="call-main"
 					>
-						<Icon path={PHONE} size={18} />{callWords} <kbd>{CALL_KEY_TEXT.call}</kbd>
+						<Icon path={PHONE} size={18} />{callShown} <kbd>{CALL_KEY_TEXT.call}</kbd>
 					</button>
 					{#if !formOpen}
-						<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
+						<button type="button" class="btn quiet" aria-keyshortcuts="Alt+O" title="Log outcome (Alt+O)" onclick={openOutcome} data-testid="log-outcome">
 							Log outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
 						</button>
 					{/if}
@@ -860,7 +863,7 @@
 	}
 	.who {
 		flex: 1 1 auto;
-		min-width: min(26rem, 100%);
+		min-width: min(16rem, 100%);
 	}
 	.side {
 		display: flex;
@@ -994,7 +997,8 @@
 		border: 1px solid currentColor;
 		border-radius: var(--radius-input, 4px);
 	}
-	@media (hover: none) {
+	/* The keys are drawn on wide screens only; each button's tooltip keeps them (29 Dec). */
+	@media (hover: none), (max-width: 1439.98px) {
 		kbd {
 			display: none;
 		}

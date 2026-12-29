@@ -9,7 +9,7 @@ import {
 	progressPercent,
 	queueSections,
 	ready,
-	readyCount,
+	queueCount,
 	firstPerson,
 	rowDate,
 	rowDetail,
@@ -155,7 +155,7 @@ describe('the next lead after a hand-logged outcome', () => {
 	});
 });
 
-describe('one rule for "Next up", "Open first lead" and "N leads ready" (round 7, 2.6)', () => {
+describe('one rule for "Next up", "Open first lead" (round 7, 2.6)', () => {
 	const at = { day: '2026-12-27', now: Date.parse('2026-12-27T06:00:00Z') };
 	// Held back until 09:00 on the lead's clock (an hour from now).
 	const held = { person_id: 'h', worked: false, calls_from: '2026-12-27T07:00:00Z' };
@@ -167,12 +167,10 @@ describe('one rule for "Next up", "Open first lead" and "N leads ready" (round 7
 		expect(ready(held, at)).toBe(false);
 		expect(ready({ ...open, done: true }, at)).toBe(false);
 	});
-	it('counts as ready only the rows "Open first lead" would open, and the ones beyond the list', () => {
+	it('counts everyone listed in the queue, and the ones beyond the list; "Open first lead" opens a ready one', () => {
 		const today = { target: 50, sections: [{ total: 3, items: [worked, held, open] }, { total: 120, items: [{ person_id: 'f0' }] }] };
-		// 3 listed less the worked and the held one, plus all 120 new leads.
-		expect(readyCount(today, at)).toBe(121);
+		expect(queueCount(today)).toBe(123);
 		expect(firstPerson(today, at)).toBe('o');
-		expect(readyCount({ target: 50, sections: [{ total: 2, items: [worked, held] }] }, at)).toBe(0);
 		expect(firstPerson({ target: 50, sections: [{ total: 2, items: [worked, held] }] }, at)).toBeNull();
 	});
 });
