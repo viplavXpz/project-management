@@ -20,6 +20,8 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { MORE } from '$lib/ui/icons';
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
@@ -39,6 +41,10 @@
 
 	let list = $state<MeetingList | null>(null);
 	let moving = $state<string | null>(null);
+	/** Who was invited and the reminders, behind "Details" (29 Dec): the meeting is one line. */
+	let open = $state(false);
+	/** Move, Edit guests and Cancel meeting, behind the "…" beside the line. */
+	let acting = $state(false);
 	let date = $state('');
 	let time = $state('');
 	let message = $state('');
@@ -145,10 +151,16 @@
 		{#each booked as m (m.id ?? m.at)}
 			{@const at = new Date(m.at)}
 			<div class="meeting">
-				<p>
-					Meeting {day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}{' '}({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes}{' · '}{m.minutes} min{/if}{#if m.remarks}{' · '}{m.remarks}{/if}
+				<p class="when">
+					{day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}{' '}({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes}{' · '}{m.minutes} min{/if}{#if m.remarks}{' · '}{m.remarks}{/if}
 					{#if m.meetUrl}· <a href={m.meetUrl} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
 				</p>
+				{#if m.id}
+					<button type="button" class="btn text small" aria-expanded={open} onclick={() => (open = !open)} data-testid="meeting-details">Details</button>
+				{/if}
+				{#if m.id && m.mine && !m.unconfirmed && moving !== m.id}
+					<button type="button" class="btn quiet icon" aria-label="Meeting options" title="Move, edit guests or cancel" aria-expanded={acting} onclick={() => (acting = !acting)} data-testid="meeting-options"><Icon path={MORE} /></button>
+				{/if}
 				{#if m.unconfirmed}
 					<p class="unconfirmed" role="status" data-testid="meeting-not-confirmed">{NOT_CONFIRMED}</p>
 				{/if}
@@ -169,7 +181,7 @@
 							<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Move</button>
 							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>
 						</form>
-					{:else}
+					{:else if acting}
 						<div class="acts" data-testid="meeting-acts">
 							<button type="button" class="btn quiet" onclick={() => startMove(id, m.at)} data-testid="meeting-move">Move</button>
 							<button type="button" class="btn quiet" onclick={() => editGuests(id, m.guests)} data-testid="meeting-edit-guests">Edit guests</button>
@@ -178,13 +190,13 @@
 					{/if}
 				{/if}
 				{#if m.guests?.length}
-					<p class="guests" data-testid="meeting-guests-line">
+					<p class="guests" hidden={!open} data-testid="meeting-guests-line">
 						Invited: {m.guests.map((g) => guestText(g, m.mine)).join(' · ')}
 					</p>
 				{/if}
 				{#if m.id && m.reminders?.length}
 					{@const id = m.id}
-					<ul class="reminders" aria-label="Reminders to the lead" data-testid="meeting-reminders">
+					<ul class="reminders" hidden={!open} aria-label="Reminders to the lead" data-testid="meeting-reminders">
 						{#each m.reminders as r (r.id)}
 							<li>
 								<span>Reminder by {channelWord(r.channel)}: {day(new Date(r.at))}, {clockIn(new Date(r.at), zone)}</span>
@@ -197,7 +209,7 @@
 				{/if}
 			</div>
 		{/each}
-		{#if booked.some((m) => m.id)}<p class="note">Check your calendar if this was changed there.</p>{/if}
+		{#if booked.some((m) => m.id)}<p class="note" hidden={!open}>Check your calendar if this was changed there.</p>{/if}
 		<FormMessage {message} />
 	</section>
 {/if}
@@ -220,6 +232,12 @@
 	.meeting p,
 	.note {
 		margin: 0;
+	}
+	.when {
+		min-width: 0;
+	}
+	[hidden] {
+		display: none !important;
 	}
 	.unconfirmed {
 		flex: 1 1 100%;

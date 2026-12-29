@@ -146,6 +146,7 @@ test('Escape is ignored while the outcome is unsaved, and a call to someone else
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	// Another person's call cannot start until this one is saved. The rep moves on in the app (a
 	// colleague at the same company); Today says the outcome is waiting.
+	await page.getByTestId('brief-company-fold').click();
 	await page.getByTestId('colleague-row').getByRole('link', { name: second.name, exact: true }).click();
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');

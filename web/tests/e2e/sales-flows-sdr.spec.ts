@@ -302,6 +302,7 @@ test('Book a meeting at an odd hour (Book anyway), move it, and cancel it', asyn
 	await hydrated(page);
 	const line = page.getByTestId('meeting-line');
 	await expect(line).toBeVisible();
+	await line.getByTestId('meeting-options').click();
 	await line.getByTestId('meeting-move').click();
 	await pickOption(page.getByTestId('meeting-move-time'), '06:00');
 	await line.getByRole('button', { name: 'Move', exact: true }).click();

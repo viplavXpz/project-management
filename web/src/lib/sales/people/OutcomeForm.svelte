@@ -80,6 +80,7 @@
 	import KeepNextAction from './KeepNextAction.svelte';
 	import { nextActionLine, withKeep, type BeforeNext } from './next-action-line';
 	import NextActionFields from './NextActionFields.svelte';
+	import { ACTION_LABEL } from './next-action';
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
@@ -197,6 +198,11 @@
 	let later = $state(false);
 	let remark = $state('');
 	let callBackOpen = $state(false);
+	/** Do and Waiting for stay folded until "change" (29 Dec): the defaults fit most calls. */
+	let actionOpen = $state(false);
+	/** On a small laptop the note is one line until it is first used; it never folds back under the
+	 *  pointer. */
+	let noteOpened = $state(false);
 	let callBackDay = $state('');
 	let error = $state('');
 	/** The client's email typed into the form's email box (Mail brochure, Meeting scheduled). */
@@ -240,6 +246,8 @@
 		remark = '';
 		callBackOpen = false;
 		callBackDay = '';
+		actionOpen = false;
+		noteOpened = false;
 		error = '';
 		emailTyped = '';
 		emailRefused = false;
@@ -774,6 +782,7 @@ if (ok && plan.note) {
 		onclose?.();
 	}
 
+	const showBrochure = $derived(!!onemailbrochure && (brochure.ready || !!brochure.href));
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
 
 	/** In a phone's sheet the foot sticks to the sheet's bottom: a field or button scrolled to stops
@@ -816,22 +825,22 @@ if (ok && plan.note) {
 				Log an outcome
 			{/if}
 		</h2>
-		{#if !pending && onclose && !bare}
-			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={closeAsked} data-testid="outcome-close"><Icon path={CLOSE} /></button>
-		{/if}
-	</div>
-
-	<div class="middle">
 		{#if dialled && !editing}
 			<div class="dialled" data-testid="dialled">
 				<!-- Grouped to read (round 3, ui #72); Copy copies the number as dialled. -->
 				<span class="number" data-testid="dialled-number">{groupNumber(dialled)}</span>
 				<button type="button" class="btn quiet small" onclick={copyNumber} data-testid="dialled-copy">Copy</button>
 			</div>
-			{#if undecided}<p class="line" role="status">Dial it on your phone. When the call ends, say how it went.</p>{/if}
-			{:else if undecided && !editing}
-			<p class="line" role="status">When the call ends, say how it went.</p>
-			{/if}
+		{/if}
+		{#if !pending && onclose && !bare}
+			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={closeAsked} data-testid="outcome-close"><Icon path={CLOSE} /></button>
+		{/if}
+	</div>
+
+	<div class="middle">
+		{#if undecided && !editing}
+			<p class="line" role="status">{dialled ? 'Dial it on your phone. ' : ''}When the call ends, say how it went.</p>
+		{/if}
 		{#if (pending || editing) && kind === 'either'}
 			<div class="toggle" role="group" aria-label="How did the call end?">
 				<button type="button" class="btn quiet choice" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
@@ -868,10 +877,7 @@ if (ok && plan.note) {
 				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
 			</label>
 		{:else}
-			<div class="askrow">
-				<p class="ask" id="what-happened">What happened?</p>
-				<span class="press">Press 1 to {Math.max(keys.length, 1)}</span>
-			</div>
+			<p class="ask" id="what-happened">What happened?</p>
 			<div class="statuses" role="group" aria-labelledby="what-happened" data-testid="status-picker">
 				{#each quick as d, i (d.code)}
 					<button
@@ -901,7 +907,8 @@ if (ok && plan.note) {
 			{/if}
 			<!-- A meeting status says what it still needs once, beside Save (UI round 2, no. 7: "Pick the
 			     meeting day below." and "Pick the day and time of the meeting." both showed). -->
-			{#if chosen && chosen.lane !== 'meeting' && statusNote(chosen)}
+			<!-- Only a close says more than the words beside Save: a day to pick is said there, once. -->
+			{#if chosen && chosen.lane === 'closed' && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
 			{#if email.ask}
@@ -928,17 +935,29 @@ if (ok && plan.note) {
 										{#if i < 2}<kbd class="hint" aria-hidden="true">{i === 0 ? 'L' : 'T'}</kbd>{/if}
 									</button>
 								{/each}
-								<DatePicker value={input.followUpOn} onValueChange={setDay} label="Next action day" min={today} {today} placeholder="Pick a date" />
-								{#if !laterNow}
-									<div class="time">
-										<Select bind:value={input.followUpTime} label="Next action time" placeholder="Any time" options={times} testid="follow-up-time" />
+								<!-- The date and the time on one row. -->
+								<div class="when">
+									<div class="day">
+										<DatePicker value={input.followUpOn} onValueChange={setDay} label="Next action day" min={today} {today} placeholder="Pick a date" />
 									</div>
-								{/if}
+									{#if !laterNow}
+										<div class="time">
+											<Select bind:value={input.followUpTime} label="Next action time" placeholder="Any time" options={times} testid="follow-up-time" />
+										</div>
+									{/if}
+								</div>
 							</div>
 						</div>
 						<!-- Each label on top, as Next action and Note (round 5, 8.6: Do and Waiting for had theirs at
 						     the side, and WhatsApp wrapped alone). -->
-						<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+						{#if actionOpen}
+							<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+						{:else}
+							<p class="folded">
+								{ACTION_LABEL[input.action ?? 'call']} · waiting for {input.waitingFor || 'nothing'} ·
+								<button type="button" class="change" aria-label="Change what to do and what it waits for" onclick={() => (actionOpen = true)} data-testid="next-action-change">change</button>
+							</p>
+						{/if}
 					{/if}
 					{#if chosen.lane === 'meeting'}
 						<div class="row">
@@ -972,15 +991,16 @@ if (ok && plan.note) {
 			{/if}
 
 			{#if editing?.kind !== 'status'}
-				<label class="remark"
+				<label class="remark" class:opened={noteOpened}
 					>Note
-					<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+					<textarea class="input" rows="2" bind:value={remark} onfocus={() => (noteOpened = true)} maxlength="4000" data-testid="wrapup-remark"></textarea>
 				</label>
 			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
-				<span class="label">Also</span>
-				{#if onemailbrochure}
-					<!-- Greyed with the reason until the Brochure template has its PDF (review, 17 Dec). -->
+				{#if showBrochure || extrasBook(chosen, bookedAt, person.meeting_id)}<span class="label">Also</span>{/if}
+				{#if showBrochure}
+					<!-- Greyed with the reason until the Brochure template has its PDF (review, 17 Dec);
+					     hidden from those who cannot add it (29 Dec). -->
 					<button
 						type="button"
 						class="btn quiet"
@@ -1095,6 +1115,7 @@ if (ok && plan.note) {
 	.top {
 		flex: none;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-2);
@@ -1129,16 +1150,6 @@ if (ok && plan.note) {
 	.line,
 	.ask {
 		margin: 0;
-		color: var(--text-2);
-	}
-	.askrow {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--space-2);
-	}
-	.press {
-		font: var(--t-label);
 		color: var(--text-2);
 	}
 	.consequence {
@@ -1193,10 +1204,13 @@ if (ok && plan.note) {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-2);
+	}
+	.top h2 {
+		margin-right: auto;
 	}
 	.dialled .number {
-		font: var(--t-title);
+		font: var(--t-strong);
 		color: var(--text-strong);
 		font-variant-numeric: tabular-nums;
 		user-select: all;
@@ -1246,7 +1260,6 @@ if (ok && plan.note) {
 	@media (hover: none), (max-width: 1439.98px) {
 		kbd.hint,
 		.save kbd,
-		.press,
 		.status kbd.num {
 			display: none;
 		}
@@ -1267,6 +1280,48 @@ if (ok && plan.note) {
 	}
 	.time {
 		min-width: 9rem;
+	}
+	.when {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.when .day {
+		width: 11rem;
+		max-width: 100%;
+	}
+	.folded {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text);
+	}
+	.change {
+		min-height: 24px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--text-strong);
+		font: inherit;
+		font-weight: 600;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	/* A small laptop: the note is one line until used, and a short window packs the card closer. */
+	@media (min-width: 768px) and (max-width: 1399.98px) {
+		.remark:not(.opened) textarea {
+			height: var(--hit);
+		}
+	}
+	@media (min-width: 768px) and (max-height: 800px) {
+		.middle {
+			gap: var(--space-2);
+			padding-block: var(--space-2);
+		}
+		.foot {
+			padding-block: var(--space-2);
+		}
 	}
 	/* The kit's date width (`Field width="date"`). */
 	.date {

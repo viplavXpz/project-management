@@ -1042,6 +1042,10 @@ export const DIALOGS: DialogRow[] = [
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
+			// Under 1366 px the person is folded to one line; open it first.
+			const fold = c.page.getByTestId('brief-person-fold');
+			await c.page.getByTestId('brief-person').waitFor();
+			if ((await fold.count()) && (await fold.getAttribute('aria-expanded')) === 'false') await fold.click();
 			return press(c.page.getByTestId('person-edit'));
 		},
 		dialog: dialogNamed(/^Edit /),
