@@ -1380,6 +1380,45 @@ async fn a_wait_ending_with_only_office_lines_closes_and_a_mobile_reopens(pool: 
     );
 }
 
+/// Apollo sends only a landline, which is not stored (29 Dec): the lead waits out the day and
+/// then closes as NNF, as before. A lead Apollo sent nothing for stays open.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wait_ending_with_only_a_landline_closes_though_nothing_is_stored(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let url = ap0_waiting(&l, &f, import).await;
+    let landline = json!({"people": [{"id": "person-ap0", "phone_numbers": [
+        {"sanitized_number": "+918041234567", "type_cd": "work_direct"}
+    ]}]});
+    assert_eq!(deliver(&l, &url, &landline).await, StatusCode::OK);
+    let ap0 = pid(&l, "ap0").await;
+    let open = ("FU".into(), "working".into(), None);
+    assert_eq!(status_of(&l, ap0).await, open, "not closed while it waits");
+    assert_eq!(phones_of(&l, "ap0").await, vec![]);
+    // ap4 has no number either, and Apollo sends none for it.
+    let ap4 = pid(&l, "ap4").await;
+    let before = status_of(&l, ap4).await;
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::hours(24) + chrono::Duration::minutes(1));
+    api::sales_jobs::ensure_periodic(
+        &l.h.state,
+        &api::sales_jobs::apollo::periodic(),
+        l.h.clock.now(),
+    )
+    .await
+    .unwrap();
+    l.run_jobs().await;
+    assert_eq!(
+        status_of(&l, ap0).await,
+        (
+            "NNF".into(),
+            "closed".into(),
+            Some("No mobile number to call".into())
+        )
+    );
+    assert_eq!(status_of(&l, ap4).await, before);
+}
+
 /// Round 5, 5.4: when Apollo's only address for a bounced lead is the one that bounced, the
 /// lead remembers it ("Apollo only has the address that bounced" on its history), and later
 /// presses (and the cost line) leave it out until its email changes.
