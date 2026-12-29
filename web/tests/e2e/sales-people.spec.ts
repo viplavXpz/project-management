@@ -54,7 +54,9 @@ test('Leads (was People) is a table with a title and a count, the search and its
 	await expect(page.getByRole('heading', { name: 'Leads', level: 1 })).toBeVisible();
 	await expect(tableRows(page)).toHaveCount(8);
 	// The heading row: a rep has no Owner column (the lead's has one).
-	for (const col of ['name', 'company', 'job_title', 'status', 'follow_up', 'last_note']) await expect(head(page, col)).toBeVisible();
+	for (const col of ['name', 'company', 'status', 'follow_up', 'last_note']) await expect(head(page, col)).toBeVisible();
+	// Job title is not a default column for a rep either (29 Dec).
+	await expect(head(page, 'job_title')).toHaveCount(0);
 	await expect(head(page, 'owner')).toHaveCount(0);
 	// The count sits beside the title; a search changes it to "1 of 8 leads".
 	await expect(page.getByTestId('page-meta')).toContainText('8 leads');

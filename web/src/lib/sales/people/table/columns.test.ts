@@ -68,8 +68,10 @@ describe('peopleColumns', () => {
 		// Still one of the columns to switch on.
 		expect(cols.some((c) => c.id === 'job_title' && !c.filterOnly)).toBe(true);
 	});
-	it("a rep's default view keeps Job title (B21 is the manager's table only)", () => {
-		expect(peopleColumns(ctx()).filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'job_title', 'status', 'follow_up', 'last_note']);
+	it("a rep's default view has no Job title either (29 Dec); it can be switched on", () => {
+		const cols = peopleColumns(ctx());
+		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'status', 'follow_up', 'last_note']);
+		expect(cols.some((c) => c.id === 'job_title' && !c.filterOnly)).toBe(true);
 	});
 	it('Name is always shown and first', () => {
 		const cols = peopleColumns(ctx());
@@ -221,6 +223,13 @@ describe('words', () => {
 		expect(followUpText({ follow_up_on: '2026-12-14', follow_up_time: null }, '2026-12-13')).toBe('Mon 14 Dec');
 		expect(followUpText({ follow_up_on: '2026-12-14', follow_up_time: '10:30:00' }, '2026-12-13')).toBe('Mon 14 Dec, 10:30');
 	});
+	it('leaves the year out this year and for the next six months, not further or back (29 Dec)', () => {
+		const at = (on: string) => followUpText({ follow_up_on: on, follow_up_time: null }, '2026-12-13');
+		expect(at('2027-01-02')).toBe('Sat 2 Jan');
+		expect(at('2027-06-14')).toBe('Mon 14 Jun');
+		expect(at('2027-06-15')).toBe('Tue 15 Jun 2027');
+		expect(at('2025-12-31')).toBe('Wed 31 Dec 2025');
+	});
 	it('a follow-up is late only for a lead being worked', () => {
 		expect(isLate({ follow_up_on: '2026-12-10', lane: 'working' }, '2026-12-13')).toBe(true);
 		expect(isLate({ follow_up_on: '2026-12-10', lane: 'closed' }, '2026-12-13')).toBe(false);
@@ -293,13 +302,16 @@ describe('the Status column (UI round 2, no. 11)', () => {
 	});
 	it('on the Leads page, is as wide as the longest status on screen, measured (round 4, ui no. 1)', () => {
 		const m = (t: string) => t.length * 6;
-		expect(statusFitWidth(['New lead', 'New lead'], false, m)).toBe(8 * 6 + 48);
-		expect(statusFitWidth(['New lead', 'Fresh Unqualified Lead'], false, m)).toBe(22 * 6 + 48);
-		// A "Late" pill beside one of them adds its own room.
-		expect(statusFitWidth(['Call back'], true, m)).toBe(9 * 6 + 48 + 4 * 6 + 38);
+		expect(statusFitWidth(['New lead', 'New lead'], m)).toBe(8 * 6 + 48);
+		expect(statusFitWidth(['New lead', 'Fresh Unqualified Lead'], m)).toBe(22 * 6 + 48);
 		// Unmeasured: 7.2 px a letter.
-		expect(statusFitWidth(['New lead'], false)).toBe(Math.ceil(8 * 7.2 + 48));
-		expect(statusFitWidth([], false)).toBe(48);
+		expect(statusFitWidth(['New lead'])).toBe(Math.ceil(8 * 7.2 + 48));
+		expect(statusFitWidth([])).toBe(48);
+	});
+	it('starts no wider than its longest name: no room is kept for a "Late" pill (29 Dec)', () => {
+		const long = [def('FU', { label: 'Fresh Unqualified Lead' })];
+		expect(byId(peopleColumns(ctx({ statuses: long })), 'status').width).toBe(statusMinWidth(long));
+		expect(byId(peopleColumns(ctx()), 'status').width).toBe(Math.ceil(17 * 7.2 + 52));
 	});
 });
 
