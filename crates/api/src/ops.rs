@@ -158,8 +158,26 @@ fn request_span(req: &Request<Body>) -> Span {
     if path == HEALTH_PATH {
         tracing::debug_span!("health", method = %req.method(), path = %path)
     } else {
-        tracing::info_span!("request", method = %req.method(), path = %path)
+        // The ids are filled in once known (`log_user`, `log_person`): ids only, never words,
+        // numbers or addresses.
+        tracing::info_span!(
+            "request",
+            method = %req.method(),
+            path = %path,
+            user_id = tracing::field::Empty,
+            person_id = tracing::field::Empty,
+        )
     }
+}
+
+/// Name the signed-in caller on the request's log line.
+pub fn log_user(user: uuid::Uuid) {
+    Span::current().record("user_id", tracing::field::display(user));
+}
+
+/// Name the sales lead a request acts on, where its path does not say which.
+pub fn log_person(person: uuid::Uuid) {
+    Span::current().record("person_id", tracing::field::display(person));
 }
 
 fn log_response(res: &Response<Body>, latency: Duration, span: &Span) {
@@ -239,6 +257,46 @@ pub async fn healthcheck(addr: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The request's log line says who asked and which lead, once the handler knows.
+    #[test]
+    fn the_request_line_names_the_user_and_the_lead() {
+        let out = Captured::default();
+        let writer = out.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let (user, person) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+        tracing::subscriber::with_default(subscriber, || {
+            let req = Request::delete("/api/sales/timeline/0193")
+                .body(Body::empty())
+                .unwrap();
+            let span = request_span(&req);
+            span.in_scope(|| {
+                log_user(user);
+                log_person(person);
+            });
+            let res = Response::new(Body::empty());
+            span.in_scope(|| log_response(&res, Duration::from_millis(3), &span));
+        });
+        let line = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        assert!(line.contains(&format!("user_id={user}")), "{line}");
+        assert!(line.contains(&format!("person_id={person}")), "{line}");
+    }
 
     /// A12: Apollo's webhook token never reaches the API's request log; other paths do as they are.
     #[test]
