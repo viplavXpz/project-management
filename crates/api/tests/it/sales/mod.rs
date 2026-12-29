@@ -39,6 +39,7 @@ mod board;
 mod journeys;
 mod my_numbers;
 mod numbers;
+mod numbers_report;
 mod onboard;
 mod speed;
 // The follow-ups of Dec 2026 (retry and reshuffle, "Later today", WhatsApp after the brochure,

@@ -15102,6 +15102,181 @@
         ]
       }
     },
+    "/api/sales/numbers/report": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "numbers_report",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "path",
+            "description": "First day (the reps' own dates); default 29 days before `to`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "description": "Last day, inclusive; default today (IST).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "market",
+            "in": "path",
+            "description": "Only the leads of this market (anyone else than `sales.numbers` / `sales.see_all`: ignored).",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/components/schemas/Market"
+                }
+              ]
+            }
+          },
+          {
+            "name": "rep_id",
+            "in": "path",
+            "description": "Only this rep (anyone else than `sales.numbers` / `sales.see_all` gets their own).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NumbersReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/numbers/report.csv": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "numbers_report_csv",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "path",
+            "description": "First day (the reps' own dates); default 29 days before `to`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "description": "Last day, inclusive; default today (IST).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "market",
+            "in": "path",
+            "description": "Only the leads of this market (anyone else than `sales.numbers` / `sales.see_all`: ignored).",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/components/schemas/Market"
+                }
+              ]
+            }
+          },
+          {
+            "name": "rep_id",
+            "in": "path",
+            "description": "Only this rep (anyone else than `sales.numbers` / `sales.see_all` gets their own).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report's lines",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/onboard": {
       "post": {
         "tags": [
@@ -24383,6 +24558,56 @@
           }
         }
       },
+      "CountPerDay": {
+        "type": "object",
+        "description": "A count over working days: `per_day` is `count / days`, null when `days` is 0.",
+        "required": [
+          "count",
+          "days"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "per_day": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "CountRatio": {
+        "type": "object",
+        "description": "A rate with its counts: `rate` is `num / den`, null when `den` is 0.",
+        "required": [
+          "num",
+          "den"
+        ],
+        "properties": {
+          "den": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "num": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "Counters": {
         "type": "object",
         "description": "The numbers above the projects list.",
@@ -27537,6 +27762,69 @@
           "sales_market_empty",
           "test"
         ]
+      },
+      "ExactReport": {
+        "type": "object",
+        "description": "The exact numbers (from 14 Dec).",
+        "required": [
+          "from",
+          "to",
+          "cut",
+          "reps",
+          "totals",
+          "markets",
+          "weeks"
+        ],
+        "properties": {
+          "cut": {
+            "type": "boolean",
+            "description": "The period asked for started earlier: these days are only its part from `exact_from`."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The days counted: the period asked for, from `exact_from` on."
+          },
+          "markets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketPickup"
+            },
+            "description": "The pick-up rate per market of the leads called."
+          },
+          "previous": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NumbersPrevious",
+                "description": "Null when the period before has no exact numbers."
+              }
+            ]
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepLine"
+            },
+            "description": "Reps with work in the period (a call or a booking), by name."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/RepMetrics",
+            "description": "Calls, conversations and bookings of everyone; follow-ups, new leads, working days and\noverdue of the listed reps."
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WeekLine"
+            }
+          }
+        }
       },
       "ExpectedDates": {
         "type": "object",
@@ -31016,6 +31304,34 @@
           "international"
         ]
       },
+      "MarketPickup": {
+        "type": "object",
+        "description": "The pick-up rate of the calls to one market's leads: context only, never ranked on.",
+        "required": [
+          "label",
+          "pickup_rate"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "\"India\", \"International\", \"No lead\"."
+          },
+          "market": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Market",
+                "description": "Null: calls to no lead."
+              }
+            ]
+          },
+          "pickup_rate": {
+            "$ref": "#/components/schemas/CountRatio"
+          }
+        }
+      },
       "MeResponse": {
         "type": "object",
         "required": [
@@ -33459,6 +33775,103 @@
           }
         }
       },
+      "NumbersPrevious": {
+        "type": "object",
+        "description": "The period just before, to compare with.",
+        "required": [
+          "from",
+          "to",
+          "cut",
+          "reps",
+          "totals"
+        ],
+        "properties": {
+          "cut": {
+            "type": "boolean",
+            "description": "The previous period would have started before exact numbers: it starts on `exact_from`."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepLine"
+            },
+            "description": "Reps with work in the previous period."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/RepMetrics"
+          }
+        }
+      },
+      "NumbersReport": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "today",
+          "exact_from"
+        ],
+        "properties": {
+          "approximate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OldReport",
+                "description": "When the period starts before `exact_from`: its days before it."
+              }
+            ]
+          },
+          "exact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExactReport",
+                "description": "When the period reaches `exact_from`."
+              }
+            ]
+          },
+          "exact_from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of exact numbers (14 Dec 2026)."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "market": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Market",
+                "description": "The market filter used."
+              }
+            ]
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "Today (IST): working days count up to it, and next actions before it are late."
+          }
+        }
+      },
       "NumbersResponse": {
         "type": "object",
         "required": [
@@ -33644,6 +34057,177 @@
           },
           "totals": {
             "$ref": "#/components/schemas/NumbersRow"
+          }
+        }
+      },
+      "OldCounts": {
+        "type": "object",
+        "description": "One rep's (or nobody's) older numbers for a month, or for the whole period.",
+        "required": [
+          "leads_worked",
+          "reached_meeting",
+          "reached_dc",
+          "onboarded",
+          "dead_ends",
+          "other_closed",
+          "still_open",
+          "old_notes"
+        ],
+        "properties": {
+          "dead_ends": {
+            "type": "integer",
+            "format": "int64",
+            "description": "NR, NNF, NC, FOK."
+          },
+          "leads_worked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads last worked in the month."
+          },
+          "old_notes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Notes written in the old CRM in the month (by the note's author)."
+          },
+          "onboarded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, onboarded (CO)."
+          },
+          "other_closed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Another closed status."
+          },
+          "reached_dc": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, at DC or past it (DC, DC irrelevant, CO)."
+          },
+          "reached_meeting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, at Meeting scheduled or past it (MS, NS, DC, DC irrelevant, CO)."
+          },
+          "still_open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Still open."
+          }
+        }
+      },
+      "OldLine": {
+        "type": "object",
+        "description": "One rep's (or nobody's) older numbers.",
+        "required": [
+          "name",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/OldCounts"
+          },
+          "name": {
+            "type": "string",
+            "description": "\"No rep\" when none."
+          },
+          "rep_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null: no rep (the lead was nobody's, or the old-CRM note has no author)."
+          }
+        }
+      },
+      "OldMonth": {
+        "type": "object",
+        "description": "One month of the older period.",
+        "required": [
+          "month",
+          "label",
+          "from",
+          "to",
+          "reps",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The month's days inside the period."
+          },
+          "label": {
+            "type": "string",
+            "description": "\"2026-11\"."
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The month's first day."
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OldLine"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/OldCounts"
+          }
+        }
+      },
+      "OldReport": {
+        "type": "object",
+        "description": "The older period (before 14 Dec), from lead statuses: approximate.\n\n- Whose: the lead's owner before its first owner change since the 10 Dec spreading; its owner\n  now when it never changed.\n- When: the month it was last worked (the later of its last call date and its latest old-CRM\n  note; future-dated values and those from 14 Dec on left out).\n- What: its status when exact numbers started (14 Dec), or now when it has changed none since.",
+        "required": [
+          "approximate",
+          "from",
+          "to",
+          "months",
+          "reps",
+          "totals",
+          "future_left_out"
+        ],
+        "properties": {
+          "approximate": {
+            "type": "boolean",
+            "description": "Always true: these numbers are approximate."
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The days covered: the period asked for, before `exact_from`."
+          },
+          "future_left_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads with a future-dated last call or note, left out of \"when\" (a bad value)."
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OldMonth"
+            }
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OldLine"
+            },
+            "description": "The whole of these days, by rep."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/OldCounts"
           }
         }
       },
@@ -38548,6 +39132,139 @@
           "pickup_far_below_team",
           "behind_on_follow_ups"
         ]
+      },
+      "RepLine": {
+        "type": "object",
+        "description": "One rep's numbers.",
+        "required": [
+          "rep_id",
+          "name",
+          "metrics"
+        ],
+        "properties": {
+          "market": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Market",
+                "description": "The market the rep works (null: none set)."
+              }
+            ]
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/RepMetrics"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "RepMetrics": {
+        "type": "object",
+        "description": "One rep's (or the team's) numbers over some days, every rate with its counts.",
+        "required": [
+          "working_days",
+          "meetings_booked",
+          "meetings_held",
+          "show_rate",
+          "no_shows",
+          "awaiting_result",
+          "conversation_to_meeting",
+          "conversations_per_day",
+          "calls_per_day",
+          "calls_expected",
+          "people_called",
+          "follow_ups_on_time",
+          "new_leads_called",
+          "pickup_rate"
+        ],
+        "properties": {
+          "awaiting_result": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "calls_expected": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The target times the working days (the team's: every shown rep's added)."
+          },
+          "calls_per_day": {
+            "$ref": "#/components/schemas/CountPerDay",
+            "description": "Calls per working day."
+          },
+          "calls_target": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The rep's calls a day target (null for the team).",
+            "minimum": 0
+          },
+          "conversation_to_meeting": {
+            "$ref": "#/components/schemas/CountRatio",
+            "description": "Different leads booked, of different leads with a connected call."
+          },
+          "conversations_per_day": {
+            "$ref": "#/components/schemas/CountPerDay",
+            "description": "Connected calls per working day."
+          },
+          "follow_ups_on_time": {
+            "$ref": "#/components/schemas/CountRatio",
+            "description": "Next actions dated in the period and due by now, and of those done by their date."
+          },
+          "meetings_booked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Moves to Meeting scheduled (a booking after a no-show counts again)."
+          },
+          "meetings_held": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those bookings, the lead later reached DC (DC irrelevant and onboarded count too)."
+          },
+          "new_leads_called": {
+            "$ref": "#/components/schemas/CountRatio",
+            "description": "Leads given in the period, and of those called within 2 working days."
+          },
+          "no_shows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of the bookings whose time has passed: set to NS, and with no result yet."
+          },
+          "overdue_now": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Next actions past their date now (only for the period asked about)."
+          },
+          "people_called": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different (day, lead) called."
+          },
+          "pickup_rate": {
+            "$ref": "#/components/schemas/CountRatio",
+            "description": "Connected of calls (shown beside, never ranked on: it mostly measures the list)."
+          },
+          "show_rate": {
+            "$ref": "#/components/schemas/CountRatio",
+            "description": "Held of the bookings whose meeting time has passed."
+          },
+          "working_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days the rep was expected to work, up to today: their working weekdays, less the studio's\nholidays and their days away. The team's: every shown rep's added."
+          }
+        }
       },
       "RepNumbers": {
         "type": "object",
@@ -45482,6 +46199,47 @@
               "null"
             ],
             "description": "The person being previewed, in a preview-as session."
+          }
+        }
+      },
+      "WeekLine": {
+        "type": "object",
+        "description": "One week of the trend line (cut to the period at both ends).",
+        "required": [
+          "week",
+          "label",
+          "from",
+          "to",
+          "reps",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "label": {
+            "type": "string",
+            "description": "\"2026-W52\"."
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepLine"
+            },
+            "description": "The period's listed reps, each with this week's numbers (zeros included)."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/RepMetrics"
+          },
+          "week": {
+            "type": "string",
+            "format": "date",
+            "description": "The week's Monday."
           }
         }
       },

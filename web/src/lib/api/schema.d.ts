@@ -4460,6 +4460,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/numbers/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["numbers_report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/numbers/report.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["numbers_report_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/onboard": {
         parameters: {
             query?: never;
@@ -7377,6 +7409,24 @@ export interface components {
             /** @description `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered. */
             note_sending: boolean;
         };
+        /** @description A count over working days: `per_day` is `count / days`, null when `days` is 0. */
+        CountPerDay: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            days: number;
+            /** Format: double */
+            per_day?: number | null;
+        };
+        /** @description A rate with its counts: `rate` is `num / den`, null when `den` is 0. */
+        CountRatio: {
+            /** Format: int64 */
+            den: number;
+            /** Format: int64 */
+            num: number;
+            /** Format: double */
+            rate?: number | null;
+        };
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -8517,6 +8567,29 @@ export interface components {
          * @enum {string}
          */
         EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "dates_moved" | "project_paused" | "project_resumed" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "late_warning" | "digest" | "admin_alert" | "sales_onboarded" | "sales_market_empty" | "test";
+        /** @description The exact numbers (from 14 Dec). */
+        ExactReport: {
+            /** @description The period asked for started earlier: these days are only its part from `exact_from`. */
+            cut: boolean;
+            /**
+             * Format: date
+             * @description The days counted: the period asked for, from `exact_from` on.
+             */
+            from: string;
+            /** @description The pick-up rate per market of the leads called. */
+            markets: components["schemas"]["MarketPickup"][];
+            previous?: null | components["schemas"]["NumbersPrevious"];
+            /** @description Reps with work in the period (a call or a booking), by name. */
+            reps: components["schemas"]["RepLine"][];
+            /** Format: date */
+            to: string;
+            /**
+             * @description Calls, conversations and bookings of everyone; follow-ups, new leads, working days and
+             *     overdue of the listed reps.
+             */
+            totals: components["schemas"]["RepMetrics"];
+            weeks: components["schemas"]["WeekLine"][];
+        };
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -9739,6 +9812,13 @@ export interface components {
          * @enum {string}
          */
         Market: "india" | "international";
+        /** @description The pick-up rate of the calls to one market's leads: context only, never ranked on. */
+        MarketPickup: {
+            /** @description "India", "International", "No lead". */
+            label: string;
+            market?: null | components["schemas"]["Market"];
+            pickup_rate: components["schemas"]["CountRatio"];
+        };
         MeResponse: {
             /**
              * Format: date
@@ -10638,6 +10718,37 @@ export interface components {
              */
             rating: string | null;
         };
+        /** @description The period just before, to compare with. */
+        NumbersPrevious: {
+            /** @description The previous period would have started before exact numbers: it starts on `exact_from`. */
+            cut: boolean;
+            /** Format: date */
+            from: string;
+            /** @description Reps with work in the previous period. */
+            reps: components["schemas"]["RepLine"][];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["RepMetrics"];
+        };
+        NumbersReport: {
+            approximate?: null | components["schemas"]["OldReport"];
+            exact?: null | components["schemas"]["ExactReport"];
+            /**
+             * Format: date
+             * @description The first day of exact numbers (14 Dec 2026).
+             */
+            exact_from: string;
+            /** Format: date */
+            from: string;
+            market?: null | components["schemas"]["Market"];
+            /** Format: date */
+            to: string;
+            /**
+             * Format: date
+             * @description Today (IST): working days count up to it, and next actions before it are late.
+             */
+            today: string;
+        };
         NumbersResponse: {
             /** @description The cut used (a caller without `sales.numbers` always gets `week`). */
             by: components["schemas"]["By"];
@@ -10707,6 +10818,108 @@ export interface components {
              */
             rows: components["schemas"]["NumbersRow"][];
             totals: components["schemas"]["NumbersRow"];
+        };
+        /** @description One rep's (or nobody's) older numbers for a month, or for the whole period. */
+        OldCounts: {
+            /**
+             * Format: int64
+             * @description NR, NNF, NC, FOK.
+             */
+            dead_ends: number;
+            /**
+             * Format: int64
+             * @description Leads last worked in the month.
+             */
+            leads_worked: number;
+            /**
+             * Format: int64
+             * @description Notes written in the old CRM in the month (by the note's author).
+             */
+            old_notes: number;
+            /**
+             * Format: int64
+             * @description Of those, onboarded (CO).
+             */
+            onboarded: number;
+            /**
+             * Format: int64
+             * @description Another closed status.
+             */
+            other_closed: number;
+            /**
+             * Format: int64
+             * @description Of those, at DC or past it (DC, DC irrelevant, CO).
+             */
+            reached_dc: number;
+            /**
+             * Format: int64
+             * @description Of those, at Meeting scheduled or past it (MS, NS, DC, DC irrelevant, CO).
+             */
+            reached_meeting: number;
+            /**
+             * Format: int64
+             * @description Still open.
+             */
+            still_open: number;
+        };
+        /** @description One rep's (or nobody's) older numbers. */
+        OldLine: {
+            counts: components["schemas"]["OldCounts"];
+            /** @description "No rep" when none. */
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null: no rep (the lead was nobody's, or the old-CRM note has no author).
+             */
+            rep_id?: string | null;
+        };
+        /** @description One month of the older period. */
+        OldMonth: {
+            /**
+             * Format: date
+             * @description The month's days inside the period.
+             */
+            from: string;
+            /** @description "2026-11". */
+            label: string;
+            /**
+             * Format: date
+             * @description The month's first day.
+             */
+            month: string;
+            reps: components["schemas"]["OldLine"][];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["OldCounts"];
+        };
+        /**
+         * @description The older period (before 14 Dec), from lead statuses: approximate.
+         *
+         *     - Whose: the lead's owner before its first owner change since the 10 Dec spreading; its owner
+         *       now when it never changed.
+         *     - When: the month it was last worked (the later of its last call date and its latest old-CRM
+         *       note; future-dated values and those from 14 Dec on left out).
+         *     - What: its status when exact numbers started (14 Dec), or now when it has changed none since.
+         */
+        OldReport: {
+            /** @description Always true: these numbers are approximate. */
+            approximate: boolean;
+            /**
+             * Format: date
+             * @description The days covered: the period asked for, before `exact_from`.
+             */
+            from: string;
+            /**
+             * Format: int64
+             * @description Leads with a future-dated last call or note, left out of "when" (a bad value).
+             */
+            future_left_out: number;
+            months: components["schemas"]["OldMonth"][];
+            /** @description The whole of these days, by rep. */
+            reps: components["schemas"]["OldLine"][];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["OldCounts"];
         };
         /**
          * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
@@ -12369,6 +12582,74 @@ export interface components {
         };
         /** @enum {string} */
         RepFlag: "behind_on_calls" | "pickup_far_below_team" | "behind_on_follow_ups";
+        /** @description One rep's numbers. */
+        RepLine: {
+            market?: null | components["schemas"]["Market"];
+            metrics: components["schemas"]["RepMetrics"];
+            name: string;
+            /** Format: uuid */
+            rep_id: string;
+        };
+        /** @description One rep's (or the team's) numbers over some days, every rate with its counts. */
+        RepMetrics: {
+            /** Format: int64 */
+            awaiting_result: number;
+            /**
+             * Format: int64
+             * @description The target times the working days (the team's: every shown rep's added).
+             */
+            calls_expected: number;
+            /** @description Calls per working day. */
+            calls_per_day: components["schemas"]["CountPerDay"];
+            /**
+             * Format: int32
+             * @description The rep's calls a day target (null for the team).
+             */
+            calls_target?: number | null;
+            /** @description Different leads booked, of different leads with a connected call. */
+            conversation_to_meeting: components["schemas"]["CountRatio"];
+            /** @description Connected calls per working day. */
+            conversations_per_day: components["schemas"]["CountPerDay"];
+            /** @description Next actions dated in the period and due by now, and of those done by their date. */
+            follow_ups_on_time: components["schemas"]["CountRatio"];
+            /**
+             * Format: int64
+             * @description Moves to Meeting scheduled (a booking after a no-show counts again).
+             */
+            meetings_booked: number;
+            /**
+             * Format: int64
+             * @description Of those bookings, the lead later reached DC (DC irrelevant and onboarded count too).
+             */
+            meetings_held: number;
+            /** @description Leads given in the period, and of those called within 2 working days. */
+            new_leads_called: components["schemas"]["CountRatio"];
+            /**
+             * Format: int64
+             * @description Of the bookings whose time has passed: set to NS, and with no result yet.
+             */
+            no_shows: number;
+            /**
+             * Format: int64
+             * @description Next actions past their date now (only for the period asked about).
+             */
+            overdue_now?: number | null;
+            /**
+             * Format: int64
+             * @description Different (day, lead) called.
+             */
+            people_called: number;
+            /** @description Connected of calls (shown beside, never ranked on: it mostly measures the list). */
+            pickup_rate: components["schemas"]["CountRatio"];
+            /** @description Held of the bookings whose meeting time has passed. */
+            show_rate: components["schemas"]["CountRatio"];
+            /**
+             * Format: int64
+             * @description Days the rep was expected to work, up to today: their working weekdays, less the studio's
+             *     holidays and their days away. The team's: every shown rep's added.
+             */
+            working_days: number;
+        };
         RepNumbers: {
             by_day: components["schemas"]["DayCalls"][];
             /**
@@ -14884,6 +15165,23 @@ export interface components {
             lines: string[];
             /** @description The person being previewed, in a preview-as session. */
             previewing_as?: string | null;
+        };
+        /** @description One week of the trend line (cut to the period at both ends). */
+        WeekLine: {
+            /** Format: date */
+            from: string;
+            /** @description "2026-W52". */
+            label: string;
+            /** @description The period's listed reps, each with this week's numbers (zeros included). */
+            reps: components["schemas"]["RepLine"][];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["RepMetrics"];
+            /**
+             * Format: date
+             * @description The week's Monday.
+             */
+            week: string;
         };
         WhatsAppState: {
             /** @description The person has a phone number on file. */
@@ -26571,6 +26869,94 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RepNumbers"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day (the reps' own dates); default 29 days before `to`. */
+                from: string | null;
+                /** @description Last day, inclusive; default today (IST). */
+                to: string | null;
+                /** @description Only the leads of this market (anyone else than `sales.numbers` / `sales.see_all`: ignored). */
+                market: null | components["schemas"]["Market"];
+                /** @description Only this rep (anyone else than `sales.numbers` / `sales.see_all` gets their own). */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NumbersReport"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers_report_csv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day (the reps' own dates); default 29 days before `to`. */
+                from: string | null;
+                /** @description Last day, inclusive; default today (IST). */
+                to: string | null;
+                /** @description Only the leads of this market (anyone else than `sales.numbers` / `sales.see_all`: ignored). */
+                market: null | components["schemas"]["Market"];
+                /** @description Only this rep (anyone else than `sales.numbers` / `sales.see_all` gets their own). */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report's lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

@@ -4,3 +4,4 @@ pub mod board;
 pub mod mine;
 pub mod numbers;
 pub mod onboard;
+pub mod report;
