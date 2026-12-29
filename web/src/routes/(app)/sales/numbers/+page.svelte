@@ -61,35 +61,26 @@
 
 <PageHeader title={team ? 'Numbers' : 'My numbers'} meta={team ? 'Calls, pick-ups and meetings for the days you choose.' : 'Your calls, pick-ups and meetings.'} />
 
-{#if team}
-	<div class="who">
-		<label for="numbers-rep">Rep report</label>
-		<Select id="numbers-rep" bind:value={picked} options={[{ value: 'team', label: 'The whole team' }, ...data.reps]} testid="numbers-rep" onValueChange={(v) => go({ rep_id: v === 'team' ? '' : v, day: '' })} />
-	</div>
-{/if}
+{#snippet who()}
+	<Select bind:value={picked} label="Whose numbers" options={[{ value: 'team', label: 'The whole team' }, ...data.reps]} testid="numbers-rep" onValueChange={(v) => go({ rep_id: v === 'team' ? '' : v, day: '' })} />
+{/snippet}
 
-{#if data.rep}
-	<MyNumbers numbers={data.rep} period={data.period} {ondays} />
-{:else if !team || data.repId}
-	<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
-	<p><a href={thisWeek} data-testid="numbers-this-week">Back to this week</a></p>
-{/if}
+{#snippet repReport()}
+	{#if data.rep}
+		<MyNumbers numbers={data.rep} period={data.period} {ondays} />
+	{:else if !team || data.repId}
+		<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
+		<p><a href={thisWeek} data-testid="numbers-this-week">Back to this week</a></p>
+	{/if}
+{/snippet}
 
 {#if team}
-	<NumbersFilters bind:from bind:to bind:by bind:market repId={data.repId} canCut onchange={apply} />
+	<!-- The team's table first; a chosen rep's report under it, so the table does not move away. -->
+	<NumbersFilters bind:from bind:to bind:by bind:market repId={data.repId} canCut {who} onchange={apply} />
 	{#if data.numbers}
 		<NumbersTable numbers={data.numbers} />
 	{:else}
 		<EmptyState line="Choose up to 400 days, with the last day not before the first." testid="numbers-range" />
 	{/if}
 {/if}
-
-<style>
-	.who {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2);
-		margin-bottom: var(--space-4);
-	}
-</style>
+{@render repReport()}

@@ -1,10 +1,12 @@
 <script lang="ts">
 	/** The numbers of one cut, a total at the foot, and the reasons for "not going ahead". */
+	import { page } from '$app/state';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Popover from '$lib/ui/Popover.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { teamReportText } from '../market';
-	import { COLUMNS, HELP, cells, cutLabel, daysLabel, groupName, per100, reportSections, rowGroups, rowLabel, startsLine, type NumbersResponse, type NumbersRow } from './numbers';
+	import { HELP, KEY_COLUMNS, PER_100, availableColumns, cells, cutLabel, daysLabel, groupName, per100, reportSections, rowGroups, rowLabel, startsLine, type NumbersResponse, type NumbersRow } from './numbers';
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
@@ -13,7 +15,6 @@
 	const groups = $derived(rowGroups(numbers.rows, sections));
 	// With one row the Total would repeat it: it is not drawn.
 	const showTotal = $derived(numbers.rows.length > 1 || sections.length > 0);
-	const span = $derived(COLUMNS.length + 1 + (numbers.by === 'list' ? 1 : 0));
 
 	async function copy() {
 		const text = teamReportText(daysLabel(numbers.from, numbers.to), reportSections(numbers.rows, sections, numbers.by), numbers.totals);
@@ -26,8 +27,31 @@
 	}
 	const starts = $derived(startsLine(numbers.by, numbers.from, numbers.rows, (numbers as { first_call_on?: string | null }).first_call_on));
 
-	// A phone shows the four numbers that judge a rep; the rest come with "Show all numbers".
-	let showAll = $state(false);
+	// The four numbers that judge a rep until the person chooses more under Columns; the choice is
+	// kept on this device.
+	const KEPT = 'numbers-columns';
+	let chosen = $state<string[]>(KEY_COLUMNS);
+	$effect(() => {
+		try {
+			const kept: unknown = JSON.parse(localStorage.getItem(KEPT) ?? 'null');
+			if (Array.isArray(kept)) chosen = kept.map(String);
+		} catch {
+			/* nothing kept: the four */
+		}
+	});
+	function toggle(label: string, on: boolean) {
+		chosen = on ? [...chosen, label] : chosen.filter((l) => l !== label);
+		try {
+			localStorage.setItem(KEPT, JSON.stringify(chosen));
+		} catch {
+			/* private mode */
+		}
+	}
+	const available = $derived(availableColumns(page.data.me?.calling_on, [numbers.totals, ...numbers.rows]));
+	const columns = $derived(available.filter((c) => chosen.includes(c.label)));
+	const choices = $derived([...available.map((c) => c.label), ...(withList ? [PER_100] : [])]);
+	const showPer100 = $derived(withList && chosen.includes(PER_100));
+	const span = $derived(columns.length + 1 + (showPer100 ? 1 : 0));
 
 	// The explanations are open the first time, then stay as the person leaves them.
 	const SEEN = 'numbers-means-seen';
@@ -52,22 +76,39 @@
 {#snippet total(t: NumbersRow, label: string, testid: string)}
 	<tr class="total" data-testid={testid}>
 		<th scope="row">{label}</th>
-		{#each cells(t) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
-		{#if withList}<td></td>{/if}
+		{#each cells(t, columns) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
+		{#if showPer100}<td></td>{/if}
 	</tr>
 {/snippet}
 
 {#if numbers.rows.length === 0}
 	<EmptyState line="No calls or meetings in these days." testid="numbers-empty" />
 {:else}
-	<!-- The same heading as every list: its name and its count in a grey pill. -->
-	<h2 class="heading" data-testid="numbers-count">{groupName(numbers.by)} <span class="pill">{numbers.rows.length}</span></h2>
-	{#if starts}<p class="starts" data-testid="numbers-starts">{starts}</p>{/if}
-	<table class="data numbers" class:all={showAll} aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
+	<!-- The same heading as every list: its name and its count in a grey pill. The table's own
+	     buttons stand on its line. -->
+	<div class="bar">
+		<h2 class="heading" data-testid="numbers-count">{groupName(numbers.by)} <span class="pill">{numbers.rows.length}</span></h2>
+		{#if starts}<p class="starts" data-testid="numbers-starts">{starts}</p>{/if}
+		<span class="gap"></span>
+		<Popover label="Columns" titled align="end">
+			{#snippet trigger({ props })}
+				<button {...props} type="button" class="btn quiet" data-testid="numbers-columns">Columns</button>
+			{/snippet}
+			<div class="choices">
+				{#each choices as label (label)}
+					<label class="check"><input type="checkbox" checked={chosen.includes(label)} onchange={(e) => toggle(label, e.currentTarget.checked)} /> {label}</label>
+				{/each}
+			</div>
+		</Popover>
+		{#if sections.length > 0}
+			<button type="button" class="btn quiet" onclick={copy} data-testid="team-report-copy">Copy team report for WhatsApp</button>
+		{/if}
+	</div>
+	<table class="data numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
 		<thead>
 			<tr>
 				<th scope="col">{cutLabel(numbers.by)}</th>
-				{#each COLUMNS as c, i (c.label)}
+				{#each columns as c, i (c.label)}
 					<th scope="col" class="num">
 						<Tooltip text={HELP[c.label]}>
 							{#snippet children({ props })}
@@ -78,7 +119,7 @@
 						<span id="numbers-help-{i}" class="sr-only">{HELP[c.label]}</span>
 					</th>
 				{/each}
-				{#if withList}<th scope="col" class="num">Per 100 people</th>{/if}
+				{#if showPer100}<th scope="col" class="num">{PER_100}</th>{/if}
 			</tr>
 		</thead>
 		{#each groups as g (g.section?.label ?? '')}
@@ -89,9 +130,9 @@
 				{#each g.rows as r (r.key)}
 					<!-- Cut by rep, everyone who takes leads has a row; one with no calls is dimmed, never left out (7.2). -->
 					<tr data-testid="numbers-row" class:zero={r.dials === 0 && r.meetings === 0}>
-						<th scope="row" data-label={cutLabel(numbers.by)}>{rowLabel(numbers.by, r)}</th>
-						{#each cells(r) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
-						{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
+						<th scope="row" class="name" data-label={cutLabel(numbers.by)} title={rowLabel(numbers.by, r)}><span>{rowLabel(numbers.by, r)}</span></th>
+						{#each cells(r, columns) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
+						{#if showPer100}<td class="num" data-label={PER_100}>{per100(r)}</td>{/if}
 					</tr>
 				{/each}
 				{#if g.section}
@@ -105,15 +146,11 @@
 			</tfoot>
 		{/if}
 	</table>
-	{#if sections.length > 0}
-		<p><button type="button" class="btn quiet" onclick={copy} data-testid="team-report-copy">Copy team report for WhatsApp</button></p>
-	{/if}
-	<p class="all-toggle"><button type="button" class="btn text" aria-pressed={showAll} onclick={() => (showAll = !showAll)} data-testid="numbers-show-all">{showAll ? 'Show fewer numbers' : 'Show all numbers'}</button></p>
 	<!-- The column words are on hover for a mouse; this is the same for a finger. -->
 	<details class="means" data-testid="numbers-means" open={meansOpen} ontoggle={meansToggled}>
 		<summary>What these columns mean</summary>
 		<dl>
-			{#each COLUMNS as c (c.label)}
+			{#each available as c (c.label)}
 				<div><dt>{c.label}</dt><dd>{HELP[c.label]}</dd></div>
 			{/each}
 		</dl>
@@ -139,11 +176,37 @@
 	.numbers {
 		margin-bottom: var(--space-5);
 	}
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-bottom: var(--space-2);
+	}
+	.gap {
+		flex: 1;
+	}
+	.choices {
+		display: grid;
+	}
+	/* A long list name is one line, in full on hover. */
+	@media (min-width: 1024px) {
+		th.name {
+			width: 40%;
+			max-width: 0;
+		}
+		th.name span {
+			display: block;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+	}
 	.heading {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		margin: 0 0 var(--space-2);
+		margin: 0;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}
@@ -205,12 +268,8 @@
 		color: var(--text-strong);
 	}
 	.starts {
-		margin: 0 0 var(--space-2);
+		margin: 0;
 		color: var(--text-2);
-	}
-	.all-toggle {
-		display: none;
-		margin: calc(var(--space-3) * -1) 0 var(--space-4);
 	}
 	/* A heading word that has a hover explanation: it looks like the heading, with a dotted line. */
 	.hdr {
@@ -239,12 +298,6 @@
 		color: var(--text-2);
 	}
 	@media (max-width: 899px) {
-		.all-toggle {
-			display: block;
-		}
-		.numbers:not(.all) td.num:not(.key) {
-			display: none;
-		}
 		.numbers,
 		.numbers tbody,
 		.numbers tfoot {
