@@ -30,7 +30,7 @@ describe('the meeting line', () => {
 	it('a_meeting_set_with_the_status_only_still_shows', () => {
 		// MS chosen in the status picker: a time, no calendar event, nothing to move or cancel.
 		const shown = shownMeetings({ meetings: [], team: [] }, { at: '2026-12-12T09:30:00Z', remarks: 'With the CMO' });
-		expect(shown).toEqual([{ id: null, at: '2026-12-12T09:30:00Z', minutes: null, meetUrl: null, mine: false, remarks: 'With the CMO' }]);
+		expect(shown).toEqual([{ id: null, at: '2026-12-12T09:30:00Z', minutes: null, meetUrl: null, mine: false, onMyCalendar: false, remarks: 'With the CMO' }]);
 		expect(shownMeetings(null, null)).toEqual([]);
 	});
 

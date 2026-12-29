@@ -14520,7 +14520,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing\nchanges), `no_email` when the lead's address is missing or bounced and none is sent as\n`email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the\nrep already has a meeting with the person coming (move it instead). `422\nclient_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar (on\nthe lead owner's when the caller holds `sales.see_all` and that rep's Google is connected),\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing\nchanges), `no_email` when the lead's address is missing or bounced and none is sent as\n`email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the\nrep already has a meeting with the person coming (move it instead). `422\nclient_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -31579,9 +31579,14 @@
           "person_opted_out",
           "meetings",
           "team",
-          "organizer"
+          "organizer",
+          "for_rep"
         ],
         "properties": {
+          "for_rep": {
+            "type": "boolean",
+            "description": "What the caller books goes on the organizer's calendar, not their own (so they need no\nGoogle connection of their own)."
+          },
           "meetings": {
             "type": "array",
             "items": {
@@ -31590,7 +31595,7 @@
           },
           "organizer": {
             "$ref": "#/components/schemas/MeetingTeamMember",
-            "description": "The caller, who organizes what they book: their name, and the address the calendar is on\n(their connected Google account, else their portal address)."
+            "description": "Who organizes what the caller books: the caller, or the lead's rep when the caller sees\neveryone's leads and that rep's Google is connected. Their name, and the address the\ncalendar is on (their connected Google account, else their portal address)."
           },
           "person_email": {
             "type": [
@@ -31688,6 +31693,7 @@
           "attendees",
           "guests",
           "mine",
+          "on_my_calendar",
           "rep_time_zone",
           "copy_text",
           "reminders"
@@ -31738,11 +31744,22 @@
           },
           "mine": {
             "type": "boolean",
-            "description": "On the caller's own calendar (they can move or cancel it)."
+            "description": "The caller can move or cancel it: it is on their calendar, or they booked it for that rep."
           },
           "minutes": {
             "type": "integer",
             "format": "int32"
+          },
+          "on_my_calendar": {
+            "type": "boolean",
+            "description": "On the caller's own calendar (they are its organizer)."
+          },
+          "owner_not_connected": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "After a booking only: the lead's rep, when their Google is not connected, so the event was\nmade on the caller's calendar instead."
           },
           "person_id": {
             "type": "string",

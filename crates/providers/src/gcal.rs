@@ -27,6 +27,9 @@ pub struct NewEvent {
     /// The rep's IANA zone (how the event shows on their calendar).
     pub time_zone: String,
     pub attendees: Vec<String>,
+    /// The address of whose calendar holds the event: listed first among the guests, as organizer,
+    /// already accepted (29 Dec: the rep who booked could not be seen on the guest list).
+    pub organizer: Option<String>,
     /// Ties a retried create to one Meet link.
     pub request_id: String,
     /// Our own id for the event (create only; lower-case hex fits Google's alphabet): a create
@@ -46,6 +49,17 @@ pub struct CreatedEvent {
     pub attendees: Vec<String>,
 }
 
+impl NewEvent {
+    /// Every guest's address as Google holds them: the organizer first.
+    pub fn guest_list(&self) -> Vec<String> {
+        self.organizer
+            .iter()
+            .chain(self.attendees.iter())
+            .cloned()
+            .collect()
+    }
+}
+
 impl CreatedEvent {
     /// Google's event already has `ev`'s time, length and guests (the addresses in any order and
     /// case): a change to it need not tell anyone (round 4, 5.3: a repeat press of Book sent the
@@ -59,7 +73,7 @@ impl CreatedEvent {
         };
         self.start == Some(ev.start)
             && self.end == Some(ev.end)
-            && norm(&self.attendees) == norm(&ev.attendees)
+            && norm(&self.attendees) == norm(&ev.guest_list())
     }
 }
 
@@ -150,7 +164,12 @@ pub fn event_body(ev: &NewEvent, with_meet: bool) -> Value {
         "summary": ev.summary,
         "start": { "dateTime": rfc3339(ev.start), "timeZone": ev.time_zone },
         "end": { "dateTime": rfc3339(ev.end), "timeZone": ev.time_zone },
-        "attendees": ev.attendees.iter().map(|a| json!({ "email": a })).collect::<Vec<_>>(),
+        "attendees": ev
+            .organizer
+            .iter()
+            .map(|a| json!({ "email": a, "organizer": true, "responseStatus": "accepted" }))
+            .chain(ev.attendees.iter().map(|a| json!({ "email": a })))
+            .collect::<Vec<_>>(),
     });
     if let Some(d) = &ev.description {
         v["description"] = json!(d);
@@ -500,7 +519,7 @@ impl Calendar for FakeCalendar {
             meet_url: Some(meet_url),
             start: Some(ev.start),
             end: Some(ev.end),
-            attendees: ev.attendees.clone(),
+            attendees: ev.guest_list(),
         })
     }
 
@@ -515,7 +534,7 @@ impl Calendar for FakeCalendar {
                 meet_url: Some(e.meet_url.clone()),
                 start: Some(e.event.start),
                 end: Some(e.event.end),
-                attendees: e.event.attendees.clone(),
+                attendees: e.event.guest_list(),
             })
             .ok_or(CalError::NotFound)
     }
@@ -592,6 +611,7 @@ mod tests {
             end: start + chrono::Duration::minutes(30),
             time_zone: "Asia/Kolkata".into(),
             attendees: vec!["anita@brightleaf.example".into(), "ravi@xperie.nz".into()],
+            organizer: None,
             request_id: "req-1".into(),
             id: None,
         }

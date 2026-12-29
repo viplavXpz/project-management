@@ -27,6 +27,9 @@ pub struct MeetingRow {
     pub created_at: DateTime<Utc>,
     /// When Google confirmed the booking; `None`: a reservation whose answer never came.
     pub confirmed_at: Option<DateTime<Utc>>,
+    /// Who pressed Book. `rep_id` is whose calendar holds the event, which is another rep when
+    /// someone who sees everyone's leads booked it for them (29 Dec).
+    pub booked_by: Option<Uuid>,
 }
 
 impl MeetingRow {
@@ -37,12 +40,13 @@ impl MeetingRow {
 }
 
 const COLS: &str = "id, studio_id, person_id, rep_id, at, minutes, attendees, meet_url, \
-     calendar_event_id, state, created_at, confirmed_at";
+     calendar_event_id, state, created_at, confirmed_at, booked_by";
 
 pub struct NewMeeting<'a> {
     pub studio: StudioId,
     pub person: SalesPersonId,
     pub rep: UserId,
+    pub booked_by: UserId,
     pub at: DateTime<Utc>,
     pub minutes: i32,
     pub attendees: &'a [String],
@@ -57,8 +61,8 @@ pub async fn create(
 ) -> Result<MeetingRow, sqlx::Error> {
     sqlx::query_as(&format!(
         "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, attendees, \
-           meet_url, calendar_event_id, state, created_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, 'booked', $9) returning {COLS}"
+           meet_url, calendar_event_id, state, created_at, booked_by) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'booked', $9, $10) returning {COLS}"
     ))
     .bind(m.studio.as_uuid())
     .bind(m.person.as_uuid())
@@ -69,6 +73,7 @@ pub async fn create(
     .bind(m.meet_url)
     .bind(m.calendar_event_id)
     .bind(m.now)
+    .bind(m.booked_by.as_uuid())
     .fetch_one(conn)
     .await
 }

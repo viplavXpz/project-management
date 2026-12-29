@@ -11,15 +11,17 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { EMAIL_INVALID } from '../email-rule';
-	import { EMAIL_REFUSALS, GUEST_REFUSALS, addGuest, clientEmailBody, emailOk, guestsBefore, guestsOnMeeting, guestsSavedText, type Guest } from './book-meeting';
+	import { CALENDAR_NOT_CONNECTED, EMAIL_REFUSALS, GUEST_REFUSALS, addGuest, clientEmailBody, emailOk, guestsBefore, guestsOnMeeting, guestsSavedText, type Guest } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import MeetingGuests from './MeetingGuests.svelte';
 	import type { MeetingList } from './types';
 
-	let { meetingId, guests: current = [], list, open = $bindable(false), onsaved }: {
+	let { meetingId, guests: current = [], mine = true, list, open = $bindable(false), onsaved }: {
 		meetingId: string;
 		/** The meeting's guests as they are. */
 		guests?: Guest[];
+		/** The meeting is on the caller's own calendar. */
+		mine?: boolean;
 		/** The lead's meetings list: the client, the team and the organizer. */
 		list: MeetingList | null;
 		open?: boolean;
@@ -36,14 +38,19 @@
 	let message = $state('');
 	const mutator = createMutator();
 
-	const members = $derived(list?.team ?? []);
-	const organizer = $derived(list?.organizer ?? null);
+	// This meeting's organizer, who may not be who would organize a new booking.
+	const organizer = $derived(current.find((g) => g.role === 'organizer') ?? list?.organizer ?? null);
+	const members = $derived.by(() => {
+		const theirs = organizer?.email?.toLowerCase();
+		const all = [...(list?.team ?? []), ...(list?.organizer ? [list.organizer] : [])];
+		return all.filter((m) => m.email?.toLowerCase() !== theirs);
+	});
 	/** The client's address now: the lead's, else the one already on the invitation. */
 	const onFile = $derived(list?.person_email ?? current.find((g) => g.role === 'client')?.email ?? null);
 	const correctionValid = $derived(emailOk(correction));
 	const correctionError = $derived(changing && touched && !correctionValid ? EMAIL_INVALID : null);
 	const shownClient = $derived(changing && correctionValid ? correction.trim().toLowerCase() : onFile);
-	const guests = $derived(guestsBefore({ name: list?.person_name || 'The client', email: shownClient }, members, team, extras, organizer));
+	const guests = $derived(guestsBefore({ name: list?.person_name || 'The client', email: shownClient }, members, team, extras, organizer, mine));
 
 	$effect(() => {
 		if (!open) return;
@@ -86,6 +93,7 @@
 				...WHY_NOT,
 				...EMAIL_REFUSALS,
 				...GUEST_REFUSALS,
+				calendar_not_connected: CALENDAR_NOT_CONNECTED,
 				not_your_calendar: 'Only the rep whose calendar it is on can change it.',
 				in_the_past: 'This meeting has already passed.',
 				unknown_team_member: 'One of the people chosen is not on the sales team.'
@@ -109,7 +117,7 @@
 				{/each}
 			</fieldset>
 		{/if}
-		<MeetingGuests {guests} canChange={!!onFile} {correctionError} organizer={organizer?.email} bind:correction bind:changing bind:extras bind:draft bind:addError testid="edit-guests-list" />
+		<MeetingGuests {guests} canChange={!!onFile} {correctionError} organizer={organizer?.email} {mine} bind:correction bind:changing bind:extras bind:draft bind:addError testid="edit-guests-list" />
 		<p class="note">Google sends the change to everyone invited.</p>
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">

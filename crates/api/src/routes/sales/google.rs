@@ -28,6 +28,7 @@ use db::sales::people::{self, CompanyRow, PersonRow, SetStatusError};
 use db::sales::reminders::{self, ReminderRow};
 use db::sales::{inbox, timeline};
 use db::tx::with_user;
+use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{StudioId, UserId};
 use domain::sales::google::files::{
@@ -63,7 +64,7 @@ mod guests;
 use self::guests::{Invited, clean_extras, invite_title};
 use super::SalesUser;
 use crate::sales_deps::google::{
-    Ctx, GoogleAuthError, TokenKey, access_token, redirect_uri, refreshed_token, seal,
+    Ctx, GoogleAuthError, TokenKey, access_token, in_ctx, redirect_uri, refreshed_token, seal,
 };
 use crate::{AppState, cookies, error::ApiError};
 
@@ -2394,8 +2395,14 @@ pub struct MeetingOut {
     pub attendees: Vec<String>,
     /// Who the invitation went to, named: the client, the rep (organizer) and the colleagues.
     pub guests: Vec<MeetingGuest>,
-    /// On the caller's own calendar (they can move or cancel it).
+    /// The caller can move or cancel it: it is on their calendar, or they booked it for that rep.
     pub mine: bool,
+    /// On the caller's own calendar (they are its organizer).
+    pub on_my_calendar: bool,
+    /// After a booking only: the lead's rep, when their Google is not connected, so the event was
+    /// made on the caller's calendar instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_not_connected: Option<String>,
     /// The rep's zone, in which the copy text is written.
     pub rep_time_zone: String,
     /// Ready to paste into WhatsApp.
@@ -2428,8 +2435,8 @@ fn invited_of(attendees: &[String], reps: &[RepRef]) -> Invited {
     Invited::split(attendees, |a| rep_with(reps, a).is_some())
 }
 
-/// The guests of a meeting: the client first, then the organizer, the colleagues and the extra
-/// guests. The first address is the client's unless it is a colleague's; any other address that
+/// The guests of a meeting: the organizer first (29 Dec), then the client, the colleagues and the
+/// extra guests. The first address is the client's unless it is a colleague's; any other address that
 /// is not a sales colleague's is an extra guest (never shown as the client).
 fn guests_of(
     attendees: &[String],
@@ -2468,9 +2475,9 @@ fn guests_of(
         email: Some(a),
         role: "guest".into(),
     });
-    client
+    organizer_guest
         .into_iter()
-        .chain(organizer_guest)
+        .chain(client)
         .chain(team)
         .chain(extras)
         .collect()
@@ -2501,8 +2508,7 @@ fn guests_after_move(
     inv.addresses(organizer)
 }
 
-/// The colleagues' addresses for these ids: sales reps of the studio, without the caller (the
-/// organizer); `422 unknown_team_member` for anyone else, or for more than [`TEAM_MAX`].
+/// The colleagues' addresses for these ids: sales reps of the studio, without the organizer; `422 unknown_team_member` for anyone else, or for more than [`TEAM_MAX`].
 fn team_addresses(ids: &[Uuid], reps: &[RepRef], me: UserId) -> Result<Vec<String>, ApiError> {
     if ids.len() > TEAM_MAX {
         return Err(ApiError::Unprocessable("unknown_team_member"));
@@ -2671,9 +2677,13 @@ pub struct MeetingList {
     pub meetings: Vec<MeetingOut>,
     /// Colleagues who can be invited (the sales team, without the caller).
     pub team: Vec<MeetingTeamMember>,
-    /// The caller, who organizes what they book: their name, and the address the calendar is on
-    /// (their connected Google account, else their portal address).
+    /// Who organizes what the caller books: the caller, or the lead's rep when the caller sees
+    /// everyone's leads and that rep's Google is connected. Their name, and the address the
+    /// calendar is on (their connected Google account, else their portal address).
     pub organizer: MeetingTeamMember,
+    /// What the caller books goes on the organizer's calendar, not their own (so they need no
+    /// Google connection of their own).
+    pub for_rep: bool,
 }
 
 #[derive(Deserialize)]
@@ -2688,6 +2698,7 @@ async fn rep_zone(c: &mut sqlx::PgConnection, rep: UserId) -> Result<String, sql
         .time_zone)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn meeting_out(
     m: MeetingRow,
     me: UserId,
@@ -2696,7 +2707,9 @@ fn meeting_out(
     rep_tz: &str,
     reminders: &[ReminderRow],
     reps: &[RepRef],
+    see_all: bool,
 ) -> MeetingOut {
+    let mine = may_change(&m, me, see_all);
     let copy_text = copy_text(
         first_name(&person.name).as_deref(),
         m.at,
@@ -2718,13 +2731,144 @@ fn meeting_out(
         invitation_sent: None,
         guests: guests_of(&attendees, person, reps, m.rep_id),
         attendees,
-        mine: m.rep_id == me.as_uuid(),
+        mine,
+        on_my_calendar: m.rep_id == me.as_uuid(),
+        owner_not_connected: None,
         rep_time_zone: rep_tz.to_string(),
         copy_text,
         reminders: to_go(reminders, m.id),
     }
 }
 
+/// Who may move or cancel a meeting: the rep whose calendar holds it, and whoever booked it for
+/// that rep while they still see everyone's leads.
+fn may_change(m: &MeetingRow, me: UserId, see_all: bool) -> bool {
+    m.rep_id == me.as_uuid() || (see_all && m.booked_by == Some(me.as_uuid()))
+}
+
+/// The invitation's "Booked by" line: the person who pressed Book.
+fn booked_by_line(name: &str, email: &str) -> String {
+    match email.trim() {
+        "" => format!("Booked by {name}"),
+        e => format!("Booked by {name} ({e})"),
+    }
+}
+
+/// Whose Google calendar a new booking goes on (29 Dec).
+struct Holder {
+    user: UserId,
+    /// The holder's token, when it is not the caller: already refreshed, so a dead grant shows
+    /// before anything is reserved.
+    token: Option<String>,
+    /// The holder's Google address, when they are not the caller.
+    google: Option<String>,
+    /// The lead's rep, when their Google cannot be used and the caller's calendar is instead.
+    owner_not_connected: Option<String>,
+    /// The lead's rep, when the caller books for them: their coming meeting counts too.
+    owner: Option<UserId>,
+}
+
+/// The caller's calendar; or the lead owner's when the caller sees everyone's leads and the owner
+/// is someone else with a working Google connection. A booking whose answer never came is tried
+/// again on the calendar it was first sent to (the event id is kept there).
+async fn calendar_holder(
+    state: &AppState,
+    user: &SalesUser,
+    person_id: SalesPersonId,
+) -> Result<Result<Holder, Response>, ApiError> {
+    let me = user.0.user_id;
+    let now = state.clock.now();
+    let mut mine = Holder {
+        user: me,
+        token: None,
+        google: None,
+        owner_not_connected: None,
+        owner: None,
+    };
+    if !can(&user.0, Cap::SalesSeeAll, None) {
+        return Ok(Ok(mine));
+    }
+    let found = with_user(&state.db, me, async |c| {
+        let person = people::person(c, person_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let Some(owner) = person.owner().filter(|o| *o != me) else {
+            return Ok(None);
+        };
+        let earlier: Option<Uuid> = sqlx::query_scalar(
+            "select rep_id from app.sales_meetings \
+             where person_id = $1 and rep_id = any($2) and state = 'booked' \
+               and confirmed_at is null and calendar_event_id is not null and at > $3 \
+             order by at, id limit 1",
+        )
+        .bind(person_id.as_uuid())
+        .bind(vec![me.as_uuid(), owner.as_uuid()])
+        .bind(now)
+        .fetch_optional(&mut *c)
+        .await?;
+        let (_, name) = connections::me(c, owner).await?;
+        Ok::<_, ApiError>(Some((StudioId(person.studio_id), owner, name, earlier)))
+    })
+    .await?;
+    let Some((studio, owner, name, earlier)) = found else {
+        return Ok(Ok(mine));
+    };
+    mine.owner = Some(owner);
+    if earlier == Some(me.as_uuid()) {
+        return Ok(Ok(mine));
+    }
+    let ctx = Ctx::System(studio);
+    match refreshed_token(state, ctx, owner).await {
+        Ok(token) => {
+            let google = google_address(state, ctx, owner).await?;
+            Ok(Ok(Holder {
+                user: owner,
+                token: Some(token),
+                google,
+                owner_not_connected: None,
+                owner: Some(owner),
+            }))
+        }
+        Err(GoogleAuthError::Db(e)) => Err(e.into()),
+        Err(GoogleAuthError::Unavailable(_)) => Ok(Err(unavailable())),
+        // The event may be on the owner's calendar already: never a second one on the caller's.
+        Err(_) if earlier.is_some() => Ok(Err(refused("calendar_not_connected"))),
+        Err(_) => {
+            mine.owner_not_connected = Some(name);
+            Ok(Ok(mine))
+        }
+    }
+}
+
+/// The address of `user`'s Google connection.
+async fn google_address(
+    state: &AppState,
+    ctx: Ctx,
+    user: UserId,
+) -> Result<Option<String>, sqlx::Error> {
+    in_ctx(state, ctx, async |c| {
+        Ok(connections::get(c, user).await?.map(|r| r.email))
+    })
+    .await
+}
+
+/// [`refresh_after_401`] for the calendar `holder`: a refusal for someone else's calendar says
+/// so, never "connect your Google".
+async fn refresh_holder(
+    state: &AppState,
+    ctx: Ctx,
+    holder: UserId,
+    me: UserId,
+) -> Result<Result<String, Response>, ApiError> {
+    Ok(match refresh_after_401(state, ctx, holder).await? {
+        Err(answer) if holder != me && answer.status() == StatusCode::CONFLICT => {
+            Err(refused("calendar_not_connected"))
+        }
+        other => other,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn event_for(
     person: &PersonRow,
     company: Option<&CompanyRow>,
@@ -2733,12 +2877,18 @@ fn event_for(
     zone: &str,
     attendees: Vec<String>,
     remarks: Option<&str>,
+    organizer: Option<String>,
+    booked_by: Option<&str>,
 ) -> NewEvent {
     let mut description = format!("Call with {}", person.name);
     if let Some(c) = company {
         description.push_str(&format!(", {}", c.name));
     }
     description.push('.');
+    if let Some(line) = booked_by {
+        description.push('\n');
+        description.push_str(line);
+    }
     if let Some(r) = remarks.filter(|r| !r.trim().is_empty()) {
         description.push_str("\n\n");
         description.push_str(r.trim());
@@ -2755,6 +2905,7 @@ fn event_for(
         end: at + Duration::minutes(minutes as i64),
         time_zone: zone.to_string(),
         attendees,
+        organizer,
         request_id: Uuid::now_v7().to_string(),
         id: None,
     }
@@ -2766,8 +2917,9 @@ fn own_event_id() -> String {
 }
 
 /// A booked meeting of the rep with the lead still ahead, as Book reads it: its id, its event id,
-/// whether Google confirmed it, and when a press took it to ask Google (round 4, 5.3).
-type ComingRow = (Uuid, Option<String>, bool, Option<DateTime<Utc>>);
+/// whether Google confirmed it, when a press took it to ask Google (round 4, 5.3), and whose
+/// calendar it is on.
+type ComingRow = (Uuid, Option<String>, bool, Option<DateTime<Utc>>, Uuid);
 
 /// How long a press of Book holds its reservation against another press (round 4, 5.3): longer
 /// than a request may run (`REQUEST_TIMEOUT_SECS`), so a hold this old belongs to a press that is
@@ -2851,7 +3003,8 @@ async fn lock_person(c: &mut sqlx::PgConnection, person: SalesPersonId) -> Resul
         .map(|_| ())
 }
 
-/// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
+/// `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar (on
+/// the lead owner's when the caller holds `sales.see_all` and that rep's Google is connected),
 /// invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
 /// already in a meeting status keeps it, with the new time), a timeline entry, and the ready
 /// text to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing
@@ -2905,8 +3058,11 @@ async fn book_meeting(
         person: PersonRow,
         company: Option<CompanyRow>,
         attendees: Vec<String>,
-        my_name: String,
+        /// The calendar holder's name and zone.
+        holder_name: String,
         zone: String,
+        holder_google: Option<String>,
+        booked_by: String,
         reps: Vec<RepRef>,
         /// The address sent with the booking, to save to the lead once Google has the event.
         save_email: Option<String>,
@@ -2916,6 +3072,12 @@ async fn book_meeting(
         Refuse(&'static str),
         Go(Box<Booking>),
     }
+    let see_all = can(&user.0, Cap::SalesSeeAll, None);
+    let held = match calendar_holder(&state, &user, person_id).await? {
+        Ok(h) => h,
+        Err(answer) => return Ok(answer),
+    };
+    let holder = held.user;
     let pre = with_user(&state.db, me, async |c| {
         // One press of Book at a time for this lead (round 3, 5.3): two presses read the same
         // meetings and made two events, or recorded one booking twice. The second waits here,
@@ -2946,13 +3108,18 @@ async fn book_meeting(
             (None, Some(given)) => (given.clone(), Some(given.clone())),
             (None, None) => return Ok(Pre::Refuse("no_email")),
         };
-        let row = connections::get(c, me).await?;
-        if let Some(code) = connection_block(&state, row.as_ref()) {
-            return Ok(Pre::Refuse(code));
-        }
+        let holder_google = if holder == me {
+            let row = connections::get(c, me).await?;
+            if let Some(code) = connection_block(&state, row.as_ref()) {
+                return Ok(Pre::Refuse(code));
+            }
+            row.map(|r| r.email)
+        } else {
+            held.google.clone()
+        };
         let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
-        let team = team_addresses(&body.team_user_ids, &reps, me)?;
-        let organizer = organizer_addresses(&reps, me, row.as_ref().map(|r| r.email.as_str()));
+        let team = team_addresses(&body.team_user_ids, &reps, holder)?;
+        let organizer = organizer_addresses(&reps, holder, holder_google.as_deref());
         let attendees = Invited {
             client: Some(client),
             team,
@@ -2964,35 +3131,48 @@ async fn book_meeting(
         // never came (not confirmed) is this one, tried again: its own event id goes again, so
         // Google refuses a second event (round 2, 5.9). Confirmed means Google answered: a
         // reminder's entry on the lead's history no longer reads as a booking (round 3, 5.2).
+        let mut reps_counted = vec![me.as_uuid()];
+        reps_counted.extend(held.owner.map(|o| o.as_uuid()));
         let coming: Vec<ComingRow> = sqlx::query_as(
-            "select m.id, m.calendar_event_id, m.confirmed_at is not null, m.held_at \
+            "select m.id, m.calendar_event_id, m.confirmed_at is not null, m.held_at, m.rep_id \
              from app.sales_meetings m \
-             where m.person_id = $1 and m.rep_id = $2 and m.state = 'booked' and m.at > $3 \
+             where m.person_id = $1 and m.rep_id = any($2) and m.state = 'booked' and m.at > $3 \
              order by m.at, m.id",
         )
         .bind(person_id.as_uuid())
-        .bind(me.as_uuid())
+        .bind(reps_counted)
         .bind(now)
         .fetch_all(&mut *c)
         .await?;
-        let earlier = coming.iter().find_map(|(id, ev, done, held)| match ev {
-            Some(ev) if !done => Some((*id, ev.clone(), *held)),
-            _ => None,
-        });
-        if coming.iter().any(|(_, ev, done, _)| *done || ev.is_none()) {
+        let earlier = coming
+            .iter()
+            .find_map(|(id, ev, done, held, rep)| match ev {
+                Some(ev) if !done => Some((*id, ev.clone(), *held, *rep)),
+                _ => None,
+            });
+        if coming.iter().any(|(_, ev, done, ..)| *done || ev.is_none()) {
             return Ok(Pre::Refuse("already_booked"));
         }
         // Another press is asking Google for this booking right now: taking it up would send
         // the same event again, and the client an "Updated invitation" (round 4, 5.3).
-        if earlier.as_ref().is_some_and(|(_, _, held)| {
-            held.is_some_and(|h| h > now - Duration::seconds(BOOKING_HOLD_SECS))
+        if earlier.as_ref().is_some_and(|(_, _, held, rep)| {
+            *rep != holder.as_uuid()
+                || held.is_some_and(|h| h > now - Duration::seconds(BOOKING_HOLD_SECS))
         }) {
             return Ok(Pre::Refuse("request_in_progress"));
         }
-        let (_, my_name) = connections::me(c, me).await?;
-        let zone = rep_zone(c, me).await?;
+        let (my_email, my_name) = connections::me(c, me).await?;
+        let line = booked_by_line(&my_name, &my_email);
+        let (holder_name, zone) = if holder == me {
+            (my_name, rep_zone(c, me).await?)
+        } else {
+            match reps.iter().find(|r| r.user_id == holder) {
+                Some(r) => (r.name.clone(), r.time_zone.clone()),
+                None => (connections::me(c, holder).await?.1, "Asia/Kolkata".into()),
+            }
+        };
         let reserved = match earlier {
-            Some((meeting, event_id, _)) => {
+            Some((meeting, event_id, ..)) => {
                 meetings::move_to(c, meeting, body.at, body.minutes, &attendees)
                     .await?
                     .ok_or(ApiError::NotFound)?;
@@ -3013,7 +3193,8 @@ async fn book_meeting(
                     &meetings::NewMeeting {
                         studio: StudioId(person.studio_id),
                         person: person_id,
-                        rep: me,
+                        rep: holder,
+                        booked_by: me,
                         at: body.at,
                         minutes: body.minutes,
                         attendees: &attendees,
@@ -3035,17 +3216,20 @@ async fn book_meeting(
             }
         };
         // This press holds it until Google answers (round 4, 5.3).
-        sqlx::query("update app.sales_meetings set held_at = $2 where id = $1")
+        sqlx::query("update app.sales_meetings set held_at = $2, booked_by = $3 where id = $1")
             .bind(reserved.meeting)
             .bind(reserved.held_at)
+            .bind(me.as_uuid())
             .execute(&mut *c)
             .await?;
         Ok::<_, ApiError>(Pre::Go(Box::new(Booking {
             person,
             company,
             attendees,
-            my_name,
+            holder_name,
             zone,
+            holder_google,
+            booked_by: line,
             reps,
             save_email,
             reserved,
@@ -3056,8 +3240,10 @@ async fn book_meeting(
         person,
         company,
         attendees,
-        my_name,
+        holder_name,
         zone,
+        holder_google,
+        booked_by,
         reps,
         save_email,
         reserved,
@@ -3078,7 +3264,16 @@ async fn book_meeting(
     // never go to the client, and a booking without remarks keeps them on the lead as they are
     // (round 4, 5.1).
     let stored_remarks = remarks.clone().or_else(|| person.meeting_remarks.clone());
-    let mut token = match access_token(&state, Ctx::User(me), me).await {
+    let holder_ctx = if holder == me {
+        Ctx::User(me)
+    } else {
+        Ctx::System(StudioId(person.studio_id))
+    };
+    let got = match held.token {
+        Some(t) => Ok(t),
+        None => access_token(&state, holder_ctx, holder).await,
+    };
+    let mut token = match got {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => {
             drop_reservation(&state, me, &reserved).await;
@@ -3101,6 +3296,8 @@ async fn book_meeting(
         &zone,
         attendees.clone(),
         remarks.as_deref(),
+        holder_google,
+        Some(&booked_by),
     );
     // Our own id, and one Meet link however often it is tried.
     ev.id = Some(reserved.event_id.clone());
@@ -3113,7 +3310,7 @@ async fn book_meeting(
     let mut refreshed = false;
     if matches!(creating, Err(CalError::Unauthorized)) {
         refreshed = true;
-        match refresh_after_401(&state, Ctx::User(me), me).await {
+        match refresh_holder(&state, holder_ctx, holder, me).await {
             Ok(Ok(t)) => {
                 token = t;
                 creating = cal.create(&token, &ev).await;
@@ -3149,7 +3346,7 @@ async fn book_meeting(
             };
             let mut again = take_up(&token).await;
             if matches!(again, Err(CalError::Unauthorized)) && !refreshed {
-                match refresh_after_401(&state, Ctx::User(me), me).await {
+                match refresh_holder(&state, holder_ctx, holder, me).await {
                     Ok(Ok(t)) => {
                         token = t;
                         again = take_up(&token).await;
@@ -3212,7 +3409,8 @@ async fn book_meeting(
         Err(e) if e.user_limit_reached() => {
             tracing::warn!(reason = %e, "meeting booking hit the rep's calendar usage limits");
             drop_reservation(&state, me, &reserved).await;
-            alert_calendar_account_limit(&state, me, &my_name, StudioId(person.studio_id)).await;
+            alert_calendar_account_limit(&state, holder, &holder_name, StudioId(person.studio_id))
+                .await;
             return Ok(calendar_account_limit());
         }
         // Too many requests (a 429, or a 403 for a rate limit): Google made nothing. The
@@ -3345,11 +3543,9 @@ async fn book_meeting(
         }
         cancel_if_failed(saved, &*state.sales.google.calendar, &token, &made.id).await?
     };
-    Ok((
-        StatusCode::CREATED,
-        Json(meeting_out(row, me, &person, &my_name, &zone, &due, &reps)),
-    )
-        .into_response())
+    let mut out = meeting_out(row, me, &person, &holder_name, &zone, &due, &reps, see_all);
+    out.owner_not_connected = held.owner_not_connected;
+    Ok((StatusCode::CREATED, Json(out)).into_response())
 }
 
 /// `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its
@@ -3367,7 +3563,8 @@ async fn list_meetings(
 ) -> Result<Json<MeetingList>, ApiError> {
     let person_id = SalesPersonId(path_id(q.person_id.as_deref().unwrap_or_default())?);
     let me = user.0.user_id;
-    let out = with_user(&state.db, me, async |c| {
+    let see_all = can(&user.0, Cap::SalesSeeAll, None);
+    let (mut out, owner, studio) = with_user(&state.db, me, async |c| {
         let person = people::person(c, person_id)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -3387,7 +3584,9 @@ async fn list_meetings(
                 .find(|r| r.user_id == rep)
                 .map(|r| r.time_zone.clone())
                 .unwrap_or_else(|| "Asia/Kolkata".into());
-            out.push(meeting_out(m, me, &person, &name, &zone, &due, &reps));
+            out.push(meeting_out(
+                m, me, &person, &name, &zone, &due, &reps, see_all,
+            ));
         }
         // The lead's own zone by Today's rule (the area code of a US number settles it), for
         // the warning outside 08:00 to 20:00 their time.
@@ -3401,7 +3600,8 @@ async fn list_meetings(
             person.country.as_deref(),
             main.as_deref(),
         );
-        // The organizer: the caller, on the calendar of their connected Google account.
+        // The organizer: the caller, on the calendar of their connected Google account (or the
+        // lead's rep, filled in below).
         let (my_email, my_name) = connections::me(c, me).await?;
         let google = connections::get(c, me)
             .await?
@@ -3412,7 +3612,16 @@ async fn list_meetings(
             name: my_name,
             email: google.or_else(|| Some(my_email).filter(|e| !e.is_empty())),
         };
-        Ok::<_, ApiError>(MeetingList {
+        let owner = person
+            .owner()
+            .filter(|o| see_all && *o != me)
+            .and_then(|o| reps.iter().find(|r| r.user_id == o))
+            .map(|r| MeetingTeamMember {
+                id: r.user_id.as_uuid(),
+                name: r.name.clone(),
+                email: r.email.clone(),
+            });
+        let list = MeetingList {
             person_time_zone: Some(theirs.name().to_string()),
             person_name: person.name.clone(),
             person_email: invitable_email(&person),
@@ -3420,7 +3629,6 @@ async fn list_meetings(
             meetings: out,
             team: reps
                 .iter()
-                .filter(|r| r.user_id != me)
                 .map(|r| MeetingTeamMember {
                     id: r.user_id.as_uuid(),
                     name: r.name.clone(),
@@ -3428,16 +3636,36 @@ async fn list_meetings(
                 })
                 .collect(),
             organizer,
-        })
+            for_rep: false,
+        };
+        Ok::<_, ApiError>((list, owner, StudioId(person.studio_id)))
     })
     .await?;
+    if let Some(owner) = owner {
+        let id = UserId(owner.id);
+        let ctx = Ctx::System(studio);
+        let row = in_ctx(&state, ctx, async |c| connections::get(c, id).await).await?;
+        if let Some(row) = row
+            && connection_block(&state, Some(&row)).is_none()
+        {
+            out.organizer = MeetingTeamMember {
+                email: Some(row.email),
+                ..owner
+            };
+            out.for_rep = true;
+        }
+    }
+    let organizer = out.organizer.id;
+    out.team.retain(|m| m.id != organizer);
     Ok(Json(out))
 }
 
-/// The caller's own booked meeting, its person, and the rep's name and zone.
+/// A booked meeting the caller may change ([`may_change`]), its person, and the name and zone of
+/// the rep whose calendar holds it.
 async fn my_meeting(
     state: &AppState,
     me: UserId,
+    see_all: bool,
     id: Uuid,
 ) -> Result<Result<(MeetingRow, PersonRow, String, String), &'static str>, ApiError> {
     with_user(&state.db, me, async |c| {
@@ -3445,14 +3673,22 @@ async fn my_meeting(
         let person = people::person(c, SalesPersonId(m.person_id))
             .await?
             .ok_or(ApiError::NotFound)?;
-        if m.rep_id != me.as_uuid() {
+        if !may_change(&m, me, see_all) {
             return Ok(Err("not_your_calendar"));
         }
         if m.state != "booked" {
             return Ok(Err("cancelled"));
         }
-        let (_, name) = connections::me(c, me).await?;
-        let zone = rep_zone(c, me).await?;
+        let rep = UserId(m.rep_id);
+        let (name, zone) = if rep == me {
+            (connections::me(c, me).await?.1, rep_zone(c, me).await?)
+        } else {
+            let reps = db::sales::access::sales_reps(c, StudioId(m.studio_id)).await?;
+            match reps.into_iter().find(|r| r.user_id == rep) {
+                Some(r) => (r.name, r.time_zone),
+                None => (connections::me(c, rep).await?.1, "Asia/Kolkata".into()),
+            }
+        };
         Ok::<_, ApiError>(Ok((m, person, name, zone)))
     })
     .await
@@ -3484,7 +3720,8 @@ async fn move_meeting(
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let me = user.0.user_id;
     let now = state.clock.now();
-    let (m, person, name, zone) = match my_meeting(&state, me, id).await? {
+    let see_all = can(&user.0, Cap::SalesSeeAll, None);
+    let (m, person, name, zone) = match my_meeting(&state, me, see_all, id).await? {
         Ok(x) => x,
         Err(code) => return Ok(refused(code)),
     };
@@ -3525,27 +3762,35 @@ async fn move_meeting(
         return Ok(refused("has_email"));
     }
     let save_email = given_email.clone().filter(|g| own.as_ref() != Some(g));
-    let mut token = match access_token(&state, Ctx::User(me), me).await {
+    // The calendar holding the event, and its token.
+    let holder = UserId(m.rep_id);
+    let holder_ctx = if holder == me {
+        Ctx::User(me)
+    } else {
+        Ctx::System(StudioId(m.studio_id))
+    };
+    let mut token = match access_token(&state, holder_ctx, holder).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
         Err(GoogleAuthError::Unavailable(_)) => return Ok(unavailable()),
-        Err(e) => return Ok(refused(e.code())),
+        Err(e) if holder == me => return Ok(refused(e.code())),
+        Err(_) => return Ok(refused("calendar_not_connected")),
     };
-    let (company, reps, google) = with_user(&state.db, me, async |c| {
+    let google = google_address(&state, holder_ctx, holder).await?;
+    let (company, reps) = with_user(&state.db, me, async |c| {
         let company = match person.company_id {
             Some(co) => people::company(c, SalesCompanyId(co)).await?,
             None => None,
         };
         let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
-        let google = connections::get(c, me).await?.map(|r| r.email);
-        Ok::<_, sqlx::Error>((company, reps, google))
+        Ok::<_, sqlx::Error>((company, reps))
     })
     .await?;
     let new_team = match &body.team_user_ids {
-        Some(ids) => Some(team_addresses(ids, &reps, me)?),
+        Some(ids) => Some(team_addresses(ids, &reps, holder)?),
         None => None,
     };
-    let organizer = organizer_addresses(&reps, me, google.as_deref());
+    let organizer = organizer_addresses(&reps, holder, google.as_deref());
     let before: Vec<String> = serde_json::from_value(m.attendees.clone()).unwrap_or_default();
     // The client's address as it is now (23 Dec): the one the rep just typed, else the lead's;
     // added when they were missing, and in place of an old one (changed, or bounced and typed
@@ -3591,6 +3836,8 @@ async fn move_meeting(
                 &zone,
                 wanted.clone(),
                 None,
+                google.clone(),
+                None,
             )
         };
         let cal = &state.sales.google.calendar;
@@ -3598,7 +3845,7 @@ async fn move_meeting(
         // A 401: Google changed nothing. Refreshed once and asked again; only Google refusing
         // the refresh marks the connection (round 5, 3.7).
         if matches!(moving, Err(CalError::Unauthorized)) {
-            match refresh_after_401(&state, Ctx::User(me), me).await? {
+            match refresh_holder(&state, holder_ctx, holder, me).await? {
                 Ok(t) => {
                     token = t;
                     moving = cal.update(&token, event, &ev, true).await;
@@ -3699,7 +3946,7 @@ async fn move_meeting(
     })
     .await?;
     let (row, due) = row;
-    let mut out = meeting_out(row, me, &person, &name, &zone, &due, &reps);
+    let mut out = meeting_out(row, me, &person, &name, &zone, &due, &reps, see_all);
     out.invitation_sent = Some(sent);
     Ok(Json(out).into_response())
 }
@@ -3720,22 +3967,30 @@ async fn cancel_meeting(
     let id = path_id(&raw)?;
     let me = user.0.user_id;
     let now = state.clock.now();
-    let (m, person, _, zone) = match my_meeting(&state, me, id).await? {
+    let see_all = can(&user.0, Cap::SalesSeeAll, None);
+    let (m, person, _, zone) = match my_meeting(&state, me, see_all, id).await? {
         Ok(x) => x,
         Err(code) => return Ok(refused(code)),
     };
-    let mut token = match access_token(&state, Ctx::User(me), me).await {
+    let holder = UserId(m.rep_id);
+    let holder_ctx = if holder == me {
+        Ctx::User(me)
+    } else {
+        Ctx::System(StudioId(m.studio_id))
+    };
+    let mut token = match access_token(&state, holder_ctx, holder).await {
         Ok(t) => t,
         Err(GoogleAuthError::Db(e)) => return Err(e.into()),
         Err(GoogleAuthError::Unavailable(_)) => return Ok(unavailable()),
-        Err(e) => return Ok(refused(e.code())),
+        Err(e) if holder == me => return Ok(refused(e.code())),
+        Err(_) => return Ok(refused("calendar_not_connected")),
     };
     if let Some(event) = &m.calendar_event_id {
         let cal = &state.sales.google.calendar;
         let mut cancelling = cal.cancel(&token, event).await;
         // A 401: refreshed once and asked again (round 5, 3.7).
         if matches!(cancelling, Err(CalError::Unauthorized)) {
-            match refresh_after_401(&state, Ctx::User(me), me).await? {
+            match refresh_holder(&state, holder_ctx, holder, me).await? {
                 Ok(t) => {
                     token = t;
                     cancelling = cal.cancel(&token, event).await;
@@ -3893,6 +4148,7 @@ mod tests {
             end: start + chrono::Duration::minutes(30),
             time_zone: "Asia/Kolkata".into(),
             attendees: vec![],
+            organizer: None,
             request_id: "r1".into(),
             id: None,
         }
