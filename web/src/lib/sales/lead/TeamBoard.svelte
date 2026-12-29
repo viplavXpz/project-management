@@ -27,7 +27,7 @@
 <List
 	label="Team today"
 	count={reps.length}
-	columns={{ name: 'Rep', detail: 'Called', next: pickupHeading(pickupDays), date: 'Meetings this week', status: 'Check', menu: true, statusWidth: '13rem' }}
+	columns={{ name: 'Rep', detail: 'Called', next: `Pick-up (${pickupDays === 1 ? '1 day' : `${pickupDays} days`})`, date: 'Meetings (week)', status: 'Check', menu: true }}
 	testid="team-board"
 >
 	{#snippet empty()}
@@ -37,10 +37,13 @@
 	<li class="market" data-testid="board-market"><h3>{group.label}</h3></li>
 	{#each group.reps as rep (rep.rep_id)}
 		{@const n = repColumns(rep)}
-		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. -->
+		{@const about = [peopleLine(rep), lastCallText(rep.last_call_at) && `Last call ${lastCallText(rep.last_call_at)}`, dialsLine(rep)].filter(Boolean)}
+		{@const why = [checkReason(rep), closesLine(rep), unansweredLine(rep)].filter(Boolean)}
+		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. From
+		     768 px a rep is one line; the rest about their calls is on hover. -->
 		{#snippet detail()}
-			<span class="called">
-				<span><span class="what">{'Called '}</span>{n.called}</span>
+			<span class="called" title={about.join('. ') || undefined}>
+				<span class="count"><span class="what">{'Called '}</span>{n.called}</span>
 				<span class="bar"
 					><Meter value={rep.dials_today} max={rep.target} label="Called today" valuetext="{calledText(rep)} calls" expected={expectedPercent(rep)} /></span
 				>
@@ -58,7 +61,6 @@
 			{next}
 			{date}
 			menu={teamMenu(rep, { cover: oncover, move: onmove })}
-			statusWidth="13rem"
 			testid="board-row"
 		>
 			{#snippet status()}
@@ -70,9 +72,13 @@
 				{:else}
 					<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
 				{/if}
-				{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
-				{#if closesLine(rep)}<span class="why" data-testid="board-closes">{closesLine(rep)}</span>{/if}
-				{#if unansweredLine(rep)}<span class="why" data-testid="board-unanswered">{unansweredLine(rep)}</span>{/if}
+				{#if why.length}
+					<span class="whys" title={why.join('. ')}>
+						{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
+						{#if closesLine(rep)}<span class="why" data-testid="board-closes">{closesLine(rep)}</span>{/if}
+						{#if unansweredLine(rep)}<span class="why" data-testid="board-unanswered">{unansweredLine(rep)}</span>{/if}
+					</span>
+				{/if}
 				</span>
 			{/snippet}
 		</ListRow>
@@ -114,8 +120,8 @@
 		gap: 2px;
 		min-width: 0;
 	}
-	/* The calls meter under the number (the one Today and My numbers draw): how far through the
-	   day's target, with a tick where "expected by now" falls. The words say the same. */
+	/* The calls meter (the one Today and My numbers draw): how far through the day's target, with a
+	   tick where "expected by now" falls. The words say the same. */
 	.bar {
 		display: block;
 		max-width: 8rem;
@@ -126,38 +132,101 @@
 		font: var(--t-tiny);
 		color: var(--text-2);
 	}
-	.why {
-		display: block;
-		margin-top: 2px;
-		white-space: normal;
-	}
 	.late {
 		color: inherit;
 		text-decoration: none;
 	}
-	/* The check: its pill, then the reason under it (UI audit, 23 Dec: side by side, the pill broke
-	   mid-word into a round blob, "Behin / d on calls"). A long check ("Behind on calls, behind on
-	   next actions", 7.1) wraps between words only, into a rounded box. */
+	/* The check: its pill, then the reason. */
 	.verdict {
 		display: grid;
 		justify-items: start;
 		gap: 2px;
 		min-width: 0;
 	}
-	.verdict :global(.ui-pill) {
-		white-space: normal;
-		overflow-wrap: normal;
-		word-break: normal;
-		height: auto;
-		min-height: 22px;
-		padding-block: 2px;
-		border-radius: 11px;
-	}
-	.verdict :global(.ui-pill > span) {
-		overflow: visible;
+	.whys {
+		min-width: 0;
 	}
 	.why {
-		margin-top: 0;
+		display: block;
+	}
+	@media (max-width: 767px) {
+		.verdict :global(.ui-pill) {
+			white-space: normal;
+			overflow-wrap: normal;
+			word-break: normal;
+			height: auto;
+			min-height: 22px;
+			padding-block: 2px;
+			border-radius: 11px;
+		}
+		.verdict :global(.ui-pill > span) {
+			overflow: visible;
+		}
+	}
+	/* One line a rep from 768 px (29 Dec, small laptops: about eight reps on a screen), the check
+	   taking what the numbers leave. */
+	@media (min-width: 768px) {
+		.board :global(.cols),
+		.board :global(.row) {
+			grid-template-columns: minmax(0, 1fr) 8.5rem 6.5rem 6.5rem minmax(0, 2.4fr) var(--hit);
+			column-gap: var(--space-3);
+		}
+		.board :global(.row) {
+			padding-block: var(--space-1);
+		}
+		.market {
+			padding-block: var(--space-1);
+		}
+		.called {
+			display: flex;
+			align-items: center;
+			gap: var(--space-2);
+			/* Above the row's link, so the hover words show. */
+			position: relative;
+			z-index: 1;
+		}
+		.count {
+			flex: none;
+			white-space: nowrap;
+		}
+		.bar {
+			flex: 1;
+			min-width: 0;
+		}
+		.last {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.verdict {
+			display: flex;
+			align-items: center;
+			gap: var(--space-2);
+		}
+		.verdict > :global(*:first-child) {
+			flex: 0 1 auto;
+			min-width: 0;
+		}
+		.verdict :global(.ui-pill) {
+			max-width: 100%;
+		}
+		.whys {
+			flex: 1 1 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+			position: relative;
+			z-index: 1;
+		}
+		.why {
+			display: inline;
+		}
+		.why + .why::before {
+			content: '· ';
+		}
 	}
 	/* A phone: the check on a line of its own under the rep's name, which keeps the width (the name
 	   wrapped, "Rina / Rep", beside the pill). */

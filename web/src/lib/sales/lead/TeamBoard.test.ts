@@ -92,7 +92,7 @@ describe('the Check column says why (screen review 09, Team 1)', () => {
 		expect(checkReason({ ...base, flags: ['pickup_far_below_team', 'behind_on_follow_ups'] as never, dials_today: 9 })).toBe("Pick-up rate 12% against the team's 40%. 3 late next actions");
 	});
 	it('uses_the_expected_count_when_the_server_gives_it', () => {
-		expect(checkReason({ ...base, dials_today: 12, expected_called_by_now: 40 })).toBe('12 of 50 calls, 40 expected by now');
+		expect(checkReason({ ...base, dials_today: 12, expected_called_by_now: 40 })).toBe('40 expected by now');
 	});
 	it('draws_the_bar_and_the_last_call', () => {
 		expect(calledPercent({ dials_today: 12, target: 50 })).toBe(24);

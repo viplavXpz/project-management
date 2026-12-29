@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { daysLabel, reportSections, rowGroups, COLUMNS, HELP, cells, countLine, cutLabel, groupName, isoWeekMonday, per100, query, rangeOk, rate, rowLabel, shortDay, startsLine, talk, showsTalk } from './numbers';
+import { KEY_COLUMNS, availableColumns } from './numbers';
 
 const row = (over: Record<string, unknown> = {}) =>
 	({ key: 'k', label: 'K', dials: 10, people_called: 8, pickups: 2, pickup_rate: 0.2, talk_minutes: 5, meetings: 1, discovery_done: 0, onboarded: 0, not_going_ahead: 0, ...over }) as never;
@@ -132,5 +133,18 @@ describe('showsTalk', () => {
 		expect(showsTalk(undefined, { talk_s: 0, timed: 0 })).toBe(false);
 		expect(showsTalk(true, { talk_s: 0, timed: 0 })).toBe(true);
 		expect(showsTalk(false, { talk_s: 90, timed: 1 })).toBe(true);
+	});
+});
+
+describe('the columns to choose from (29 Dec)', () => {
+	it('starts with the four that judge a rep', () => {
+		expect(KEY_COLUMNS).toEqual(['Calls', 'Pick-ups', 'Pick-up rate', 'Meetings']);
+	});
+
+	it('has no Talk time while portal calling is off and none is recorded', () => {
+		const has = (on: boolean, minutes: number) => availableColumns(on, [{ talk_minutes: minutes }]).some((c) => c.label === 'Talk time');
+		expect(has(false, 0)).toBe(false);
+		expect(has(true, 0)).toBe(true);
+		expect(has(false, 3)).toBe(true);
 	});
 });

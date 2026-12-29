@@ -60,7 +60,7 @@ test('the board has the columns Called, Pick-up, Meetings and Check (finding 14)
 	await page.goto('/sales/team');
 	await hydrated(page);
 	// UX 7.3: each measure says its time window.
-	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up rate (last 3 days)', 'Meetings this week', 'Check', '']);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up (3 days)', 'Meetings (week)', 'Check', '']);
 	const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
 	await expect(row.locator('.detail')).toHaveText(/\d+ of \d+\s*$/);
 	await expect(row.locator('.next')).toHaveText(/\d+%$/);
@@ -119,7 +119,7 @@ test('the numbers table changes with Cut by', async ({ page }) => {
 	await page.goto('/sales/numbers');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
-	await page.getByRole('group', { name: 'Cut by' }).getByRole('button', { name: 'Rep', exact: true }).click();
+	await pickOption(page.getByTestId('numbers-cut'), 'By rep');
 	await expect(page).toHaveURL(/by=rep/);
 	await expect(page.getByTestId('numbers-csv')).toHaveAttribute('href', /by=rep/);
 });
@@ -130,7 +130,7 @@ test('a rep sees only their own numbers, without a cut', async ({ page }) => {
 	await hydrated(page);
 	await goTo(page, 'My numbers');
 	await expect(page.getByRole('heading', { name: 'My numbers', level: 1 })).toBeVisible();
-	await expect(page.getByRole('group', { name: 'Cut by' })).toHaveCount(0);
+	await expect(page.getByTestId('numbers-cut')).toHaveCount(0);
 	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
 	await expect(page.getByTestId('report-text')).toContainText('Calls Dialed : 0');
 	await expect(page.getByTestId('report-copy')).toBeVisible();
@@ -196,10 +196,15 @@ test('at phone width the total carries its labels', async ({ page }) => {
 	const total = page.getByTestId('numbers-row').first();
 	await expect(total).toBeVisible();
 	const cells = total.locator('td.num');
-	await expect(cells).toHaveCount(9);
-	const labels = await cells.evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
-	expect(labels).toEqual(['Calls', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead'].map((l) => `"${l}"`));
-	await expect(cells.nth(6)).toHaveText('1'); // Discovery calls
+	const labels = () => cells.evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
+	// The four numbers that judge a rep; the others are under Columns.
+	await expect(cells).toHaveCount(4);
+	expect(await labels()).toEqual(['Calls', 'Pick-ups', 'Pick-up rate', 'Meetings'].map((l) => `"${l}"`));
+	await page.getByTestId('numbers-columns').click();
+	await page.getByRole('checkbox', { name: 'Discovery calls' }).check();
+	await expect(cells).toHaveCount(5);
+	expect((await labels())[4]).toBe('"Discovery calls"');
+	await expect(cells.nth(4)).toHaveText('1');
 });
 
 test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {

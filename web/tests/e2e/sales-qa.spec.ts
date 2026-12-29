@@ -647,7 +647,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await goTo(page, 'Numbers');
 		await rec.shot(page, 'numbers');
 		await rec.check(page, 'Numbers');
-		await page.getByRole('group', { name: 'Cut by' }).getByRole('button', { name: 'Import list', exact: true }).click();
+		await pickOption(page.getByTestId('numbers-cut'), 'By import list');
 		await expect(page).toHaveURL(/by=list/);
 		await hydrated(page);
 		rec.note(`numbers rows by list: ${(await page.getByTestId('numbers-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | ')}`);

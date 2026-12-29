@@ -6,6 +6,7 @@
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { shortDay, showsTalk } from './numbers';
 	import { change, duration, reportText, share } from './report';
@@ -35,14 +36,11 @@
 
 	const report = $derived(numbers.report);
 	const text = $derived(reportText(report));
-	/** "5 logged · 4 counted" (round 7, 3.2: four "called today" numbers for one rep): every call
-	 *  logged (call records, and a status set by hand with no call record), and those the calls
-	 *  target counts (call records, not a miss logged again in the same half-day). */
-	function loggedLine(logged: number, counted: number | null | undefined): string {
-		return counted == null ? String(logged) : `${logged} logged · ${counted} counted`;
-	}
-	const reportCounted = $derived((numbers.report as RepNumbers['report'] & Counted).counted);
+	/** The calls that count (round 7, 3.2: four "called today" numbers for one rep): every call
+	 *  logged (call records, and a status set by hand with no call record), and, under it, those the
+	 *  calls target counts (call records, not a miss logged again in the same half-day). */
 	const periodCounted = $derived((numbers.period as RepNumbers['period'] & Counted).counted);
+	const uid = $props.id();
 	let day = $state('');
 	let range = $state({ start: '', end: '' });
 	$effect(() => {
@@ -61,10 +59,13 @@
 
 	const now = $derived(numbers.period.totals);
 	const results = $derived(numbers.period.results);
-	const calling = $derived([
+	type Tile = { label: string; value: string; sub?: string; help?: string };
+	const calling = $derived<Tile[]>([
 		{
 			label: 'Calls',
-			value: loggedLine(now.calls, periodCounted),
+			// Two lines, so the value never wraps in its tile.
+			value: periodCounted == null ? String(now.calls) : `${now.calls} logged`,
+			sub: periodCounted == null ? undefined : `${periodCounted} counted`,
 			help: 'Logged: every call saved, a status you set after a call from your own phone included. Counted: the calls your target counts'
 		},
 		// D11 (the owner, 23 Dec): calls logged by hand against those started with the Call button.
@@ -119,103 +120,114 @@
 	};
 </script>
 
-<section class="card report" aria-labelledby="report-head" data-testid="day-report">
-	<div class="top">
-		<h2 id="report-head">End-of-day report</h2>
-		<DatePicker bind:value={day} label="Report day" max={numbers.today} today={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
-	</div>
-	<pre data-testid="report-text">{text}</pre>
-	{#if reportCounted != null}
-		<p class="meta" data-testid="report-counted">Calls Dialed is every call logged: {loggedLine(report.dials, reportCounted)} towards your target.</p>
-	{/if}
-	{#if report.unsaved > 0}
-		<p class="meta">{report.unsaved === 1 ? '1 call has' : `${report.unsaved} calls have`} no outcome saved yet, so {report.unsaved === 1 ? 'it is' : 'they are'} in no status line.</p>
-	{/if}
-	<div><button type="button" class="btn" onclick={copy} data-testid="report-copy">Copy for WhatsApp</button></div>
-</section>
+<div class="columns">
+	<section class="card report" aria-labelledby="report-head" data-testid="day-report">
+		<div class="top">
+			<h2 id="report-head">End-of-day report</h2>
+			<DatePicker bind:value={day} label="Report day" max={numbers.today} today={numbers.today} testid="report-day" onValueChange={(d) => d && ondays({ day: d })} />
+		</div>
+		<pre data-testid="report-text">{text}</pre>
+		{#if report.unsaved > 0}
+			<p class="meta">{report.unsaved === 1 ? '1 call has' : `${report.unsaved} calls have`} no outcome saved yet, so {report.unsaved === 1 ? 'it is' : 'they are'} in no status line.</p>
+		{/if}
+		<div><button type="button" class="btn" onclick={copy} data-testid="report-copy">Copy for WhatsApp</button></div>
+	</section>
 
-<div class="periods" role="group" aria-label="Period">
-	{#each PERIODS as p (p.value)}
-		<button type="button" class="btn quiet small choice" aria-pressed={period === p.value} onclick={() => ondays({ period: p.value })}>{p.label}</button>
-	{/each}
-	<div class="range">
-		<DateRangePicker
-			bind:value={range}
-			label="Chosen dates"
-			max={numbers.today}
-			today={numbers.today}
-			onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
-		/>
+	<div class="rest">
+		<div class="periods" role="group" aria-label="Period">
+			{#each PERIODS as p (p.value)}
+				<button type="button" class="btn quiet small choice" aria-pressed={period === p.value} onclick={() => ondays({ period: p.value })}>{p.label}</button>
+			{/each}
+			<div class="range">
+				<DateRangePicker
+					bind:value={range}
+					label="Chosen dates"
+					max={numbers.today}
+					today={numbers.today}
+					onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
+				/>
+			</div>
+		</div>
+
+		<section aria-labelledby="calling-head">
+			<h2 id="calling-head">Calling</h2>
+			<div class="target" data-testid="target">
+				<span>Today: {numbers.today_calls} of {numbers.target} calls</span>
+				<span class="goal"
+					><Meter value={numbers.today_calls} max={numbers.target} label="Called today" valuetext="{numbers.today_calls} of {numbers.target} calls" /></span
+				>
+			</div>
+			<dl class="stats">
+				{#each calling as s, i (s.label)}
+					<div>
+						<dt>
+							{#if s.help}
+								<!-- What the number means: on hover or focus of its name. -->
+								<Tooltip text={s.help}>
+									{#snippet children({ props })}
+										<button type="button" class="hdr" {...props} aria-describedby="{uid}-help-{i}">{s.label}</button>
+									{/snippet}
+								</Tooltip>
+							{:else}{s.label}{/if}
+						</dt>
+						<dd>{s.value}</dd>
+						{#if s.sub}<dd class="help">{s.sub}</dd>{/if}
+						{#if s.help}<dd class="help said" id="{uid}-help-{i}">{s.help}</dd>{/if}
+					</div>
+				{/each}
+			</dl>
+		</section>
+
+		<section aria-labelledby="outcomes-head">
+			<h2 id="outcomes-head">Call outcomes</h2>
+			{#if numbers.outcomes.length}
+				<ul class="bars">
+					{#each numbers.outcomes as o (o.code)}
+						<li>
+							<span class="name" title={o.label}>{o.code} <span class="meta">{o.label}</span></span>
+							<span class="track" aria-hidden="true"><i style:width="{(o.count / mostOutcomes) * 100}%"></i></span>
+							<span class="n">{o.count}</span>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="meta">No call outcomes in these days.</p>
+			{/if}
+		</section>
+
+		<section class="line" aria-labelledby="meetings-head">
+			<h2 id="meetings-head">Meetings</h2>
+			<dl>
+				{#each meetings as s (s.label)}
+					<div>
+						<dt>{s.label}</dt>
+						<dd>{s.value}</dd>
+					</div>
+				{/each}
+			</dl>
+		</section>
+
+		<section class="line" aria-labelledby="follow-head">
+			<h2 id="follow-head">Next actions</h2>
+			<dl>
+				<div>
+					<dt>Due today</dt>
+					<dd>{numbers.due_today}</dd>
+				</div>
+				<div>
+					<dt>Overdue</dt>
+					<dd>{numbers.overdue}</dd>
+				</div>
+			</dl>
+		</section>
 	</div>
 </div>
 
-<section aria-labelledby="calling-head">
-	<h2 id="calling-head">Calling</h2>
-	<div class="target" data-testid="target">
-		<span>Today: {numbers.today_calls} of {numbers.target} calls</span>
-		<span class="goal"
-			><Meter value={numbers.today_calls} max={numbers.target} label="Called today" valuetext="{numbers.today_calls} of {numbers.target} calls" /></span
-		>
-	</div>
-	<dl class="stats">
-		{#each calling as s (s.label)}
-			<div>
-				<dt>{s.label}</dt>
-				<dd>{s.value}</dd>
-				{#if s.help}<dd class="help">{s.help}</dd>{/if}
-			</div>
-		{/each}
-	</dl>
-</section>
-
-<section aria-labelledby="outcomes-head">
-	<h2 id="outcomes-head">Call outcomes</h2>
-	{#if numbers.outcomes.length}
-		<ul class="bars">
-			{#each numbers.outcomes as o (o.code)}
-				<li>
-					<span class="name">{o.code} <span class="meta">{o.label}</span></span>
-					<span class="track" aria-hidden="true"><i style:width="{(o.count / mostOutcomes) * 100}%"></i></span>
-					<span class="n">{o.count}</span>
-				</li>
-			{/each}
-		</ul>
-	{:else}
-		<p class="meta">No call outcomes in these days.</p>
-	{/if}
-</section>
-
-<section aria-labelledby="meetings-head">
-	<h2 id="meetings-head">Meetings</h2>
-	<dl class="stats">
-		{#each meetings as s (s.label)}
-			<div>
-				<dt>{s.label}</dt>
-				<dd>{s.value}</dd>
-			</div>
-		{/each}
-	</dl>
-</section>
-
-<section aria-labelledby="follow-head">
-	<h2 id="follow-head">Next actions</h2>
-	<dl class="stats">
-		<div>
-			<dt>Due today</dt>
-			<dd>{numbers.due_today}</dd>
-		</div>
-		<div>
-			<dt>Overdue</dt>
-			<dd>{numbers.overdue}</dd>
-		</div>
-	</dl>
-</section>
-
 {#if numbers.by_day.length > 1}
-	<section aria-labelledby="days-head">
-		<h2 id="days-head">By day</h2>
+	<details>
+		<summary><h2 id="days-head">By day</h2></summary>
 		<p class="meta legend"><span class="key calls"></span> Calls <span class="key picked"></span> Answered</p>
-		<ol class="chart">
+		<ol class="chart" aria-labelledby="days-head">
 			{#each numbers.by_day as d (d.day)}
 				<li title="{shortDay(d.day)}: {d.calls} calls, {d.connected} answered">
 					<span class="cols" aria-hidden="true">
@@ -227,12 +239,12 @@
 				</li>
 			{/each}
 		</ol>
-	</section>
+	</details>
 {/if}
 
-<section aria-labelledby="trend-head">
-	<h2 id="trend-head">Compared with before</h2>
-	<table data-testid="trend">
+<details>
+	<summary><h2 id="trend-head">Compared with before</h2></summary>
+	<table data-testid="trend" aria-labelledby="trend-head">
 		<thead>
 			<tr>
 				<th scope="col"><span class="sr-only">What</span></th>
@@ -252,21 +264,42 @@
 			{/each}
 		</tbody>
 	</table>
-</section>
+</details>
 
 <style>
-	section {
-		margin-bottom: var(--space-6);
+	section,
+	details {
 		max-width: var(--read);
+		margin-bottom: var(--space-4);
+	}
+	/* A small laptop (29 Dec): the report beside the numbers, so the page is about one screen. */
+	@media (min-width: 1024px) {
+		.columns {
+			display: grid;
+			grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+			gap: var(--space-5);
+			align-items: start;
+		}
+		.rest {
+			min-width: 0;
+		}
+	}
+	summary {
+		padding-block: var(--space-1);
+		color: var(--text-2);
+		cursor: pointer;
+	}
+	summary h2 {
+		display: inline;
 	}
 	h2 {
-		margin: 0 0 var(--space-3);
+		margin: 0 0 var(--space-2);
 		font: var(--t-head);
 		color: var(--text-strong);
 	}
 	.card {
 		display: grid;
-		gap: var(--space-3);
+		gap: var(--space-2);
 		padding: var(--space-4);
 		background: var(--surface-1);
 		border-radius: var(--radius-card);
@@ -300,16 +333,15 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
-		max-width: var(--read);
-		margin-bottom: var(--space-5);
+		margin-bottom: var(--space-4);
 	}
 	.range {
-		flex: 1 1 16rem;
+		flex: 1 1 14rem;
 		min-width: 0;
 	}
 	.stats {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
 		gap: var(--space-3);
 		margin: 0;
 	}
@@ -326,6 +358,68 @@
 	.stats dd.help {
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	/* A name with a hover explanation: a dotted line under it. */
+	.hdr {
+		padding: 3px 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: help;
+		text-decoration: underline dotted;
+		text-underline-offset: 4px;
+	}
+	/* The explanation is for a screen reader where there is a pointer; a phone has no hover, so
+	   there it is on the page. */
+	.stats dd.said {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	@media (max-width: 767px) {
+		.stats dd.said {
+			position: static;
+			width: auto;
+			height: auto;
+			clip-path: none;
+			white-space: normal;
+		}
+	}
+	/* Meetings and next actions: one line each, the name before its numbers. */
+	.line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: var(--space-1) var(--space-4);
+	}
+	.line h2 {
+		margin: 0;
+		font: var(--t-strong);
+	}
+	.line dl {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-4);
+		margin: 0;
+	}
+	.line dl div {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
+	}
+	.line dt {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.line dd {
+		margin: 0;
+		color: var(--text-strong);
+		font-variant-numeric: tabular-nums;
 	}
 	.target {
 		display: grid;
@@ -351,7 +445,7 @@
 	}
 	.bars {
 		display: grid;
-		gap: var(--space-2);
+		gap: var(--space-1);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -361,6 +455,11 @@
 		grid-template-columns: minmax(8rem, 14rem) 1fr 3ch;
 		align-items: center;
 		gap: var(--space-3);
+	}
+	.bars .name {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 	}
 	.bars .n {
 		text-align: right;
