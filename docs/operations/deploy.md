@@ -929,7 +929,7 @@ from before this one runs (section 5, "After a rollback").
 
 ## One-off: remove Indian landline and customer-care numbers (29 Dec 2026)
 
-For the server operator, once, after the release that carries migration 0152, and only on the
+For the server operator, once, after the release that carries migration 0153, and only on the
 owner's yes. Since that release such numbers are no longer stored (imports, Apollo, adding by
 hand); this removes the ones already there. Run outside calling hours (before 09:00 or after
 19:00 IST).
