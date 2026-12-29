@@ -31,8 +31,10 @@
 	/** The text came back from the tab's storage and was never saved: the box says so. */
 	let restored = $state(false);
 	$effect.pre(() => {
-		text = readDraft(draftKey);
-		restored = text.trim() !== '';
+		// From the stored value, not `text`: reading that here would run this on every keystroke.
+		const kept = readDraft(draftKey);
+		text = kept;
+		restored = kept.trim() !== '';
 		used = false;
 		error = '';
 	});
