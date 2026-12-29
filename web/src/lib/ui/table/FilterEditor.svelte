@@ -8,6 +8,7 @@
 	import DatePicker from '../DatePicker.svelte';
 	import Field from '../Field.svelte';
 	import Select from '../Select.svelte';
+	import ColumnPicker from './ColumnPicker.svelte';
 	import { type ColumnDef, conditionsFor, valuesComplete, valuesNeeded } from './columns';
 	import { NONE, type ViewFilter } from './view';
 
@@ -81,7 +82,7 @@
 <form class="editor" onsubmit={(e) => { e.preventDefault(); apply(); }}>
 	<Field label="Column" width="full">
 		{#snippet children(a)}
-			<Select value={colId} options={filterable.map((c) => ({ value: c.id, label: c.label }))} onValueChange={pickColumn} {...a.kit} />
+			<ColumnPicker value={colId} columns={filterable} onpick={pickColumn} {...a.kit} />
 		{/snippet}
 	</Field>
 

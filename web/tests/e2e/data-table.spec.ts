@@ -131,6 +131,36 @@ test.describe('desktop', () => {
 		await expect(page.getByTestId('col-toggle-name')).toBeDisabled();
 	});
 
+	test('the_columns_list_and_a_filters_column_list_are_searched_by_typing', async ({ page, request }) => {
+		const sample = await open(page, request);
+		await sample.getByTestId('columns-button').click();
+		const search = page.getByRole('searchbox', { name: 'Search columns' });
+		await expect(search).toBeFocused();
+		const toggles = page.locator('[data-testid^="col-toggle-"]');
+		const all = await toggles.count();
+		await search.fill('RIE');
+		await expect(toggles).toHaveCount(1);
+		await page.getByTestId('col-toggle-tries').check();
+		await expect(sample.locator('[role="columnheader"][data-col="tries"]')).toBeVisible();
+		await search.fill('zzz');
+		await expect(page.getByText('No columns match')).toBeVisible();
+		// Escape empties the box first, then closes the panel.
+		await search.press('Escape');
+		await expect(search).toHaveValue('');
+		await expect(toggles).toHaveCount(all);
+		await search.press('Escape');
+		await expect(search).toBeHidden();
+
+		await sample.getByTestId('filters-button').click();
+		const column = page.getByRole('combobox', { name: 'Column' });
+		await column.click();
+		await expect(search).toBeFocused();
+		await search.fill('count');
+		await expect(page.getByRole('option')).toHaveCount(1);
+		await search.press('Enter');
+		await expect(column).toContainText('Country');
+	});
+
 	test('a_filter_adds_a_chip_says_how_many_match_and_removes_cleanly', async ({ page, request }) => {
 		const sample = await open(page, request);
 		await sample.getByTestId('filters-button').click();

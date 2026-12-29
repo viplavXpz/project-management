@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	type ColumnDef,
+	matchColumns,
 	before,
 	clampWidth,
 	conditionsFor,
@@ -108,5 +109,19 @@ describe('values and words', () => {
 		expect(patch).toEqual({ status: 'new_lead', tries: 0 });
 		expect(before(patch, row)).toEqual({ status: 'call_back', tries: null });
 		expect(patchFor(columns[0], 'Anita R', row)).toEqual({ name: 'Anita R' });
+	});
+});
+
+describe('matchColumns', () => {
+	const cols = [{ label: 'Name' }, { label: 'Next action' }, { label: 'Last note' }];
+	const labels = (typed: string) => matchColumns(cols, typed).map((c) => c.label);
+	it('matches anywhere in the label, whatever the case', () => {
+		expect(labels('NOTE')).toEqual(['Last note']);
+		expect(labels(' act ')).toEqual(['Next action']);
+		expect(labels('n')).toEqual(['Name', 'Next action', 'Last note']);
+	});
+	it('keeps every column when nothing is typed, and none when nothing matches', () => {
+		expect(labels('  ')).toHaveLength(3);
+		expect(labels('zz')).toEqual([]);
 	});
 });

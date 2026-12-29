@@ -7,7 +7,7 @@
 	 */
 	import Icon from '../Icon.svelte';
 	import { CHEVRON_DOWN, CHEVRON_UP } from '../icons';
-	import { type ColumnDef, dropOn, moveId, shownIds } from './columns';
+	import { type ColumnDef, dropOn, matchColumns, moveId, shownIds } from './columns';
 	import { type View, builtIn, hideColumn, reorder, showColumn } from './view';
 
 	let { columns, view, onchange }: {
@@ -21,10 +21,7 @@
 	const rows = $derived([...shown, ...hidden]);
 	const by = (id: string) => columns.find((c) => c.id === id)!;
 	let search = $state('');
-	const found = $derived.by(() => {
-		const q = search.trim().toLowerCase();
-		return q ? rows.filter((id) => by(id).label.toLowerCase().includes(q)) : rows;
-	});
+	const found = $derived(matchColumns(rows.map(by), search).map((c) => c.id));
 	const isDefault = $derived(JSON.stringify(shown) === JSON.stringify(shownIds(columns, builtIn('', columns).columns.map((c) => c.id))));
 
 	function toggle(id: string, on: boolean) {
@@ -46,7 +43,7 @@
 </script>
 
 <div class="panel">
-	<input class="input" type="search" placeholder="Find a column" aria-label="Find a column" bind:value={search} data-testid="columns-search" />
+	<input class="input" type="search" placeholder="Search columns" aria-label="Search columns" autocomplete="off" bind:value={search} data-search data-testid="columns-search" />
 	<ul class="list" aria-label="Columns">
 		{#each found as id (id)}
 			{@const c = by(id)}
@@ -92,7 +89,7 @@
 				{/if}
 			</li>
 		{:else}
-			<li class="note none-found">No column called that.</li>
+			<li class="note none-found">No columns match</li>
 		{/each}
 	</ul>
 	<div class="foot">
