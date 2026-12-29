@@ -363,7 +363,7 @@ test('Help says when a miss is a try (round 4, 3.9)', async ({ page }) => {
 	);
 });
 
-test("Today at 1366: the reason under a name wraps to a second line before it is cut (round 4, 3.7)", async ({ page }) => {
+test("Today at 1366: the reason under a name wraps to a second line before it is cut, one line on a short window (round 4, 3.7)", async ({ page }) => {
 	const p = mine()[0];
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: istDay(0) } });
@@ -374,22 +374,34 @@ test("Today at 1366: the reason under a name wraps to a second line before it is
 		data: { updated_at: detail.updated_at, follow_up_on: istDay(0), waiting_for: 'A reply to my email' }
 	});
 	expect(patched.ok(), await patched.text()).toBeTruthy();
-	await page.setViewportSize({ width: 1366, height: 768 });
-	await page.goto('/sales/today');
-	await hydrated(page);
 	const row = page.locator('[data-testid="table-row"]', { has: page.locator(`a[href*="${p.id}"]`) });
 	const reason = row.getByTestId('row-reason');
-	await expect(reason).toBeVisible();
-	const style = await reason.evaluate((el) => {
-		const s = getComputedStyle(el);
-		return { clamp: s.getPropertyValue('-webkit-line-clamp'), space: s.whiteSpace };
-	});
-	expect(style).toEqual({ clamp: '2', space: 'normal' });
-	// Still one 56 px row, the reason inside it.
-	const box = (await row.boundingBox())!;
-	const line = (await reason.boundingBox())!;
-	expect(box.height).toBeLessThanOrEqual(56.5);
-	expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+	const look = async () => {
+		await expect(reason).toBeVisible();
+		const style = await reason.evaluate((el) => {
+			const s = getComputedStyle(el);
+			return { clamp: s.getPropertyValue('-webkit-line-clamp'), space: s.whiteSpace };
+		});
+		const box = (await row.boundingBox())!;
+		const line = (await reason.boundingBox())!;
+		// The reason stays inside its row.
+		expect(line.y + line.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+		return { ...style, height: box.height };
+	};
+	// A tall window (900 px): two lines in one 56 px row.
+	await page.setViewportSize({ width: 1366, height: 900 });
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const tall = await look();
+	expect({ clamp: tall.clamp, space: tall.space }).toEqual({ clamp: '2', space: 'normal' });
+	expect(tall.height).toBeLessThanOrEqual(56.5);
+	// A short window (1366×768, compact mode, 29 Dec): one line in a 44 px row, the rest cut.
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await page.reload();
+	await hydrated(page);
+	const short = await look();
+	expect({ clamp: short.clamp, space: short.space }).toEqual({ clamp: '1', space: 'normal' });
+	expect(short.height).toBeLessThanOrEqual(44.5);
 });
 
 test('on a closed lead a miss counts no try, and Call back on… says it reopens the lead (round 5, 8.2)', async ({ page }) => {

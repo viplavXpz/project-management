@@ -80,7 +80,7 @@
 	import KeepNextAction from './KeepNextAction.svelte';
 	import { nextActionLine, withKeep, type BeforeNext } from './next-action-line';
 	import NextActionFields from './NextActionFields.svelte';
-	import { ACTION_LABEL } from './next-action';
+	import { ACTION_LABEL, waitingWords } from './next-action';
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
@@ -954,7 +954,7 @@ if (ok && plan.note) {
 							<NextActionFields stack bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
 						{:else}
 							<p class="folded">
-								{ACTION_LABEL[input.action ?? 'call']} · waiting for {input.waitingFor || 'nothing'} ·
+								Next: {ACTION_LABEL[input.action ?? 'call']}{input.waitingFor?.trim() ? ` · waiting for ${waitingWords(input.waitingFor.trim())}` : ''} ·
 								<button type="button" class="change" aria-label="Change what to do and what it waits for" onclick={() => (actionOpen = true)} data-testid="next-action-change">change</button>
 							</p>
 						{/if}
