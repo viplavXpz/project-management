@@ -380,22 +380,22 @@ test('round 7 (6.3): on a phone the bulk bar takes the banner into its top row a
 	await expect(banner).toBeVisible();
 });
 
-test('round 7 (6.8): on a lead page the email reminder starts folded; elsewhere it stands as its one line', async ({ page }) => {
+test('the email reminder never floats: a pill in the sidebar, on a lead page too', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await signInAs(page, f.rep_a.email);
-	// A call-back with no email (the fixture's leads have none): the card has one lead to list.
+	// A call-back with no email (the fixture's leads have none): the list has one lead.
 	const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 2 * 86_400_000));
 	const set = await page.request.post(`/api/sales/people/${mineAt(0).id}/status`, { data: { code: 'CB', follow_up_on: tomorrow } });
 	expect(set.ok(), await set.text()).toBeTruthy();
-	await page.goto('/sales/people');
-	await hydrated(page);
-	const card = page.getByTestId('needs-email');
-	await expect(card.getByTestId('needs-email-show')).toBeVisible();
-	await page.goto(`/sales/people/${mineAt(0).id}`);
-	await hydrated(page);
-	await expect(card.getByTestId('needs-email-pill')).toBeVisible();
-	await expect(card.getByTestId('needs-email-show')).toHaveCount(0);
-	// Opened by hand, as anywhere.
-	await card.getByTestId('needs-email-pill').click();
-	await expect(card.getByTestId('needs-email-show')).toBeFocused();
+	for (const path of ['/sales/people', `/sales/people/${mineAt(0).id}`]) {
+		await page.goto(path);
+		await hydrated(page);
+		const pill = page.locator('aside[data-sidebar]').getByTestId('needs-email-pill');
+		await expect(pill).toHaveAccessibleName('1 needs an email');
+		await expect(page.getByTestId('needs-email')).toHaveCount(0);
+		await pill.click();
+		await expect(page.getByRole('dialog', { name: '1 lead needs an email' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	}
 });

@@ -339,7 +339,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await expect(page).toHaveURL(/\/sales\/today$/);
 		await hydrated(page);
 		await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-		await expect.soft(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 calls');
 		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Phone ready');
 		await rec.shot(page, 'today');
 		await rec.check(page, 'Today (rep)');
@@ -521,7 +521,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('the target counter moved', async () => {
 		await goTo(page, 'Today');
-		await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 2 called');
+		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 calls');
 		await rec.shot(page, 'today-after');
 	});
 });

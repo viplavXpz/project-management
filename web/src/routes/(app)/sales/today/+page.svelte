@@ -2,7 +2,6 @@
 	// Owner: sales redesign, Part 3. Today as one work queue (design §7.1).
 	import { invalidate } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { untrack } from 'svelte';
@@ -85,31 +84,25 @@
 
 <svelte:head><title>Today · Sales</title></svelte:head>
 
-<PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} {due} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} />{/snippet}
-	{#snippet side()}
-		{#if !data.viewing && pending}
-			<!-- In the calling queue, as "Open first lead" (round 4, ux #2: Save and next then went
-			     nowhere). -->
-			<a class="btn" href={queueHref(pending.personId)} data-testid="open-outcome">Open the outcome</a>
-		{:else if !data.viewing && first}
-			<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
-			<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>
-		{:else if !data.viewing && allHeld}
-			<p class="all-held" role="status" data-testid="all-held">{allHeld}</p>
-		{/if}
-	{/snippet}
-</PageHeader>
-
-{#if !data.viewing && pending}
-	<!-- One sentence; the way to the call is the header's one button, "Open the outcome" (round 3,
-	     ui #23: a second link said the same). -->
-	<p class="waiting" id="outcome-waiting" role="status" data-testid="outcome-waiting">
-		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} Save it before the next call.
-	</p>
-{/if}
+{#snippet head()}
+	<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} {due} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} waitingCall={!data.viewing && pending ? (pending.name ?? '') : null} />
+{/snippet}
+{#snippet actions()}
+	{#if !data.viewing && pending}
+		<!-- In the calling queue, as "Open first lead" (round 4, ux #2: Save and next then went
+		     nowhere). -->
+		<a class="btn" href={queueHref(pending.personId)} data-testid="open-outcome">Open the outcome</a>
+	{:else if !data.viewing && first}
+		<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
+		<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>
+	{:else if !data.viewing && allHeld}
+		<p class="all-held" role="status" data-testid="all-held">{allHeld}</p>
+	{/if}
+{/snippet}
 
 <TodayQueue
+	{head}
+	{actions}
 	{today}
 	{at}
 	{zone}
@@ -129,12 +122,5 @@
 		font: var(--t-label);
 		color: var(--text-2);
 		max-width: 22rem;
-	}
-	.waiting {
-		margin: 0 0 var(--space-4);
-		padding: var(--space-3) var(--space-4);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		background: var(--surface-2);
 	}
 </style>

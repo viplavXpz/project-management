@@ -18,6 +18,7 @@
 	import type { MenuEntry } from '$lib/ui/types';
 	import { countView, type NavCounts } from './counts.svelte';
 	import { openFind } from './find';
+	import SidebarPills from '$lib/sales/day/SidebarPills.svelte';
 	import type { NavGroup } from './items';
 	import SidebarFoot from './SidebarFoot.svelte';
 	import SidebarItem from './SidebarItem.svelte';
@@ -161,6 +162,8 @@
 		<span class="marked up" aria-hidden="true" data-testid="sidebar-marked-above"><Icon path={CHEVRON_UP} size={14} /></span>
 		<span class="marked down" aria-hidden="true" data-testid="sidebar-marked-below"><Icon path={CHEVRON_DOWN} size={14} />{#if !folded}<span class="cue-word">More below</span>{/if}</span>
 	</div>
+
+	{#if mode === 'main'}<SidebarPills {folded} />{/if}
 
 	<SidebarFoot {folded} {setup} {settingsHref} {problems} {person} {role} {account} {readOnly} current={mode === 'settings'} />
 </aside>

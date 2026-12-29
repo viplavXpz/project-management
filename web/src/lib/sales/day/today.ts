@@ -196,12 +196,12 @@ export function queueLine(due: number | null | undefined, queued: number): strin
 	return due == null ? line : `${due} due now · ${line}`;
 }
 
-/** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */
+/** "18 of 50 calls": how far the rep is towards the day's goal. */
 export function goalLine(called: number, target: number): string {
-	return `Goal: ${target} ${target === 1 ? 'call' : 'calls'} · ${called} called`;
+	return `${called} of ${target} ${target === 1 ? 'call' : 'calls'}`;
 }
 
-/** "12 people called", beside "Goal: 50 calls · 30 called" when the calls went to fewer people
+/** "12 people called", beside "30 of 50 calls" when the calls went to fewer people
  *  than their number (words only, round 6, 2.2); '' when they are the same or not known. */
 export function peopleCalledLine(calls: number, people: number | null | undefined): string {
 	if (people == null || people <= 0 || people === calls) return '';
