@@ -19,7 +19,8 @@ use domain::sales::imports::fetch::FoundNumber;
 use domain::sales::imports::fetch::{BATCH, MAX_PER_PRESS, NUMBER_WAIT_HOURS, STALE_AFTER_MINUTES};
 use domain::sales::imports::rows::clean_email;
 use domain::sales::live::SalesTopic;
-use domain::sales::phone::{classify_phone, parse_phone};
+use domain::sales::market::Market;
+use domain::sales::phone::{classify_phone, indian_unreachable, parse_phone};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -774,11 +775,16 @@ pub async fn apply_numbers(
         // The lead's row before its numbers (the order of the wrap-up and the settle).
         lock_person(conn, w.person_id).await?;
         let theirs: Vec<&FoundNumber> = named.iter().flat_map(|(_, n)| n).collect();
-        let (mut added, mut usable) = (0, 0);
+        let (mut added, mut usable, mut left_out) = (0, 0, false);
         for found in theirs {
             let Ok(phone) = parse_phone(&found.raw, w.country.as_deref()) else {
                 continue;
             };
+            // An Indian landline or customer-care number is not stored (29 Dec).
+            if indian_unreachable(&phone.e164, Market::India).is_some() {
+                left_out = true;
+                continue;
+            }
             let class = classify_phone(&phone.e164, true, found.corporate);
             // An unreadable main number steps down for the first mobile.
             if class.usable {
@@ -815,6 +821,17 @@ pub async fn apply_numbers(
             if class.usable {
                 usable += inserted;
             }
+        }
+        // Remembered for [`end_waits`]: nothing of these is stored to close the lead by.
+        if left_out {
+            sqlx::query(
+                "update app.sales_apollo_fetch_people set left_out_numbers = true \
+                 where fetch_id = $1 and person_id = $2",
+            )
+            .bind(w.fetch_id)
+            .bind(w.person_id)
+            .execute(&mut *conn)
+            .await?;
         }
         if added == 0 {
             out.still_waiting += 1;
@@ -994,7 +1011,17 @@ pub async fn end_waits(
         .bind(now)
         .execute(&mut *conn)
         .await?;
-        if numbers::settle(conn, None, SalesPersonId(person), false, now).await? == Settled::Closed
+        // Office lines that were not stored (29 Dec) count as before: the lead closes. A lead
+        // Apollo sent nothing for stays as it is.
+        let left_out: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.sales_apollo_fetch_people \
+             where person_id = $1 and left_out_numbers)",
+        )
+        .bind(person)
+        .fetch_one(&mut *conn)
+        .await?;
+        if numbers::settle(conn, None, SalesPersonId(person), left_out, now).await?
+            == Settled::Closed
         {
             closed += 1;
         }

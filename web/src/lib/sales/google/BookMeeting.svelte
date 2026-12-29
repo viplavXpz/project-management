@@ -83,6 +83,8 @@
 	let members = $state<TeamMember[]>([]);
 	/** The caller as organizer (their Google account's address). */
 	let organizer = $state<TeamMember | null>(null);
+	/** It goes on the lead's rep's calendar: they organize it, and the caller needs no Google. */
+	let forRep = $state(false);
 	/** Extra guests added by address, the one still typed in the box, and why it was refused. */
 	let extras = $state<string[]>([]);
 	let draft = $state('');
@@ -116,7 +118,7 @@
 	const correctionValid = $derived(emailOk(correction));
 	const correctionError = $derived(changing && correctionTouched && !correctionValid ? EMAIL_INVALID : null);
 	const shownClient = $derived(needsEmail ? (emailValid ? typedEmail.trim().toLowerCase() : null) : changing && correctionValid ? correction.trim().toLowerCase() : clientEmail);
-	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: shownClient, optedOut }, members, team, extras, organizer));
+	const guests = $derived(guestsBefore({ name: clientName || 'The client', email: shownClient, optedOut }, members, team, extras, organizer, !forRep));
 	const bookBlocked = $derived(!loaded || optedOut || (needsEmail && !emailValid));
 
 	async function prepare() {
@@ -136,6 +138,7 @@
 		loaded = true;
 		members = list?.team ?? [];
 		organizer = list?.organizer ?? null;
+		forRep = !!list?.for_rep;
 		google = status;
 		if (!given) ({ date, time } = inputsFor(defaultStart(new Date(), personZone, minutes), zone));
 	}
@@ -276,8 +279,11 @@
 			{#if result.meetUrl}
 				<p>Google Meet: <a href={result.meetUrl} target="_blank" rel="noopener noreferrer" data-testid="meet-link">{result.meetUrl}</a></p>
 			{/if}
+			{#if result.note}
+				<p role="status" data-testid="meeting-owner-not-connected">{result.note}</p>
+			{/if}
 			{#if result.guests.length > 0}
-				<MeetingGuests guests={result.guests} editable={false} testid="meeting-result-guests" />
+				<MeetingGuests guests={result.guests} mine={result.mine} editable={false} testid="meeting-result-guests" />
 			{/if}
 			<label class="copy-label" for="meeting-copy-text">Text to send</label>
 			<textarea id="meeting-copy-text" class="input" rows="4" readonly value={result.copyText} data-testid="meeting-copy-text"></textarea>
@@ -286,7 +292,7 @@
 				<button type="button" class="btn" onclick={copy} data-testid="meeting-copy">Copy</button>
 			</div>
 		</div>
-	{:else if google && google.state !== 'connected'}
+	{:else if google && google.state !== 'connected' && !forRep}
 		<ConnectGoogle status={google} returnTo={page.url.pathname} compact oncancel={() => (open = false)} />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
@@ -333,7 +339,7 @@
 				{#snippet children(a)}<textarea class="input" rows="2" maxlength="1000" bind:value={note} {...a.input} data-testid="meeting-note"></textarea>{/snippet}
 			</Field>
 			{#if listed}
-				<MeetingGuests {guests} editable={!optedOut} canChange={!!clientEmail && !needsEmail} {correctionError} organizer={organizer?.email} bind:correction bind:changing bind:extras bind:draft bind:addError />
+				<MeetingGuests {guests} editable={!optedOut} canChange={!!clientEmail && !needsEmail} {correctionError} organizer={organizer?.email} mine={!forRep} bind:correction bind:changing bind:extras bind:draft bind:addError />
 			{/if}
 			{#if confirming}
 				<p class="odd" role="alert" use:seen data-testid="meeting-odd-hour">{odd}</p>

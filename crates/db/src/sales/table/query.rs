@@ -123,6 +123,8 @@ pub struct Joins {
     pub owner: bool,
     pub booker: bool,
     pub note: bool,
+    /// The sent emails' count and latest (`em`).
+    pub mail: bool,
 }
 
 /// The joins the filters and the sort of a People query need.
@@ -132,12 +134,19 @@ pub fn people_joins(filters: &[Filter], sort: Option<&Sort>) -> Joins {
     if filters.iter().any(|f| f.column == "last_note") {
         j.note = true;
     }
+    if filters
+        .iter()
+        .any(|f| matches!(f.column.as_str(), "last_email" | "emails_sent"))
+    {
+        j.mail = true;
+    }
     if let Some(s) = sort {
         match s.column.as_str() {
             "last_note" => j.note = true,
             "owner" => j.owner = true,
             "booked_by" => j.booker = true,
             "status" => j.status = true,
+            "last_email" | "emails_sent" => j.mail = true,
             _ => {}
         }
     }
@@ -174,6 +183,15 @@ pub fn push_people_from(q: &mut QueryBuilder<'_, Postgres>, j: Joins) {
                                    and (t.kind = 'note' \
                                         or (t.kind = 'call' and coalesce(btrim(t.data ->> 'remark'), '') <> '')) \
                                  order by t.at desc, t.id desc limit 1) ln on true",
+        );
+    }
+    if j.mail {
+        q.push(
+            " left join lateral (select count(*) as sent, max(em_m.at) as last_at \
+                                 from app.sales_email_threads em_t \
+                                 join app.sales_email_messages em_m on em_m.thread_id = em_t.id \
+                                 where em_t.person_id = p.id and em_m.direction = 'out' \
+                                   and not em_m.reminder) em on true",
         );
     }
 }
@@ -485,6 +503,15 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
         "last_activity" => push_date(q, DateExpr::Moment("p.last_activity_at"), c, ctx),
         "last_call" => push_date(q, DateExpr::Moment("p.last_call_at"), c, ctx),
         "added_on" => push_date(q, DateExpr::Moment("p.created_at"), c, ctx),
+        "last_email" => push_date(q, DateExpr::Moment("em.last_at"), c, ctx),
+        "emails_sent" => push_number(q, "coalesce(em.sent, 0)", c),
+        "never_emailed" => push_yes_no(
+            q,
+            "not exists (select 1 from app.sales_email_threads ne_t \
+             join app.sales_email_messages ne_m on ne_m.thread_id = ne_t.id \
+             where ne_t.person_id = p.id and ne_m.direction = 'out' and not ne_m.reminder)",
+            c,
+        ),
         "parked_on" => push_date(q, DateExpr::Moment("p.parked_at"), c, ctx),
         "tries" => push_number(q, "p.tries", c),
         "parked" => push_yes_no(q, "p.parked_at is not null", c),
@@ -509,7 +536,8 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
 }
 
 /// A company has no market (22 Dec 2026): any of the markets is "has a lead the caller sees in
-/// one of them", none of them "has none in any of them".
+/// one of them", none of them "has none in any of them". `_none` is "has no lead at all" (the
+/// India tab lists those, 29 Dec).
 fn push_company_market(q: &mut QueryBuilder<'_, Postgres>, c: &Condition) {
     let (ch, negate) = match c {
         Condition::AnyOf(ch) => (ch, false),
@@ -523,10 +551,14 @@ fn push_company_market(q: &mut QueryBuilder<'_, Postgres>, c: &Condition) {
         q.push("not ");
     }
     q.push(
-        "exists (select 1 from app.sales_people pm where pm.company_id = c.id and pm.market = any(",
+        "(exists (select 1 from app.sales_people pm where pm.company_id = c.id and pm.market = any(",
     )
     .push_bind(ch.ids.clone())
     .push("))");
+    if ch.none {
+        q.push(" or not exists (select 1 from app.sales_people pn where pn.company_id = c.id)");
+    }
+    q.push(")");
 }
 
 /// One Companies filter as ` and (...)`.
@@ -670,6 +702,8 @@ pub fn person_sort(column: &str) -> Option<SortSpec> {
         "location" => text_key("p.location"),
         "time_zone" => text_key("p.time_zone"),
         "market" => text_key("p.market"),
+        "last_email" => moment("em.last_at"),
+        "emails_sent" => int("coalesce(em.sent, 0)"),
         _ => return None,
     })
 }

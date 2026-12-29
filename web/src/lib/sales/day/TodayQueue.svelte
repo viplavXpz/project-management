@@ -83,6 +83,8 @@
 
 	const repId = $derived(readonly ? today.rep_id : null);
 	const editable = $derived(!readonly && !preview);
+	// Looking at a rep's day, a name opens the lead's own page, not the rep's calling queue.
+	const leadHref = (id: string) => (readonly ? `/sales/people/${id}` : queueHref(id));
 	let triesMax = $state<number | null>(null);
 	let filtered = $state<boolean | null>(null);
 	let notes = $state<string[]>([]);
@@ -300,7 +302,7 @@
 		<!-- "Next up" or "updated" on the name's own line, never beside both lines: the reason under the
 		     name keeps the cell's whole width (UI audit, 23 Dec). -->
 		<span class="nm-top">
-			{#if readonly}<span class="nm-who" title={c.row.name}>{c.row.name}</span>{:else}<a class="nm-who" href={queueHref(c.row.id)} tabindex="-1" title={c.row.name}>{c.row.name}</a>{/if}
+			<a class="nm-who" href={leadHref(c.row.id)} tabindex="-1" title={c.row.name}>{c.row.name}</a>
 			{#if mark}<span class="mark">{mark}</span>{/if}
 		</span>
 		{#if why}<span class="nm-why" title={why} data-testid="row-reason">{shortWhy(why)}</span>{/if}
@@ -339,7 +341,7 @@
 	{#if firstIn.has(r.id)}<h2 class="heading">{r.section.label}</h2>{/if}
 	<div class="prow" class:held={held(r)} data-held={held(r) ? 'true' : undefined} data-testid={r.inside_hours ? 'today-row' : 'today-row-outside'}>
 		<div class="line1">
-			{#if readonly}<span class="who">{r.name}</span>{:else}<a class="who" href={queueHref(r.id)}>{r.name}</a>{/if}
+			<a class="who" href={leadHref(r.id)}>{r.name}</a>
 			<span class="pstatus" data-testid="row-status"><LeadStatus label={statusOf(r)} /></span>
 		</div>
 		<!-- The detail, up to two lines, and the day at its right (UI round 2, nos. 4 and 5: the day
@@ -364,7 +366,7 @@
 		label="Today"
 		noun="leads"
 		singular="lead"
-		rowHref={readonly ? undefined : (r) => queueHref(r.id)}
+		rowHref={(r) => leadHref(r.id)}
 		rowHeld={held}
 		selectable={false}
 		sortable={false}

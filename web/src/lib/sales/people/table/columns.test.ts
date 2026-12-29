@@ -58,12 +58,12 @@ describe('peopleColumns', () => {
 		const ids = peopleColumns(ctx()).map((c) => c.id);
 		expect(ids).not.toContain('owner');
 		expect(ids).not.toContain('booked_by');
-		expect(ids).toHaveLength(30);
+		expect(ids).toHaveLength(33);
 	});
-	it('someone who sees the whole team has all 28 columns (and 4 filter-only filters, 32 in all), Owner in the default view and Job title not (B21)', () => {
+	it('someone who sees the whole team has all 30 columns (and 5 filter-only filters, 35 in all), Owner in the default view and Job title not (B21)', () => {
 		const cols = peopleColumns(ctx({ canSeeAll: true }));
-		expect(cols).toHaveLength(32);
-		expect(cols.filter((c) => !c.filterOnly)).toHaveLength(28);
+		expect(cols).toHaveLength(35);
+		expect(cols.filter((c) => !c.filterOnly)).toHaveLength(30);
 		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'company', 'status', 'follow_up', 'last_note', 'owner']);
 		// Still one of the columns to switch on.
 		expect(cols.some((c) => c.id === 'job_title' && !c.filterOnly)).toBe(true);
@@ -336,5 +336,19 @@ describe('the widths at 1366 (round 4, ui no. 1)', () => {
 		// 1280 with the menu open: 993 before, 30 too many.
 		const least = shown.reduce((a, id) => a + min(id), TICK_WIDTH);
 		expect(least).toBeLessThanOrEqual(963);
+	});
+});
+
+describe('email columns (29 Dec)', () => {
+	const cols = peopleColumns(ctx());
+	it('say the day, with the sender and subject on hover, and are not default columns', () => {
+		const last = byId(cols, 'last_email');
+		const r = row({ emails_sent: 2, last_email_at: '2026-12-10T06:00:00Z', last_email_from: 'Rina', last_email_subject: 'Brochure' });
+		expect(last.text!(r)).not.toBe('');
+		expect(last.hint!(r)).toBe('Rina: Brochure');
+		expect(byId(cols, 'emails_sent').text!(r)).toBe('2');
+		expect(last.hint!(row())).toBeUndefined();
+		expect(last.defaultShown || byId(cols, 'emails_sent').defaultShown).toBeFalsy();
+		expect(byId(cols, 'never_emailed').filterOnly).toBe(true);
 	});
 });

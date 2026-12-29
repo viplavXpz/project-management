@@ -1538,3 +1538,47 @@ async fn a_miss_that_reopens_a_closed_lead_starts_it_again(pool: PgPool) {
         "reached once: a call-back, no try"
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_outcome_and_its_note_are_saved_together_or_not_at_all(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    let uri = format!("/api/sales/people/{p}/status");
+    // A refused status (CO is set by onboarding) and a note that is too long: nothing is saved.
+    for body in [
+        json!({ "code": "CO", "note": "Wants the price list" }),
+        json!({ "code": "CB", "follow_up_on": "2099-01-05", "note": "x".repeat(20_000) }),
+    ] {
+        let (st, r) = send(&h, w.rep_a, Method::POST, &uri, Some(body)).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+        assert_eq!(state(&h, p).await, ("UNKNOWN".into(), 0, None, 0, 0));
+    }
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &uri,
+        Some(json!({ "code": "CB", "follow_up_on": "2099-01-05", "note": "Wants the price list" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let entries: Vec<(String, String)> = sqlx::query_as(
+        "select kind, summary from app.sales_timeline where person_id = $1 order by at desc, id desc",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0], ("note".into(), "Wants the price list".into()));
+    assert_eq!(state(&h, p).await.0, "CB");
+}

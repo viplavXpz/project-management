@@ -296,6 +296,11 @@ pub struct PersonListItem {
     pub last_note: Option<String>,
     pub last_note_at: Option<DateTime<Utc>>,
     pub last_call_at: Option<DateTime<Utc>>,
+    /// Emails sent to them, meeting reminders aside; the latest one's time, sender and subject.
+    pub emails_sent: Option<i64>,
+    pub last_email_at: Option<DateTime<Utc>>,
+    pub last_email_from: Option<String>,
+    pub last_email_subject: Option<String>,
     /// The person's own clock now, "11:20" (24-hour).
     pub local_time: Option<String>,
     pub inside_hours: Option<bool>,
@@ -979,6 +984,10 @@ fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonList
             .filter(|t| !t.is_empty()),
         last_note_at: note.map(|n| n.at),
         last_call_at: r.last_call_at,
+        emails_sent: Some(x.mail.get(&r.id).map_or(0, |m| m.sent)),
+        last_email_at: x.mail.get(&r.id).map(|m| m.last_at),
+        last_email_from: x.mail.get(&r.id).map(|m| m.last_from.clone()),
+        last_email_subject: x.mail.get(&r.id).map(|m| m.last_subject.clone()),
         local_time: Some(domain::sales::day::today::time_text(
             x.now.with_timezone(&zone).time(),
         )),
@@ -1007,6 +1016,7 @@ struct PersonListCtx<'a> {
     owners: &'a HashMap<Uuid, String>,
     sdrs: &'a HashMap<Uuid, String>,
     notes: &'a HashMap<Uuid, list::LastNote>,
+    mail: &'a HashMap<Uuid, db::sales::sent::LeadMail>,
     hours: &'a domain::sales::day::settings::Hours,
     now: DateTime<Utc>,
     see_all: bool,
@@ -1077,12 +1087,14 @@ async fn list_people(
         let sdrs = actor_names(c, &sdr_ids).await?;
         let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
         let notes = list::last_notes(c, &ids).await?;
+        let mail = db::sales::sent::mail_of(c, &ids).await?;
         let (rule, hours) = db::sales::day::retry::rule_and_hours(c, p.studio_id).await?;
         let x = PersonListCtx {
             statuses: &statuses,
             owners: &owners,
             sdrs: &sdrs,
             notes: &notes,
+            mail: &mail,
             hours: &hours,
             now,
             see_all,
@@ -1198,6 +1210,15 @@ fn country_code_needed() -> Fail {
     )
 }
 
+fn unreachable_number() -> Fail {
+    coded_msg(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unreachable_number",
+        "This is a landline or customer-care number. Nobody can call it, so it is not saved. \
+         Add a mobile number.",
+    )
+}
+
 /// The country numbers typed for a new lead without `+` are read in (sdr #41): the lead's
 /// country as given (its new company's, or from its location), else its company's, else its
 /// market's on arrival (its list's, else its rep's: India, or none for International).
@@ -1258,7 +1279,7 @@ fn new_country(phones: &[record::ParsedPhone], location: Option<&str>) -> Option
     responses((status = 201, body = IdResponse),
               (status = 404, description = "the company or list is gone, or owner_id / list_id without sales.assign"),
               (status = 409, description = "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"),
-              (status = 422, description = "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"))
+              (status = 422, description = "invalid_*, phone_not_valid, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"))
 )]
 async fn create_person(
     State(state): State<AppState>,
@@ -1348,6 +1369,12 @@ async fn create_person(
         typed.as_deref(),
         domain::sales::phone::typed_fallback(market),
     );
+    if phones
+        .iter()
+        .any(|p| domain::sales::phone::indian_unreachable(&p.e164, market).is_some())
+    {
+        return Err(unreachable_number());
+    }
     // A landline or toll-free number is no use to sales: never added by hand (the owner, 23 Dec).
     if phones.iter().any(|p| p.hidden()) {
         return Err(unprocessable("not_a_mobile"));
@@ -1620,6 +1647,9 @@ fn one_phone(
         domain::sales::phone::typed_fallback(*market),
     );
     let mut one = parsed.pop().ok_or_else(|| unprocessable("invalid_phone"))?;
+    if domain::sales::phone::indian_unreachable(&one.e164, *market).is_some() {
+        return Err(unreachable_number());
+    }
     if one.hidden() {
         return Err(unprocessable("not_a_mobile"));
     }
@@ -1635,7 +1665,7 @@ fn one_phone(
     responses(
         (status = 201, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422, description = "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)")
+        (status = 422, description = "invalid_phone, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)")
     )
 )]
 async fn add_phone(
@@ -1677,7 +1707,7 @@ pub struct PatchPhone {
     responses(
         (status = 200, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422, description = "invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)")
+        (status = 422, description = "invalid_phone, unreachable_number (into an Indian landline or customer-care number), not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)")
     )
 )]
 async fn update_phone(
@@ -1747,21 +1777,35 @@ async fn delete_phone(
     post, path = "/api/sales/people/{id}/status", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path)),
-    request_body = SetStatus,
+    request_body = SetStatusWithNote,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB)"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email, invalid_note or later_today_is_a_call_back (`later_today` with a status other than CB)"))
 )]
 async fn set_status(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<SetStatus>, JsonRejection>,
+    body: Result<Json<SetStatusWithNote>, JsonRejection>,
 ) -> Result<Json<PersonDetail>, Fail> {
     let now = state.clock.now();
     let person = SalesPersonId(id);
     let detail = with_user(&state.db, p.user_id, async |c| {
         require_visible(c, person).await?;
-        let req = json_body(body)?;
+        let SetStatusWithNote { status: req, note } = json_body(body)?;
+        let note = match note {
+            None => None,
+            Some(n) => record::clean_text(&n, NOTE_MAX_CHARS)
+                .map_err(|Invalid| unprocessable("invalid_note"))?,
+        };
+        // Written first: the status change can hand the lead on, out of the rep's sight. A
+        // refused status rolls it back with everything else. A microsecond later than the
+        // outcome, so it reads above it.
+        if let Some(text) = &note {
+            let at = now + chrono::Duration::microseconds(1);
+            write::add_note(c, p.user_id, person, text, at)
+                .await
+                .map_err(phone_fail)?;
+        }
         let closed = db_wrapup::status_by_hand(c, p.studio_id, p.user_id, person, &req, now)
             .await
             .map_err(wrap_up_fail)?;
@@ -1773,6 +1817,16 @@ async fn set_status(
     })
     .await?;
     Ok(Json(detail))
+}
+
+/// A status set by hand, with the note typed beside it: both are saved, or neither.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetStatusWithNote {
+    #[serde(flatten)]
+    pub status: SetStatus,
+    /// Added to the lead's history in the same transaction. Blank is none.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// One line of a person's timeline.
@@ -2813,6 +2867,7 @@ async fn statuses(
         WrapUpResponse,
         WrapUp,
         SetStatus,
+        SetStatusWithNote,
         CompanyListItem,
         CompanyPage,
         CreateSalesCompany,

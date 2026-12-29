@@ -13,7 +13,8 @@ use domain::sales::crm::numbers::{
 use domain::sales::ids::SalesPersonId;
 use domain::sales::imports::headers::Mapping;
 use domain::sales::imports::rows::map_row;
-use domain::sales::phone::{PhoneKind, parse_phone};
+use domain::sales::market::Market;
+use domain::sales::phone::{PhoneKind, UnreachableReason, indian_unreachable, parse_phone};
 use domain::sales::status::{Lane, SetStatus};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
@@ -480,4 +481,143 @@ pub async fn tidy(
         counts.closed_by_status.retain(|_, n| *n > 0);
     }
     Ok(counts)
+}
+
+/// One number the clean-up of 29 Dec matches: ids and the number, never a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreachable {
+    pub person: Uuid,
+    pub e164: String,
+    pub reason: UnreachableReason,
+}
+
+/// What [`remove_unreachable`] found and did (or, on a dry run, would do).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnreachableReport {
+    pub matched: Vec<Unreachable>,
+    /// Numbers and leads in the studio before and after.
+    pub numbers: (i64, i64),
+    pub leads: (i64, i64),
+    pub mains_set: u64,
+    /// Leads left with no number and no history: deleted.
+    pub deleted: Vec<Uuid>,
+    /// Leads left with no number that have a call, meeting, email or WhatsApp: kept.
+    pub kept: Vec<Uuid>,
+}
+
+/// The one-off removal of the Indian landline and customer-care numbers already stored
+/// ([`indian_unreachable`]), in the context studio (system context): deletes those numbers,
+/// gives a lead whose main one went another main number, and deletes the leads left with no
+/// number that have no call, meeting, email or WhatsApp. The caller's transaction makes it all
+/// or nothing; with `dry_run` it does the same work, so the counts are exact, and the caller
+/// rolls it back.
+pub async fn remove_unreachable(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<UnreachableReport, sqlx::Error> {
+    const COUNTS: &str = "select \
+         (select count(*) from app.sales_phones where studio_id = $1), \
+         (select count(*) from app.sales_people where studio_id = $1)";
+    let before: (i64, i64) = sqlx::query_as(COUNTS)
+        .bind(studio.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    let lines: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+        "select ph.id, ph.person_id, ph.e164, p.market from app.sales_phones ph \
+         join app.sales_people p on p.id = ph.person_id \
+         where ph.studio_id = $1 order by ph.person_id, ph.created_at, ph.id",
+    )
+    .bind(studio.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut report = UnreachableReport::default();
+    let mut ids = Vec::new();
+    for (id, person, e164, market) in lines {
+        let market = Market::parse(&market).unwrap_or(Market::India);
+        if let Some(reason) = indian_unreachable(&e164, market) {
+            ids.push(id);
+            report.matched.push(Unreachable {
+                person,
+                e164,
+                reason,
+            });
+        }
+    }
+    let mut people: Vec<Uuid> = report.matched.iter().map(|m| m.person).collect();
+    people.sort();
+    people.dedup();
+    // The leads' rows before their numbers: the lock order of the wrap-up and the settle.
+    sqlx::query("select id from app.sales_people where id = any($1) order by id for update")
+        .bind(&people)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("delete from app.sales_phones where id = any($1)")
+        .bind(&ids)
+        .execute(&mut *conn)
+        .await?;
+    report.mains_set = sqlx::query(
+        "update app.sales_phones set is_main = true where id in ( \
+           select distinct on (ph.person_id) ph.id from app.sales_phones ph \
+           where ph.person_id = any($1) and (ph.usable or not ph.valid) \
+             and not exists (select 1 from app.sales_phones m \
+                             where m.person_id = ph.person_id and m.is_main) \
+           order by ph.person_id, (ph.valid and ph.usable) desc, ph.created_at, ph.id)",
+    )
+    .bind(&people)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    let left: Vec<(Uuid, bool)> = sqlx::query_as(
+        "select p.id, \
+           (p.meeting_at is not null \
+            or exists (select 1 from app.sales_calls x where x.person_id = p.id) \
+            or exists (select 1 from app.sales_timeline x \
+                       where x.person_id = p.id and x.kind = 'call') \
+            or exists (select 1 from app.sales_meetings x where x.person_id = p.id) \
+            or exists (select 1 from app.sales_email_threads x where x.person_id = p.id) \
+            or exists (select 1 from app.sales_email_sends x where x.person_id = p.id) \
+            or exists (select 1 from app.sales_wa_messages x where x.person_id = p.id)) \
+         from app.sales_people p \
+         where p.id = any($1) \
+           and not exists (select 1 from app.sales_phones ph where ph.person_id = p.id) \
+         order by p.id",
+    )
+    .bind(&people)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (person, history) in left {
+        if history {
+            report.kept.push(person);
+        } else {
+            report.deleted.push(person);
+        }
+    }
+    sqlx::query("delete from app.sales_people where id = any($1)")
+        .bind(&report.deleted)
+        .execute(&mut *conn)
+        .await?;
+    let after: (i64, i64) = sqlx::query_as(COUNTS)
+        .bind(studio.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    report.numbers = (before.0, after.0);
+    report.leads = (before.1, after.1);
+    Ok(report)
+}
+
+/// [`remove_unreachable`] in its own transaction, rolled back on a dry run.
+pub async fn run_remove_unreachable(
+    pool: &sqlx::PgPool,
+    studio: StudioId,
+    dry_run: bool,
+) -> Result<UnreachableReport, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    crate::sales::set_local_system(&mut tx, studio).await?;
+    let report = remove_unreachable(&mut tx, studio).await?;
+    if dry_run {
+        tx.rollback().await?;
+    } else {
+        tx.commit().await?;
+    }
+    Ok(report)
 }

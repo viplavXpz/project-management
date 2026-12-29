@@ -71,6 +71,8 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
 	await expect(page.getByTestId('import-results')).toContainText('25 added');
 	await expect(page.getByTestId('import-summary')).toContainText('Skipped, no mobile: 3');
+	// The sheet's company landlines are never stored (29 Dec).
+	await expect(page.getByTestId('import-summary')).toContainText(/\d+ landline or customer-care numbers left out/);
 	await expect(page.getByTestId('import-results')).not.toContainText('no mobile');
 	// The row that waits: the tile and the queue's heading say how many, not the lines too (round 7, 6.6).
 	await expect(page.getByTestId('import-tiles')).toContainText('Need a decision');

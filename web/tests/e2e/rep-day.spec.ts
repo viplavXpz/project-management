@@ -161,7 +161,14 @@ interface StatusRow {
  * The WhatsApp text for `day` (`YYYY-MM-DD`): the date, Calls Dialed, Connected Calls, then every
  * status not hidden, in the studio's order, by its shown code, 0 included.
  */
-async function expectedReport(page: Page, day: string, dials: number, connected: number, counts: Record<string, number>): Promise<string> {
+async function expectedReport(
+	page: Page,
+	day: string,
+	dials: number,
+	connected: number,
+	counts: Record<string, number>,
+	emails = 0
+): Promise<string> {
 	const res = await page.request.get('/api/sales/statuses');
 	expect(res.ok(), await res.text()).toBeTruthy();
 	const statuses = ((await res.json()) as { statuses: StatusRow[] }).statuses
@@ -179,7 +186,9 @@ async function expectedReport(page: Page, day: string, dials: number, connected:
 		`Calls Dialed : ${dials}`,
 		`Connected Calls: ${connected}`,
 		// A status with 0 is not a line (the owner, 23 Dec).
-		...statuses.filter((s) => (counts[s.code] ?? 0) > 0).map((s) => `${s.short_code}: ${counts[s.code]}`)
+		...statuses.filter((s) => (counts[s.code] ?? 0) > 0).map((s) => `${s.short_code}: ${counts[s.code]}`),
+		// Emails sent that day, left out when 0 (29 Dec).
+		...(emails > 0 ? [`Emails sent: ${emails}`] : [])
 	].join('\n');
 }
 
@@ -305,12 +314,20 @@ test('a rep’s day: Today, four leads worked four ways, a note, an email, a mee
 	await expect(card).toBeVisible();
 	const day = await reportDay(page);
 	// Four calls (the hand-logged one included); three answered; one line each for CB, NI, MS, NR.
-	const text = await expectedReport(page, day, 4, 3, {
-		CB: 1,
-		NI: 1,
-		MS: 1,
-		NR: 1
-	});
+	// One email sent from the lead page (above).
+	const text = await expectedReport(
+		page,
+		day,
+		4,
+		3,
+		{
+			CB: 1,
+			NI: 1,
+			MS: 1,
+			NR: 1
+		},
+		1
+	);
 	await expect(card.getByTestId('report-text')).toHaveText(text);
 	await expect(card).not.toContainText('no outcome saved yet');
 	await expect(page.getByTestId('target')).toContainText('Today: 4 of 50 calls');

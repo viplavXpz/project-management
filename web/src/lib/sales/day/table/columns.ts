@@ -79,7 +79,8 @@ export const DEFAULT_IDS = ['name', 'company', 'status', 'last_note'];
 
 export function todayColumns(ctx: PeopleContext, mine: () => string): ColumnDef<TodayRow>[] {
 	const people = peopleColumns(ctx) as unknown as ColumnDef<TodayRow>[];
-	const list: ColumnDef<TodayRow>[] = people.map((c) => ({ ...c, sortable: false, defaultShown: DEFAULT_IDS.includes(c.id) }));
+	// Today has no email columns (29 Dec).
+	const list: ColumnDef<TodayRow>[] = people.filter((c) => c.id !== 'last_email' && c.id !== 'emails_sent').map((c) => ({ ...c, sortable: false, defaultShown: DEFAULT_IDS.includes(c.id) }));
 	return list.map((c) => {
 		if (c.id === 'their_time') return { ...c, label: 'Their time', field: 'local_time', text: (r: TodayRow) => theirTime(r, mine()) };
 		// Where Why now stood (rule C, 23 Dec 2026); a new lead reads "New lead".

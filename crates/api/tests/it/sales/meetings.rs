@@ -481,8 +481,8 @@ async fn an_email_sent_with_the_booking_is_saved_and_invited(pool: PgPool) {
     assert_eq!(
         m["guests"],
         json!([
-            { "name": "Kiran Shah", "email": "kiran@shah.example", "role": "client" },
             { "name": "Ravi Rep", "email": "ravi@xperie.nz", "role": "organizer" },
+            { "name": "Kiran Shah", "email": "kiran@shah.example", "role": "client" },
             { "name": "Rina Rep", "email": "rina@xperie.nz", "role": "team" },
         ])
     );
@@ -629,8 +629,8 @@ async fn moving_adds_the_client_once_they_have_an_email(pool: PgPool) {
         moved["attendees"],
         json!(["anita.new@brightleaf.example", "rina@xperie.nz"])
     );
-    assert_eq!(moved["guests"][0]["role"], "client");
-    assert_eq!(moved["guests"][0]["email"], "anita.new@brightleaf.example");
+    assert_eq!(moved["guests"][1]["role"], "client");
+    assert_eq!(moved["guests"][1]["email"], "anita.new@brightleaf.example");
     let e = &g.cal.events()[0];
     assert_eq!(
         e.event.attendees,
@@ -2585,7 +2585,7 @@ async fn the_invite_is_titled_for_the_company_and_the_kdm(pool: PgPool) {
     );
     assert_eq!(
         e.event.description.as_deref(),
-        Some("Call with Anita Rao, Brightleaf.")
+        Some("Call with Anita Rao, Brightleaf.\nBooked by Ravi Rep (ravi@xperie.nz)")
     );
     let id = m["id"].as_str().unwrap().to_string();
     // No designation: no brackets, on the next move.
@@ -2596,7 +2596,7 @@ async fn the_invite_is_titled_for_the_company_and_the_kdm(pool: PgPool) {
     assert_eq!(e.event.summary, "Xplorazzi - Brightleaf | Anita Rao");
     assert_eq!(
         e.event.description.as_deref(),
-        Some("Call with Anita Rao, Brightleaf."),
+        Some("Call with Anita Rao, Brightleaf.\nBooked by Ravi Rep (ravi@xperie.nz)"),
         "the agenda stays"
     );
     // No company: the KDM first.
@@ -2692,8 +2692,8 @@ async fn extra_guests_are_invited_with_the_booking(pool: PgPool) {
     assert_eq!(
         m["guests"],
         json!([
-            { "name": "Anita Rao", "email": ANITA, "role": "client" },
             { "name": "Ravi Rep", "email": "ravi@xperie.nz", "role": "organizer" },
+            { "name": "Anita Rao", "email": ANITA, "role": "client" },
             { "name": "Rina Rep", "email": "rina@xperie.nz", "role": "team" },
             { "name": "cfo@brightleaf.example", "email": "cfo@brightleaf.example", "role": "guest" },
             { "name": "ops@brightleaf.example", "email": "ops@brightleaf.example", "role": "guest" },
@@ -2816,8 +2816,8 @@ async fn moving_keeps_the_extra_guests(pool: PgPool) {
             "cfo@brightleaf.example"
         ]
     );
-    assert_eq!(moved["guests"][0]["role"], "client");
-    assert_eq!(moved["guests"][0]["email"], "anita.rao@brightleaf.example");
+    assert_eq!(moved["guests"][1]["role"], "client");
+    assert_eq!(moved["guests"][1]["email"], "anita.rao@brightleaf.example");
 }
 
 /// Edit guests on a booked meeting: extras added and removed, colleagues changed; Google tells
@@ -2974,8 +2974,8 @@ async fn edit_guests_corrects_the_clients_email(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{out}");
     let want = json!(["anita.rao@brightleaf.example", "cfo@brightleaf.example"]);
     assert_eq!(out["attendees"], want);
-    assert_eq!(out["guests"][0]["role"], "client");
-    assert_eq!(out["guests"][0]["email"], "anita.rao@brightleaf.example");
+    assert_eq!(out["guests"][1]["role"], "client");
+    assert_eq!(out["guests"][1]["email"], "anita.rao@brightleaf.example");
     assert_eq!(
         g.cal.events()[0].event.attendees,
         vec!["anita.rao@brightleaf.example", "cfo@brightleaf.example"]
@@ -3004,5 +3004,151 @@ async fn edit_guests_corrects_the_clients_email(pool: PgPool) {
     assert_eq!(
         (status, out["error"].clone()),
         (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_email"))
+    );
+}
+
+/// The lead's rows: whose calendar holds each meeting and who booked it.
+async fn holders(g: &G, p: SalesPersonId) -> Vec<(uuid::Uuid, Option<uuid::Uuid>)> {
+    sqlx::query_as(
+        "select rep_id, booked_by from app.sales_meetings where person_id = $1 order by at",
+    )
+    .bind(p.as_uuid())
+    .fetch_all(&g.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// 29 Dec: the rep who books is on the guest list, first, as organizer and accepted, and the
+/// description says who booked.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_rep_who_books_is_on_the_guest_list_first(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, m) = g
+        .book(
+            &s,
+            json!({ "person_id": anita, "at": at(), "minutes": 30, "team_user_ids": [g.w.rep_b] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    let ev = g.cal.events()[0].event.clone();
+    assert_eq!(
+        providers::gcal::event_body(&ev, true)["attendees"],
+        json!([
+            { "email": "ravi@xperie.nz", "organizer": true, "responseStatus": "accepted" },
+            { "email": ANITA },
+            { "email": "rina@xperie.nz" },
+        ])
+    );
+    let description = ev.description.unwrap();
+    assert!(
+        description.contains("Booked by Ravi Rep (ravi@xperie.nz)"),
+        "{description}"
+    );
+    assert_eq!(m["guests"][0]["role"], "organizer");
+    assert_eq!(m["on_my_calendar"], true);
+    assert!(m.get("owner_not_connected").is_none(), "{m}");
+    // The stored guests stay those invited: the organizer is not one of them.
+    assert_eq!(m["attendees"], json!([ANITA, "rina@xperie.nz"]));
+    // A move keeps them first on Google's event.
+    let id = m["id"].as_str().unwrap().to_string();
+    g.move_meeting(&s, &id, at() + chrono::Duration::hours(1))
+        .await;
+    assert_eq!(
+        g.cal.events()[0].event.organizer.as_deref(),
+        Some("ravi@xperie.nz")
+    );
+}
+
+/// 29 Dec: someone who sees everyone's leads books for a rep on the rep's calendar, and later
+/// moves and cancels go through that calendar.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sales_lead_books_on_the_lead_owners_calendar(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let ravi = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    // The sales lead needs no Google connection of their own.
+    let lead = g.h.session_for(g.w.lead).await;
+    let list = g.meeting_list(&lead, anita).await;
+    assert_eq!(list["for_rep"], true, "{list}");
+    assert_eq!(list["organizer"]["name"], "Ravi Rep");
+    let (status, m) = g
+        .book(
+            &lead,
+            json!({ "person_id": anita, "at": at(), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    let e = g.cal.events()[0].clone();
+    assert_eq!(e.calendar, "ravi@xperie.nz");
+    assert_eq!(e.event.guest_list(), vec!["ravi@xperie.nz", ANITA]);
+    let description = e.event.description.unwrap();
+    assert!(
+        description.contains("Booked by Lata Lead (lata@xperie.nz)"),
+        "{description}"
+    );
+    assert_eq!(m["rep_id"], json!(g.w.rep_a));
+    assert_eq!(m["mine"], true);
+    assert_eq!(m["on_my_calendar"], false);
+    assert_eq!(
+        holders(&g, anita).await,
+        vec![(g.w.rep_a.as_uuid(), Some(g.w.lead.as_uuid()))]
+    );
+    // The rep cannot book a second one, and may change this one.
+    let (status, again) = g
+        .book(
+            &ravi,
+            json!({ "person_id": anita, "at": at(), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{again}");
+    assert_eq!(again["code"], "already_booked");
+    assert_eq!(
+        g.meeting_list(&ravi, anita).await["meetings"][0]["mine"],
+        true
+    );
+    let id = m["id"].as_str().unwrap().to_string();
+    let later = at() + chrono::Duration::hours(2);
+    let moved = g.move_meeting(&lead, &id, later).await;
+    assert_eq!(moved["invitation_sent"], true, "{moved}");
+    assert_eq!(g.cal.events()[0].event.start, later);
+    let res = g
+        .req(
+            Method::DELETE,
+            &format!("/api/sales/meetings/{id}"),
+            &lead,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert!(g.cal.events()[0].cancelled);
+}
+
+/// 29 Dec: the lead owner's Google isn't connected (or no longer works): the event goes on the
+/// booker's calendar and the answer says so.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unconnected_owner_falls_back_to_the_bookers_calendar(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let lead = g.connected(g.w.lead, "lata@xperie.nz").await;
+    let list = g.meeting_list(&lead, anita).await;
+    assert_eq!(list["for_rep"], false, "{list}");
+    let (status, m) = g
+        .book(
+            &lead,
+            json!({ "person_id": anita, "at": at(), "minutes": 30 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{m}");
+    assert_eq!(m["owner_not_connected"], "Ravi Rep");
+    assert_eq!(m["on_my_calendar"], true);
+    let e = g.cal.events()[0].clone();
+    assert_eq!(e.calendar, "lata@xperie.nz");
+    assert_eq!(e.event.organizer.as_deref(), Some("lata@xperie.nz"));
+    assert_eq!(
+        holders(&g, anita).await,
+        vec![(g.w.lead.as_uuid(), Some(g.w.lead.as_uuid()))]
     );
 }

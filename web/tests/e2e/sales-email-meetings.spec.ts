@@ -599,3 +599,48 @@ test('a time at night on the rep’s clock is asked about before booking @integr
 	await expect(page.getByRole('dialog', { name: 'Meeting booked' }).getByTestId('meet-link')).toBeVisible();
 	expect((await booked()).map((m) => Date.parse(m.at))).toEqual([Date.parse(`${day}T09:30:00Z`)]);
 });
+
+test('a sent email shows on Leads, in My numbers and in the lead’s Sent emails list @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await page.getByTestId('compose-email').click();
+	const tab = page.getByTestId('email-tab');
+	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
+	await tab.getByTestId('email-body').fill('Hi Anita,\nHere is our reel.');
+	await tab.getByTestId('email-send').click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+
+	// The Leads columns, picked under Columns.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await page.getByRole('button', { name: 'Columns' }).click();
+	await page.getByRole('checkbox', { name: 'Emails sent' }).check();
+	await page.getByRole('checkbox', { name: 'Last email' }).check();
+	await page.keyboard.press('Escape');
+	const row = page.getByTestId('table-row').filter({ hasText: p.name });
+	await expect(row.locator('[data-col="emails_sent"]')).toHaveText('1');
+	await expect(row.locator('[data-col="last_email"] .txt')).toHaveAttribute('title', /: Films for Brightleaf$/);
+	await page.goto('/sales/people?f=never_emailed:yes');
+	await hydrated(page);
+	await expect(page.getByTestId('table-row').first()).toBeVisible();
+	await expect(page.getByTestId('table-row').filter({ hasText: p.name })).toHaveCount(0);
+
+	// The rep's own report counts it; the list itself is not for a rep.
+	await page.goto('/sales/numbers');
+	await hydrated(page);
+	await expect(page.getByTestId('report-text')).toContainText('Emails sent: 1');
+	expect((await page.goto('/sales/emails'))?.status()).toBe(404);
+
+	await page.context().clearCookies();
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/emails');
+	await hydrated(page);
+	const list = page.getByTestId('sent-table');
+	await expect(list.getByRole('row')).toHaveCount(2);
+	await expect(list).toContainText('Films for Brightleaf');
+	await expect(list).toContainText('Portal');
+	await list.getByRole('link', { name: p.name }).click();
+	await expect(page).toHaveURL(new RegExp(`/sales/people/${p.id}`));
+});

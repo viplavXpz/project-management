@@ -85,7 +85,7 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 {#snippet head()}
-	<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} {due} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} noneLeft={today.none_left} waitingCall={!data.viewing && pending ? (pending.name ?? '') : null} />
+	<TodayHeader called={callsMade(today)} people={today.called_today} target={today.target} waiting={waitingCount} {due} viewing={data.viewing ? today.rep_name : null} reps={data.reps} added={data.viewing ? 0 : added} noneLeft={today.none_left} waitingCall={!data.viewing && pending ? (pending.name ?? '') : null} />
 {/snippet}
 {#snippet actions()}
 	{#if !data.viewing && pending}

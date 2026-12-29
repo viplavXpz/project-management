@@ -613,6 +613,22 @@ fn resolve(
     })
 }
 
+/// Add the emails sent to their line, made when the line had no calls.
+fn add_emails(cuts: &mut Vec<db_numbers::Cut>, key: &str, label: &str, n: i64) {
+    match cuts.iter_mut().find(|x| x.key == key) {
+        Some(x) => x.counts.emails_sent += n,
+        None => cuts.push(db_numbers::Cut {
+            key: key.to_string(),
+            label: label.to_string(),
+            counts: Counts {
+                emails_sent: n,
+                ..Counts::default()
+            },
+            people: None,
+        }),
+    }
+}
+
 async fn make_numbers(
     state: &AppState,
     p: &domain::principal::Principal,
@@ -642,13 +658,45 @@ async fn make_numbers(
             people: None,
         };
         if !team {
-            let cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep, r.market).await?;
+            let mut cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep, r.market).await?;
+            let mail =
+                db_numbers::emails(c, studio, r.from, r.to, r.by, false, r.rep, r.market).await?;
+            for (key, label, n) in mail {
+                add_emails(&mut cuts, &key, &label, n);
+            }
+            if r.by == By::Week {
+                cuts.sort_by(|a, b| a.key.cmp(&b.key));
+            }
             return Ok::<_, ApiError>((cuts, reasons, first, Vec::new()));
         }
         // The whole team, in one pass split by the leads' market: each line (all of it), and a
         // part per market, each of its leads' numbers by the same cut (an SDR who changed
         // market can be in both), then the total line (`totals`).
-        let split = db_numbers::cuts_by_market(c, studio, r.from, r.to, r.by, r.market).await?;
+        let mut split = db_numbers::cuts_by_market(c, studio, r.from, r.to, r.by, r.market).await?;
+        // Emails sent join the same lines: a line with emails and no calls is listed too.
+        let mail = db_numbers::emails(c, studio, r.from, r.to, r.by, true, None, r.market).await?;
+        for (key, label, n) in mail {
+            let (key, m) = key.rsplit_once('|').unwrap_or((key.as_str(), ""));
+            let m = domain::sales::market::Market::parse(m);
+            match split.iter_mut().find(|(x, xm)| x.key == key && *xm == m) {
+                Some((x, _)) => x.counts.emails_sent += n,
+                None => split.push((
+                    db_numbers::Cut {
+                        key: key.to_string(),
+                        label,
+                        counts: Counts {
+                            emails_sent: n,
+                            ..Counts::default()
+                        },
+                        people: None,
+                    },
+                    m,
+                )),
+            }
+        }
+        if r.by == By::Week {
+            split.sort_by(|a, b| a.0.key.cmp(&b.0.key));
+        }
         let mut cuts: Vec<db_numbers::Cut> = Vec::new();
         for (cut, _) in &split {
             match cuts.iter_mut().find(|x| x.key == cut.key) {
@@ -813,6 +861,8 @@ pub struct DayReport {
     pub people_called: i64,
     /// Calls of the day with no outcome saved yet (in no status line).
     pub unsaved: i64,
+    /// Emails sent that IST day, meeting reminders aside.
+    pub emails_sent: i64,
     /// Every status that is not hidden, in the studio's order.
     pub statuses: Vec<StatusCount>,
 }
@@ -834,6 +884,8 @@ pub struct RepPeriod {
     pub totals: CallTotals,
     pub counted: i64,
     pub results: RepResults,
+    /// Emails sent on these IST days, meeting reminders aside.
+    pub emails_sent: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -859,6 +911,17 @@ pub struct RepNumbers {
     pub overdue: i64,
 }
 
+async fn rep_emails(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+    rep: Uuid,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<i64, sqlx::Error> {
+    let rows = db_numbers::emails(c, studio, from, to, By::Week, false, Some(rep), None).await?;
+    Ok(rows.iter().map(|r| r.2).sum())
+}
+
 async fn rep_period(
     c: &mut sqlx::PgConnection,
     studio: domain::ids::StudioId,
@@ -870,7 +933,9 @@ async fn rep_period(
     let portal = db_mine::portal_calls(c, studio, rep, from, to).await?;
     let counted = db_mine::counted_calls(c, studio, rep, from, to).await?;
     let r = db_mine::results(c, studio, rep, from, to).await?;
+    let emails_sent = rep_emails(c, studio, rep, from, to).await?;
     let period = RepPeriod {
+        emails_sent,
         from,
         to,
         totals: call_totals(&calls).with_portal(portal),
@@ -955,6 +1020,7 @@ async fn rep_numbers(
             people_called: totals.people_called,
             unsaved: day_calls.iter().filter(|x| x.outcome.is_none()).count() as i64,
             statuses: by_status(&statuses, &day_calls),
+            emails_sent: rep_emails(c, studio, rep, day, day).await?,
         };
         let (period, calls) = rep_period(c, studio, rep, from, to).await?;
         let (before_from, before_to) = previous_period(kind, from, to);
@@ -1026,6 +1092,7 @@ fn csv_body(res: &NumbersResponse) -> Vec<u8> {
             "Not going ahead",
             "Pick-ups per 100 people",
             "Meetings per 100 people",
+            "Emails sent",
         ]
         .into_iter()
         .map(String::from)
@@ -1049,6 +1116,7 @@ fn csv_body(res: &NumbersResponse) -> Vec<u8> {
             r.not_going_ahead.to_string(),
             per.as_ref().map(|p| p.0.clone()).unwrap_or_default(),
             per.map(|p| p.1).unwrap_or_default(),
+            r.emails_sent.to_string(),
         ]);
     }
     out

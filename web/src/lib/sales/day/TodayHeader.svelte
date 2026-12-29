@@ -8,10 +8,11 @@
 	 *  different people called are said apart, in words only, when they differ (round 6, 2.2;
 	 *  under 1440 px they are in the meter's tooltip). */
 	import NeedsEmailPill from './NeedsEmailPill.svelte';
+	import Menu from '$lib/ui/Menu.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import { addedLine, goalLine, peopleCalledLine, queueLine, viewingLine } from './today';
 
-	let { called, people = null, target, waiting = null, due = null, viewing = null, added = 0, noneLeft = null, waitingCall = null }: {
+	let { called, people = null, target, waiting = null, due = null, viewing = null, reps = [], added = 0, noneLeft = null, waitingCall = null }: {
 		/** Calls made today (counted, D11). */
 		called: number;
 		/** Different people called today. */
@@ -21,6 +22,8 @@
 		/** Follow-ups due now, as the sidebar counts them. */
 		due?: number | null;
 		viewing?: string | null;
+		/** Who sees every lead may look at these people's day ("Viewing: Me"); others get none. */
+		reps?: { user_id: string; name: string }[];
 		/** People listed since the page last read Today (a top-up, a hand-over). */
 		added?: number;
 		/** "No fresh International leads left": the hand-out found the SDR's market empty. */
@@ -32,6 +35,12 @@
 
 <div class="headline">
 	<h1 tabindex="-1">Today</h1>
+	{#if reps.length}
+		<Menu
+			triggerText="Viewing: {viewing ?? 'Me'}"
+			items={[{ label: 'Me', href: '/sales/today' }, ...reps.map((r) => ({ label: r.name, href: `/sales/today?rep=${encodeURIComponent(r.user_id)}` }))]}
+		/>
+	{/if}
 	<span class="line">
 		{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{queueLine(due, waiting)}</span>{/if}
 		<span class="goal" title={peopleCalledLine(called, people) || undefined}>

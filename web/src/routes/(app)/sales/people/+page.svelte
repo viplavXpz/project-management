@@ -65,7 +65,9 @@
 	import { QUICK_VIEWS, quickView, type QuickView } from '$lib/ui/table/quick-views';
 	import { type View, type ViewRow, builtIn, clean, fromDocument, merge, sameView } from '$lib/ui/table/view';
 
-	import { ownerOptions, type MarketRep } from '$lib/sales/market';
+	import { marketLabel, ownerOptions, type Market, type MarketRep } from '$lib/sales/market';
+	import { inTab, tabFromAddress, tabParam, withoutMarket } from '$lib/sales/market-tabs';
+	import MarketTabs from '$lib/sales/MarketTabs.svelte';
 	import { loadMarketReps } from '$lib/sales/people/market-reps';
 
 	let { data } = $props();
@@ -80,6 +82,9 @@
 	// The previous API has no views, no `f` and no bulk: the page then asks in the old parameters.
 	const legacy = $derived(data.views === null);
 	const today = () => repZone.today();
+	// "India | International" for who sees both markets; the previous API cannot filter by it.
+	const tabbed = $derived(!legacy && (data.me.sales_markets?.length ?? 0) > 1);
+	let tab = $state<Market>('india');
 
 	let adding = $state(false);
 	// "Booked by me": the leads this rep booked, now with the sales manager. Read only.
@@ -121,7 +126,7 @@
 			triesMax: () => triesMax,
 			today
 		// The previous server sorts by name only, whatever is asked: no other heading offers a sort.
-		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}) }))
+		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}), ...(tabbed && c.id === 'market' ? { filterable: false } : {}) }))
 	);
 	const base = $derived(builtIn('Standard', columns));
 	const statusLabelOf = (r: PersonRow) => data.statuses.find((s) => s.code === r.status)?.label ?? r.status_label ?? r.status;
@@ -148,14 +153,17 @@
 	/** A stored view cleaned against the columns this person has; the number of things left out. */
 	function opened(row: ViewRow | undefined): { view: View; dropped: number } {
 		if (!row) return { view: copy(base), dropped: 0 };
-		const r = clean(fromDocument(row.name, row.view), columns);
+		const doc = fromDocument(row.name, row.view);
+		const r = clean(tabbed ? { ...doc, filters: withoutMarket(doc.filters) } : doc, columns);
 		return { view: r.view, dropped: r.dropped.length + (row.dropped?.length ?? 0) };
 	}
 
 	/** Open a table address: its own sort and filters (also the old `?status=` ones) over the saved view. */
 	function lookAt(params: URLSearchParams, startRow: ViewRow | undefined) {
 		const start = opened(startRow);
-		const say = addressSay(params, today(), seeAll);
+		const said = addressSay(params, today(), seeAll);
+		const say = tabbed && said.filters ? { ...said, filters: withoutMarket(said.filters) } : said;
+		tab = tabFromAddress(params);
 		const merged = merge(base, startRow ? start.view : null, say.sort === undefined && say.filters === undefined ? null : say);
 		const r = clean(merged.view, columns, addressKeeper(say));
 		currentId = startRow?.id ?? null;
@@ -293,7 +301,9 @@
 		if (answer.tries_max) triesMax = answer.tries_max;
 		return answer;
 	});
-	const query = $derived([peopleQuery(view, q), booked ? 'booked_by_me=true' : ''].filter(Boolean).join('&'));
+	const scoped = $derived(inTab(view, tabbed ? tab : null, 'people'));
+	const queryOf = (v: Pick<View, 'sort' | 'filters'>, ...more: string[]) => [peopleQuery(v, q), booked ? 'booked_by_me=true' : '', ...more].filter(Boolean).join('&');
+	const query = $derived(queryOf(scoped));
 	$effect(() => void rows.reset(query));
 
 	// The address follows the sort, the filters and the search, so a link can be sent; an address
@@ -308,7 +318,8 @@
 		});
 	});
 	$effect(() => {
-		const next = query ? `?${query}` : '';
+		const own = queryOf(view, tabParam(tabbed ? tab : null));
+		const next = own ? `?${own}` : '';
 		untrack(() => {
 			// The real address: a shallow replaceState leaves `page.url` as it was opened, so going
 			// back to no filters at all would otherwise never be written.
@@ -401,6 +412,11 @@
 	// ---- Changing several people ---------------------------------------------------------------
 	let selected = $state<string[]>([]);
 	let allMatching = $state(false);
+	// Another tab's rows are other leads: nothing stays ticked.
+	$effect(() => {
+		void tab;
+		untrack(() => ((selected = []), (allMatching = false)));
+	});
 	const bulkCount = $derived(allMatching ? (rows.matching ?? selected.length) : selected.length);
 
 	const bulkFields = $derived.by<BulkField[]>(() => {
@@ -445,7 +461,7 @@
 		if (legacy) return `${ownerMoveSentence(count, to)}. Move them?`;
 		try {
 			const res = await postJson(fetch, '/api/sales/people/bulk', {
-				...bulkTarget(selected, allMatching, view, q),
+				...bulkTarget(selected, allMatching, scoped, q),
 				change: bulkChange('owner', value),
 				dry_run: true
 			});
@@ -474,7 +490,7 @@
 			return { changed: n, requested: n };
 		}
 		const res = await postJson(fetch, '/api/sales/people/bulk', {
-			...bulkTarget(selected, allMatching, view, q),
+			...bulkTarget(selected, allMatching, scoped, q),
 			change: bulkChange(field.id, value, field.id === 'owner' && otherMarketAsked)
 		});
 		const body = await res.json().catch(() => null);
@@ -506,7 +522,7 @@
 			return;
 		}
 		const a = document.createElement('a');
-		a.href = exportHref(view, q);
+		a.href = exportHref(scoped, q);
 		a.download = '';
 		a.setAttribute('data-sveltekit-reload', '');
 		document.body.append(a);
@@ -552,7 +568,11 @@
 	<PhoneRow {row} statusLabel={data.statuses.find((s) => s.code === row.status)?.label ?? row.status_label ?? row.status} today={today()} owner={seeAll ? ownerText(row) : ''} />
 {/snippet}
 
-<PageHeader title="Leads" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'leads', 'lead', !!q.trim()) : ''}>
+{#snippet marketTabs()}
+	<MarketTabs value={tab} table="people" query={queryOf({ sort: null, filters: view.filters })} matching={rows.ready ? rows.matching : null} onpick={(to) => (tab = to)} />
+{/snippet}
+
+<PageHeader title="Leads" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'leads', 'lead', !!q.trim()) : ''} status={tabbed ? marketTabs : undefined}>
 	{#snippet side()}
 		<button type="button" class="btn" onclick={() => (adding = true)} data-testid="add-person">Add lead</button>
 	{/snippet}
@@ -591,7 +611,7 @@
 	{#if q.trim()}
 		<EmptyState line={booked ? NO_BOOKED_MATCH : 'Nobody matches that search.'} action={{ label: 'Clear search', onclick: clearSearch, testid: 'clear-search' }} />
 	{:else}
-		<EmptyState line={booked ? 'No lead you booked yet.' : 'No leads yet.'} />
+		<EmptyState line={booked ? 'No lead you booked yet.' : tabbed ? `No ${marketLabel(tab)} leads yet.` : 'No leads yet.'} />
 	{/if}
 {/snippet}
 

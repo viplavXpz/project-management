@@ -13207,6 +13207,113 @@
         ]
       }
     },
+    "/api/sales/emails/sent": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "sent_emails",
+        "parameters": [
+          {
+            "name": "rep_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "path",
+            "description": "Days in India time, both included.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "market",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/components/schemas/Market"
+                }
+              ]
+            }
+          },
+          {
+            "name": "replied",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "From 1.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/google": {
       "get": {
         "tags": [
@@ -14520,7 +14627,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing\nchanges), `no_email` when the lead's address is missing or bounced and none is sent as\n`email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the\nrep already has a meeting with the person coming (move it instead). `422\nclient_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.",
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar (on\nthe lead owner's when the caller holds `sales.see_all` and that rep's Google is connected),\ninvitations to the person and the chosen colleagues, status MS with the meeting time (a lead\nalready in a meeting status keeps it, with the new time), a timeline entry, and the ready\ntext to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing\nchanges), `no_email` when the lead's address is missing or bounced and none is sent as\n`email`, `has_email` when `email` differs from the lead's own, and `already_booked` when the\nrep already has a meeting with the person coming (move it instead). `422\nclient_must_be_invited` for `invite_person: false`; `422 invalid_email` for a bad `email`.",
         "operationId": "book_meeting",
         "requestBody": {
           "content": {
@@ -15462,7 +15569,7 @@
             "description": "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"
           },
           "422": {
-            "description": "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"
+            "description": "invalid_*, phone_not_valid, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"
           }
         },
         "security": [
@@ -16183,7 +16290,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)"
+            "description": "invalid_phone, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)"
           }
         },
         "security": [
@@ -16286,7 +16393,7 @@
             "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
-            "description": "invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)"
+            "description": "invalid_phone, unreachable_number (into an Indian landline or customer-care number), not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)"
           }
         },
         "security": [
@@ -16317,7 +16424,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetStatus"
+                "$ref": "#/components/schemas/SetStatusWithNote"
               }
             }
           },
@@ -16338,7 +16445,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB)"
+            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email, invalid_note or later_today_is_a_call_back (`later_today` with a status other than CB)"
           }
         },
         "security": [
@@ -25364,6 +25471,7 @@
           "by_hand",
           "people_called",
           "unsaved",
+          "emails_sent",
           "statuses"
         ],
         "properties": {
@@ -25388,6 +25496,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Every call logged that day: call records, and a status changed with no call record."
+          },
+          "emails_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Emails sent that IST day, meeting reminders aside."
           },
           "people_called": {
             "type": "integer",
@@ -31579,9 +31692,14 @@
           "person_opted_out",
           "meetings",
           "team",
-          "organizer"
+          "organizer",
+          "for_rep"
         ],
         "properties": {
+          "for_rep": {
+            "type": "boolean",
+            "description": "What the caller books goes on the organizer's calendar, not their own (so they need no\nGoogle connection of their own)."
+          },
           "meetings": {
             "type": "array",
             "items": {
@@ -31590,7 +31708,7 @@
           },
           "organizer": {
             "$ref": "#/components/schemas/MeetingTeamMember",
-            "description": "The caller, who organizes what they book: their name, and the address the calendar is on\n(their connected Google account, else their portal address)."
+            "description": "Who organizes what the caller books: the caller, or the lead's rep when the caller sees\neveryone's leads and that rep's Google is connected. Their name, and the address the\ncalendar is on (their connected Google account, else their portal address)."
           },
           "person_email": {
             "type": [
@@ -31688,6 +31806,7 @@
           "attendees",
           "guests",
           "mine",
+          "on_my_calendar",
           "rep_time_zone",
           "copy_text",
           "reminders"
@@ -31738,11 +31857,22 @@
           },
           "mine": {
             "type": "boolean",
-            "description": "On the caller's own calendar (they can move or cancel it)."
+            "description": "The caller can move or cancel it: it is on their calendar, or they booked it for that rep."
           },
           "minutes": {
             "type": "integer",
             "format": "int32"
+          },
+          "on_my_calendar": {
+            "type": "boolean",
+            "description": "On the caller's own calendar (they are its organizer)."
+          },
+          "owner_not_connected": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "After a booking only: the lead's rep, when their Google is not connected, so the event was\nmade on the caller's calendar instead."
           },
           "person_id": {
             "type": "string",
@@ -33409,7 +33539,8 @@
           "meetings",
           "discovery_done",
           "onboarded",
-          "not_going_ahead"
+          "not_going_ahead",
+          "emails_sent"
         ],
         "properties": {
           "dials": {
@@ -33417,6 +33548,10 @@
             "format": "int64"
           },
           "discovery_done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "emails_sent": {
             "type": "integer",
             "format": "int64"
           },
@@ -35279,6 +35414,14 @@
               "null"
             ]
           },
+          "emails_sent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Emails sent to them, meeting reminders aside; the latest one's time, sender and subject."
+          },
           "follow_up_action": {
             "type": [
               "string",
@@ -35331,6 +35474,25 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "last_email_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_email_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_email_subject": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_note": {
             "type": [
@@ -38468,12 +38630,18 @@
           "to",
           "totals",
           "counted",
-          "results"
+          "results",
+          "emails_sent"
         ],
         "properties": {
           "counted": {
             "type": "integer",
             "format": "int64"
+          },
+          "emails_sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Emails sent on these IST days, meeting reminders aside."
           },
           "from": {
             "type": "string",
@@ -41087,6 +41255,103 @@
           }
         }
       },
+      "SentList": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentListItem"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match, on every page (0 for a page past the end)."
+          }
+        }
+      },
+      "SentListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "rep_id",
+          "rep_name",
+          "person_id",
+          "person_name",
+          "to",
+          "subject",
+          "has_attachments",
+          "from_gmail",
+          "replied"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from_gmail": {
+            "type": "boolean",
+            "description": "Sent from Gmail itself; else from the portal."
+          },
+          "has_attachments": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_name": {
+            "type": "string"
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_name": {
+            "type": "string"
+          },
+          "replied": {
+            "type": "boolean",
+            "description": "A message came back in the same thread after it (not an automatic reply)."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "SentView": {
         "type": "object",
         "description": "One thing sent to the lead, for the brief's \"Sent\" line.",
@@ -41255,6 +41520,26 @@
             "description": "What we are waiting for, with the follow-up: a value of the studio's list or the rep's\nown words, at most 200 characters."
           }
         }
+      },
+      "SetStatusWithNote": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SetStatus"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Added to the lead's history in the same transaction. Blank is none."
+              }
+            }
+          }
+        ],
+        "description": "A status set by hand, with the note typed beside it: both are saved, or neither."
       },
       "SetupItem": {
         "type": "object",

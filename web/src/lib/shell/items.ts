@@ -117,6 +117,7 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 	if (tabs.has('/sales/numbers') && team) {
 		salesTeam.push({ id: 'numbers', label: 'Numbers', href: '/sales/numbers', icon: 'chart-bar' });
 	}
+	if (tabs.has('/sales/emails')) salesTeam.push({ id: 'sent-emails', label: 'Sent emails', href: '/sales/emails', icon: 'mail' });
 	if (tabs.has('/sales/imports')) salesTeam.push({ id: 'imports', label: 'Imports', href: '/sales/imports', icon: 'upload' });
 	if (tabs.has('/sales/parked')) {
 		salesTeam.push({ id: 'parked', label: 'Parked', href: '/sales/parked', icon: 'player-pause', count: 'parked' });

@@ -3817,6 +3817,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/emails/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sent_emails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/google": {
         parameters: {
             query?: never;
@@ -4327,7 +4343,8 @@ export interface paths {
         get: operations["list_meetings"];
         put?: never;
         /**
-         * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
+         * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar (on
+         *     the lead owner's when the caller holds `sales.see_all` and that rep's Google is connected),
          *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
          *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
          *     text to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing
@@ -7757,6 +7774,11 @@ export interface components {
              * @description Every call logged that day: call records, and a status changed with no call record.
              */
             dials: number;
+            /**
+             * Format: int64
+             * @description Emails sent that IST day, meeting reminders aside.
+             */
+            emails_sent: number;
             /** Format: int64 */
             people_called: number;
             /** @description Every status that is not hidden, in the studio's order. */
@@ -9940,10 +9962,16 @@ export interface components {
             role: string;
         };
         MeetingList: {
+            /**
+             * @description What the caller books goes on the organizer's calendar, not their own (so they need no
+             *     Google connection of their own).
+             */
+            for_rep: boolean;
             meetings: components["schemas"]["MeetingOut"][];
             /**
-             * @description The caller, who organizes what they book: their name, and the address the calendar is on
-             *     (their connected Google account, else their portal address).
+             * @description Who organizes what the caller books: the caller, or the lead's rep when the caller sees
+             *     everyone's leads and that rep's Google is connected. Their name, and the address the
+             *     calendar is on (their connected Google account, else their portal address).
              */
             organizer: components["schemas"]["MeetingTeamMember"];
             /**
@@ -10006,10 +10034,17 @@ export interface components {
              */
             invitation_sent?: boolean | null;
             meet_url?: string | null;
-            /** @description On the caller's own calendar (they can move or cancel it). */
+            /** @description The caller can move or cancel it: it is on their calendar, or they booked it for that rep. */
             mine: boolean;
             /** Format: int32 */
             minutes: number;
+            /** @description On the caller's own calendar (they are its organizer). */
+            on_my_calendar: boolean;
+            /**
+             * @description After a booking only: the lead's rep, when their Google is not connected, so the event was
+             *     made on the caller's calendar instead.
+             */
+            owner_not_connected?: string | null;
             /** Format: uuid */
             person_id: string;
             /** @description The reminders the lead will get, soonest first (those still to go). */
@@ -10632,6 +10667,8 @@ export interface components {
             dials: number;
             /** Format: int64 */
             discovery_done: number;
+            /** Format: int64 */
+            emails_sent: number;
             key: string;
             label: string;
             /** Format: int64 */
@@ -11274,6 +11311,11 @@ export interface components {
             email?: string | null;
             email_opt_out?: boolean | null;
             /**
+             * Format: int64
+             * @description Emails sent to them, meeting reminders aside; the latest one's time, sender and subject.
+             */
+            emails_sent?: number | null;
+            /**
              * @description The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
              *     (CRM feedback, 14 Dec).
              */
@@ -11290,6 +11332,10 @@ export interface components {
             last_activity_at?: string | null;
             /** Format: date-time */
             last_call_at?: string | null;
+            /** Format: date-time */
+            last_email_at?: string | null;
+            last_email_from?: string | null;
+            last_email_subject?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
             /** Format: date-time */
@@ -12361,6 +12407,11 @@ export interface components {
         RepPeriod: {
             /** Format: int64 */
             counted: number;
+            /**
+             * Format: int64
+             * @description Emails sent on these IST days, meeting reminders aside.
+             */
+            emails_sent: number;
             /** Format: date */
             from: string;
             results: components["schemas"]["RepResults"];
@@ -13270,6 +13321,38 @@ export interface components {
             /** @description The address it went to. */
             to: string;
         };
+        SentList: {
+            items: components["schemas"]["SentListItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int64 */
+            page_size: number;
+            /**
+             * Format: int64
+             * @description How many match, on every page (0 for a page past the end).
+             */
+            total: number;
+        };
+        SentListItem: {
+            /** Format: date-time */
+            at: string;
+            company_name?: string | null;
+            /** @description Sent from Gmail itself; else from the portal. */
+            from_gmail: boolean;
+            has_attachments: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            person_id: string;
+            person_name: string;
+            /** Format: uuid */
+            rep_id: string;
+            rep_name: string;
+            /** @description A message came back in the same thread after it (not an automatic reply). */
+            replied: boolean;
+            subject: string;
+            to: string[];
+        };
         /** @description One thing sent to the lead, for the brief's "Sent" line. */
         SentView: {
             /** Format: date-time */
@@ -13344,6 +13427,11 @@ export interface components {
              *     own words, at most 200 characters.
              */
             waiting_for?: string | null;
+        };
+        /** @description A status set by hand, with the note typed beside it: both are saved, or neither. */
+        SetStatusWithNote: components["schemas"]["SetStatus"] & {
+            /** @description Added to the lead's history in the same transaction. Blank is none. */
+            note?: string | null;
         };
         /** @description One item of the checklist. */
         SetupItem: {
@@ -25179,6 +25267,40 @@ export interface operations {
             };
         };
     };
+    sent_emails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rep_id: string | null;
+                /** @description Days in India time, both included. */
+                from: string | null;
+                to: string | null;
+                market: null | components["schemas"]["Market"];
+                replied: boolean | null;
+                /** @description From 1. */
+                page: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     status: {
         parameters: {
             query?: never;
@@ -26757,7 +26879,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long */
+            /** @description invalid_*, phone_not_valid, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27240,7 +27362,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country) */
+            /** @description invalid_phone, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27313,7 +27435,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country) */
+            /** @description invalid_phone, unreachable_number (into an Indian landline or customer-care number), not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27333,7 +27455,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetStatus"];
+                "application/json": components["schemas"]["SetStatusWithNote"];
             };
         };
         responses: {
@@ -27351,7 +27473,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email or later_today_is_a_call_back (`later_today` with a status other than CB) */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required, onboard_instead (CO is set by onboarding), email_required (Mail brochure or Meeting scheduled on a lead with no email or a bounced one: send `email` with the change), invalid_email, invalid_note or later_today_is_a_call_back (`later_today` with a status other than CB) */
             422: {
                 headers: {
                     [name: string]: unknown;

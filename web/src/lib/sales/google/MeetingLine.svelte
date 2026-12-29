@@ -25,7 +25,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
-	import { NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
+	import { CALENDAR_NOT_CONNECTED, NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import BookMeeting from './BookMeeting.svelte';
 	import EditGuests from './EditGuests.svelte';
@@ -54,10 +54,10 @@
 	let again = $state({ date: '', time: '' });
 	/** Edit guests: the meeting and its guests as they are. */
 	let editOpen = $state(false);
-	let editing = $state<{ id: string; guests: Guest[] }>({ id: '', guests: [] });
+	let editing = $state<{ id: string; guests: Guest[]; mine: boolean }>({ id: '', guests: [], mine: true });
 
-	function editGuests(id: string, guests: Guest[] | undefined) {
-		editing = { id, guests: guests ?? [] };
+	function editGuests(id: string, guests: Guest[] | undefined, mine: boolean) {
+		editing = { id, guests: guests ?? [], mine };
 		editOpen = true;
 	}
 
@@ -85,7 +85,7 @@
 	// Shown and moved in the rep's own zone (design §8.8; review P10).
 	const zone = $derived(repZone.zone);
 	const day = (at: Date) => dayAt(at, zone);
-	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.', not_confirmed: NOT_CONFIRMED };
+	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.', not_confirmed: NOT_CONFIRMED, calendar_not_connected: CALENDAR_NOT_CONNECTED };
 
 	// The schedule is the sales manager's: reps read the reminders, they do not change them.
 	const canCancelReminders = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
@@ -184,14 +184,14 @@
 					{:else if acting}
 						<div class="acts" data-testid="meeting-acts">
 							<button type="button" class="btn quiet" onclick={() => startMove(id, m.at)} data-testid="meeting-move">Move</button>
-							<button type="button" class="btn quiet" onclick={() => editGuests(id, m.guests)} data-testid="meeting-edit-guests">Edit guests</button>
+							<button type="button" class="btn quiet" onclick={() => editGuests(id, m.guests, m.onMyCalendar)} data-testid="meeting-edit-guests">Edit guests</button>
 							<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
 						</div>
 					{/if}
 				{/if}
 				{#if m.guests?.length}
 					<p class="guests" hidden={!open} data-testid="meeting-guests-line">
-						Invited: {m.guests.map((g) => guestText(g, m.mine)).join(' · ')}
+						Invited: {m.guests.map((g) => guestText(g, m.onMyCalendar)).join(' · ')}
 					</p>
 				{/if}
 				{#if m.id && m.reminders?.length}
@@ -215,7 +215,7 @@
 {/if}
 <BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={load} />
 {#if editing.id}
-	<EditGuests meetingId={editing.id} guests={editing.guests} {list} bind:open={editOpen} onsaved={load} />
+	<EditGuests meetingId={editing.id} guests={editing.guests} mine={editing.mine} {list} bind:open={editOpen} onsaved={load} />
 {/if}
 
 <style>

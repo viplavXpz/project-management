@@ -11,6 +11,9 @@
 	import StageFilter from '$lib/companies/StageFilter.svelte';
 	import { companyColumns, patchField, peopleText, stageChoice, withStage, type CompanyRow, type StageChoice } from '$lib/sales/companies/table/columns';
 	import AddCompany from '$lib/sales/companies/AddCompany.svelte';
+	import { marketLabel, type Market } from '$lib/sales/market';
+	import { inTab, tabFromAddress, tabParam, withoutMarket } from '$lib/sales/market-tabs';
+	import MarketTabs from '$lib/sales/MarketTabs.svelte';
 	import { ApiFail, createView, deleteView, failOf, patchView, putLast, saveView } from '$lib/sales/companies/table/views-api';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
@@ -44,7 +47,10 @@
 	const preview = $derived(!!data.me.preview_of);
 	const legacy = $derived(data.views === null);
 
-	const columns = $derived(companyColumns({ legacy, editable: !preview }));
+	// "India | International" for who sees both markets; the previous API cannot filter by it.
+	const tabbed = $derived(!legacy && (data.me.sales_markets?.length ?? 0) > 1);
+	let tab = $state<Market>('india');
+	const columns = $derived(companyColumns({ legacy, editable: !preview }).map((c) => (tabbed && c.id === 'market' ? { ...c, filterable: false } : c)));
 	const base = $derived(builtIn('Standard', columns));
 
 	// ---- Views ---------------------------------------------------------------------------------
@@ -64,7 +70,8 @@
 	/** A view row, cleaned against the columns this person has. */
 	function opened(row: ViewRow | undefined): { view: View; dropped: number } {
 		if (!row) return { view: copy(base), dropped: 0 };
-		const r = clean(fromDocument(row.name, row.view), columns);
+		const doc = fromDocument(row.name, row.view);
+		const r = clean(tabbed ? { ...doc, filters: withoutMarket(doc.filters) } : doc, columns);
 		return { view: r.view, dropped: r.dropped.length + (row.dropped?.length ?? 0) };
 	}
 
@@ -73,7 +80,9 @@
 	function lookAt(params: URLSearchParams, startRow: ViewRow | undefined) {
 		q = qText = (params.get('q') ?? '').slice(0, 100);
 		const start = opened(startRow);
-		const address = legacy ? null : fromAddress(new URLSearchParams(params.toString()));
+		const said = legacy ? null : fromAddress(new URLSearchParams(params.toString()));
+		const address = said && tabbed && said.filters ? { ...said, filters: withoutMarket(said.filters) } : said;
+		tab = tabFromAddress(params);
 		const merged = merge(base, startRow ? start.view : null, address);
 		// A filter that came from the address keeps a value that is not offered (a rep who left).
 		const own = new Set((address?.filters ?? []).map(filterToken));
@@ -184,11 +193,12 @@
 		if (!res.ok) throw await failOf(res);
 		return (await res.json()) as Page<CompanyRow>;
 	});
-	const query = $derived.by(() => {
-		const p = legacy ? new URLSearchParams() : toAddress(view);
+	const queryOf = (v: Pick<View, 'sort' | 'filters'>, ...more: string[]) => {
+		const p = legacy ? new URLSearchParams() : toAddress(v);
 		if (q.trim()) p.set('q', q.trim());
-		return p.toString();
-	});
+		return [p.toString(), ...more].filter(Boolean).join('&');
+	};
+	const query = $derived(queryOf(inTab(view, tabbed ? tab : null, 'companies')));
 	$effect(() => void rows.reset(query));
 
 	// The address follows the sort, the filters and the search, so a link can be sent; an address
@@ -203,7 +213,8 @@
 		});
 	});
 	$effect(() => {
-		const next = query ? `?${query}` : '';
+		const own = queryOf(view, tabParam(tabbed ? tab : null));
+		const next = own ? `?${own}` : '';
 		untrack(() => {
 			// The real address: a shallow replaceState leaves `page.url` as it was opened, so going
 			// back to no filters at all would otherwise never be written.
@@ -283,7 +294,11 @@
 
 <svelte:head><title>Companies · Sales</title></svelte:head>
 
-<PageHeader title="Companies" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'companies', 'company', !!q.trim()) : ''}>
+{#snippet marketTabs()}
+	<MarketTabs value={tab} table="companies" query={queryOf({ sort: null, filters: view.filters })} matching={rows.ready ? rows.matching : null} onpick={(to) => (tab = to)} />
+{/snippet}
+
+<PageHeader title="Companies" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'companies', 'company', !!q.trim()) : ''} status={tabbed ? marketTabs : undefined}>
 	{#snippet side()}
 		{#if !preview}<button type="button" class="btn" onclick={() => (adding = true)} data-testid="add-company">Add company</button>{/if}
 	{/snippet}
@@ -298,7 +313,7 @@
 {/snippet}
 
 {#snippet empty()}
-	<EmptyState line={q.trim() ? 'No company matches that search.' : 'No companies yet.'} />
+	<EmptyState line={q.trim() ? 'No company matches that search.' : tabbed ? `No ${marketLabel(tab)} companies yet.` : 'No companies yet.'} />
 {/snippet}
 
 {#snippet phoneRow(c: CompanyRow)}

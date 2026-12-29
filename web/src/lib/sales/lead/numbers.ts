@@ -67,7 +67,8 @@ export const COLUMNS: { label: string; value: (r: NumbersRow) => string; key?: b
 	{ label: 'Meetings', value: (r) => String(r.meetings), key: true },
 	{ label: 'Discovery calls', value: (r) => String(r.discovery_done) },
 	{ label: 'Onboarded', value: (r) => String(r.onboarded) },
-	{ label: 'Not going ahead', value: (r) => String(r.not_going_ahead) }
+	{ label: 'Not going ahead', value: (r) => String(r.not_going_ahead) },
+	{ label: 'Emails sent', value: (r) => String(r.emails_sent ?? 0) }
 ];
 
 /** What each heading means, said on hover (a tooltip) and read by a screen reader. */
@@ -80,7 +81,8 @@ export const HELP: Record<string, string> = {
 	Meetings: 'Meetings booked',
 	'Discovery calls': 'Discovery calls held',
 	Onboarded: 'Leads whose company became a client',
-	'Not going ahead': 'Leads closed after a meeting; the closed status is the reason'
+	'Not going ahead': 'Leads closed after a meeting; the closed status is the reason',
+	'Emails sent': 'Emails sent to leads, meeting reminders aside'
 };
 
 /** A row's numbers with their labels: a phone shows the label beside each (the total too). `key`

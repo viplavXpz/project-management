@@ -10,6 +10,7 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/numbers/rep", &["get"]),
     ("/api/sales/onboard/{company_id}/check", &["get"]),
     ("/api/sales/onboard", &["post"]),
+    ("/api/sales/emails/sent", &["get"]),
 ];
 
 /// (method, path template) that answer without a session (provider callbacks).

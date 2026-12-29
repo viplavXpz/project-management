@@ -943,6 +943,46 @@ async fn companies_filter_sort_and_count_open_leads(pool: PgPool) {
     }
 }
 
+/// The Companies market tabs (29 Dec): India lists companies with a lead there and companies with
+/// no lead at all; a company with leads in both markets is in both.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn companies_by_market_keep_the_empty_ones_under_india(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    for (name, abroad) in [("Both Co", vec![false, true]), ("Away Co", vec![true])] {
+        let co = fx::company(&mut c, w.studio, Some(w.rep_a), name)
+            .await
+            .unwrap();
+        for (n, away) in abroad.into_iter().enumerate() {
+            let p = fx::person(&mut c, co, &format!("{name} {n}"), "CB", None)
+                .await
+                .unwrap();
+            if away {
+                sqlx::query("update app.sales_people set market = 'international' where id = $1")
+                    .bind(p.as_uuid())
+                    .execute(&mut *c)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    fx::company(&mut c, w.studio, Some(w.rep_a), "Empty Co")
+        .await
+        .unwrap();
+    drop(c);
+    for (filter, names) in [
+        ("any_of:india,_none", vec!["Both Co", "Empty Co"]),
+        ("any_of:international", vec!["Away Co", "Both Co"]),
+        ("any_of:india", vec!["Both Co"]),
+    ] {
+        let uri = format!("/api/sales/companies?limit=100&f=market:{filter}");
+        let (st, b) = get(&h, w.lead, &uri).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        assert_eq!(names_of(&b), names, "{filter}");
+        assert_eq!(b["matching"], names.len(), "{filter}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Choices
 // ---------------------------------------------------------------------------------------------

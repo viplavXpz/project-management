@@ -758,6 +758,7 @@ async fn send_email(state: &AppState, ctx: &JobCtx, job: &Job, go: MailGo) -> Re
             },
         )
         .await?;
+        db::sales::sent::mark_reminder(c, thread, &sent.id).await?;
         reminders::set_state(c, job.row.id, "sent", None, now).await?;
         let summary = format!("Meeting reminder sent by email ({})", job.row.label);
         job.note(

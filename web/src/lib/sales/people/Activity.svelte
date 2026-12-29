@@ -28,7 +28,7 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import Select from '$lib/ui/Select.svelte';
-	import { MORE, PLAY } from '$lib/ui/icons';
+	import { CHECK, MORE, PLAY } from '$lib/ui/icons';
 	import { createMutator } from '$lib/ui/mutate.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { personCalls, recordingUrl, type PersonCall } from '../calls/api';
@@ -123,10 +123,22 @@
 	// rep's own note) keeps the older pages shown (`keepOlder`).
 	let olderOf = '';
 	let firstShown: TimelineItem[] = [];
+	/** Entries just saved by this person on this lead: each shows "Saved" for a moment. */
+	let saved = $state<string[]>([]);
+	const SAVED_MS = 6000;
+	function markSaved(now: TimelineItem[], was: TimelineItem[]) {
+		const had = new Set(was.map((e) => e.id));
+		const newest = was[0]?.at ?? '';
+		const ids = now.filter((e) => !had.has(e.id) && e.mine && ['note', 'status', 'call'].includes(e.kind) && e.at >= newest).map((e) => e.id);
+		if (!ids.length) return;
+		saved = [...saved, ...ids];
+		setTimeout(() => (saved = saved.filter((x) => !ids.includes(x))), SAVED_MS);
+	}
 	$effect(() => {
 		const page = timeline;
 		const id = personId;
 		untrack(() => {
+			if (id === olderOf) markSaved(page.items, firstShown);
 			if (id !== olderOf) {
 				older = [];
 				before = page.next_before;
@@ -498,6 +510,9 @@
 				<div class="eh">
 					<span class="ic" aria-hidden="true"><Icon path={ICON[i.icon]} size={14} /></span>
 					<span class="ti">{i.title}{#if i.callId && i.title === 'Answered' && talkText(talk.get(i.callId))}<span class="de">{` · ${talkText(talk.get(i.callId))}`}</span>{/if}{#if i.detail}<span class="de">{` · ${i.detail}`}</span>{/if}{#if i.entry?.edited}<span class="de">{' (edited)'}</span>{/if}</span>
+					{#if i.entry && saved.includes(i.entry.id)}
+						<span class="saved" role="status" data-testid="entry-saved"><Icon path={CHECK} size={14} />Saved</span>
+					{/if}
 					<span class="wh num" title={formatInstant(i.at)}>{#if i.who}{`${firstName(i.who)} · `}{/if}{clockAt(i.at, zone)}</span>
 					{#if can && (can.editText || can.change || can.delete) && editing !== i.entry?.id}
 						<button
@@ -797,6 +812,14 @@
 	.de {
 		font-weight: 400;
 		color: var(--text);
+	}
+	.saved {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		font: var(--t-tiny);
+		color: var(--success);
+		white-space: nowrap;
 	}
 	.wh {
 		margin-left: auto;

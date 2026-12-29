@@ -76,6 +76,7 @@
 		{ label: 'With the Call button', value: String(now.via_portal), help: 'Calls started with the Call button on a lead or on Today' },
 		{ label: 'People called', value: String(now.people_called), help: 'Different leads called, answered or not' },
 		{ label: 'Leads reached', value: String(now.people_reached) },
+		{ label: 'Emails sent', value: String(numbers.period.emails_sent ?? 0), help: 'Emails sent to leads, meeting reminders aside' },
 		{ label: 'Pick-up rate', value: share(now.connected, now.calls), help: 'Answered calls out of all calls' },
 		// Not "Connect rate" (UI audit 23 Dec): beside "Connected Calls" in the report it read as the
 		// answered calls. It is the calls whose number worked at all, answered or not.

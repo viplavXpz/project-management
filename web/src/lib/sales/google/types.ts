@@ -69,7 +69,13 @@ export type Meeting = {
 	/** Who was invited, named: the client, the organizer (the rep), the colleagues and any extra
 	 *  guests (`guest`, named by their address). */
 	guests?: MeetingGuest[];
+	/** The caller can move or cancel it: their calendar, or they booked it for that rep. */
 	mine: boolean;
+	/** On the caller's own calendar (they are the organizer). */
+	on_my_calendar?: boolean;
+	/** After a booking: the lead's rep, when their Google isn't connected, so it was made on the
+	 *  caller's calendar instead. */
+	owner_not_connected?: string | null;
 	rep_time_zone: string;
 	copy_text: string;
 	/** The reminders the lead will get, soonest first. */
@@ -92,8 +98,10 @@ export type MeetingList = {
 	person_opted_out?: boolean;
 	meetings: Meeting[];
 	team: TeamMember[];
-	/** The caller, who organizes what they book, on their Google account's calendar. */
+	/** Who organizes what the caller books: the caller, or the lead's rep (`for_rep`). */
 	organizer?: TeamMember;
+	/** What the caller books goes on the organizer's calendar, not their own. */
+	for_rep?: boolean;
 };
 
 /** One file of an email template (17 Dec: the brochure is the "Brochure" template's PDF). */

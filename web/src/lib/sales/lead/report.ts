@@ -13,6 +13,8 @@ export interface Report {
 	connected: number;
 	/** Every status in the studio's order, with its count of the day's calls. */
 	statuses: { code: string; count: number }[];
+	/** Emails sent that day, meeting reminders aside. */
+	emails_sent?: number;
 }
 
 /** 1st, 2nd, 3rd, 4th, 11th, 21st. */
@@ -35,7 +37,8 @@ export function reportText(r: Report): string {
 		`${reportDate(r.day)} Report:`,
 		`Calls Dialed : ${r.dials}`,
 		`Connected Calls: ${r.connected}`,
-		...r.statuses.filter((s) => s.count > 0).map((s) => `${s.code}: ${s.count}`)
+		...r.statuses.filter((s) => s.count > 0).map((s) => `${s.code}: ${s.count}`),
+		...(r.emails_sent ? [`Emails sent: ${r.emails_sent}`] : [])
 	].join('\n');
 }
 

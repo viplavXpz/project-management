@@ -81,6 +81,8 @@ pub struct Counts {
     pub onboarded: i64,
     /// Status changes that carry a reason for not going ahead.
     pub not_going_ahead: i64,
+    /// Emails sent (meeting reminders aside), per IST day.
+    pub emails_sent: i64,
 }
 
 impl Counts {
@@ -93,6 +95,7 @@ impl Counts {
         self.discovery_done += o.discovery_done;
         self.onboarded += o.onboarded;
         self.not_going_ahead += o.not_going_ahead;
+        self.emails_sent += o.emails_sent;
     }
 }
 
@@ -117,6 +120,7 @@ pub struct NumbersRow {
     pub discovery_done: i64,
     pub onboarded: i64,
     pub not_going_ahead: i64,
+    pub emails_sent: i64,
     /// Only when cut by list, with the people in the list as the base.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub per_100_people: Option<Per100>,
@@ -137,6 +141,7 @@ impl NumbersRow {
             discovery_done: c.discovery_done,
             onboarded: c.onboarded,
             not_going_ahead: c.not_going_ahead,
+            emails_sent: c.emails_sent,
             per_100_people: people.filter(|p| *p > 0).map(|p| Per100 {
                 pickups: per_100(c.pickups, p),
                 meetings: per_100(c.meetings, p),
