@@ -1293,12 +1293,7 @@ async fn office_lines_from_apollo_are_kept_hidden_and_the_lead_waits_open(pool: 
     assert_eq!(
         kinds,
         vec![
-            (
-                "+918041234567".into(),
-                false,
-                false,
-                Some("landline".into())
-            ),
+            // The landline is not stored at all (29 Dec).
             (
                 "+919876229999".into(),
                 false,
@@ -1316,7 +1311,7 @@ async fn office_lines_from_apollo_are_kept_hidden_and_the_lead_waits_open(pool: 
     assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
     let (_, p) = l.get(&format!("/api/sales/people/{ap0}"), &l.lead).await;
     assert_eq!(p["phones"], json!([]), "{p}");
-    assert_eq!(p["hidden_phones"], 2);
+    assert_eq!(p["hidden_phones"], 1);
     // Apollo's mobile, in a later call: it is the main number, and the lead stays open.
     assert_eq!(deliver(&l, &url, &a_mobile()).await, StatusCode::OK);
     assert!(

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::dates::{parse_date, parse_time};
 use super::headers::{Mapping, Target};
-use crate::sales::phone::{is_usable, parse_phone};
+use crate::sales::market::Market;
+use crate::sales::phone::{indian_unreachable, is_usable, parse_phone};
 use crate::sales::status::StatusNames;
 
 /// A row after mapping. Stored as JSON in the staged rows, so every field is plain.
@@ -101,7 +102,23 @@ impl MappedRow {
     /// place). Never a landline, a toll-free number or the company's number, even a mobile: a
     /// row with only those has no number to call and is not brought in (the owner, 23 Dec).
     pub fn main_phone(&self) -> Option<&str> {
-        self.phone.as_deref().filter(|p| is_usable(p))
+        self.phone
+            .as_deref()
+            .filter(|p| is_usable(p) && indian_unreachable(p, Market::India).is_none())
+    }
+
+    /// How many of the row's numbers are Indian landline or customer-care numbers, which are
+    /// never stored ([`indian_unreachable`]); `market` reads one written without its `+`.
+    pub fn unreachable_numbers(&self, market: Market) -> usize {
+        let corporate = self
+            .corporate_phone
+            .as_ref()
+            .filter(|c| self.phone.as_ref() != Some(*c));
+        [self.phone.as_ref(), corporate, self.raw_phone.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter(|n| indian_unreachable(n, market).is_some())
+            .count()
     }
 
     /// Nothing to tell this row apart from nothing: no name, no email, no number, no Apollo id.

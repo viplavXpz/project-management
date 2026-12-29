@@ -1198,6 +1198,15 @@ fn country_code_needed() -> Fail {
     )
 }
 
+fn unreachable_number() -> Fail {
+    coded_msg(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unreachable_number",
+        "This is a landline or customer-care number. Nobody can call it, so it is not saved. \
+         Add a mobile number.",
+    )
+}
+
 /// The country numbers typed for a new lead without `+` are read in (sdr #41): the lead's
 /// country as given (its new company's, or from its location), else its company's, else its
 /// market's on arrival (its list's, else its rep's: India, or none for International).
@@ -1258,7 +1267,7 @@ fn new_country(phones: &[record::ParsedPhone], location: Option<&str>) -> Option
     responses((status = 201, body = IdResponse),
               (status = 404, description = "the company or list is gone, or owner_id / list_id without sales.assign"),
               (status = 409, description = "duplicate (names the person), with_sales_team, similar (with check_company: names the near company), or other_market (with owner_id: `count`, `lead_market`, `rep_market`, `message`; send again with `other_market_ok`)"),
-              (status = 422, description = "invalid_*, phone_not_valid, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"))
+              (status = 422, description = "invalid_*, phone_not_valid, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (a number typed without + for a lead that will be International and has no country), not_a_rep, waiting_for_too_long"))
 )]
 async fn create_person(
     State(state): State<AppState>,
@@ -1348,6 +1357,12 @@ async fn create_person(
         typed.as_deref(),
         domain::sales::phone::typed_fallback(market),
     );
+    if phones
+        .iter()
+        .any(|p| domain::sales::phone::indian_unreachable(&p.e164, market).is_some())
+    {
+        return Err(unreachable_number());
+    }
     // A landline or toll-free number is no use to sales: never added by hand (the owner, 23 Dec).
     if phones.iter().any(|p| p.hidden()) {
         return Err(unprocessable("not_a_mobile"));
@@ -1620,6 +1635,9 @@ fn one_phone(
         domain::sales::phone::typed_fallback(*market),
     );
     let mut one = parsed.pop().ok_or_else(|| unprocessable("invalid_phone"))?;
+    if domain::sales::phone::indian_unreachable(&one.e164, *market).is_some() {
+        return Err(unreachable_number());
+    }
     if one.hidden() {
         return Err(unprocessable("not_a_mobile"));
     }
@@ -1635,7 +1653,7 @@ fn one_phone(
     responses(
         (status = 201, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422, description = "invalid_phone, not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)")
+        (status = 422, description = "invalid_phone, unreachable_number (an Indian landline or customer-care number), not_a_mobile (a landline, toll-free or other number of no use to sales), country_code_needed (typed without + for an International lead with no country)")
     )
 )]
 async fn add_phone(
@@ -1677,7 +1695,7 @@ pub struct PatchPhone {
     responses(
         (status = 200, body = PhoneView), (status = 404),
         (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
-        (status = 422, description = "invalid_phone, not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)")
+        (status = 422, description = "invalid_phone, unreachable_number (into an Indian landline or customer-care number), not_a_mobile (into such a number, or making one main), country_code_needed (typed without + for an International lead with no country)")
     )
 )]
 async fn update_phone(

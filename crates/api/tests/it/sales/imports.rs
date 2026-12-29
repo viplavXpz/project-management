@@ -572,13 +572,11 @@ async fn a_run_creates_unassigned_people_with_the_list_and_a_timeline_entry(pool
         .await,
         1
     );
-    // The company's number is kept on the person, not as their main one.
+    // The company's landline is not kept (29 Dec).
     assert_eq!(
-        l.count(
-            "select count(*) from app.sales_phones where e164 = '+912040001234' and not is_main"
-        )
-        .await,
-        24
+        l.count("select count(*) from app.sales_phones where e164 = '+912040001234'")
+            .await,
+        0
     );
     // The job reports itself as finished.
     assert_eq!(
@@ -1446,8 +1444,8 @@ async fn a_second_import_matches_by_apollo_id(pool: PgPool) {
         )
         .await;
     assert_eq!(
-        numbers, 3,
-        "the first mobile, the company's number and the new mobile"
+        numbers, 2,
+        "the first mobile and the new mobile: the company's landline is not kept"
     );
     assert_eq!(
         main_phone(&l, "contact0.a@apolloco.example").await,

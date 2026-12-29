@@ -927,6 +927,22 @@ makes a migration wait.
 After a rollback from now on: `xp up -d --no-deps <service>` for single services while a release
 from before this one runs (section 5, "After a rollback").
 
+## One-off: remove Indian landline and customer-care numbers (29 Dec 2026)
+
+For the server operator, once, after the release that carries migration 0152, and only on the
+owner's yes. Since that release such numbers are no longer stored (imports, Apollo, adding by
+hand); this removes the ones already there. Run outside calling hours (before 09:00 or after
+19:00 IST).
+
+1. Back up first: `deploy/backup/backup.sh --local-only`.
+2. `xp exec -T api unreachable-tidy --dry-run >~/unreachable-dry.txt`, and read it. It does the
+   work and rolls it back: every number matched (with its reason and lead id), the numbers and
+   leads before and after, the leads it would delete (no number left and no call, meeting, email
+   or WhatsApp) and the leads it would keep although no number is left. The file holds phone
+   numbers: keep it on the server and delete it when done.
+3. Show the owner the counts. On their yes: `xp exec -T api unreachable-tidy --apply`.
+4. A second `--dry-run` must say `numbers matched: 0`. Check the kept leads by hand.
+
 ## Rehearsal (what was run locally, and what was not)
 
 Rehearsed on a workstation, with a local S3 server standing in for B2: the postgres image build,

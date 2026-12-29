@@ -405,7 +405,7 @@ async fn a_decided_row_cannot_be_decided_again(pool: PgPool) {
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
 
-/// "Merge" taking the file's status, on a lead the row gives only a landline (review, 23 Dec):
+/// "Merge" taking the file's status, on a lead the row gives only the company's number (review, 23 Dec):
 /// the status is written first and the numbers settled after, so the lead ends NNF, not open at
 /// the file's status with no number to call.
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -415,8 +415,8 @@ async fn a_merge_that_takes_the_files_status_still_closes_a_lead_with_no_mobile(
     let v = l
         .import(
             "office.csv",
-            b"KDM Name,Contact No,Email Id,Status,Company name\n\
-Ravi Office,080 4123 4567,ravi@review.example,No response,\n"
+            b"KDM Name,Corporate Ph no,Email Id,Status,Company name\n\
+Ravi Office,98765 00999,ravi@review.example,No response,\n"
                 .to_vec(),
             "Office list",
             false,
