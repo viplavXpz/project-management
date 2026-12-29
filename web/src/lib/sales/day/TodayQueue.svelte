@@ -419,6 +419,25 @@
 	.today :global([data-testid='keys-hint']) {
 		display: none;
 	}
+	/* A laptop: a little less air, so the header stays one line. "View:" is still read out. */
+	@media (min-width: 768px) and (max-width: 1439.98px) {
+		.today :global([data-testid='data-table'] > div:first-child) {
+			gap: var(--space-2);
+		}
+		.today :global([data-testid='view-switcher']),
+		.today :global([data-testid='filters-button']),
+		.today :global([data-testid='columns-button']) {
+			padding-inline: var(--space-3);
+		}
+		.today :global([data-testid='view-switcher'] .vlabel) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
 	.bare :global([data-testid='filters-button']),
 	.bare :global([data-testid='columns-button']) {
 		display: none;

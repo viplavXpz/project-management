@@ -366,7 +366,7 @@ test('the email reminder never floats: a pill in the sidebar, on a lead page too
 	for (const path of ['/sales/people', `/sales/people/${mineAt(0).id}`]) {
 		await page.goto(path);
 		await hydrated(page);
-		const pill = page.locator('[data-sidebar]').getByTestId('needs-email-pill');
+		const pill = page.locator('aside[data-sidebar]').getByTestId('needs-email-pill');
 		await expect(pill).toHaveAccessibleName('1 needs an email');
 		await expect(page.getByTestId('needs-email')).toHaveCount(0);
 		await pill.click();

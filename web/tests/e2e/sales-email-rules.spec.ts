@@ -106,7 +106,7 @@ test('the leads that need an email: a pill that opens the list, add one, "won\'t
 	// Nothing floats: the sidebar has the pill, and no list until it is pressed.
 	const pill = page.getByTestId('needs-email-pill');
 	await expect(pill).toHaveAccessibleName('3 need an email');
-	await expect(page.locator('[data-sidebar]').getByTestId('needs-email-pill')).toHaveCount(1);
+	await expect(page.locator('aside[data-sidebar]').getByTestId('needs-email-pill')).toHaveCount(1);
 	await expect(page.getByTestId('needs-email-row')).toHaveCount(0);
 	await pill.click();
 	// Named by its heading, which counts down as leads leave it.
@@ -160,7 +160,7 @@ test('the leads that need an email: a pill that opens the list, add one, "won\'t
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByTestId('needs-email-pill')).toHaveCount(1);
-	await expect(page.locator('[data-sidebar]').getByTestId('needs-email-pill')).toHaveCount(0);
+	await expect(page.locator('aside[data-sidebar]').getByTestId('needs-email-pill')).toHaveCount(0);
 	await expect(page.getByTestId('needs-email-pill')).toHaveText(/1 needs an email/);
 });
 

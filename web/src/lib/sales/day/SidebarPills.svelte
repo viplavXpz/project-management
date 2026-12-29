@@ -11,7 +11,7 @@
 
 	const unlogged = $derived(pills.unlogged);
 	const full = $derived(unlogged?.name ? `Your call to ${unlogged.name} is not logged yet.` : 'A call is not logged yet.');
-	const short = $derived(unlogged?.name ? `Call to ${firstName(unlogged.name)} not logged` : 'A call is not logged');
+	const short = $derived(unlogged?.name ? `Log call to ${firstName(unlogged.name)}` : 'Log your call');
 </script>
 
 {#if unlogged}

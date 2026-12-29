@@ -109,6 +109,19 @@
 			clip-path: inset(50%);
 		}
 	}
+	/* A laptop: the count over the goal, in the height of a button, so that View, Filters, Columns
+	   and "Open first lead" stay on the title's line down to 1093 px. */
+	@media (min-width: 768px) and (max-width: 1439.98px) {
+		.headline {
+			gap: var(--space-1) var(--space-2);
+		}
+		.line {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0;
+			line-height: 1.25rem;
+		}
+	}
 	/* The lines under the header: after the buttons, each on a row of its own. */
 	.sub {
 		order: 1;
