@@ -470,7 +470,7 @@
 			padding-block: 3px;
 		}
 		.sidebar.folded .menu :global(.rail-count) {
-			padding-inline: 2px;
+			padding-inline: 1px;
 		}
 	}
 	@media (pointer: coarse) {
