@@ -137,8 +137,8 @@ async fn a_bulk_status_keeps_or_clears_the_next_action_as_asked(pool: PgPool) {
     let dated = "follow_up_on = '2027-03-01'";
     // (from, to, asked, kept): left out is as before.
     let cases = [
-        ("FU", "NNF", None, true),
-        ("FU", "NNF", Some(false), false),
+        ("FU", "FOK", None, true),
+        ("FU", "FOK", Some(false), false),
         ("FU", "NI", None, false),
         ("FU", "NI", Some(true), true),
         ("CB", "FOK", None, false),
