@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Who a meeting's invitation goes to, each with their address (the owner, 27 Dec): the client
-	 * (always invited, never removed), the rep as organizer, the colleagues ticked, and any extra
+	 * (always invited, never removed), the organizer first, the colleagues ticked, and any extra
 	 * guests. Used by Book meeting and by Edit guests on the meeting line.
 	 *
 	 * When `editable`, the rep may correct the client's address ("Change email": the correction is
@@ -18,6 +18,7 @@
 		canChange = false,
 		correctionError = null,
 		organizer = null,
+		mine = true,
 		correction = $bindable(''),
 		changing = $bindable(false),
 		extras = $bindable<string[]>([]),
@@ -34,6 +35,8 @@
 		correctionError?: string | null;
 		/** The organizer's own address: never added as a guest. */
 		organizer?: string | null;
+		/** The caller is the organizer. */
+		mine?: boolean;
 		correction?: string;
 		changing?: boolean;
 		extras?: string[];
@@ -72,7 +75,7 @@
 	<span class="copy-label">Guests</span>
 	<ul>
 		{#each guests as g, i (i)}
-			{@const line = guestHead(g)}
+			{@const line = guestHead(g, mine)}
 			<li class:missing={g.role === 'client' && !g.email}>
 				<span class="who">
 					{#if line.mail}<span>{line.head},</span> <span class="mail">{line.mail}</span>{:else}{line.head}{/if}

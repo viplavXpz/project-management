@@ -150,18 +150,20 @@ export type Guest = { name: string; email?: string | null; role: 'client' | 'org
 /** At most this many extra guests on one meeting (the server's own limit). */
 export const EXTRA_GUESTS_MAX = 20;
 
-/** Who the invitation goes to, before booking: the client, the rep (organizer), the colleagues
- *  ticked (in the order they are listed), then the extra guests added; each with their address. */
+/** Who the invitation goes to, before booking: the organizer first ("You", or the rep whose
+ *  calendar it goes on when `mine` is false), the client, the colleagues ticked (in the order they
+ *  are listed), then the extra guests added; each with their address. */
 export function guestsBefore(
 	client: { name: string; email: string | null; optedOut?: boolean },
 	team: TeamMember[],
 	chosen: string[],
 	extras: string[] = [],
-	organizer: { email?: string | null } | null = null
+	organizer: { name?: string; email?: string | null } | null = null,
+	mine = true
 ): Guest[] {
 	return [
+		{ name: mine ? 'You' : (organizer?.name ?? 'The rep'), email: organizer?.email ?? null, role: 'organizer' },
 		client.optedOut ? { name: client.name, email: null, role: 'client', optedOut: true } : { name: client.name, email: client.email, role: 'client' },
-		{ name: 'You', email: organizer?.email ?? null, role: 'organizer' },
 		...team.filter((m) => chosen.includes(m.id)).map((m) => ({ name: m.name, email: m.email ?? null, role: 'team' })),
 		...extras.map((e) => ({ name: e, email: e, role: 'guest' }))
 	];
@@ -190,7 +192,7 @@ export function guestHead(g: Guest, mine = true): { head: string; mail: string |
 }
 
 export const GUEST_ALREADY = 'Already invited.';
-export const GUEST_IS_ORGANIZER = "That's your own address: you're on the invite as the organizer.";
+export const GUEST_IS_ORGANIZER = "That's the organizer's address: they're on the invite already.";
 export const GUEST_LIMIT = `Up to ${EXTRA_GUESTS_MAX} extra guests can be invited.`;
 
 /** An extra guest typed: checked as the server checks it, lower-cased, never the organizer or
@@ -294,13 +296,23 @@ export function clockIn(at: Date, zone?: string | null): string {
 }
 
 /** What the result view shows after booking. */
-export function resultOf(m: { meet_url?: string | null; copy_text: string; at: string; guests?: Guest[]; [k: string]: unknown }): {
+export function resultOf(m: { meet_url?: string | null; copy_text: string; at: string; guests?: Guest[]; on_my_calendar?: boolean; owner_not_connected?: string | null; [k: string]: unknown }): {
 	meetUrl: string | null;
 	copyText: string;
 	at: string;
 	guests: Guest[];
+	mine: boolean;
+	/** Why it is on the caller's calendar and not the lead's rep's. */
+	note: string | null;
 } {
-	return { meetUrl: m.meet_url ?? null, copyText: m.copy_text, at: m.at, guests: m.guests ?? [] };
+	return {
+		meetUrl: m.meet_url ?? null,
+		copyText: m.copy_text,
+		at: m.at,
+		guests: m.guests ?? [],
+		mine: m.on_my_calendar ?? true,
+		note: m.owner_not_connected ? `Made on your calendar: ${m.owner_not_connected}'s Google isn't connected` : null
+	};
 }
 
 /** The client's address the invitation went to (the first guest who is the client, else the
@@ -328,6 +340,8 @@ export type ShownMeeting = {
 	minutes: number | null;
 	meetUrl: string | null;
 	mine: boolean;
+	/** On the caller's own calendar. */
+	onMyCalendar: boolean;
 	remarks: string | null;
 	/** Reminders still to go (booked meetings only). */
 	reminders?: MeetingList['meetings'][number]['reminders'];
@@ -356,14 +370,18 @@ export function shownMeetings(
 ): ShownMeeting[] {
 	const booked = (list?.meetings ?? [])
 		.filter((m) => m.state === 'booked')
-		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}), ...(m.guests?.length ? { guests: m.guests } : {}), ...(m.confirmed === false ? { unconfirmed: true } : {}) }));
+		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, onMyCalendar: m.on_my_calendar ?? m.mine, remarks: null, ...(m.reminders?.length ? { reminders: m.reminders } : {}), ...(m.guests?.length ? { guests: m.guests } : {}), ...(m.confirmed === false ? { unconfirmed: true } : {}) }));
 	if (booked.length > 0 || !fromStatus) return booked;
-	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, remarks: fromStatus.remarks ?? null }];
+	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, onMyCalendar: false, remarks: fromStatus.remarks ?? null }];
 }
+
+/** A meeting on another rep's calendar, whose Google can't be used now. */
+export const CALENDAR_NOT_CONNECTED = "The Google account holding this meeting isn't connected. Ask that rep to connect it in Settings.";
 
 /** Book meeting's own sentences for Google's answers (CRM feedback, 14 Dec): a refusal says why,
  *  an outage says the meeting was not booked. */
 export const GOOGLE_REFUSALS: Record<string, string> = {
+	calendar_not_connected: CALENDAR_NOT_CONNECTED,
 	calendar_refused: 'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.',
 	// Round 4 (5.3): Book again with the same time sends no second invitation, and nothing at all
 	// while the first press is still on its way.

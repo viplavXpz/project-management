@@ -4327,7 +4327,8 @@ export interface paths {
         get: operations["list_meetings"];
         put?: never;
         /**
-         * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
+         * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar (on
+         *     the lead owner's when the caller holds `sales.see_all` and that rep's Google is connected),
          *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
          *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
          *     text to copy. The client is always invited (23 Dec): `409 {code}` as for email (nothing
@@ -9940,10 +9941,16 @@ export interface components {
             role: string;
         };
         MeetingList: {
+            /**
+             * @description What the caller books goes on the organizer's calendar, not their own (so they need no
+             *     Google connection of their own).
+             */
+            for_rep: boolean;
             meetings: components["schemas"]["MeetingOut"][];
             /**
-             * @description The caller, who organizes what they book: their name, and the address the calendar is on
-             *     (their connected Google account, else their portal address).
+             * @description Who organizes what the caller books: the caller, or the lead's rep when the caller sees
+             *     everyone's leads and that rep's Google is connected. Their name, and the address the
+             *     calendar is on (their connected Google account, else their portal address).
              */
             organizer: components["schemas"]["MeetingTeamMember"];
             /**
@@ -10006,10 +10013,17 @@ export interface components {
              */
             invitation_sent?: boolean | null;
             meet_url?: string | null;
-            /** @description On the caller's own calendar (they can move or cancel it). */
+            /** @description The caller can move or cancel it: it is on their calendar, or they booked it for that rep. */
             mine: boolean;
             /** Format: int32 */
             minutes: number;
+            /** @description On the caller's own calendar (they are its organizer). */
+            on_my_calendar: boolean;
+            /**
+             * @description After a booking only: the lead's rep, when their Google is not connected, so the event was
+             *     made on the caller's calendar instead.
+             */
+            owner_not_connected?: string | null;
             /** Format: uuid */
             person_id: string;
             /** @description The reminders the lead will get, soonest first (those still to go). */
