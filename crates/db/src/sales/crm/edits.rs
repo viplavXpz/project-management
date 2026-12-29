@@ -7,6 +7,9 @@
 //!   lead back as it was just before it (`data.before`), when nothing changed the lead since.
 //! - A call the browser phone made really rang: its outcome can be changed, never deleted.
 //! - Anything else (email, WhatsApp, meeting, import, owner move, next action) is not edited.
+//!
+//! A deleted note or outcome is gone from the history; an audit entry written in the same
+//! transaction keeps its words ([`trace_deleted`]).
 
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
@@ -21,6 +24,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::status::{StatusFail, with_reason};
+use crate::audit::{self, AuditEntry};
 use crate::sales::day;
 use crate::sales::people::{self, Before};
 use crate::sales::timeline::{ENTRY_COLS, EntryRow};
@@ -195,11 +199,47 @@ pub async fn edit_text(
     Ok(())
 }
 
+/// The trace a deleted entry leaves (who, which lead, and the words), written before the delete.
+async fn trace_deleted(
+    conn: &mut PgConnection,
+    actor: UserId,
+    e: &EntryRow,
+    action: &'static str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let text = if e.kind == "note" {
+        json!(e.summary)
+    } else {
+        e.data["remark"].clone()
+    };
+    audit::record(
+        conn,
+        AuditEntry {
+            actor: Some(actor),
+            preview_of: None,
+            action,
+            target_type: "sales_person",
+            target_id: Some(e.person_id),
+            data: json!({
+                "entry_id": e.id,
+                "kind": e.kind,
+                "at": e.at,
+                "text": text,
+                "status": e.data["to"],
+                "call_id": e.ref_id.filter(|_| e.kind == "call"),
+            }),
+            at: now,
+        },
+    )
+    .await
+}
+
 /// Delete your own note.
 pub async fn delete_note(
     conn: &mut PgConnection,
     actor: UserId,
     e: &EntryRow,
+    now: DateTime<Utc>,
 ) -> Result<(), EditFail> {
     if !mine(e, actor) {
         return Err(EditFail::NotYours);
@@ -207,6 +247,7 @@ pub async fn delete_note(
     if e.kind != "note" {
         return Err(EditFail::CannotEdit);
     }
+    trace_deleted(conn, actor, e, "sales.note_deleted", now).await?;
     sqlx::query("delete from app.sales_timeline where id = $1")
         .bind(e.id)
         .execute(conn)
@@ -250,6 +291,7 @@ pub async fn delete_outcome(
     let before = before_of_entry(e).ok_or(EditFail::CannotEdit)?;
     let person = SalesPersonId(e.person_id);
     people::restore(conn, person, &before, now).await?;
+    trace_deleted(conn, actor, e, "sales.outcome_deleted", now).await?;
     sqlx::query("delete from app.sales_timeline where id = $1")
         .bind(e.id)
         .execute(&mut *conn)

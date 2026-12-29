@@ -1365,6 +1365,31 @@ case_delay_history_back
 case_notifier_first
 case_waiting_shares
 case_small_server
+# --- the api's and the workers' logs are saved before their containers are replaced --------------
+case_logs_saved() {
+	local d name=release_saves_logs_before_replacing svc saved file
+	d="$(new_dir)"
+	mkdir -p "$d/logs"
+	echo old | gzip >"$d/logs/20200101T000000Z-api.log.gz"
+	touch -t 202001010000 "$d/logs/20200101T000000Z-api.log.gz"
+	run_in "$d" release.sh abc123
+	if ((status != 0)); then fail $name "release failed: $out"; return; fi
+	for svc in api worker-video worker-general; do
+		saved="$(line_of "logs --no-color --timestamps $svc")"
+		if ((saved == 0 || saved >= $(line_of "up -d --no-deps $svc"))); then fail $name "$svc not saved before it was replaced"; return; fi
+		file="$(ls "$d"/logs/*-"$svc".log.gz 2>/dev/null | tail -n 1)"
+		[[ -n "$file" && "$(gzip -dc "$file")" == "a line of the old $svc log" ]] || { fail $name "no saved log of $svc"; return; }
+	done
+	[[ ! -e "$d/logs/20200101T000000Z-api.log.gz" ]] || { fail $name "a log older than 14 days was kept"; return; }
+	# Over the size cap the oldest go, and a failed save does not fail the release.
+	head -c 2000000 /dev/urandom >"$d/logs/20000101T000000Z-api.log.gz"
+	XP_LOG_KEEP_MB=1 FAKE_FAIL="logs --no-color" run_in "$d" release.sh bbb222
+	if ((status != 0)); then fail $name "a failed log save failed the release: $out"; return; fi
+	grep -q "log was not saved" <<<"$out" || { fail $name "no warning: $out"; return; }
+	[[ ! -e "$d/logs/20000101T000000Z-api.log.gz" ]] || { fail $name "the size cap was not applied"; return; }
+	pass $name
+}
+
 case_failed_migrate
 case_order
 case_roll_all_api_image_services
@@ -1407,6 +1432,7 @@ case_server_lost_log
 case_b20_call_backs
 case_meeting_scheduled
 case_rerun_keeps_dumps
+case_logs_saved
 
 echo "release-selftest: $passes passed, $fails failed"
 ((fails == 0))

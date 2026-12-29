@@ -2082,6 +2082,7 @@ async fn edit_entry(
     with_user(&state.db, p.user_id, async |c| {
         let b = json_body(body)?;
         let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+        crate::ops::log_person(e.person_id);
         if let Some(t) = &b.text {
             let text = record::clean_text(t, NOTE_MAX_CHARS)
                 .map_err(|Invalid| unprocessable("invalid_note"))?
@@ -2128,8 +2129,9 @@ async fn delete_entry(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+        crate::ops::log_person(e.person_id);
         if e.kind == "note" {
-            edits::delete_note(c, p.user_id, &e).await
+            edits::delete_note(c, p.user_id, &e, now).await
         } else {
             edits::delete_outcome(c, p.studio_id, p.user_id, &e, now).await
         }

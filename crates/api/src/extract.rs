@@ -175,6 +175,8 @@ impl FromRequestParts<AppState> for Authed {
             }
             SessionPrincipal::WrongStudio => return Err(ApiError::SignedOut),
         };
+        // Who is really asking: in a preview, the Admin.
+        crate::ops::log_user(session.user_id.as_uuid());
         if session.preview_target.is_some() {
             // A preview only ever expires; it is never touched or extended.
             return Ok(Authed(principal));
