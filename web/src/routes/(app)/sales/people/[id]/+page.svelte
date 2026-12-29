@@ -634,7 +634,7 @@
 						class:quiet={callTone(formOpen) === 'quiet' || writes}
 						aria-disabled={callReason ? 'true' : undefined}
 						aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
-						aria-keyshortcuts="Alt+C" aria-label={callShown === callWords ? undefined : callWords} title="{callWords} (Alt+C)"
+						aria-keyshortcuts="Alt+C" aria-label={callShown === callWords ? undefined : callWords} title={callReason ? undefined : `${callWords} (Alt+C)`}
 						onclick={pressCall}
 						data-testid="call-main"
 					>
