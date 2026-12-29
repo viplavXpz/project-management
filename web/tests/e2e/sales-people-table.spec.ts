@@ -134,6 +134,8 @@ test.describe('the sales lead, at a desk', () => {
 		await page.keyboard.press('Enter');
 		const form = page.getByTestId('status-form');
 		await expect(form).toBeVisible();
+		// A status that sets a new day has no kept-or-cleared line.
+		await expect(form.getByTestId('keep-next-action')).toHaveCount(0);
 		// Saving without a day is refused in plain words and nothing is sent.
 		await page.getByTestId('status-form-save').click();
 		await expect(form.getByRole('alert')).toHaveText('Pick the next action’s day.');
@@ -341,7 +343,13 @@ test.describe('a rep', () => {
 		await page.keyboard.press('Enter');
 		// D3 (owner, 16 Dec): the closed status IS the reason, so no separate reason is asked; the
 		// server keeps the status's name as the reason, which Numbers count as "not going ahead".
-		await expect(page.getByTestId('status-form')).toHaveCount(0);
+		// The lead has a next action (the call after the meeting): the form opens only to say what
+		// saving does to it (29 Dec), and asks for no reason.
+		const form = page.getByTestId('status-form');
+		await expect(form.getByTestId('keep-next-action')).toContainText(/Next action .+ \(call\) will be cleared/);
+		await expect(form.getByRole('textbox')).toHaveCount(0);
+		await page.getByTestId('status-form-save').click();
+		await expect(form).toHaveCount(0);
 		await expect(cell(page, 0, 'status')).toContainText(closed.label);
 		await expect
 			.poll(async () => (await (await page.request.get(`/api/sales/people/${p.id}`)).json()).status)

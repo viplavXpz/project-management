@@ -55,6 +55,7 @@
 	import { addedText, type ApolloRates } from '$lib/sales/people/add-lead';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
+	import type { BeforeNext } from '$lib/sales/people/next-action-line';
 	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
 	import { currentZone, dayAt } from '$lib/format';
 	import type { TimelineItem } from '$lib/sales/people/types';
@@ -365,7 +366,10 @@
 					remark: text(changing.data?.remark),
 					followUpOn: text(changing.data?.follow_up_on),
 					followUpTime: text(changing.data?.follow_up_time),
-					reason: text(changing.data?.lost_reason)
+					reason: text(changing.data?.lost_reason),
+					// The lead as it was before this outcome: saving starts from there.
+					at: changing.at,
+					before: (changing.data?.before_next ?? null) as BeforeNext | null
 				}
 			: null
 	);

@@ -2035,7 +2035,7 @@ async fn an_answered_outcome_with_no_follow_up_spends_the_due_call(pool: PgPool)
         .await;
     g.set_lead(
         p,
-        "status = 'CB', follow_up_on = '2026-12-04', follow_up_action = 'call'",
+        "status = 'FP', follow_up_on = '2026-12-04', follow_up_action = 'call'",
     )
     .await;
     let (status, body) = g

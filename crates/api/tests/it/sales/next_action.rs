@@ -264,16 +264,34 @@ async fn a_bulk_close_clears_next_actions_and_a_bulk_status_keeps_them(pool: PgP
     .await;
     with_next_action(&h, a).await;
     with_next_action(&h, b).await;
+    sqlx::query("update app.sales_people set status = 'FP' where id = $1")
+        .bind(a.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let to_fok = json!({ "ids": [a], "change": { "kind": "status", "code": "FOK" } });
     let (st, r) = send(
         &h,
         w.rep_a,
         Method::POST,
         "/api/sales/people/bulk",
-        Some(json!({ "ids": [a], "change": { "kind": "status", "code": "FOK" } })),
+        Some(to_fok.clone()),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
     assert_eq!(owned(&next_of(&h, a).await), KEPT);
+    // From Call back it is given up, and the next action goes (the owner, 29 Dec).
+    with_next_action(&h, a).await;
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/people/bulk",
+        Some(to_fok),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(next_of(&h, a).await, (None, None, None));
     let (st, r) = send(
         &h,
         w.rep_a,
