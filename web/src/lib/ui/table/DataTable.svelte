@@ -32,7 +32,8 @@
 	 * DataTable: a server-driven table. Rows come from a `Rows` store (pages of 100 as the person
 	 * scrolls), the sort and filters from the `view`; every change goes up through `onviewchange`
 	 * and the page decides what to read. Only the rows on screen exist (TanStack Virtual, 44 px
-	 * each); the heading row and the Name column stay in view; under 768 px each row is the page's
+	 * each, less on a short window: `--table-row` in tokens.css); the heading row and the Name column
+	 * stay in view; under 768 px each row is the page's
 	 * `phoneRow` and there is no grid.
 	 *
 	 * Keyboard: Tab enters the grid at one cell (the rest are not tab stops); arrows move, Enter, F2,
@@ -166,7 +167,8 @@
 		rowActions?: Snippet<[Row]>;
 		actionsWidth?: number;
 		/** The height of a row (not of a heading or section row), when its cells say two lines
-		 *  (Today's name with its reason under it); default 44 px. */
+		 *  (Today's name with its reason under it); default 44 px. On a short window the tokens'
+		 *  compact heights stand in for both. */
 		rowHeight?: number;
 		/** Under 768 px: the whole row. */
 		phoneRow?: Snippet<[Row]>;
@@ -324,23 +326,31 @@
 	// five rows), so the page itself does not scroll on a table page. At most: a short list ends with
 	// its last row, not an empty box (round 7, 6.7).
 	let gridH = $state(520);
+	// The rows' heights, as the tokens say them now (the virtualizer needs numbers): compact on a
+	// short window. Read with the fit, which runs on every resize.
+	let rowH = $state(untrack(() => rowHeight));
+	let groupH = $state(ROW);
 	let root = $state<HTMLElement>();
 	function fit() {
 		if (!scroller) return;
 		const top = scroller.getBoundingClientRect().top + window.scrollY;
-		// 64: the page's own room under the grid, so the page itself never scrolls (UI audit, 23 Dec:
-		// it scrolled 8 px with 56). What floats at the page's foot keeps its room under the grid too
-		// (the sales "need an email" card, a call card), so the grid ends above it, never under it.
+		// `--table-foot`: the page's own room under the grid (the layout gives a table page just that),
+		// so the page itself never scrolls. What floats at the page's foot keeps its room under the
+		// grid too (a call card), so the grid ends above it, never under it.
 		const css = getComputedStyle(document.documentElement);
+		const px = (name: string) => parseFloat(css.getPropertyValue(name)) || 0;
+		rowH = (rowHeight > ROW ? px('--table-row-tall') : px('--table-row')) || rowHeight;
+		groupH = px('--table-group') || ROW;
 		// The "call not logged yet" banner too (`--wrapup-space`, round 4, ui no. 2).
-		const foot = ['--needs-email-space', '--call-space', '--wrapup-space'].reduce((a, v) => a + (parseFloat(css.getPropertyValue(v)) || 0), 0);
-		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 64 - foot));
+		const foot = ['--needs-email-space', '--call-space', '--wrapup-space'].reduce((a, v) => a + px(v), 0);
+		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - (px('--table-foot') || 16) - foot));
 	}
 	$effect(() => {
 		void scroller;
 		void view.filters.length;
 		void phone;
-		fit();
+		// (`fit` reads and writes the heights: untracked, so it never re-runs itself.)
+		untrack(fit);
 		if (!root) return;
 		const ro = new ResizeObserver(fit);
 		ro.observe(root);
@@ -481,11 +491,11 @@
 	const vopts = () => ({
 		count,
 		getScrollElement: () => scroller ?? null,
-		estimateSize: (i: number) => (itemAt(i)?.kind === 'section' ? ROW : rowHeight),
+		estimateSize: (i: number) => (itemAt(i)?.kind === 'section' ? groupH : rowH),
 		overscan: 8,
 		scrollMargin: ROW,
 		scrollPaddingStart: ROW,
-		getItemKey: rowHeight === ROW ? keyAt : keyFresh,
+		getItemKey: rowH === groupH ? keyAt : keyFresh,
 		// The selected row is always drawn, so it keeps its place in the tab order and its focus.
 		rangeExtractor: (range: Parameters<typeof defaultRangeExtractor>[0]) => {
 			const base = defaultRangeExtractor(range);
@@ -499,6 +509,12 @@
 		void scroller;
 		void sel.active?.row;
 		get(virt).setOptions(vopts());
+	});
+	// New heights (the window crossed the compact line): the sizes kept are thrown away.
+	$effect(() => {
+		void rowH;
+		void groupH;
+		untrack(() => get(virt).measure());
 	});
 	$effect(() => {
 		if (phone) return;
@@ -910,7 +926,7 @@
 				{#each $virt.getVirtualItems() as vi (keyAt(vi.index))}
 					{@const item = itemAt(vi.index)}
 					{#if item?.kind === 'section'}
-						<div class="srow" role="row" aria-rowindex={vi.index + 2} style:top={`${vi.start - ROW}px`} style:height={`${ROW}px`}>
+						<div class="srow" role="row" aria-rowindex={vi.index + 2} style:top={`${vi.start - ROW}px`} style:height={`${groupH}px`}>
 							<div role="gridcell" aria-colspan={colCount} class="section">{item.label}</div>
 						</div>
 					{:else if item}
@@ -923,7 +939,7 @@
 							aria-rowindex={vi.index + 2}
 							aria-selected={selectable ? picked.has(row.id) : undefined}
 							style:top={`${vi.start - ROW}px`}
-							style:height={`${rowHeight}px`}
+							style:height={`${rowH}px`}
 							style:grid-template-columns={template}
 							data-testid="table-row"
 							data-held={rowHeld?.(row) ? 'true' : undefined}

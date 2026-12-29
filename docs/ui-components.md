@@ -16,6 +16,8 @@ For whoever builds a screen of the redesign. Look at them live on `/dev/ui-kit` 
 - Fields are 16 px on phones by a global rule (iOS zoom). Do not override it.
 - axe with an open picker: limit it to the panel (`.include('.ui-panel')`); a list lying over the next row is otherwise reported as a small target.
 
+**Short windows** (under 800 px tall, 768 px wide or more, beside the sidebar): `tokens.css` tightens the spacing tokens, list rows (44 px), table rows (`--table-row` 36 px with a mouse, 44 by touch; `--table-row-tall` 44 px for two-line rows) and group rows (28 px), and stat numbers drop to body size. Use the tokens and it follows by itself. Buttons keep their size. A table page keeps only `--table-foot` (16 px) under its grid.
+
 ## `Action` and `MenuEntry` (`types.ts`)
 
 NowBlock, ActionBar, ListRow and EmptyState take buttons as data, so there is never more than one main button.
