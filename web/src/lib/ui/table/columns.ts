@@ -228,3 +228,10 @@ export function dropOn(ids: string[], id: string, target: string): string[] {
 	if (to < 0 || id === target) return ids;
 	return moveId(ids, id, to - ids.indexOf(id));
 }
+
+/** The columns whose label holds what was typed, anywhere in it, whatever the case. All of them
+ *  when nothing is typed. The search of the Columns panel and of a filter's Column list. */
+export function matchColumns<C extends { label: string }>(columns: C[], typed: string): C[] {
+	const q = typed.trim().toLowerCase();
+	return q ? columns.filter((c) => c.label.toLowerCase().includes(q)) : columns;
+}

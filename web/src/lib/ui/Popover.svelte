@@ -6,7 +6,8 @@
 	 *
 	 * Unlike `Dialog` it does not block the page: clicking elsewhere or pressing Escape closes it.
 	 * Focus moves into it when it opens and returns to where it was when it closes. It has the
-	 * role `dialog` and is named by `label` (required).
+	 * role `dialog` and is named by `label` (required). A search box marked `data-search` takes
+	 * the focus on opening, and Escape empties it before a second Escape closes the panel.
 	 *
 	 * Anchor it ONE of three ways:
 	 *  - `trigger`: a snippet that draws the button; spread `props` onto it.
@@ -89,6 +90,22 @@
 			fromMenu = menuOpener(returnTo);
 		}
 	});
+	let panel = $state<HTMLElement | null>(null);
+	const searchBox = () => panel?.querySelector<HTMLInputElement>('input[data-search]');
+	function openAutoFocus(event: Event) {
+		const box = searchBox();
+		if (!box) return;
+		event.preventDefault();
+		box.focus();
+	}
+	function escapeKey(event: KeyboardEvent) {
+		const box = searchBox();
+		if (!box?.value) return;
+		event.preventDefault();
+		box.value = '';
+		box.dispatchEvent(new Event('input', { bubbles: true }));
+		box.focus();
+	}
 	function keepOpen(event: Event) {
 		const target = event.target;
 		if (keepOpenWithin && target instanceof Element && target.closest(keepOpenWithin)) event.preventDefault();
@@ -117,6 +134,9 @@
 	{/if}
 	<Popover.Portal>
 		<Popover.Content
+			bind:ref={panel}
+			onOpenAutoFocus={openAutoFocus}
+			onEscapeKeydown={escapeKey}
 			class="ui-panel ui-popover {className}"
 			role="dialog"
 			aria-label={label}
