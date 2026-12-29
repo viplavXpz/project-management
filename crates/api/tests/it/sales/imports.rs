@@ -31,7 +31,12 @@ pub(crate) struct Lane {
 }
 
 pub(crate) async fn setup(pool: PgPool) -> Lane {
-    let h = harness(pool).await;
+    setup_with(pool, |_| {}).await
+}
+
+/// [`setup`] with the config changed first.
+pub(crate) async fn setup_with(pool: PgPool, tweak: impl FnOnce(&mut api::Config)) -> Lane {
+    let h = harness_with(pool, tweak).await;
     let mut c = h.db.admin.acquire().await.unwrap();
     let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
     drop(c);
@@ -888,7 +893,9 @@ async fn a_killed_job_resumes_without_doubles(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_20000_row_file_is_staged_in_bounded_memory(pool: PgPool) {
-    let l = setup(pool).await;
+    // The upload takes 15-25 s on a CI runner alone and can pass the 30 s request limit while
+    // the rest of the suite runs; this test is about memory, not time.
+    let l = setup_with(pool, |c| c.request_timeout_secs = 120).await;
     let (st, p) = l.upload(&l.lead, "twenty.csv", big_csv(20_000)).await;
     assert_eq!(st, StatusCode::OK, "{p}");
     assert_eq!(p["rows"], 20_000);
