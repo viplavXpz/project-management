@@ -168,7 +168,7 @@
 	@media (min-width: 768px) {
 		.board :global(.cols),
 		.board :global(.row) {
-			grid-template-columns: minmax(0, 1fr) 8.5rem 6.5rem 6.5rem minmax(0, 2.4fr) var(--hit);
+			grid-template-columns: minmax(0, 1fr) 8.5rem 7.5rem 7.5rem minmax(0, 2.4fr) var(--hit);
 			column-gap: var(--space-3);
 		}
 		.board :global(.row) {

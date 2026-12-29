@@ -143,7 +143,9 @@
 	.cell {
 		min-width: 0;
 	}
-	.who,
+	.who {
+		flex: 0 1 12rem;
+	}
 	.by {
 		flex: 0 1 10rem;
 	}

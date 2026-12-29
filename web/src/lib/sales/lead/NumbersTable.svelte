@@ -188,7 +188,6 @@
 	}
 	.choices {
 		display: grid;
-		gap: var(--space-2);
 	}
 	/* A long list name is one line, in full on hover. */
 	@media (min-width: 1024px) {

@@ -345,7 +345,11 @@
 		gap: var(--space-3);
 		margin: 0;
 	}
+	/* A name with a hover explanation is as tall as one without, so the values line up. */
 	.stats dt {
+		display: flex;
+		align-items: center;
+		min-height: 24px;
 		font: var(--t-label);
 		color: var(--text-2);
 	}
