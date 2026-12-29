@@ -18,6 +18,7 @@ use domain::can::can;
 use domain::capability::{Cap, CapSet};
 use domain::ids::{ProjectId, UserId};
 use domain::principal::{Principal, Side};
+use domain::sales::market::Market;
 use serde::Serialize;
 use strum::IntoEnumIterator;
 
@@ -48,6 +49,10 @@ pub struct MeResponse {
     pub project_caps: BTreeMap<ProjectId, Vec<String>>,
     /// Sales capability keys the caller holds through either grant (sales CRM); empty when none.
     pub sales_caps: Vec<String>,
+    /// The markets whose leads the caller takes (`india`, `international`): both for someone who
+    /// sees everyone's, a rep's own one. Absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sales_markets: Vec<String>,
     pub preview_of: Option<PreviewInfo>,
     /// Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,6 +97,7 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
             keys.sort();
             keys
         },
+        sales_markets: Vec::new(),
         preview_of: p.preview_of.map(|admin_user_id| PreviewInfo {
             admin_user_id,
             role_name: None,
@@ -121,7 +127,10 @@ async fn me(
             .map(|r| r.role_id),
         Side::Client => None,
     };
-    let (name, access_ends_on, role_name) = with_user(&state.db, p.user_id, async |c| {
+    // As `app.sales_takes_market`: everyone's means every market, else the rep's own.
+    let sees_all = can(&p, Cap::SalesSeeAll, None);
+    let own_market = !sees_all && can(&p, Cap::SalesUse, None);
+    let (name, access_ends_on, role_name, market) = with_user(&state.db, p.user_id, async |c| {
         let name = db::users::display_name(c, p.user_id).await?;
         let ends = match p.side {
             Side::Studio => db::users::access_ends_on(c, p.user_id).await?,
@@ -131,12 +140,23 @@ async fn me(
             Some(id) => db::roles::name_of(c, id).await?,
             None => None,
         };
-        Ok::<_, sqlx::Error>((name, ends, role_name))
+        let market = if own_market {
+            db::sales::markets::rep_market(c, p.user_id).await?
+        } else {
+            None
+        };
+        Ok::<_, sqlx::Error>((name, ends, role_name, market))
     })
     .await?;
     let mut me = build_me(&p, name.ok_or(ApiError::SignedOut)?);
     me.access_ends_on = access_ends_on;
     me.role_name = role_name;
+    let markets = if sees_all {
+        Market::ALL.to_vec()
+    } else {
+        market.into_iter().collect()
+    };
+    me.sales_markets = markets.iter().map(|m| m.as_str().to_string()).collect();
     me.calling_on = crate::routes::sales::calls::calling_on(&state, &p).await?;
     // A role preview names the role (the person shown is the Admin themself).
     if let (Some(info), Some(role)) = (

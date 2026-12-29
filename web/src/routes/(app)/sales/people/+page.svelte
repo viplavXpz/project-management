@@ -428,6 +428,13 @@
 		];
 	});
 
+	/** The ticked rows, for the bulk Status box; null when not all of them are loaded here. */
+	function pickedRows(): PersonRow[] | null {
+		if (allMatching) return null;
+		const rowsPicked = rows.items.filter((r) => selected.includes(r.id));
+		return rowsPicked.length === selected.length ? rowsPicked : null;
+	}
+
 	/** The last dry run found leads of the other market: "Change" then says so to the server. */
 	let otherMarketAsked = false;
 
@@ -539,7 +546,7 @@
 	<FollowUpCell row={c.row} today={today()} editor={{ save: c.save, cancel: c.cancel }} />
 {/snippet}
 {#snippet bulkStatus(h: { done: (value: unknown) => void; cancel: () => void })}
-	<BulkStatusPicker statuses={data.statuses} lostReasons={data.lostReasons} today={today()} done={h.done} cancel={h.cancel} />
+	<BulkStatusPicker statuses={data.statuses} picked={pickedRows()} lostReasons={data.lostReasons} today={today()} done={h.done} cancel={h.cancel} />
 {/snippet}
 {#snippet phoneRow(row: PersonRow)}
 	<PhoneRow {row} statusLabel={data.statuses.find((s) => s.code === row.status)?.label ?? row.status_label ?? row.status} today={today()} owner={seeAll ? ownerText(row) : ''} />

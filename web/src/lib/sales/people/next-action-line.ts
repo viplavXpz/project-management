@@ -142,3 +142,39 @@ export function nextActionLine(
 export function withKeep<B extends SetStatusBody>(body: B, line: NextActionLine | null): B {
 	return line && line.keep !== null ? { ...body, keep_next_action: line.keep } : body;
 }
+
+/** A ticked lead as the table holds it. */
+export interface BulkLead {
+	status: string;
+	follow_up_on: string | null;
+}
+
+/** A move from these to these clears the next action (the server's `clear_on_give_up`). */
+const GIVE_UP_FROM: readonly string[] = ['CB', 'MB'];
+const GIVE_UP_TO: readonly string[] = ['NR', 'FOK'];
+const GIVE_UP_WORDS = 'on Call back and Mail brochure leads';
+
+/**
+ * The same line for the bulk status change. `picked`: the ticked leads, or null when the page does
+ * not hold them all ("Select all N matching"). `keep` null: the request says nothing, so each lead
+ * follows the server's own rule (only where the ticked leads would differ).
+ */
+export function bulkNextLine(def: Pick<StatusDef, 'code' | 'lane' | 'needs_follow_up'> | null | undefined, picked: readonly BulkLead[] | null, choice: boolean | null = null): NextActionLine | null {
+	if (!def || (def.needs_follow_up && def.lane !== 'closed')) return null;
+	const dated = picked?.filter((l) => l.follow_up_on) ?? null;
+	if (dated && !dated.length) return null;
+	// The call after the meeting takes its place; nothing to choose for many meetings at once.
+	if (def.lane === 'meeting') return { text: 'Next actions may be replaced by a call after the meeting.', keep: null, toggle: null };
+	const who = dated ? `${dated.length} of the selected leads ${dated.length === 1 ? 'has' : 'have'} a next action: it will be` : 'Any next actions will be';
+	let byDefault: boolean | null = def.lane !== 'closed';
+	if (byDefault && GIVE_UP_TO.includes(def.code)) {
+		const givenUp = dated?.filter((l) => GIVE_UP_FROM.includes(l.status)).length;
+		byDefault = givenUp === 0 ? true : givenUp !== undefined && givenUp === dated?.length ? false : null;
+	}
+	const keep = choice ?? byDefault;
+	if (keep === null) {
+		const text = dated ? `${who} cleared ${GIVE_UP_WORDS}, kept on the others` : `${who} kept, except ${GIVE_UP_WORDS}`;
+		return { text, keep: null, toggle: 'Keep them all' };
+	}
+	return { text: `${who} ${keep ? 'kept' : 'cleared'}`, keep, toggle: keep ? 'Clear it instead' : 'Keep it instead' };
+}
