@@ -15,6 +15,7 @@ pub mod inbox;
 pub mod lead;
 pub mod markets;
 pub mod people;
+pub mod sent_emails;
 pub mod settings;
 pub mod tables;
 pub mod views;
@@ -74,6 +75,7 @@ pub fn router() -> Router<AppState> {
         .merge(lead::router())
         .merge(markets::router())
         .merge(email_rules::router())
+        .merge(sent_emails::router())
 }
 
 /// Every lane's slice of the OpenAPI contract, merged.
@@ -94,6 +96,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         lead::Doc::openapi(),
         markets::Doc::openapi(),
         email_rules::Doc::openapi(),
+        sent_emails::Doc::openapi(),
     ] {
         doc.merge(part);
     }

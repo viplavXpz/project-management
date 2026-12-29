@@ -296,6 +296,11 @@ pub struct PersonListItem {
     pub last_note: Option<String>,
     pub last_note_at: Option<DateTime<Utc>>,
     pub last_call_at: Option<DateTime<Utc>>,
+    /// Emails sent to them, meeting reminders aside; the latest one's time, sender and subject.
+    pub emails_sent: Option<i64>,
+    pub last_email_at: Option<DateTime<Utc>>,
+    pub last_email_from: Option<String>,
+    pub last_email_subject: Option<String>,
     /// The person's own clock now, "11:20" (24-hour).
     pub local_time: Option<String>,
     pub inside_hours: Option<bool>,
@@ -979,6 +984,10 @@ fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonList
             .filter(|t| !t.is_empty()),
         last_note_at: note.map(|n| n.at),
         last_call_at: r.last_call_at,
+        emails_sent: Some(x.mail.get(&r.id).map_or(0, |m| m.sent)),
+        last_email_at: x.mail.get(&r.id).map(|m| m.last_at),
+        last_email_from: x.mail.get(&r.id).map(|m| m.last_from.clone()),
+        last_email_subject: x.mail.get(&r.id).map(|m| m.last_subject.clone()),
         local_time: Some(domain::sales::day::today::time_text(
             x.now.with_timezone(&zone).time(),
         )),
@@ -1007,6 +1016,7 @@ struct PersonListCtx<'a> {
     owners: &'a HashMap<Uuid, String>,
     sdrs: &'a HashMap<Uuid, String>,
     notes: &'a HashMap<Uuid, list::LastNote>,
+    mail: &'a HashMap<Uuid, db::sales::sent::LeadMail>,
     hours: &'a domain::sales::day::settings::Hours,
     now: DateTime<Utc>,
     see_all: bool,
@@ -1077,12 +1087,14 @@ async fn list_people(
         let sdrs = actor_names(c, &sdr_ids).await?;
         let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
         let notes = list::last_notes(c, &ids).await?;
+        let mail = db::sales::sent::mail_of(c, &ids).await?;
         let (rule, hours) = db::sales::day::retry::rule_and_hours(c, p.studio_id).await?;
         let x = PersonListCtx {
             statuses: &statuses,
             owners: &owners,
             sdrs: &sdrs,
             notes: &notes,
+            mail: &mail,
             hours: &hours,
             now,
             see_all,

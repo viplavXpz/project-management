@@ -3817,6 +3817,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/emails/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sent_emails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/google": {
         parameters: {
             query?: never;
@@ -7757,6 +7773,11 @@ export interface components {
              * @description Every call logged that day: call records, and a status changed with no call record.
              */
             dials: number;
+            /**
+             * Format: int64
+             * @description Emails sent that IST day, meeting reminders aside.
+             */
+            emails_sent: number;
             /** Format: int64 */
             people_called: number;
             /** @description Every status that is not hidden, in the studio's order. */
@@ -10632,6 +10653,8 @@ export interface components {
             dials: number;
             /** Format: int64 */
             discovery_done: number;
+            /** Format: int64 */
+            emails_sent: number;
             key: string;
             label: string;
             /** Format: int64 */
@@ -11274,6 +11297,11 @@ export interface components {
             email?: string | null;
             email_opt_out?: boolean | null;
             /**
+             * Format: int64
+             * @description Emails sent to them, meeting reminders aside; the latest one's time, sender and subject.
+             */
+            emails_sent?: number | null;
+            /**
              * @description The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
              *     (CRM feedback, 14 Dec).
              */
@@ -11290,6 +11318,10 @@ export interface components {
             last_activity_at?: string | null;
             /** Format: date-time */
             last_call_at?: string | null;
+            /** Format: date-time */
+            last_email_at?: string | null;
+            last_email_from?: string | null;
+            last_email_subject?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
             /** Format: date-time */
@@ -12361,6 +12393,11 @@ export interface components {
         RepPeriod: {
             /** Format: int64 */
             counted: number;
+            /**
+             * Format: int64
+             * @description Emails sent on these IST days, meeting reminders aside.
+             */
+            emails_sent: number;
             /** Format: date */
             from: string;
             results: components["schemas"]["RepResults"];
@@ -13269,6 +13306,38 @@ export interface components {
             thread_id: string;
             /** @description The address it went to. */
             to: string;
+        };
+        SentList: {
+            items: components["schemas"]["SentListItem"][];
+            /** Format: int32 */
+            page: number;
+            /** Format: int64 */
+            page_size: number;
+            /**
+             * Format: int64
+             * @description How many match, on every page (0 for a page past the end).
+             */
+            total: number;
+        };
+        SentListItem: {
+            /** Format: date-time */
+            at: string;
+            company_name?: string | null;
+            /** @description Sent from Gmail itself; else from the portal. */
+            from_gmail: boolean;
+            has_attachments: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            person_id: string;
+            person_name: string;
+            /** Format: uuid */
+            rep_id: string;
+            rep_name: string;
+            /** @description A message came back in the same thread after it (not an automatic reply). */
+            replied: boolean;
+            subject: string;
+            to: string[];
         };
         /** @description One thing sent to the lead, for the brief's "Sent" line. */
         SentView: {
@@ -25172,6 +25241,40 @@ export interface operations {
                 content?: never;
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sent_emails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rep_id: string | null;
+                /** @description Days in India time, both included. */
+                from: string | null;
+                to: string | null;
+                market: null | components["schemas"]["Market"];
+                replied: boolean | null;
+                /** @description From 1. */
+                page: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentList"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

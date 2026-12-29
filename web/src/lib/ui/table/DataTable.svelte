@@ -989,7 +989,7 @@
 												<span class="none" aria-hidden="true">–</span><span class="sr-only">{col.emptyWord ?? 'Empty'}</span>
 											{:else}
 												{#if col.tone?.(row) === 'late'}<span class="sr-only">Late: </span>{/if}
-												<span class="txt" title={t}>{t}</span>
+												<span class="txt" title={col.hint?.(row) ?? t}>{t}</span>
 											{/if}
 										{/if}
 										{#if c === 0 && rowNote?.(row)}<span class="mark">{rowNote(row)}</span>{/if}

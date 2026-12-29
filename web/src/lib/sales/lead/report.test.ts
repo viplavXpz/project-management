@@ -65,3 +65,11 @@ describe('the report to the letter', () => {
 		expect([share(1, 3), share(2, 3), share(3, 3), share(0, 5)]).toEqual(['33%', '67%', '100%', '0%']);
 	});
 });
+
+describe('emails sent in the report (29 Dec)', () => {
+	const base = { day: '2027-03-03', dials: 1, connected: 1, statuses: [] };
+	it('adds its own line, left out when none was sent', () => {
+		expect(reportText({ ...base, emails_sent: 4 }).split('\n').at(-1)).toBe('Emails sent: 4');
+		expect(reportText({ ...base, emails_sent: 0 })).not.toContain('Emails');
+	});
+});

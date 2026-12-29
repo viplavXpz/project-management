@@ -54,6 +54,8 @@ mod rep_screens;
 mod rep_day;
 // The client's email: MB and MS need one, the reminder (23 Dec 2026).
 mod email_rules;
+// Emails sent: the columns, the counts, the list (29 Dec).
+mod email_tracking;
 // Markets: Indian and international sales kept apart (22 Dec 2026).
 mod markets;
 mod settings_needs;

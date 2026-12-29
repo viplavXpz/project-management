@@ -31,7 +31,7 @@ describe('the numbers page', () => {
 	it('labels every number, in the total as in the rows', () => {
 		// At phone width each row is a card and a number carries its label (QA I6).
 		const labels = COLUMNS.map((c) => c.label);
-		expect(labels).toEqual(['Calls', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead']);
+		expect(labels).toEqual(['Calls', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead', 'Emails sent']);
 		const total = cells(row({ dials: 4, people_called: 1, pickups: 0, pickup_rate: 0, talk_minutes: 0 }));
 		expect(total.map((c) => c.label)).toEqual(labels);
 		expect(total.slice(0, 5).map((c) => c.value)).toEqual(['4', '1', '0', '0%', '0 min']);

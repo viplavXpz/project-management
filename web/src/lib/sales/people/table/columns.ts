@@ -20,6 +20,10 @@ export interface PersonRow extends PersonItem {
 	last_note?: string | { text: string } | null;
 	last_note_at?: string | null;
 	last_call_at?: string | null;
+	emails_sent?: number | null;
+	last_email_at?: string | null;
+	last_email_from?: string | null;
+	last_email_subject?: string | null;
 	local_time?: string | null;
 	inside_hours?: boolean | null;
 	email?: string | null;
@@ -217,7 +221,7 @@ export const isLate = (row: Pick<PersonRow, 'follow_up_on' | 'lane'>, today: str
 type Def = ColumnDef<PersonRow>;
 type Spec = Pick<Def, 'id' | 'label' | 'kind' | 'width' | 'minWidth'> & Partial<Def>;
 
-/** The 28 People columns of the contract, with the page's rights applied. */
+/** The 30 People columns of the contract, with the page's rights applied. */
 export function peopleColumns(ctx: PeopleContext): Def[] {
 	const labelOf = (opts: Option[] | undefined, v: unknown) => opts?.find((o) => o.value === String(v ?? ''))?.label ?? '';
 	const base = (s: Spec): Def => ({ sortable: true, filterable: true, editable: false, ...s });
@@ -317,7 +321,21 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			}
 		}),
 		base({ id: 'last_activity', label: 'Last activity', kind: 'date', width: 150, minWidth: 110, field: 'last_activity_at', text: (r) => dayOfInstant(r.last_activity_at, ctx.today()) }),
-		base({ id: 'last_call', label: 'Last call', kind: 'date', width: 150, minWidth: 110, field: 'last_call_at', text: (r) => dayOfInstant(r.last_call_at, ctx.today()) })
+		base({ id: 'last_call', label: 'Last call', kind: 'date', width: 150, minWidth: 110, field: 'last_call_at', text: (r) => dayOfInstant(r.last_call_at, ctx.today()) }),
+		// Emails sent to the lead, meeting reminders aside (29 Dec). Under Columns: the manager's
+		// table has no room for them at 1366.
+		base({
+			id: 'last_email',
+			label: 'Last email',
+			kind: 'date',
+			width: 140,
+			minWidth: 110,
+			field: 'last_email_at',
+			emptyWord: 'No email sent yet',
+			text: (r) => dayOfInstant(r.last_email_at, ctx.today()),
+			hint: (r) => (r.last_email_at ? [r.last_email_from, r.last_email_subject || '(no subject)'].filter(Boolean).join(': ') : undefined)
+		}),
+		base({ id: 'emails_sent', label: 'Emails sent', kind: 'number', width: 130, minWidth: 90, align: 'end', text: (r) => String(r.emails_sent ?? 0) })
 	];
 
 	if (ctx.canSeeAll) {
@@ -420,6 +438,7 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 		// The email reminder's leads (23 Dec): no email or a bounced one, at Call back, Mail brochure,
 		// Meeting scheduled, Discovery call done or Future prospect, not marked "won't share".
 		base({ id: 'needs_email', label: 'Needs email', kind: 'yes_no', width: 130, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: () => '' }),
+		base({ id: 'never_emailed', label: 'No email sent yet', kind: 'yes_no', width: 160, minWidth: 110, sortable: false, filterable: true, filterOnly: true, text: (r) => yesNo(r.emails_sent === undefined ? undefined : !r.emails_sent) }),
 		base({ id: 'has_number', label: 'Has number', kind: 'yes_no', width: 120, minWidth: 90, sortable: false, filterable: true, filterOnly: true, text: (r) => (r.main_phone ? 'Yes' : '') }),
 		base({ id: 'market_fit', label: 'Fits its market', kind: 'yes_no', width: 140, minWidth: 100, sortable: false, filterable: true, filterOnly: true, text: (r) => yesNo(r.market_fit ?? undefined) })
 	);

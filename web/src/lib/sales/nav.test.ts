@@ -29,6 +29,7 @@ describe('the sales tabs', () => {
 			'Companies',
 			'Team board',
 			'Numbers',
+			'Sent emails',
 			'Imports',
 			'Parked',
 			'Settings'
@@ -40,7 +41,7 @@ describe('the sales tabs', () => {
 		const numbersOnly = { sales_caps: ['sales.use', 'sales.numbers'] };
 		expect(names(salesLinks(numbersOnly, '/sales/numbers'))).toEqual(['Today', 'Inbox', 'Leads', 'Companies', 'Numbers']);
 		const seeAll = { sales_caps: ['sales.use', 'sales.see_all'] };
-		expect(names(salesLinks(seeAll, '/sales/team'))).toEqual(['Today', 'Inbox', 'Leads', 'Companies', 'Team board', 'Numbers']);
+		expect(names(salesLinks(seeAll, '/sales/team'))).toEqual(['Today', 'Inbox', 'Leads', 'Companies', 'Team board', 'Numbers', 'Sent emails']);
 		expect(salesLinks({ sales_caps: [] }, '/sales/today')).toEqual([]);
 	});
 

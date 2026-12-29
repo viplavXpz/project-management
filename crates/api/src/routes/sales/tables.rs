@@ -518,6 +518,7 @@ struct PersonCtx<'a> {
     owners: &'a std::collections::HashMap<Uuid, String>,
     sdrs: &'a std::collections::HashMap<Uuid, String>,
     notes: &'a std::collections::HashMap<Uuid, db::sales::crm::list::LastNote>,
+    mail: &'a std::collections::HashMap<Uuid, db::sales::sent::LeadMail>,
     zone: chrono_tz::Tz,
 }
 
@@ -537,6 +538,8 @@ fn person_cell(col: &str, r: &TablePerson, x: &PersonCtx<'_>) -> String {
         "tries" => r.tries.to_string(),
         "last_activity" => moment(r.last_activity_at, x.zone),
         "last_call" => moment(r.last_call_at, x.zone),
+        "last_email" => moment(x.mail.get(&r.id).map(|m| m.last_at), x.zone),
+        "emails_sent" => x.mail.get(&r.id).map_or(0, |m| m.sent).to_string(),
         "owner" => r
             .owner_id
             .and_then(|o| x.owners.get(&o).cloned())
@@ -715,6 +718,14 @@ async fn export_people(
         } else {
             Default::default()
         };
+        let mail = if cols
+            .iter()
+            .any(|x| matches!(x.id, "last_email" | "emails_sent"))
+        {
+            db::sales::sent::mail_of(c, &ids).await?
+        } else {
+            Default::default()
+        };
         let owners = super::people::owner_names(c, &p).await?;
         let sdr_ids: Vec<Uuid> = people.iter().filter_map(|r| r.sdr_id).collect();
         let sdrs = super::people::actor_names(c, &sdr_ids).await?;
@@ -724,6 +735,7 @@ async fn export_people(
             owners: &owners,
             sdrs: &sdrs,
             notes: &notes,
+            mail: &mail,
             zone,
         };
         let rows: Vec<Vec<String>> = people

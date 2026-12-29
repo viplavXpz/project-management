@@ -84,6 +84,7 @@ pub async fn cuts(
                     discovery_done: disc,
                     onboarded: onb,
                     not_going_ahead: lost,
+                    emails_sent: 0,
                 },
                 people,
             },
@@ -143,6 +144,7 @@ pub async fn cuts_by_market(
                             discovery_done: disc,
                             onboarded: onb,
                             not_going_ahead: lost,
+                            emails_sent: 0,
                         },
                         people,
                     },
@@ -151,6 +153,36 @@ pub async fn cuts_by_market(
             },
         )
         .collect())
+}
+
+/// Emails sent on the IST days `from..=to`, cut as [`cuts`] cuts (`by_market`: keyed
+/// `key|market`): (key, label, how many). A caller without the team's numbers gets their own by
+/// week.
+#[allow(clippy::too_many_arguments)]
+pub async fn emails(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    from: NaiveDate,
+    to: NaiveDate,
+    by: By,
+    by_market: bool,
+    rep: Option<Uuid>,
+    market: Option<Market>,
+) -> Result<Vec<(String, String, i64)>, sqlx::Error> {
+    let by = if by_market {
+        format!("{}:market", by.as_str())
+    } else {
+        by.as_str().to_string()
+    };
+    sqlx::query_as("select k, label, n from app.sales_email_counts($1, $2, $3, $4, $5, $6)")
+        .bind(studio.as_uuid())
+        .bind(from)
+        .bind(to)
+        .bind(by)
+        .bind(rep)
+        .bind(market.map(Market::as_str))
+        .fetch_all(conn)
+        .await
 }
 
 /// Reasons for "not going ahead" in the range, most common first.
