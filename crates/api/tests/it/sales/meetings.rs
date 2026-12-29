@@ -630,7 +630,7 @@ async fn moving_adds_the_client_once_they_have_an_email(pool: PgPool) {
         json!(["anita.new@brightleaf.example", "rina@xperie.nz"])
     );
     assert_eq!(moved["guests"][1]["role"], "client");
-    assert_eq!(moved["guests"][0]["email"], "anita.new@brightleaf.example");
+    assert_eq!(moved["guests"][1]["email"], "anita.new@brightleaf.example");
     let e = &g.cal.events()[0];
     assert_eq!(
         e.event.attendees,
@@ -2585,7 +2585,7 @@ async fn the_invite_is_titled_for_the_company_and_the_kdm(pool: PgPool) {
     );
     assert_eq!(
         e.event.description.as_deref(),
-        Some("Call with Anita Rao, Brightleaf.")
+        Some("Call with Anita Rao, Brightleaf.\nBooked by Ravi Rep (ravi@xperie.nz)")
     );
     let id = m["id"].as_str().unwrap().to_string();
     // No designation: no brackets, on the next move.
@@ -2596,7 +2596,7 @@ async fn the_invite_is_titled_for_the_company_and_the_kdm(pool: PgPool) {
     assert_eq!(e.event.summary, "Xplorazzi - Brightleaf | Anita Rao");
     assert_eq!(
         e.event.description.as_deref(),
-        Some("Call with Anita Rao, Brightleaf."),
+        Some("Call with Anita Rao, Brightleaf.\nBooked by Ravi Rep (ravi@xperie.nz)"),
         "the agenda stays"
     );
     // No company: the KDM first.
@@ -2817,7 +2817,7 @@ async fn moving_keeps_the_extra_guests(pool: PgPool) {
         ]
     );
     assert_eq!(moved["guests"][1]["role"], "client");
-    assert_eq!(moved["guests"][0]["email"], "anita.rao@brightleaf.example");
+    assert_eq!(moved["guests"][1]["email"], "anita.rao@brightleaf.example");
 }
 
 /// Edit guests on a booked meeting: extras added and removed, colleagues changed; Google tells
@@ -2975,7 +2975,7 @@ async fn edit_guests_corrects_the_clients_email(pool: PgPool) {
     let want = json!(["anita.rao@brightleaf.example", "cfo@brightleaf.example"]);
     assert_eq!(out["attendees"], want);
     assert_eq!(out["guests"][1]["role"], "client");
-    assert_eq!(out["guests"][0]["email"], "anita.rao@brightleaf.example");
+    assert_eq!(out["guests"][1]["email"], "anita.rao@brightleaf.example");
     assert_eq!(
         g.cal.events()[0].event.attendees,
         vec!["anita.rao@brightleaf.example", "cfo@brightleaf.example"]
