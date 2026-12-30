@@ -80,7 +80,13 @@ export type Meeting = {
 	copy_text: string;
 	/** The reminders the lead will get, soonest first. */
 	reminders?: MeetingReminder[];
+	/** In the list only: Google Calendar has another time, or the meeting was cancelled there
+	 *  (30 Dec). Absent when they agree or Google could not be asked. */
+	google_change?: MeetingGoogleChange | null;
 };
+
+/** What Google Calendar has for a meeting, when it is not what the portal has. */
+export type MeetingGoogleChange = { cancelled: boolean; at?: string | null; minutes?: number | null };
 
 export type MeetingReminder = { id: string; at: string; channel: 'whatsapp' | 'email' | string; label: string };
 

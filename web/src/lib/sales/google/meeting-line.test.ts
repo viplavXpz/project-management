@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { NOT_CONFIRMED, movedText, oddHour, shownMeetings } from './book-meeting';
+import { FROM_GOOGLE_MESSAGES, googleChangeText, putBackLabel } from './meeting-line';
 import type { Meeting } from './types';
 
 // The person page shows the meetings with their Meet link, Move and Cancel, and Book meeting
@@ -111,5 +112,35 @@ describe('the meeting line shows who was invited (23 Dec)', () => {
 		const m = { ...booked('m1', '2026-12-12T09:30:00Z'), guests: [{ name: 'Anita Rao', email: 'anita@brightleaf.example', role: 'client' }] };
 		expect(shownMeetings({ meetings: [m], team: [] }, null)[0].guests).toEqual(m.guests);
 		expect(shownMeetings({ meetings: [booked('m2', '2026-12-12T09:30:00Z')], team: [] }, null)[0].guests).toBeUndefined();
+	});
+});
+
+describe('a meeting changed in Google Calendar itself (30 Dec)', () => {
+	const ist = 'Asia/Kolkata';
+	const now = new Date('2026-12-30T04:30:00Z');
+	// Booked for 2:00 am on Tue 5 Jan, moved in Google to 2:00 pm the same day, an hour long.
+	const portalAt = '2027-01-04T20:30:00Z';
+	const moved = { cancelled: false, at: '2027-01-05T08:30:00Z', minutes: 60 };
+
+	it('says what Google has now', () => {
+		expect(googleChangeText(moved, ist, now)).toBe('Changed in Google: now Tue 5 Jan 2027, 14:00 (60 min).');
+		expect(googleChangeText({ cancelled: true }, ist, now)).toBe('Cancelled in Google.');
+	});
+
+	it('names the portal time to put back, with its day when Google’s is another', () => {
+		expect(putBackLabel(portalAt, moved, ist, now)).toBe('Put back 02:00');
+		expect(putBackLabel(portalAt, { ...moved, at: '2027-01-06T08:30:00Z' }, ist, now)).toBe('Put back Tue 5 Jan 2027, 02:00');
+	});
+
+	it('explains each refusal of the server', () => {
+		for (const code of ['google_unchanged', 'google_cancelled', 'google_not_cancelled', 'in_the_past', 'invalid_length']) expect(FROM_GOOGLE_MESSAGES[code], code).toBeTruthy();
+	});
+
+	it('shows the flag with its buttons on the meeting line', () => {
+		const line = readFileSync(fileURLToPath(new URL('./MeetingLine.svelte', import.meta.url)), 'utf8');
+		expect(line).toContain('data-testid="meeting-google-change"');
+		expect(line).toContain('Use the Google time');
+		expect(line).toContain('Mark cancelled');
+		expect(line).toContain('/from-google');
 	});
 });

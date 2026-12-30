@@ -27,6 +27,8 @@ mod email;
 mod google_connect;
 mod meetings;
 mod reminders;
+// A meeting changed or cancelled in Google Calendar itself (30 Dec).
+mod google_recheck;
 // Lane F
 mod apollo_fetch;
 // Apollo de-duplication (18 Dec 2026).

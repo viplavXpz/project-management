@@ -14589,7 +14589,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its\nown time: a change made in Google Calendar itself is not read back.",
+        "summary": "`GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The caller's coming\nbooked meetings (those they may move, [`RECHECK_MAX`] at most) are read back from Google\nCalendar: one changed or cancelled there carries `google_change` (30 Dec). Best effort: when\nGoogle cannot be asked, or is slow, the meeting simply has no flag.",
         "operationId": "list_meetings",
         "parameters": [
           {
@@ -14745,6 +14745,68 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/meetings/{id}/from-google": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`POST /api/sales/meetings/{id}/from-google {take}`: the portal takes what Google Calendar\nhas for a meeting changed there (30 Dec), read again here (never the screen's copy). `time`:\nthe meeting moves to Google's time and length as a move does (the lead's meeting time, the\nreminders, an entry on its history), but nothing is sent to Google, which has it already, and\nnobody is told. `cancelled`: the meeting is cancelled as Cancel does, without asking Google\nto delete what is gone. Only who may move it (`409 not_your_calendar`). `409 google_unchanged`\nwhen Google and the portal agree; `409 google_cancelled` for `time` when it was cancelled\nthere; `409 google_not_cancelled` for `cancelled` when it is still on; `422 in_the_past` when\nGoogle's time has passed; `422 invalid_length` for a length the portal does not book; `503`\nwhen Google cannot be asked.",
+        "operationId": "take_from_google",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeetingFromGoogleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingOut"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -28683,6 +28745,13 @@
           }
         }
       },
+      "FromGoogleTake": {
+        "type": "string",
+        "enum": [
+          "time",
+          "cancelled"
+        ]
+      },
       "GoogleStatus": {
         "type": "object",
         "description": "The connection as the rep sees it. Never a token.",
@@ -31676,6 +31745,49 @@
         },
         "additionalProperties": false
       },
+      "MeetingFromGoogleBody": {
+        "type": "object",
+        "description": "Take what Google Calendar has for a meeting (`POST /api/sales/meetings/{id}/from-google`).",
+        "required": [
+          "take"
+        ],
+        "properties": {
+          "take": {
+            "$ref": "#/components/schemas/FromGoogleTake",
+            "description": "`time`: the time and length Google has; `cancelled`: it was cancelled there."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MeetingGoogleChange": {
+        "type": "object",
+        "description": "What Google Calendar has for a meeting, when it is not what the portal has.",
+        "required": [
+          "cancelled"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it starts in Google."
+          },
+          "cancelled": {
+            "type": "boolean",
+            "description": "Cancelled or deleted in Google (`at` and `minutes` are then absent)."
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its length in Google, in minutes."
+          }
+        }
+      },
       "MeetingGuest": {
         "type": "object",
         "description": "One guest of a meeting.",
@@ -31844,6 +31956,17 @@
           "copy_text": {
             "type": "string",
             "description": "Ready to paste into WhatsApp."
+          },
+          "google_change": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MeetingGoogleChange",
+                "description": "In the list only: the event was changed or cancelled in Google Calendar itself, so Google\nand the portal disagree (30 Dec: two meetings moved there from 2 AM to 2 PM still read\n2 AM here). Absent when they agree, or when Google could not be asked."
+              }
+            ]
           },
           "guests": {
             "type": "array",
