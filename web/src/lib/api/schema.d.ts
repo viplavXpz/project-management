@@ -4337,8 +4337,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its
-         *     own time: a change made in Google Calendar itself is not read back.
+         * `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The caller's coming
+         *     booked meetings (those they may move, [`RECHECK_MAX`] at most) are read back from Google
+         *     Calendar: one changed or cancelled there carries `google_change` (30 Dec). Best effort: when
+         *     Google cannot be asked, or is slow, the meeting simply has no flag.
          */
         get: operations["list_meetings"];
         put?: never;
@@ -4389,6 +4391,34 @@ export interface paths {
          *     own without `update_email`; 422 as for Book.
          */
         patch: operations["move_meeting"];
+        trace?: never;
+    };
+    "/api/sales/meetings/{id}/from-google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/meetings/{id}/from-google {take}`: the portal takes what Google Calendar
+         *     has for a meeting changed there (30 Dec), read again here (never the screen's copy). `time`:
+         *     the meeting moves to Google's time and length as a move does (the lead's meeting time, the
+         *     reminders, an entry on its history), but nothing is sent to Google, which has it already, and
+         *     nobody is told. `cancelled`: the meeting is cancelled as Cancel does, without asking Google
+         *     to delete what is gone. Only who may move it (`409 not_your_calendar`). `409 google_unchanged`
+         *     when Google and the portal agree; `409 google_cancelled` for `time` when it was cancelled
+         *     there; `409 google_not_cancelled` for `cancelled` when it is still on; `422 in_the_past` when
+         *     Google's time has passed; `422 invalid_length` for a length the portal does not book; `503`
+         *     when Google cannot be asked.
+         */
+        post: operations["take_from_google"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/sales/meetings/{id}/reminders/{reminder_id}": {
@@ -8929,6 +8959,8 @@ export interface components {
             left: number;
             market?: null | components["schemas"]["Market"];
         };
+        /** @enum {string} */
+        FromGoogleTake: "time" | "cancelled";
         /** @description The connection as the rep sees it. Never a token. */
         GoogleStatus: {
             /**
@@ -9955,6 +9987,26 @@ export interface components {
              */
             update_email?: boolean;
         };
+        /** @description Take what Google Calendar has for a meeting (`POST /api/sales/meetings/{id}/from-google`). */
+        MeetingFromGoogleBody: {
+            /** @description `time`: the time and length Google has; `cancelled`: it was cancelled there. */
+            take: components["schemas"]["FromGoogleTake"];
+        };
+        /** @description What Google Calendar has for a meeting, when it is not what the portal has. */
+        MeetingGoogleChange: {
+            /**
+             * Format: date-time
+             * @description When it starts in Google.
+             */
+            at?: string | null;
+            /** @description Cancelled or deleted in Google (`at` and `minutes` are then absent). */
+            cancelled: boolean;
+            /**
+             * Format: int32
+             * @description Its length in Google, in minutes.
+             */
+            minutes?: number | null;
+        };
         /** @description One guest of a meeting. */
         MeetingGuest: {
             email?: string | null;
@@ -10028,6 +10080,7 @@ export interface components {
             confirmed: boolean;
             /** @description Ready to paste into WhatsApp. */
             copy_text: string;
+            google_change?: null | components["schemas"]["MeetingGoogleChange"];
             /** @description Who the invitation went to, named: the client, the rep (organizer) and the colleagues. */
             guests: components["schemas"]["MeetingGuest"][];
             /** Format: uuid */
@@ -26411,6 +26464,61 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MeetingOut"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    take_from_google: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingFromGoogleBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingOut"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

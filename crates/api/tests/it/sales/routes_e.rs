@@ -18,6 +18,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ),
     ("/api/sales/meetings", &["get", "post"]),
     ("/api/sales/meetings/{id}", &["patch", "delete"]),
+    // Take what Google Calendar has for a meeting changed there (30 Dec).
+    ("/api/sales/meetings/{id}/from-google", &["post"]),
     (
         "/api/sales/meetings/{id}/reminders/{reminder_id}",
         &["delete"],

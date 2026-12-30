@@ -97,6 +97,10 @@ pub fn router() -> Router<AppState> {
             patch(move_meeting).delete(cancel_meeting),
         )
         .route(
+            "/api/sales/meetings/{id}/from-google",
+            post(take_from_google),
+        )
+        .route(
             "/api/sales/meetings/{id}/reminders/{reminder_id}",
             delete(cancel_reminder),
         );
@@ -2409,6 +2413,39 @@ pub struct MeetingOut {
     pub copy_text: String,
     /// The reminders the lead will get, soonest first (those still to go).
     pub reminders: Vec<MeetingReminderOut>,
+    /// In the list only: the event was changed or cancelled in Google Calendar itself, so Google
+    /// and the portal disagree (30 Dec: two meetings moved there from 2 AM to 2 PM still read
+    /// 2 AM here). Absent when they agree, or when Google could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub google_change: Option<MeetingGoogleChange>,
+}
+
+/// What Google Calendar has for a meeting, when it is not what the portal has.
+#[derive(Debug, Serialize, utoipa::ToSchema, PartialEq, Eq)]
+pub struct MeetingGoogleChange {
+    /// Cancelled or deleted in Google (`at` and `minutes` are then absent).
+    pub cancelled: bool,
+    /// When it starts in Google.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<DateTime<Utc>>,
+    /// Its length in Google, in minutes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<i32>,
+}
+
+/// Take what Google Calendar has for a meeting (`POST /api/sales/meetings/{id}/from-google`).
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeetingFromGoogleBody {
+    /// `time`: the time and length Google has; `cancelled`: it was cancelled there.
+    pub take: FromGoogleTake,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FromGoogleTake {
+    Time,
+    Cancelled,
 }
 
 /// One guest of a meeting.
@@ -2737,7 +2774,148 @@ fn meeting_out(
         rep_time_zone: rep_tz.to_string(),
         copy_text,
         reminders: to_go(reminders, m.id),
+        google_change: None,
     }
+}
+
+/// The event as Google Calendar has it now.
+enum GoogleSide {
+    Live {
+        start: Option<DateTime<Utc>>,
+        end: Option<DateTime<Utc>>,
+    },
+    /// Cancelled or deleted there.
+    Gone,
+}
+
+/// What Google has that the portal has not.
+#[derive(Debug, PartialEq, Eq)]
+enum GoogleSays {
+    Moved { at: DateTime<Utc>, minutes: i32 },
+    Cancelled,
+}
+
+impl GoogleSays {
+    fn out(&self) -> MeetingGoogleChange {
+        match self {
+            GoogleSays::Moved { at, minutes } => MeetingGoogleChange {
+                cancelled: false,
+                at: Some(*at),
+                minutes: Some(*minutes),
+            },
+            GoogleSays::Cancelled => MeetingGoogleChange {
+                cancelled: true,
+                at: None,
+                minutes: None,
+            },
+        }
+    }
+}
+
+/// Google's event against the portal's meeting (`at`, `minutes`): `None` when they agree (to the
+/// second), or when Google's answer has no time to compare (an all-day event).
+fn google_says(side: &GoogleSide, at: DateTime<Utc>, minutes: i32) -> Option<GoogleSays> {
+    match side {
+        GoogleSide::Gone => Some(GoogleSays::Cancelled),
+        GoogleSide::Live {
+            start: Some(s),
+            end: Some(e),
+        } => {
+            let len = i32::try_from((*e - *s).num_minutes()).ok()?;
+            (s.timestamp() != at.timestamp() || len != minutes).then_some(GoogleSays::Moved {
+                at: *s,
+                minutes: len,
+            })
+        }
+        GoogleSide::Live { .. } => None,
+    }
+}
+
+/// Read one meeting's event from the calendar of `holder` (the rep whose calendar holds it, as
+/// Move and Cancel use it): refreshed once after a 401, as they do. Sends nothing to anyone.
+async fn read_event(
+    state: &AppState,
+    me: UserId,
+    studio: StudioId,
+    holder: UserId,
+    event: &str,
+) -> Result<Result<GoogleSide, Response>, ApiError> {
+    let ctx = if holder == me {
+        Ctx::User(me)
+    } else {
+        Ctx::System(studio)
+    };
+    let token = match access_token(state, ctx, holder).await {
+        Ok(t) => t,
+        Err(GoogleAuthError::Db(e)) => return Err(e.into()),
+        Err(GoogleAuthError::Unavailable(_)) => return Ok(Err(unavailable())),
+        Err(e) if holder == me => return Ok(Err(refused(e.code()))),
+        Err(_) => return Ok(Err(refused("calendar_not_connected"))),
+    };
+    let cal = &state.sales.google.calendar;
+    let mut read = cal.get(&token, event).await;
+    if matches!(read, Err(CalError::Unauthorized)) {
+        match refresh_holder(state, ctx, holder, me).await? {
+            Ok(t) => read = cal.get(&t, event).await,
+            Err(answer) => return Ok(Err(answer)),
+        }
+    }
+    Ok(match read {
+        Ok(ev) if ev.cancelled => Ok(GoogleSide::Gone),
+        Ok(ev) => Ok(GoogleSide::Live {
+            start: ev.start,
+            end: ev.end,
+        }),
+        Err(CalError::NotFound) => Ok(GoogleSide::Gone),
+        Err(e) => {
+            tracing::warn!(reason = %e, "reading a meeting back from google failed");
+            Err(unavailable())
+        }
+    })
+}
+
+/// At most this many coming meetings of a lead are read back from Google per list (a lead has
+/// one booked meeting ahead as a rule).
+const RECHECK_MAX: usize = 3;
+/// How long the list waits for Google on one meeting; past it, that meeting has no flag.
+const RECHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// A coming meeting of the list to read back from Google.
+struct Recheck {
+    meeting: Uuid,
+    studio: StudioId,
+    holder: UserId,
+    event: String,
+    at: DateTime<Utc>,
+    minutes: i32,
+}
+
+/// The list's read-back of one meeting: best effort, so any refusal, outage or delay of Google's
+/// is no flag, never a failed list.
+async fn recheck(
+    state: &AppState,
+    me: UserId,
+    r: Option<&Recheck>,
+) -> Option<(Uuid, MeetingGoogleChange)> {
+    let r = r?;
+    let read = tokio::time::timeout(
+        RECHECK_WAIT,
+        read_event(state, me, r.studio, r.holder, &r.event),
+    )
+    .await;
+    let side = match read {
+        Ok(Ok(Ok(side))) => side,
+        Ok(Ok(Err(_))) => return None,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "reading a meeting back from google failed");
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!("reading a meeting back from google timed out");
+            return None;
+        }
+    };
+    google_says(&side, r.at, r.minutes).map(|says| (r.meeting, says.out()))
 }
 
 /// Who may move or cancel a meeting: the rep whose calendar holds it, and whoever booked it for
@@ -3548,8 +3726,10 @@ async fn book_meeting(
     Ok((StatusCode::CREATED, Json(out)).into_response())
 }
 
-/// `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its
-/// own time: a change made in Google Calendar itself is not read back.
+/// `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The caller's coming
+/// booked meetings (those they may move, [`RECHECK_MAX`] at most) are read back from Google
+/// Calendar: one changed or cancelled there carries `google_change` (30 Dec). Best effort: when
+/// Google cannot be asked, or is slow, the meeting simply has no flag.
 #[utoipa::path(
     get, path = "/api/sales/meetings", tag = "sales",
     security(("session" = [])),
@@ -3564,11 +3744,29 @@ async fn list_meetings(
     let person_id = SalesPersonId(path_id(q.person_id.as_deref().unwrap_or_default())?);
     let me = user.0.user_id;
     let see_all = can(&user.0, Cap::SalesSeeAll, None);
-    let (mut out, owner, studio) = with_user(&state.db, me, async |c| {
+    let now = state.clock.now();
+    let (mut out, owner, studio, checks) = with_user(&state.db, me, async |c| {
         let person = people::person(c, person_id)
             .await?
             .ok_or(ApiError::NotFound)?;
         let rows = meetings::for_person(c, person_id, 50).await?;
+        // The coming booked meetings the caller may move, soonest first, to read back.
+        let mut checks: Vec<Recheck> = rows
+            .iter()
+            .filter(|m| m.is_booked() && m.at > now && may_change(m, me, see_all))
+            .filter_map(|m| {
+                Some(Recheck {
+                    meeting: m.id,
+                    studio: StudioId(m.studio_id),
+                    holder: UserId(m.rep_id),
+                    event: m.calendar_event_id.clone()?,
+                    at: m.at,
+                    minutes: m.minutes,
+                })
+            })
+            .collect();
+        checks.sort_by_key(|r| r.at);
+        checks.truncate(RECHECK_MAX);
         let ids: Vec<Uuid> = rows.iter().map(|m| m.id).collect();
         let due = reminders::of_meetings(c, &ids).await?;
         let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
@@ -3638,9 +3836,20 @@ async fn list_meetings(
             organizer,
             for_rep: false,
         };
-        Ok::<_, ApiError>((list, owner, StudioId(person.studio_id)))
+        Ok::<_, ApiError>((list, owner, StudioId(person.studio_id), checks))
     })
     .await?;
+    // Read back at once, side by side ([`RECHECK_MAX`] is three).
+    let found = tokio::join!(
+        recheck(&state, me, checks.first()),
+        recheck(&state, me, checks.get(1)),
+        recheck(&state, me, checks.get(2)),
+    );
+    for (id, change) in [found.0, found.1, found.2].into_iter().flatten() {
+        if let Some(m) = out.meetings.iter_mut().find(|m| m.id == id) {
+            m.google_change = Some(change);
+        }
+    }
     if let Some(owner) = owner {
         let id = UserId(owner.id);
         let ctx = Ctx::System(studio);
@@ -4010,8 +4219,36 @@ async fn cancel_meeting(
             }
         }
     }
+    record_cancel(&state, me, &m, &person, &zone, now, false).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// The portal's side of a cancel: the meeting, its reminders, an entry on the lead's history.
+/// `in_google`: it was cancelled in Google Calendar itself, and the entry says so.
+async fn record_cancel(
+    state: &AppState,
+    me: UserId,
+    m: &MeetingRow,
+    person: &PersonRow,
+    zone: &str,
+    now: DateTime<Utc>,
+    in_google: bool,
+) -> Result<(), ApiError> {
+    let id = m.id;
     let person_id = SalesPersonId(m.person_id);
     let studio = StudioId(m.studio_id);
+    let when = when_label(m.at, zone);
+    let (summary, data) = if in_google {
+        (
+            format!("Meeting cancelled in Google ({when})"),
+            json!({ "meeting_id": id, "cancelled": true, "in_google": true }),
+        )
+    } else {
+        (
+            format!("Meeting cancelled ({when})"),
+            json!({ "meeting_id": id, "cancelled": true }),
+        )
+    };
     with_user(&state.db, me, async |c| {
         meetings::cancel(c, id).await?.ok_or(ApiError::NotFound)?;
         reminders::cancel_meeting(c, id, now).await?;
@@ -4023,8 +4260,8 @@ async fn cancel_meeting(
                 at: now,
                 actor: Some(me),
                 kind: EntryKind::Meeting,
-                summary: format!("Meeting cancelled ({})", when_label(m.at, &zone)),
-                data: json!({ "meeting_id": id, "cancelled": true }),
+                summary,
+                data,
                 ref_id: Some(id),
             },
         )
@@ -4032,8 +4269,111 @@ async fn cancel_meeting(
         people::hint_person(c, studio, person.owner(), person_id).await?;
         Ok::<_, ApiError>(())
     })
+    .await
+}
+
+/// `POST /api/sales/meetings/{id}/from-google {take}`: the portal takes what Google Calendar
+/// has for a meeting changed there (30 Dec), read again here (never the screen's copy). `time`:
+/// the meeting moves to Google's time and length as a move does (the lead's meeting time, the
+/// reminders, an entry on its history), but nothing is sent to Google, which has it already, and
+/// nobody is told. `cancelled`: the meeting is cancelled as Cancel does, without asking Google
+/// to delete what is gone. Only who may move it (`409 not_your_calendar`). `409 google_unchanged`
+/// when Google and the portal agree; `409 google_cancelled` for `time` when it was cancelled
+/// there; `409 google_not_cancelled` for `cancelled` when it is still on; `422 in_the_past` when
+/// Google's time has passed; `422 invalid_length` for a length the portal does not book; `503`
+/// when Google cannot be asked.
+#[utoipa::path(
+    post, path = "/api/sales/meetings/{id}/from-google", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    request_body = MeetingFromGoogleBody,
+    responses((status = 200, body = MeetingOut), (status = 204), (status = 404), (status = 409), (status = 422), (status = 503))
+)]
+async fn take_from_google(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(raw): Path<String>,
+    body: Result<Json<MeetingFromGoogleBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = path_id(&raw)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let me = user.0.user_id;
+    let now = state.clock.now();
+    let see_all = can(&user.0, Cap::SalesSeeAll, None);
+    let (m, person, name, zone) = match my_meeting(&state, me, see_all, id).await? {
+        Ok(x) => x,
+        Err(code) => return Ok(refused(code)),
+    };
+    if m.confirmed_at.is_none() {
+        return Ok(refused("not_confirmed"));
+    }
+    let Some(event) = m.calendar_event_id.clone() else {
+        return Ok(refused("google_unchanged"));
+    };
+    let studio = StudioId(m.studio_id);
+    let side = match read_event(&state, me, studio, UserId(m.rep_id), &event).await? {
+        Ok(side) => side,
+        Err(answer) => return Ok(answer),
+    };
+    let (at, minutes) = match (body.take, google_says(&side, m.at, m.minutes)) {
+        (_, None) => return Ok(refused("google_unchanged")),
+        (FromGoogleTake::Cancelled, Some(GoogleSays::Cancelled)) => {
+            record_cancel(&state, me, &m, &person, &zone, now, true).await?;
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        (FromGoogleTake::Cancelled, Some(GoogleSays::Moved { .. })) => {
+            return Ok(refused("google_not_cancelled"));
+        }
+        (FromGoogleTake::Time, Some(GoogleSays::Cancelled)) => {
+            return Ok(refused("google_cancelled"));
+        }
+        (FromGoogleTake::Time, Some(GoogleSays::Moved { at, minutes })) => (at, minutes),
+    };
+    if !(MEETING_MIN_MINUTES..=MEETING_MAX_MINUTES).contains(&minutes) {
+        return Err(ApiError::Unprocessable("invalid_length"));
+    }
+    if at <= now {
+        return Err(ApiError::Unprocessable("in_the_past"));
+    }
+    let person_id = SalesPersonId(m.person_id);
+    // The guests stay as they are: Google's list is not read into the portal.
+    let attendees: Vec<String> = serde_json::from_value(m.attendees.clone()).unwrap_or_default();
+    let (row, due, reps) = with_user(&state.db, me, async |c| {
+        // The lead, then the meeting, as Book and Move take them.
+        lock_person(c, person_id).await?;
+        let moved = meetings::move_to(c, id, at, minutes, &attendees)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        meetings::follow_move(c, person_id, id, m.at, at, now).await?;
+        timeline::add(
+            c,
+            studio,
+            &NewEntry {
+                person: person_id,
+                at: now,
+                actor: Some(me),
+                kind: EntryKind::Meeting,
+                summary: format!(
+                    "Meeting moved to {} (changed in Google)",
+                    when_label(at, &zone)
+                ),
+                data: json!({
+                    "meeting_id": id, "from": m.at, "at": at, "minutes": minutes,
+                    "from_google": true
+                }),
+                ref_id: Some(id),
+            },
+        )
+        .await?;
+        reminders::sync(c, studio, &moved, now).await?;
+        people::hint_person(c, studio, person.owner(), person_id).await?;
+        let due = reminders::of_meetings(c, &[id]).await?;
+        let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
+        Ok::<_, ApiError>((moved, due, reps))
+    })
     .await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    let out = meeting_out(row, me, &person, &name, &zone, &due, &reps, see_all);
+    Ok(Json(out).into_response())
 }
 
 /// `DELETE /api/sales/meetings/{id}/reminders/{reminder_id}` (`sales.settings`: the schedule
@@ -4106,6 +4446,7 @@ async fn cancel_reminder(
         list_meetings,
         move_meeting,
         cancel_meeting,
+        take_from_google,
         cancel_reminder
     ),
     components(schemas(
@@ -4129,7 +4470,10 @@ async fn cancel_reminder(
         MeetingReminderOut,
         MeetingGuest,
         MeetingList,
-        MeetingTeamMember
+        MeetingTeamMember,
+        MeetingGoogleChange,
+        MeetingFromGoogleBody,
+        FromGoogleTake
     ))
 )]
 pub struct Doc;
@@ -4190,6 +4534,53 @@ mod tests {
             calendar_account_limit_alert(rep, " ", "x")
                 .detail
                 .starts_with("One rep")
+        );
+    }
+
+    /// 30 Dec: Google's event against the portal's meeting. The same time and length (to the
+    /// second) is no change; another time or length is, with Google's; deleted there is
+    /// cancelled; an answer without a time (an all-day event) says nothing.
+    #[test]
+    fn google_and_the_portal_are_compared_to_the_second() {
+        use chrono::TimeZone;
+        let at = Utc.with_ymd_and_hms(2026, 12, 31, 8, 30, 0).unwrap();
+        let live = |start: DateTime<Utc>, minutes: i64| GoogleSide::Live {
+            start: Some(start),
+            end: Some(start + Duration::minutes(minutes)),
+        };
+        assert_eq!(google_says(&live(at, 30), at, 30), None);
+        assert_eq!(
+            google_says(&live(at, 30), at + Duration::milliseconds(400), 30),
+            None
+        );
+        let pm = at + Duration::hours(12);
+        assert_eq!(
+            google_says(&live(pm, 30), at, 30),
+            Some(GoogleSays::Moved {
+                at: pm,
+                minutes: 30
+            })
+        );
+        assert_eq!(
+            google_says(&live(at, 45), at, 30),
+            Some(GoogleSays::Moved { at, minutes: 45 })
+        );
+        assert_eq!(
+            google_says(&GoogleSide::Gone, at, 30),
+            Some(GoogleSays::Cancelled)
+        );
+        let no_time = GoogleSide::Live {
+            start: None,
+            end: None,
+        };
+        assert_eq!(google_says(&no_time, at, 30), None);
+        assert_eq!(
+            GoogleSays::Cancelled.out(),
+            MeetingGoogleChange {
+                cancelled: true,
+                at: None,
+                minutes: None
+            }
         );
     }
 }

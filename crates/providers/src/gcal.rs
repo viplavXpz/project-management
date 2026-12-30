@@ -47,6 +47,8 @@ pub struct CreatedEvent {
     pub start: Option<DateTime<Utc>>,
     pub end: Option<DateTime<Utc>>,
     pub attendees: Vec<String>,
+    /// Google holds it as cancelled (`status: cancelled`): deleted in Google Calendar itself.
+    pub cancelled: bool,
 }
 
 impl NewEvent {
@@ -311,6 +313,7 @@ fn created_of(v: &Value) -> CreatedEvent {
             .filter_map(|a| a.get("email").and_then(Value::as_str))
             .map(str::to_string)
             .collect(),
+        cancelled: v.get("status").and_then(Value::as_str) == Some("cancelled"),
     }
 }
 
@@ -408,6 +411,10 @@ struct FakeCalState {
     gates: std::collections::VecDeque<std::sync::Arc<tokio::sync::Notify>>,
     /// Creates waiting at their gate, or past it.
     held: u32,
+    /// Every read ([`Calendar::get`]) fails as an outage (`fail_reads`).
+    fail_reads: bool,
+    /// How many reads were made.
+    reads: u32,
 }
 
 /// In-memory calendars keyed by the token's account ([`fake_token_email`]).
@@ -455,6 +462,34 @@ impl FakeCalendar {
     /// arrives: a timeout after Google did it.
     pub fn lose_next_answer(&self) {
         self.state.lock().unwrap().lose_answer = true;
+    }
+
+    /// The event was changed in Google Calendar itself (not by the portal): a new time and
+    /// length, nobody counted as told.
+    pub fn change_in_google(&self, id: &str, start: DateTime<Utc>, end: DateTime<Utc>) {
+        let mut s = self.state.lock().unwrap();
+        if let Some(e) = s.events.iter_mut().find(|e| e.id == id) {
+            e.event.start = start;
+            e.event.end = end;
+        }
+    }
+
+    /// The event was deleted in Google Calendar itself: a read then finds nothing.
+    pub fn cancel_in_google(&self, id: &str) {
+        let mut s = self.state.lock().unwrap();
+        if let Some(e) = s.events.iter_mut().find(|e| e.id == id) {
+            e.cancelled = true;
+        }
+    }
+
+    /// Every read fails as an outage (`true`), or works again (`false`).
+    pub fn fail_reads(&self, on: bool) {
+        self.state.lock().unwrap().fail_reads = on;
+    }
+
+    /// How many reads ([`Calendar::get`]) were made.
+    pub fn reads(&self) -> u32 {
+        self.state.lock().unwrap().reads
     }
 
     fn account(s: &FakeCalState, token: &str) -> Result<String, CalError> {
@@ -520,12 +555,17 @@ impl Calendar for FakeCalendar {
             start: Some(ev.start),
             end: Some(ev.end),
             attendees: ev.guest_list(),
+            cancelled: false,
         })
     }
 
     async fn get(&self, token: &str, id: &str) -> Result<CreatedEvent, CalError> {
-        let s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
+        s.reads += 1;
         let calendar = Self::account(&s, token)?;
+        if s.fail_reads {
+            return Err(CalError::Unavailable("status 503: backendError".into()));
+        }
         s.events
             .iter()
             .find(|e| e.id == id && e.calendar == calendar && !e.cancelled)
@@ -535,6 +575,7 @@ impl Calendar for FakeCalendar {
                 start: Some(e.event.start),
                 end: Some(e.event.end),
                 attendees: e.event.guest_list(),
+                cancelled: false,
             })
             .ok_or(CalError::NotFound)
     }
@@ -736,6 +777,9 @@ mod tests {
         more.attendees.push("rina@xperie.nz".into());
         assert!(!got.same_booking(&more));
         assert!(!created_of(&json!({ "id": "abc" })).same_booking(&ev()));
+        // An event deleted in Google Calendar is read back as cancelled.
+        assert!(!got.cancelled);
+        assert!(created_of(&json!({ "id": "abc", "status": "cancelled" })).cancelled);
         let c = FakeCalendar::new();
         let t = "fake-access.asha@xperie.nz.3";
         let made = c.create(t, &ev()).await.unwrap();
@@ -807,5 +851,29 @@ mod tests {
         assert!(e.cancelled);
         assert_eq!(e.updates_sent, 3);
         assert_eq!(e.event.start, moved.start);
+    }
+
+    /// A change made in Google Calendar itself is what a read finds; a deletion there is gone;
+    /// an outage fails every read.
+    #[tokio::test]
+    async fn the_fake_reads_back_changes_made_in_google() {
+        let c = FakeCalendar::new();
+        let t = "fake-access.asha@xperie.nz.3";
+        let made = c.create(t, &ev()).await.unwrap();
+        let later = ev().start + chrono::Duration::hours(12);
+        c.change_in_google(&made.id, later, later + chrono::Duration::minutes(60));
+        let got = c.get(t, &made.id).await.unwrap();
+        assert_eq!(got.start, Some(later));
+        assert_eq!(got.end, Some(later + chrono::Duration::minutes(60)));
+        assert_eq!(c.events()[0].updates_sent, 1);
+        c.fail_reads(true);
+        assert!(matches!(
+            c.get(t, &made.id).await,
+            Err(CalError::Unavailable(_))
+        ));
+        c.fail_reads(false);
+        c.cancel_in_google(&made.id);
+        assert_eq!(c.get(t, &made.id).await, Err(CalError::NotFound));
+        assert_eq!(c.reads(), 3);
     }
 }

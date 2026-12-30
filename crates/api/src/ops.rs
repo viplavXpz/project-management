@@ -166,6 +166,7 @@ fn request_span(req: &Request<Body>) -> Span {
             path = %path,
             user_id = tracing::field::Empty,
             person_id = tracing::field::Empty,
+            error_code = tracing::field::Empty,
         )
     }
 }
@@ -178,6 +179,60 @@ pub fn log_user(user: uuid::Uuid) {
 /// Name the sales lead a request acts on, where its path does not say which.
 pub fn log_person(person: uuid::Uuid) {
     Span::current().record("person_id", tracing::field::display(person));
+}
+
+/// The largest error body read for its code; a larger one is passed on unread.
+const ERROR_BODY_MAX: u64 = 16 * 1024;
+
+/// The code of a JSON error body (`{"error": "invalid_email", ...}`, else its `code`), as it may
+/// be logged: a short word of lower-case letters, digits, `_` and `.` only, so nothing a person
+/// typed (an address, a name, a number) can pass for one. The rest of the body never is.
+pub fn error_code_of(body: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let code = ["error", "code"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(serde_json::Value::as_str))?;
+    let loggable = !code.is_empty()
+        && code.len() <= 64
+        && code
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.'));
+    loggable.then(|| code.to_string())
+}
+
+/// Every refused or failed request (`4xx`, `5xx`) names its error code on the request's log line
+/// (`error_code`, 30 Dec: a rep's lead edit got `422` four times and the log could not say
+/// why). Only the code is read from the body ([`error_code_of`]); the body goes on unchanged.
+/// Inside the request log's span ([`trace_layer`]), outside every other layer, so every answer
+/// is seen, whoever made it.
+pub async fn log_error_code(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::body::HttpBody;
+    let res = next.run(req).await;
+    let status = res.status();
+    let json = res
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    let small = res
+        .body()
+        .size_hint()
+        .upper()
+        .is_some_and(|n| n <= ERROR_BODY_MAX);
+    if !(status.is_client_error() || status.is_server_error()) || !json || !small {
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, ERROR_BODY_MAX as usize).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    if let Some(code) = error_code_of(&bytes) {
+        Span::current().record("error_code", tracing::field::display(code));
+    }
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 fn log_response(res: &Response<Body>, latency: Duration, span: &Span) {
@@ -296,6 +351,74 @@ mod tests {
         let line = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
         assert!(line.contains(&format!("user_id={user}")), "{line}");
         assert!(line.contains(&format!("person_id={person}")), "{line}");
+    }
+
+    /// 30 Dec: a refusal's code reaches the request's log line; nothing else of its body does,
+    /// and a value that is not a code (an address, a sentence) is never taken for one.
+    #[test]
+    fn a_refusals_code_and_only_its_code_is_logged() {
+        assert_eq!(
+            error_code_of(br#"{"error":"invalid_email","message":"anita@x.example is not valid"}"#)
+                .as_deref(),
+            Some("invalid_email")
+        );
+        assert_eq!(
+            error_code_of(br#"{"code":"follow_up_date_required"}"#).as_deref(),
+            Some("follow_up_date_required")
+        );
+        for not_a_code in [
+            br#"{"error":"anita@x.example"}"#.as_slice(),
+            br#"{"error":"Not valid"}"#,
+            br#"{"error":"+919876501234"}"#,
+            br#"{"error":""}"#,
+            br#"{"message":"has_email"}"#,
+            b"not json",
+        ] {
+            assert_eq!(error_code_of(not_a_code), None);
+        }
+    }
+
+    /// The code shows on the request's own log line; the body reaches the caller unchanged.
+    #[tokio::test]
+    async fn the_request_line_names_the_error_code() {
+        use axum::routing::patch;
+        use tower::ServiceExt;
+        let out = Captured::default();
+        let writer = out.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let app = Router::new()
+            .route(
+                "/api/sales/people/{id}",
+                patch(|| async {
+                    (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        axum::Json(serde_json::json!({
+                            "error": "invalid_email", "message": "anita@x.example"
+                        })),
+                    )
+                }),
+            )
+            .layer(axum::middleware::from_fn(log_error_code))
+            .layer(trace_layer());
+        let res = app
+            .oneshot(
+                Request::patch("/api/sales/people/0193")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        assert_eq!(error_code_of(&body).as_deref(), Some("invalid_email"));
+        let line = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        assert!(line.contains("error_code=invalid_email"), "{line}");
+        assert!(line.contains("status=422"), "{line}");
+        assert!(!line.contains("anita@"), "{line}");
     }
 
     /// A12: Apollo's webhook token never reaches the API's request log; other paths do as they are.
