@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { NOT_CONFIRMED, movedText, oddHour, shownMeetings } from './book-meeting';
-import { FROM_GOOGLE_MESSAGES, googleChangeText, putBackLabel } from './meeting-line';
+import { FROM_GOOGLE_MESSAGES, RECHECK_EVERY_MS, carryGoogleChanges, googleChangeText, putBackLabel, shouldRecheck } from './meeting-line';
 import type { Meeting } from './types';
 
 // The person page shows the meetings with their Meet link, Move and Cancel, and Book meeting
@@ -133,7 +133,7 @@ describe('a meeting changed in Google Calendar itself (30 Dec)', () => {
 	});
 
 	it('explains each refusal of the server', () => {
-		for (const code of ['google_unchanged', 'google_cancelled', 'google_not_cancelled', 'in_the_past', 'invalid_length']) expect(FROM_GOOGLE_MESSAGES[code], code).toBeTruthy();
+		for (const code of ['google_unchanged', 'google_cancelled', 'google_not_cancelled', 'in_the_past', 'invalid_length', 'google_account_changed', 'meeting_changed']) expect(FROM_GOOGLE_MESSAGES[code], code).toBeTruthy();
 	});
 
 	it('shows the flag with its buttons on the meeting line', () => {
@@ -142,5 +142,33 @@ describe('a meeting changed in Google Calendar itself (30 Dec)', () => {
 		expect(line).toContain('Use the Google time');
 		expect(line).toContain('Mark cancelled');
 		expect(line).toContain('/from-google');
+	});
+});
+
+describe('the read-back is asked for sparingly (review, 30 Dec)', () => {
+	it('asks when the page asks, else once a minute', () => {
+		expect(shouldRecheck(true, 1_000, 1_000)).toBe(true);
+		expect(shouldRecheck(false, null, 1_000)).toBe(true);
+		expect(shouldRecheck(false, 1_000, 1_000 + RECHECK_EVERY_MS - 1)).toBe(false);
+		expect(shouldRecheck(false, 1_000, 1_000 + RECHECK_EVERY_MS)).toBe(true);
+	});
+
+	it('keeps the last flag on a list loaded without it, while the meeting is unchanged', () => {
+		const change = { cancelled: false, at: '2027-01-05T08:30:00Z', minutes: 60 };
+		const prev = { meetings: [{ ...booked('m1', '2027-01-04T20:30:00Z'), google_change: change }, booked('m2', '2027-01-06T20:30:00Z')], team: [] };
+		const next = { meetings: [booked('m1', '2027-01-04T20:30:00Z'), booked('m2', '2027-01-06T20:30:00Z')], team: [] };
+		expect(carryGoogleChanges(prev, next).meetings.map((m) => m.google_change ?? null)).toEqual([change, null]);
+		// Moved here, or cancelled: the old flag is dropped.
+		const moved = { meetings: [booked('m1', '2027-01-05T08:30:00Z')], team: [] };
+		expect(carryGoogleChanges(prev, moved).meetings[0].google_change).toBeUndefined();
+		const gone = { meetings: [booked('m1', '2027-01-04T20:30:00Z', 'cancelled')], team: [] };
+		expect(carryGoogleChanges(prev, gone).meetings[0].google_change).toBeUndefined();
+		expect(carryGoogleChanges(null, next)).toBe(next);
+	});
+
+	it('only the meeting line asks for it', () => {
+		const line = readFileSync(fileURLToPath(new URL('./MeetingLine.svelte', import.meta.url)), 'utf8');
+		expect(line).toContain("'&recheck=1'");
+		expect(line).toContain('load(false)');
 	});
 });

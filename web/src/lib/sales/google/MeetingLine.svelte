@@ -28,7 +28,7 @@
 	import { repZone } from '../rep-zone';
 	import { CALENDAR_NOT_CONNECTED, NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
-	import { FROM_GOOGLE_MESSAGES, googleChangeText, putBackLabel } from './meeting-line';
+	import { FROM_GOOGLE_MESSAGES, carryGoogleChanges, googleChangeText, putBackLabel, shouldRecheck } from './meeting-line';
 	import BookMeeting from './BookMeeting.svelte';
 	import EditGuests from './EditGuests.svelte';
 	import type { Guest } from './book-meeting';
@@ -63,10 +63,21 @@
 		editOpen = true;
 	}
 
-	async function load() {
+	/** When this lead's meetings were last read back from Google (`recheck=1`), and for whom. */
+	let rechecked: { person: string; at: number } | null = null;
+
+	/** `recheck`: ask the server to read the coming meetings back from Google (the page opened,
+	 *  or a meeting changed here); a live update asks only once a minute (review, 30 Dec). */
+	async function load(recheck = true) {
+		const person = personId;
+		const last = rechecked?.person === person ? rechecked.at : null;
+		const ask = shouldRecheck(recheck, last, Date.now());
 		try {
-			const res = await api(fetch, `/api/sales/meetings?person_id=${personId}`);
-			if (res.ok) list = (await res.json()) as MeetingList;
+			const res = await api(fetch, `/api/sales/meetings?person_id=${person}${ask ? '&recheck=1' : ''}`);
+			if (!res.ok || person !== personId) return;
+			const next = (await res.json()) as MeetingList;
+			if (ask) rechecked = { person, at: Date.now() };
+			list = ask ? next : carryGoogleChanges(list, next);
 		} catch {
 			// The line is extra; the person page still works without it.
 		}
@@ -79,7 +90,7 @@
 	});
 	onMount(() =>
 		onLive(['sales_person'], (changes, reset) => {
-			if (reset || changes.some((c) => c.s === personId)) load();
+			if (reset || changes.some((c) => c.s === personId)) load(false);
 		})
 	);
 
@@ -101,7 +112,7 @@
 			done: 'Reminder cancelled',
 			invalidate: false,
 			messages: { not_found: 'That reminder has already gone or been cancelled.' },
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 	}
@@ -144,7 +155,7 @@
 			done: 'Meeting moved to the Google time. Nobody was sent anything',
 			invalidate: false,
 			messages: { ...messages, ...FROM_GOOGLE_MESSAGES },
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 		if (r.status === 'error') load();
@@ -160,7 +171,7 @@
 			done: (m) => movedText(m),
 			invalidate: false,
 			messages,
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 	}
@@ -173,7 +184,7 @@
 			done: 'Meeting marked cancelled',
 			invalidate: false,
 			messages: { ...messages, ...FROM_GOOGLE_MESSAGES },
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 		if (r.status === 'error') load();
@@ -186,7 +197,7 @@
 			done: 'Meeting cancelled',
 			invalidate: false,
 			messages,
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 	}
@@ -276,9 +287,9 @@
 		<FormMessage {message} />
 	</section>
 {/if}
-<BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={load} />
+<BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={() => load()} />
 {#if editing.id}
-	<EditGuests meetingId={editing.id} guests={editing.guests} mine={editing.mine} {list} bind:open={editOpen} onsaved={load} />
+	<EditGuests meetingId={editing.id} guests={editing.guests} mine={editing.mine} {list} bind:open={editOpen} onsaved={() => load()} />
 {/if}
 
 <style>
