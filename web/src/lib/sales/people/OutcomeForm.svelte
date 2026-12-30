@@ -83,7 +83,7 @@
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
-	import LeaveMeeting from './LeaveMeeting.svelte';
+	import LeaveMeeting, { leaveHeld, leaveWhy, type LeaveCheck } from './LeaveMeeting.svelte';
 	import OddHourAsk from './OddHourAsk.svelte';
 	import { cancelMeeting } from './meeting-cancel';
 	import { needsCancelChoice, oddMeetingAsk, type OddMeeting } from './meeting-guards';
@@ -388,10 +388,13 @@
 	/** Leaving the meeting status with a booked meeting ahead: Keep or Cancel is said first. */
 	const leaving = $derived(form === 'connected' && chosen !== null && needsCancelChoice(person, chosen, new Date()));
 	let meetingChoice = $state<'' | 'keep' | 'cancel'>('');
+	let leaveCheck = $state<LeaveCheck | null>(null);
 	/** The odd-hour question on a meeting time saved without booking: the instant asked about, and
 	 *  the one the rep said to keep. */
 	let askedAt = $state('');
 	let keptAt = $state('');
+	/** What that save went on to (Call again, WhatsApp). */
+	let askedAfter: (() => void) | undefined;
 	/** "Save without booking" was pressed and waits for a yes. */
 	let unbookedAsk = $state(false);
 	const oddNow = $derived(
@@ -412,14 +415,14 @@
 			unbookedAsk = false;
 		});
 	});
-	const choiceMissing = $derived(leaving && !meetingChoice);
+	const choiceMissing = $derived(leaving && leaveHeld(leaveCheck, meetingChoice));
 	const ready = $derived(!undecided && email.ok && !choiceMissing && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
 	// The words beside a greyed Save and next. Not drawn while the same sentence is the error under
 	// the form (pressing the greyed button says it there), so it is never twice on the page.
 	const why = $derived(
 		undecided && !saving
 			? 'Say how the call went first.'
-			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : choiceMissing ? 'Keep or cancel the meeting.' : null })
+			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : choiceMissing ? leaveWhy(leaveCheck) : null })
 	);
 	// One main action (round 3, ui #5: Save and Book meeting were two strong buttons, and on a phone
 	// Book meeting was cut by the foot): with a meeting status ready, no meeting booked yet and the
@@ -621,7 +624,7 @@
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
 			else if (!email.ok) toEmailBox();
-			else if (choiceMissing) error = 'Keep or cancel the meeting.';
+			else if (choiceMissing) error = leaveWhy(leaveCheck);
 			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
@@ -640,6 +643,7 @@
 			// A meeting time saved without booking, at an odd hour: asked in place (the buttons go on).
 			if (oddNow && (keptAt !== oddNow.at || !oddNow.keep)) {
 				askedAt = oddNow.at;
+				askedAfter = after;
 				return;
 			}
 			const check = saveCheck(chosen, $state.snapshot(input), zone, new Date(), person.zone, !!bookedAt || !!person.meeting_id);
@@ -652,7 +656,8 @@
 		}
 		saving = true;
 		// Read before the save reloads the lead.
-		const toCancel = leaving && meetingChoice === 'cancel' ? person.meeting_id : null;
+		const found = leaveCheck && typeof leaveCheck !== 'string' ? leaveCheck.booking : null;
+		const toCancel = leaving && meetingChoice === 'cancel' && found?.mine ? found.id : null;
 		if (editing) {
 			// Change your latest outcome in place (the server puts the lead back, then applies this).
 			const body: Record<string, unknown> = {};
@@ -765,11 +770,11 @@
 		if (!ask.use) return;
 		input.meetingTime = ask.use.time;
 		keptAt = ask.use.at;
-		void save(undefined, true);
+		void save(askedAfter, true);
 	}
 	function keepTime(ask: OddMeeting) {
 		keptAt = ask.at;
-		void save(undefined, true);
+		void save(askedAfter, true);
 	}
 
 	/** Save, then call again. Outside the lead's calling hours it asks first; "Not now" saves
@@ -1072,8 +1077,10 @@
 				</div>
 			{/if}
 
-			{#if leaving && person.meeting_at}
-				<LeaveMeeting at={person.meeting_at} {zone} bind:choice={meetingChoice} />
+			{#if leaving}
+				{#key `${personId} ${chosenCode}`}
+					<LeaveMeeting {personId} meetingId={person.meeting_id} {zone} bind:check={leaveCheck} bind:choice={meetingChoice} />
+				{/key}
 			{/if}
 
 			{#if editing?.kind !== 'status'}

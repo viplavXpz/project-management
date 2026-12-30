@@ -6,17 +6,15 @@
 	 * page refuses. Shared by the Status cell (in a dialog) and the bulk bar (in its panel).
 	 */
 	import { meetingTimeOptions, timeOptions, typedMeetingTime } from '$lib/admin/hours';
-	import { api } from '$lib/api/client';
-	import type { MeetingList } from '$lib/sales/google/types';
-	import LeaveMeeting from '../LeaveMeeting.svelte';
+	import LeaveMeeting, { leaveHeld, leaveWhy, type LeaveCheck } from '../LeaveMeeting.svelte';
 	import OddHourAsk from '../OddHourAsk.svelte';
-	import { comingBooking, leavesMeeting, oddMeetingAsk, type OddMeeting } from '../meeting-guards';
+	import { leavesMeeting, oddMeetingAsk, type OddMeeting } from '../meeting-guards';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { EMPTY_INPUT, MISSING_TEXT, bookedLine, buildStatusBody, followUpChips, meetingPrefill, saveCheck, type StatusInput } from '../status-picker';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import KeepNextAction from '../KeepNextAction.svelte';
 	import { nextActionLine, withKeep } from '../next-action-line';
@@ -54,18 +52,11 @@
 	const meetingTimes = $derived(meetingTimeOptions([input.meetingTime].filter(Boolean)));
 
 	// A table row doesn't say whether its meeting is booked: the lead's meetings do. Save waits.
-	let booking = $state<{ id: string; at: string } | null>(null);
-	let checking = $state(false);
+	const leaves = $derived(!!person?.id && leavesMeeting(person, def));
+	let leaveCheck = $state<LeaveCheck | null>(null);
 	let meetingChoice = $state<'' | 'keep' | 'cancel'>('');
-	onMount(() => {
-		if (!person?.id || !leavesMeeting(person, def)) return;
-		checking = true;
-		void api(fetch, `/api/sales/meetings?person_id=${person.id}`)
-			.then((r) => (r.ok ? (r.json() as Promise<MeetingList>) : null))
-			.then((list) => (booking = comingBooking(list?.meetings ?? [], new Date())))
-			.catch(() => {})
-			.finally(() => (checking = false));
-	});
+	const booking = $derived(leaves && leaveCheck && typeof leaveCheck !== 'string' ? leaveCheck.booking : null);
+	const held = $derived(leaves && leaveHeld(leaveCheck, meetingChoice));
 
 	/** The odd-hour question on a meeting time: the instant asked about, and the one kept. */
 	let askedAt = $state('');
@@ -109,9 +100,8 @@
 		void save();
 	}
 	async function save() {
-		if (checking) return;
-		if (booking && !meetingChoice) {
-			missing = 'Keep or cancel the meeting.';
+		if (held) {
+			missing = leaveWhy(leaveCheck);
 			return;
 		}
 		const built = buildStatusBody(def, input, from, repZone.zone);
@@ -131,7 +121,7 @@
 			return;
 		}
 		if (check.ask && def.lane !== 'meeting' && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
-		onsubmit({ ...withKeep(built.body, line), ...(booking && meetingChoice === 'cancel' ? { cancel_meeting_id: booking.id } : {}) });
+		onsubmit({ ...withKeep(built.body, line), ...(booking?.mine && meetingChoice === 'cancel' ? { cancel_meeting_id: booking.id } : {}) });
 	}
 </script>
 
@@ -166,13 +156,13 @@
 			<p class="hint" id="{uid}-remarks" data-testid="remarks-hint">Meeting notes (studio only): not sent to the client.</p>
 		</div>
 	{/if}
-	{#if booking}<LeaveMeeting at={booking.at} zone={repZone.zone} bind:choice={meetingChoice} />{/if}
+	{#if leaves && person?.id}<LeaveMeeting personId={person.id} zone={repZone.zone} bind:check={leaveCheck} bind:choice={meetingChoice} />{/if}
 	{#if oddShown}<OddHourAsk ask={oddShown} onuse={() => useLater(oddShown)} onkeep={() => keepTime(oddShown)} />{/if}
 	{#if missing}<p class="missing" role="alert">{missing}</p>{/if}
 	{#if line}<KeepNextAction {line} bind:keep={input.keepNext} />{/if}
 	<div class={inDialog ? 'ui-dialog__actions' : 'actions'}>
 		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
-		<button type="submit" class="btn" aria-disabled={checking ? 'true' : undefined} data-testid="status-form-save">{submitLabel}</button>
+		<button type="submit" class="btn" aria-disabled={held ? 'true' : undefined} data-testid="status-form-save">{submitLabel}</button>
 	</div>
 </form>
 

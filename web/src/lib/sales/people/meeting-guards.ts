@@ -1,6 +1,6 @@
 /** The guards on a meeting time saved without the booking window, on leaving a meeting status with
  *  an invitation out, and on a meeting time that was never booked. Pure, for the unit tests. */
-import { oddHour, EARLIEST_UNASKED, LATEST_UNASKED } from '../google/book-meeting';
+import { clockIn, inputsFor, oddHour, EARLIEST_UNASKED, LATEST_UNASKED } from '../google/book-meeting';
 import { dayWords, instantAt, wallClock } from './status-picker';
 
 /** Still to come at `now`. */
@@ -22,13 +22,31 @@ export function needsCancelChoice(
 	return leavesMeeting(lead, def) && !!lead.meeting_id && ahead(lead.meeting_at, now);
 }
 
-/** The booked meeting still ahead in a lead's meetings (the table's rows don't carry it). */
+export type Booking = {
+	id: string;
+	at: string;
+	/** The caller can cancel it (their calendar, or they booked it for that rep). */
+	mine: boolean;
+	/** Whose calendar holds it, when the answer says. */
+	holder: string | null;
+};
+
+/** The booked meeting still ahead in a lead's meetings: the lead's `meeting_id` when it is among
+ *  them, else the first. */
 export function comingBooking(
-	meetings: { id: string; at: string; state: string; confirmed?: boolean }[],
-	now: Date
-): { id: string; at: string } | null {
-	const m = meetings.find((x) => x.state === 'booked' && x.confirmed !== false && ahead(x.at, now));
-	return m ? { id: m.id, at: m.at } : null;
+	meetings: { id: string; at: string; state: string; confirmed?: boolean; mine?: boolean; guests?: { name: string; role: string }[] }[],
+	now: Date,
+	meetingId: string | null = null
+): Booking | null {
+	const coming = meetings.filter((x) => x.state === 'booked' && x.confirmed !== false && ahead(x.at, now));
+	const m = coming.find((x) => x.id === meetingId) ?? coming[0];
+	if (!m) return null;
+	return { id: m.id, at: m.at, mine: m.mine === true, holder: m.guests?.find((g) => g.role === 'organizer')?.name ?? null };
+}
+
+/** Said instead of the cancel choice on another rep's meeting. */
+export function othersMeetingText(holder: string | null): string {
+	return `This meeting is on ${holder ? `${holder}'s` : "another rep's"} calendar; ask them to cancel it.`;
 }
 
 /** A meeting status with a time still ahead and nothing booked: no invite, no reminders. */
@@ -58,8 +76,27 @@ export type OddMeeting = {
 	keep: string | null;
 };
 
+/** The lead's zone when the browser knows it, else null. */
+function knownZone(zone: string | null | undefined): string | null {
+	if (!zone) return null;
+	try {
+		new Intl.DateTimeFormat('en-GB', { timeZone: zone });
+		return zone;
+	} catch {
+		return null;
+	}
+}
+
+/** Outside the hours a time is saved without a question (`oddHour`'s), on `zone`'s clock. */
+function oddIn(at: string, zone: string): boolean {
+	const [h, m] = inputsFor(new Date(at), zone).time.split(':').map(Number);
+	const minute = h * 60 + m;
+	return minute < EARLIEST_UNASKED || minute > LATEST_UNASKED;
+}
+
 /** The question before a meeting time is saved without booking (the booking window asks its own),
- *  or null: `oddHour`'s rule, with the afternoon offered for an AM/PM slip. */
+ *  or null. It asks whenever the booking window would (`oddHour`); the afternoon is offered only
+ *  for a small hour that is odd for the lead too, and whose afternoon is not. */
 export function oddMeetingAsk(
 	day: string,
 	time: string,
@@ -71,23 +108,27 @@ export function oddMeetingAsk(
 	const iso = instantAt(day, time, repZone);
 	const odd = oddHour(new Date(iso), leadZone, repZone);
 	if (!odd) return null;
+	const zone = knownZone(leadZone);
+	const differs = !!zone && clockIn(new Date(iso), zone) !== clockIn(new Date(iso), repZone);
+	const theirs = differs ? twelve(inputsFor(new Date(iso), zone).time) : null;
+	const leadFine = !!zone && !oddIn(iso, zone);
 	const [h, m] = time.split(':').map(Number);
 	const mine = h * 60 + m;
 	const repOdd = mine < EARLIEST_UNASKED || mine > LATEST_UNASKED;
 	let use: OddMeeting['use'] = null;
-	if (repOdd && h < 12) {
+	if (repOdd && h < 12 && !leadFine) {
 		const later = `${String(h + 12).padStart(2, '0')}:${time.slice(3, 5)}`;
 		const at = instantAt(day, later, repZone);
-		if (ahead(at, now)) use = { time: later, at, label: `Use ${twelve(later)}` };
+		if (ahead(at, now) && !(zone && oddIn(at, zone))) use = { time: later, at, label: `Use ${twelve(later)}` };
 	}
 	const passed = !ahead(iso, now);
 	// A time that has passed with no afternoon to offer is refused in its own words.
 	if (passed && !use) return null;
-	const what = repOdd ? odd.replace(/ Book anyway\?$/, '') : odd;
-	return {
-		at: iso,
-		question: use ? `${what} Did you mean ${twelve(use.time)}?` : what,
-		use,
-		keep: passed ? null : `Keep ${twelve(time)}`
-	};
+	let question = odd;
+	if (repOdd) {
+		const forYou = odd.replace(/\. Book anyway\?$/, '');
+		if (theirs && leadFine) question = `${forYou}, ${theirs} for them. Keep it?`;
+		else question = `${forYou}${theirs ? ` (${theirs} for them)` : ''}.${use ? ` Did you mean ${twelve(use.time)}?` : ''}`;
+	}
+	return { at: iso, question, use, keep: passed ? null : `Keep ${twelve(time)}` };
 }
