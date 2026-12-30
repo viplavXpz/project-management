@@ -4,6 +4,7 @@
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use domain::clock::Clock;
 use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -66,13 +67,18 @@ async fn booked(pool: PgPool) -> B {
 }
 
 impl B {
-    /// The lead page's meeting list, as `session` sees it: its first meeting.
+    /// The meeting line's list (`recheck=1`), as `session` sees it: its first meeting.
     async fn listed(&self, session: &str) -> Value {
+        self.list(session, "&recheck=1").await
+    }
+
+    /// The meeting list with `query` added, as `session` sees it: its first meeting.
+    async fn list(&self, session: &str, query: &str) -> Value {
         let res = self
             .g
             .req(
                 Method::GET,
-                &format!("/api/sales/meetings?person_id={}", self.anita),
+                &format!("/api/sales/meetings?person_id={}{query}", self.anita),
                 session,
                 None,
                 None,
@@ -155,6 +161,88 @@ async fn a_meeting_google_agrees_with_has_no_flag(pool: PgPool) {
     let m = b.listed(&b.rep).await;
     assert!(m.get("google_change").is_none(), "{m}");
     assert_eq!(b.g.cal.reads(), 1, "the coming meeting was read back once");
+}
+
+/// Review, 30 Dec: only the meeting line asks for the read-back; Book meeting and the status
+/// check read the list without asking Google anything. A read is kept a minute.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn google_is_read_only_when_asked_and_at_most_once_a_minute(pool: PgPool) {
+    let b = booked(pool).await;
+    b.moved_in_google();
+    let m = b.list(&b.rep, "").await;
+    assert!(m.get("google_change").is_none(), "{m}");
+    assert_eq!(b.g.cal.reads(), 0);
+    assert_eq!(b.listed(&b.rep).await["google_change"]["minutes"], 60);
+    assert_eq!(b.g.cal.reads(), 1);
+    // Again within the minute: the kept read, even after another change in Google.
+    b.g.cal
+        .change_in_google(&b.event, night(), night() + Duration::minutes(30));
+    assert_eq!(b.listed(&b.rep).await["google_change"]["minutes"], 60);
+    assert_eq!(b.g.cal.reads(), 1);
+    // A minute later Google is asked again: now they agree.
+    b.g.h.clock.set(b.g.h.clock.now() + Duration::seconds(61));
+    assert!(b.listed(&b.rep).await.get("google_change").is_none());
+    assert_eq!(b.g.cal.reads(), 2);
+}
+
+/// Review, 30 Dec: a rep who connected another Google account since the booking has a calendar
+/// that never had the meeting. That is no cancellation: no flag, and Mark cancelled is refused.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_meeting_missing_from_another_accounts_calendar_is_not_cancelled(pool: PgPool) {
+    let b = booked(pool).await;
+    b.g.cal.cancel_in_google(&b.event);
+    sqlx::query("update app.sales_google_connections set email = 'ravi.k@gmail.example'")
+        .execute(&b.g.h.db.admin)
+        .await
+        .unwrap();
+    let m = b.listed(&b.rep).await;
+    assert!(m.get("google_change").is_none(), "{m}");
+    for what in ["cancelled", "time"] {
+        let (status, body) = b.take(&b.rep, what).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{what}");
+        assert_eq!(body["error"], "google_account_changed", "{what}");
+    }
+    assert_eq!(b.meeting_row().await.0, "booked");
+    assert!(!b.dues().await.is_empty(), "its reminders still go");
+}
+
+/// A meeting booked before the organizer was recorded: missing counts as cancelled only while
+/// the connection is no newer than the booking.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_older_booking_is_judged_by_when_google_was_connected(pool: PgPool) {
+    let b = booked(pool).await;
+    b.g.cal.cancel_in_google(&b.event);
+    sqlx::query("update app.sales_timeline set data = data - 'organizer'")
+        .execute(&b.g.h.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_meetings set created_at = $1")
+        .bind(Utc.with_ymd_and_hms(2026, 12, 29, 0, 0, 0).unwrap())
+        .execute(&b.g.h.db.admin)
+        .await
+        .unwrap();
+    // Connected after the booking: not known to be the same account.
+    sqlx::query("update app.sales_google_connections set connected_at = $1")
+        .bind(Utc.with_ymd_and_hms(2026, 12, 29, 12, 0, 0).unwrap())
+        .execute(&b.g.h.db.admin)
+        .await
+        .unwrap();
+    assert!(b.listed(&b.rep).await.get("google_change").is_none());
+    let (status, body) = b.take(&b.rep, "cancelled").await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::CONFLICT, json!("google_account_changed"))
+    );
+    // Connected before it: the meeting's own calendar, so it was cancelled there.
+    sqlx::query("update app.sales_google_connections set connected_at = $1")
+        .bind(Utc.with_ymd_and_hms(2026, 12, 28, 0, 0, 0).unwrap())
+        .execute(&b.g.h.db.admin)
+        .await
+        .unwrap();
+    b.g.h.clock.set(b.g.h.clock.now() + Duration::seconds(61));
+    assert_eq!(b.listed(&b.rep).await["google_change"]["cancelled"], true);
+    let (status, _) = b.take(&b.rep, "cancelled").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

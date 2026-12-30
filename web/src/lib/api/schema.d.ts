@@ -4337,10 +4337,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The caller's coming
-         *     booked meetings (those they may move, [`RECHECK_MAX`] at most) are read back from Google
-         *     Calendar: one changed or cancelled there carries `google_change` (30 Dec). Best effort: when
-         *     Google cannot be asked, or is slow, the meeting simply has no flag.
+         * `GET /api/sales/meetings?person_id=&recheck=1`: the person's meetings, newest first. With
+         *     `recheck=1` (the meeting line asks; other screens do not), the caller's coming booked meetings
+         *     (those they may move, [`RECHECK_MAX`] at most) are read back from Google Calendar, a read kept
+         *     for a minute: one changed or cancelled there carries `google_change` (30 Dec). Best effort:
+         *     when Google cannot be asked, or is slow, the meeting simply has no flag.
          */
         get: operations["list_meetings"];
         put?: never;
@@ -4410,7 +4411,10 @@ export interface paths {
          *     nobody is told. `cancelled`: the meeting is cancelled as Cancel does, without asking Google
          *     to delete what is gone. Only who may move it (`409 not_your_calendar`). `409 google_unchanged`
          *     when Google and the portal agree; `409 google_cancelled` for `time` when it was cancelled
-         *     there; `409 google_not_cancelled` for `cancelled` when it is still on; `422 in_the_past` when
+         *     there; `409 google_not_cancelled` for `cancelled` when it is still on; `409
+         *     google_account_changed` when the event is not on the holder's calendar and that calendar is
+         *     another Google account's than the one it was booked on; `409 meeting_changed` when it was
+         *     moved or its guests changed here meanwhile; `422 in_the_past` when
          *     Google's time has passed; `422 invalid_length` for a length the portal does not book; `503`
          *     when Google cannot be asked.
          */
@@ -26335,6 +26339,8 @@ export interface operations {
         parameters: {
             query: {
                 person_id: string;
+                /** @description Read the coming meetings back from Google Calendar (`1`) */
+                recheck?: boolean;
             };
             header?: never;
             path?: never;

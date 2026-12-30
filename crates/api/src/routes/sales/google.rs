@@ -2726,6 +2726,8 @@ pub struct MeetingList {
 #[derive(Deserialize)]
 struct MeetingQuery {
     person_id: Option<String>,
+    /// `1` (or `true`): read the coming meetings back from Google ([`list_meetings`]).
+    recheck: Option<String>,
 }
 
 /// The rep's own zone ("day.rep" setting).
@@ -2779,17 +2781,21 @@ fn meeting_out(
 }
 
 /// The event as Google Calendar has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum GoogleSide {
     Live {
         start: Option<DateTime<Utc>>,
         end: Option<DateTime<Utc>>,
     },
-    /// Cancelled or deleted there.
-    Gone,
+    /// Google holds it as cancelled (deleted there): the event is on this calendar.
+    Cancelled,
+    /// Not on the holder's calendar now (`404`, `410`): deleted there, or the holder has since
+    /// connected another Google account, whose calendar never had it.
+    Missing,
 }
 
 /// What Google has that the portal has not.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum GoogleSays {
     Moved { at: DateTime<Utc>, minutes: i32 },
     Cancelled,
@@ -2813,10 +2819,17 @@ impl GoogleSays {
 }
 
 /// Google's event against the portal's meeting (`at`, `minutes`): `None` when they agree (to the
-/// second), or when Google's answer has no time to compare (an all-day event).
-fn google_says(side: &GoogleSide, at: DateTime<Utc>, minutes: i32) -> Option<GoogleSays> {
+/// second), or when Google's answer has no time to compare (an all-day event). A missing event
+/// is cancelled only when `same_calendar` ([`same_calendar`]); else nothing is known.
+fn google_says(
+    side: &GoogleSide,
+    at: DateTime<Utc>,
+    minutes: i32,
+    same_calendar: bool,
+) -> Option<GoogleSays> {
     match side {
-        GoogleSide::Gone => Some(GoogleSays::Cancelled),
+        GoogleSide::Cancelled => Some(GoogleSays::Cancelled),
+        GoogleSide::Missing => same_calendar.then_some(GoogleSays::Cancelled),
         GoogleSide::Live {
             start: Some(s),
             end: Some(e),
@@ -2831,26 +2844,102 @@ fn google_says(side: &GoogleSide, at: DateTime<Utc>, minutes: i32) -> Option<Goo
     }
 }
 
+/// Whether the Google account the holder has connected now (`now_email`, connected at
+/// `connected_at`) is the one the meeting was booked on: the organizer recorded at booking
+/// (`organizer`); for a meeting booked before that was recorded, a connection no newer than the
+/// booking (`booked_at`). A rep who connected another account since would otherwise see every
+/// meeting as cancelled, since that account's calendar never had them (review, 30 Dec).
+fn same_calendar(
+    now_email: &str,
+    connected_at: DateTime<Utc>,
+    organizer: Option<&str>,
+    booked_at: DateTime<Utc>,
+) -> bool {
+    match organizer {
+        Some(o) => o.trim().eq_ignore_ascii_case(now_email.trim()),
+        None => connected_at <= booked_at,
+    }
+}
+
+/// The Google address the meeting's event was booked on, as Book recorded it on the lead's
+/// history (30 Dec); none for older bookings.
+async fn booked_organizer(
+    c: &mut sqlx::PgConnection,
+    meeting: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select data ->> 'organizer' from app.sales_timeline \
+         where ref_id = $1 and data ->> 'organizer' is not null order by at desc limit 1",
+    )
+    .bind(meeting)
+    .fetch_optional(c)
+    .await
+}
+
+/// The holder's Google connection as it is now: its address and when it was made.
+async fn holder_account(
+    state: &AppState,
+    ctx: Ctx,
+    holder: UserId,
+) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
+    in_ctx(state, ctx, async |c| {
+        Ok(connections::get(c, holder)
+            .await?
+            .map(|r| (r.email, r.connected_at)))
+    })
+    .await
+}
+
+/// The context a holder's connection is read in: the caller's own, else the studio's.
+fn holder_ctx(me: UserId, holder: UserId, studio: StudioId) -> Ctx {
+    if holder == me {
+        Ctx::User(me)
+    } else {
+        Ctx::System(studio)
+    }
+}
+
+/// The holder's token for a read, as Move takes it (a refusal says why).
+async fn holder_token(
+    state: &AppState,
+    me: UserId,
+    holder: UserId,
+    ctx: Ctx,
+) -> Result<Result<String, Response>, ApiError> {
+    Ok(match access_token(state, ctx, holder).await {
+        Ok(t) => Ok(t),
+        Err(GoogleAuthError::Db(e)) => return Err(e.into()),
+        Err(GoogleAuthError::Unavailable(_)) => Err(unavailable()),
+        Err(e) if holder == me => Err(refused(e.code())),
+        Err(_) => Err(refused("calendar_not_connected")),
+    })
+}
+
+/// What one read of an event says.
+fn side_of(read: Result<providers::gcal::CreatedEvent, CalError>) -> Result<GoogleSide, CalError> {
+    match read {
+        Ok(ev) if ev.cancelled => Ok(GoogleSide::Cancelled),
+        Ok(ev) => Ok(GoogleSide::Live {
+            start: ev.start,
+            end: ev.end,
+        }),
+        Err(CalError::NotFound) => Ok(GoogleSide::Missing),
+        Err(e) => Err(e),
+    }
+}
+
 /// Read one meeting's event from the calendar of `holder` (the rep whose calendar holds it, as
 /// Move and Cancel use it): refreshed once after a 401, as they do. Sends nothing to anyone.
 async fn read_event(
     state: &AppState,
     me: UserId,
-    studio: StudioId,
     holder: UserId,
+    ctx: Ctx,
     event: &str,
 ) -> Result<Result<GoogleSide, Response>, ApiError> {
-    let ctx = if holder == me {
-        Ctx::User(me)
-    } else {
-        Ctx::System(studio)
-    };
-    let token = match access_token(state, ctx, holder).await {
+    let token = match holder_token(state, me, holder, ctx).await? {
         Ok(t) => t,
-        Err(GoogleAuthError::Db(e)) => return Err(e.into()),
-        Err(GoogleAuthError::Unavailable(_)) => return Ok(Err(unavailable())),
-        Err(e) if holder == me => return Ok(Err(refused(e.code()))),
-        Err(_) => return Ok(Err(refused("calendar_not_connected"))),
+        Err(answer) => return Ok(Err(answer)),
     };
     let cal = &state.sales.google.calendar;
     let mut read = cal.get(&token, event).await;
@@ -2860,25 +2949,19 @@ async fn read_event(
             Err(answer) => return Ok(Err(answer)),
         }
     }
-    Ok(match read {
-        Ok(ev) if ev.cancelled => Ok(GoogleSide::Gone),
-        Ok(ev) => Ok(GoogleSide::Live {
-            start: ev.start,
-            end: ev.end,
-        }),
-        Err(CalError::NotFound) => Ok(GoogleSide::Gone),
-        Err(e) => {
-            tracing::warn!(reason = %e, "reading a meeting back from google failed");
-            Err(unavailable())
-        }
-    })
+    Ok(side_of(read).map_err(|e| {
+        tracing::warn!(reason = %e, "reading a meeting back from google failed");
+        unavailable()
+    }))
 }
 
 /// At most this many coming meetings of a lead are read back from Google per list (a lead has
 /// one booked meeting ahead as a rule).
 const RECHECK_MAX: usize = 3;
-/// How long the list waits for Google on one meeting; past it, that meeting has no flag.
+/// How long the list waits for Google (the holder's token, or one read); past it, no flag.
 const RECHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long a read-back is kept for the next list (review, 30 Dec).
+const RECHECK_KEEP_SECS: i64 = 60;
 
 /// A coming meeting of the list to read back from Google.
 struct Recheck {
@@ -2888,34 +2971,175 @@ struct Recheck {
     event: String,
     at: DateTime<Utc>,
     minutes: i32,
+    /// The Google address it was booked on ([`booked_organizer`]), and when it was booked.
+    organizer: Option<String>,
+    booked_at: DateTime<Utc>,
+}
+
+/// One read-back kept: for the meeting at this time and length, read at `read_at`.
+struct Seen {
+    at: DateTime<Utc>,
+    minutes: i32,
+    read_at: DateTime<Utc>,
+    says: Option<GoogleSays>,
+}
+
+/// Read-backs kept for [`RECHECK_KEEP_SECS`], by meeting: a list loaded again soon after asks
+/// Google nothing. A meeting moved or cancelled here is forgotten ([`forget_recheck`]); its time
+/// and length are part of the key besides.
+static RECHECKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Uuid, Seen>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn recalled(
+    id: Uuid,
+    at: DateTime<Utc>,
+    minutes: i32,
+    now: DateTime<Utc>,
+) -> Option<Option<GoogleSays>> {
+    let kept = RECHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    kept.get(&id)
+        .filter(|s| {
+            s.at == at
+                && s.minutes == minutes
+                && s.read_at <= now
+                && now - s.read_at < Duration::seconds(RECHECK_KEEP_SECS)
+        })
+        .map(|s| s.says.clone())
+}
+
+fn remember(id: Uuid, seen: Seen) {
+    let mut kept = RECHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() >= 2048 {
+        let now = seen.read_at;
+        kept.retain(|_, s| now - s.read_at < Duration::seconds(RECHECK_KEEP_SECS));
+    }
+    kept.insert(id, seen);
+}
+
+/// The meeting changed here: the next list reads it back afresh.
+fn forget_recheck(id: Uuid) {
+    RECHECKED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+}
+
+/// A holder's calendar, ready to read: their token, fetched once per list, and the account.
+struct HolderReady {
+    holder: UserId,
+    token: String,
+    email: String,
+    connected_at: DateTime<Utc>,
+}
+
+/// The holder's token and account for the list's reads; none when Google cannot be used for
+/// them now (not connected, refused, slow).
+async fn holder_ready(state: &AppState, me: UserId, r: &Recheck) -> Option<HolderReady> {
+    let ctx = holder_ctx(me, r.holder, r.studio);
+    let ready = async {
+        let token = holder_token(state, me, r.holder, ctx).await.ok()?.ok()?;
+        let (email, connected_at) = holder_account(state, ctx, r.holder).await.ok()??;
+        Some(HolderReady {
+            holder: r.holder,
+            token,
+            email,
+            connected_at,
+        })
+    };
+    match tokio::time::timeout(RECHECK_WAIT, ready).await {
+        Ok(ready) => ready,
+        Err(_) => {
+            tracing::warn!("the calendar token for a meeting read-back timed out");
+            None
+        }
+    }
 }
 
 /// The list's read-back of one meeting: best effort, so any refusal, outage or delay of Google's
-/// is no flag, never a failed list.
+/// is no flag, never a failed list. What it found, to keep; `None` when there was nothing to do.
 async fn recheck(
     state: &AppState,
-    me: UserId,
+    ready: &[HolderReady],
     r: Option<&Recheck>,
-) -> Option<(Uuid, MeetingGoogleChange)> {
+) -> Option<(Uuid, Option<GoogleSays>)> {
     let r = r?;
+    let Some(h) = ready.iter().find(|h| h.holder == r.holder) else {
+        return Some((r.meeting, None));
+    };
     let read = tokio::time::timeout(
         RECHECK_WAIT,
-        read_event(state, me, r.studio, r.holder, &r.event),
+        state.sales.google.calendar.get(&h.token, &r.event),
     )
     .await;
-    let side = match read {
-        Ok(Ok(Ok(side))) => side,
-        Ok(Ok(Err(_))) => return None,
+    let side = match read.map(side_of) {
+        Ok(Ok(side)) => side,
         Ok(Err(e)) => {
-            tracing::warn!(error = %e, "reading a meeting back from google failed");
-            return None;
+            tracing::warn!(reason = %e, "reading a meeting back from google failed");
+            return Some((r.meeting, None));
         }
         Err(_) => {
             tracing::warn!("reading a meeting back from google timed out");
-            return None;
+            return Some((r.meeting, None));
         }
     };
-    google_says(&side, r.at, r.minutes).map(|says| (r.meeting, says.out()))
+    let same = same_calendar(
+        &h.email,
+        h.connected_at,
+        r.organizer.as_deref(),
+        r.booked_at,
+    );
+    Some((r.meeting, google_says(&side, r.at, r.minutes, same)))
+}
+
+/// What Google says of the list's coming meetings, kept or read now ([`RECHECK_KEEP_SECS`]):
+/// each holder's token fetched once, the reads side by side.
+async fn rechecked(
+    state: &AppState,
+    me: UserId,
+    checks: &[Recheck],
+) -> Vec<(Uuid, MeetingGoogleChange)> {
+    let now = state.clock.now();
+    let mut found: Vec<(Uuid, Option<GoogleSays>)> = Vec::new();
+    let mut todo: Vec<&Recheck> = Vec::new();
+    for r in checks {
+        match recalled(r.meeting, r.at, r.minutes, now) {
+            Some(says) => found.push((r.meeting, says)),
+            None => todo.push(r),
+        }
+    }
+    if !todo.is_empty() {
+        let mut ready: Vec<HolderReady> = Vec::new();
+        for r in &todo {
+            if ready.iter().all(|h| h.holder != r.holder)
+                && let Some(h) = holder_ready(state, me, r).await
+            {
+                ready.push(h);
+            }
+        }
+        let read = tokio::join!(
+            recheck(state, &ready, todo.first().copied()),
+            recheck(state, &ready, todo.get(1).copied()),
+            recheck(state, &ready, todo.get(2).copied()),
+        );
+        for (id, says) in [read.0, read.1, read.2].into_iter().flatten() {
+            if let Some(r) = todo.iter().find(|r| r.meeting == id) {
+                remember(
+                    id,
+                    Seen {
+                        at: r.at,
+                        minutes: r.minutes,
+                        read_at: now,
+                        says: says.clone(),
+                    },
+                );
+            }
+            found.push((id, says));
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(id, says)| says.map(|s| (id, s.out())))
+        .collect()
 }
 
 /// Who may move or cancel a meeting: the rep whose calendar holds it, and whoever booked it for
@@ -3466,6 +3690,9 @@ async fn book_meeting(
             return Ok(refused(e.code()));
         }
     };
+    // The Google address the event goes on, recorded with the booking (30 Dec): a read-back
+    // that finds no event knows whether the holder has connected another account since.
+    let organizer_google = holder_google.clone();
     let mut ev = event_for(
         &person,
         company.as_ref(),
@@ -3696,6 +3923,7 @@ async fn book_meeting(
                     "at": body.at,
                     "minutes": body.minutes,
                     "meet_url": made.meet_url,
+                    "organizer": organizer_google,
                 }),
                 ref_id: Some(m.id),
             },
@@ -3726,14 +3954,18 @@ async fn book_meeting(
     Ok((StatusCode::CREATED, Json(out)).into_response())
 }
 
-/// `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The caller's coming
-/// booked meetings (those they may move, [`RECHECK_MAX`] at most) are read back from Google
-/// Calendar: one changed or cancelled there carries `google_change` (30 Dec). Best effort: when
-/// Google cannot be asked, or is slow, the meeting simply has no flag.
+/// `GET /api/sales/meetings?person_id=&recheck=1`: the person's meetings, newest first. With
+/// `recheck=1` (the meeting line asks; other screens do not), the caller's coming booked meetings
+/// (those they may move, [`RECHECK_MAX`] at most) are read back from Google Calendar, a read kept
+/// for a minute: one changed or cancelled there carries `google_change` (30 Dec). Best effort:
+/// when Google cannot be asked, or is slow, the meeting simply has no flag.
 #[utoipa::path(
     get, path = "/api/sales/meetings", tag = "sales",
     security(("session" = [])),
-    params(("person_id" = Uuid, Query)),
+    params(
+        ("person_id" = Uuid, Query),
+        ("recheck" = Option<bool>, Query, description = "Read the coming meetings back from Google Calendar (`1`)")
+    ),
     responses((status = 200, body = MeetingList), (status = 404))
 )]
 async fn list_meetings(
@@ -3745,6 +3977,7 @@ async fn list_meetings(
     let me = user.0.user_id;
     let see_all = can(&user.0, Cap::SalesSeeAll, None);
     let now = state.clock.now();
+    let recheck_asked = matches!(q.recheck.as_deref(), Some("1" | "true"));
     let (mut out, owner, studio, checks) = with_user(&state.db, me, async |c| {
         let person = people::person(c, person_id)
             .await?
@@ -3753,7 +3986,7 @@ async fn list_meetings(
         // The coming booked meetings the caller may move, soonest first, to read back.
         let mut checks: Vec<Recheck> = rows
             .iter()
-            .filter(|m| m.is_booked() && m.at > now && may_change(m, me, see_all))
+            .filter(|m| recheck_asked && m.is_booked() && m.at > now && may_change(m, me, see_all))
             .filter_map(|m| {
                 Some(Recheck {
                     meeting: m.id,
@@ -3762,11 +3995,16 @@ async fn list_meetings(
                     event: m.calendar_event_id.clone()?,
                     at: m.at,
                     minutes: m.minutes,
+                    organizer: None,
+                    booked_at: m.created_at,
                 })
             })
             .collect();
         checks.sort_by_key(|r| r.at);
         checks.truncate(RECHECK_MAX);
+        for r in &mut checks {
+            r.organizer = booked_organizer(c, r.meeting).await?;
+        }
         let ids: Vec<Uuid> = rows.iter().map(|m| m.id).collect();
         let due = reminders::of_meetings(c, &ids).await?;
         let reps = db::sales::access::sales_reps(c, StudioId(person.studio_id)).await?;
@@ -3839,13 +4077,7 @@ async fn list_meetings(
         Ok::<_, ApiError>((list, owner, StudioId(person.studio_id), checks))
     })
     .await?;
-    // Read back at once, side by side ([`RECHECK_MAX`] is three).
-    let found = tokio::join!(
-        recheck(&state, me, checks.first()),
-        recheck(&state, me, checks.get(1)),
-        recheck(&state, me, checks.get(2)),
-    );
-    for (id, change) in [found.0, found.1, found.2].into_iter().flatten() {
+    for (id, change) in rechecked(&state, me, &checks).await {
         if let Some(m) = out.meetings.iter_mut().find(|m| m.id == id) {
             m.google_change = Some(change);
         }
@@ -4155,6 +4387,7 @@ async fn move_meeting(
     })
     .await?;
     let (row, due) = row;
+    forget_recheck(id);
     let mut out = meeting_out(row, me, &person, &name, &zone, &due, &reps, see_all);
     out.invitation_sent = Some(sent);
     Ok(Json(out).into_response())
@@ -4220,6 +4453,7 @@ async fn cancel_meeting(
         }
     }
     record_cancel(&state, me, &m, &person, &zone, now, false).await?;
+    forget_recheck(id);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -4279,7 +4513,10 @@ async fn record_cancel(
 /// nobody is told. `cancelled`: the meeting is cancelled as Cancel does, without asking Google
 /// to delete what is gone. Only who may move it (`409 not_your_calendar`). `409 google_unchanged`
 /// when Google and the portal agree; `409 google_cancelled` for `time` when it was cancelled
-/// there; `409 google_not_cancelled` for `cancelled` when it is still on; `422 in_the_past` when
+/// there; `409 google_not_cancelled` for `cancelled` when it is still on; `409
+/// google_account_changed` when the event is not on the holder's calendar and that calendar is
+/// another Google account's than the one it was booked on; `409 meeting_changed` when it was
+/// moved or its guests changed here meanwhile; `422 in_the_past` when
 /// Google's time has passed; `422 invalid_length` for a length the portal does not book; `503`
 /// when Google cannot be asked.
 #[utoipa::path(
@@ -4311,14 +4548,32 @@ async fn take_from_google(
         return Ok(refused("google_unchanged"));
     };
     let studio = StudioId(m.studio_id);
-    let side = match read_event(&state, me, studio, UserId(m.rep_id), &event).await? {
+    let holder = UserId(m.rep_id);
+    let ctx = holder_ctx(me, holder, studio);
+    let side = match read_event(&state, me, holder, ctx, &event).await? {
         Ok(side) => side,
         Err(answer) => return Ok(answer),
     };
-    let (at, minutes) = match (body.take, google_says(&side, m.at, m.minutes)) {
+    // No event on the holder's calendar: gone, unless that calendar is another Google account's
+    // than the one the meeting was booked on (review, 30 Dec: the client's invitation would stay
+    // live while the portal stopped its reminders).
+    let mut same = true;
+    if side == GoogleSide::Missing {
+        let organizer = with_user(&state.db, me, async |c| booked_organizer(c, id).await).await?;
+        same = holder_account(&state, ctx, holder)
+            .await?
+            .is_some_and(|(email, connected_at)| {
+                same_calendar(&email, connected_at, organizer.as_deref(), m.created_at)
+            });
+        if !same {
+            return Ok(refused("google_account_changed"));
+        }
+    }
+    let (at, minutes) = match (body.take, google_says(&side, m.at, m.minutes, same)) {
         (_, None) => return Ok(refused("google_unchanged")),
         (FromGoogleTake::Cancelled, Some(GoogleSays::Cancelled)) => {
             record_cancel(&state, me, &m, &person, &zone, now, true).await?;
+            forget_recheck(id);
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
         (FromGoogleTake::Cancelled, Some(GoogleSays::Moved { .. })) => {
@@ -4339,8 +4594,17 @@ async fn take_from_google(
     // The guests stay as they are: Google's list is not read into the portal.
     let attendees: Vec<String> = serde_json::from_value(m.attendees.clone()).unwrap_or_default();
     let (row, due, reps) = with_user(&state.db, me, async |c| {
-        // The lead, then the meeting, as Book and Move take them.
+        // The lead, then the meeting, as Book and Move take them; a Move or Edit guests made since
+        // the meeting was read is never overwritten (review, 30 Dec).
         lock_person(c, person_id).await?;
+        let now_row = meetings::get(c, id).await?.ok_or(ApiError::NotFound)?;
+        if now_row.state != m.state
+            || now_row.at != m.at
+            || now_row.minutes != m.minutes
+            || now_row.attendees != m.attendees
+        {
+            return Err(ApiError::Conflict("meeting_changed"));
+        }
         let moved = meetings::move_to(c, id, at, minutes, &attendees)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -4372,6 +4636,7 @@ async fn take_from_google(
         Ok::<_, ApiError>((moved, due, reps))
     })
     .await?;
+    forget_recheck(id);
     let out = meeting_out(row, me, &person, &name, &zone, &due, &reps, see_all);
     Ok(Json(out).into_response())
 }
@@ -4548,32 +4813,38 @@ mod tests {
             start: Some(start),
             end: Some(start + Duration::minutes(minutes)),
         };
-        assert_eq!(google_says(&live(at, 30), at, 30), None);
+        assert_eq!(google_says(&live(at, 30), at, 30, true), None);
         assert_eq!(
-            google_says(&live(at, 30), at + Duration::milliseconds(400), 30),
+            google_says(&live(at, 30), at + Duration::milliseconds(400), 30, true),
             None
         );
         let pm = at + Duration::hours(12);
         assert_eq!(
-            google_says(&live(pm, 30), at, 30),
+            google_says(&live(pm, 30), at, 30, true),
             Some(GoogleSays::Moved {
                 at: pm,
                 minutes: 30
             })
         );
         assert_eq!(
-            google_says(&live(at, 45), at, 30),
+            google_says(&live(at, 45), at, 30, true),
             Some(GoogleSays::Moved { at, minutes: 45 })
         );
         assert_eq!(
-            google_says(&GoogleSide::Gone, at, 30),
+            google_says(&GoogleSide::Cancelled, at, 30, false),
             Some(GoogleSays::Cancelled)
         );
+        // Not on the calendar: cancelled only on the calendar it was booked on.
+        assert_eq!(
+            google_says(&GoogleSide::Missing, at, 30, true),
+            Some(GoogleSays::Cancelled)
+        );
+        assert_eq!(google_says(&GoogleSide::Missing, at, 30, false), None);
         let no_time = GoogleSide::Live {
             start: None,
             end: None,
         };
-        assert_eq!(google_says(&no_time, at, 30), None);
+        assert_eq!(google_says(&no_time, at, 30, true), None);
         assert_eq!(
             GoogleSays::Cancelled.out(),
             MeetingGoogleChange {
@@ -4582,5 +4853,60 @@ mod tests {
                 minutes: None
             }
         );
+    }
+
+    /// Review, 30 Dec: the calendar read now is the meeting's own when its address is the
+    /// organizer recorded at booking (any case); for an older booking, when the connection is no
+    /// newer than the booking.
+    #[test]
+    fn a_calendar_is_the_meetings_own_by_its_organizer_or_its_age() {
+        use chrono::TimeZone;
+        let booked = Utc.with_ymd_and_hms(2026, 12, 20, 8, 0, 0).unwrap();
+        let before = booked - Duration::days(3);
+        let after = booked + Duration::days(3);
+        assert!(same_calendar(
+            "Ravi@xperie.nz",
+            after,
+            Some("ravi@xperie.nz"),
+            booked
+        ));
+        assert!(!same_calendar(
+            "ravi.k@gmail.example",
+            before,
+            Some("ravi@xperie.nz"),
+            booked
+        ));
+        assert!(same_calendar("ravi@xperie.nz", before, None, booked));
+        assert!(same_calendar("ravi@xperie.nz", booked, None, booked));
+        assert!(!same_calendar("ravi@xperie.nz", after, None, booked));
+    }
+
+    /// A read-back is kept a minute for the same time and length, and forgotten on a change.
+    #[test]
+    fn a_read_back_is_kept_a_minute_for_the_same_time() {
+        use chrono::TimeZone;
+        let id = Uuid::now_v7();
+        let at = Utc.with_ymd_and_hms(2027, 1, 4, 20, 30, 0).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 12, 30, 4, 30, 0).unwrap();
+        assert_eq!(recalled(id, at, 30, now), None);
+        remember(
+            id,
+            Seen {
+                at,
+                minutes: 30,
+                read_at: now,
+                says: Some(GoogleSays::Cancelled),
+            },
+        );
+        let soon = now + Duration::seconds(59);
+        assert_eq!(
+            recalled(id, at, 30, soon),
+            Some(Some(GoogleSays::Cancelled))
+        );
+        assert_eq!(recalled(id, at, 45, soon), None);
+        assert_eq!(recalled(id, at + Duration::hours(1), 30, soon), None);
+        assert_eq!(recalled(id, at, 30, now + Duration::seconds(60)), None);
+        forget_recheck(id);
+        assert_eq!(recalled(id, at, 30, soon), None);
     }
 }
