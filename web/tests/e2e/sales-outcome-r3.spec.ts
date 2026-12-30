@@ -248,6 +248,8 @@ test('Meeting scheduled has one main action, and Remarks says the client reads i
 	await expect(card.getByTestId('save-unbooked')).toHaveAccessibleDescription(/Saved without booking, the remarks stay on the lead and are not sent\./);
 	// Saved without a booking when the rep says so.
 	await card.getByTestId('save-unbooked').click();
+	await expect(card.getByTestId('unbooked-ask')).toContainText('Save without booking? No invite or reminders go to the client.');
+	await card.getByTestId('unbooked-save').click();
 	await expect(card).toHaveCount(0);
 	expect((await lead(page, p.id)).status).toBe('MS');
 });

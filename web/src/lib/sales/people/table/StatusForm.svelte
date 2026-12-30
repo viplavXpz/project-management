@@ -5,14 +5,18 @@
 	 * (`status-picker.ts`: `buildStatusBody`), so a cell and a bulk edit refuse exactly what the
 	 * page refuses. Shared by the Status cell (in a dialog) and the bulk bar (in its panel).
 	 */
-	import { timeOptions } from '$lib/admin/hours';
+	import { meetingTimeOptions, timeOptions, typedMeetingTime } from '$lib/admin/hours';
+	import { api } from '$lib/api/client';
+	import type { MeetingList } from '$lib/sales/google/types';
+	import LeaveMeeting from '../LeaveMeeting.svelte';
+	import OddHourAsk from '../OddHourAsk.svelte';
+	import { comingBooking, leavesMeeting, oddMeetingAsk, type OddMeeting } from '../meeting-guards';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { EMPTY_INPUT, MISSING_TEXT, bookedLine, buildStatusBody, followUpChips, meetingPrefill, saveCheck, type StatusInput } from '../status-picker';
-	import { meetingBookedPick } from '../outcome';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import KeepNextAction from '../KeepNextAction.svelte';
 	import { nextActionLine, withKeep } from '../next-action-line';
@@ -24,9 +28,8 @@
 		/** In a dialog (the Status cell): the dialog's action row, stuck to the phone sheet's foot. */
 		inDialog?: boolean;
 		/** One lead (the cell): its next action is offered to keep or remove (CRM feedback, 14 Dec).
-		 *  With its booked meeting (`meeting_id`), a status that is not a meeting is refused until
-		 *  the meeting is cancelled on the meeting line (round 7, 1.6). */
-		person?: (NextFields & { meeting_id?: string | null; meeting_at?: string | null; lane?: string; time_zone?: string | null }) | null;
+		 *  Leaving the meeting status with a booked meeting ahead asks Keep or Cancel. */
+		person?: (NextFields & { id?: string; meeting_id?: string | null; meeting_at?: string | null; lane?: string; time_zone?: string | null }) | null;
 		/** The studio's "Waiting for" list. */
 		waitingOptions?: string[];
 		def: StatusDef;
@@ -35,7 +38,8 @@
 		lostReasons?: string[];
 		today: string;
 		submitLabel?: string;
-		onsubmit: (body: SetStatusBody) => void;
+		/** `cancel_meeting_id`: the meeting to cancel once the status is saved. */
+		onsubmit: (body: SetStatusBody & { cancel_meeting_id?: string }) => void;
 		oncancel: () => void;
 	} = $props();
 	const uid = $props.id();
@@ -46,10 +50,38 @@
 	const bookedAt = $derived(person?.meeting_id && person.meeting_at ? person.meeting_at : null);
 	let missing = $state('');
 	const chips = $derived(followUpChips(today));
-	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
-	/** A meeting booked on the calendar keeps the lead at a meeting status: the client's
-	 *  invitation would stay live (round 7, 1.6). Save stays off, with the reason. */
-	const booked = $derived(person ? meetingBookedPick(person.meeting_id, person.meeting_at, def, repZone.zone) : null);
+	const times = $derived(timeOptions([input.followUpTime].filter(Boolean)));
+	const meetingTimes = $derived(meetingTimeOptions([input.meetingTime].filter(Boolean)));
+
+	// A table row doesn't say whether its meeting is booked: the lead's meetings do. Save waits.
+	let booking = $state<{ id: string; at: string } | null>(null);
+	let checking = $state(false);
+	let meetingChoice = $state<'' | 'keep' | 'cancel'>('');
+	onMount(() => {
+		if (!person?.id || !leavesMeeting(person, def)) return;
+		checking = true;
+		void api(fetch, `/api/sales/meetings?person_id=${person.id}`)
+			.then((r) => (r.ok ? (r.json() as Promise<MeetingList>) : null))
+			.then((list) => (booking = comingBooking(list?.meetings ?? [], new Date())))
+			.catch(() => {})
+			.finally(() => (checking = false));
+	});
+
+	/** The odd-hour question on a meeting time: the instant asked about, and the one kept. */
+	let askedAt = $state('');
+	let keptAt = $state('');
+	const oddNow = $derived(def.lane === 'meeting' && !bookedAt ? oddMeetingAsk(input.meetingDay, input.meetingTime, person?.time_zone, repZone.zone, new Date()) : null);
+	const oddShown = $derived(oddNow && oddNow.at === askedAt ? oddNow : null);
+	function useLater(ask: OddMeeting) {
+		if (!ask.use) return;
+		input.meetingTime = ask.use.time;
+		keptAt = ask.use.at;
+		void save();
+	}
+	function keepTime(ask: OddMeeting) {
+		keptAt = ask.at;
+		void save();
+	}
 
 	/** What saving does to the lead's next action: kept or cleared (the owner, 29 Dec). */
 	const line = $derived(
@@ -72,22 +104,34 @@
 		}
 	}
 
-	async function submit(e: Event) {
+	function submit(e: Event) {
 		e.preventDefault();
-		if (booked) return;
+		void save();
+	}
+	async function save() {
+		if (checking) return;
+		if (booking && !meetingChoice) {
+			missing = 'Keep or cancel the meeting.';
+			return;
+		}
 		const built = buildStatusBody(def, input, from, repZone.zone);
 		if (!built.ok) {
 			missing = MISSING_TEXT[built.error];
 			return;
 		}
-		// A past meeting time is refused; an odd hour is asked about once (round 7, 1.3).
+		missing = '';
+		// An odd meeting hour is asked about in place; a past time is refused (round 7, 1.3).
+		if (oddNow && (keptAt !== oddNow.at || !oddNow.keep)) {
+			askedAt = oddNow.at;
+			return;
+		}
 		const check = saveCheck(def, $state.snapshot(input), repZone.zone, new Date(), person?.time_zone, !!bookedAt);
 		if (check.refuse) {
 			missing = check.refuse;
 			return;
 		}
-		if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
-		onsubmit(withKeep(built.body, line));
+		if (check.ask && def.lane !== 'meeting' && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
+		onsubmit({ ...withKeep(built.body, line), ...(booking && meetingChoice === 'cancel' ? { cancel_meeting_id: booking.id } : {}) });
 	}
 </script>
 
@@ -113,7 +157,7 @@
 					<span class="booked" data-testid="status-form-booked-line">{bookedLine(bookedAt, repZone.zone)}</span>
 				{:else}
 					<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
-					<div class="time"><Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} /></div>
+					<div class="time"><Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={meetingTimes} typed={typedMeetingTime} /></div>
 				{/if}
 				<input class="input" placeholder="Meeting notes" aria-label="Meeting notes (studio only)" aria-describedby="{uid}-remarks" bind:value={input.meetingRemarks} />
 			</div>
@@ -122,11 +166,13 @@
 			<p class="hint" id="{uid}-remarks" data-testid="remarks-hint">Meeting notes (studio only): not sent to the client.</p>
 		</div>
 	{/if}
-	{#if booked}<p class="missing" role="alert" id="{uid}-booked" data-testid="status-form-booked">{booked}</p>{:else if missing}<p class="missing" role="alert">{missing}</p>{/if}
-	{#if line && !booked}<KeepNextAction {line} bind:keep={input.keepNext} />{/if}
+	{#if booking}<LeaveMeeting at={booking.at} zone={repZone.zone} bind:choice={meetingChoice} />{/if}
+	{#if oddShown}<OddHourAsk ask={oddShown} onuse={() => useLater(oddShown)} onkeep={() => keepTime(oddShown)} />{/if}
+	{#if missing}<p class="missing" role="alert">{missing}</p>{/if}
+	{#if line}<KeepNextAction {line} bind:keep={input.keepNext} />{/if}
 	<div class={inDialog ? 'ui-dialog__actions' : 'actions'}>
 		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
-		<button type="submit" class="btn" aria-disabled={booked ? 'true' : undefined} aria-describedby={booked ? `${uid}-booked` : undefined} data-testid="status-form-save">{submitLabel}</button>
+		<button type="submit" class="btn" aria-disabled={checking ? 'true' : undefined} data-testid="status-form-save">{submitLabel}</button>
 	</div>
 </form>
 

@@ -11,6 +11,7 @@
 	import type { SetStatusBody, StatusDef } from '../types';
 	import { type PersonRow, type StatusValue, pickableStatuses, statusNeedsMore } from './columns';
 	import StatusForm from './StatusForm.svelte';
+	import { leavesMeeting } from '../meeting-guards';
 
 	let { row, statuses, lostReasons = [], today, editor }: {
 		row: PersonRow;
@@ -22,21 +23,24 @@
 	} = $props();
 
 	const label = $derived(statuses.find((s) => s.code === row.status)?.label ?? row.status_label ?? row.status);
+	// Today's rows may not carry the lane: the status's own.
+	const lane = $derived(statuses.find((s) => s.code === row.status)?.lane ?? row.lane);
 	let asking = $state<StatusDef | null>(null);
 	let open = $state(true);
 
 	function pick(code: string, move: 'down' | 'up' | 'left' | 'right' | 'stay') {
 		const def = statuses.find((s) => s.code === code);
 		if (!def) return editor?.cancel();
-		// With a next action the form opens too: it says whether saving keeps or clears it.
-		if (statusNeedsMore(def, row.status) || row.follow_up_on) {
+		// With a next action the form opens too: it says whether saving keeps or clears it. So does
+		// leaving a meeting status: it may have an invitation out (the form looks).
+		if (statusNeedsMore(def, row.status) || row.follow_up_on || leavesMeeting({ lane }, def)) {
 			asking = def;
 			open = true;
 			return;
 		}
 		editor?.save({ code } satisfies StatusValue, move === 'up' || move === 'left' ? 'stay' : move);
 	}
-	function answered(body: SetStatusBody) {
+	function answered(body: SetStatusBody & { cancel_meeting_id?: string }) {
 		asking = null;
 		editor?.save(body satisfies StatusValue, 'stay');
 	}
@@ -55,6 +59,6 @@
 			if (!o) editor.cancel();
 		}}
 	>
-		<StatusForm def={asking} from={row.status} {lostReasons} {today} person={row} inDialog onsubmit={answered} oncancel={() => editor.cancel()} />
+		<StatusForm def={asking} from={row.status} {lostReasons} {today} person={{ ...row, lane }} inDialog onsubmit={answered} oncancel={() => editor.cancel()} />
 	</Dialog>
 {/if}

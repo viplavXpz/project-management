@@ -20,6 +20,9 @@
 	 * - It fits a 1366 x 768 window (screen review 07, ruling 3): the statuses are a 3 x 2 grid, the
 	 *   date step opens inside the panel, the middle scrolls if it must and Save and next stays
 	 *   pinned at the foot.
+	 * - Leaving Meeting scheduled with a booked meeting ahead asks Keep or Cancel (no default). A
+	 *   meeting time saved without booking is asked about at an odd hour, and "Save without booking"
+	 *   asks once that no invite goes.
 	 * - If the status was removed meanwhile the server refuses; the sentence shows and what was
 	 *   typed stays (review focus 2).
 	 * - Mail brochure and Meeting scheduled need the client's email (23 Dec): on a lead with none (or
@@ -31,7 +34,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
-	import { timeOptions } from '$lib/admin/hours';
+	import { meetingTimeOptions, timeOptions, typedMeetingTime } from '$lib/admin/hours';
 	import { api, sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
@@ -80,6 +83,10 @@
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import KeepNextAction from './KeepNextAction.svelte';
+	import LeaveMeeting from './LeaveMeeting.svelte';
+	import OddHourAsk from './OddHourAsk.svelte';
+	import { cancelMeeting } from './meeting-cancel';
+	import { needsCancelChoice, oddMeetingAsk, type OddMeeting } from './meeting-guards';
 	import { nextActionLine, withKeep, type BeforeNext } from './next-action-line';
 	import NextActionFields from './NextActionFields.svelte';
 	import { ACTION_LABEL, waitingWords } from './next-action';
@@ -378,13 +385,41 @@
 	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? (email.send ? { ...built.body, email: email.send } : built.body) : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
-	const ready = $derived(!undecided && email.ok && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
+	/** Leaving the meeting status with a booked meeting ahead: Keep or Cancel is said first. */
+	const leaving = $derived(form === 'connected' && chosen !== null && needsCancelChoice(person, chosen, new Date()));
+	let meetingChoice = $state<'' | 'keep' | 'cancel'>('');
+	/** The odd-hour question on a meeting time saved without booking: the instant asked about, and
+	 *  the one the rep said to keep. */
+	let askedAt = $state('');
+	let keptAt = $state('');
+	/** "Save without booking" was pressed and waits for a yes. */
+	let unbookedAsk = $state(false);
+	const oddNow = $derived(
+		form === 'connected' && chosen?.lane === 'meeting' && !bookedAt && !person.meeting_id
+			? oddMeetingAsk(input.meetingDay, input.meetingTime, person.zone, repZone.zone, new Date())
+			: null
+	);
+	const oddShown = $derived(oddNow && oddNow.at === askedAt ? oddNow : null);
+	// Ids and codes, not the objects: a live reload of the lead must not clear the answer.
+	const chosenCode = $derived(chosen?.code);
+	$effect(() => {
+		void chosenCode;
+		void personId;
+		untrack(() => {
+			meetingChoice = '';
+			askedAt = '';
+			keptAt = '';
+			unbookedAsk = false;
+		});
+	});
+	const choiceMissing = $derived(leaving && !meetingChoice);
+	const ready = $derived(!undecided && email.ok && !choiceMissing && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
 	// The words beside a greyed Save and next. Not drawn while the same sentence is the error under
 	// the form (pressing the greyed button says it there), so it is never twice on the page.
 	const why = $derived(
 		undecided && !saving
 			? 'Say how the call went first.'
-			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : null })
+			: saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : !email.ok ? email.why : choiceMissing ? 'Keep or cancel the meeting.' : null })
 	);
 	// One main action (round 3, ui #5: Save and Book meeting were two strong buttons, and on a phone
 	// Book meeting was cut by the foot): with a meeting status ready, no meeting booked yet and the
@@ -475,14 +510,14 @@
 
 	function pick(def: StatusDef) {
 		// Booked from this form, or booked already on the meeting line: only a meeting status keeps
-		// the lead and the calendar in step (the keys 1 to 6 come here too). Round 7, 1.6: another
-		// status left the client's invitation live; the meeting is cancelled there first.
-		const refused = bookedPick(bookedAt, def) ?? meetingBookedPick(person.meeting_id, person.meeting_at, def, zone);
+		// the lead and the calendar in step (the keys 1 to 6 come here too). A meeting booked before
+		// is asked about instead (Keep or Cancel); onboarding has no such question, so it is refused.
+		const choice = statusChoice(def.code, person.company_id);
+		const refused = bookedPick(bookedAt, def) ?? (choice !== 'status' ? meetingBookedPick(person.meeting_id, person.meeting_at, def, zone) : null);
 		if (refused) {
 			error = refused;
 			return;
 		}
-		const choice = statusChoice(def.code, person.company_id);
 		if (choice !== 'status') {
 			chosen = null;
 			error = choice === 'no_company' ? ONBOARD_TEXT.no_company : '';
@@ -586,6 +621,7 @@
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
 			else if (!email.ok) toEmailBox();
+			else if (choiceMissing) error = 'Keep or cancel the meeting.';
 			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
 			return;
 		}
@@ -601,15 +637,22 @@
 		// A meeting time already past is refused; an odd hour, or a next action outside working
 		// hours, is asked about once (round 7, 1.3).
 		if (form === 'connected' && chosen && !laterNow) {
+			// A meeting time saved without booking, at an odd hour: asked in place (the buttons go on).
+			if (oddNow && (keptAt !== oddNow.at || !oddNow.keep)) {
+				askedAt = oddNow.at;
+				return;
+			}
 			const check = saveCheck(chosen, $state.snapshot(input), zone, new Date(), person.zone, !!bookedAt || !!person.meeting_id);
 			if (check.refuse) {
 				error = check.refuse;
 				return;
 			}
-			if (check.ask && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
+			if (check.ask && !(chosen.lane === 'meeting' && !bookedAt && !person.meeting_id) && !(await confirmAction({ title: 'Check the time', body: check.ask, confirmLabel: 'Save anyway', cancelLabel: 'Change' }))) return;
 			if (person.id !== id) return;
 		}
 		saving = true;
+		// Read before the save reloads the lead.
+		const toCancel = leaving && meetingChoice === 'cancel' ? person.meeting_id : null;
 		if (editing) {
 			// Change your latest outcome in place (the server puts the lead back, then applies this).
 			const body: Record<string, unknown> = {};
@@ -622,6 +665,7 @@
 				done: 'Outcome changed',
 				messages: { ...PEOPLE_MESSAGES, cannot_edit: 'This can no longer be changed: something happened on this lead since.' }
 			});
+			if (r.status === 'ok' && toCancel) await cancelMeeting(mutator, toCancel);
 			saving = false;
 			if (r.status === 'ok') {
 				onclose?.();
@@ -680,6 +724,10 @@
 			ok = r === null || r.status === 'ok';
 			if (r?.status === 'error') failed(r.code ?? '', r.message);
 		}
+		if (ok && toCancel) {
+			justSaved = true;
+			await cancelMeeting(mutator, toCancel);
+		}
 		// Outside the calling queue the page stays (the button says "Save", review 8.6).
 		if (!queueNext) to = null;
 		else if (ok && !after) to = await queueNext(id);
@@ -710,6 +758,18 @@
 			chosen = null;
 			void loadStatuses(fetch, true).then((s) => (defs = s.statuses)).catch(() => {});
 		}
+	}
+
+	/** "Use 2:00 PM" or "Keep 2:00 AM": the rep's answer, and the save goes on. */
+	function useLater(ask: OddMeeting) {
+		if (!ask.use) return;
+		input.meetingTime = ask.use.time;
+		keptAt = ask.use.at;
+		void save(undefined, true);
+	}
+	function keepTime(ask: OddMeeting) {
+		keptAt = ask.at;
+		void save(undefined, true);
 	}
 
 	/** Save, then call again. Outside the lead's calling hours it asks first; "Not now" saves
@@ -797,7 +857,8 @@
 	}
 
 	const showBrochure = $derived(!!onemailbrochure && (brochure.ready || !!brochure.href));
-	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
+	const times = $derived(timeOptions([input.followUpTime].filter(Boolean)));
+	const meetingTimes = $derived(meetingTimeOptions([input.meetingTime].filter(Boolean)));
 
 	/** In a phone's sheet the foot sticks to the sheet's bottom: a field or button scrolled to stops
 	 *  above it (the sheet's scroll padding is the foot's height), never under it. */
@@ -992,7 +1053,7 @@
 								{:else}
 									<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
 									<div class="time">
-										<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
+										<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={meetingTimes} typed={typedMeetingTime} testid="meeting-time" />
 									</div>
 								{/if}
 								<!-- Mounted while the meeting status is chosen, so its "Meeting booked" window stays
@@ -1009,6 +1070,10 @@
 								</label>
 								{/if}
 				</div>
+			{/if}
+
+			{#if leaving && person.meeting_at}
+				<LeaveMeeting at={person.meeting_at} {zone} bind:choice={meetingChoice} />
 			{/if}
 
 			{#if editing?.kind !== 'status'}
@@ -1047,10 +1112,20 @@
 	<div class="foot" use:footRoom>
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{:else if bookFirst}<span class="reason" id="book-first" data-testid="book-first">The invitation goes from the booking window; the outcome saves once it is booked.{#if input.meetingRemarks.trim()} Saved without booking, the remarks stay on the lead and are not sent.{/if}</span>{/if}
 		{#if nextLine}<KeepNextAction line={nextLine} bind:keep={input.keepNext} />{/if}
+		{#if unbookedAsk && bookFirst}
+			<div class="unbooked" role="alert" data-testid="unbooked-ask">
+				<p>Save without booking? No invite or reminders go to the client.</p>
+				<div class="actions">
+					<button type="button" class="btn quiet" onclick={() => ((unbookedAsk = false), void save(undefined, true))} data-testid="unbooked-save">Save without booking</button>
+					<button type="button" class="btn" onclick={() => ((unbookedAsk = false), void save())} data-testid="unbooked-book">Book meeting</button>
+				</div>
+			</div>
+		{/if}
+		{#if oddShown}<OddHourAsk ask={oddShown} onuse={() => useLater(oddShown)} onkeep={() => keepTime(oddShown)} />{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : bookFirst ? 'book-first' : undefined} onclick={() => save()} title="{saveText} (Ctrl+Enter)" data-testid="wrapup-save">{saveText} <kbd>Ctrl+Enter</kbd></button>
 			{#if bookFirst}
-				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => save(undefined, true)} data-testid="save-unbooked">Save without booking</button>
+				<button type="button" class="btn text small" aria-describedby="book-first" onclick={() => (unbookedAsk = true)} data-testid="save-unbooked">Save without booking</button>
 			{/if}
 			{#if pending?.source === 'phone'}
 				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
@@ -1168,6 +1243,15 @@
 		border-top: 1px solid var(--border);
 		background: var(--surface-1);
 		border-radius: 0 0 var(--radius-card) var(--radius-card);
+	}
+	.unbooked {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.unbooked p {
+		margin: 0;
+		color: var(--text-strong);
+		font-weight: 600;
 	}
 	.line,
 	.ask {
