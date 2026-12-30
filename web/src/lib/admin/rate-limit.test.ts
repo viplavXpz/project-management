@@ -48,7 +48,9 @@ describe('wrong sign-in codes (gate P-2, P-6)', () => {
 		expect(await errorText(res)).toBe(TOO_MANY_CODES_TEXT);
 		expect(TOO_MANY_CODES_TEXT).toMatch(/for the next day/);
 		expect(TOO_MANY_CODES_TEXT).toMatch(/try again tomorrow/i);
-		expect(TOO_MANY_CODES_TEXT).toMatch(/other email or WhatsApp number/);
+		expect(TOO_MANY_CODES_TEXT).toMatch(/a device you have used before/);
+		// Codes go by email only (30 Dec 2026): no other number to try.
+		expect(TOO_MANY_CODES_TEXT).not.toMatch(/WhatsApp/);
 		expect(TOO_MANY_CODES_TEXT).toMatch(/ask the studio to clear it/);
 	});
 });

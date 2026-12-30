@@ -5,6 +5,7 @@
 	 * server lists an invited colleague only once they signed in (a hidden invitation must look
 	 * like a real one), and without the line people invite twice.
 	 */
+	import { INVITE_EMAIL_LABEL, INVITE_PHONE_HINT, INVITE_PHONE_LABEL, checkInviteContact } from '$lib/invite/contact';
 	import { firstName } from '$lib/project/contact';
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
@@ -39,12 +40,15 @@
 	let adding = $state(false);
 	let name = $state('');
 	let contact = $state('');
+	let phone = $state('');
 	let decides = $state(false);
 	let nameError = $state('');
 	let contactError = $state('');
+	let phoneError = $state('');
 	let message = $state('');
 	let nameInput: HTMLInputElement | undefined = $state();
 	let contactInput: HTMLInputElement | undefined = $state();
+	let phoneInput: HTMLInputElement | undefined = $state();
 	let opener: HTMLButtonElement | undefined = $state();
 
 	// Cleared with the other kept texts when the person signs out (draft-store).
@@ -85,7 +89,7 @@
 	}
 	async function close() {
 		adding = false;
-		nameError = contactError = message = '';
+		nameError = contactError = phoneError = message = '';
 		await tick();
 		opener?.focus();
 	}
@@ -95,20 +99,19 @@
 		if (m.busy) return;
 		message = '';
 		const who = name.trim();
-		const value = contact.trim();
-		const byEmail = value.includes('@');
+		const checked = checkInviteContact(contact, phone);
 		nameError = who ? '' : "Enter your colleague's name.";
-		contactError = (byEmail ? /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(value) : value.replace(/\D/g, '').length >= 7)
-			? ''
-			: 'Enter an email address, or a WhatsApp number with the country code.';
+		contactError = checked.emailError;
+		phoneError = checked.phoneError;
 		if (nameError) return nameInput?.focus();
 		if (contactError) return contactInput?.focus();
+		if (phoneError) return phoneInput?.focus();
 		const role = (decides ? deciding : plain) ?? deciding;
 		const r = await m.run(
 			() =>
 				sendJson(fetch, 'POST', `/api/projects/${data.id}/invitations`, {
 					display_name: who,
-					...(byEmail ? { email: value } : { phone: value }),
+					...checked.contact,
 					role_id: role?.id
 				}),
 			{ fallback: () => opener }
@@ -119,7 +122,7 @@
 		}
 		sent = [...sent, who];
 		keepDraft(data.userId, key, JSON.stringify(sent));
-		name = contact = '';
+		name = contact = phone = '';
 		decides = false;
 		await close();
 	}
@@ -163,14 +166,26 @@
 				<Field label="Name" error={nameError}>
 					{#snippet children(a)}<input class="input" maxlength="200" autocomplete="off" bind:this={nameInput} bind:value={name} {...a.input} />{/snippet}
 				</Field>
-				<Field label="Email or WhatsApp number" error={contactError}>
+				<Field label={INVITE_EMAIL_LABEL} error={contactError}>
 					{#snippet children(a)}<input
 							class="input"
+							inputmode="email"
 							autocomplete="off"
 							autocapitalize="off"
 							spellcheck="false"
 							bind:this={contactInput}
 							bind:value={contact}
+							{...a.input}
+						/>{/snippet}
+				</Field>
+				<Field label={INVITE_PHONE_LABEL} optional hint={INVITE_PHONE_HINT} error={phoneError}>
+					{#snippet children(a)}<input
+							class="input"
+							inputmode="tel"
+							autocomplete="off"
+							spellcheck="false"
+							bind:this={phoneInput}
+							bind:value={phone}
 							{...a.input}
 						/>{/snippet}
 				</Field>

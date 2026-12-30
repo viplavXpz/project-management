@@ -46,6 +46,9 @@ struct SignInOptions {
     google: bool,
     /// The Workspace domains whose members sign in with Google (lower case).
     team_domains: Vec<String>,
+    /// Sign-in codes may go by WhatsApp too. `false`: by email only, so the page asks for an
+    /// email address.
+    whatsapp: bool,
 }
 
 /// The comma-separated `GOOGLE_WORKSPACE_DOMAIN` setting as a list: trimmed, lower case,
@@ -68,6 +71,7 @@ async fn sign_in_options(State(state): State<AppState>) -> Response {
     let mut res = axum::Json(SignInOptions {
         google: state.config.google_configured(),
         team_domains: team_domains(&state.config.google_workspace_domain),
+        whatsapp: state.config.whatsapp_sign_in(),
     })
     .into_response();
     res.headers_mut()

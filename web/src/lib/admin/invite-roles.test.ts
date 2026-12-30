@@ -84,7 +84,7 @@ describe('sales roles in the invite dialog', () => {
 
 	it('a sales role is sent to the sales invitation, with the email only', () => {
 		expect(
-			inviteRequest({ name: 'Rhea', identifier: 'rhea@xperie.nz', roleId: 's1', sales: true, freelancer: false, endsOn: '' })
+			inviteRequest({ name: 'Rhea', email: 'rhea@xperie.nz', phone: '+91 98765 43210', roleId: 's1', sales: true, freelancer: false, endsOn: '' })
 		).toEqual({
 			path: '/api/admin/invitations/sales',
 			body: { display_name: 'Rhea', email: 'rhea@xperie.nz', role_id: 's1' }
@@ -93,13 +93,13 @@ describe('sales roles in the invite dialog', () => {
 
 	it('a studio role is sent to the studio invitation as before', () => {
 		expect(
-			inviteRequest({ name: 'Fay', identifier: 'fay@gmail.com', roleId: 'f', sales: false, freelancer: true, endsOn: '2027-03-31' })
+			inviteRequest({ name: 'Fay', email: 'fay@gmail.com', phone: ' ', roleId: 'f', sales: false, freelancer: true, endsOn: '2027-03-31' })
 		).toEqual({
 			path: '/api/admin/invitations/studio',
 			body: { display_name: 'Fay', email: 'fay@gmail.com', role_id: 'f', is_freelancer: true, access_ends_on: '2027-03-31' }
 		});
 		expect(
-			inviteRequest({ name: 'Ann', identifier: '+91 98765 43210', roleId: 'r', sales: false, freelancer: true, endsOn: '' }).body
-		).toEqual({ display_name: 'Ann', phone: '+91 98765 43210', role_id: 'r', is_freelancer: true });
+			inviteRequest({ name: 'Ann', email: 'ann@gmail.com', phone: '+91 98765 43210', roleId: 'r', sales: false, freelancer: true, endsOn: '' }).body
+		).toEqual({ display_name: 'Ann', email: 'ann@gmail.com', phone: '+91 98765 43210', role_id: 'r', is_freelancer: true });
 	});
 });

@@ -37,6 +37,11 @@
 //!   nothing and answers exactly like a real invitation.
 //! - Project invitations refuse an address of the studio's Workspace domains
 //!   (`422 workspace_address`): staff sign in with Google and are invited on the studio route.
+//! - Every invitation is by email (30 Dec 2026: sign-in codes go by email only). A phone given
+//!   beside it is optional: the email always goes, and when WhatsApp is set up a WhatsApp copy
+//!   (`WHATSAPP_INVITE_TEMPLATE`, inviter and link) goes to the invitee's phone too. Each send has
+//!   its own delivery record; a failed copy never stops the invitation or the email. Invitations
+//!   made by phone alone before keep going by WhatsApp when resent.
 
 use axum::{
     Json, Router,
@@ -85,7 +90,9 @@ pub fn router() -> Router<AppState> {
 #[serde(deny_unknown_fields)]
 struct StudioBody {
     display_name: String,
-    email: Option<String>,
+    /// What they sign in with: staff, a Workspace address; a freelancer, any email.
+    email: String,
+    /// Optional: the invitation also goes there as a WhatsApp message.
     phone: Option<String>,
     role_id: RoleId,
     is_freelancer: bool,
@@ -123,7 +130,9 @@ struct SalesInviteRoles {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProjectBody {
     pub(crate) display_name: String,
-    pub(crate) email: Option<String>,
+    /// What they sign in with.
+    pub(crate) email: String,
+    /// Optional: the invitation also goes there as a WhatsApp message.
     pub(crate) phone: Option<String>,
     pub(crate) role_id: RoleId,
 }
@@ -154,20 +163,29 @@ pub(super) fn display_name(raw: &str) -> Result<String, ApiError> {
     domain::text::clean_display_name(raw).ok_or_else(|| unprocessable("invalid_display_name"))
 }
 
-/// Exactly one of email / phone, normalised.
-fn identifier(email: Option<&str>, phone: Option<&str>) -> Result<Identifier, ApiError> {
+/// The email an invitation is for, normalised (`422 invalid_identifier` when it is not one).
+pub(crate) fn invite_email(raw: &str) -> Result<Identifier, ApiError> {
     let invalid = || unprocessable("invalid_identifier");
-    let (raw, want_email) = match (email, phone) {
-        (Some(e), None) => (e, true),
-        (None, Some(p)) => (p, false),
-        _ => return Err(invalid()),
-    };
     if raw.contains('\0') {
         return Err(invalid());
     }
-    let parsed = normalise_identifier(raw, DEFAULT_PHONE_REGION).map_err(|_| invalid())?;
-    match (&parsed, want_email) {
-        (Identifier::Email(_), true) | (Identifier::Phone(_), false) => Ok(parsed),
+    match normalise_identifier(raw, DEFAULT_PHONE_REGION) {
+        Ok(email @ Identifier::Email(_)) => Ok(email),
+        _ => Err(invalid()),
+    }
+}
+
+/// The optional phone beside it, in E.164 (`422 invalid_phone`); blank is none.
+pub(crate) fn invite_phone(raw: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(raw) = raw.map(str::trim).filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    let invalid = || unprocessable("invalid_phone");
+    if raw.contains('\0') {
+        return Err(invalid());
+    }
+    match normalise_identifier(raw, DEFAULT_PHONE_REGION) {
+        Ok(Identifier::Phone(p)) => Ok(Some(p)),
         _ => Err(invalid()),
     }
 }
@@ -267,36 +285,58 @@ fn invitation_whatsapp(
 }
 
 /// Send the invitation off the request path, with a delivery record (shown to staff as
-/// "Delivery failed" when the last one failed) and bounded retries (`crate::delivery`).
+/// "Delivery failed" when the last email failed) and bounded retries (`crate::delivery`).
 /// Failures are logged and recorded without the recipient.
+///
+/// An invitation by email goes by email, and as a WhatsApp copy to the invitee's phone when
+/// there is one and WhatsApp is set up: the same WhatsApp message as an invitation by phone
+/// (`invitation_whatsapp`), sent and recorded on its own, so a failed copy changes nothing for the
+/// email. An older invitation by phone alone goes by WhatsApp only, as before.
 pub(super) fn deliver(
     state: &AppState,
     invitation: InvitationId,
     d: Delivery,
     invite: Option<Invite>,
 ) {
+    let purpose = db::deliveries::Purpose::Invitation(invitation);
+    if !d.is_email() {
+        let to = d.identifier.clone();
+        return send_whatsapp(state, purpose, to, &d, invite.as_ref());
+    }
     let email = state.email.clone();
-    let whatsapp = state.whatsapp.clone();
-    let message = d
-        .is_email()
-        .then(|| invitation_email(state, &d, invite.as_ref()));
-    let (template, params, suffix) = invitation_whatsapp(state, &d, invite.as_ref());
-    let language = state.config.whatsapp_invite_template_language.clone();
-    let channel = if message.is_some() {
-        "email"
-    } else {
-        "whatsapp"
-    };
-    let to = d.identifier;
+    let message = invitation_email(state, &d, invite.as_ref());
     let send = move || {
-        let (email, whatsapp, message) = (email.clone(), whatsapp.clone(), message.clone());
+        let (email, message) = (email.clone(), message.clone());
+        async move { email.send(message).await }
+    };
+    let plan = crate::delivery::Plan::for_channel(&state.config, "email");
+    crate::delivery::spawn(state.db.clone(), purpose, plan, send);
+    if let Some(to) = d.phone.clone()
+        && state.config.whatsapp_invites()
+    {
+        send_whatsapp(state, purpose, to, &d, invite.as_ref());
+    }
+}
+
+/// The invitation's WhatsApp message to `to`, with its own delivery record.
+fn send_whatsapp(
+    state: &AppState,
+    purpose: db::deliveries::Purpose,
+    to: String,
+    d: &Delivery,
+    invite: Option<&Invite>,
+) {
+    let whatsapp = state.whatsapp.clone();
+    let (template, params, suffix) = invitation_whatsapp(state, d, invite);
+    let language = state.config.whatsapp_invite_template_language.clone();
+    let send = move || {
+        let whatsapp = whatsapp.clone();
         let (to, template, params) = (to.clone(), template.clone(), params.clone());
         let (suffix, language) = (suffix.clone(), language.clone());
         async move {
-            match (message, suffix) {
-                (Some(m), _) => email.send(m).await,
-                (None, None) => whatsapp.send_template(&to, &template, params).await,
-                (None, suffix) => {
+            match suffix {
+                None => whatsapp.send_template(&to, &template, params).await,
+                suffix => {
                     let m = TemplateMessage {
                         to_e164: to,
                         template,
@@ -309,8 +349,7 @@ pub(super) fn deliver(
             }
         }
     };
-    let purpose = db::deliveries::Purpose::Invitation(invitation);
-    let plan = crate::delivery::Plan::for_channel(&state.config, channel);
+    let plan = crate::delivery::Plan::for_channel(&state.config, "whatsapp");
     crate::delivery::spawn(state.db.clone(), purpose, plan, send);
 }
 
@@ -479,7 +518,8 @@ async fn invite_studio(
     let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[body.access_ends_on])?;
     let name = display_name(&body.display_name)?;
-    let identifier = identifier(body.email.as_deref(), body.phone.as_deref())?;
+    let identifier = invite_email(&body.email)?;
+    let phone = invite_phone(body.phone.as_deref())?;
 
     if body.is_freelancer {
         let today = now.with_timezone(&studio_tz()).date_naive();
@@ -544,6 +584,7 @@ async fn invite_studio(
             &StudioInvite {
                 display_name: &name,
                 identifier: &identifier,
+                phone: phone.as_deref(),
                 role_id: body.role_id,
                 is_freelancer: body.is_freelancer,
                 access_ends_on: body.access_ends_on,
@@ -612,7 +653,7 @@ async fn invite_sales(
     let now = state.clock.now();
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let name = display_name(&body.display_name)?;
-    let identifier = identifier(Some(body.email.as_str()), None)?;
+    let identifier = invite_email(&body.email)?;
     // Staff sign in only with Google: a Workspace address is required.
     match &identifier {
         Identifier::Email(e) if in_workspace_domain(e, &state.config.google_workspace_domain) => {}
@@ -711,7 +752,7 @@ async fn sales_roles(
 enum ProjectResult {
     Rejected(ApiError),
     /// The outcome, and what to send when the per-target delivery cap allows it.
-    Done(ProjectOutcome, Option<Invite>),
+    Done(Box<(ProjectOutcome, Option<Invite>)>),
 }
 
 /// The same body for every outcome and every inviter: no id of any kind (R21a).
@@ -779,15 +820,24 @@ async fn invite_to_project(
             if !invitations::reserve_request(conn, now).await? {
                 return Ok(Some(ProjectResult::Rejected(ApiError::RateLimited)));
             }
-            let Ok(Json(body)) = &body else {
-                return Ok(Some(ProjectResult::Rejected(ApiError::InvalidRequest)));
+            let body = match &body {
+                Ok(Json(body)) => body,
+                // Names the field at fault (an invitation without an email: `email`).
+                Err(e) => {
+                    let e = ApiError::from_serde_message(&e.body_text());
+                    return Ok(Some(ProjectResult::Rejected(e)));
+                }
             };
             let name = match display_name(&body.display_name) {
                 Ok(n) => n,
                 Err(e) => return Ok(Some(ProjectResult::Rejected(e))),
             };
-            let identifier = match identifier(body.email.as_deref(), body.phone.as_deref()) {
+            let identifier = match invite_email(&body.email) {
                 Ok(i) => i,
+                Err(e) => return Ok(Some(ProjectResult::Rejected(e))),
+            };
+            let phone = match invite_phone(body.phone.as_deref()) {
+                Ok(p) => p,
                 Err(e) => return Ok(Some(ProjectResult::Rejected(e))),
             };
             // Studio staff sign in with Google and never become a client of a project (S-8).
@@ -828,6 +878,7 @@ async fn invite_to_project(
                 &ProjectInvite {
                     display_name: &name,
                     identifier: &identifier,
+                    phone: phone.as_deref(),
                     role_id: body.role_id,
                 },
                 now,
@@ -841,26 +892,27 @@ async fn invite_to_project(
                 }
                 ProjectOutcome::Concealed(_) => None,
             };
-            Ok(Some(ProjectResult::Done(outcome, send)))
+            Ok(Some(ProjectResult::Done(Box::new((outcome, send)))))
         },
     )
     .await?;
 
-    match result {
+    let done = match result {
         ProjectResult::Rejected(e) => return Err(e),
+        ProjectResult::Done(done) => *done,
+    };
+    match done {
         // The studio is told plainly what happened (review S-8); a client-side inviter never is.
-        ProjectResult::Done(ProjectOutcome::Concealed(reason), _)
-            if principal.side == Side::Studio =>
-        {
+        (ProjectOutcome::Concealed(reason), _) if principal.side == Side::Studio => {
             if let Some(code) = studio_conflict(reason) {
                 return Err(ApiError::Conflict(code));
             }
         }
-        ProjectResult::Done(ProjectOutcome::Created(issued), Some(invite)) => {
+        (ProjectOutcome::Created(issued), Some(invite)) => {
             deliver(&state, issued.id, issued.delivery, Some(invite));
         }
         // Over the per-target delivery cap, or nothing was created: no message.
-        ProjectResult::Done(..) => {}
+        _ => {}
     }
     // For a client-side inviter: the same status, shape and expiry rule whatever happened
     // (created, attached to an existing colleague, concealed, over the delivery cap).

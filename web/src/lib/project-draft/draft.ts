@@ -29,7 +29,7 @@ export function startDraft(from: { name?: string | null } = {}): ProjectDraft {
 }
 
 const blank = (s: string | null | undefined) => !s || s.trim() === '';
-export const isBlankPerson = (p: DraftClientPerson) => blank(p.name) && blank(p.contact);
+export const isBlankPerson = (p: DraftClientPerson) => blank(p.name) && blank(p.contact) && blank(p.phone);
 
 /**
  * What is sent for a draft: the client rows left empty are not sent, and `clientRows[k]` is the
@@ -41,7 +41,12 @@ export function requestOf(d: ProjectDraft): { body: ProjectDraft; clientRows: nu
 	(d.client_people ?? []).forEach((p, i) => {
 		if (isBlankPerson(p)) return;
 		clientRows.push(i);
-		people.push({ name: p.name.trim(), contact: p.contact.trim(), ...(p.role_id ? { role_id: p.role_id } : {}) });
+		people.push({
+			name: p.name.trim(),
+			contact: p.contact.trim(),
+			...(p.phone?.trim() ? { phone: p.phone.trim() } : {}),
+			...(p.role_id ? { role_id: p.role_id } : {})
+		});
 	});
 	const body: ProjectDraft = { ...d, client_people: people };
 	const company = d.company;
@@ -428,7 +433,9 @@ export function issueText(i: DraftIssue, today?: string): string {
 		case 'invalid_display_name':
 			return "Enter the person's name.";
 		case 'invalid_identifier':
-			return 'Enter an email address, or a real WhatsApp number with the country code.';
+			return 'Enter a real email address, like name@company.com.';
+		case 'invalid_phone':
+			return 'Enter a real WhatsApp number with the country code, or leave it empty.';
 		case 'workspace_address':
 			return 'That is a studio address. Use their own.';
 		case 'unknown_role':

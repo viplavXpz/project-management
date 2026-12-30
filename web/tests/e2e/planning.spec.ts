@@ -58,7 +58,7 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	const person = page.getByTestId('client-person').first();
 	await person.getByLabel('Person 1 name', { exact: true }).fill('Maya Shah');
-	await person.getByLabel('Person 1 email or WhatsApp number').fill('maya@kestrel.com');
+	await person.getByLabel('Person 1 email').fill('maya@kestrel.com');
 	// Everything else is the studio's usual, shown and marked; the code is made by itself and never
 	// asked for. UX 2.1: "Plan template" and "Review rounds" on the studio side.
 	await expect(page.getByRole('group', { name: 'Plan template' }).getByRole('button', { name: '3D product video', pressed: true })).toBeVisible();
@@ -518,7 +518,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	await openPeople(page);
 	const invite = await openInvite(page);
 	await invite.getByLabel('Name').fill('Kim Client');
-	await invite.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
+	await invite.getByLabel('Email', { exact: true }).fill('kim@kestrel.example');
 	await pickOption(invite.getByLabel('Role', { exact: true }), 'Client lead');
 	await invite.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Invitation sent to Kim Client' })).toBeVisible();
@@ -593,7 +593,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 
 test('the sign-in form checks the address before claiming a code was sent', async ({ page }) => {
 	await open(page, '/sign-in');
-	await page.getByLabel('Email or WhatsApp number').fill('not an email');
+	await page.getByLabel('Email', { exact: true }).fill('not an email');
 	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page.getByRole('alert')).toContainText('Enter your email address');
 	await expect(page).toHaveURL(/\/sign-in(\?|$)/);

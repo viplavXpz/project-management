@@ -33,7 +33,7 @@ export function messageFor(t: Thing, origin: string, today: string, waiting: rea
 			const first = waiting.find((w) => w.project_id === t.project_id);
 			const who = t.invited?.length === 1 ? `Hi ${t.invited[0].name}. ` : '';
 			const what = first ? messageFor(first, origin, today) : `${project} is in our client portal: ${link}`;
-			return `${who}${what}\nSign in with the email address or number we invited. You get a code, no password.`;
+			return `${who}${what}\nSign in with the email address we invited. You get a code, no password.`;
 		}
 		default:
 			return `${project}: ${link}`;

@@ -607,7 +607,7 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
         ],
         "client_people": [
             { "name": "Mira Das", "contact": "mira@bluefin.example" },
-            { "name": "Tom Roy", "contact": "+91 98765 43210" }
+            { "name": "Tom Roy", "contact": "tom@bluefin.example", "phone": "+91 98765 43210" }
         ],
         "round_limit": 2,
         "round_mode": "milestone",
@@ -681,6 +681,16 @@ async fn create_writes_the_whole_draft_at_once(pool: PgPool) {
         )
         .await,
         2
+    );
+    // Tom's WhatsApp number is on his record, for the invitation's WhatsApp copy.
+    assert_eq!(
+        count(
+            &w,
+            "select count(*) from app.users \
+             where email = 'tom@bluefin.example' and phone = '+919876543210'"
+        )
+        .await,
+        1
     );
     assert!(w.h.email.sent().is_empty());
     // The same audit entries as today's routes, once.

@@ -70,14 +70,17 @@ test('a_freelancer_is_offered_only_roles_limited_to_assigned_projects', async ({
 	};
 	const before = await options();
 	expect(before).toContain('Admin');
-	// A phone number can only be a freelancer: the roles narrow and the end date is asked.
-	await dialog.getByLabel('Email or WhatsApp number').fill('+919876543210');
+	// An email off the company domain can only be a freelancer: once the server says so, the
+	// roles narrow and the end date is asked.
+	await dialog.getByLabel('Name').fill('Gus Gmail');
+	await dialog.getByLabel('Email', { exact: true }).fill(`gus-${Date.now()}@gmail.com`);
+	await dialog.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(dialog.getByLabel('Access ends on')).toBeVisible();
 	const after = await options();
 	expect(after).not.toContain('Admin');
 	expect(after).not.toContain('Lead Artist');
-	// The role the person had stays when it is still allowed.
-	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Artist');
+	// The role is now Freelancer.
+	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Freelancer');
 });
 
 test('a_role_with_no_permissions_asks_first', async ({ page }) => {

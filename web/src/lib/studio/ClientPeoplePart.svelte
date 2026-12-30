@@ -18,6 +18,7 @@
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
+	import { INVITE_EMAIL_LABEL, INVITE_PHONE_HINT, INVITE_PHONE_LABEL, checkInviteContact } from '$lib/invite/contact';
 	import { contactLine, contactWarning } from '$lib/project/contact';
 	import type { ContactView, PeopleStudio, ProjectPersonStudio } from '$lib/project/types';
 	import Dialog from '$lib/ui/Dialog.svelte';
@@ -67,9 +68,11 @@
 	let message = $state('');
 	let name = $state('');
 	let reach = $state('');
+	let phone = $state('');
 	let roleId = $state('');
 	let nameInput = $state<HTMLInputElement>();
 	let reachInput = $state<HTMLInputElement>();
+	let phoneInput = $state<HTMLInputElement>();
 	let inviting = $state(false);
 	/** "Client lead can confirm and approve; Client viewer can only look" from the roles as they are named. */
 	const roleHelp = $derived.by(() => {
@@ -85,11 +88,12 @@
 		if (!inviting) {
 			name = '';
 			reach = '';
+			phone = '';
 			message = '';
 		}
 	});
 	$effect(() => {
-		dirty = name.trim() !== '' || reach.trim() !== '';
+		dirty = name.trim() !== '' || reach.trim() !== '' || phone.trim() !== '';
 	});
 	$effect(() => {
 		// Default: a role that can confirm plans when offered, else the first role.
@@ -106,16 +110,15 @@
 		event.preventDefault();
 		if (mutator.busy) return;
 		message = '';
-		const value = reach.trim();
 		if (!name.trim()) {
 			message = "Enter the person's name.";
 			nameInput?.focus();
 			return;
 		}
-		const isEmail = value.includes('@');
-		if (isEmail ? !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(value) : value.replace(/\D/g, '').length < 7) {
-			message = 'Enter an email address, or a real WhatsApp number with the country code.';
-			reachInput?.focus();
+		const checked = checkInviteContact(reach, phone);
+		if (checked.emailError || checked.phoneError) {
+			message = checked.emailError || checked.phoneError;
+			(checked.emailError ? reachInput : phoneInput)?.focus();
 			return;
 		}
 		const who = name.trim();
@@ -123,7 +126,7 @@
 			() =>
 				sendJson(fetch, 'POST', `/api/projects/${projectId}/invitations`, {
 					display_name: who,
-					...(isEmail ? { email: value } : { phone: value }),
+					...checked.contact,
 					role_id: roleId
 				}),
 			{
@@ -131,6 +134,7 @@
 				onOk: () => {
 					name = '';
 					reach = '';
+					phone = '';
 					inviting = false;
 				}
 			}
@@ -290,8 +294,11 @@
 			<Field label="Name" width="full">
 				{#snippet children(a)}<input class="input" type="text" maxlength="200" autocomplete="off" bind:value={name} bind:this={nameInput} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Email or WhatsApp number" width="full">
-				{#snippet children(a)}<input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={reach} bind:this={reachInput} {...a.input} />{/snippet}
+			<Field label={INVITE_EMAIL_LABEL} width="full">
+				{#snippet children(a)}<input class="input" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={reach} bind:this={reachInput} {...a.input} />{/snippet}
+			</Field>
+			<Field label={INVITE_PHONE_LABEL} optional width="full" hint={INVITE_PHONE_HINT}>
+				{#snippet children(a)}<input class="input" type="text" inputmode="tel" autocomplete="off" spellcheck="false" bind:value={phone} bind:this={phoneInput} {...a.input} />{/snippet}
 			</Field>
 			<Field label="Role" width="full" hint={roleHelp}>
 				{#snippet children(a)}
@@ -299,7 +306,7 @@
 				{/snippet}
 			</Field>
 			<!-- Above the buttons, so the main one stays last and nothing runs under the sticky row (UI audit 23 Dec, no. 96). -->
-			<p class="dim invite-note">We will send them a sign-in link, by email or WhatsApp. It lasts 7 days.</p>
+			<p class="dim invite-note">We will email them a sign-in link. It lasts 7 days.</p>
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn quiet" onclick={() => (inviting = false)}>Cancel</button>

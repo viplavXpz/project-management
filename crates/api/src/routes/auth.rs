@@ -21,6 +21,10 @@
 //! - A successful code sign-in sets the known-device cookie (`auth::known_device`, 90 days),
 //!   which lets that browser skip the cross-browser throttles later (SEC-1/SEC-2 ruling).
 //! - Codes, bind tokens and session tokens are never logged.
+//! - WhatsApp codes need an approved authentication template (`WHATSAPP_OTP_TEMPLATE`). Without
+//!   one (30 Dec 2026: Meta would not allow it on the studio's account) a phone number gets the
+//!   same answer and a decoy challenge, and nothing is sent; the sign-in page then asks for an
+//!   email only (`GET /api/auth/sign-in-options`, `whatsapp`).
 
 use auth::known_device;
 use auth::otp::{
@@ -270,10 +274,14 @@ async fn plan_send(
         return Ok((id, None));
     }
     let mut plan = None;
+    // Without an approved WhatsApp sign-in template codes go by email only: a phone number is
+    // looked up all the same (the same work for everyone) and gets a decoy, never a code.
+    let channel_on = |c: Channel| c == Channel::Email || state.config.whatsapp_sign_in();
     if let Some(channel) = channel_ok
         && eligible(&state.db, studio, &identifier, now)
             .await?
             .is_some()
+        && channel_on(channel)
     {
         plan = Some(channel);
     }

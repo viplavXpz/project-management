@@ -1124,22 +1124,31 @@ impl Builder<'_> {
                 let Some((key, project)) = self.project_arg(c, args, false).await? else {
                     return Ok(None);
                 };
+                if args.get("email").is_none_or(Value::is_null) {
+                    return self.refuse(
+                        "an invitation needs the email address the person gave: they sign in with it",
+                    );
+                }
                 let Some(body) = body_of::<ProjectBody>(args, &["project_id"]) else {
                     return self.refuse(UNREADABLE);
                 };
-                let contact = match (body.email.as_deref(), body.phone.as_deref()) {
-                    (Some(e), None) => trimmed(e),
-                    (None, Some(ph)) => trimmed(ph),
-                    _ => None,
-                };
-                let Some(contact) = contact else {
+                let Some(email) = trimmed(&body.email) else {
                     return self.refuse(
-                        "an invitation needs the email address or the phone number the person gave, one of them",
+                        "an invitation needs the email address the person gave: they sign in with it",
                     );
                 };
-                if !crate::draft::resolve::typed(&contact, self.said) {
+                let phone = body.phone.as_deref().and_then(trimmed);
+                if !crate::draft::resolve::typed(&email, self.said)
+                    || phone
+                        .as_deref()
+                        .is_some_and(|p| !crate::draft::resolve::typed(p, self.said))
+                {
                     return self.refuse(NOT_TYPED);
                 }
+                let contact = match &phone {
+                    Some(p) => format!("{email}, WhatsApp {p}"),
+                    None => email,
+                };
                 let name = match name_arg(
                     &body.display_name,
                     "the person's name",

@@ -48,3 +48,55 @@ export function isTeamAddress(value: string, domains: string[]): boolean {
 
 /** The one "no code?" wait time, the same on the sign-in page and the code page (D6). */
 export const NO_CODE_WAIT_TEXT = 'No code after 2 minutes? Check your spam folder.';
+
+/** An email address as the forms check it (the server decides what is real). */
+export const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
+
+/** The words of the client sign-in field. Codes go by WhatsApp only where the studio has the
+ *  WhatsApp sign-in template (`whatsapp` from `/api/auth/sign-in-options`); else by email only,
+ *  and the page never mentions WhatsApp. */
+export type SignInWords = {
+  label: string;
+  hint: string;
+  placeholder: string;
+  /** Said when what was typed cannot be sent a code. */
+  notSendable: (typed: string) => string;
+  /** Said when the server refused the request as unreadable. */
+  refused: string;
+  /** The link back from the code page. */
+  another: string;
+};
+
+export function signInWords(whatsapp: boolean): SignInWords {
+  if (!whatsapp) {
+    return {
+      label: "Email",
+      hint: "We will send a 6-digit code to this email address.",
+      placeholder: "name@brand.com",
+      notSendable: () => "Enter your email address, like name@company.com.",
+      refused: "Enter an email address we can send a code to.",
+      another: "Use a different email",
+    };
+  }
+  return {
+    label: "Email or WhatsApp number",
+    hint: "We will send a 6-digit code to this email or WhatsApp number.",
+    placeholder: "name@brand.com or +91 …",
+    notSendable: (typed) =>
+      typed.includes("@")
+        ? "Enter your email address, like name@company.com."
+        : "Enter your email address, or your WhatsApp number with the country code, like +91 98765 43210.",
+    refused: "Enter an email address or WhatsApp number we can send a code to.",
+    another: "Use a different email or number",
+  };
+}
+
+/** A plausible email (or, with WhatsApp sign-in, phone number). Checking the format reveals
+ *  nothing about accounts. */
+export function looksSendable(value: string, whatsapp: boolean): boolean {
+  if (value.includes("@")) return EMAIL_PATTERN.test(value);
+  if (!whatsapp) return false;
+  return (
+    /^\+?[\d\s()-]{7,20}$/.test(value) && value.replace(/\D/g, "").length >= 7
+  );
+}

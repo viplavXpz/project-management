@@ -58,7 +58,7 @@ export const GUIDES: GuideDef[] = [
 		needs: 'client.invite',
 		steps: [
 			{ page: PROJECT, target: 'tab-team', text: 'Press the Team tab to see who is on this project.', waitFor: 'click' },
-			{ page: PROJECT, target: 'invite', text: 'Fill in their name, their email or WhatsApp number and their role, then press Send invitation.' }
+			{ page: PROJECT, target: 'invite', text: 'Fill in their name, their email (a WhatsApp number too if you like) and their role, then press Send invitation.' }
 		]
 	},
 	{

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { googleError, initialTab, isTeamAddress } from "./sign-in-tab";
+import {
+  googleError,
+  initialTab,
+  isTeamAddress,
+  looksSendable,
+  signInWords,
+} from "./sign-in-tab";
 
 describe("initialTab", () => {
   it("opens the client tab by default", () => {
@@ -68,5 +74,28 @@ describe("isTeamAddress", () => {
   });
   it("uses the text after the last @", () => {
     expect(isTeamAddress("a@b@xperie.nz", ["xperie.nz"])).toBe(true);
+  });
+});
+
+describe("signInWords and looksSendable", () => {
+  it("ask for an email only when codes do not go by WhatsApp", () => {
+    const w = signInWords(false);
+    expect(w.label).toBe("Email");
+    for (const text of [w.label, w.hint, w.placeholder, w.refused, w.another, w.notSendable("98765")]) {
+      expect(text.toLowerCase()).not.toContain("whatsapp");
+      expect(text).not.toContain("+91");
+    }
+    expect(looksSendable("riya@kestrel.com", false)).toBe(true);
+    expect(looksSendable("+91 98765 43210", false)).toBe(false);
+    expect(looksSendable("riya@", false)).toBe(false);
+  });
+  it("keep the WhatsApp words when codes go by WhatsApp", () => {
+    const w = signInWords(true);
+    expect(w.label).toBe("Email or WhatsApp number");
+    expect(w.notSendable("98765")).toContain("WhatsApp number");
+    expect(w.notSendable("riya@")).not.toContain("WhatsApp");
+    expect(looksSendable("+91 98765 43210", true)).toBe(true);
+    expect(looksSendable("12", true)).toBe(false);
+    expect(looksSendable("riya@kestrel.com", true)).toBe(true);
   });
 });

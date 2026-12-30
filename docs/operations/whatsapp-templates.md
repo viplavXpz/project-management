@@ -5,7 +5,9 @@ Category **Utility**, language English (`en`), no header, footer `Xperienz studi
 the text in `crates/domain/src/notify/templates.rs`; a test fails when the two differ.
 
 Not here: the sign-in code template (category Authentication, copy-code button), whose name goes into
-`WHATSAPP_OTP_TEMPLATE`.
+`WHATSAPP_OTP_TEMPLATE`. Leave that empty when there is none (30 Dec 2026: Meta does not allow one on the
+studio's account): sign-in codes then go by email only. Every invitation is then by email, and a phone
+number given beside it gets a WhatsApp copy through `WHATSAPP_INVITE_TEMPLATE` (`xp_invitation`).
 
 ## 1. The client invitation (UX redesign, 2 Dec 2026)
 

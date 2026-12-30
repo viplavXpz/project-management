@@ -538,6 +538,57 @@ async fn whatsapp_channel_uses_auth_template(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 }
 
+/// 30 Dec 2026: without a WhatsApp sign-in template, a phone number gets the same answer as
+/// anything else, a decoy challenge like any ineligible request, and no message. Email codes
+/// are unchanged.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_whatsapp_codes_without_the_sign_in_template(pool: PgPool) {
+    let h = harness_with(pool, |c| c.whatsapp_otp_template = String::new()).await;
+    h.phone_client("+919876543210").await;
+    h.client_riya().await;
+
+    let known = h.request_code("+919876543210", "whatsapp").await;
+    let unknown = h.request_code("+919800000001", "whatsapp").await;
+    let typed = h.request_code_bound("98765 43210", None).await;
+    for r in [&known, &unknown] {
+        assert_eq!(r.status, StatusCode::ACCEPTED);
+        assert_eq!(
+            r.body.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["challenge_id"]
+        );
+        assert!(r.bind.is_some());
+    }
+    assert_eq!(typed.status, StatusCode::ACCEPTED);
+    assert_eq!(
+        cookie_attrs(cookie_line(&known.set_cookies, "xp_otp_bind")),
+        cookie_attrs(cookie_line(&unknown.set_cookies, "xp_otp_bind"))
+    );
+    // One stored challenge each, as for any request within the limits; nothing sent.
+    assert_eq!(challenge_rows(&h, "+919876543210").await, 1);
+    assert_eq!(challenge_rows(&h, "+919800000001").await, 1);
+    assert!(h.whatsapps(1).await.is_empty());
+    // No code can open the phone's challenge.
+    let res = h
+        .verify(&known.body["challenge_id"], "123456", known.bind.as_deref())
+        .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // Email codes still go.
+    let r = h.request_code("riya@kestrel.com", "email").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let sent = h.emails(1).await;
+    assert_eq!(sent.len(), 1);
+    let res = h
+        .verify(
+            &r.body["challenge_id"],
+            &first_code(&sent[0].text),
+            r.bind.as_deref(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert!(h.wa.sent().is_empty());
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn identifier_normalisation_variants_match(pool: PgPool) {
     let h = harness(pool).await;

@@ -388,7 +388,7 @@ async fn a_contact_the_person_never_typed_is_refused(pool: PgPool) {
         "delivery_date": "2027-02-26",
         "client_people": [
             { "name": "Riya Shah", "contact": "riya.shah@kestrel.example" },
-            { "name": "Dev Shah", "contact": "+91 98765 43210" }
+            { "name": "Dev Shah", "contact": "dev.shah@kestrel.example" }
         ]
     })));
     w.h.gemini.push(say("Drafted."));
@@ -397,7 +397,7 @@ async fn a_contact_the_person_never_typed_is_refused(pool: PgPool) {
         &w.lena,
         asked(
             "Spring film for Kestrel Foods by 26 Feb 2027. Riya Shah leads it at the client; Dev \
-             Shah is on 98765 43210.",
+             Shah is on dev.shah@kestrel.example.",
             json!([]),
         ),
     )
@@ -410,7 +410,7 @@ async fn a_contact_the_person_never_typed_is_refused(pool: PgPool) {
     let (_, opened) = get(&w, &w.lena, &format!("{DRAFTS}/{id}")).await;
     let people = opened["preview"]["client_people"].as_array().unwrap();
     assert_eq!(people.len(), 1, "{opened}");
-    assert_eq!(people[0]["contact"], "+919876543210");
+    assert_eq!(people[0]["contact"], "dev.shah@kestrel.example");
     assert!(!opened.to_string().contains("riya.shah@"), "{opened}");
 }
 

@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
 	import { safeReturnTo, withFragment } from '$lib/auth/return-to';
-	import { NO_CODE_WAIT_TEXT, SIGN_IN_TAB_KEY, googleError, initialTab, isTeamAddress, type SignInTab } from '$lib/auth/sign-in-tab';
+	import { NO_CODE_WAIT_TEXT, SIGN_IN_TAB_KEY, googleError, initialTab, isTeamAddress, looksSendable, signInWords, type SignInTab } from '$lib/auth/sign-in-tab';
 	import Field from '$lib/ui/Field.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 
@@ -63,24 +63,18 @@
 		}
 	}
 
-	/** The channel follows from what was typed, as the server decides it: an @ is an email. */
-	const byEmail = (value: string) => value.includes('@');
-
-	/** A plausible email or phone number. Checking the format reveals nothing about accounts. */
-	function looksSendable(value: string): boolean {
-		if (byEmail(value)) return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(value);
-		return /^\+?[\d\s()-]{7,20}$/.test(value) && value.replace(/\D/g, '').length >= 7;
-	}
+	/** Codes go by WhatsApp too only where the studio has the WhatsApp sign-in template; else the
+	 *  page asks for an email and never mentions WhatsApp. */
+	const whatsapp = $derived(data.options.whatsapp === true);
+	const words = $derived(signInWords(whatsapp));
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
 		message = '';
 		const value = identifier.trim();
-		if (!looksSendable(value)) {
-			message = byEmail(value)
-				? 'Enter your email address, like name@company.com.'
-				: 'Enter your email address, or your WhatsApp number with the country code, like +91 98765 43210.';
+		if (!looksSendable(value, whatsapp)) {
+			message = words.notSendable(value);
 			input?.focus();
 			return;
 		}
@@ -100,7 +94,7 @@
 					`/sign-in/code?challenge=${encodeURIComponent(challenge_id)}&return_to=${encodeURIComponent(returnTo)}`
 				);
 			} else if (res.status === 400) {
-				message = 'Enter an email address or WhatsApp number we can send a code to.';
+				message = words.refused;
 			} else {
 				message = 'Something went wrong. Please try again in a moment.';
 			}
@@ -130,14 +124,15 @@
 		{#if which === 'client'}
 			<h1>Welcome</h1>
 			<form onsubmit={submit} novalidate>
-				<Field label="Email or WhatsApp number" width="full" error={message || null} hint="We will send a 6-digit code to this email or WhatsApp number.">
+				<Field label={words.label} width="full" error={message || null} hint={words.hint}>
 					{#snippet children(a)}
 						<input
 							class="input"
 							type="text"
+							inputmode={whatsapp ? 'text' : 'email'}
 							name="identifier"
 							autocomplete="username"
-							placeholder="name@brand.com or +91 …"
+							placeholder={words.placeholder}
 							autocapitalize="off"
 							spellcheck="false"
 							required

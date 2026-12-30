@@ -151,7 +151,7 @@ test('a_new_colleague_can_comment_unless_ticked', async ({ page }) => {
 	await page.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(page.getByLabel('Name')).toBeFocused();
 	await page.getByLabel('Name').fill('Kim Client');
-	await page.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
+	await page.getByLabel('Email', { exact: true }).fill('kim@kestrel.example');
 	const [req] = await Promise.all([
 		page.waitForRequest((r) => r.url().endsWith('/invitations') && r.method() === 'POST'),
 		page.getByRole('button', { name: 'Send invitation' }).click()

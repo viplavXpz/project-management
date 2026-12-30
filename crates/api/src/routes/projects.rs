@@ -38,7 +38,7 @@ use db::projects::{
 use db::templates::TemplateItem;
 use db::tx::with_user;
 use domain::capability::Cap;
-use domain::identifier::{Identifier, normalise_identifier};
+use domain::identifier::Identifier;
 use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, RoleId, TemplateId};
 use domain::planning::{
     Health, MilestoneKind, PlanStatus, PlanUpdate, Stage, Turn, client_late, client_overdue_days,
@@ -651,8 +651,11 @@ pub struct CreateProject {
 #[serde(deny_unknown_fields)]
 pub struct ClientPerson {
     pub name: String,
-    /// Their email address or phone number.
+    /// Their email address: what they sign in with.
     pub contact: String,
+    /// Optional: their WhatsApp number. The invitation also goes there.
+    #[serde(default)]
+    pub phone: Option<String>,
     /// A client role. Default: the built-in Client lead, so someone can confirm the plan.
     pub role_id: Option<Uuid>,
     /// Send the invitation at once. Default `false`: it goes with the plan when that is sent
@@ -1089,6 +1092,7 @@ pub(crate) fn spread_plan(
 pub(crate) struct Person {
     pub(crate) name: String,
     pub(crate) identifier: Identifier,
+    pub(crate) phone: Option<String>,
     pub(crate) role: Option<RoleId>,
     pub(crate) send_now: bool,
 }
@@ -1099,12 +1103,8 @@ pub(crate) fn checked_person(
     person: &ClientPerson,
 ) -> Result<Person, ApiError> {
     let name = super::invitations::display_name(&person.name)?;
-    let invalid = ApiError::Unprocessable("invalid_identifier");
-    if person.contact.contains('\0') {
-        return Err(invalid);
-    }
-    let identifier = normalise_identifier(&person.contact, super::auth::DEFAULT_PHONE_REGION)
-        .map_err(|_| invalid)?;
+    let identifier = super::invitations::invite_email(&person.contact)?;
+    let phone = super::invitations::invite_phone(person.phone.as_deref())?;
     if let Identifier::Email(e) = &identifier
         && super::invitations::in_workspace_domain(e, workspace_domain)
     {
@@ -1113,6 +1113,7 @@ pub(crate) fn checked_person(
     Ok(Person {
         name,
         identifier,
+        phone,
         role: person.role_id.map(RoleId),
         send_now: person.send_now,
     })
@@ -1149,6 +1150,7 @@ pub(crate) async fn invite_person(
         &ProjectInvite {
             display_name: &person.name,
             identifier: &person.identifier,
+            phone: person.phone.as_deref(),
             role_id: role,
         },
         now,
