@@ -55,7 +55,7 @@ describe('the words and the call', () => {
 	it('say it plainly', () => {
 		expect(staffTitle('Meera')).toBe('Make Meera a staff member');
 		expect(staffBody('meera@xperienz.test')).toBe('They will sign in with Google on the Xperienz team tab, using meera@xperienz.test. Their sign-in by code stops, and they are signed out now.');
-		expect(freelancerBody).toBe('They will sign in with a code sent to their email or WhatsApp. Their Google sign-in stops, and they are signed out now.');
+		expect(freelancerBody).toBe('They will sign in with a code sent to their email. Their Google sign-in stops, and they are signed out now.');
 		expect(noEmailText('Meera')).toBe('Add an email for Meera first. Staff sign in with Google.');
 		expect(staffNotice('Meera', 'meera@xperienz.test')).toBe('Tell Meera to sign in on the Xperienz team tab with meera@xperienz.test.');
 	});

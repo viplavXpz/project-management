@@ -78,18 +78,21 @@ describe('what is sent', () => {
 			client_people: [
 				{ name: '', contact: '' },
 				{ name: ' Riya ', contact: ' riya@kestrel.example ' },
-				{ name: '', contact: ' ' },
-				{ name: 'Dev', contact: '' }
+				{ name: '', contact: ' ', phone: ' ' },
+				{ name: 'Dev', contact: '' },
+				{ name: '', contact: '', phone: '+91 98765 43210' }
 			]
 		};
 		const { body, clientRows } = requestOf(d);
 		expect(body.company).toBeUndefined();
 		expect(body.job_type).toBeUndefined();
+		// A WhatsApp number alone is not an empty row; a blank one is not sent.
 		expect(body.client_people).toEqual([
 			{ name: 'Riya', contact: 'riya@kestrel.example' },
-			{ name: 'Dev', contact: '' }
+			{ name: 'Dev', contact: '' },
+			{ name: '', contact: '', phone: '+91 98765 43210' }
 		]);
-		expect(clientRows).toEqual([1, 3]);
+		expect(clientRows).toEqual([1, 3, 4]);
 		// The server's second row is the screen's fourth.
 		const issues = onScreen([{ code: 'invalid_identifier', field: 'client_people[1].contact', blocking: true }], clientRows);
 		expect(issues[0].field).toBe('client_people[3].contact');

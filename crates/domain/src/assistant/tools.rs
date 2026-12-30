@@ -259,17 +259,17 @@ fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     if sees_projects && has(Cap::ClientInvite) {
         out.push(change(
             INVITE_CLIENT,
-            "Propose inviting a person at the client to a project. The invitation is sent as soon as this step runs. Only with an email or phone number the person gave.",
+            "Propose inviting a person at the client to a project. The invitation is sent as soon as this step runs. Only with an email address the person gave.",
             json!({
                 "type": "object",
                 "properties": {
                     "project_id": target_project(),
                     "display_name": text("Their name."),
-                    "email": text("Their email address. Give this or phone."),
-                    "phone": text("Their phone number. Give this or email."),
+                    "email": text("Their email address: they sign in with it."),
+                    "phone": text("Their WhatsApp number, only when the person gave one: the invitation also goes there."),
                     "role_id": text("A client role's id from client_roles; Client lead if left out.")
                 },
-                "required": ["project_id", "display_name"]
+                "required": ["project_id", "display_name", "email"]
             }),
         ));
     }

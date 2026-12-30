@@ -22565,10 +22565,17 @@
         "properties": {
           "contact": {
             "type": "string",
-            "description": "Their email address or phone number."
+            "description": "Their email address: what they sign in with."
           },
           "name": {
             "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional: their WhatsApp number. The invitation also goes there."
           },
           "role_id": {
             "type": [
@@ -26139,10 +26146,17 @@
         "properties": {
           "contact": {
             "type": "string",
-            "description": "Their email address or phone number, as the person typed it."
+            "description": "Their email address, as the person typed it: what they sign in with."
           },
           "name": {
             "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional: their WhatsApp number, as typed. The invitation also goes there."
           },
           "role_id": {
             "type": [
@@ -36545,6 +36559,7 @@
         "description": "`POST /api/projects/{id}/invitations` (also the helper's `invite_client` line).",
         "required": [
           "display_name",
+          "email",
           "role_id"
         ],
         "properties": {
@@ -36552,16 +36567,15 @@
             "type": "string"
           },
           "email": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "description": "What they sign in with."
           },
           "phone": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Optional: the invitation also goes there as a WhatsApp message."
           },
           "role_id": {
             "$ref": "#/components/schemas/RoleId"
@@ -41823,7 +41837,8 @@
         "description": "What the sign-in page needs to know before anyone is signed in.",
         "required": [
           "google",
-          "team_domains"
+          "team_domains",
+          "whatsapp"
         ],
         "properties": {
           "google": {
@@ -41836,6 +41851,10 @@
               "type": "string"
             },
             "description": "The Workspace domains whose members sign in with Google (lower case)."
+          },
+          "whatsapp": {
+            "type": "boolean",
+            "description": "Sign-in codes may go by WhatsApp too. `false`: by email only, so the page asks for an\nemail address."
           }
         }
       },
@@ -42350,6 +42369,7 @@
         "type": "object",
         "required": [
           "display_name",
+          "email",
           "role_id",
           "is_freelancer"
         ],
@@ -42365,10 +42385,8 @@
             "type": "string"
           },
           "email": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "description": "What they sign in with: staff, a Workspace address; a freelancer, any email."
           },
           "is_freelancer": {
             "type": "boolean"
@@ -42377,7 +42395,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Optional: the invitation also goes there as a WhatsApp message."
           },
           "role_id": {
             "$ref": "#/components/schemas/RoleId"

@@ -15,7 +15,8 @@ test('the sign-in page hydrates under the production Content-Security-Policy', a
 	expect(csp, 'the production build sends a CSP').toContain("default-src 'self'");
 	// The inline bootstrap ran (it is allowed only by its hash): the app is interactive.
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByLabel('Email or WhatsApp number')).toBeVisible();
+	// "Email", or "Email or WhatsApp number" where codes also go by WhatsApp.
+	await expect(page.getByLabel(/^Email/)).toBeVisible();
 	expect(violations).toEqual([]);
 });
 

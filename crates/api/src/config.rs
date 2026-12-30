@@ -547,11 +547,12 @@ impl Config {
                 }
             }
         }
+        // WHATSAPP_OTP_TEMPLATE is not needed: without it sign-in codes go by email only
+        // (`Config::whatsapp_sign_in`), and WhatsApp still carries invitations and notices.
         if config.whatsapp_provider == WhatsAppProvider::Meta {
             for (name, value) in [
                 ("WHATSAPP_PHONE_NUMBER_ID", &config.whatsapp_phone_number_id),
                 ("WHATSAPP_TOKEN", &config.whatsapp_token),
-                ("WHATSAPP_OTP_TEMPLATE", &config.whatsapp_otp_template),
             ] {
                 if value.is_empty() {
                     return Err(ConfigError::Missing(name));
@@ -655,6 +656,19 @@ impl Config {
             _ => self.whatsapp_provider == WhatsAppProvider::Fake,
         };
         stand_in && self.public_origin()
+    }
+
+    /// Whether sign-in codes may go by WhatsApp: only with an approved authentication template
+    /// (`WHATSAPP_OTP_TEMPLATE`). Without one, codes go by email only and a phone number typed
+    /// at sign-in gets the usual answer and no code.
+    pub fn whatsapp_sign_in(&self) -> bool {
+        !self.whatsapp_otp_template.trim().is_empty()
+    }
+
+    /// Whether an invitation's WhatsApp copy can reach anyone: a real provider (or the fake one
+    /// off a public origin) and an invitation template.
+    pub fn whatsapp_invites(&self) -> bool {
+        !self.delivers_nothing("whatsapp") && !self.whatsapp_invite_template.trim().is_empty()
     }
 
     /// Google sign-in needs the client id and secret and the Workspace domain.
@@ -899,6 +913,36 @@ mod tests {
         ));
         let r = Config::from_lookup(lookup(&[("TRUST_PROXY", "yes")]));
         assert!(matches!(r, Err(ConfigError::Invalid("TRUST_PROXY", _))));
+    }
+
+    /// 30 Dec 2026: the studio's Meta account may not have an authentication template. Meta
+    /// starts without one, and sign-in codes then go by email only.
+    #[test]
+    fn meta_starts_without_a_sign_in_template() {
+        let meta = [
+            ("WHATSAPP_PROVIDER", "meta"),
+            ("WHATSAPP_PHONE_NUMBER_ID", "123"),
+        ];
+        let c = Config::from_lookup(lookup(&meta)).expect("no OTP template is fine");
+        assert!(!c.whatsapp_sign_in());
+        assert!(c.whatsapp_invites());
+        let blank = Config::from_lookup(lookup(&[
+            ("WHATSAPP_PROVIDER", "meta"),
+            ("WHATSAPP_PHONE_NUMBER_ID", "123"),
+            ("WHATSAPP_OTP_TEMPLATE", "  "),
+        ]))
+        .unwrap();
+        assert!(!blank.whatsapp_sign_in());
+        let with = Config::from_lookup(lookup(&[
+            ("WHATSAPP_PROVIDER", "meta"),
+            ("WHATSAPP_PHONE_NUMBER_ID", "123"),
+            ("WHATSAPP_OTP_TEMPLATE", "xp_sign_in_code"),
+        ]))
+        .unwrap();
+        assert!(with.whatsapp_sign_in());
+        // The fake provider on this public origin reaches nobody: no WhatsApp copy of invitations.
+        let fake = Config::from_lookup(lookup(&[])).unwrap();
+        assert!(!fake.whatsapp_invites());
     }
 
     #[test]

@@ -83,7 +83,9 @@ pub async fn attempt<'e>(
 pub const STALE_QUEUED_MINUTES: i32 = 15;
 
 /// Of `ids`, the invitations whose most recent delivery failed, or is stuck in the queue
-/// (visible ones only).
+/// (visible ones only). An invitation by email goes by WhatsApp too when the person has a
+/// phone: the email is the one that counts (they sign in with it), so a WhatsApp copy that
+/// failed beside an email that went does not make it "Delivery failed".
 pub async fn failed_invitations<'e>(
     ex: impl PgExecutor<'e>,
     ids: &[InvitationId],
@@ -98,7 +100,7 @@ pub async fn failed_invitations<'e>(
                 or (d.status = 'queued' and d.updated_at < now() - make_interval(mins => $2))
          from app.message_deliveries d
          where d.invitation_id = any($1)
-         order by d.invitation_id, d.id desc",
+         order by d.invitation_id, d.channel = 'email' desc, d.id desc",
     )
     .bind(&ids)
     .bind(STALE_QUEUED_MINUTES)

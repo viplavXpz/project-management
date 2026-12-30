@@ -8,8 +8,9 @@ import type { LayoutServerLoad } from "./$types";
 const IN_APP = /WhatsApp|FBAN|FBAV|Instagram/i;
 
 type SignInOptions = components["schemas"]["SignInOptions"];
-/** Used when the API does not answer: the page still works, just without the team-address hint. */
-const FALLBACK: SignInOptions = { google: true, team_domains: [] };
+/** Used when the API does not answer: the page still works, just without the team-address hint,
+ *  and asks for an email (codes may go by email only; an email always works). */
+const FALLBACK: SignInOptions = { google: true, team_domains: [], whatsapp: false };
 
 export const load: LayoutServerLoad = async ({
   request,

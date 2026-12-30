@@ -38,7 +38,7 @@ async function open(page: Page, url: string) {
 /** Ask for a code and return the NEW one (sending is deferred, so poll until it changes). */
 async function requestCode(page: Page, request: APIRequestContext, identifier: string) {
 	const before = await latestCode(request, identifier);
-	await page.getByLabel('Email or WhatsApp number').fill(identifier);
+	await page.getByLabel('Email', { exact: true }).fill(identifier);
 	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	for (let i = 0; i < 40; i++) {
@@ -79,7 +79,7 @@ test.describe('on a 375px phone', () => {
 			await ctx.dispose();
 
 			await open(page, '/sign-in');
-			await page.getByLabel('Email or WhatsApp number').fill(identifier);
+			await page.getByLabel('Email', { exact: true }).fill(identifier);
 			await page.getByRole('button', { name: 'Send me a code' }).click();
 			await expect(page).toHaveURL(/\/sign-in\/code\?challenge=[0-9a-f-]{36}/);
 			await expect(page.getByLabel('6-digit code')).toBeVisible();
@@ -105,7 +105,7 @@ test.describe('on a 375px phone', () => {
 
 	test('a pasted code with a space keeps all six digits', async ({ page }) => {
 		await open(page, '/sign-in');
-		await page.getByLabel('Email or WhatsApp number').fill('nobody@example.com');
+		await page.getByLabel('Email', { exact: true }).fill('nobody@example.com');
 		await page.getByRole('button', { name: 'Send me a code' }).click();
 		await expect(page).toHaveURL(/\/sign-in\/code/);
 		await page.locator('html[data-hydrated]').waitFor();
@@ -162,7 +162,7 @@ test('an address no page answers is Not found, to a POST as much as to a GET @ci
 test('the client tab is open first; a refused Google account opens the team tab @ci', async ({ page }) => {
 	await open(page, '/sign-in');
 	await expect(page.getByRole('tab', { name: 'Client or partner' })).toHaveAttribute('data-state', 'active');
-	await expect(page.getByLabel('Email or WhatsApp number')).toBeVisible();
+	await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
 
 	await open(page, '/sign-in?error=not_invited');
 	await expect(page.getByRole('tab', { name: 'Xperienz team' })).toHaveAttribute('data-state', 'active');
@@ -174,7 +174,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 	request
 }) => {
 	await open(page, '/sign-in');
-	const id = page.getByLabel('Email or WhatsApp number');
+	const id = page.getByLabel('Email', { exact: true });
 	const submit = page.getByRole('button', { name: 'Send me a code' });
 
 	// Tab until the identifier field has focus, then type.
@@ -286,7 +286,7 @@ test('a slowed-down sign-in says how long to wait and keeps the code', async ({ 
 		})
 	);
 	await open(page, '/sign-in');
-	await page.getByLabel('Email or WhatsApp number').fill('nobody@example.com');
+	await page.getByLabel('Email', { exact: true }).fill('nobody@example.com');
 	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	await page.locator('html[data-hydrated]').waitFor();

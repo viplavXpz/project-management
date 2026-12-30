@@ -473,7 +473,7 @@ export function helpAnswers(rounds?: { limit: number } | null): Answer[] {
 			id: 'colleague',
 			question: 'How do I add a colleague?',
 			text: [
-				'Open the project, choose People, then Add a colleague. Give their name and an email or WhatsApp number. They get an invitation that lasts 7 days.',
+				'Open the project, choose People, then Add a colleague. Give their name and email, and a WhatsApp number if you like. They get an invitation that lasts 7 days.',
 				'A new colleague can comment. Tick the box if they may also approve and confirm dates.'
 			]
 		},

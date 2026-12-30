@@ -15,6 +15,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { INVITE_EMAIL_LABEL, INVITE_PHONE_HINT, INVITE_PHONE_LABEL, checkInviteContact } from '$lib/invite/contact';
 	import { inviteRequest, inviteRoles, roleOptions } from './invite-roles';
 	import { studioAreaRoles } from './person-roles';
 
@@ -29,7 +30,10 @@
 
 	const KEY = 'xp.invite.role';
 	let name = $state('');
-	let identifier = $state('');
+	let email = $state('');
+	let phone = $state('');
+	let emailError = $state('');
+	let phoneError = $state('');
 	let roleId = $state('');
 	let endsOn = $state('');
 	/** The API said this address can only join as a freelancer. */
@@ -40,13 +44,12 @@
 
 	const studioRoles = $derived(studioAreaRoles(roles));
 	const picked = $derived(studioRoles.find((r) => r.id === roleId));
-	const phoneOnly = $derived(identifier.trim() !== '' && !identifier.includes('@'));
-	/** A freelancer signs in with a code and has an end date. Only someone who must be one (a
-	 *  phone number, or an email off the company domain) gets the narrowed list. */
-	const roleChoice = $derived(inviteRoles(studioRoles, picked, phoneOnly || mustFreelance));
+	/** A freelancer signs in with a code and has an end date. Only someone who must be one (an
+	 *  email off the company domain) gets the narrowed list. */
+	const roleChoice = $derived(inviteRoles(studioRoles, picked, mustFreelance));
 	const freelancer = $derived(roleChoice.freelancer);
 	const offered = $derived(roleChoice.offered);
-	const options = $derived(roleOptions(offered, salesRoles, phoneOnly || mustFreelance));
+	const options = $derived(roleOptions(offered, salesRoles, mustFreelance));
 	/** A sales role: Sales only, signed in with Google, never a freelancer. */
 	const sales = $derived(salesRoles.some((r) => r.id === roleId));
 
@@ -68,7 +71,10 @@
 		if (!open) return;
 		untrack(() => {
 			name = '';
-			identifier = '';
+			email = '';
+			phone = '';
+			emailError = '';
+			phoneError = '';
 			endsOn = '';
 			mustFreelance = false;
 			message = '';
@@ -76,11 +82,11 @@
 		});
 	});
 
-	// A phone number (or an email off the company domain) narrows the roles: keep the choice valid.
+	// An email off the company domain narrows the roles: keep the choice valid.
 	$effect(() => {
 		if (offered.length > 0 && !options.some((o) => o.value === roleId)) {
 			const free = offered.find((r) => r.builtin_key === 'freelancer');
-			roleId = (phoneOnly || mustFreelance ? (free ?? offered[0]) : (offered.find((r) => r.builtin_key === 'artist') ?? offered[0])).id;
+			roleId = (mustFreelance ? (free ?? offered[0]) : (offered.find((r) => r.builtin_key === 'artist') ?? offered[0])).id;
 		}
 	});
 
@@ -89,9 +95,14 @@
 		message = '';
 		const who = name.trim();
 		const asSales = sales;
+		const checked = checkInviteContact(email, asSales ? '' : phone);
+		emailError = checked.emailError;
+		phoneError = checked.phoneError;
+		if (emailError || phoneError) return;
 		const { path, body } = inviteRequest({
 			name: who,
-			identifier: identifier.trim(),
+			email: checked.contact.email,
+			phone: checked.contact.phone ?? '',
 			roleId,
 			sales: asSales,
 			freelancer: freelancer && !asSales,
@@ -134,12 +145,14 @@
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" type="text" bind:value={name} autocomplete="off" required {...a.input} />{/snippet}
 		</Field>
-		<Field label="Email or WhatsApp number">
+		<Field label={INVITE_EMAIL_LABEL} error={emailError || null}>
 			{#snippet children(a)}
 				<input
 					class="input"
 					type="text"
-					bind:value={identifier}
+					inputmode="email"
+					bind:value={email}
+					oninput={() => (emailError = '')}
 					autocomplete="off"
 					autocapitalize="off"
 					spellcheck="false"
@@ -148,6 +161,22 @@
 				/>
 			{/snippet}
 		</Field>
+		{#if !sales}
+			<Field label={INVITE_PHONE_LABEL} optional hint={INVITE_PHONE_HINT} error={phoneError || null}>
+				{#snippet children(a)}
+					<input
+						class="input"
+						type="text"
+						inputmode="tel"
+						bind:value={phone}
+						oninput={() => (phoneError = '')}
+						autocomplete="off"
+						spellcheck="false"
+						{...a.input}
+					/>
+				{/snippet}
+			</Field>
+		{/if}
 		<Field label="Role">
 			{#snippet children(a)}
 				<Select

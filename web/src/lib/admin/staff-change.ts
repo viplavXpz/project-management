@@ -38,7 +38,7 @@ export const freelancerTitle = (name: string): string => `Make ${name} a freelan
 export const staffBody = (email: string): string =>
 	`They will sign in with Google on the Xperienz team tab, using ${email}. Their sign-in by code stops, and they are signed out now.`;
 export const freelancerBody =
-	'They will sign in with a code sent to their email or WhatsApp. Their Google sign-in stops, and they are signed out now.';
+	'They will sign in with a code sent to their email. Their Google sign-in stops, and they are signed out now.';
 export const noEmailText = (name: string): string => `Add an email for ${name} first. Staff sign in with Google.`;
 /** Said after the change, until the Admin dismisses it. */
 export const staffNotice = (name: string, email: string): string => `Tell ${name} to sign in on the Xperienz team tab with ${email}.`;

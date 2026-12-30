@@ -9,6 +9,13 @@
 //!
 //! Every function expects a connection inside `db::tx::with_user` for the acting user, so RLS
 //! applies. Capability checks are the caller's. Time is supplied by the caller (ruling R8).
+//!
+//! Invitations are by email (30 Dec 2026: sign-in codes go by email only). A phone number given
+//! alongside goes on the invitee's record when it can, for the invitation's WhatsApp copy; it is
+//! never what the invitation is matched by. Older invitations by phone alone keep working. When
+//! the email is new but the phone belongs to an invited person without an email (someone invited
+//! by phone before), a studio inviter's invitation is that person's, and their record gets the
+//! email: they can then sign in with it.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use domain::identifier::Identifier;
@@ -78,8 +85,11 @@ pub enum SignInKind {
 /// What the delivery step needs to (re)send an invitation: no secret, only who and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
-    /// Normalised email or E.164 phone.
+    /// Normalised email or E.164 phone (older invitations): what the invitee signs in with.
     pub identifier: String,
+    /// The invitee's phone (E.164), when the caller may know it: an email invitation also goes
+    /// there as a WhatsApp copy.
+    pub phone: Option<String>,
     pub kind: SignInKind,
     pub inviter_name: String,
     /// The invitee's name.
@@ -106,10 +116,11 @@ fn identifier_text(i: &Identifier) -> &str {
     }
 }
 
-fn contact(i: &Identifier) -> (Option<&str>, Option<&str>) {
+/// The phone that goes with an email invitation (none with an invitation by phone).
+fn phone_beside<'a>(i: &Identifier, phone: Option<&'a str>) -> Option<&'a str> {
     match i {
-        Identifier::Email(s) => (Some(s), None),
-        Identifier::Phone(s) => (None, Some(s)),
+        Identifier::Email(_) => phone,
+        Identifier::Phone(_) => None,
     }
 }
 
@@ -131,8 +142,12 @@ async fn insert_user(
     side: &str,
     display_name: &str,
     identifier: &Identifier,
+    phone: Option<&str>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    let (email, phone) = contact(identifier);
+    let (email, phone) = match identifier {
+        Identifier::Email(e) => (Some(e.as_str()), phone),
+        Identifier::Phone(p) => (None, Some(p.as_str())),
+    };
     // `on conflict do nothing`: a concurrent invite of the same identifier is not an error (and
     // never aborts the transaction); the caller then finds the other request's user.
     sqlx::query_scalar("select app.invite_insert_user($1, $2, $3, $4)")
@@ -152,23 +167,153 @@ enum Resolved {
     Existing(Uuid, String, String),
 }
 
+/// The invitee, and what their record is to get once the invitation goes ahead.
+struct Found {
+    resolved: Resolved,
+    /// The email to put on an invited person found by their phone.
+    add_email: Option<String>,
+    /// The phone to put on an invited person who has none.
+    add_phone: Option<String>,
+    /// The phone given is (or will be) on the invitee's record: the WhatsApp copy goes there.
+    phone_theirs: bool,
+}
+
+impl Found {
+    fn plain(resolved: Resolved) -> Found {
+        Found {
+            resolved,
+            add_email: None,
+            add_phone: None,
+            phone_theirs: false,
+        }
+    }
+}
+
+/// `(email is null, phone is null)` of a user the caller can read (studio side only).
+async fn missing_contact(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<(bool, bool)>, sqlx::Error> {
+    sqlx::query_as("select email is null, phone is null from app.users where id = $1")
+        .bind(user)
+        .fetch_optional(conn)
+        .await
+}
+
+/// Who `identifier` (with `phone` beside an email) invites. `studio_inviter`: the inviter is on
+/// the studio side, so they can read people's records and complete an invited person's missing
+/// email or phone. A client-side inviter never changes anyone else's record.
 async fn resolve_user(
     conn: &mut PgConnection,
     side: &str,
     display_name: &str,
     identifier: &Identifier,
-) -> Result<Option<Resolved>, sqlx::Error> {
+    phone: Option<&str>,
+    studio_inviter: bool,
+) -> Result<Option<Found>, sqlx::Error> {
     let text = identifier_text(identifier);
+    let phone = phone_beside(identifier, phone);
+    let holder = match phone {
+        Some(p) => find_user(conn, p).await?,
+        None => None,
+    };
+    let phone_holder = holder.as_ref().map(|(id, _, _)| *id);
     if let Some((id, side, status)) = find_user(conn, text).await? {
-        return Ok(Some(Resolved::Existing(id, side, status)));
+        let mut found = Found::plain(Resolved::Existing(id, side, status.clone()));
+        found.phone_theirs = phone_holder == Some(id);
+        // A free phone completes an invited person's record (never an account in use).
+        if let Some(p) = phone
+            && phone_holder.is_none()
+            && studio_inviter
+            && status == "invited"
+            && missing_contact(conn, id)
+                .await?
+                .is_some_and(|(_, no_phone)| no_phone)
+        {
+            found.add_phone = Some(p.to_string());
+            found.phone_theirs = true;
+        }
+        return Ok(Some(found));
     }
-    if let Some(id) = insert_user(conn, side, display_name, identifier).await? {
-        return Ok(Some(Resolved::New(id)));
+    // A new email, and the phone of someone invited by phone alone: the same person.
+    if let (Identifier::Email(email), Some((holder, holder_side, status))) = (identifier, holder)
+        && studio_inviter
+        && status == "invited"
+        && missing_contact(conn, holder)
+            .await?
+            .is_some_and(|(no_email, _)| no_email)
+    {
+        return Ok(Some(Found {
+            resolved: Resolved::Existing(holder, holder_side, status),
+            add_email: Some(email.clone()),
+            add_phone: None,
+            phone_theirs: true,
+        }));
+    }
+    // Someone else's phone stays theirs: the new person is made without it.
+    let new_phone = phone.filter(|_| phone_holder.is_none());
+    if let Some(id) = insert_user(conn, side, display_name, identifier, new_phone).await? {
+        let mut found = Found::plain(Resolved::New(id));
+        found.phone_theirs = new_phone.is_some();
+        return Ok(Some(found));
     }
     // Lost a race: the winner has committed by now (the conflicting insert waited for it).
-    Ok(find_user(conn, text)
-        .await?
-        .map(|(id, side, status)| Resolved::Existing(id, side, status)))
+    if let Some((id, side, status)) = find_user(conn, text).await? {
+        let mut found = Found::plain(Resolved::Existing(id, side, status));
+        if let Some(p) = phone {
+            found.phone_theirs = find_user(conn, p).await?.is_some_and(|(h, _, _)| h == id);
+        }
+        return Ok(Some(found));
+    }
+    // The race was for the phone alone: the person is made without it.
+    if new_phone.is_some()
+        && let Some(id) = insert_user(conn, side, display_name, identifier, None).await?
+    {
+        return Ok(Some(Found::plain(Resolved::New(id))));
+    }
+    Ok(None)
+}
+
+/// Complete an invited person's record with what [`resolve_user`] found missing. Only where the
+/// field is still empty and nobody else holds the value, so a concurrent change wins quietly.
+async fn complete_contact(
+    conn: &mut PgConnection,
+    user: Uuid,
+    found: &Found,
+) -> Result<(), sqlx::Error> {
+    if let Some(email) = &found.add_email {
+        sqlx::query(
+            "update app.users u set email = $2::public.citext \
+             where u.id = $1 and u.email is null and u.status = 'invited' \
+               and not exists (select 1 from app.users o \
+                               where o.email operator(public.=) $2::public.citext)",
+        )
+        .bind(user)
+        .bind(email)
+        .execute(&mut *conn)
+        .await?;
+    }
+    if let Some(phone) = &found.add_phone {
+        sqlx::query(
+            "update app.users u set phone = $2 \
+             where u.id = $1 and u.phone is null and u.status = 'invited' \
+               and not exists (select 1 from app.users o where o.phone = $2)",
+        )
+        .bind(user)
+        .bind(phone)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The invitation's delivery, with the phone given when it is the invitee's (a client-side
+/// inviter cannot read the invitee's record, so it is not there yet).
+fn with_phone(mut issued: Issued, found_phone: Option<&str>, theirs: bool) -> Issued {
+    if theirs && let Some(p) = found_phone {
+        issued.delivery.phone = Some(p.to_string());
+    }
+    issued
 }
 
 /// The not accepted, not revoked invitation of `user` for the given scope, if any (expired
@@ -241,9 +386,9 @@ pub async fn delivery(
     conn: &mut PgConnection,
     invitation: InvitationId,
 ) -> Result<Option<Delivery>, sqlx::Error> {
-    let row: Option<(String, String, bool, String, String)> = sqlx::query_as(
+    let row: Option<(String, String, bool, String, String, Option<String>)> = sqlx::query_as(
         "select i.identifier, i.side, coalesce(m.is_freelancer, false), inviter.display_name, \
-                coalesce(invitee.display_name, '') \
+                coalesce(invitee.display_name, ''), invitee.phone \
          from app.invitations i \
          left join app.studio_memberships m on m.user_id = i.user_id \
          join app.users inviter on inviter.id = i.invited_by \
@@ -254,8 +399,9 @@ pub async fn delivery(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(identifier, side, is_freelancer, inviter_name, invitee_name)| Delivery {
+        |(identifier, side, is_freelancer, inviter_name, invitee_name, phone)| Delivery {
             identifier,
+            phone,
             kind: if side == "studio" && !is_freelancer {
                 SignInKind::Google
             } else {
@@ -286,7 +432,11 @@ async fn issued(
 
 pub struct StudioInvite<'a> {
     pub display_name: &'a str,
+    /// What they sign in with: an email (older invitations: a phone).
     pub identifier: &'a Identifier,
+    /// A phone (E.164) beside the email: kept on their record when it can be, and sent the
+    /// invitation's WhatsApp copy.
+    pub phone: Option<&'a str>,
     pub role_id: RoleId,
     pub is_freelancer: bool,
     pub access_ends_on: Option<NaiveDate>,
@@ -310,11 +460,22 @@ pub async fn create_studio(
     now: DateTime<Utc>,
 ) -> Result<StudioOutcome, sqlx::Error> {
     let identifier = identifier_text(inv.identifier);
-    let resolved = resolve_user(conn, "studio", inv.display_name, inv.identifier).await?;
-    let user = match resolved {
-        None => return Ok(StudioOutcome::AlreadyExists),
-        Some(Resolved::Existing(id, side, status)) => {
-            let expired = match reuse_invitee(conn, id, &side, &status, Kind::Studio, now).await? {
+    let Some(found) = resolve_user(
+        conn,
+        "studio",
+        inv.display_name,
+        inv.identifier,
+        inv.phone,
+        true,
+    )
+    .await?
+    else {
+        return Ok(StudioOutcome::AlreadyExists);
+    };
+    let user = match &found.resolved {
+        Resolved::Existing(id, side, status) => {
+            let id = *id;
+            let expired = match reuse_invitee(conn, id, side, status, Kind::Studio, now).await? {
                 Reuse::AlreadyExists => return Ok(StudioOutcome::AlreadyExists),
                 Reuse::AlreadyInvited => return Ok(StudioOutcome::AlreadyInvited),
                 Reuse::Yes { expired } => expired,
@@ -322,6 +483,7 @@ pub async fn create_studio(
             if let Some(pending) = expired {
                 supersede(conn, pending, now).await?;
             }
+            complete_contact(conn, id, &found).await?;
             sqlx::query("update app.users set display_name = $2 where id = $1")
                 .bind(id)
                 .bind(inv.display_name)
@@ -339,7 +501,8 @@ pub async fn create_studio(
             .await?;
             id
         }
-        Some(Resolved::New(id)) => {
+        Resolved::New(id) => {
+            let id = *id;
             sqlx::query(
                 "insert into app.studio_memberships \
                  (user_id, studio_id, role_id, is_freelancer, access_ends_on) \
@@ -390,7 +553,11 @@ pub async fn create_studio(
     )
     .await?;
     match issued(conn, id, expires_at).await? {
-        Some(issued) => Ok(StudioOutcome::Created(issued)),
+        Some(issued) => Ok(StudioOutcome::Created(with_phone(
+            issued,
+            phone_beside(inv.identifier, inv.phone),
+            found.phone_theirs,
+        ))),
         None => Err(sqlx::Error::RowNotFound),
     }
 }
@@ -529,7 +696,9 @@ pub async fn create_sales(
     now: DateTime<Utc>,
 ) -> Result<SalesOutcome, sqlx::Error> {
     let identifier = identifier_text(inv.identifier);
-    let resolved = resolve_user(conn, "studio", inv.display_name, inv.identifier).await?;
+    let resolved = resolve_user(conn, "studio", inv.display_name, inv.identifier, None, true)
+        .await?
+        .map(|f| f.resolved);
     let user = match resolved {
         None => return Ok(SalesOutcome::AlreadyExists),
         Some(Resolved::Existing(id, side, status)) => {
@@ -646,7 +815,10 @@ async fn put_sales_grant(
 
 pub struct ProjectInvite<'a> {
     pub display_name: &'a str,
+    /// What they sign in with: an email (older invitations: a phone).
     pub identifier: &'a Identifier,
+    /// A phone (E.164) beside the email, as for [`StudioInvite::phone`].
+    pub phone: Option<&'a str>,
     pub role_id: RoleId,
 }
 
@@ -716,10 +888,21 @@ pub async fn create_project(
 ) -> Result<ProjectOutcome, sqlx::Error> {
     use ProjectOutcome::Concealed as Hidden;
     let identifier = identifier_text(inv.identifier);
-    let resolved = resolve_user(conn, "client", inv.display_name, inv.identifier).await?;
-    let user = match resolved {
-        None => return Ok(Hidden(Concealed::LostRace)),
-        Some(Resolved::Existing(id, side, status)) => {
+    let Some(found) = resolve_user(
+        conn,
+        "client",
+        inv.display_name,
+        inv.identifier,
+        inv.phone,
+        inviter == InviterSide::Studio,
+    )
+    .await?
+    else {
+        return Ok(Hidden(Concealed::LostRace));
+    };
+    let user = match &found.resolved {
+        Resolved::Existing(id, side, status) => {
+            let id = *id;
             if side != "client" {
                 return Ok(Hidden(Concealed::IsStaff));
             }
@@ -760,9 +943,11 @@ pub async fn create_project(
             if let Some((pending, _)) = pending_for(conn, id, Some(project.as_uuid())).await? {
                 supersede(conn, pending, now).await?;
             }
+            complete_contact(conn, id, &found).await?;
             id
         }
-        Some(Resolved::New(id)) => {
+        Resolved::New(id) => {
+            let id = *id;
             sqlx::query(
                 "insert into app.client_users (user_id, studio_id, client_company_id) \
                  values ($1, app.current_studio_id(), $2)",
@@ -811,7 +996,11 @@ pub async fn create_project(
     )
     .await?;
     match issued(conn, id, expires_at).await? {
-        Some(issued) => Ok(ProjectOutcome::Created(issued)),
+        Some(issued) => Ok(ProjectOutcome::Created(with_phone(
+            issued,
+            phone_beside(inv.identifier, inv.phone),
+            found.phone_theirs,
+        ))),
         None => Err(sqlx::Error::RowNotFound),
     }
 }

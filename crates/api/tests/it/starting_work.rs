@@ -879,7 +879,7 @@ async fn whatsapp_invitations_use_the_new_template_only_when_configured(pool: Pg
     .await;
     let p = plan(&w).await;
     let lead = w.h.roles.client_lead;
-    let body = json!({ "display_name": "Maya Shah", "phone": "+919876543210", "role_id": lead });
+    let body = json!({ "display_name": "Maya Shah", "email": "maya@k.com", "phone": "+919876543210", "role_id": lead });
     invite(&w, p.project, body).await;
     for _ in 0..200 {
         if !w.h.wa.messages().is_empty() {
@@ -953,7 +953,8 @@ async fn sending_the_plan_renews_invitations_within_the_limits(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_channel_follows_what_was_typed(pool: PgPool) {
-    let w = world(pool).await;
+    // WhatsApp codes need the sign-in template (without it, see `otp_sign_in.rs`).
+    let w = world_with(pool, |c| c.whatsapp_otp_template = "xp_sign_in_code".into()).await;
     let p = plan(&w).await;
     let s = &w.h.studio;
     let riya = s.client(w.company, "Riya", "riya@k.com").await.unwrap();

@@ -887,8 +887,10 @@ async fn sign_in_options_lists_the_team_domains(pool: PgPool) {
         body["team_domains"],
         serde_json::json!(["xperie.nz", "xplorazzi.com"])
     );
+    // No WhatsApp sign-in template here: codes by email only.
+    assert_eq!(body["whatsapp"], false);
     // Nothing else: no account, no studio, no settings.
-    assert_eq!(body.as_object().unwrap().len(), 2);
+    assert_eq!(body.as_object().unwrap().len(), 3);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -896,4 +898,11 @@ async fn sign_in_options_without_google(pool: PgPool) {
     let h = harness_with(pool, |c| c.google_client_id = String::new()).await;
     let body = body_json(h.get("/api/auth/sign-in-options", None).await).await;
     assert_eq!(body["google"], false);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sign_in_options_say_whether_codes_go_by_whatsapp(pool: PgPool) {
+    let h = harness_with(pool, |c| c.whatsapp_otp_template = "xp_sign_in_code".into()).await;
+    let body = body_json(h.get("/api/auth/sign-in-options", None).await).await;
+    assert_eq!(body["whatsapp"], true);
 }

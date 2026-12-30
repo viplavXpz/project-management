@@ -23,7 +23,8 @@ export const MESSAGES: Record<string, string> = {
 	role_area_mismatch: "A sales role can't be copied or used as a studio role.",
 	invalid_name: 'Enter a name (up to 120 characters for projects, milestones and companies, 80 for roles), on one line.',
 	invalid_display_name: "Enter the person's name.",
-	invalid_identifier: 'Enter an email address, or a real WhatsApp number with the country code.',
+	invalid_identifier: 'Enter a real email address, like name@company.com.',
+	invalid_phone: 'Enter a real WhatsApp number with the country code, or leave it empty.',
 	invalid_project_scope: "Client roles don't have a project access setting.",
 	name_taken: 'A role with that name already exists.',
 	already_invited: 'This person has already been invited.',
@@ -519,7 +520,7 @@ Object.assign(MESSAGES, {
 /** Too many wrong sign-in codes from this browser (gate P-2, P-6): for how long, and the three
  *  ways out (an Admin's "Clear sign-in lock" is the third). */
 export const TOO_MANY_CODES_TEXT =
-	'Too many wrong codes have been entered for this account, so sign-in from this browser is paused for the next day. Try again tomorrow, sign in from a device you have used before or with your other email or WhatsApp number, or ask the studio to clear it.';
+	'Too many wrong codes have been entered for this account, so sign-in from this browser is paused for the next day. Try again tomorrow, sign in from a device you have used before, or ask the studio to clear it.';
 /** The slowdown after many wrong codes across browsers (SEC-1): `429 rate_limited`, `limit`
  *  `signin`, with how long to wait. */
 export function signInWaitText(retryAfterSeconds: number): string {

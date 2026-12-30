@@ -1,6 +1,7 @@
 <!--
-	The people at the client the project invites: a name and an email or WhatsApp number each. A
-	row left empty is not sent. Nothing reaches them until the plan is sent.
+	The people at the client the project invites: a name and an email each (they sign in with it),
+	and a WhatsApp number if given, which gets a copy. A row left empty is not sent. Nothing reaches
+	them until the plan is sent.
 -->
 <script lang="ts">
 	import HelperMark from './HelperMark.svelte';
@@ -41,13 +42,14 @@
 		seen = moved;
 		editor.change({ ...editor.draft, client_people: next });
 	}
-	const problems = (i: number, part: 'name' | 'contact') =>
+	const problems = (i: number, part: 'name' | 'contact' | 'phone') =>
 		editor
 			.issuesAt(`client_people[${i}]`)
 			.filter((x) => x.blocking && (x.field.endsWith(`.${part}`) || (part === 'contact' && x.field === `client_people[${i}]`)))
 			.map((x) => issueText(x));
-	const reach = (contact: string) =>
-		!contact.trim() ? '' : contact.includes('@') ? 'Emailed when you send the plan.' : 'Messaged on WhatsApp when you send the plan.';
+	const reach = (r: DraftClientPerson) =>
+		!r.contact.trim() ? '' : r.phone?.trim() ? 'Emailed, and sent on WhatsApp, when you send the plan.' : 'Emailed when you send the plan.';
+	const touched = (r: DraftClientPerson) => r.name.trim() !== '' || r.contact.trim() !== '' || (r.phone ?? '').trim() !== '';
 </script>
 
 {#if rows.length > 0}
@@ -57,6 +59,7 @@
 			{@const show = tried || seen[i]}
 			{@const nameErr = show ? problems(i, 'name')[0] : ''}
 			{@const contactErr = show ? problems(i, 'contact')[0] : ''}
+			{@const phoneErr = show ? problems(i, 'phone')[0] : ''}
 			<li data-testid="client-person">
 				<div class="fld">
 					<label for="cp-name-{i}">Name<HelperMark {editor} field="client_people[{i}]" /></label>
@@ -71,17 +74,18 @@
 						aria-invalid={nameErr ? 'true' : undefined}
 						aria-describedby={nameErr ? `cp-name-${i}-e` : undefined}
 						oninput={(e) => set(i, { name: e.currentTarget.value })}
-						onblur={() => (seen = { ...seen, [i]: r.name.trim() !== '' || r.contact.trim() !== '' })}
+						onblur={() => (seen = { ...seen, [i]: touched(r) })}
 					/>
 					{#if nameErr}<p id="cp-name-{i}-e" class="err" role="alert">{nameErr}</p>{/if}
 				</div>
 				<div class="fld">
-					<label for="cp-contact-{i}">Email or WhatsApp number</label>
+					<label for="cp-contact-{i}">Email</label>
 					<input
 						id="cp-contact-{i}"
-						aria-label="Person {i + 1} email or WhatsApp number"
+						aria-label="Person {i + 1} email"
 						class="input"
 						type="text"
+						inputmode="email"
 						autocomplete="off"
 						autocapitalize="off"
 						spellcheck="false"
@@ -89,11 +93,29 @@
 						aria-invalid={contactErr ? 'true' : undefined}
 						aria-describedby="cp-contact-{i}-n"
 						oninput={(e) => set(i, { contact: e.currentTarget.value })}
-						onblur={() => (seen = { ...seen, [i]: r.name.trim() !== '' || r.contact.trim() !== '' })}
+						onblur={() => (seen = { ...seen, [i]: touched(r) })}
 					/>
 					<p id="cp-contact-{i}-n" class:err={!!contactErr} role={contactErr ? 'alert' : undefined}>
-						{contactErr || reach(r.contact) || 'An email address, or a WhatsApp number with the country code.'}
+						{contactErr || reach(r) || 'They sign in with it.'}
 					</p>
+				</div>
+				<div class="fld">
+					<label for="cp-phone-{i}">WhatsApp number <span class="opt">(optional)</span></label>
+					<input
+						id="cp-phone-{i}"
+						aria-label="Person {i + 1} WhatsApp number"
+						class="input"
+						type="text"
+						inputmode="tel"
+						autocomplete="off"
+						spellcheck="false"
+						value={r.phone ?? ''}
+						aria-invalid={phoneErr ? 'true' : undefined}
+						aria-describedby={phoneErr ? `cp-phone-${i}-e` : undefined}
+						oninput={(e) => set(i, { phone: e.currentTarget.value })}
+						onblur={() => (seen = { ...seen, [i]: touched(r) })}
+					/>
+					{#if phoneErr}<p id="cp-phone-{i}-e" class="err" role="alert">{phoneErr}</p>{/if}
 				</div>
 				<button type="button" class="btn icon" aria-label="Remove {r.name.trim() || `person ${i + 1}`}" onclick={() => remove(i)}><Icon path={CLOSE} /></button>
 			</li>
@@ -112,7 +134,7 @@
 	}
 	li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--hit-icon);
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) var(--hit-icon);
 		gap: var(--space-3);
 		align-items: start;
 		padding: var(--space-3) 0;
@@ -137,6 +159,9 @@
 	}
 	.err {
 		color: var(--danger);
+	}
+	.opt {
+		font-weight: 400;
 	}
 	@media (max-width: 767px) {
 		li {

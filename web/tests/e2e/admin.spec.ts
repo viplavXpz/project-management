@@ -61,7 +61,7 @@ test('admin invites a freelancer with an end date in a dialog @ci', async ({ pag
 	await expect(dialog.getByLabel('Access ends on')).toHaveCount(0);
 
 	await dialog.getByLabel('Name').fill('Fay Freelance');
-	await dialog.getByLabel('Email or WhatsApp number').fill('fay@gmail.com');
+	await dialog.getByLabel('Email', { exact: true }).fill('fay@gmail.com');
 	await dialog.getByRole('combobox', { name: 'Role' }).click();
 	await page.getByRole('option', { name: 'Freelancer', exact: true }).click();
 	// Choosing the Freelancer role asks for the end date.
@@ -120,7 +120,7 @@ test('a company address that is not on the domain can only join as a freelancer'
 	await page.getByRole('button', { name: 'Invite', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
 	await dialog.getByLabel('Name').fill('Gus Gmail');
-	await dialog.getByLabel('Email or WhatsApp number').fill('gus@gmail.com');
+	await dialog.getByLabel('Email', { exact: true }).fill('gus@gmail.com');
 	await dialog.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(dialog.getByRole('alert')).toContainText('only join as a freelancer');
 	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Freelancer');
@@ -133,7 +133,7 @@ test('admin invites a sales-only person from the same dialog', async ({ page }) 
 	await page.getByRole('button', { name: 'Invite', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
 	await dialog.getByLabel('Name').fill('Rhea Rep');
-	await dialog.getByLabel('Email or WhatsApp number').fill('rhea@xperie.nz');
+	await dialog.getByLabel('Email', { exact: true }).fill('rhea@xperie.nz');
 	await dialog.getByRole('combobox', { name: 'Role' }).click();
 	// The sales roles follow the studio roles, marked as sales only.
 	const rep = page.getByRole('option', { name: /^Sales rep/ });

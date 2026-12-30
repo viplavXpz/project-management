@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { TOO_MANY_CODES_TEXT, signInWaitText } from '$lib/admin/errors';
-	import { NO_CODE_WAIT_TEXT } from '$lib/auth/sign-in-tab';
+	import { NO_CODE_WAIT_TEXT, signInWords } from '$lib/auth/sign-in-tab';
 	import { onMount, tick } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -215,7 +215,7 @@
 </form>
 
 <p>{NO_CODE_WAIT_TEXT} Use the address your invitation came to. An invitation lasts 7 days; after that, ask the person who invited you for a new one.</p>
-<p><a href={`/sign-in?return_to=${encodeURIComponent(returnTo)}`}>Use a different email or number</a></p>
+<p><a href={`/sign-in?return_to=${encodeURIComponent(returnTo)}`}>{signInWords(page.data.options?.whatsapp === true).another}</a></p>
 
 <style>
 	.to strong {

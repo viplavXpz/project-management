@@ -112,6 +112,8 @@ pub struct FakeWhatsApp {
     named: Arc<Mutex<VecDeque<SentNamedTemplate>>>,
     /// Refusals queued for the next sales sends (free text and named templates), oldest first.
     refusals: Arc<Mutex<VecDeque<FakeRefusal>>>,
+    /// Refusals queued for the next template sends (`send_template`, `send_message`).
+    template_refusals: Arc<Mutex<VecDeque<FakeRefusal>>>,
     media: Arc<Mutex<Vec<(String, MediaBytes)>>>,
     rating: Arc<Mutex<Option<String>>>,
 }
@@ -193,6 +195,26 @@ impl FakeWhatsApp {
             .push_back(error);
     }
 
+    /// Make the next template send (`send_template` or `send_message`: sign-in codes,
+    /// invitations, notices) fail with `error`. Nothing is recorded for it.
+    pub fn refuse_next_template(&self, error: FakeRefusal) {
+        self.template_refusals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(error);
+    }
+
+    fn next_template_refusal(&self) -> Option<ProviderError> {
+        self.template_refusals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .map(|e| match e {
+                FakeRefusal::Rejected(m) => ProviderError::Rejected(m),
+                FakeRefusal::Unavailable(m) => ProviderError::Unavailable(m),
+            })
+    }
+
     /// A picture or document `media` will return for `media_id`.
     pub fn add_media(&self, media_id: &str, bytes: &[u8], content_type: &str) {
         self.media.lock().unwrap_or_else(|e| e.into_inner()).push((
@@ -234,6 +256,9 @@ impl WhatsAppSender for FakeWhatsApp {
         template: &str,
         params: Vec<String>,
     ) -> Result<ProviderMessageId> {
+        if let Some(e) = self.next_template_refusal() {
+            return Err(e);
+        }
         Ok(self.record(TemplateMessage {
             to_e164: to_e164.to_string(),
             template: template.to_string(),
@@ -244,6 +269,9 @@ impl WhatsAppSender for FakeWhatsApp {
     }
 
     async fn send_message(&self, m: &TemplateMessage) -> Result<ProviderMessageId> {
+        if let Some(e) = self.next_template_refusal() {
+            return Err(e);
+        }
         Ok(self.record(m.clone()))
     }
 
@@ -365,7 +393,8 @@ impl MetaCloudWhatsApp {
             "type": "body",
             "parameters": params.iter().map(text).collect::<Vec<_>>(),
         })];
-        let is_otp = template == self.cfg.otp_template;
+        // No sign-in template configured: nothing is the OTP template.
+        let is_otp = !self.cfg.otp_template.is_empty() && template == self.cfg.otp_template;
         let language = if is_otp {
             &self.cfg.language
         } else {

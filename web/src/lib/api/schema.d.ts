@@ -6751,9 +6751,11 @@ export interface components {
         };
         /** @description The first person at the client. */
         ClientPerson: {
-            /** @description Their email address or phone number. */
+            /** @description Their email address: what they sign in with. */
             contact: string;
             name: string;
+            /** @description Optional: their WhatsApp number. The invitation also goes there. */
+            phone?: string | null;
             /**
              * Format: uuid
              * @description A client role. Default: the built-in Client lead, so someone can confirm the plan.
@@ -7991,9 +7993,11 @@ export interface components {
         };
         /** @description A person at the client. */
         DraftClientPerson: {
-            /** @description Their email address or phone number, as the person typed it. */
+            /** @description Their email address, as the person typed it: what they sign in with. */
             contact: string;
             name: string;
+            /** @description Optional: their WhatsApp number, as typed. The invitation also goes there. */
+            phone?: string | null;
             /**
              * Format: uuid
              * @description A client role. Default: the built-in Client lead.
@@ -11682,7 +11686,9 @@ export interface components {
         /** @description `POST /api/projects/{id}/invitations` (also the helper's `invite_client` line). */
         ProjectBody: {
             display_name: string;
-            email?: string | null;
+            /** @description What they sign in with. */
+            email: string;
+            /** @description Optional: the invitation also goes there as a WhatsApp message. */
             phone?: string | null;
             role_id: components["schemas"]["RoleId"];
         };
@@ -13561,6 +13567,11 @@ export interface components {
             google: boolean;
             /** @description The Workspace domains whose members sign in with Google (lower case). */
             team_domains: string[];
+            /**
+             * @description Sign-in codes may go by WhatsApp too. `false`: by email only, so the page asks for an
+             *     email address.
+             */
+            whatsapp: boolean;
         };
         SignedPart: {
             expires_at: string;
@@ -13731,8 +13742,10 @@ export interface components {
             /** Format: date */
             access_ends_on?: string | null;
             display_name: string;
-            email?: string | null;
+            /** @description What they sign in with: staff, a Workspace address; a freelancer, any email. */
+            email: string;
             is_freelancer: boolean;
+            /** @description Optional: the invitation also goes there as a WhatsApp message. */
             phone?: string | null;
             role_id: components["schemas"]["RoleId"];
         };

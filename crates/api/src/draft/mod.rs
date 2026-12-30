@@ -174,8 +174,11 @@ pub struct DraftAssignment {
 #[serde(deny_unknown_fields)]
 pub struct DraftClientPerson {
     pub name: String,
-    /// Their email address or phone number, as the person typed it.
+    /// Their email address, as the person typed it: what they sign in with.
     pub contact: String,
+    /// Optional: their WhatsApp number, as typed. The invitation also goes there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
     /// A client role. Default: the built-in Client lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_id: Option<Uuid>,
@@ -1354,6 +1357,7 @@ pub(crate) async fn evaluate(
         let person = ClientPerson {
             name: cp.name.clone(),
             contact: cp.contact.clone(),
+            phone: cp.phone.clone(),
             role_id: cp.role_id,
             send_now: false,
         };
@@ -1361,10 +1365,10 @@ pub(crate) async fn evaluate(
             Ok(p) => p,
             Err(e) => {
                 let code = code_of(&e).unwrap_or("invalid_identifier");
-                let part = if code == "invalid_display_name" {
-                    "name"
-                } else {
-                    "contact"
+                let part = match code {
+                    "invalid_display_name" => "name",
+                    "invalid_phone" => "phone",
+                    _ => "contact",
                 };
                 block(&mut issues, code, &format!("{field}.{part}"));
                 continue;

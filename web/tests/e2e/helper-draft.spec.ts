@@ -154,14 +154,14 @@ for (const [width, viewport] of [
 			await page.getByLabel('Project name').fill('Spring launch film');
 			await page.getByLabel('Name of Layout review').fill('First look');
 			await page.getByLabel('Person 1 name').fill('Maya Shah');
-			await page.getByLabel('Person 1 email or WhatsApp number').fill('maya@kestrel.example');
+			await page.getByLabel('Person 1 email').fill('maya@kestrel.example');
 
 			await page.getByRole('textbox', { name: 'Describe the project' }).fill('Deliver 5 April and add Grade after Lighting.');
 			await page.getByRole('button', { name: 'Update the draft' }).click();
 			await expect(page.getByTestId('describe-reply')).toContainText('It now delivers Fri 5 Apr 2030');
 			expect(draftId(page)).toBe(id);
 			await expect(page.getByLabel('Project name')).toHaveValue('Spring launch film');
-			await expect(page.getByLabel('Person 1 email or WhatsApp number')).toHaveValue('maya@kestrel.example');
+			await expect(page.getByLabel('Person 1 email')).toHaveValue('maya@kestrel.example');
 			await expect(page.locator('[data-testid="helper-mark"][data-field="delivery_date"]')).toBeVisible();
 			await expect(page.locator('[data-testid="helper-mark"][data-field="name"]')).toHaveCount(0);
 			const plan = () => page.getByTestId('draft-row').evaluateAll((all) => all.map((r) => (r as HTMLElement).dataset.name));

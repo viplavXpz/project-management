@@ -994,6 +994,7 @@ impl Changing<'_> {
                     DraftClientPerson {
                         name: cp.name.trim().to_string(),
                         contact: contact.unwrap_or_default().to_string(),
+                        phone: None,
                         role_id,
                     },
                     true,

@@ -446,7 +446,7 @@ async fn staff_invite_requires_workspace_domain(pool: PgPool) {
         let res = post(h, uri, Some(&w.asha_s), staff_invite("X", e, h.roles.lead)).await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{e}");
     }
-    // Staff cannot be invited by phone.
+    // Nobody is invited by phone alone (30 Dec 2026): the email is required.
     let res = post(
         h,
         uri,
@@ -454,7 +454,11 @@ async fn staff_invite_requires_workspace_domain(pool: PgPool) {
         json!({"display_name":"X","phone":"+919876543210","role_id":h.roles.lead,"is_freelancer":false}),
     )
     .await;
-    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(res).await,
+        json!({"error": "invalid_request", "field": "email"})
+    );
     // The domain match is case-insensitive.
     let res = post(
         h,
@@ -861,18 +865,18 @@ async fn invitation_message_has_no_token_or_query_params(pool: PgPool) {
         project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
     )
     .await;
-    // WhatsApp invitee (phone).
+    // An invitee with a phone too: the email and a WhatsApp copy.
     let res = post(
         h,
         &format!("/api/projects/{}/invitations", w.p1),
         Some(&w.riya_s),
-        json!({"display_name":"Pia","phone":"98765 43210","role_id":h.roles.client_reviewer}),
+        json!({"display_name":"Pia","email":"pia@kestrel.com","phone":"98765 43210","role_id":h.roles.client_reviewer}),
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    let mail = emails(h, 1).await;
+    let mail = emails(h, 2).await;
     let wa = whatsapps(h, 1).await;
-    assert_eq!(mail.len(), 1);
+    assert_eq!(mail.len(), 2);
     assert_eq!(wa.len(), 1);
 
     assert_eq!(wa[0].0, "+919876543210");
@@ -984,12 +988,12 @@ async fn freelancer_invite_requires_future_end_date(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    // By phone as well.
+    // With a phone as well.
     let res = post(
         h,
         uri,
         Some(&w.asha_s),
-        json!({"display_name":"Gus","phone":"+919812345678","role_id":role,"is_freelancer":true,"access_ends_on":"2027-01-15"}),
+        json!({"display_name":"Gus","email":"gus@example.com","phone":"+919812345678","role_id":role,"is_freelancer":true,"access_ends_on":"2027-01-15"}),
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
@@ -1005,9 +1009,14 @@ async fn freelancer_invite_requires_future_end_date(pool: PgPool) {
     assert_eq!(ends.to_string(), "2026-12-01");
 
     // Freelancers sign in with an email code, not Google.
-    let sent = emails(h, 1).await;
-    assert_eq!(sent[0].to, "fran@example.com");
-    assert!(!sent[0].text.contains("Google"), "{}", sent[0].text);
+    // The two sends run off the request path, in no fixed order.
+    let sent = emails(h, 2).await;
+    let mut to: Vec<&str> = sent.iter().map(|m| m.to.as_str()).collect();
+    to.sort_unstable();
+    assert_eq!(to, ["fran@example.com", "gus@example.com"]);
+    for m in &sent {
+        assert!(!m.text.contains("Google"), "{}", m.text);
+    }
     assert_eq!(whatsapps(h, 1).await.len(), 1);
 }
 
@@ -1616,6 +1625,7 @@ async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
         &ProjectInvite {
             display_name: "R",
             identifier: &identifier,
+            phone: None,
             role_id: role,
         },
         now,
@@ -1644,6 +1654,7 @@ async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
             &ProjectInvite {
                 display_name: "R",
                 identifier: &identifier,
+                phone: None,
                 role_id: role,
             },
             now,
@@ -1891,12 +1902,16 @@ async fn invalid_input_is_rejected_without_writes(pool: PgPool) {
             "invalid_display_name",
         ),
         (
-            json!({"display_name":"A","role_id":role}),
+            json!({"display_name":"A","email":"+919876543210","role_id":role}),
             "invalid_identifier",
         ),
         (
-            json!({"display_name":"A","email":"a@kestrel.com","phone":"+919876543210","role_id":role}),
-            "invalid_identifier",
+            json!({"display_name":"A","email":"a@kestrel.com","phone":"not a phone","role_id":role}),
+            "invalid_phone",
+        ),
+        (
+            json!({"display_name":"A","email":"a@kestrel.com","phone":"a@kestrel.com","role_id":role}),
+            "invalid_phone",
         ),
         (
             json!({"display_name":"A","email":"not-an-email","role_id":role}),
@@ -1921,6 +1936,19 @@ async fn invalid_input_is_rejected_without_writes(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    // No email: refused, and the answer names the field (a phone alone is not enough).
+    for body in [
+        json!({"display_name":"A","role_id":role}),
+        json!({"display_name":"A","phone":"+919876543210","role_id":role}),
+    ] {
+        let res = post(h, &uri, Some(&w.riya_s), body.clone()).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body_json(res).await,
+            json!({"error": "invalid_request", "field": "email"}),
+            "{body}"
+        );
+    }
     assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
 }
 
@@ -2744,4 +2772,253 @@ async fn the_sales_roles_offered_are_the_ones_the_inviter_may_give(pool: PgPool)
         get_as(h, uri, &w.riya_s).await.status(),
         StatusCode::NOT_FOUND
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// 30 Dec 2026: invitations by email, with an optional WhatsApp copy
+// ---------------------------------------------------------------------------------------------
+
+/// `(channel, status)` of every delivery of the invitation for `identifier`, once `n` of them
+/// have settled (sent or failed), by channel (the sends run side by side).
+async fn settled_deliveries(h: &Harness, identifier: &str, n: usize) -> Vec<(String, String)> {
+    let sql = "select d.channel, d.status from app.message_deliveries d \
+               join app.invitations i on i.id = d.invitation_id \
+               where i.identifier = $1 order by d.channel, d.id";
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for _ in 0..300 {
+        rows = sqlx::query_as(sql)
+            .bind(identifier)
+            .fetch_all(&h.db.admin)
+            .await
+            .unwrap();
+        if rows.iter().filter(|(_, s)| s != "queued").count() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    rows
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_invitation_with_a_phone_goes_by_email_and_as_a_whatsapp_copy(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.asha_s),
+        json!({"display_name":"Dev","email":"Dev@Kestrel.com","phone":"98765 43210",
+               "role_id":h.roles.client_reviewer}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let mail = emails(h, 1).await;
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].to, "dev@kestrel.com");
+    // The copy is today's invitation template: who invites, and the link.
+    let wa = whatsapps(h, 1).await;
+    assert_eq!(wa.len(), 1);
+    let asha_name: String = sqlx::query_scalar("select display_name from app.users where id = $1")
+        .bind(w.asha.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        wa[0],
+        (
+            "+919876543210".to_string(),
+            "xp_invitation".to_string(),
+            vec![asha_name, project_link(w.p1)]
+        )
+    );
+    // One person, with both; the invitation is matched by the email.
+    let (email, phone): (Option<String>, Option<String>) =
+        sqlx::query_as("select email::text, phone from app.users where display_name = 'Dev'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(email.as_deref(), Some("dev@kestrel.com"));
+    assert_eq!(phone.as_deref(), Some("+919876543210"));
+    assert_eq!(
+        settled_deliveries(h, "dev@kestrel.com", 2).await,
+        [
+            ("email".to_string(), "sent".to_string()),
+            ("whatsapp".to_string(), "sent".to_string())
+        ]
+    );
+    // Without a phone: the email alone.
+    h.wa.clear();
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.asha_s),
+        project_invite("Ben", "ben@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(emails(h, 2).await.len(), 2);
+    assert!(whatsapps(h, 1).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_failed_whatsapp_copy_still_invites_and_the_email_goes(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    h.wa.refuse_next_template(providers::whatsapp::FakeRefusal::Rejected(
+        "not a WhatsApp number".into(),
+    ));
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        json!({"display_name":"Gus","email":"gus@example.com","phone":"+919812345678",
+               "role_id":h.roles.freelancer,"is_freelancer":true,"access_ends_on":"2027-01-15"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let id: uuid::Uuid = body_json(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(emails(h, 1).await[0].to, "gus@example.com");
+    assert!(whatsapps(h, 1).await.is_empty());
+    assert_eq!(
+        settled_deliveries(h, "gus@example.com", 2).await,
+        [
+            ("email".to_string(), "sent".to_string()),
+            ("whatsapp".to_string(), "failed".to_string())
+        ]
+    );
+    // The email is what counts: the invitation is not "Delivery failed".
+    let failed = db::deliveries::failed_invitations(&h.db.admin, &[domain::ids::InvitationId(id)])
+        .await
+        .unwrap();
+    assert!(failed.is_empty(), "{failed:?}");
+    // And Gus signs in with the email.
+    sign_in_code(h, "gus@example.com").await;
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'gus@example.com' and status = 'active'"
+        )
+        .await,
+        1
+    );
+}
+
+/// Someone invited by phone alone before 30 Dec, who never signed in: invited again with an
+/// email (and the same phone) by the studio, their record gets the email and they sign in with
+/// it. A client-side inviter changes nobody's record: their invitation makes a person of the
+/// email, without the phone, and sends no copy.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_invitation_by_email_reaches_someone_invited_by_phone_before(pool: PgPool) {
+    use db::testing::{NewInvitation, NewUser, UserStatus};
+    let w = world(pool).await;
+    let h = &w.h;
+    let old_phone = async |name: &'static str, phone: &'static str| {
+        let user = h
+            .studio
+            .user(NewUser {
+                side: Side::Client,
+                display_name: name,
+                email: None,
+                phone: Some(phone),
+                google_sub: None,
+                status: UserStatus::Invited,
+            })
+            .await
+            .unwrap();
+        h.studio.link_client(user, w.kestrel).await.unwrap();
+        h.studio
+            .member(
+                w.p1,
+                user,
+                Some(h.roles.client_reviewer),
+                MemberStatus::Invited,
+            )
+            .await
+            .unwrap();
+        h.studio
+            .invitation(NewInvitation {
+                side: Side::Client,
+                identifier: phone,
+                user_id: user,
+                role_id: h.roles.client_reviewer,
+                project_id: Some(w.p1),
+                invited_by: w.asha,
+                expires_at: t0() + chrono::Duration::days(7),
+            })
+            .await
+            .unwrap();
+        user
+    };
+    let pia = old_phone("Pia", "+919876543210").await;
+    let users = count(h, "select count(*) from app.users").await;
+
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.asha_s),
+        json!({"display_name":"Pia","email":"pia@kestrel.com","phone":"+91 98765 43210",
+               "role_id":h.roles.client_reviewer}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(count(h, "select count(*) from app.users").await, users);
+    let email: Option<String> =
+        sqlx::query_scalar("select email::text from app.users where id = $1")
+            .bind(pia.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(email.as_deref(), Some("pia@kestrel.com"));
+    // The old invitation by phone gave way to the one by email.
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.invitations where identifier = '+919876543210' \
+             and revoked_at is null"
+        )
+        .await,
+        0
+    );
+    emails(h, 1).await;
+    assert_eq!(whatsapps(h, 1).await.len(), 1);
+    sign_in_code(h, "pia@kestrel.com").await;
+    let status: String = sqlx::query_scalar("select status from app.users where id = $1")
+        .bind(pia.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "active");
+
+    // Riya (client lead) invites Oli, once invited by phone: a new person of the email.
+    let oli = old_phone("Oli", "+919800000002").await;
+    h.wa.clear();
+    let before = h.email.sent().len();
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        json!({"display_name":"Oli","email":"oli@kestrel.com","phone":"+919800000002",
+               "role_id":h.roles.client_reviewer}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let (email, phone): (Option<String>, Option<String>) =
+        sqlx::query_as("select email::text, phone from app.users where id = $1")
+            .bind(oli.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!((email, phone.as_deref()), (None, Some("+919800000002")));
+    let phone: Option<String> =
+        sqlx::query_scalar("select phone from app.users where email = 'oli@kestrel.com'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(phone, None);
+    assert_eq!(emails(h, before + 1).await.len(), before + 1);
+    assert!(whatsapps(h, 1).await.is_empty());
 }
