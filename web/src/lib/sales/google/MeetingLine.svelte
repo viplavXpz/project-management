@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * The person's meetings on the person page: when (the rep's time, and the person's beside it),
-	 * the Meet link, and Move or Cancel for the rep whose calendar holds it. The tool keeps its own
-	 * time: a change made in Google Calendar itself is not read back, and the line says so.
+	 * the Meet link, and Move or Cancel for the rep whose calendar holds it. A coming meeting changed
+	 * or cancelled in Google Calendar itself is read back (30 Dec) and says so under the line, with
+	 * "Use the Google time" and "Put back" (or "Mark cancelled") for the rep who may move it.
 	 * A meeting set with the status only (MS in the status picker) shows its time, with nothing to
 	 * move or cancel. `version` reloads the line (a meeting was just booked). Under a booked
 	 * meeting, who was invited (the client with their address, the organizer, the colleagues) and
@@ -27,6 +28,7 @@
 	import { repZone } from '../rep-zone';
 	import { CALENDAR_NOT_CONNECTED, NOT_CONFIRMED, clockIn, guestText, inputsFor, instantOf, movedText, oddHour, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
+	import { FROM_GOOGLE_MESSAGES, carryGoogleChanges, googleChangeText, putBackLabel, shouldRecheck } from './meeting-line';
 	import BookMeeting from './BookMeeting.svelte';
 	import EditGuests from './EditGuests.svelte';
 	import type { Guest } from './book-meeting';
@@ -61,10 +63,21 @@
 		editOpen = true;
 	}
 
-	async function load() {
+	/** When this lead's meetings were last read back from Google (`recheck=1`), and for whom. */
+	let rechecked: { person: string; at: number } | null = null;
+
+	/** `recheck`: ask the server to read the coming meetings back from Google (the page opened,
+	 *  or a meeting changed here); a live update asks only once a minute (review, 30 Dec). */
+	async function load(recheck = true) {
+		const person = personId;
+		const last = rechecked?.person === person ? rechecked.at : null;
+		const ask = shouldRecheck(recheck, last, Date.now());
 		try {
-			const res = await api(fetch, `/api/sales/meetings?person_id=${personId}`);
-			if (res.ok) list = (await res.json()) as MeetingList;
+			const res = await api(fetch, `/api/sales/meetings?person_id=${person}${ask ? '&recheck=1' : ''}`);
+			if (!res.ok || person !== personId) return;
+			const next = (await res.json()) as MeetingList;
+			if (ask) rechecked = { person, at: Date.now() };
+			list = ask ? next : carryGoogleChanges(list, next);
 		} catch {
 			// The line is extra; the person page still works without it.
 		}
@@ -77,7 +90,7 @@
 	});
 	onMount(() =>
 		onLive(['sales_person'], (changes, reset) => {
-			if (reset || changes.some((c) => c.s === personId)) load();
+			if (reset || changes.some((c) => c.s === personId)) load(false);
 		})
 	);
 
@@ -99,7 +112,7 @@
 			done: 'Reminder cancelled',
 			invalidate: false,
 			messages: { not_found: 'That reminder has already gone or been cancelled.' },
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 	}
@@ -133,6 +146,50 @@
 		message = messageOf(r);
 	}
 
+	/** What Google Calendar has for this meeting, when it is not the portal's (30 Dec). */
+	const googleChange = (id: string | null) => (id ? (list?.meetings.find((x) => x.id === id)?.google_change ?? null) : null);
+
+	/** The portal takes Google's time: nothing is sent to Google or to anyone invited. */
+	async function useGoogleTime(id: string) {
+		const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/meetings/${id}/from-google`, { take: 'time' }), {
+			done: 'Meeting moved to the Google time. Nobody was sent anything',
+			invalidate: false,
+			messages: { ...messages, ...FROM_GOOGLE_MESSAGES },
+			onOk: () => load()
+		});
+		message = messageOf(r);
+		if (r.status === 'error') load();
+	}
+
+	/** The portal's own time, written back to Google (which tells everyone invited, as Move does). */
+	async function putBack(id: string, at: string, minutes: number | null) {
+		const when = new Date(at);
+		const odd = oddHour(when, list?.person_time_zone, zone, 'Move');
+		if (odd && !(await confirmAction({ title: odd, body: 'Google sends this time to everyone invited.', confirmLabel: 'Put it back anyway', cancelLabel: 'Keep the Google time' })))
+			return;
+		const r = await mutator.run<{ invitation_sent?: boolean | null }>(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at, ...(minutes ? { minutes } : {}) }), {
+			done: (m) => movedText(m),
+			invalidate: false,
+			messages,
+			onOk: () => load()
+		});
+		message = messageOf(r);
+	}
+
+	/** Cancelled in Google: the portal cancels it too, without asking Google again. */
+	async function markCancelled(id: string) {
+		if (!(await confirmAction({ title: 'Mark this meeting cancelled?', body: 'It was cancelled in Google. Its reminders stop. The status stays as it is.', confirmLabel: 'Mark cancelled', cancelLabel: 'Keep it' })))
+			return;
+		const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/meetings/${id}/from-google`, { take: 'cancelled' }), {
+			done: 'Meeting marked cancelled',
+			invalidate: false,
+			messages: { ...messages, ...FROM_GOOGLE_MESSAGES },
+			onOk: () => load()
+		});
+		message = messageOf(r);
+		if (r.status === 'error') load();
+	}
+
 	async function cancel(id: string) {
 		if (!(await confirmAction({ title: 'Cancel this meeting?', body: 'Google tells everyone invited. The status stays as it is.', confirmLabel: 'Cancel meeting', cancelLabel: 'Keep it', danger: true })))
 			return;
@@ -140,7 +197,7 @@
 			done: 'Meeting cancelled',
 			invalidate: false,
 			messages,
-			onOk: load
+			onOk: () => load()
 		});
 		message = messageOf(r);
 	}
@@ -150,6 +207,7 @@
 	<section class="meetings" aria-label="Meetings" data-testid="meeting-line">
 		{#each booked as m (m.id ?? m.at)}
 			{@const at = new Date(m.at)}
+			{@const change = googleChange(m.id)}
 			<div class="meeting">
 				<p class="when">
 					{day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}{' '}({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes}{' · '}{m.minutes} min{/if}{#if m.remarks}{' · '}{m.remarks}{/if}
@@ -189,6 +247,22 @@
 						</div>
 					{/if}
 				{/if}
+				{#if m.id && change}
+					{@const id = m.id}
+					<div class="google-change" role="status" data-testid="meeting-google-change">
+						<p>{googleChangeText(change, zone)}</p>
+						{#if m.mine}
+							<div class="acts">
+								{#if change.cancelled}
+									<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => markCancelled(id)} data-testid="meeting-google-mark-cancelled">Mark cancelled</button>
+								{:else}
+									<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => useGoogleTime(id)} data-testid="meeting-google-take">Use the Google time</button>
+									<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => putBack(id, m.at, m.minutes)} data-testid="meeting-google-put-back">{putBackLabel(m.at, change, zone)}</button>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				{/if}
 				{#if m.guests?.length}
 					<p class="guests" hidden={!open} data-testid="meeting-guests-line">
 						Invited: {m.guests.map((g) => guestText(g, m.onMyCalendar)).join(' · ')}
@@ -213,9 +287,9 @@
 		<FormMessage {message} />
 	</section>
 {/if}
-<BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={load} />
+<BookMeeting {personId} button={false} bind:open={bookAgainOpen} day={again.date} time={again.time} onbooked={() => load()} />
 {#if editing.id}
-	<EditGuests meetingId={editing.id} guests={editing.guests} mine={editing.mine} {list} bind:open={editOpen} onsaved={load} />
+	<EditGuests meetingId={editing.id} guests={editing.guests} mine={editing.mine} {list} bind:open={editOpen} onsaved={() => load()} />
 {/if}
 
 <style>
@@ -241,6 +315,13 @@
 	}
 	.unconfirmed {
 		flex: 1 1 100%;
+		color: var(--warning);
+		font-size: 0.875rem;
+	}
+	.google-change {
+		flex: 1 1 100%;
+		display: grid;
+		gap: var(--space-2);
 		color: var(--warning);
 		font-size: 0.875rem;
 	}

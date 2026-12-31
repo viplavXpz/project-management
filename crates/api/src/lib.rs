@@ -201,6 +201,8 @@ pub fn build_app(state: AppState) -> axum::Router {
             state.clone(),
             security::layer,
         ))
+        // Inside the request log: a refusal's code goes on its line (30 Dec).
+        .layer(axum::middleware::from_fn(ops::log_error_code))
         .layer(ops::trace_layer())
         .with_state(state);
     // AI helper: a confirmed card replays its lines through this very router, every layer

@@ -27,7 +27,7 @@
 	import { api, postJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
-	import { timeOptions } from '$lib/admin/hours';
+	import { meetingTimeOptions, typedMeetingTime } from '$lib/admin/hours';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
@@ -317,7 +317,7 @@
 						{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" min={today} {today} testid="meeting-date" {...a.kit} />{/snippet}
 					</Field>
 					<Field label="Time" width="date" hint={theirTime && !sameTime ? `${theirTime} their time` : undefined}>
-						{#snippet children(a)}<Select bind:value={time} options={timeOptions([time])} placeholder="Pick a time" testid="meeting-time" {...a.kit} />{/snippet}
+						{#snippet children(a)}<Select bind:value={time} options={meetingTimeOptions([time])} typed={typedMeetingTime} placeholder="Pick a time" testid="meeting-time" {...a.kit} />{/snippet}
 					</Field>
 				</div>
 			{/if}

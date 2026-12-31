@@ -37,6 +37,7 @@
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
 	import { requestTemplate } from '$lib/sales/google/compose-request.svelte';
 	import { canBook, meetingPreset as presetOf } from '$lib/sales/google/book-meeting';
+	import { notBooked } from '$lib/sales/people/meeting-guards';
 	import { emailBrochure as brochureState } from '$lib/sales/google/brochure';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import MarketDialog from '$lib/sales/people/MarketDialog.svelte';
@@ -683,6 +684,17 @@
 	{#if person.market && person.market_fit === false}
 		<p class="misfit" data-testid="market-misfit">Number or country outside {marketLabel(person.market)}</p>
 	{/if}
+	{#if notBooked(person, new Date())}
+		<div class="unbooked" role="status" data-testid="meeting-unbooked">
+			<div>
+				<p class="unbooked-head">Meeting time set but not booked in the portal: no invite or reminders go to the client.</p>
+				<p class="unbooked-more">If you made the invite in Google yourself, book it here instead and delete yours, so reminders go.</p>
+			</div>
+			{#if !person.read_only && !data.me.preview_of}
+				<button type="button" class="btn quiet" onclick={() => (bookOpen = true)} data-testid="meeting-unbooked-book">Book meeting</button>
+			{/if}
+		</div>
+	{/if}
 	{#if ownPhone}
 		<section class="own-phone" aria-labelledby="own-phone-h" data-testid="call-with-phone">
 			<h2 id="own-phone-h">{OWN_PHONE}</h2>
@@ -761,7 +773,7 @@
 {/if}
 <!-- No remarks: the lead's meeting remarks are the studio's own notes and never go on the client's
      invitation (round 4, 5.1); the window has its own box for that. -->
-<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} onbooked={() => booked++} />
+<BookMeeting personId={person.id} bind:open={bookOpen} button={false} day={meetingPreset.day} time={meetingPreset.time} onbooked={() => (booked++, reload())} />
 <SetNextAction {person} bind:open={settingNext} title={nextTitle} />
 {#if canFind}
 	<ApolloFetchButton bind:this={finder} target={{ person_ids: [person.id] }} button={false} title="Find number and email" onstarted={reload} />
@@ -1028,6 +1040,24 @@
 		margin: var(--space-2) 0 0;
 		color: var(--warning);
 		font: var(--t-strong);
+	}
+	.unbooked {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-3);
+	}
+	.unbooked p {
+		margin: 0;
+	}
+	.unbooked-head {
+		color: var(--warning);
+		font: var(--t-strong);
+	}
+	.unbooked-more {
+		color: var(--text-2);
+		font: var(--t-label);
 	}
 	.replied {
 		display: flex;

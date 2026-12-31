@@ -10,6 +10,8 @@ import { toast } from '$lib/ui/toast.svelte';
 import { bulkChange, refusalSentence } from './query';
 import type { PersonRow } from './columns';
 import { closedNoMobileText } from '../wrapup-form';
+import { cancelMeeting } from '../meeting-cancel';
+import { createMutator } from '$lib/ui/mutate.svelte';
 
 export const SERVER_OLD = 'This change cannot be saved yet: the server has not been updated for it.';
 const NETWORK = 'We could not reach the server. Check your connection and try again.';
@@ -98,7 +100,8 @@ export async function patchPerson(row: PersonRow, fields: Record<string, unknown
 /** `POST /api/sales/people/{id}/status`: the same body and rules as the lead's page. Mail
  *  brochure or Meeting scheduled on a lead with no email (23 Dec) is refused with a link to the
  *  lead, where the outcome form asks for the email: the cell goes back without a second message. */
-export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<Partial<PersonRow>> {
+export async function postStatus(row: PersonRow, asked: SetStatusBody & { cancel_meeting_id?: string }): Promise<Partial<PersonRow>> {
+	const { cancel_meeting_id, ...body } = asked;
 	let res: Response;
 	try {
 		res = await postJson(fetch, `/api/sales/people/${row.id}/status`, body);
@@ -119,6 +122,7 @@ export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<P
 	// An untouched lead with only office lines: the change closed it (the owner, 23 Dec).
 	const closed = closedNoMobileText(detail);
 	if (closed) toast(closed);
+	if (cancel_meeting_id) await cancelMeeting(createMutator(), cancel_meeting_id);
 	return answer;
 }
 

@@ -34,6 +34,7 @@
 		describedBy,
 		inline = false,
 		testid,
+		typed,
 		onValueChange
 	}: {
 		/** The chosen option's value; '' when nothing is chosen. Bind it. */
@@ -58,14 +59,35 @@
 		inline?: boolean;
 		/** `data-testid` of the button. */
 		testid?: string;
+		/** Digits typed on the control, read as an option's value (the meeting time: "2" is 14:00),
+		 *  in place of the list's own type-ahead. */
+		typed?: (digits: string) => string | null;
 		onValueChange?: (value: string) => void;
 	} = $props();
+
+	let open = $state(false);
+	let digits = '';
+	let digitsAt = 0;
+	function onkeydown(e: KeyboardEvent) {
+		if (!typed || e.ctrlKey || e.altKey || e.metaKey || !/^\d$/.test(e.key)) return;
+		const known = (v: string | null) => (options.some((o) => o.value === v) ? v : null);
+		digits = e.timeStamp - digitsAt < 1000 ? digits + e.key : e.key;
+		digitsAt = e.timeStamp;
+		let v = known(typed(digits));
+		if (v === null) v = known(typed((digits = e.key)));
+		// Handled here: the list's own type-ahead would go to "20:00" for "2".
+		e.preventDefault();
+		if (v === null) return;
+		value = v;
+		open = false;
+		onValueChange?.(v);
+	}
 
 	const selected = $derived(options.find((o) => o.value === value));
 </script>
 
-<Select.Root type="single" bind:value {name} {disabled} {required} items={options} {onValueChange}>
-	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined} title={selected?.label} data-testid={testid}>
+<Select.Root type="single" bind:value bind:open {name} {disabled} {required} items={options} {onValueChange}>
+	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined} title={selected?.label} data-testid={testid} {onkeydown}>
 		<span class="ui-value" class:ui-placeholder={!selected}>{selected ? selected.label : placeholder}</span>
 		<span class="ui-chevron"><Icon path={CHEVRON_DOWN} /></span>
 	</Select.Trigger>

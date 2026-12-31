@@ -51,6 +51,8 @@ export interface StatusValue {
 	meeting_at?: string | null;
 	meeting_remarks?: string | null;
 	lost_reason?: string | null;
+	/** Not a status field: the booked meeting to cancel once the status is saved. */
+	cancel_meeting_id?: string;
 }
 
 /** What the Next action editor saves (and an Undo sends back): the day and time, and what to do
