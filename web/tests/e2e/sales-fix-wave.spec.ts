@@ -83,7 +83,7 @@ test('Numbers: heading with a count pill, and the column words are on the page f
 	await page.setViewportSize({ width: 390, height: 844 });
 	// The table is the sales manager's; a rep has their own dashboard.
 	await signInAs(page, f.lead.email);
-	await open(page, '/sales/numbers');
+	await open(page, '/sales/numbers?view=calls');
 	const head = page.getByTestId('numbers-count');
 	await expect(head).toBeVisible();
 	await expect(head.locator('.pill')).toHaveText(/^\d+$/);

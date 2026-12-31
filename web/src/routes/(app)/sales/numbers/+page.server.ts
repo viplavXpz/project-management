@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import { istToday } from '$lib/format';
+import { periodRange, repDashboardQuery, reportQuery, type NumbersReport } from '$lib/sales/lead/judging';
 import { query, type By, type NumbersResponse } from '$lib/sales/lead/numbers';
 import { seesTeamNumbers } from '$lib/sales/nav';
 import type { components } from '$lib/api/schema';
@@ -17,10 +18,9 @@ const CUTS = ['week', 'rep', 'list', 'segment', 'country'];
 
 type RepNumbers = components['schemas']['RepNumbers'];
 
-const PERIODS = ['today', 'week', 'month', 'custom'] as const;
-
-/** A rep gets their own dashboard. The sales manager gets the team's numbers of the days in the
- *  address (the last 30 days when none) and, once a rep is chosen, that rep's dashboard too. */
+/** The sales manager gets the report judging each rep (and, once a rep is chosen, that rep's
+ *  dashboard), or with `view=calls` the calls cut by week, list and so on. A rep gets their own
+ *  report and dashboard. */
 export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
 	const { me } = await parent();
 	const team = seesTeamNumbers(me);
@@ -34,34 +34,49 @@ export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
 		return res.json();
 	};
 
-	const to = url.searchParams.get('to') || istToday();
-	const from = url.searchParams.get('from') || before(to, 29);
-	const asked = url.searchParams.get('by') ?? 'week';
-	const by = (team && CUTS.includes(asked) ? asked : 'week') as By;
+	const today = istToday();
+	const asked = url.searchParams.get('by');
+	// A "Cut by" address is the calls view, as such links were before.
+	const view: 'reps' | 'calls' = team && (url.searchParams.get('view') === 'calls' || asked !== null) ? 'calls' : 'reps';
+	const by = (asked && CUTS.includes(asked) ? asked : 'week') as By;
 	const repId = team ? (url.searchParams.get('rep_id') ?? '') : '';
-
 	const askedMarket = url.searchParams.get('market') ?? '';
 	const market = team && (askedMarket === 'india' || askedMarket === 'international') ? askedMarket : '';
 
-	const period = PERIODS.find((p) => p === url.searchParams.get('period')) ?? 'week';
-	const own = new URLSearchParams();
-	if (repId) own.set('rep_id', repId);
-	const day = url.searchParams.get('day');
-	if (day) own.set('day', day);
-	const [pfrom, pto] = [url.searchParams.get('pfrom'), url.searchParams.get('pto')];
-	if (period === 'custom' && pfrom && pto) {
-		own.set('from', pfrom);
-		own.set('to', pto);
-	} else if (period !== 'custom') own.set('period', period);
+	// The manager judges a month; a rep looks at their week.
+	const usual = view === 'calls' ? { from: before(today, 29), to: today } : periodRange(team ? 'month' : 'week', today)!;
+	const to = url.searchParams.get('to') || usual.to;
+	const from = url.searchParams.get('from') || (url.searchParams.get('to') ? before(to, 29) : usual.from);
 
-	const [rep, numbers, everyone] = await Promise.all([
-		!team || repId ? get(`/api/sales/numbers/rep?${own}`) : null,
-		team ? get(`/api/sales/numbers?${query({ from, to, by, repId, market })}`) : null,
-		// Who can be picked: by rep, everyone who takes leads is listed.
-		team ? get(`/api/sales/numbers?${query({ from: istToday(), to: istToday(), by: 'rep' })}`) : null
+	const own = repDashboardQuery(from, to, today);
+	if (repId) own.query.set('rep_id', repId);
+	const day = url.searchParams.get('day');
+	if (day) own.query.set('day', day);
+
+	const reps_view = view === 'reps';
+	const [rep, report, numbers] = await Promise.all([
+		reps_view && (!team || repId) ? get(`/api/sales/numbers/rep?${own.query}`) : null,
+		reps_view ? get(`/api/sales/numbers/report?${reportQuery({ from, to, market, repId })}`) : null,
+		reps_view ? null : get(`/api/sales/numbers?${query({ from, to, by, repId, market })}`)
 	]);
-	const reps = ((everyone as NumbersResponse | null)?.rows ?? [])
-		.filter((r) => r.key)
-		.map((r) => ({ value: r.key, label: r.label }));
-	return { rep: rep as RepNumbers | null, numbers: numbers as NumbersResponse | null, reps, period, from, to, by, repId, market };
+	// Who can be picked: the report's reps (everyone who takes leads). The calls view, or days the
+	// report refused, ask a one-day report for them.
+	const pickable = team
+		? ((report as NumbersReport | null) ??
+			((await get(`/api/sales/numbers/report?${reportQuery({ from: today, to: today })}`)) as NumbersReport | null))
+		: null;
+	const reps = (pickable?.reps ?? []).map((r) => ({ value: r.rep_id, label: r.name }));
+	return {
+		view,
+		rep: rep as RepNumbers | null,
+		report: report as NumbersReport | null,
+		numbers: numbers as NumbersResponse | null,
+		reps,
+		period: own.period,
+		from,
+		to,
+		by,
+		repId,
+		market
+	};
 };

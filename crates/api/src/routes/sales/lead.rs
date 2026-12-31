@@ -44,6 +44,8 @@ use uuid::Uuid;
 
 use super::SalesUser;
 use crate::export::csv_cell;
+
+pub mod report;
 use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
@@ -56,6 +58,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/numbers", get(numbers))
         .route("/api/sales/numbers.csv", get(numbers_csv))
         .route("/api/sales/numbers/rep", get(rep_numbers))
+        .route("/api/sales/numbers/report", get(report::numbers_report))
+        .route(
+            "/api/sales/numbers/report.csv",
+            get(report::numbers_report_csv),
+        )
         .route("/api/sales/onboard/{company_id}/check", get(onboard_check))
         .route("/api/sales/onboard", post(onboard))
 }
@@ -1354,6 +1361,8 @@ async fn onboard(
         numbers,
         numbers_csv,
         rep_numbers,
+        report::numbers_report,
+        report::numbers_report_csv,
         onboard_check,
         onboard
     ),
@@ -1383,7 +1392,21 @@ async fn onboard(
         SalesContactView,
         SalesOnboardCheck,
         OnboardRequest,
-        SalesOnboarded
+        SalesOnboarded,
+        report::NumbersReport,
+        report::RepChoice,
+        report::ExactReport,
+        report::NumbersPrevious,
+        report::RepLine,
+        report::WeekLine,
+        report::MarketPickup,
+        report::OldReport,
+        report::OldMonth,
+        report::OldLine,
+        domain::sales::lead::report::RepMetrics,
+        domain::sales::lead::report::CountRatio,
+        domain::sales::lead::report::CountPerDay,
+        domain::sales::lead::report::OldCounts
     ))
 )]
 pub struct Doc;

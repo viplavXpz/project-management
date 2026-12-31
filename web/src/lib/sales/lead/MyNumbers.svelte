@@ -1,10 +1,9 @@
 <script lang="ts">
 	/** One rep's numbers: the end-of-day report to copy, then the chosen period. Only that rep's
-	 *  own figures; nobody is ranked or compared with anyone. */
+	 *  own figures; nobody is ranked or compared with anyone. The period is the page's picker's. */
 	import { page } from '$app/state';
 	import type { components } from '$lib/api/schema';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
-	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
@@ -20,19 +19,16 @@
 	let {
 		numbers,
 		period,
+		covered = false,
 		ondays
 	}: {
 		numbers: RepNumbers;
 		period: Period;
-		/** Ask for another report day or another period (the address's own words). */
-		ondays: (ask: { day?: string; period?: Period; from?: string; to?: string }) => void;
+		/** The report above already says meetings booked and what is overdue: not said twice. */
+		covered?: boolean;
+		/** Ask for another report day. */
+		ondays: (ask: { day: string }) => void;
 	} = $props();
-
-	const PERIODS: { value: Period; label: string }[] = [
-		{ value: 'today', label: 'Today' },
-		{ value: 'week', label: 'This week' },
-		{ value: 'month', label: 'This month' }
-	];
 
 	const report = $derived(numbers.report);
 	const text = $derived(reportText(report));
@@ -42,10 +38,8 @@
 	const periodCounted = $derived((numbers.period as RepNumbers['period'] & Counted).counted);
 	const uid = $props.id();
 	let day = $state('');
-	let range = $state({ start: '', end: '' });
 	$effect(() => {
 		day = numbers.report.day;
-		range = { start: numbers.period.from, end: numbers.period.to };
 	});
 
 	async function copy() {
@@ -90,7 +84,7 @@
 			: [])
 	]);
 	const meetings = $derived([
-		{ label: 'Meetings booked', value: results.meetings_booked },
+		...(covered ? [] : [{ label: 'Meetings booked', value: results.meetings_booked }]),
 		{ label: 'Discovery calls done', value: results.discovery_done },
 		{ label: 'Onboarded', value: results.onboarded },
 		{ label: 'No-shows', value: results.no_shows }
@@ -135,21 +129,6 @@
 	</section>
 
 	<div class="rest">
-		<div class="periods" role="group" aria-label="Period">
-			{#each PERIODS as p (p.value)}
-				<button type="button" class="btn quiet small choice" aria-pressed={period === p.value} onclick={() => ondays({ period: p.value })}>{p.label}</button>
-			{/each}
-			<div class="range">
-				<DateRangePicker
-					bind:value={range}
-					label="Chosen dates"
-					max={numbers.today}
-					today={numbers.today}
-					onValueChange={(r) => r.start && r.end && ondays({ period: 'custom', from: r.start, to: r.end })}
-				/>
-			</div>
-		</div>
-
 		<section aria-labelledby="calling-head">
 			<h2 id="calling-head">Calling</h2>
 			<div class="target" data-testid="target">
@@ -215,10 +194,12 @@
 					<dt>Due today</dt>
 					<dd>{numbers.due_today}</dd>
 				</div>
-				<div>
-					<dt>Overdue</dt>
-					<dd>{numbers.overdue}</dd>
-				</div>
+				{#if !covered}
+					<div>
+						<dt>Overdue</dt>
+						<dd>{numbers.overdue}</dd>
+					</div>
+				{/if}
 			</dl>
 		</section>
 	</div>
@@ -326,19 +307,6 @@
 		margin: 0;
 		font: var(--t-label);
 		color: var(--text-2);
-	}
-	/* Inside the read width like the rest of the page (UI audit 23 Dec: the picker ran to the
-	   window's edge). */
-	.periods {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2);
-		margin-bottom: var(--space-4);
-	}
-	.range {
-		flex: 1 1 14rem;
-		min-width: 0;
 	}
 	.stats {
 		display: grid;
